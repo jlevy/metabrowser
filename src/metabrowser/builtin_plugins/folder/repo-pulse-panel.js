@@ -1918,7 +1918,19 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
    * @type {typeof import("./contributors-model.js") | null}
    */
   let contributorsModel = null;
-  let lastOverviewEnrichSig = "";
+  /**
+   * The panel's standing ask for its top contributors' GitHub identities, once the model
+   * that words it has loaded.
+   *
+   * @type {ReturnType<typeof import("./contributors-model.js").createIdentityAsk> | null}
+   */
+  let identityAsk = null;
+  // Whether Overview is the tab in view, which decides how the rows are asked about: a
+  // panel kept behind another tab asks from the share for work nobody is looking at. The
+  // active-view subscription below says so at once, before anything is asked, and says of
+  // a tab the shell never marked as the one in front that it is not in view. This first
+  // value only keeps that first report from counting as coming into view.
+  let inView = true;
   if (isGithub) {
     void import("./contributors-model.js")
       .then((mod) => {
@@ -1926,6 +1938,9 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
           return;
         }
         contributorsModel = mod;
+        if (githubContributorsHandle) {
+          identityAsk = mod.createIdentityAsk(githubContributorsHandle, mb, { revisit: repaint });
+        }
         repaint();
       })
       .catch(() => {});
@@ -2881,38 +2896,23 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
     const ghContribSnap = githubContributorsHandle?.get() ?? null;
 
-    // Trigger one bounded speculative top-5 OID enrichment once pulse resolves on GitHub roots.
+    // The panel's standing ask for the identities its top contributors lack, once pulse
+    // resolves on a GitHub root.
     if (
-      isGithub &&
       !pinStale &&
-      githubContributorsHandle &&
+      identityAsk &&
       contributorsModel &&
       pulseSnap &&
-      typeof pulseSnap === "object" &&
-      ghContribSnap &&
-      !mb.autoRefreshHeld(ghContribSnap)
+      typeof pulseSnap === "object"
     ) {
-      const ghRec = /** @type {Record<string, unknown>} */ (ghContribSnap);
       const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
       const rawTop = Array.isArray(pulseRec.top_contributors) ? pulseRec.top_contributors : [];
-      if (ghRec.refreshing !== true && rawTop.length > 0) {
-        const targets = contributorsModel.collectEnrichmentTargets(rawTop, ghContribSnap, {
+      identityAsk.want(
+        contributorsModel.collectEnrichmentTargets(rawTop, ghContribSnap, {
           maxBatch: OVERVIEW_TOP_CONTRIBUTORS * 2,
-        });
-        if (targets.sampleOids.length > 0 || targets.logins.length > 0) {
-          const enrichSig = JSON.stringify(targets);
-          if (enrichSig !== lastOverviewEnrichSig) {
-            lastOverviewEnrichSig = enrichSig;
-            void githubContributorsHandle
-              .refresh({
-                sample_oids: [...targets.sampleOids],
-                logins: [...targets.logins],
-                speculative: true,
-              })
-              .catch(() => {});
-          }
-        }
-      }
+        }),
+        { inView },
+      );
     }
 
     const desc = describeRepoPulse(pulseSnap, metaSnap, pullsSnap, {
@@ -3002,6 +3002,18 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   const unsubPulls = pullsHandle ? pullsHandle.subscribe(repaint) : () => {};
   const unsubCatalog =
     typeof mb.fileCatalog?.subscribe === "function" ? mb.fileCatalog.subscribe(repaint) : () => {};
+  const unsubActive = mb.viewState.subscribeActive(
+    /** @type {HTMLElement} */ (container.closest("[data-tab-content]") ?? container),
+    (active) => {
+      const cameIntoView = active && !inView;
+      inView = active;
+      if (cameIntoView && !disposed) {
+        // Coming into view, the panel asks afresh as the page the reader is looking at.
+        identityAsk?.forget();
+        repaint();
+      }
+    },
+  );
 
   repaint();
 
@@ -3027,6 +3039,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
+    unsubActive();
     unsubCatalog();
     releaseCommitBarsHandle();
     unsubPulls();
@@ -3056,7 +3069,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       repaint();
     },
     async refresh() {
-      lastOverviewEnrichSig = "";
       /** @type {Promise<unknown>[]} */
       const jobs = [pulseHandle.refresh().catch(() => undefined)];
       if (commitBarsHandle) {

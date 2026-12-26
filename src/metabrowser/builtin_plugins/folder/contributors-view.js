@@ -11,6 +11,7 @@ import {
   CONTRIBUTORS_PAGE_LIMIT,
   capDetailGitIds,
   collectEnrichmentTargets,
+  createIdentityAsk,
   describeContributorProfile,
   describeContributorsView,
   formatContributorFragment,
@@ -260,19 +261,10 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
   /** @type {ReturnType<typeof setTimeout> | null} */
   let searchDebounceTimer = null;
-  /** @type {string | null} */
-  let lastAutoEnrichSig = null;
-  /** @type {Set<string>} */
-  const batchedEnrichOids = new Set();
-  /** @type {Set<string>} */
-  const attemptedUnlinkedOids = new Set();
-
-  /** Forget which rows GitHub was asked about, so the next paint asks for every one again. */
-  function forgetEnrichment() {
-    lastAutoEnrichSig = null;
-    batchedEnrichOids.clear();
-    attemptedUnlinkedOids.clear();
-  }
+  // Whether this tab is the one in view, which decides how its rows are asked about: a
+  // tab kept behind another asks from the share for work nobody is looking at. The
+  // active-view subscription below says so at once; a host without one shows the tab.
+  let inView = true;
 
   // ── Root DOM structure ────────────────────────────────────────────────
   const instanceId = `folder-contributors-${++contributorsInstanceSequence}`;
@@ -518,9 +510,18 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   summaryStrip.className = "folder-contributors-summary-strip";
   const summaryHeading = doc.createElement("h2");
   summaryHeading.className = "section-heading folder-contributors-heading";
+  // The tab's status slot, at the far end of the heading's line, where a mark's arrival
+  // moves nothing: one mark while GitHub is being asked whose accounts the rows are.
+  const summaryHead = doc.createElement("div");
+  summaryHead.className = "folder-contributors-summary-head";
+  const identityStatus = doc.createElement("span");
+  identityStatus.className = "folder-contributors-identity-status";
+  const identityMark = mb.createLoadingProgress("updating", "Loading GitHub accounts", doc);
+  let identityMarkShown = false;
+  summaryHead.append(summaryHeading, identityStatus);
   const summaryStats = doc.createElement("span");
   summaryStats.className = "folder-contributors-summary-stats";
-  summaryStrip.append(summaryHeading, summaryStats);
+  summaryStrip.append(summaryHead, summaryStats);
 
   const timelineBody = doc.createElement("div");
   timelineBody.className = "folder-contributors-timeline-body";
@@ -605,6 +606,15 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {MetabrowserProjectionHandle | null} */
   const ghHandle = isGithub ? mb.objects.projection({ name: "github-contributors" }) : null;
   const unsubGh = ghHandle ? ghHandle.subscribe(() => repaint()) : () => {};
+  const identityAsk = ghHandle
+    ? createIdentityAsk(ghHandle, mb, { revisit: () => repaint() })
+    : null;
+  /**
+   * Forget which rows GitHub was asked about, so the next paint asks for every one again.
+   * Only what the server's answers cannot show calls for it: the tab coming into view,
+   * and saved data being reset.
+   */
+  const forgetEnrichment = () => identityAsk?.forget();
   // A reset of saved GitHub data drops every profile it was told, so the rows are asked
   // about again once the restarted projection answers.
   const unsubSavedData = isGithub ? mb.savedGitHubData.subscribe(forgetEnrichment) : () => {};
@@ -768,10 +778,12 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
    * Ensure the targeted `"github-contributors"` (`?login=...&recent_limit=10`) handle matches
    * the selected contributor on GitHub repositories, fetching their `recent_pulls` and profile.
    *
+   * A selected contributor with no login has no page of their own to ask for: the tab's
+   * standing ask names their commit first (`repaint`).
+   *
    * @param {import("./contributors-model.js").MergedContributorRow | null} selectedRow
-   * @param {boolean} pinStale
    */
-  function syncTargetedGitHubHandle(selectedRow, pinStale) {
+  function syncTargetedGitHubHandle(selectedRow) {
     const login = isGithub && selectedRow?.login ? selectedRow.login : "";
     if (!login) {
       if (targetedGhHandle) {
@@ -780,36 +792,6 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         targetedGhHandle.release();
         targetedGhHandle = null;
         targetedGhLogin = "";
-      }
-      // If unlinked on GitHub with a valid sample OID not yet queried or covered by the
-      // speculative batch, trigger one targeted lookup once no GitHub fetch is in flight.
-      if (
-        isGithub &&
-        ghHandle &&
-        !pinStale &&
-        selectedRow?.unlinked &&
-        selectedRow.sampleCommitOid &&
-        !batchedEnrichOids.has(selectedRow.sampleCommitOid) &&
-        !attemptedUnlinkedOids.has(selectedRow.sampleCommitOid)
-      ) {
-        const ghFreshness = ghHandle.freshness();
-        const ghSnap = ghHandle.get();
-        if (
-          ghFreshness !== "refreshing" &&
-          ghFreshness !== "pending" &&
-          ghSnap &&
-          !mb.autoRefreshHeld(ghSnap)
-        ) {
-          const rec = /** @type {Record<string, unknown>} */ (ghSnap);
-          const byOid =
-            rec.attributions_by_oid && typeof rec.attributions_by_oid === "object"
-              ? /** @type {Record<string, unknown>} */ (rec.attributions_by_oid)
-              : {};
-          if (!Object.hasOwn(byOid, selectedRow.sampleCommitOid) && rec.refreshing !== true) {
-            attemptedUnlinkedOids.add(selectedRow.sampleCommitOid);
-            void ghHandle.refresh({ sample_oids: [selectedRow.sampleCommitOid] }).catch(() => {});
-          }
-        }
       }
       return;
     }
@@ -873,15 +855,32 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     paintNotice(notice, ghHandle === null ? null : refreshFromNotice);
   }
 
-  /** Fetch again for the rows shown now, forgetting which of them were already asked for. */
+  /**
+   * Fetch again for the rows shown now, as the reader's own ask. Like the page's Refresh,
+   * it leaves the tab's standing ask as it is: that ask notices by itself the hold a
+   * reader's failed job leaves, and is put again when the hold lifts.
+   */
   function refreshFromNotice() {
-    forgetEnrichment();
-    const targets = collectEnrichmentTargets(noticeRows, null);
+    const targets = collectEnrichmentTargets(noticeRows, null, { firstId: selectedId });
     return ghHandle?.refresh({
       sample_oids: [...targets.sampleOids],
       logins: [...targets.logins],
       retry: true,
     });
+  }
+
+  /**
+   * Mount the status slot's mark while identities are on their way, and keep the one node
+   * from answer to answer so it keeps its quiet period.
+   *
+   * @param {boolean} pending
+   */
+  function paintIdentityStatus(pending) {
+    if (pending === identityMarkShown) {
+      return;
+    }
+    identityMarkShown = pending;
+    identityStatus.replaceChildren(...(pending ? [identityMark] : []));
   }
 
   /** @param {import("./contributors-model.js").ContributorsViewDescription["freshness"]} freshness */
@@ -1080,7 +1079,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       const metaSig = JSON.stringify({
         login: row.login,
         isBot: row.isBot,
-        unlinked: row.unlinked,
+        identity: row.identity,
         commits: row.commits,
         coauthoredCommits: row.coauthoredCommits,
         shareLabel: row.shareLabel,
@@ -1103,7 +1102,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         if (row.isBot) {
           const botBadge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
           loginNodes.push(botBadge);
-        } else if (desc.isGithub && row.unlinked) {
+        } else if (desc.isGithub && row.identity === "unlinked") {
           const unlinkedBadge = mb.statusBadge("Unlinked", {
             className: "folder-contributors-badge",
             doc,
@@ -1268,7 +1267,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     const headSig = JSON.stringify({
       login: profile.login,
       isBot: profile.isBot,
-      unlinked: profile.unlinked,
+      identity: profile.identity,
       githubProfileUrl: profile.githubProfileUrl,
     });
     if (headSig !== lastProfileHeadSig) {
@@ -1284,7 +1283,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (profile.isBot) {
         const badge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
-      } else if (isGithub && profile.unlinked) {
+      } else if (isGithub && profile.identity === "unlinked") {
         const badge = mb.statusBadge("Unlinked", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
       }
@@ -1794,38 +1793,12 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       ? (ghHandle.error() ?? (ghHandle.freshness() === "error" ? true : null))
       : null;
 
-    // Trigger bounded speculative GitHub enrichment once per unresolved batch (never on local-only).
-    const ghFreshness = ghHandle?.freshness() ?? "absent";
-    if (
-      isGithub &&
-      ghHandle &&
-      !pinStale &&
-      ghFreshness !== "refreshing" &&
-      ghFreshness !== "pending" &&
-      rawRows.length > 0 &&
-      ghSnap &&
-      !mb.autoRefreshHeld(ghSnap)
-    ) {
-      const ghObj = /** @type {Record<string, unknown>} */ (ghSnap);
-      if (ghObj.refreshing !== true) {
-        const targets = collectEnrichmentTargets(rawRows, ghSnap);
-        if (targets.sampleOids.length > 0 || targets.logins.length > 0) {
-          const batchSig = JSON.stringify(targets);
-          if (batchSig !== lastAutoEnrichSig) {
-            lastAutoEnrichSig = batchSig;
-            for (const oid of targets.sampleOids) {
-              batchedEnrichOids.add(oid);
-            }
-            void ghHandle
-              .refresh({
-                sample_oids: [...targets.sampleOids],
-                logins: [...targets.logins],
-                speculative: true,
-              })
-              .catch(() => {});
-          }
-        }
-      }
+    // The tab's standing ask for the identities its rows lack, the selected contributor's
+    // first so the capped batch always names the row the reader chose.
+    if (identityAsk && !pinStale && rawRows.length > 0) {
+      identityAsk.want(collectEnrichmentTargets(rawRows, ghSnap, { firstId: selectedId }), {
+        inView,
+      });
     }
 
     const desc = describeContributorsView(
@@ -1847,6 +1820,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         formatInteger: mb.formatInteger,
         gitError,
         ghError,
+        // Read after the ask above, so the paint that sent it already says it is on its way.
+        githubInFlight: ghHandle !== null && mb.refreshWork(ghHandle, ghSnap).state === "in_flight",
         pinStale,
       },
     );
@@ -1858,6 +1833,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
     paintFreshness(desc.freshness);
     paintGitHubNotice(desc.githubNotice, rawRows);
+    paintIdentityStatus(desc.identitiesPending);
 
     if (desc.status === "loading") {
       layoutEl.hidden = true;
@@ -1944,7 +1920,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     }
     renderedSelectedId = nextRenderedId;
     syncDetailHandle(desc.selectedRow);
-    syncTargetedGitHubHandle(desc.selectedRow, pinStale);
+    syncTargetedGitHubHandle(desc.selectedRow);
 
     const detailSnap = detailHandle?.get() ?? null;
     const detailError = detailHandle
@@ -1973,6 +1949,14 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const handleActiveChange = (active) => {
     if (disposed) {
       return;
+    }
+    const cameIntoView = active && !inView;
+    inView = active;
+    if (cameIntoView) {
+      // Coming into view, the tab asks afresh as the page the reader is looking at: what
+      // a background ask was refused, or a commit pushed since, is asked for again.
+      forgetEnrichment();
+      repaint();
     }
     const slot = findCounterpartSlot();
     if (!slot || typeof mb.mountCounterpart !== "function") {
@@ -2095,7 +2079,6 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (disposed) {
         return false;
       }
-      forgetEnrichment();
       /** @type {Promise<unknown>[]} */
       const jobs = [];
       if (baseDirHandle) {
@@ -2106,7 +2089,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       }
       if (ghHandle) {
         const { rows } = collectLoadedDirectory();
-        const targets = collectEnrichmentTargets(rows, null);
+        const targets = collectEnrichmentTargets(rows, null, { firstId: selectedId });
         const opts =
           targets.sampleOids.length > 0 || targets.logins.length > 0
             ? {

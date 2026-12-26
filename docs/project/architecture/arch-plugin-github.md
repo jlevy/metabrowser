@@ -1232,7 +1232,13 @@ read-only caches.
   Null and non-user handles are negatively cached as empty-payload tombstones
   (`payload_json = ""`) in `contributor_profiles` for `CONTRIBUTOR_PROFILES_TTL_S` so
   repeat visits reach `200` `not_due` without spending GraphQL points while reads skip
-  tombstones cleanly. Both queries verify `viewer.login` and `asked_repository`, validate
+  tombstones cleanly. A commit GitHub answers null for, as it does for one not pushed
+  yet, is recorded as an `absent` row of `commit_attributions` and not asked for again
+  until `ABSENT_COMMIT_FRESH_FOR_S` has passed; the constant’s comment in
+  `contributors.py` gives the reason for the bound.
+  An `absent` row never reaches the envelope: `attributions_by_oid` has no key for a
+  commit nothing is known of, and holds null only for one GitHub has and links to no
+  account. Both queries verify `viewer.login` and `asked_repository`, validate
   `website_url` and `html_url` on both write and cache read via `SafeHttpUrl`
   (`safe_http_url`), normalize avatar URLs at both sizes in `avatars.py`
   (`AVATAR_SIZES`, `AvatarUrl80`), bound text fields by JSON-escaped size, and commit
@@ -1255,16 +1261,56 @@ read-only caches.
   It computes a content-derived SHA-256 `revision` excluding `fetched_at` and `stale`,
   and serves a scoped ETag (`envelope_etag`).
 - **Pre-filtered refresh and dedicated profile clicks.** `POST contributors-refresh`
-  accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`) up to
-  `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable `resolved` OIDs, skips
-  `unlinked` OIDs and fresh profiles or tombstones within `CONTRIBUTOR_PROFILES_TTL_S`
-  unless `retry` is true, and answers `200` `not_due` without spending GraphQL points
-  when every target is already satisfied.
-  Batch refreshes run under `contributors_job_key`, while targeted single-profile
-  requests (`logins` of length 1 with no `sample_oids`) use a dedicated per-login
-  coordinator key (`contributors_login_job_key`), capped at `MAX_CONTRIBUTOR_LOGIN_JOBS`
-  (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
-  behind background batches.
+  accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`,
+  `selected`) up to `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable
+  `resolved` OIDs, skips `unlinked` OIDs, `absent` OIDs younger than
+  `ABSENT_COMMIT_FRESH_FOR_S`, and fresh profiles or tombstones within
+  `CONTRIBUTOR_PROFILES_TTL_S` unless `retry` is true, and answers `200` `not_due`
+  without spending GraphQL points when every target is already satisfied.
+  Batch refreshes run under `contributors_job_key`, while a reader’s choice of one
+  contributor, which the body states as `selected` beside exactly one login, uses a
+  dedicated per-login coordinator key (`contributors_login_job_key`), capped at
+  `MAX_CONTRIBUTOR_LOGIN_JOBS` (`429` `too_many`), and `readers_own` budget so clicking
+  a contributor never waits behind background batches.
+  The server never reads that choice off a body’s shape: a view’s automatic batch can
+  hold one login and no commit, and it waits for every hold an automatic ask waits for.
+- **A view asks for what its rows lack.** The Contributors tab and Overview’s Top
+  Contributors each keep one standing ask (`createIdentityAsk` in
+  `builtin_plugins/folder/contributors-model.js`) for the commits and logins their rows
+  still lack (`collectEnrichmentTargets`, the selected contributor’s first, so a capped
+  batch always names the row a reader chose).
+  A question is put once, and again only when the snapshot names another hold than the
+  answer to it did, so the answer to one POST never starts the next, and a view answered
+  with a failed job asks again when that job’s backoff lifts; nothing is sent while a
+  job runs or a hold stands.
+  A hold is noticed while it stands, so the backoff a reader’s failed Retry or Refresh
+  leaves is not missed, and those asks of the reader’s leave the standing ask as it is.
+  How an ask ended is what the projection says of that run (`refreshRun`,
+  [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
+  taken, a request that failed stays asked for the hold it was sent under, and only an
+  ask another overtook is forgotten and put again.
+  The handle’s state at that moment cannot say, because both surfaces hold one
+  projection and its subscribers are told before the asker is: read there, each view’s
+  failed request looked like the other’s ask on its way, and the two sent theirs again
+  without end. The view in view asks as the reader’s page; one kept behind another tab
+  asks `speculative`, from the share for work nobody is looking at, and asks afresh when
+  it comes into view, since a refusal from that share alone names no hold.
+  A batch that `joined` a running job was dropped, because a job reads only what its own
+  ask named, so the `"github-contributors"` source (`static/plugin-sdk-views.js`) sends
+  it again once a poll shows that job ended; a contributor’s own lookup joins only a job
+  for the same contributor.
+  Each such send follows a wait and spends one of the run’s polls
+  (`PROJECTION_MAX_POLLS`), so a repository that other pages keep busy ends the wait as
+  a job that never ends does, with the notice and Retry.
+  The browser keeps no record of which targets a job took: the server alone knows.
+  The `identities` parts of `tests/dom/contributors-session.js` and
+  `tests/dom/repo-pulse-session.js` run both surfaces against
+  `tests/dom/contributors-recorded-server.js`, which answers as these routes do, and the
+  `failures` part of the first mounts both on one projection and fails their requests.
+- **Unlinked is GitHub’s answer, never the lack of one.** A row reads **Unlinked** only
+  where `attributions_by_oid` holds null under its sample commit.
+  A row with no key there is `unknown` (`ContributorIdentity`): not asked yet, being
+  asked, held, failed, or a commit GitHub does not have, and it says nothing.
 
 ## Repository Activity and Release Notes
 
@@ -1396,10 +1442,13 @@ null when nothing names it.
   Under a hold the header standing paints nothing, and the Pulse panel, Activity, and
   Contributors say why with `refreshHoldText`, which words a rate limit as
   `rateLimitText` does.
-  Both take the envelope’s stamp and say its time as the reader’s clock does
-  (`nextAttemptTime`), so no surface formats it or prints the ISO string.
-  `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold, and
-  only an automatic one: the server alone judges a reader’s own ask, a contributor’s
+  The Contributors tab’s GitHub data is its rows’ accounts, and its snapshot is `stale`
+  on pull request counts alone, so it counts that data missing, and says a hold or a
+  failure with Retry, while rows wait for an answer and none shows one
+  (`describeContributorsView`). Both take the envelope’s stamp and say its time as the
+  reader’s clock does (`nextAttemptTime`), so no surface formats it or prints the ISO
+  string. `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold,
+  and only an automatic one: the server alone judges a reader’s own ask, a contributor’s
   targeted lookup among them.
 - **A hold is read again when it lifts.** `autoRefreshHeld` counts a hold only until its
   `retry_at` on the caller’s clock (the sources’ injectable `now`). Each GitHub source
@@ -1407,7 +1456,8 @@ null when nothing names it.
   again then, behind what it shows, while a surface holds it and the page is shown, and
   whenever a surface takes it; a hold that names no time (`self_ceiling`) is read again
   only then. An automatic ask the server held is not spent, so the read after a lift asks
-  again ([Revalidation](arch-object-model.md#revalidation)).
+  again ([Revalidation](arch-object-model.md#revalidation)). A view’s ask for its rows’
+  GitHub identities is not spent by a failed job either ([Contributors](#contributors)).
 
 ## Background Prefetch
 

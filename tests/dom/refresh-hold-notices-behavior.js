@@ -7,7 +7,8 @@
 // surface with nothing saved and with saved data on screen, stale or current. A paused
 // background update with data on screen is normal operation, so it says nothing; a hold
 // only explains data that is missing. The Pulls list (`describePulls`), whose envelope
-// names only a rate limit, meets that one. `tests/test_refresh_hold_notices.py` holds the
+// names only a rate limit, meets that one. The Contributors tab's rows meet every hold
+// with no account answered and with one. `tests/test_refresh_hold_notices.py` holds the
 // printed matrix to that.
 //
 //   node tests/dom/refresh-hold-notices-behavior.js
@@ -221,7 +222,57 @@ function said(notice) {
       }
     }
   }
-  process.stdout.write(`${JSON.stringify({ reasons, retryAt: RETRY_AT, matrix }, null, 2)}\n`);
+  // The Contributors tab's GitHub data is each row's account, and a snapshot is `stale` on
+  // pull request counts alone. So with rows GitHub has not answered for, a hold explains
+  // them as it explains missing data, and with one answered row it says nothing.
+  const answered = "1".repeat(40);
+  const authorRow = (id, oid) => ({
+    type: "contributor",
+    id,
+    title: id,
+    actor: { name: id, login: null, avatar_url: null, is_bot: false, contributor_id: id },
+    commits: 1,
+    coauthored_commits: 0,
+    share: 0.5,
+    is_bot: false,
+    emails_count: 1,
+    sample_commit_oid: oid,
+    sparkline: [],
+  });
+  const contributorsGitRows = {
+    ...contributorsGit,
+    rows: [authorRow("git:aaaaaaaaaaaa", answered), authorRow("git:bbbbbbbbbbbb", "2".repeat(40))],
+    totals: { contributors_total: 2, contributors_matching: 2, commits_default: 2, commits_all: 2 },
+  };
+  const contributorRows = [];
+  for (const reason of reasons) {
+    for (const identities of ["none", "some"]) {
+      const fields = heldFields(reason, true);
+      const { show, message } = said(
+        contributors.describeContributorsView(
+          contributorsGitRows,
+          {
+            state: "stale",
+            pulls_by_login: { someone: { open: 1, merged: 0, closed: 0, total: 1, reviews: null } },
+            attributions_by_oid: identities === "some" ? { [answered]: null } : {},
+            ...fields,
+          },
+          {},
+          { isGithub: true, nowMs: NOW_MS },
+        ).githubNotice,
+      );
+      contributorRows.push({
+        reason,
+        identities,
+        show,
+        message,
+        holdText: mb.refreshHoldText(fields.hold, NOW_MS),
+      });
+    }
+  }
+  process.stdout.write(
+    `${JSON.stringify({ reasons, retryAt: RETRY_AT, matrix, contributorRows }, null, 2)}\n`,
+  );
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

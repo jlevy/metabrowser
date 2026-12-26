@@ -178,7 +178,8 @@ def test_a_contributors_own_lookup_is_the_servers_to_hold(record: dict[str, Any]
     assert {entry["reason"] for entry in stories} == {"budget_floor", "rate_limit"}
     for entry in stories:
         posts = _posts(entry["taken"]["asked"])
-        assert [_body(post) for post in posts] == [{"logins": ["octocat"]}], entry
+        # The ask says a reader selected the contributor; a body's shape says nothing.
+        assert [_body(post) for post in posts] == [{"logins": ["octocat"], "selected": True}], entry
         assert posts[0].endswith("-> not_due" if entry["reason"] == "rate_limit" else "-> started")
 
 

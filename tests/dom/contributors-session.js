@@ -5,16 +5,23 @@
 // `mountCounterpart(corner, page, { view: "contributors" })` + `preferredView` on the exact
 // production sources.
 //
-// `node tests/dom/contributors-session.js` prints one JSON record;
-// `tests/test_contributors_session.py` holds it to invariants and
-// `tests/golden/cli-ui-contributors.tryscript.md` pins the transcript.
+// `node tests/dom/contributors-session.js` prints one JSON record, and
+// `node tests/dom/contributors-session.js identities` prints the stories of
+// `contributors-identity-stories.js`: what the tab asks GitHub about its rows' accounts,
+// and `node tests/dom/contributors-session.js failures` those of requests that fail, with
+// Overview's panel mounted beside the tab.
+// `tests/test_contributors_session.py` holds both to invariants and
+// `tests/golden/cli-ui-contributors.tryscript.md` pins the transcripts.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
+const { runFailureStories, runIdentityStories } = require("./contributors-identity-stories.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
+// Which record to print: the session's steps, or the `identities` or `failures` stories.
+const PART = process.argv[2] ?? "steps";
 
 const emitWarning = process.emitWarning;
 process.emitWarning = (warning, ...rest) => {
@@ -746,6 +753,21 @@ async function main() {
   const viewMod = await import(pathToFileURL(viewFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
 
+  if (PART === "identities" || PART === "failures") {
+    const tell = PART === "identities" ? runIdentityStories : runFailureStories;
+    const told = await tell({
+      assert,
+      createMiniDocument,
+      viewMod,
+      pulseMod,
+      gitEnv: SAMPLE_GIT_ENV,
+      gitDetail: SAMPLE_GIT_DETAIL,
+    });
+    process.stdout.write(`${JSON.stringify(told, null, 2)}\n`);
+    return;
+  }
+  assert.equal(PART, "steps", `unknown part ${PART}`);
+
   // ── Step 1: Pure contributors-model.js unification, sorting, filtering, profile, Overview merge ──
   {
     const mergedDefault = model.describeContributorsView(
@@ -802,6 +824,78 @@ async function main() {
       ],
       SAMPLE_GH_SNAPSHOT,
     );
+
+    // What GitHub has said of each row's account, and what the tab says while it has not.
+    // Pull request counts alone make a snapshot `stale`, with no identity in it.
+    const countsOnly = {
+      ...SAMPLE_GH_SNAPSHOT,
+      state: "stale",
+      freshness: "stale",
+      last_refresh: null,
+      attributions_by_oid: {},
+      attributions_by_git_id: {},
+      profiles: {},
+    };
+    const ceiling = { reason: "self_ceiling", retry_at: null };
+    const identityCase = (snapshot, options = {}) => {
+      const described = model.describeContributorsView(
+        SAMPLE_GIT_ENV,
+        snapshot,
+        { includeBots: true },
+        { isGithub: true, ...options },
+      );
+      return {
+        rows: described.rows.map((r) => `${r.name}: ${r.identity}`),
+        onTheirWay: described.identitiesPending,
+        notice: described.githubNotice.show
+          ? `${described.githubNotice.message} [${described.githubNotice.actionLabel}]`
+          : null,
+      };
+    };
+    const unknownBob = model
+      .describeContributorsView(SAMPLE_GIT_ENV, countsOnly, {}, { isGithub: true })
+      .rows.find((r) => r.id === "git:bbbbbbbbbbbb");
+    const identities = {
+      answered: identityCase(SAMPLE_GH_SNAPSHOT),
+      answeredWhileAsking: identityCase(SAMPLE_GH_SNAPSHOT, { githubInFlight: true }),
+      notAsked: identityCase(countsOnly),
+      beingAsked: identityCase(countsOnly, { githubInFlight: true }),
+      heldWithNoneShown: identityCase({ ...countsOnly, hold: ceiling }),
+      heldWithSomeShown: identityCase({ ...SAMPLE_GH_SNAPSHOT, hold: ceiling }),
+      failedWithNoneShown: identityCase({
+        ...countsOnly,
+        hold: { reason: "backoff", retry_at: "2024-12-09T00:01:00Z" },
+        last_refresh: {
+          outcome: "github_unavailable",
+          message: "GitHub answered HTTP 500",
+          reset_at: null,
+          at: "2024-12-09T00:00:00Z",
+        },
+      }),
+      notOnGitHub: model
+        .describeContributorsView(SAMPLE_GIT_ENV, null, { includeBots: true }, { isGithub: false })
+        .rows.map((r) => `${r.name}: ${r.identity}`),
+      profileLabel: {
+        unlinked: model.describeContributorProfile(
+          mergedDefault.rows.find((r) => r.id === "git:bbbbbbbbbbbb"),
+          null,
+          SAMPLE_GH_SNAPSHOT,
+          {},
+        ).identities.label,
+        unknown: model.describeContributorProfile(unknownBob, null, countsOnly, {}).identities
+          .label,
+      },
+      // A capped batch names the selected contributor's commit first.
+      cappedBatch: [
+        ...model.collectEnrichmentTargets(SAMPLE_GIT_ROWS, countsOnly, { maxBatch: 2 }).sampleOids,
+      ],
+      cappedBatchWithSelection: [
+        ...model.collectEnrichmentTargets(SAMPLE_GIT_ROWS, countsOnly, {
+          maxBatch: 2,
+          firstId: "git:dddddddddddd",
+        }).sampleOids,
+      ],
+    };
 
     const detailWithIds = {
       ...SAMPLE_GIT_DETAIL,
@@ -904,7 +998,7 @@ async function main() {
         shareLabel: r.shareLabel,
         gitIds: [...r.gitIds],
         emailsCount: r.emailsCount,
-        unlinked: r.unlinked,
+        identity: r.identity,
         isBot: r.isBot,
         sparklineCounts: [...r.sparklineCounts],
       })),
@@ -928,6 +1022,7 @@ async function main() {
         sampleOids: [...targets.sampleOids],
         logins: [...targets.logins],
       },
+      identities,
       profile: {
         id: profileClosed.id,
         avatarUrlLarge: profileClosed.avatarUrlLarge,

@@ -27,6 +27,7 @@ from metabrowser.builtin_plugins.github import (
     pull_list,
 )
 from metabrowser.builtin_plugins.github.contributors import (
+    ABSENT_COMMIT_FRESH_FOR_S,
     CONTRIBUTORS_ROUTE,
     MAX_CONTRIBUTOR_LOGIN_JOBS,
     MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES,
@@ -565,12 +566,26 @@ def test_tier_a_commit_attribution_immutability_unlinked_and_unpushed(
         ContributorsRefreshRequest(sample_oids=(OID_ALICE,), retry=True),
     )
 
-    # Unpushed commit was NOT cached as unlinked, so once pushed it resolves on auto refresh!
+    # The unpushed commit was NOT cached as unlinked. GitHub's answer that it has no such
+    # commit is kept for ABSENT_COMMIT_FRESH_FOR_S, so asking again at once spends nothing,
+    # though a reader's retry asks whatever is remembered.
     commits[OID_UNPUSHED] = {
         "oid": OID_UNPUSHED,
         "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
     }
     _gh(tmp_path, monkeypatch, contributor_profiles_entries(commits=commits))
+    assert not refresh_wanted(repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,)))
+    asyncio.run(refresh_contributors(repository, sample_oids=(OID_ALICE, OID_UNPUSHED)))
+    assert logged_gh_calls(tmp_path) == []
+    assert OID_UNPUSHED not in contributors_envelope(view)["attributions_by_oid"]
+    assert refresh_wanted(
+        repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,), retry=True)
+    )
+
+    # Once that time has passed, the commit pushed meanwhile resolves on an automatic refresh.
+    _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S - 1)
+    assert not refresh_wanted(repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,)))
+    _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S)
     assert refresh_wanted(repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,)))
     asyncio.run(refresh_contributors(repository, sample_oids=(OID_ALICE, OID_UNPUSHED)))
     assert logged_gh_calls(tmp_path) == [
@@ -600,6 +615,163 @@ def test_tier_a_commit_attribution_immutability_unlinked_and_unpushed(
         after["attributions_by_git_id"][contributor_id_for("Bob", "bob@example.com")] == "bob-dev"
     )
     assert "bob-dev" in after["profiles"]
+
+
+def test_absent_commit_answer_never_replaces_what_github_said_of_the_author(
+    repository: ListedRepository,
+) -> None:
+    """A commit GitHub no longer has says nothing new of an author it once answered for."""
+    reader = f"gh:{READER}"
+    t0 = utc_stamp(FETCHED_AT)
+    t1 = utc_stamp(FETCHED_AT + timedelta(seconds=1))
+    t2 = utc_stamp(FETCHED_AT + timedelta(seconds=2))
+    answer = {
+        "viewer": {"login": READER},
+        "repository": {"id": "R_demo", "nameWithOwner": "octo/demo", "c0": None},
+    }
+    # GitHub answered null for the first commit and nothing at all for the second.
+    absent, _profiles = parse_commit_profiles(
+        answer,
+        requested_oids=(OID_UNPUSHED, OID_ALICE_2),
+        expected_login=READER,
+        fetched_at=t0,
+        repository_id="R_demo",
+    )
+    assert absent == [
+        CommitAttributionWrite(
+            oid=OID_UNPUSHED, login=None, email_hash="", status="absent", resolved_at=t0
+        )
+    ]
+
+    def publish(*writes: CommitAttributionWrite, at: str) -> None:
+        assert publish_contributors(
+            repository,
+            reader=reader,
+            attributions=writes,
+            profiles=(),
+            stamp=PullRefreshStamp(outcome="succeeded", at=at, reader=reader),
+        )
+
+    def absent_at(oid: str, at: str) -> CommitAttributionWrite:
+        return CommitAttributionWrite(
+            oid=oid, login=None, email_hash="", status="absent", resolved_at=at
+        )
+
+    publish(
+        CommitAttributionWrite(
+            oid=OID_ALICE,
+            login="octocat",
+            email_hash=hash_email("alice@example.com"),
+            status="resolved",
+            resolved_at=t0,
+        ),
+        CommitAttributionWrite(
+            oid=OID_UNLINKED,
+            login=None,
+            email_hash=hash_email("bob@example.com"),
+            status="unlinked",
+            resolved_at=t0,
+        ),
+        absent_at(OID_UNPUSHED, t0),
+        at=t0,
+    )
+    publish(
+        absent_at(OID_ALICE, t1),
+        absent_at(OID_UNLINKED, t1),
+        absent_at(OID_UNPUSHED, t1),
+        at=t1,
+    )
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+    env = contributors_envelope(view)
+    # The envelope has no key for the absent commit: only a confirmed answer is `null`.
+    assert env["attributions_by_oid"] == {OID_ALICE: "octocat", OID_UNLINKED: None}
+    assert env["attributions_by_git_id"] == {
+        contributor_id_for("Alice", "alice@example.com"): "octocat"
+    }
+
+    # The commit, pushed, replaces the absent answer with the author GitHub names.
+    publish(
+        CommitAttributionWrite(
+            oid=OID_UNPUSHED,
+            login="octocat",
+            email_hash=hash_email("alice@example.com"),
+            status="resolved",
+            resolved_at=t2,
+        ),
+        at=t2,
+    )
+    assert contributors_envelope(view)["attributions_by_oid"][OID_UNPUSHED] == "octocat"
+
+
+def test_commit_github_lacks_is_asked_for_once_a_freshness_window_through_the_route(
+    pull_origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unpushed sample commit costs one query a window, and delays no other commit."""
+    home = tmp_path / "home"
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    _gh(tmp_path, monkeypatch, contributor_profiles_entries(pull_origin))
+    topic, base = pull_origin["topic"], pull_origin["base"]
+
+    def asked_github() -> list[str]:
+        return [call for call in logged_gh_calls(tmp_path) if "contributor-commits" in call]
+
+    with _serving(checkout) as client:
+
+        def ask(**body: Any) -> str:
+            answer = client.post(
+                "/api/plugin/github/contributors-refresh",
+                json=body,
+                headers={"origin": "http://testserver"},
+            )
+            assert answer.status_code in (200, 202)
+            return str(answer.json()["refresh"])
+
+        # The first batch names the unpushed commit beside a pushed one: one query.
+        assert ask(sample_oids=[OID_UNPUSHED, topic]) == "started"
+        first = _wait_for_settle(client)
+        assert first["attributions_by_oid"] == {topic: "octocat"}
+        assert asked_github() == [f"gh api graphql contributor-commits oids={OID_UNPUSHED},{topic}"]
+
+        # Asked for alone, at once: GitHub's answer is remembered, so no job and no query.
+        assert ask(sample_oids=[OID_UNPUSHED]) == "not_due"
+        assert ask(sample_oids=[OID_UNPUSHED], speculative=True) == "not_due"
+        assert asked_github() == []
+
+        # Asked for beside a commit that is due, the query names the due commit alone.
+        assert ask(sample_oids=[OID_UNPUSHED, base]) == "started"
+        second = _wait_for_settle(client)
+        assert second["attributions_by_oid"] == {topic: "octocat", base: None}
+        assert asked_github() == [f"gh api graphql contributor-commits oids={base}"]
+
+        # A reader's retry asks whatever is remembered.
+        assert ask(sample_oids=[OID_UNPUSHED], retry=True) == "started"
+        _wait_for_settle(client)
+        assert asked_github() == [f"gh api graphql contributor-commits oids={OID_UNPUSHED}"]
+
+        # Pushed, the commit is still not asked for inside the window, and resolves after it.
+        pushed = contributor_profiles_entries(
+            commits={
+                OID_UNPUSHED: {
+                    "oid": OID_UNPUSHED,
+                    "author": {
+                        "email": "carol@example.com",
+                        "name": "Carol",
+                        "user": contributor_user_node("maintainer", name="Repo Maintainer"),
+                    },
+                }
+            }
+        )
+        _gh(tmp_path, monkeypatch, pushed)
+        _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S - 1)
+        assert ask(sample_oids=[OID_UNPUSHED]) == "not_due"
+        assert asked_github() == []
+        _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S)
+        assert ask(sample_oids=[OID_UNPUSHED]) == "started"
+        resolved = _wait_for_settle(client)
+        assert resolved["attributions_by_oid"][OID_UNPUSHED] == "maintainer"
+        assert asked_github() == [f"gh api graphql contributor-commits oids={OID_UNPUSHED}"]
 
 
 def test_repository_owner_handles_deleted_bot_and_org_without_aborting_batch(
@@ -1161,7 +1333,9 @@ def test_rate_hold_and_gh_budget_lanes_and_speculative_share(
     assert not refresh_wanted(
         repository, ContributorsRefreshRequest(sample_oids=(OID_ALICE,), retry=True)
     )
-    assert not refresh_wanted(repository, ContributorsRefreshRequest(logins=("octocat",)))
+    assert not refresh_wanted(
+        repository, ContributorsRefreshRequest(logins=("octocat",), selected=True)
+    )
 
     # Once hold expires, below GraphQL BACKGROUND_FLOOR blocks automatic & speculative,
     # while explicit retry AND targeted single-profile click bypass the floor!
@@ -1182,7 +1356,12 @@ def test_rate_hold_and_gh_budget_lanes_and_speculative_share(
     assert refresh_wanted(
         repository, ContributorsRefreshRequest(sample_oids=(OID_ALICE,), retry=True)
     )
-    assert refresh_wanted(repository, ContributorsRefreshRequest(logins=("octocat",)))
+    assert refresh_wanted(
+        repository, ContributorsRefreshRequest(logins=("octocat",), selected=True)
+    )
+    # A view's batch that holds one login and no commit is still an automatic ask: only
+    # the request saying a reader selected the contributor passes the floor.
+    assert not refresh_wanted(repository, ContributorsRefreshRequest(logins=("octocat",)))
 
     # Above floor, exhausting SPECULATIVE_CORE_PER_HOUR blocks speculative=True while admitting
     # visible automatic batch (speculative=False)!
@@ -1618,6 +1797,12 @@ def test_routes_post_sha256_batch_over_1024_bytes_etag_304_and_unchanged_revisio
             {"unknown": True},
             {"retry": "yes"},
             {"speculative": 1},
+            {"selected": "yes"},
+            # A reader selects one contributor: one login, no commit, never speculative.
+            {"selected": True},
+            {"selected": True, "logins": ["octocat", "maintainer"]},
+            {"selected": True, "logins": ["octocat"], "sample_oids": [sha256_oids[0]]},
+            {"selected": True, "logins": ["octocat"], "speculative": True},
             {"sample_oids": "not-a-list"},
             {"sample_oids": ["short"]},
             {"logins": ["bad/name"]},
@@ -1782,12 +1967,25 @@ def test_targeted_single_profile_click_uses_dedicated_key_and_readers_own_budget
             headers={"origin": "http://testserver"},
         )
         assert batch_2.status_code == 202 and batch_2.json()["refresh"] == "joined"
+        # An ask that joins is shown the job it joined, which a page follows to its end
+        # before it sends an ask that job dropped again (`github-contributors` in
+        # static/plugin-sdk-views.js).
+        assert batch_2.json()["contributors"]["refreshing"] is True
+
+        # So does a batch of one login and no commit: its shape does not make it a click.
+        batch_3 = client.post(
+            "/api/plugin/github/contributors-refresh",
+            json={"logins": ["maintainer"]},
+            headers={"origin": "http://testserver"},
+        )
+        assert batch_3.status_code == 202 and batch_3.json()["refresh"] == "joined"
+        assert batch_3.json()["contributors"]["refreshing"] is True
 
         # Meanwhile, an explicit targeted single-profile click uses its OWN coordinator key
         # (does NOT join or starve behind the background batch) and runs as readers_own/visible!
         click = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": ["maintainer"]},
+            json={"logins": ["maintainer"], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert click.status_code == 202 and click.json()["refresh"] == "started"
@@ -1827,7 +2025,7 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
         for handle in handles[:MAX_CONTRIBUTOR_LOGIN_JOBS]:
             res = client.post(
                 "/api/plugin/github/contributors-refresh",
-                json={"logins": [handle]},
+                json={"logins": [handle], "selected": True},
                 headers={"origin": "http://testserver"},
             )
             assert res.status_code == 202 and res.json()["refresh"] == "started"
@@ -1835,15 +2033,16 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
         # Re-requesting an already-running login still joins (202).
         joined = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": [handles[0]]},
+            json={"logins": [handles[0]], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert joined.status_code == 202 and joined.json()["refresh"] == "joined"
+        assert joined.json()["contributors"]["refreshing"] is True
 
         # Another distinct targeted login past MAX_CONTRIBUTOR_LOGIN_JOBS is refused with 429 too_many.
         refused = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]]},
+            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert refused.status_code == 429
@@ -1861,7 +2060,7 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
         # Once previous targeted jobs have finished, a new targeted login starts cleanly (202).
         after_free = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]]},
+            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert after_free.status_code == 202 and after_free.json()["refresh"] == "started"
@@ -1905,7 +2104,7 @@ def test_superseded_targeted_login_done_callback_preserves_newer_task(
         monkeypatch.setattr(contributors, "refresh_contributors", _gated_refresh)
         coordinator = RefreshCoordinator()
         view = ContributorsView(repository=repository, coordinator=coordinator, refreshing=False)
-        ask = ContributorsRefreshRequest(logins=("maintainer",))
+        ask = ContributorsRefreshRequest(logins=("maintainer",), selected=True)
         key = contributors_login_job_key(repository.source, "maintainer")
 
         assert contributors.start_refresh(view, ask, wanted=True) == "started"
@@ -2262,12 +2461,30 @@ def test_effective_batch_logins_scopes_global_aliases_to_repo_commit_attribution
     assert "shadowed-global-login" not in scoped_logins
 
     # Targeted single-profile clicks never get expanded with alias logins.
-    targeted_ask = ContributorsRefreshRequest(sample_oids=(), logins=("clicked-login",))
+    targeted_ask = ContributorsRefreshRequest(
+        sample_oids=(), logins=("clicked-login",), selected=True
+    )
     assert targeted_ask.is_targeted_login is True
     assert (
         contributors._effective_batch_logins(repo, targeted_ask)  # pyright: ignore[reportPrivateUsage]
         == ("clicked-login",)
     )
+    # The same login asked for as a batch is one: the request's shape decides nothing.
+    batch_of_one = ContributorsRefreshRequest(logins=("clicked-login",))
+    assert batch_of_one.is_targeted_login is False
+    assert contributors._effective_batch_logins(repo, batch_of_one)[0] == "clicked-login"  # pyright: ignore[reportPrivateUsage]
+    assert len(contributors._effective_batch_logins(repo, batch_of_one)) > 1  # pyright: ignore[reportPrivateUsage]
+    # Only a request for exactly one contributor can say a reader selected them.
+    for sample_oids, logins, speculative in (
+        ((), (), False),
+        ((), ("one", "two"), False),
+        ((OID_ALICE,), ("one",), False),
+        ((), ("one",), True),
+    ):
+        with pytest.raises(ValueError, match="selected"):
+            ContributorsRefreshRequest(
+                sample_oids=sample_oids, logins=logins, speculative=speculative, selected=True
+            )
 
 
 def test_sqlite_issues_join_explain_query_plan_and_recent_issues(

@@ -1487,6 +1487,162 @@ async function main() {
     });
   }
 
+  // 15. refreshRun(): a caller is told how its own run ended, never rejected, whatever the
+  // handle shows by the time it hears. The projection tells its subscribers of a failure
+  // first, and one of them may start the next run there: `whenTold` is what the handle
+  // showed as each caller heard. A caller that read the handle instead took another's
+  // request for the end of its own.
+  {
+    const store = runtime.createObjectStore();
+    /** @type {Map<string, {resolve: (value: unknown) => void, reject: (error: unknown) => void}>} */
+    const requests = new Map();
+    /** @type {string[]} */
+    const sent = [];
+    store.registerProjection("asked", () => ({
+      scope: "repository",
+      read: () => ({ answer: "read" }),
+      refresh(options) {
+        // A restart refreshes with no options.
+        const ask = /** @type {{ask?: string} | undefined} */ (options)?.ask ?? "the restart's";
+        sent.push(ask);
+        return new Promise((resolve, reject) => requests.set(ask, { resolve, reject }));
+      },
+    }));
+    const handle = store.projection({ name: "asked" });
+    await turn();
+    /** What a caller hears of its run, with what the handle showed as it heard. */
+    const hear = (promise) =>
+      promise.then(
+        (run) => ({
+          ended: run.ended,
+          ...(run.ended === "applied" ? { snapshot: run.snapshot } : {}),
+          ...(run.ended === "failed" ? { error: run.error.message } : {}),
+          whenTold: {
+            freshness: handle.freshness(),
+            error: handle.error()?.message ?? null,
+            value: handle.get(),
+          },
+        }),
+        (error) => ({ rejected: error?.message ?? String(error) }),
+      );
+    const answer = (ask, value) => requests.get(ask).resolve(value);
+    const fail = (ask, message, name = "Error") => {
+      const error = new Error(message);
+      error.name = name;
+      requests.get(ask).reject(error);
+    };
+    const stories = {};
+
+    {
+      const told = hear(handle.refreshRun({ ask: "applied" }));
+      await turn();
+      answer("applied", { answer: "applied" });
+      stories["its answer is taken"] = await told;
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "failed" }));
+      await turn();
+      fail("failed", "no answer");
+      stories["its request fails"] = await told;
+    }
+    {
+      // Another caller on the same projection asks as soon as it is told of the failure,
+      // as a second view does.
+      /** @type {Promise<unknown> | null} */
+      let next = null;
+      const unsubscribe = handle.subscribe(() => {
+        if (next === null && handle.error()) {
+          next = hear(handle.refreshRun({ ask: "the next ask" }));
+        }
+      });
+      const told = hear(handle.refreshRun({ ask: "fails first" }));
+      await turn();
+      fail("fails first", "no answer");
+      stories["its request fails, and a subscriber asks next"] = await told;
+      unsubscribe();
+      await turn();
+      fail("the next ask", "no answer either");
+      stories["the subscriber's ask fails after it"] = await next;
+    }
+    {
+      const overtaken = hear(handle.refreshRun({ ask: "overtaken, then answered" }));
+      await turn();
+      const overtaking = hear(handle.refreshRun({ ask: "overtaking" }));
+      await turn();
+      answer("overtaken, then answered", { answer: "late" });
+      stories["another ask overtakes it, and its answer comes late"] = await overtaken;
+      answer("overtaking", { answer: "overtaking" });
+      stories["the ask that overtook it"] = await overtaking;
+    }
+    {
+      const overtaken = hear(handle.refreshRun({ ask: "overtaken, then failed" }));
+      await turn();
+      const overtaking = hear(handle.refreshRun({ ask: "overtaking again" }));
+      await turn();
+      fail("overtaken, then failed", "late failure");
+      stories["another ask overtakes it, and its request fails late"] = await overtaken;
+      answer("overtaking again", { answer: "overtaking again" });
+      await overtaking;
+    }
+    {
+      // A second handle on the projection asks the same while the first ask is on its way.
+      const other = store.projection({ name: "asked" });
+      const before = sent.length;
+      const first = hear(handle.refreshRun({ ask: "shared" }));
+      const joined = hear(other.refreshRun({ ask: "shared" }));
+      // `refresh()` of the same run still rejects, as it always has.
+      const legacy = other.refresh({ ask: "shared" }).then(
+        () => "resolved",
+        (error) => `rejected: ${error.message}`,
+      );
+      await turn();
+      fail("shared", "no answer");
+      stories["two callers share one run"] = {
+        requests: sent.length - before,
+        first: await first,
+        joined: await joined,
+        refresh: await legacy,
+      };
+      other.release();
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "aborted" }));
+      await turn();
+      fail("aborted", "The operation was aborted.", "AbortError");
+      stories["its request is aborted"] = await told;
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "restarted" }));
+      await turn();
+      const restarted = store.restartProjections(["asked"]);
+      await turn();
+      answer("restarted", { answer: "from before the restart" });
+      stories["a restart overtakes it"] = await told;
+      answer("the restart's", { answer: "restarted" });
+      await restarted;
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "invalidated" }));
+      await turn();
+      store.invalidateScope("repository");
+      await turn();
+      answer("invalidated", { answer: "from before the invalidation" });
+      stories["an invalidation overtakes it"] = await told;
+    }
+    {
+      const released = store.projection({ name: "asked" });
+      released.release();
+      const before = sent.length;
+      const run = await released.refreshRun({ ask: "after release" });
+      stories["its handle was released"] = { ended: run.ended, requests: sent.length - before };
+    }
+    handle.release();
+    steps.push({
+      step: "refreshRun tells each caller how its own run ended",
+      stories,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

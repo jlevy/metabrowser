@@ -3,9 +3,10 @@
 // deterministic panel ordering (`overview-registry.js`), and the `Repository Pulse`
 // Overview panel (`RP-1 = B`, `repo-pulse-panel.js`) on exact production sources.
 //
-// `node tests/dom/repo-pulse-session.js` prints one JSON record;
-// `tests/test_repo_pulse_session.py` holds it to invariants and
-// `tests/golden/cli-ui-repo-pulse.tryscript.md` pins the transcript.
+// `node tests/dom/repo-pulse-session.js` prints one JSON record, and
+// `node tests/dom/repo-pulse-session.js identities` prints Overview's asks about its top
+// contributors' GitHub accounts as stories. `tests/test_repo_pulse_session.py` holds both
+// to invariants and `tests/golden/cli-ui-repo-pulse.tryscript.md` pins the transcripts.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -13,8 +14,11 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
+const recorded = require("./contributors-recorded-server.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
+// Which record to print: the session's steps, or the `identities` stories.
+const PART = process.argv[2] ?? "steps";
 
 // The folder plugin's ES modules have no package.json saying they are modules, which the
 // browser never asks about. Keep Node's checkout-specific warning out of the transcript.
@@ -216,12 +220,15 @@ function createMiniDocument(rootKind = "git") {
       },
       closest(selector) {
         const clsMatch = /^\.([a-zA-Z0-9_-]+)$/.exec(selector);
-        if (!clsMatch) {
+        const attrMatch = /^\[([a-zA-Z0-9_-]+)\]$/.exec(selector);
+        if (!clsMatch && !attrMatch) {
           return null;
         }
         let cur = node;
         while (cur) {
-          if (cur.classList?.contains?.(clsMatch[1])) {
+          if (
+            clsMatch ? cur.classList?.contains?.(clsMatch[1]) : cur.hasAttribute?.(attrMatch[1])
+          ) {
             return cur;
           }
           cur = cur.parentNode;
@@ -327,6 +334,240 @@ async function waitUntil(predicate, label, timeoutMs = 5000) {
   await turn();
 }
 
+/**
+ * Overview's standing ask for its top contributors' GitHub identities, as stories.
+ *
+ * The production panel, store, and `github-contributors` source run against the recorded
+ * contributors server on its recorded clock (`contributors-recorded-server.js`). Each
+ * scene prints the requests since the one before and the Top Contributors rows.
+ */
+async function overviewIdentityStories(sandbox, pulseMod) {
+  const { ALICE, BOB, FAE, FRESHNESS_WINDOW_MS, T0, gitIdOf, settle } = recorded;
+  const topContributor = (name, oid, commits, share) => ({
+    type: "contributor",
+    id: gitIdOf(oid),
+    href: `/view/#contributor=${gitIdOf(oid)}`,
+    title: name,
+    updated_at: "2026-12-18T10:00:00Z",
+    actor: { name, login: null, avatar_url: null },
+    commits,
+    share,
+    last_commit_at: "2026-12-18T10:00:00Z",
+    sample_commit_oid: oid,
+  });
+  const pulse = {
+    is_repo: true,
+    generation: "g-identities",
+    scope: "default",
+    window: "all",
+    default_branch: "main",
+    progress: { state: "ready", commits_scanned: 12, truncated: false },
+    totals: { commits_default: 12, commits_all: 12, branches: 1, tags: 0, contributors_total: 3 },
+    timeframe: {
+      first_commit_at: "2026-11-23T09:00:00Z",
+      last_commit_at: "2026-12-18T10:00:00Z",
+    },
+    cadence: { unit: "week", buckets: [] },
+    active_branches: [],
+    top_contributors: [
+      topContributor("Alice", ALICE, 7, 0.5833),
+      topContributor("Bob", BOB, 3, 0.25),
+      topContributor("Fae", FAE, 2, 0.1667),
+    ],
+  };
+
+  /**
+   * Mount the panel in an Overview tab of its own, in view unless *inView* is false,
+   * against a server *prepare* has set up.
+   */
+  async function openOverview({ inView = true } = {}, prepare = () => {}) {
+    const clock = recorded.createRecordedClock();
+    const idDoc = createMiniDocument("git");
+    const idSandbox = createSdkSandbox({
+      document: idDoc,
+      Date: clock.Date,
+      METABROWSER_REPOSITORY_CONTEXT: sandbox.METABROWSER_REPOSITORY_CONTEXT,
+    });
+    const server = recorded.createContributorsServer(clock, recorded.knownToGitHub());
+    prepare(server);
+    const idStoreApi = idSandbox.MetabrowserObjectStore;
+    const idStore = idStoreApi.createObjectStore({
+      getScope: () => ({ revision: "rev-identities", repository: "github.com/octo/demo" }),
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      isVisible: () => true,
+      whenVisible: () => () => {},
+    });
+    idStoreApi.registerPulseProjections(idStore, {
+      fetch: async (url, init = {}) => {
+        const answer = await server.fetch(url, init);
+        if (answer !== null) {
+          return answer;
+        }
+        return String(url).startsWith("/api/git/pulse?")
+          ? makeResponse(200, pulse)
+          : makeResponse(500, { error: "not under test" });
+      },
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+    });
+    const previous = { window: globalThis.window, document: globalThis.document };
+    globalThis.window = idSandbox;
+    globalThis.document = idDoc;
+    // The shell says which tab is in view (`setActiveView` in view-composition.js).
+    const tabContent = idDoc.createElement("div");
+    tabContent.setAttribute("data-tab-content", "overview");
+    const panelEl = idDoc.createElement("div");
+    tabContent.append(panelEl);
+    const show = async (active) => {
+      idSandbox.MetabrowserViewState.setActive(tabContent, active);
+      await settle();
+    };
+    await show(inView);
+    const panelHandle = pulseMod.mountRepoPulsePanel(
+      panelEl,
+      { path: "" },
+      { root: true, isGithub: true },
+      Object.assign(Object.create(idSandbox.metabrowser), {
+        objects: idStore,
+        fileCatalog: {
+          snapshot: () => ({ complete: true, files: [] }),
+          subscribe: () => () => {},
+        },
+      }),
+      {},
+    );
+    await settle();
+    return {
+      clock,
+      server,
+      show,
+      /** The page's own Refresh, as the shell calls it on the view in front. */
+      async refresh() {
+        void panelHandle.refresh();
+        await settle();
+      },
+      look: (when) => ({
+        when,
+        inView: idSandbox.MetabrowserViewState.isActive(tabContent),
+        asked: server.asked(),
+        rows: panelEl.querySelectorAll(".repo-pulse-contributor-row").map((row) => {
+          const login = row.querySelector(".repo-pulse-contributor-login");
+          return [row.querySelector(".actor-name")?.textContent, !login.hidden && login.textContent]
+            .filter(Boolean)
+            .join(" ");
+        }),
+      }),
+      close() {
+        panelHandle.dispose();
+        globalThis.window = previous.window;
+        globalThis.document = previous.document;
+      },
+    };
+  }
+
+  const identityStories = [];
+  const tell = async (story, opening, scenesOf) => {
+    const overview = await openOverview(...opening);
+    const scenes = [];
+    try {
+      await scenesOf(overview, scenes);
+    } finally {
+      overview.close();
+    }
+    identityStories.push({ story, scenes });
+  };
+
+  await tell("in view, Overview asks as the reader's page", [], async (overview, scenes) => {
+    scenes.push(overview.look("Overview opens"));
+    await overview.clock.advance(2500);
+    scenes.push(overview.look("GitHub has answered"));
+  });
+
+  await tell(
+    "a job fails, and Overview asks again when the backoff lifts",
+    [
+      {},
+      (server) => {
+        server.githubDown = true;
+      },
+    ],
+    async (overview, scenes) => {
+      await overview.clock.advance(2500);
+      scenes.push(overview.look("Overview opens and its job fails"));
+      overview.server.githubDown = false;
+      await overview.clock.moveTo(T0 + 2000 + FRESHNESS_WINDOW_MS - 1000);
+      scenes.push(overview.look("a second before the backoff lifts"));
+      await overview.clock.advance(3500);
+      scenes.push(overview.look("the backoff lifts"));
+    },
+  );
+
+  await tell(
+    "a reader's Refresh is the ask: Overview puts no question of its own after it",
+    [{}],
+    async (overview, scenes) => {
+      await overview.clock.advance(2500);
+      scenes.push(overview.look("GitHub has answered"));
+      await overview.refresh();
+      await overview.clock.advance(2500);
+      scenes.push(overview.look("the reader refreshes the page"));
+    },
+  );
+
+  {
+    /** @type {() => void} */
+    let arrive = () => {};
+    await tell(
+      "Overview's ask gets no answer, then the reader's Refresh fails at GitHub: Overview asks again when that backoff lifts",
+      [
+        {},
+        (server) => {
+          arrive = server.delayNextPost();
+        },
+      ],
+      async (overview, scenes) => {
+        overview.server.lost = "no answer";
+        arrive();
+        await settle();
+        scenes.push(overview.look("the server stops as Overview asks"));
+        overview.server.lost = null;
+        overview.server.githubDown = true;
+        await overview.refresh();
+        await overview.clock.advance(2500);
+        scenes.push(
+          overview.look("the server is back and GitHub is not: the reader refreshes the page"),
+        );
+        overview.server.githubDown = false;
+        await overview.clock.moveTo(T0 + 2000 + FRESHNESS_WINDOW_MS + 3500);
+        scenes.push(overview.look("the backoff lifts"));
+      },
+    );
+  }
+
+  await tell(
+    "behind another tab Overview asks speculatively, and in view as the reader's page",
+    [
+      { inView: false },
+      (server) => {
+        server.shareSpent = true;
+      },
+    ],
+    async (overview, scenes) => {
+      scenes.push(
+        overview.look("Overview is kept behind another tab, the speculative share spent"),
+      );
+      await overview.show(true);
+      await overview.clock.advance(2500);
+      scenes.push(overview.look("the reader opens Overview"));
+    },
+  );
+
+  return identityStories;
+}
+
 async function main() {
   const doc = createMiniDocument("git");
   const windowListeners = new Map();
@@ -366,6 +607,13 @@ async function main() {
   const overviewMod = await import(pathToFileURL(overviewFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
   const timelineMod = await import(pathToFileURL(timelineChartFile).href);
+
+  if (PART === "identities") {
+    const stories = await overviewIdentityStories(sandbox, pulseMod);
+    process.stdout.write(`${JSON.stringify({ stories }, null, 2)}\n`);
+    return;
+  }
+  assert.equal(PART, "steps", `unknown part ${PART}`);
 
   const vh = sandbox.MetabrowserViewHeader;
   const storeApi = sandbox.MetabrowserObjectStore;

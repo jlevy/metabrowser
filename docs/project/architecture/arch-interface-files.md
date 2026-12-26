@@ -624,6 +624,17 @@ tab and request none of its scripts, styles, or contributor routes.
   profile lookups and collapsible **Merged Git identities** disclosure (email addresses
   stay hidden until expanded via `include_identities=1`). Local-only Git repositories
   render offline with zero GitHub requests and no error banner.
+- **What a row says of its GitHub account.** A row carries its login once GitHub has
+  named one, and **Unlinked** only on GitHub’s own answer that its commit’s author has
+  no account. A row GitHub has not answered for says nothing, whether it is not asked
+  yet, being asked, held, failed, or a commit GitHub does not have
+  (`ContributorIdentity` in `contributors-model.js`). While GitHub is being asked, one
+  mark in the heading’s status slot says identities are on their way, and it is out of
+  the flow, so its arrival moves nothing.
+  While the tab waits with no account on screen it says why and offers Retry, as Pulse
+  and Activity do. The tab in view asks as the reader’s page and asks afresh each time it
+  comes into view; [Contributors](arch-plugin-github.md#contributors) says when it asks
+  and what the server remembers.
 - **Overview drill-down and counterpart routing.** In `Pulse Overview` (`repo.pulse`),
   Overview Top Contributors applies the same GitHub identity merge
   (`mergeOverviewTopContributors`), offers **All contributors** to open `Contributors`

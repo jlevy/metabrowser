@@ -29,6 +29,7 @@ before: >-
   OID2=$(git -C checkout rev-list --reverse HEAD | sed -n '2p') &&
   printf '{"sample_oids":["%s","%s"],"logins":["maintainer","deleted-ghost","dependabot[bot]","octo-org"]}\n' "$OID1" "$OID2" > refresh.json &&
   printf '{"sample_oids":["%s","%s"],"logins":["octocat","maintainer","deleted-ghost","dependabot[bot]","octo-org"]}\n' "$OID1" "$OID2" > refresh-fresh.json &&
+  printf '{"sample_oids":["cccccccccccccccccccccccccccccccccccccccc"]}\n' > refresh-unpushed.json &&
   uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
   --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --contributors-fake-gh
 ---
@@ -487,6 +488,40 @@ status: 200
   },
   "status_route": "/api/plugin/github/contributors"
 }
+? 0
+```
+
+## Test: a commit GitHub does not have is asked for once, then remembered
+
+GitHub answers `null` for a commit it does not have, as it does for one not pushed yet.
+The first ask starts a job that spends one query on it.
+The second, inside `ABSENT_COMMIT_FRESH_FOR_S`, answers `not_due` with no `gh` on
+`PATH`, and the envelope still has no key for the commit: `null` there means GitHub
+knows the commit and links its author to no account.
+
+```console
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/contributors-refresh -C checkout --cache-dir home --config-dir config --data refresh-unpushed.json > unpushed-first.json
+? 0
+```
+
+```console
+$ grep '"refresh"' unpushed-first.json
+  "refresh": "started",
+? 0
+```
+
+```console
+$ metab api /api/plugin/github/contributors-refresh -C checkout --cache-dir home --config-dir config --data refresh-unpushed.json > unpushed-again.json
+? 0
+```
+
+```console
+$ sed -n '/"refresh"/p;/"attributions_by_oid"/,/}/p' unpushed-again.json
+  "refresh": "not_due",
+    "attributions_by_oid": {
+      "56ebaaca2e3628fae22d6d1f654757243341b3e7": "octocat",
+      "84f21876b8ec5638ec2c486c9716b4362b5315a5": null
+    },
 ? 0
 ```
 

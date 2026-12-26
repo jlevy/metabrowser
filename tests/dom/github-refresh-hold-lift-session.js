@@ -133,7 +133,7 @@ const response = (status, body) => ({
 /**
  * The recorded server: it holds every automatic ask until `holdUntil` on its own clock
  * (`lagMs` behind the session's), or always `holdAheadMs` past its clock, and every
- * speculative one once `speculativeSpent`. A reader's retry and a contributor's targeted
+ * speculative one once `speculativeSpent`. A reader's retry and a contributor's `selected`
  * lookup pass every hold but a rate limit, as `bypasses_floor` does. Every envelope names
  * the hold the page's own automatic ask would meet, and the log says how each POST was
  * answered. The next `failedReads` reads answer 503.
@@ -194,9 +194,7 @@ function createWorld() {
       return response(200, envelope(name, { fresh: refreshed.has(name), hold: automaticHold() }));
     }
     const { key } = ROUTES[name];
-    const readersOwn =
-      body?.retry === true ||
-      (body?.speculative !== true && !body?.sample_oids && body?.logins?.length === 1);
+    const readersOwn = body?.retry === true || body?.selected === true;
     const held =
       body?.speculative === true && server.speculativeSpent
         ? { reason: "self_ceiling", retry_at: null }

@@ -25,8 +25,8 @@ to the same ``(source, reader)``.
 ``POST /api/plugin/github/contributors-refresh`` starts or joins single-flight refresh
 jobs behind :class:`~metabrowser.mirror_refresh.RefreshCoordinator`, :mod:`.gh_budget`,
 and :mod:`.gh_lanes`, using dedicated per-login coordinator keys (capped at
-:data:`MAX_CONTRIBUTOR_LOGIN_JOBS`) for targeted single-profile clicks so user clicks
-never starve behind background batches.
+:data:`MAX_CONTRIBUTOR_LOGIN_JOBS`) for targeted single-profile clicks, which the request
+states as ``selected``, so user clicks never starve behind background batches.
 """
 
 from __future__ import annotations
@@ -142,6 +142,17 @@ MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES: Final = 4096
 # click is refused ``too_many`` (429) so request-supplied logins cannot spawn unbounded
 # concurrent ``readers_own`` tasks while already-running logins still join cleanly.
 MAX_CONTRIBUTOR_LOGIN_JOBS: Final = 8
+# How long GitHub's answer that it has no such commit is kept before the commit is asked
+# for again (an ``absent`` row of ``commit_attributions``). A sample commit GitHub lacks is
+# one not pushed yet, and without the answer every view of a page asked for it again:
+# opening Overview and then Contributors on a six-author fixture sent four queries that
+# named one unpushed commit, a GraphQL point and a job each, and the tab's other authors
+# waited behind them (real server, fake ``gh``, 2026-12-25). The answer changes when the
+# commit is pushed, the event ``FRESHNESS_WINDOW_S`` is sized for, so that window bounds
+# it: inside one the views of a page share one answer, and a reader who pushes and looks
+# again a minute later is asked for afresh. The hour a profile tombstone lasts
+# (``CONTRIBUTOR_PROFILES_TTL_S``) would leave a pushed author unnamed that long.
+ABSENT_COMMIT_FRESH_FOR_S: Final = FRESHNESS_WINDOW_S
 # Bounded repository-wide scan over ``pulls`` matching ``pull_catalog._HEADS_SCAN_ROWS`` and
 # ``_HEADS_READ_OPCODES`` (measured 2026-12-21 on a 250,000-PR SQLite catalog: scanning the
 # newest 50,000 rows via ``ORDER BY number DESC LIMIT ?`` takes ~433k opcodes and ~29 ms,
@@ -163,8 +174,12 @@ _CONTRIBUTORS_OP_PREFIX: Final = "contributors_refresh"
 _STRICT_LOGIN_RE: Final = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}\Z")
 _INT_PARAM_RE: Final = re.compile(r"\A-?[0-9]{1,9}\Z")
 _SHA256_HEX_RE: Final = re.compile(r"\A[0-9a-f]{64}\Z")
-_REFRESH_BODY_KEYS: Final = frozenset({"sample_oids", "logins", "retry", "speculative"})
+_REFRESH_BODY_KEYS: Final = frozenset({"sample_oids", "logins", "retry", "speculative", "selected"})
 _QUERY_KEYS: Final = frozenset({"login", "recent_limit"})
+_SELECTED_SHAPE: Final = (
+    '"selected" asks for one contributor: exactly one login, no "sample_oids", '
+    'and not "speculative"'
+)
 
 _CONTRIBUTOR_USER_FRAGMENT: Final = """\
 fragment ContributorUserFields on User {
@@ -226,12 +241,18 @@ class _ContributorsRefreshOp(_Model):
 
 @dataclass(frozen=True, slots=True)
 class CommitAttributionWrite:
-    """One verified commit-to-GitHub-login attribution ready to upsert."""
+    """What GitHub answered for one commit, ready to upsert.
+
+    ``resolved`` names the author's account and ``unlinked`` says GitHub knows the commit
+    and links its author to none. ``absent`` says GitHub has no such commit, which says
+    nothing of its author: it carries no login and no email hash, is kept for
+    :data:`ABSENT_COMMIT_FRESH_FOR_S`, and never reaches the envelope.
+    """
 
     oid: str
     login: str | None
     email_hash: str
-    status: Literal["resolved", "unlinked"]
+    status: Literal["resolved", "unlinked", "absent"]
     resolved_at: str
 
 
@@ -245,17 +266,28 @@ class ContributorsQuery:
 
 @dataclass(frozen=True, slots=True)
 class ContributorsRefreshRequest:
-    """Validated JSON body for ``POST /api/plugin/github/contributors-refresh``."""
+    """Validated JSON body for ``POST /api/plugin/github/contributors-refresh``.
+
+    ``selected`` says a reader chose this one contributor, as by opening their profile.
+    It is stated, never read off the shape of a request: a view's automatic batch can
+    hold one login and no commit, and that ask has to wait for the holds a reader's
+    choice passes. Only a request for exactly one login and nothing else can carry it.
+    """
 
     sample_oids: tuple[str, ...] = ()
     logins: tuple[str, ...] = ()
     retry: bool = False
     speculative: bool = False
+    selected: bool = False
+
+    def __post_init__(self) -> None:
+        if self.selected and (self.speculative or self.sample_oids or len(self.logins) != 1):
+            raise ValueError(_SELECTED_SHAPE)
 
     @property
     def is_targeted_login(self) -> bool:
-        """Whether this request is an explicit single-contributor profile click."""
-        return not self.speculative and not self.sample_oids and len(self.logins) == 1
+        """Whether this request is a reader's choice of a single contributor."""
+        return self.selected
 
     @property
     def bypasses_floor(self) -> bool:
@@ -486,7 +518,8 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
     unknown = sorted(set(body) - _REFRESH_BODY_KEYS)
     if unknown:
         raise ContributorsRequestError(
-            'a contributors refresh accepts only "sample_oids", "logins", "retry", and "speculative"'
+            'a contributors refresh accepts only "sample_oids", "logins", "retry", '
+            '"speculative", and "selected"'
         )
     retry = body.get("retry", False)
     if type(retry) is not bool:
@@ -494,6 +527,9 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
     speculative = body.get("speculative", False)
     if type(speculative) is not bool:
         raise ContributorsRequestError('"speculative" must be a boolean')
+    selected = body.get("selected", False)
+    if type(selected) is not bool:
+        raise ContributorsRequestError('"selected" must be a boolean')
 
     raw_oids = body.get("sample_oids", [])
     if not isinstance(raw_oids, list):
@@ -522,11 +558,14 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
             logins.append(item)
     capped_logins = tuple(logins[:CONTRIBUTOR_PROFILE_BATCH_SIZE])
 
+    if selected and (speculative or capped_oids or len(capped_logins) != 1):
+        raise ContributorsRequestError(_SELECTED_SHAPE)
     return ContributorsRefreshRequest(
         sample_oids=capped_oids,
         logins=capped_logins,
         retry=retry,
         speculative=speculative,
+        selected=selected,
     )
 
 
@@ -684,9 +723,25 @@ def parse_commit_profiles(
     attributions: list[CommitAttributionWrite] = []
     profiles_by_cf: dict[str, tuple[ContributorProfile, str, str]] = {}
     for idx, oid in enumerate(requested_oids):
-        raw_commit = repo.get(f"c{idx}")
-        if raw_commit is None or not isinstance(raw_commit, Mapping):
-            # Missing or unpushed commit: do not cache as unlinked.
+        alias = f"c{idx}"
+        if alias not in repo:
+            # GitHub did not answer for this commit, so nothing is learned of it.
+            continue
+        raw_commit = repo[alias]
+        if raw_commit is None:
+            # GitHub has no such commit, as one not pushed yet: remembered as absent, never
+            # as unlinked, so it is not asked for again until the answer can have changed.
+            attributions.append(
+                CommitAttributionWrite(
+                    oid=oid,
+                    login=None,
+                    email_hash="",
+                    status="absent",
+                    resolved_at=fetched_at,
+                )
+            )
+            continue
+        if not isinstance(raw_commit, Mapping):
             continue
         returned_oid = raw_commit.get("oid")
         if not isinstance(returned_oid, str) or returned_oid.lower() != oid:
@@ -789,6 +844,15 @@ def _is_profile_stale(fetched_at: str, *, now: datetime) -> bool:
     except ValueError:
         return True
     return age >= CONTRIBUTOR_PROFILES_TTL_S
+
+
+def _is_absent_answer_stale(resolved_at: str, *, now: datetime) -> bool:
+    """Whether GitHub's answer that it has no such commit is old enough to ask again."""
+    try:
+        age = (now - pull_list.parse_stamp(resolved_at)).total_seconds()
+    except ValueError:
+        return True
+    return age >= ABSENT_COMMIT_FRESH_FOR_S
 
 
 def _select_refresh_ops(db: sqlite3.Connection, *, source: str) -> list[_ContributorsRefreshOp]:
@@ -1068,6 +1132,8 @@ def _read_snapshot_in_tx(
                         attributions_by_git_id[git_id] = canonical_login
             elif status == "unlinked" and login is None:
                 attributions_by_oid[oid] = None
+            # An ``absent`` row is what the next refresh consults (``filter_due_targets``):
+            # the envelope has no key for its commit, as for one never asked for.
 
     # Precedence: repo alias > global alias > verified commit_attributions > local Git.
     for git_id, alias_login in aliases.by_git_id.items():
@@ -1568,7 +1634,9 @@ def filter_due_targets(
     """Return ``(due_oids, due_logins)`` not already satisfied by cached v8 tables.
 
     Always skips ``'resolved'`` commit attributions (immutable); skips ``'unlinked'``
-    attributions unless *retry* is True; skips profiles whose ``fetched_at`` age is below
+    attributions unless *retry* is True; skips ``'absent'`` ones, commits GitHub answered
+    it does not have, younger than :data:`ABSENT_COMMIT_FRESH_FOR_S` unless *retry* is
+    True; skips profiles whose ``fetched_at`` age is below
     :data:`~metabrowser.settings.CONTRIBUTOR_PROFILES_TTL_S` unless *retry* is True.
     """
     if not sample_oids and not logins:
@@ -1615,18 +1683,24 @@ def filter_due_targets(
         if sample_oids:
             placeholders = ",".join("?" for _ in sample_oids)
             existing_oids = {
-                str(oid): str(status)
-                for oid, status in db.execute(
-                    "SELECT oid, status FROM commit_attributions "
+                str(oid): (str(status), str(resolved_at))
+                for oid, status, resolved_at in db.execute(
+                    "SELECT oid, status, resolved_at FROM commit_attributions "
                     f"WHERE reader = ? AND source = ? AND oid IN ({placeholders})",
                     (target_reader, repository.source, *sample_oids),
                 ).fetchall()
             }
             for oid in sample_oids:
-                status = existing_oids.get(oid)
+                status, answered_at = existing_oids.get(oid, ("", ""))
                 if status == "resolved":
                     continue
                 if status == "unlinked" and not retry:
+                    continue
+                if (
+                    status == "absent"
+                    and not retry
+                    and not _is_absent_answer_stale(answered_at, now=moment)
+                ):
                     continue
                 due_oids.append(oid)
 
@@ -1795,6 +1869,10 @@ def publish_contributors(
                     prior_status, prior_at = str(prior_attr[1]), str(prior_attr[2])
                     if prior_status == "resolved" and attr.status != "resolved":
                         continue
+                    if attr.status == "absent" and prior_status == "unlinked":
+                        # GitHub no longer has the commit, which says nothing new of its
+                        # author: what it answered while it had the commit stands.
+                        continue
                     if _is_strictly_newer_timestamp(prior_at, attr.resolved_at):
                         continue
                 db.execute(
@@ -1881,6 +1959,7 @@ async def refresh_contributors(
     logins: Sequence[str] = (),
     retry: bool = False,
     speculative: bool = False,
+    selected: bool = False,
     slot: contextlib.AbstractAsyncContextManager[None] | None = None,
 ) -> None:
     """Resolve due commit OIDs and user profiles via 1-point batched GraphQL queries."""
@@ -1889,6 +1968,7 @@ async def refresh_contributors(
         logins=tuple(logins)[:CONTRIBUTOR_PROFILE_BATCH_SIZE],
         retry=retry,
         speculative=speculative,
+        selected=selected,
     )
     effective_logins = await asyncio.to_thread(_effective_batch_logins, repository, ask)
     if not ask.sample_oids and not effective_logins:
@@ -2315,6 +2395,7 @@ def start_refresh(
             logins=ask.logins,
             retry=ask.retry,
             speculative=ask.speculative,
+            selected=ask.selected,
             slot=slot,
         ),
         network=False,
@@ -2343,6 +2424,7 @@ def start_refresh(
 
 
 __all__ = [
+    "ABSENT_COMMIT_FRESH_FOR_S",
     "CONTRIBUTORS_ROUTE",
     "MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES",
     "MAX_CONTRIBUTOR_LOGIN_JOBS",

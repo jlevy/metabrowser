@@ -4941,6 +4941,16 @@
     /** @type {Map<string, ActiveProjection>} */
     const activeProjections = new Map();
     /**
+     * How each run ended, under the promise `runProjection` answers it with, for the
+     * caller `refreshRun` tells. Only the run's own settling writes its entry, so what it
+     * says of the run stays true whatever the projection does next.
+     *
+     * @type {WeakMap<Promise<unknown>, {run: MetabrowserRefreshRun}>}
+     */
+    const runEnds = new WeakMap();
+    /** @type {MetabrowserRefreshRun} */
+    const RUN_SUPERSEDED = Object.freeze({ ended: "superseded" });
+    /**
      * Idle (`refs === 0`) projection keys ordered least-recently-idled first for bounded LRU
      * eviction with `source.dispose?.()`.
      *
@@ -5867,6 +5877,8 @@
           proj.inFlightOptionsKey = null;
         }
       };
+      // Superseded until the projection takes this run's answer or its failure.
+      const end = { run: RUN_SUPERSEDED };
 
       task = Promise.resolve()
         .then(() => {
@@ -5886,6 +5898,7 @@
               return undefined;
             }
             clearFlight();
+            end.run = Object.freeze({ ended: "applied", snapshot: result });
             applyProjectionSnapshot(proj, result);
             return result;
           },
@@ -5905,11 +5918,13 @@
             }
             proj.error = error;
             proj.freshness = proj.value !== undefined ? "stale" : "error";
+            end.run = Object.freeze({ ended: "failed", error });
             notifyProjection(proj);
             throw error;
           },
         )
         .finally(clearFlight);
+      runEnds.set(task, end);
       // Record the active flight BEFORE notifying subscribers so re-entrant `refresh()` calls
       // coalesce or supersede cleanly instead of racing ahead of this run.
       proj.inFlight = task;
@@ -6073,6 +6088,28 @@
         /** @param {unknown} [options] */
         refresh: (options) =>
           released ? Promise.resolve(undefined) : runProjection(retained, true, options),
+        /**
+         * `refresh(options)`, answered with how that run ended and never rejected.
+         *
+         * A caller that decides its next step from the end of its own request reads it
+         * here and nowhere else. The projection tells its subscribers of an answer or a
+         * failure before the promise of the run settles, and a subscriber may start the
+         * next run then: by the time a handler of that promise runs, `freshness()`,
+         * `error()` and `get()` can speak of another run. Two views that each read the
+         * handle there took the other's request for the end of their own and asked in
+         * turn without end.
+         *
+         * @param {unknown} [options]
+         * @returns {Promise<MetabrowserRefreshRun>}
+         */
+        refreshRun(options) {
+          if (released) {
+            return Promise.resolve(RUN_SUPERSEDED);
+          }
+          const task = runProjection(retained, true, options);
+          const told = () => runEnds.get(task)?.run ?? RUN_SUPERSEDED;
+          return task.then(told, told);
+        },
         /** @param {() => void} listener */
         subscribe(listener) {
           if (released) {
@@ -8283,6 +8320,25 @@
       }
 
       /**
+       * The body as this handle sends it. A contributor's own page asks for that
+       * contributor because a reader opened it, and says so with `selected`: the server
+       * never reads that off the shape of a body, since a view's automatic batch can
+       * name one login and no commit too.
+       *
+       * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
+       * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean, selected?: boolean}}
+       */
+      function asSent(body) {
+        const own =
+          targetLogin !== "" &&
+          body.speculative !== true &&
+          !body.sample_oids?.length &&
+          body.logins?.length === 1 &&
+          body.logins[0].toLowerCase() === targetLogin.toLowerCase();
+        return own ? { ...body, selected: true } : body;
+      }
+
+      /**
        * @param {number} token
        * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
        */
@@ -8298,7 +8354,7 @@
               "content-type": "application/json",
             },
             cache: "no-store",
-            body: JSON.stringify(body),
+            body: JSON.stringify(asSent(body)),
             signal: controller.signal,
           });
           if (response.status === 409) {
@@ -8414,6 +8470,65 @@
         }
       }
 
+      /**
+       * Wait one poll interval, or until this run's work is cancelled.
+       *
+       * @returns {Promise<void>}
+       */
+      function pollWait() {
+        return new Promise((resolve) => {
+          const done = () => {
+            if (pollWaiterResolve === done) {
+              pollWaiterResolve = null;
+            }
+            resolve(undefined);
+          };
+          pollWaiterResolve = done;
+          pollTimer = setTimer(() => {
+            pollTimer = null;
+            done();
+          }, metadataPollMs);
+        });
+      }
+
+      /**
+       * Follow the job *env* says is running until an envelope says it has ended, and
+       * return that envelope; or the newest one read when this run is over first. A job
+       * still running after the last poll is a failure.
+       *
+       * @param {number} token
+       * @param {Record<string, unknown>} env
+       * @returns {Promise<Record<string, unknown>>}
+       */
+      async function pollUntilSettled(token, env) {
+        if (!targetLogin) {
+          lastSnapshot = env;
+          controls?.update(env, { freshness: "refreshing" });
+        }
+        let latest = env;
+        while (!disposed && token === runToken && pollCount < maxPolls) {
+          pollCount += 1;
+          await pollWait();
+          if (disposed || token !== runToken) {
+            return latest;
+          }
+          const next = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return latest;
+          }
+          latest = /** @type {Record<string, unknown>} */ (next);
+          lastSnapshot = latest;
+          if (latest.refreshing !== true) {
+            return latest;
+          }
+          controls?.update(latest, { freshness: "refreshing" });
+        }
+        if (!disposed && token === runToken && latest.refreshing === true) {
+          throw new Error("GitHub contributor refresh timed out.");
+        }
+        return latest;
+      }
+
       return {
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
@@ -8453,19 +8568,39 @@
             }
             return latest;
           }
-          const started = await postRefresh(token, body);
-          if (disposed || token !== runToken) {
-            return started?.contributors ?? lastSnapshot;
-          }
-          if (!started?.contributors) {
-            const fallback = await fetchStatus(token);
-            if (!disposed && token === runToken) {
-              lastSnapshot = fallback;
+          // An ask that joins a job already running is dropped: that job reads only what
+          // its own ask named (`start_refresh` in builtin_plugins/github/contributors.py).
+          // So once the job it joined has ended this ask is sent again, for the server to
+          // judge on its own. A contributor's own lookup joins only a job for that same
+          // contributor, which reads what it asked for. An ask is sent again only when a
+          // poll has shown the job it joined ended, so each send follows a wait and spends
+          // one of the run's polls: a server that is always busy ends the wait as a job
+          // that never ends does (`pollUntilSettled`).
+          const joinsOnlyItsOwn = asSent(body).selected === true;
+          for (;;) {
+            const started = await postRefresh(token, body);
+            if (disposed || token !== runToken) {
+              return started?.contributors ?? lastSnapshot;
             }
-            return fallback;
-          }
-          const env = /** @type {Record<string, unknown>} */ (started.contributors);
-          if (env.refreshing !== true) {
+            if (!started?.contributors) {
+              const fallback = await fetchStatus(token);
+              if (!disposed && token === runToken) {
+                lastSnapshot = fallback;
+              }
+              return fallback;
+            }
+            const env = /** @type {Record<string, unknown>} */ (started.contributors);
+            // Poll until settled so explicit callers awaiting refresh(options) see updated data.
+            const settled = env.refreshing === true ? await pollUntilSettled(token, env) : null;
+            if (disposed || token !== runToken) {
+              return settled ?? env;
+            }
+            if (settled !== null && started.refresh === "joined" && !joinsOnlyItsOwn) {
+              continue;
+            }
+            if (settled !== null) {
+              return settled;
+            }
             if (targetLogin) {
               const targeted = await fetchStatus(token);
               if (!disposed && token === runToken) {
@@ -8476,45 +8611,6 @@
             lastSnapshot = env;
             return env;
           }
-          if (!targetLogin) {
-            lastSnapshot = env;
-            controls?.update(env, { freshness: "refreshing" });
-          }
-          // Poll until settled so explicit callers awaiting refresh(options) see updated data.
-          let latest = env;
-          while (!disposed && token === runToken && pollCount < maxPolls) {
-            pollCount += 1;
-            await new Promise((resolve) => {
-              const done = () => {
-                if (pollWaiterResolve === done) {
-                  pollWaiterResolve = null;
-                }
-                resolve(undefined);
-              };
-              pollWaiterResolve = done;
-              pollTimer = setTimer(() => {
-                pollTimer = null;
-                done();
-              }, metadataPollMs);
-            });
-            if (disposed || token !== runToken) {
-              return latest;
-            }
-            const next = await fetchStatus(token);
-            if (disposed || token !== runToken) {
-              return latest;
-            }
-            latest = /** @type {Record<string, unknown>} */ (next);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
-            }
-            controls?.update(latest, { freshness: "refreshing" });
-          }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("GitHub contributor refresh timed out.");
-          }
-          return latest;
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {

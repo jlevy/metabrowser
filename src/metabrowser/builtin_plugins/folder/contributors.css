@@ -143,6 +143,21 @@
   min-width: 0;
 }
 
+.folder-contributors-summary-head {
+  position: relative;
+  min-width: 0;
+}
+
+/* The tab's status slot: at the far end of the heading's line, above its rule and out of
+   the flow, so the mark for GitHub identities on their way moves nothing when it comes. */
+.folder-contributors-identity-status {
+  position: absolute;
+  inset-block: 0 var(--section-heading-divider-gap);
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+}
+
 .folder-contributors-heading {
   margin: 0;
   display: flex;

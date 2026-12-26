@@ -275,7 +275,7 @@ The exact DDL tuples live in `_SCHEMA` (and `_EXPECTED_SCHEMAS`, versioned by
 | `repo_ops` | `key` | None | No | Consolidated per-repository small operational and snapshot rows (`cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, `statuses_scan`, `contributors_refresh*`, `repo_activity:<reader>`, `repo_releases:<reader>`, and future non-relational per-repo snapshots). |
 | `blob_meta` | `(kind, entity_key)` | `blob_meta_sha(blob_sha256)` | No | Pointer and CAS index into `blobs/<h[:2]>/<h>.json` (`revision`, `blob_sha256`, `byte_size`, `reader`, `observed_at`, `meta_json`). The secondary index supports constant-time reference counting before post-commit blob deletion. |
 | `repo_metadata` | `reader` | None | No | Per-reader repository standing snapshot (stars, forks, watchers, visibility, license, topics, open issue and PR counts, default-branch CI, recent releases). |
-| `commit_attributions` | `(reader, oid)` | `commit_attributions_reader_login(reader, login NOCASE)` | No | Immutable commit-OID-to-GitHub-login mappings storing SHA-256 `email_hash` rather than raw personal emails. |
+| `commit_attributions` | `(reader, oid)` | `commit_attributions_reader_login(reader, login NOCASE)` | No | Immutable commit-OID-to-GitHub-login mappings storing SHA-256 `email_hash` rather than raw personal emails, and the short-lived `absent` answer for a commit GitHub does not have. |
 | `contributor_profiles` | `(reader, login NOCASE)` | None | No | TTL-cached GitHub contributor profiles and negative-cache tombstones. |
 
 ### Tier 2 `ProviderBlobStore` Kinds

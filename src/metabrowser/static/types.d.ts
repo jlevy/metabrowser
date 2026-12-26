@@ -4588,12 +4588,29 @@ declare global {
     /** Told after a clear succeeded, as every surface must read its saved data again. */
     subscribe(listener: () => void): () => void;
   }
+  /**
+   * How one run of a projection's `refresh()` ended, as `refreshRun` tells the caller
+   * that started or joined it. `applied`: the projection took the source's answer,
+   * *snapshot*. `failed`: it took the source's failure, *error*, and keeps what it held.
+   * `superseded`: it took neither, because a later refresh, a restart, an invalidation,
+   * or the release of the handle overtook the run, or the run's request was aborted.
+   */
+  type MetabrowserRefreshRun =
+    | { readonly ended: "applied"; readonly snapshot: unknown }
+    | { readonly ended: "failed"; readonly error: unknown }
+    | { readonly ended: "superseded" };
   interface MetabrowserProjectionHandle {
     readonly ref: MetabrowserProjectionRef;
     get(): unknown;
     freshness(): MetabrowserFreshness;
     error(): unknown;
     refresh(options?: unknown): Promise<unknown>;
+    /**
+     * `refresh(options)`, answered with how that run ended and never rejected: what a
+     * caller reads to decide its next step, since the handle's own state may speak of a
+     * later run by then.
+     */
+    refreshRun(options?: unknown): Promise<MetabrowserRefreshRun>;
     subscribe(listener: () => void): () => void;
     release(): void;
   }
