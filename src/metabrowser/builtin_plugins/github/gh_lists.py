@@ -105,10 +105,15 @@ def cache_failure_reason(exc: BaseException) -> str:
     A home refusal's own sentence already names no path and says what to do, as SQLite's
     and a cache record's do. An ``OSError`` gives only the system's ``strerror``: its other
     text can carry a file name, which below the home can be a private repository's slug.
+    A read that gave up on data in use (:class:`ReadRaceError`) ends its text with the
+    pool's reason for its last try, which tells a reader nothing and is logged where the
+    read gave up, so it is said in a sentence of its own.
     """
 
     if isinstance(exc, OSError):
         return exc.strerror or "the file system refused it"
+    if isinstance(exc, ReadRaceError):
+        return "the saved data stayed in use"
     return str(exc).rstrip(".") or type(exc).__name__
 
 

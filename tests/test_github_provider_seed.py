@@ -61,7 +61,11 @@ from metabrowser.builtin_plugins.github.contributors import (
     publish_contributors,
 )
 from metabrowser.builtin_plugins.github.gh import GhError
-from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
+from metabrowser.builtin_plugins.github.gh_lists import (
+    PullDataError,
+    cache_unwritable,
+    utc_stamp,
+)
 from metabrowser.builtin_plugins.github.pull_catalog import (
     catalog_blob_store,
     catalog_window,
@@ -1842,6 +1846,42 @@ def test_a_refresh_that_waited_for_this_builds_own_store_names_no_command(
     told = str(refused.value)
     assert told.endswith(". Retry in a moment") and "cache-clear" not in told
     assert _numbers(repository) == [1, 2]
+
+
+def test_a_write_held_up_by_the_catalogs_owner_tells_its_reader_plainly_and_logs_why(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """What stopped a read that a write made alone is for the log, and not for its reader.
+
+    The catalog's owner holds off every read another process makes, and the read gives
+    up. What stopped its last try is the pool's own wording, which tells a reader
+    nothing: the reader is told to retry, in a sentence of its own, and the line logged
+    for the read names what stopped it.
+    """
+
+    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2]))
+    # SQLite's wait for the owner's lock, cut so that the test is short.
+    monkeypatch.setattr(local_sqlite, "BUSY_TIMEOUT_MS", 100)
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    with (
+        owned_by_another_process(catalog, [_ONE_MORE_ROW], reads_held_off=True),
+        caplog.at_level(logging.INFO, logger=pull_catalog.__name__),
+        pytest.raises(ReadRaceError) as held,
+    ):
+        pull_catalog._read(repository.home, SLUG, pull_catalog._state)  # pyright: ignore[reportPrivateUsage]
+    why = str(held.value.__cause__)
+    told = str(
+        cache_unwritable(
+            "the changed files of pull request #7",
+            held.value,
+            source=repository.source,
+            checkout=repository.checkout,
+        )
+    )
+    assert why and why not in told and told.endswith(". Retry in a moment")
+    assert why in caplog.text
 
 
 def _both_lists(
