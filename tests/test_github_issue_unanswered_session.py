@@ -1,4 +1,4 @@
-"""An issue's page asks again for what a failed refresh did not bring, once a window.
+"""An issue's page asks again for what a failed refresh did not bring, and reads again.
 
 ``tests/dom/github-issue-unanswered-session.js`` runs the production page's controller and
 its request sender against a recorded server on a recorded clock, and
@@ -8,10 +8,14 @@ could not refresh asks again by itself, no sooner than a freshness window after 
 ask or the last attempt that failed, and no later than the first slow poll past it; it asks
 nothing under a rate limit, about a failure that asking again would not mend, of a server
 that answers no read, or while nobody looks; and nothing it could not do hides how to ask.
+A server that answers no read is read ever less often, the page offers to read it again
+meanwhile, and one that is only slow is waited for. Events of the issue that did not come
+are asked for again as gently, and never cost the page those it shows.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from itertools import pairwise
 from pathlib import Path
@@ -23,9 +27,7 @@ from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 from tests.golden_harness import run_session
 
 SESSION: Final = "github-issue-unanswered-session.js"
-PAGE: Final = (
-    Path(__file__).parents[1] / "src/metabrowser/builtin_plugins/github/issue-page.js"
-).read_text(encoding="utf-8")
+PLUGIN: Final = Path(__file__).parents[1] / "src/metabrowser/builtin_plugins/github"
 FIVE_MINUTES_S: Final = 300.0
 #: The recorded job's length and the page's own short wait before an ask, rounded up.
 SLACK_S: Final = 3.0
@@ -33,14 +35,18 @@ SLACK_S: Final = 3.0
 type Scene = dict[str, Any]
 
 
-def _constant_s(name: str) -> float:
-    found = re.search(rf"^(?:export )?const {name} = ([\d_]+);", PAGE, re.MULTILINE)
+def _constant_s(name: str, module: str = "issue-page.js") -> float:
+    source = (PLUGIN / module).read_text(encoding="utf-8")
+    found = re.search(rf"^(?:export )?const {name} = ([\d_]+);", source, re.MULTILINE)
     assert found is not None, name
     return int(found[1]) / 1000
 
 
+SLOW_POLL_S: Final = _constant_s("ISSUE_SLOW_POLL_MS")
+FAST_POLL_S: Final = _constant_s("ISSUE_FAST_POLL_MS")
+WIDEST_WAIT_S: Final = _constant_s("UNANSWERED_READ_MAX_MS", "operational-requests.js")
 #: The longest a page may leave a due ask unsent: until the poll that finds it due.
-LATEST_S: Final = FRESHNESS_WINDOW_S + _constant_s("ISSUE_SLOW_POLL_MS") + SLACK_S
+LATEST_S: Final = FRESHNESS_WINDOW_S + SLOW_POLL_S + SLACK_S
 
 
 @pytest.fixture(scope="module")
@@ -49,8 +55,22 @@ def asks() -> dict[str, Any]:
     return run_session(SESSION)
 
 
+@pytest.fixture(scope="module")
+def reads() -> dict[str, Any]:
+    """How the page reads while a read of its own brings no answer."""
+    return run_session(SESSION, "reads")
+
+
+@pytest.fixture(scope="module")
+def events() -> dict[str, Any]:
+    """When the page asks for the issue's events again, and which it shows meanwhile."""
+    return run_session(SESSION, "events")
+
+
 def _asked_at(scene: Scene) -> list[float]:
     """The second of each ask in *scene*, whether it lists its requests or sums them."""
+    if "asked_at_s" in scene:
+        return [float(second) for second in scene["asked_at_s"].split()]
     if "asked" in scene:
         sent = (line for line in scene["asked"] if re.search(r" s ask.* -> ", line))
         return [float(line.split(" s ")[0]) for line in sent]
@@ -79,7 +99,7 @@ def test_a_stale_issue_is_asked_for_once_a_window_until_a_refresh_succeeds(
 def test_a_failed_ask_is_said_and_can_be_made_again(asks: dict[str, Any]) -> None:
     for story in asks["the ask brings no answer for five minutes"]:
         assert story["first"]["says"], story
-        assert story["first"]["can_refresh"], story
+        assert story["first"]["offers"] == "refresh", story
         assert not story["first"].get("refreshing"), story
 
 
@@ -165,5 +185,102 @@ def test_only_a_job_the_page_started_is_read_fast(asks: dict[str, Any]) -> None:
     }.items():
         for story in asks[name]:
             scene = story["while_it_cannot"]
-            slow = minutes * 60 / _constant_s("ISSUE_SLOW_POLL_MS")
+            slow = minutes * 60 / SLOW_POLL_S
             assert scene["reads"] <= slow + len(_asked_at(scene)), story
+
+
+def test_a_server_that_answers_no_read_is_read_ever_less_often(reads: dict[str, Any]) -> None:
+    widening = math.ceil(math.log2(WIDEST_WAIT_S / FAST_POLL_S)) + 1
+    for name in ("the first read brings no answer", "the server stops while a refresh runs"):
+        for story in reads[name]:
+            scene = story["while_it_cannot"]
+            assert scene["reads"] <= widening + FIVE_MINUTES_S / WIDEST_WAIT_S, story
+            assert _asked_at(scene) == [], story
+
+
+def test_a_page_whose_read_failed_offers_to_read_again(reads: dict[str, Any]) -> None:
+    for story in (
+        *reads["the first read brings no answer"],
+        *reads["the server stops while a refresh runs"],
+    ):
+        assert story["while_it_cannot"]["says"], story
+        assert story["while_it_cannot"]["offers"] == "read", story
+    for story in reads["the first read brings no answer"]:
+        assert len(story["pressed"]["asked"]) == 1, story
+        if story["fault"].startswith("never"):
+            # Its read is on its way, so it is not said to have failed.
+            assert "says" not in story["pressed"], story
+    # The press is answered at once, however long the page would still have waited.
+    story = reads["Retry is pressed once the server answers"]
+    assert story["pressed"]["issue"], story
+    assert "offers" not in story["pressed"], story
+
+
+def test_the_page_heals_by_itself_within_its_longest_wait(reads: dict[str, Any]) -> None:
+    for story in reads["the first read brings no answer"]:
+        assert story["by_itself"]["issue"], story
+        assert "says" not in story["by_itself"], story
+    for story in reads["the server stops while a refresh runs"]:
+        assert story["at_last"]["issue"] != story["while_it_cannot"]["issue"], story
+        assert "says" not in story["at_last"], story
+
+
+def test_an_answer_ends_the_long_waits(reads: dict[str, Any]) -> None:
+    """So a refresh that runs then, or is asked for later, is followed as closely as ever."""
+    for story in reads["the server stops while a refresh runs"]:
+        assert story["changed_again"]["issue"] != story["at_last"]["issue"], story
+    story = reads["a refresh runs on after the server was away"]
+    assert story["at_last"]["issue"] != story["while_it_runs"]["issue"], story
+
+
+def test_a_slow_answer_is_waited_for(reads: dict[str, Any]) -> None:
+    """Longer than the page's fast poll takes to come round."""
+    for story in reads["a server is slow to answer"]:
+        scene = story["ten_seconds"]
+        assert scene["issue"], story
+        given_up = [line for line in scene["asked"] if "given up" in line]
+        # Only the reader's coming back reads in place of the read on its way.
+        came_back = story["and"].startswith("another tab")
+        assert len(given_up) == int(came_back), story
+
+
+def test_events_that_did_not_come_are_asked_for_once_a_window(events: dict[str, Any]) -> None:
+    deadline_s = _constant_s("RECORD_RESPONSE_TIMEOUT_MS")
+    for story in (
+        *events["they come in full only after five minutes"],
+        *events["the ask for them brings no answer for five minutes"],
+    ):
+        asked = [*_asked_at(story["until_then"]), *_asked_at(story["at_last"])]
+        waits = [later - earlier for earlier, later in pairwise(asked)]
+        latest = LATEST_S + (deadline_s if story.get("fault") == "never answered" else 0)
+        assert all(FRESHNESS_WINDOW_S <= wait <= latest for wait in waits), story
+        assert asked[-1] > FIVE_MINUTES_S, story
+        assert story["at_last"]["on_show"] > story["until_then"]["on_show"], story
+
+
+def test_the_servers_word_on_asking_for_events_again_is_kept(events: dict[str, Any]) -> None:
+    held = events["the budget holds them for ten minutes"]
+    asked = [*_asked_at(held["until_then"]), *_asked_at(held["at_last"])]
+    waits = [later - earlier for earlier, later in pairwise(asked)]
+    assert all(wait >= held["wait_named_s"] for wait in waits), held
+    assert held["at_last"]["on_show"], held
+    assert len(_asked_at(events["asking again would not bring them"]["ten_minutes"])) == 1
+
+
+def test_events_on_show_stay_until_others_are_in(events: dict[str, Any]) -> None:
+    story = events["the issue changes, and its new events cannot be read at first"]
+    assert _asked_at(story["at_first"]), story
+    assert story["at_first"]["on_show"] == story["before"]["on_show"] > 0, story
+    assert story["at_last"]["on_show"] > story["before"]["on_show"], story
+
+
+def test_events_are_asked_for_only_of_who_could_give_them(events: dict[str, Any]) -> None:
+    """Not of a server that answers no read, nor twice of what was saved, without a network."""
+    stopped = events["they are due while the server answers no read"]
+    assert _asked_at(stopped["while_it_cannot"]) == [], stopped
+    assert stopped["at_last"]["on_show"], stopped
+    offline = events["the browser is offline when the page opens"]
+    assert len(_asked_at(offline["offline"])) == 1, offline
+    assert offline["online_again"]["on_show"], offline
+    calm = events["ten minutes with nothing wrong"]["ten_minutes"]
+    assert len(_asked_at(calm)) == 1, calm

@@ -1,5 +1,6 @@
 // Browserless session: what an issue's page asks for by itself when a refresh of the issue
-// fails, or a request of the page's own brings no answer. The production controller
+// fails, how it reads when a read of its own brings no answer, and when it asks again for
+// the issue's events when they do not come. The production controller
 // (`createIssueController` in `issue-page.js`) sends its production requests
 // (`issueRequest`) to a recorded server on a recorded clock, which is the page's timers and
 // each request's deadline, so a story passes one by moving it.
@@ -8,13 +9,15 @@
 // given up, counted from the story's start, or, for a long wait, how many reads there were
 // and when each ask was sent; then what the page's model says.
 // `tests/test_github_issue_unanswered_session.py` holds the record to its invariants and
-// `cli-ui-github-issue-unanswered.tryscript.md` pins it.
+// `cli-ui-github-issue-unanswered.tryscript.md` pins it, one console block a part.
 //
-//   node tests/dom/github-issue-unanswered-session.js
+//   node tests/dom/github-issue-unanswered-session.js         when it asks GitHub again
+//   node tests/dom/github-issue-unanswered-session.js reads   how often it reads again
+//   node tests/dom/github-issue-unanswered-session.js events  when it asks for the events again
 
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { createClock, iso, settle } = require("./github-refresh-recorded-server.js");
+const { createClock, iso, settleTurns: settle } = require("./github-refresh-recorded-server.js");
 const { clockDeadlines } = require("./request-deadlines.js");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
 const { FAULTS, recordRequests, response, UNFINISHED } = require("./unanswered-requests.js");
@@ -23,7 +26,7 @@ const githubDir = path.resolve(__dirname, "../../src/metabrowser/builtin_plugins
 
 /** How long an answer of the recorded server is fresh, and an attempt that failed holds. */
 const WINDOW_MS = 60_000;
-/** How long a refresh job of the recorded server runs. */
+/** How long a refresh job of the recorded server runs, unless a story says otherwise. */
 const JOB_MS = 800;
 const MINUTES = 60;
 /** Past the page's first ask and the job it starts. */
@@ -34,6 +37,25 @@ const SLOW_READ_SENT_S = 31;
 const ASK_ENDS_S = 31;
 /** Past the poll that finds an ask due, and its job: at most this long after a window. */
 const NEXT_ASK_ENDS_S = 95;
+/** The longest the page waits to read again (`UNANSWERED_READ_MAX_MS`). */
+const WIDEST_WAIT_S = 30;
+/** While a job the page's first ask started runs. */
+const JOB_RUNS_S = 1;
+/** How long each answer of a slow server takes: longer than the page's fast poll waits. */
+const SLOW_ANSWER_S = 2;
+/** How long a job runs that outlasts the server's silence. */
+const LONG_JOB_S = 50;
+/** The wait a held answer names here: unlike a window, so what it is taken for shows. */
+const HELD_S = 150;
+
+/** What `issue_timeline.py` says of the issue's events, but for the events that come. */
+const EVENTS = {
+  "come in full": { state: "complete" },
+  "come in part": { state: "partial", retryable: true },
+  "cannot be read now": { state: "unavailable", retryable: true },
+  "are held by the budget": { state: "unavailable", retryable: true, retry_after_s: HELD_S },
+  "cannot be read": { state: "unavailable" },
+};
 
 /**
  * The recorded server, as `issue_route.py` answers: a saved issue is `current` for a
@@ -41,16 +63,21 @@ const NEXT_ASK_ENDS_S = 95;
  * `changed`. An ask by itself for a changed issue starts a job, and for an old one a probe,
  * which leaves no trace when it fails; within a window of an attempt that failed, and under
  * a rate limit, it is not due. `github` is how GitHub answers either: with the issue, or as
- * the outcome an attempt ends with.
+ * the outcome an attempt ends with. `events` is how the issue's events are answered for, one
+ * more for each edition of it; `eventsAsked` is when they were asked for.
  */
 function createServer({ clock, bounded }) {
   const server = Object.assign(recordRequests({ clock, bounded }), {
     github: "answers",
+    jobMs: JOB_MS,
     limitLifts: Number.NaN,
     saved: true,
     changed: false,
     checkedAt: clock.now() - 10 * WINDOW_MS,
+    events: "come in full",
+    eventsAsked: /** @type {number[]} */ ([]),
   });
+  const from = clock.now();
   let revision = 1;
   let running = false;
   /** @type {{outcome: string, message: null, reset_at: string | null, at: string} | null} */
@@ -127,18 +154,28 @@ function createServer({ clock, bounded }) {
       }
     }
     running = true;
-    clock.after(JOB_MS, () => endJob());
+    clock.after(server.jobMs, () => endJob());
     return "started";
   }
 
   async function fetch(url, init = {}) {
     const method = init.method ?? "GET";
     const route = String(url).replace("/api/plugin/github/", "").split("?")[0];
-    if (route === "issue-timeline") {
-      const { record_revision } = JSON.parse(String(init.body));
-      return response(200, { record_revision, state: "complete", events: [] });
-    }
     const body = init.body ? JSON.parse(String(init.body)) : null;
+    if (route === "issue-timeline") {
+      server.eventsAsked.push((clock.now() - from) / 1000);
+      // Without GitHub it has only what it saved, which is nothing here.
+      const said = EVENTS[body.cached_only ? "cannot be read" : server.events];
+      const count = { complete: revision + 1, partial: 1, unavailable: 0 }[said.state];
+      return (
+        server.unanswered({ method, route }, "events", init.signal ?? null) ??
+        response(200, {
+          record_revision: body.record_revision,
+          ...said,
+          events: Array.from({ length: count }, (_, id) => ({ kind: "comment", id: `${id + 1}` })),
+        })
+      );
+    }
     const what = method === "GET" ? "read" : body.retry ? "ask, as the reader" : "ask by itself";
     const signal = init.signal ?? null;
     const say = (outcome) => server.sent(what, signal, outcome.replace("_", " "));
@@ -181,7 +218,7 @@ function createServer({ clock, bounded }) {
 }
 
 async function createTeller() {
-  const clock = createClock();
+  const clock = createClock({ settled: settle });
   const deadlines = clockDeadlines(clock);
   const sandbox = createSdkSandbox({ AbortSignal: deadlines.signals });
   globalThis.window = sandbox;
@@ -190,14 +227,14 @@ async function createTeller() {
   );
 
   /** Open the page of an issue, whose server *prepare* first makes what the story needs. */
-  async function open(prepare = () => {}) {
+  async function open(prepare = () => {}, { online = true } = {}) {
     const server = createServer({ clock, bounded: deadlines.bounds });
     prepare(server);
     globalThis.fetch = server.fetch;
     const owner = new AbortController();
     let visible = true;
-    let online = true;
     let shown = null;
+    let eventsShown = 0;
     const controller = createIssueController(
       {
         request: issueRequest(sandbox.metabrowser, owner.signal),
@@ -210,7 +247,9 @@ async function createTeller() {
           shown = model;
         },
         renderMarkdown() {},
-        renderTimeline() {},
+        renderTimeline: ({ events }) => {
+          eventsShown = events.length;
+        },
       },
       { number: 42 },
     );
@@ -223,6 +262,7 @@ async function createTeller() {
       says: shown.failure ?? shown.message ?? undefined,
       refreshing: shown.refreshing || undefined,
       can_refresh: shown.canRefresh,
+      offers: shown.remedy ?? undefined,
     });
     const act = async (action) => {
       action();
@@ -242,7 +282,14 @@ async function createTeller() {
           ...says(),
         };
       },
+      /** When the issue's events were asked for since the story last looked, and how many show. */
+      events: () => ({
+        asked_at_s: server.eventsAsked.splice(0).join(" "),
+        on_show: eventsShown,
+      }),
       refresh: () => act(() => controller.refresh()),
+      /** Retry, where the page offers to read again. */
+      retry: () => act(() => controller.start()),
       hidePage: (hidden) =>
         act(() => {
           visible = !hidden;
@@ -266,21 +313,130 @@ async function createTeller() {
   return { clock, open };
 }
 
+/** What a story makes only the page's asks for the issue fail with. */
+const asking = ({ route }) => route === "issue-refresh";
+
+/** GitHub has changed the issue since it was saved, so a page that opens asks for it. */
+function changed(server) {
+  server.changed = true;
+}
+
+async function ofEach(key, values, story) {
+  const stories = [];
+  for (const value of values) {
+    stories.push({ [key]: value, ...(await story(value)) });
+  }
+  return stories;
+}
+
+/** How often the page reads while a read of its own brings no answer, and what it offers. */
+async function reads({ open }) {
+  return {
+    "the first read brings no answer": await ofEach(
+      "fault",
+      [...FAULTS, UNFINISHED],
+      async (fault) => {
+        const told = await open((server) => {
+          server.fault = fault;
+        });
+        await told.pass(5 * MINUTES);
+        const while_it_cannot = told.sum();
+        await told.retry();
+        const pressed = told.look();
+        told.server.fault = null;
+        await told.pass(fault === "never answered" || fault === UNFINISHED ? ASK_ENDS_S : 0);
+        await told.pass(WIDEST_WAIT_S);
+        const by_itself = told.look();
+        told.close();
+        return { while_it_cannot, pressed, by_itself };
+      },
+    ),
+    "Retry is pressed once the server answers": await (async () => {
+      const told = await open((server) => {
+        server.fault = "refused";
+      });
+      await told.pass(MINUTES);
+      told.look();
+      told.server.fault = null;
+      await told.retry();
+      const pressed = told.look();
+      told.close();
+      return { pressed };
+    })(),
+    "the server stops while a refresh runs": await ofEach("fault", FAULTS, async (fault) => {
+      const told = await open(changed);
+      await told.pass(JOB_RUNS_S);
+      told.look();
+      told.server.fault = fault;
+      await told.pass(5 * MINUTES - JOB_RUNS_S);
+      const while_it_cannot = told.sum();
+      told.server.fault = null;
+      await told.pass(WIDEST_WAIT_S + (fault === "never answered" ? ASK_ENDS_S : 0));
+      const at_last = told.look();
+      changed(told.server);
+      await told.refresh();
+      await told.pass(FIRST_ASK_ENDS_S);
+      const changed_again = told.look();
+      told.close();
+      return { while_it_cannot, at_last, changed_again };
+    }),
+    // It has read the job running once, so what answers it first after that is a 304.
+    "a refresh runs on after the server was away": await (async () => {
+      const told = await open((server) => {
+        changed(server);
+        server.jobMs = LONG_JOB_S * 1000;
+      });
+      await told.pass(2 * JOB_RUNS_S);
+      const before = told.look();
+      told.server.fault = "refused";
+      await told.pass(WIDEST_WAIT_S - 2 * JOB_RUNS_S);
+      told.server.fault = null;
+      await told.pass(LONG_JOB_S - WIDEST_WAIT_S);
+      const while_it_runs = told.sum();
+      await told.pass(FIRST_ASK_ENDS_S);
+      const at_last = told.look();
+      told.close();
+      return { before, while_it_runs, at_last };
+    })(),
+    "a server is slow to answer": await ofEach(
+      "and",
+      [
+        "another tab is looked at meanwhile",
+        "the reader's Refresh is refused meanwhile",
+        "the reader presses Retry, for it had refused the first read",
+      ],
+      async (and) => {
+        const retries = and.startsWith("the reader presses Retry");
+        const told = await open((server) => {
+          server.late = ({ method }) => (method === "GET" ? SLOW_ANSWER_S : 0);
+          server.fault = retries ? "refused" : null;
+        });
+        await told.pass(SLOW_ANSWER_S / 4);
+        if (retries) {
+          told.server.fault = null;
+          await told.retry();
+        } else if (and.startsWith("another tab")) {
+          await told.hidePage(true);
+          await told.pass(SLOW_ANSWER_S / 4);
+          await told.hidePage(false);
+        } else {
+          Object.assign(told.server, { fault: "refused", faulty: asking });
+          await told.refresh();
+          told.server.fault = null;
+        }
+        await told.pass(5 * SLOW_ANSWER_S);
+        const ten_seconds = told.look();
+        told.close();
+        return { ten_seconds };
+      },
+    ),
+  };
+}
+
 /** What the page asks for by itself, once an ask of its own has brought nothing. */
 async function asks({ clock, open }) {
-  const posts = ({ method }) => method === "POST";
-  const changed = (server) => {
-    server.changed = true;
-  };
   const unsaved = (server) => {
     server.saved = false;
-  };
-  const ofEach = async (key, values, story) => {
-    const stories = [];
-    for (const value of values) {
-      stories.push({ [key]: value, ...(await story(value)) });
-    }
-    return stories;
   };
 
   return {
@@ -307,7 +463,7 @@ async function asks({ clock, open }) {
       const told = await open((server) => {
         changed(server);
         server.fault = fault;
-        server.faulty = posts;
+        server.faulty = asking;
       });
       const ends = fault === "never answered" ? ASK_ENDS_S : FIRST_ASK_ENDS_S;
       await told.pass(ends);
@@ -400,7 +556,7 @@ async function asks({ clock, open }) {
         const told = await open((server) => {
           unsaved(server);
           server.fault = fault ?? null;
-          server.faulty = posts;
+          server.faulty = asking;
           server.github = "network_error";
         });
         await told.pass(5 * MINUTES);
@@ -470,7 +626,96 @@ async function asks({ clock, open }) {
   };
 }
 
-const PARTS = { asks };
+/** When the page asks for the issue's events again, and which of them it shows meanwhile. */
+async function events({ open }) {
+  const answers = (server, how) => {
+    const unanswered = FAULTS.includes(how);
+    Object.assign(server, {
+      events: unanswered ? "come in full" : how,
+      fault: unanswered ? how : null,
+      faulty: ({ route }) => route === "issue-timeline",
+    });
+  };
+  /** A story's page, for whose events the server answers as *how* until they come at last. */
+  async function awaited(how, seconds) {
+    const told = await open((server) => answers(server, how));
+    await told.pass(seconds);
+    const until_then = told.events();
+    answers(told.server, "come in full");
+    await told.pass(Math.max(HELD_S, ASK_ENDS_S) + NEXT_ASK_ENDS_S);
+    const at_last = told.events();
+    told.close();
+    return { until_then, at_last };
+  }
+
+  return {
+    "they come in full only after five minutes": await ofEach(
+      "until_then_they",
+      ["cannot be read now", "come in part"],
+      (how) => awaited(how, 5 * MINUTES),
+    ),
+    "the ask for them brings no answer for five minutes": await ofEach("fault", FAULTS, (fault) =>
+      awaited(fault, 5 * MINUTES),
+    ),
+    "the budget holds them for ten minutes": {
+      wait_named_s: HELD_S,
+      ...(await awaited("are held by the budget", 10 * MINUTES)),
+    },
+    "asking again would not bring them": await (async () => {
+      const told = await open((server) => answers(server, "cannot be read"));
+      await told.pass(10 * MINUTES);
+      const ten_minutes = told.events();
+      told.close();
+      return { ten_minutes };
+    })(),
+    "the issue changes, and its new events cannot be read at first": await (async () => {
+      const told = await open();
+      await told.pass(FIRST_ASK_ENDS_S);
+      const before = told.events();
+      changed(told.server);
+      answers(told.server, "cannot be read now");
+      await told.refresh();
+      await told.pass(FIRST_ASK_ENDS_S);
+      const at_first = told.events();
+      answers(told.server, "come in full");
+      await told.pass(NEXT_ASK_ENDS_S);
+      const at_last = told.events();
+      told.close();
+      return { before, at_first, at_last };
+    })(),
+    "they are due while the server answers no read": await (async () => {
+      const told = await open((server) => answers(server, "cannot be read now"));
+      await told.pass(FIRST_ASK_ENDS_S);
+      const before = told.events();
+      Object.assign(told.server, { fault: "refused", faulty: () => true, events: "come in full" });
+      await told.pass(5 * MINUTES);
+      const while_it_cannot = told.events();
+      told.server.fault = null;
+      await told.pass(WIDEST_WAIT_S);
+      const at_last = told.events();
+      told.close();
+      return { before, while_it_cannot, at_last };
+    })(),
+    "the browser is offline when the page opens": await (async () => {
+      const told = await open(() => {}, { online: false });
+      await told.pass(5 * MINUTES);
+      const offline = told.events();
+      await told.goOnline(true);
+      const online_again = told.events();
+      told.close();
+      return { offline, online_again };
+    })(),
+    "ten minutes with nothing wrong": await (async () => {
+      const told = await open();
+      await told.pass(10 * MINUTES);
+      const ten_minutes = told.events();
+      told.close();
+      return { ten_minutes };
+    })(),
+  };
+}
+
+const PARTS = { asks, reads, events };
 
 async function main() {
   const tell = PARTS[process.argv[2] ?? "asks"];

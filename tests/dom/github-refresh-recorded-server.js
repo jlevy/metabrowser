@@ -92,9 +92,9 @@ function envelope(
 /**
  * The session's clock and the timers the store arms on it. A timer of the session's own
  * (`after`: a request's deadline, a slow answer) fires in its turn with them, and is not
- * among those the store `armed`.
+ * among those the store `armed`. What each timer sets off has *settled* before the next.
  */
-function createClock() {
+function createClock({ settled = settle } = {}) {
   let now = T0;
   let nextId = 1;
   /** @type {Map<number, {at: number, fn: () => void, own?: true}>} */
@@ -136,22 +136,34 @@ function createClock() {
         timers.delete(due[0]);
         now = Math.max(now, due[1].at);
         due[1].fn();
-        await settle();
+        await settled();
       }
       now = ms;
-      await settle();
+      await settled();
     },
   };
 }
 
+async function takeTurns(turns) {
+  for (let turn = 0; turn < turns; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Wait for what the store does next: its sources read after an ask on a platform timer. */
 async function settle() {
   for (let round = 0; round < 6; round += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2));
-    for (let turn = 0; turn < 10; turn += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await takeTurns(10);
   }
 }
+
+/**
+ * The same for code whose every timer is the session's clock's, as a plugin's controllers
+ * are given theirs. A story of theirs moves that clock past hundreds of timers, and waits
+ * for none of the platform's here.
+ */
+const settleTurns = () => takeTurns(60);
 
 const response = (status, body) => ({
   ok: status >= 200 && status < 300,
@@ -561,6 +573,7 @@ module.exports = {
   createWorld,
   iso,
   settle,
+  settleTurns,
   tally,
   twoSurfaces,
 };

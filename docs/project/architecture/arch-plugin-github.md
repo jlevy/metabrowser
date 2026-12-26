@@ -1592,8 +1592,11 @@ means is decided in their controllers.
   Rows stay under a failure while they answer the chosen filter: those of another, whose
   own read ended without an answer, are not shown under it.
   Clearing the saved data ends the list’s requests, which is no failure.
-  The Commits tab (`mountPullCommitsView` in `pull-commits-view.js`) says whether its
-  read or its ask failed, and its Retry makes that request again.
+  An issue’s page says that a read of it failed, with an issue to show or without, and
+  has one button, which reads again then and asks GitHub after a refresh that failed
+  (`remedy` in `describeIssue`). The Commits tab (`mountPullCommitsView` in
+  `pull-commits-view.js`) says whether its read or its ask failed, and its Retry makes
+  that request again.
 - **A route that raised is a request with no answer.** The dispatcher answers such a
   route, and one that refuses with a 5xx, with HTTP 200 and a `plugin_error` body
   ([Data Hooks](arch-plugin-system.md#data-hooks-and-plugin-files)). `routeStatus` in
@@ -1612,9 +1615,10 @@ means is decided in their controllers.
   makes the read the timer would have made.
   A list nobody looks at, on a hidden page or behind another tab, reads nothing and
   reads at once when it is looked at again.
-  The Commits tab reads by the same rule (its own `scheduleRead`), and reads a job until
-  it ends: past `QUICK_POLLS` reads, every `UNANSWERED_READ_MAX_MS`, for a job that
-  fetches GitHub’s pages can outlast them.
+  An issue’s page puts its next read off by the same waits (`schedulePoll`). The Commits
+  tab reads by the same rule (its own `scheduleRead`), and reads a job until it ends:
+  past `QUICK_POLLS` reads, every `UNANSWERED_READ_MAX_MS`, for a job that fetches
+  GitHub’s pages can outlast them.
 - **An ask that brought nothing is made again in time.** A pull request’s page and an
   issue’s page each ask by themselves for a record that has gone stale, and the Issues
   list for the refresh it is owed: from its opening, and from its reader’s Refresh,
@@ -1633,9 +1637,13 @@ means is decided in their controllers.
   A list that goes stale once it has been current is its reader’s to refresh.
   An issue’s page forgets its last ask once that has brought a current issue or another
   revision of it, and asks at once for what goes stale after.
-  An issue that is not saved is fetched by the page that opened it: an attempt that
-  failed leaves the next to the reader’s Fetch, as on a pull request’s page, and an ask
-  that left no attempt behind is made again.
+  The events beside an issue (`loadTimeline`) that did not come, or came in part, are
+  asked for again on an answered read too, after the wait their answer names or a
+  window, and those on show stay until others are in.
+  `issue_timeline.py` says which failures time may mend (`_TIME_MENDS`). An issue that
+  is not saved is fetched by the page that opened it: an attempt that failed leaves the
+  next to the reader’s Fetch, as on a pull request’s page, and an ask that left no
+  attempt behind is made again.
   The Commits tab asks by itself once for each head it shows, and an ask that failed
   leaves the next to the reader’s Retry.
 - **A late answer undoes nothing.** The list has one read on its way at a time, each in
@@ -1645,7 +1653,8 @@ means is decided in their controllers.
   started and no failure it found: the list keeps what the read brought and reads again
   (`answeredAsks`). An ask that started nothing leaves the rows Load more has brought.
   An issue’s page lets such a read go, for the answer to its ask holds all a read’s
-  would.
+  would. It too has one read on its way at a time (`inflight`) and arms the next at its
+  end, so a server slower than the page’s fast poll is waited for.
 - **Every request has a deadline that ends it.** The list’s views send theirs through
   `issuesRequest`, under the plugin’s allowance for metadata
   (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), and an issue’s page its

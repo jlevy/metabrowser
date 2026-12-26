@@ -68,6 +68,11 @@ def test_issue_page_and_pull_metadata_browserless_session() -> None:
     assert data["prDescriptionEditedAt"] == "2026-12-24T11:10:00Z"
     assert data["prComment201EditedAt"] == "2026-12-24T11:40:00Z"
     assert data["prReview10Minimized"] is True
+    # Only a page that could read nothing has a button that asks GitHub for nothing.
+    for remedy in data["domMount"].pop("remedies"):
+        reads_again = remedy["when"] == "no read was answered"
+        assert remedy["sends"].startswith("GET " if reads_again else "POST "), remedy
+        assert remedy["button"], remedy
     assert data["domMount"] == {
         "shellWideForRail": True,
         "mainHasReadingColumn": True,

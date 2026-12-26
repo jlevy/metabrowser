@@ -84,7 +84,24 @@ $ node tests/dom/github-issue-page-session.js
     "shellWideForRail": true,
     "mainHasReadingColumn": true,
     "preservedDomOn304": true,
-    "diagramsBalanced": true
+    "diagramsBalanced": true,
+    "remedies": [
+      {
+        "when": "no read was answered",
+        "button": "Retry",
+        "sends": "GET /api/plugin/github/issue"
+      },
+      {
+        "when": "the issue is not saved",
+        "button": "Fetch issue",
+        "sends": "POST /api/plugin/github/issue-refresh"
+      },
+      {
+        "when": "the issue is saved, and its refresh failed",
+        "button": "Retry",
+        "sends": "POST /api/plugin/github/issue-refresh"
+      }
+    ]
   }
 }
 ? 0

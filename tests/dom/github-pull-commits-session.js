@@ -19,7 +19,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { createClock, settle } = require("./github-refresh-recorded-server.js");
+const { createClock, settleTurns: settle } = require("./github-refresh-recorded-server.js");
 const { clockDeadlines } = require("./request-deadlines.js");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
 const { FAULTS, recordRequests, response, UNFINISHED } = require("./unanswered-requests.js");
@@ -737,7 +737,7 @@ function createServer({ clock, bounded }) {
 /** What the view asks for and says when a request of its own brings no answer. */
 async function unanswered() {
   makeFakeDom();
-  const clock = createClock();
+  const clock = createClock({ settled: settle });
   const deadlines = clockDeadlines(clock);
   globalThis.window = createSdkSandbox({
     AbortSignal: deadlines.signals,

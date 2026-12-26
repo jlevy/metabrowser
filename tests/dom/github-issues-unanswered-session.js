@@ -18,7 +18,7 @@
 //   node tests/dom/github-issues-unanswered-session.js asks   when it asks GitHub again
 
 const { collectByClass, makeIssueObject, openPage } = require("./github-issues-page-session.js");
-const { createClock, iso, settle } = require("./github-refresh-recorded-server.js");
+const { createClock, iso, settleTurns: settle } = require("./github-refresh-recorded-server.js");
 const { FAULTS, recordRequests, response } = require("./unanswered-requests.js");
 
 /** Past the deadline of a request never answered, so a scene after it sees its end. */
@@ -207,7 +207,7 @@ function createServer({ clock, bounded }) {
 }
 
 async function createTeller() {
-  const clock = createClock();
+  const clock = createClock({ settled: settle });
   const page = await openPage(clock);
   const { doc, sandbox, pageMod, panelMod, deadlines } = page;
   /** @type {Set<() => void>} */

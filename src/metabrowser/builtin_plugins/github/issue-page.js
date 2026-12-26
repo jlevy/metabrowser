@@ -59,7 +59,7 @@ import {
   listedIssueState,
 } from "./issue-state.js";
 import { renderMetadataRail } from "./metadata-rail.js";
-import { routeStatus } from "./operational-requests.js";
+import { nextReadMs, routeStatus } from "./operational-requests.js";
 
 const ISSUE_ROUTE = "/api/plugin/github/issue";
 const ISSUE_REFRESH_ROUTE = "/api/plugin/github/issue-refresh";
@@ -163,6 +163,7 @@ let repositoryLinksAnswer;
  *   refreshing: boolean,
  *   revalidating: boolean,
  *   canRefresh: boolean,
+ *   remedy: "refresh" | "read" | null,
  *   refreshFailed: boolean,
  *   needsLabels: boolean,
  *   freshness: string | null,
@@ -262,6 +263,7 @@ export function describeIssue(envelope, page) {
     refreshing: false,
     revalidating: false,
     canRefresh: false,
+    remedy: null,
     refreshFailed: false,
     needsLabels: false,
     freshness: null,
@@ -277,8 +279,12 @@ export function describeIssue(envelope, page) {
 
   if (envelope === null) {
     model.status = page.error ? "unavailable" : "loading";
+    model.remedy = page.error ? "read" : null;
     return model;
   }
+  // The page's one button asks GitHub for what it lacks, or, when it is the server that did
+  // not answer a read, reads again.
+  const readAgain = page.error && page.errorFromRefresh !== true ? "read" : null;
 
   model.status = envelope.state;
   const offline = page.online === false;
@@ -328,6 +334,7 @@ export function describeIssue(envelope, page) {
       !page.fetching &&
       !offline &&
       !held;
+    model.remedy = model.canRefresh ? "refresh" : readAgain;
     if (model.refreshing || envelope.state === "pending") {
       model.freshness = "Fetching issue…";
     }
@@ -500,6 +507,7 @@ export function describeIssue(envelope, page) {
     model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
   }
   model.canRefresh = !envelope.refreshing && !page.fetching && !offline && !held;
+  model.remedy = model.refreshFailed && model.canRefresh ? "refresh" : readAgain;
   return model;
 }
 
@@ -583,8 +591,12 @@ export function createIssueController(deps, options) {
   let pollTimer = null;
   /** @type {unknown} */
   let askTimer = null;
+  // The read on its way, or null. There is one at a time, each in place of the one before,
+  // and none is armed until it has ended, so the page never cuts its own read off.
   /** @type {AbortController | null} */
   let inflight = null;
+  // Reads in a row that brought no answer, which is how far the next is put off.
+  let unanswered = 0;
 
   /** @type {string[]} */
   const mdQueue = [];
@@ -596,9 +608,11 @@ export function createIssueController(deps, options) {
   /** @type {string | null} */
   let mdRevision = null;
 
+  // The record revision whose timeline was asked for last, and when it is due again: never,
+  // while that ask is on its way and once it is in.
   /** @type {string | null} */
   let timelineRevision = null;
-  let timelineRequested = false;
+  let timelineDueAt = Number.POSITIVE_INFINITY;
 
   const isOnline = () => (deps.isOnline ? deps.isOnline() : true);
 
@@ -629,43 +643,61 @@ export function createIssueController(deps, options) {
     if (
       model.recordRevision &&
       model.issue &&
-      (timelineRevision !== model.recordRevision || !timelineRequested)
+      unanswered === 0 &&
+      (timelineRevision !== model.recordRevision || (timelineDueAt <= deps.now() && isOnline()))
     ) {
       timelineRevision = model.recordRevision;
-      timelineRequested = true;
+      timelineDueAt = Number.POSITIVE_INFINITY;
       void loadTimeline(model.recordRevision);
     }
   }
 
-  /** @param {string} revision */
+  /**
+   * Show the timeline of *revision*. One that did not come is asked for again, and one that
+   * came in part, once a read is answered after the wait its answer names, or else after a
+   * freshness window, as a refresh is. One that the server says asking again will not bring
+   * is not. Offline only a saved one is asked for, so GitHub is asked as soon as it can be.
+   * The events on show stay until others are in.
+   *
+   * @param {string} revision
+   */
   async function loadTimeline(revision) {
     if (disposed || !deps.renderTimeline) {
       return;
     }
-    try {
-      const res = await deps.request("POST", ISSUE_TIMELINE_ROUTE, {
-        body: { number, record_revision: revision, cached_only: !isOnline() },
-      });
-      if (disposed || envelope?.record_revision !== revision) {
-        return;
-      }
-      if (res.status === 200) {
-        const parsed = parseUnifiedTimelineProjection(res.body, revision);
-        if (parsed) {
-          deps.renderTimeline(parsed);
-        }
-      }
-    } catch {
-      // Timeline is an optional enrichment; conversation cards remain intact.
+    const cachedOnly = !isOnline();
+    const projection = await deps
+      .request("POST", ISSUE_TIMELINE_ROUTE, {
+        body: { number, record_revision: revision, cached_only: cachedOnly },
+      })
+      .then(
+        (res) => (res.status === 200 ? parseUnifiedTimelineProjection(res.body, revision) : null),
+        () => null,
+      );
+    if (disposed || envelope?.record_revision !== revision) {
+      return;
+    }
+    const brought = projection !== null && projection.state !== "unavailable";
+    if (brought) {
+      deps.renderTimeline(projection);
+    }
+    if (cachedOnly && !brought) {
+      timelineDueAt = deps.now();
+    } else if (projection === null || projection.retryable) {
+      timelineDueAt = deps.now() + (projection?.heldMs ?? envelope.fresh_for_s * 1000);
     }
   }
 
-  function schedulePoll() {
+  function clearPoll() {
     if (pollTimer !== null) {
       deps.cancel(pollTimer);
       pollTimer = null;
     }
-    if (disposed || !deps.isVisible()) {
+  }
+
+  function schedulePoll() {
+    clearPoll();
+    if (disposed || inflight !== null || !deps.isVisible()) {
       return;
     }
     // An ask on its way answers with what a read would, so only what it started is read fast.
@@ -679,7 +711,7 @@ export function createIssueController(deps, options) {
         pollTimer = null;
         void poll();
       },
-      fast ? ISSUE_FAST_POLL_MS : ISSUE_SLOW_POLL_MS,
+      nextReadMs(fast ? ISSUE_FAST_POLL_MS : ISSUE_SLOW_POLL_MS, unanswered),
     );
   }
 
@@ -745,6 +777,7 @@ export function createIssueController(deps, options) {
   function accept(next) {
     const revised = next.record_revision !== mdRevision;
     envelope = next;
+    unanswered = 0;
     if (next.state === "current" || revised) {
       askedAt = null;
     }
@@ -760,6 +793,7 @@ export function createIssueController(deps, options) {
     if (disposed) {
       return;
     }
+    clearPoll();
     inflight?.abort();
     const ac = new AbortController();
     inflight = ac;
@@ -772,6 +806,7 @@ export function createIssueController(deps, options) {
         return;
       }
       if (res.status === 304 && envelope !== null) {
+        unanswered = 0;
         const found = VERIFIED_RE.exec(res.verified ?? "");
         if (found !== null) {
           envelope = {
@@ -801,12 +836,14 @@ export function createIssueController(deps, options) {
           paint();
         }
       } else {
+        unanswered += 1;
         error = unavailableText("This issue");
         errorFromRefresh = false;
         paint();
       }
     } catch {
       if (!disposed && !ac.signal.aborted) {
+        unanswered += 1;
         error = "Could not load this issue from the server.";
         errorFromRefresh = false;
         paint();
@@ -880,6 +917,7 @@ export function createIssueController(deps, options) {
         if (returnedIssue !== null) {
           // A read still on its way was sent before this, and says less.
           inflight?.abort();
+          inflight = null;
           const merged =
             returnedIssue.record_held === true && envelope?.record
               ? { ...returnedIssue, record: envelope.record }
@@ -976,7 +1014,10 @@ export function createIssueController(deps, options) {
     pumpMarkdown();
   }
 
+  /** Read the issue from the start: the page opens, or its reader retries a read that failed. */
   function start() {
+    error = null;
+    errorFromRefresh = false;
     paint();
     void poll();
   }
@@ -988,9 +1029,8 @@ export function createIssueController(deps, options) {
   function onVisibility() {
     if (!disposed && deps.isVisible()) {
       void poll();
-    } else if (pollTimer !== null) {
-      deps.cancel(pollTimer);
-      pollTimer = null;
+    } else {
+      clearPoll();
     }
   }
 
@@ -998,10 +1038,7 @@ export function createIssueController(deps, options) {
     disposed = true;
     inflight?.abort();
     inflight = null;
-    if (pollTimer !== null) {
-      deps.cancel(pollTimer);
-      pollTimer = null;
-    }
+    clearPoll();
     if (askTimer !== null) {
       deps.cancel(askTimer);
       askTimer = null;
@@ -1360,6 +1397,23 @@ export function mountIssuePage(container, ctx, mb) {
     return slot;
   }
 
+  /**
+   * The end of the status line, with the button that does what *remedy* names, if anything.
+   *
+   * @param {IssueModel["remedy"]} remedy
+   * @param {string} askLabel What asking GitHub is called there.
+   */
+  function remedyEnd(remedy, askLabel) {
+    const end = statusLine.end();
+    if (remedy !== null) {
+      const button = statusLine.action(remedy === "read" ? "Retry" : askLabel);
+      const act = remedy === "read" ? controller.start : controller.refresh;
+      button.addEventListener("click", () => act(), { signal });
+      end.append(button);
+    }
+    return end;
+  }
+
   /** @param {IssueModel} model */
   function paintHeader(model) {
     const pathname = window.location.pathname;
@@ -1383,7 +1437,7 @@ export function mountIssuePage(container, ctx, mb) {
         "cold",
         seed?.state ?? null,
         seed?.title ?? null,
-        model.canRefresh,
+        model.remedy,
         model.failure,
         model.message,
         model.freshness,
@@ -1398,14 +1452,7 @@ export function mountIssuePage(container, ctx, mb) {
                 model.number,
               ).heading
             : h("h1", { class: "page-heading github-pull-title" }, [`Issue #${model.number}`]);
-        const remedy = model.canRefresh ? statusLine.action("Fetch issue") : null;
-        if (remedy) {
-          remedy.addEventListener("click", () => controller.refresh(), { signal });
-        }
-        const end = statusLine.end();
-        if (remedy) {
-          end.append(remedy);
-        }
+        const end = remedyEnd(model.remedy, "Fetch issue");
         const msgText = model.failure ?? model.message;
         placeChildren(statusRow, [
           ...(msgText
@@ -1414,7 +1461,7 @@ export function mountIssuePage(container, ctx, mb) {
           end,
         ]);
         statusLine.failed(statusRow, Boolean(model.failure));
-        statusRow.hidden = !msgText && !remedy;
+        statusRow.hidden = !msgText && model.remedy === null;
         showNote(meta, model.freshness, { sized: false, after: false });
         /** @type {HTMLElement[]} */
         const parts = [heading, counterpartCorner];
@@ -1455,8 +1502,7 @@ export function mountIssuePage(container, ctx, mb) {
       issue.closedAt,
       issue.commentsCount,
       issue.labels,
-      model.refreshFailed,
-      model.canRefresh,
+      model.remedy,
       model.failureHold,
       model.failure,
       model.message,
@@ -1533,12 +1579,7 @@ export function mountIssuePage(container, ctx, mb) {
       issue.labels.map((lbl) => labelChip(lbl)),
     );
 
-    const end = statusLine.end();
-    if (model.refreshFailed && model.canRefresh) {
-      const retryBtn = statusLine.action("Retry");
-      retryBtn.addEventListener("click", () => controller.refresh(), { signal });
-      end.append(retryBtn);
-    }
+    const end = remedyEnd(model.remedy, "Retry");
     const statusMsg = !model.failureHold ? (model.failure ?? model.message) : model.message;
     placeChildren(statusRow, [
       ...(statusMsg

@@ -323,6 +323,53 @@ class MiniNode {
   }
 }
 
+/** What the page's one button is called for each thing it can do, and what a press sends. */
+async function pressRemedies(issuePage, mb) {
+  const refreshFailed = {
+    last_refresh: { outcome: "network_error", message: null, reset_at: null, at: null },
+  };
+  const pages = {
+    "no read was answered": null,
+    "the issue is not saved": {
+      ...SAMPLE_ENVELOPE,
+      ...refreshFailed,
+      state: "absent",
+      reason: "not_cached",
+      record_revision: null,
+      record: null,
+    },
+    "the issue is saved, and its refresh failed": { ...SAMPLE_ENVELOPE, ...refreshFailed },
+  };
+  const turns = async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const pressed = [];
+  for (const [when, envelope] of Object.entries(pages)) {
+    const sent = [];
+    globalThis.fetch = async (route, init) => {
+      sent.push(`${init?.method ?? "GET"} ${route.split("?")[0]}`);
+      if (envelope === null) {
+        throw new TypeError("Failed to fetch");
+      }
+      return { status: 200, headers: { get: () => null }, json: async () => envelope };
+    };
+    const container = new MiniNode("div");
+    const handle = issuePage.mountIssuePage(container, { number: 42 }, mb);
+    await turns();
+    const button = container.querySelector(".github-pull-remedy");
+    sent.length = 0;
+    for (const press of button.listeners.get("click")) {
+      press();
+    }
+    pressed.push({ when, button: button.textContent, sends: sent[0] });
+    await turns();
+    handle.dispose();
+  }
+  return pressed;
+}
+
 async function runDomMountChecks(issuePage, sdkMb) {
   let diagramCreated = 0;
   let diagramDisposed = 0;
@@ -588,6 +635,7 @@ async function runDomMountChecks(issuePage, sdkMb) {
     mainHasReadingColumn: mainEl.classList.contains("page-reading-column"),
     preservedDomOn304: true,
     diagramsBalanced: diagramCreated === diagramDisposed && diagramCreated > 0,
+    remedies: await pressRemedies(issuePage, mb),
   };
 }
 
@@ -686,15 +734,30 @@ async function main() {
   );
   assert.equal(unsafeRedirectModel.redirectTo, null);
 
-  const heldLift = asks.rateLimitLifts({
+  const limited = {
     ...SAMPLE_ENVELOPE,
     last_refresh: {
       outcome: "rate_limited",
       at: "2026-12-24T11:55:00Z",
       reset_at: "2026-12-24T12:15:00Z",
     },
+  };
+  assert.equal(asks.rateLimitLifts(limited), Date.parse("2026-12-24T12:15:00Z"));
+  // While the limit holds, GitHub is not asked again, and to read again would mend no ask.
+  const refused = issuePage.describeIssue(limited, {
+    number: 42,
+    nowMs: Date.parse("2026-12-24T12:00:00Z"),
+    error: "The refresh could not be started.",
+    errorFromRefresh: true,
   });
-  assert.equal(heldLift, Date.parse("2026-12-24T12:15:00Z"));
+  assert.equal(refused.remedy, null);
+  // A page says why its refresh failed before that a read has, so its button asks GitHub.
+  const failedTwice = issuePage.describeIssue(
+    { ...SAMPLE_ENVELOPE, last_refresh: { outcome: "network_error" } },
+    { number: 42, nowMs: NOW_MS, error: "This issue could not be loaded." },
+  );
+  assert.equal(failedTwice.failure, "Could not reach GitHub.");
+  assert.equal(failedTwice.remedy, "refresh");
 
   const currentModel = issuePage.describeIssue(SAMPLE_ENVELOPE, { number: 42, nowMs: NOW_MS });
   assert.equal(currentModel.issue?.displayState, "completed");

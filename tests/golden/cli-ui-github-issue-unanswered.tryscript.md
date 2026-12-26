@@ -5,7 +5,8 @@ sandbox: false
 # Golden Test: An Issue’s Page When a Refresh Fails
 
 What an issue’s page asks for by itself once a refresh of the issue has failed, or an
-ask of its own has brought no answer.
+ask of its own has brought no answer, how it reads when a read has not, and when it asks
+again for the issue’s events when they did not come.
 The production controller (`createIssueController` in
 `builtin_plugins/github/issue-page.js`) sends its production requests (`issueRequest`)
 to a recorded server on a recorded clock, which is also the clock of each request’s
@@ -37,7 +38,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not reach GitHub.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "while_it_cannot": {
         "reads": 13,
@@ -45,7 +47,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not reach GitHub.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "at_last": {
         "reads": 4,
@@ -93,7 +96,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not start issue refresh.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "while_it_cannot": {
         "reads": 9,
@@ -120,7 +124,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "The refresh could not be started.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "while_it_cannot": {
         "reads": 9,
@@ -147,7 +152,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "The refresh could not be started.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "while_it_cannot": {
         "reads": 9,
@@ -176,7 +182,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not start issue refresh.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "while_it_cannot": {
         "reads": 8,
@@ -184,7 +191,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not start issue refresh.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "at_last": {
         "reads": 5,
@@ -204,7 +212,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not load this issue from the server.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "read"
       },
       "at_last": {
         "reads": 5,
@@ -222,7 +231,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "This issue could not be loaded.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "read"
       },
       "at_last": {
         "reads": 5,
@@ -240,7 +250,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "This issue could not be loaded.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "read"
       },
       "at_last": {
         "reads": 5,
@@ -258,7 +269,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not load this issue from the server.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "read"
       },
       "at_last": {
         "reads": 4,
@@ -276,7 +288,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not load this issue from the server.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "read"
       },
       "at_last": {
         "reads": 4,
@@ -296,7 +309,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "GitHub CLI is not installed.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "refreshed": {
         "reads": 1,
@@ -314,7 +328,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "GitHub CLI needs an update.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "refreshed": {
         "reads": 1,
@@ -332,7 +347,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Run gh auth login --hostname github.com to sign in to GitHub.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "refreshed": {
         "reads": 1,
@@ -350,7 +366,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "GitHub could not find this issue, or this account cannot read it.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "refreshed": {
         "reads": 1,
@@ -368,7 +385,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not save the GitHub update.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "refreshed": {
         "reads": 1,
@@ -415,7 +433,8 @@ $ node tests/dom/github-issue-unanswered-session.js
       "state": "stale",
       "issue": "Issue, edition 1",
       "says": "Could not reach GitHub.",
-      "can_refresh": true
+      "can_refresh": true,
+      "offers": "refresh"
     }
   },
   "an issue that is not saved": [
@@ -426,14 +445,16 @@ $ node tests/dom/github-issue-unanswered-session.js
         "asks_at_s": "0",
         "state": "absent",
         "says": "Could not reach GitHub.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "once_it_can": {
         "reads": 4,
         "asks_at_s": "",
         "state": "absent",
         "says": "Could not reach GitHub.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       }
     },
     {
@@ -443,7 +464,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "asks_at_s": "0 60 120 180 240 300",
         "state": "absent",
         "says": "Could not start issue refresh.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "once_it_can": {
         "reads": 4,
@@ -460,7 +482,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "asks_at_s": "0 60 120 180 240 300",
         "state": "absent",
         "says": "The refresh could not be started.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "once_it_can": {
         "reads": 4,
@@ -477,7 +500,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "asks_at_s": "0 60 120 180 240 300",
         "state": "absent",
         "says": "The refresh could not be started.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "once_it_can": {
         "reads": 4,
@@ -514,7 +538,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "state": "stale",
         "issue": "Issue, edition 1",
         "says": "Could not reach GitHub.",
-        "can_refresh": true
+        "can_refresh": true,
+        "offers": "refresh"
       },
       "back": {
         "asked": [
@@ -598,6 +623,523 @@ $ node tests/dom/github-issue-unanswered-session.js
       "state": "current",
       "issue": "Issue, edition 1",
       "can_refresh": true
+    }
+  }
+}
+? 0
+```
+
+## How Often It Reads Again
+
+A read that brings no answer is followed by another, each wait twice the one before, up
+to `UNANSWERED_READ_MAX_MS` (`builtin_plugins/github/operational-requests.js`), whether
+the page has an issue to show or not, and GitHub is asked nothing meanwhile.
+The page says what failed and offers Retry, which reads again at once (`read`), where
+the button of a refresh that failed asks GitHub (`refresh`). A server that takes longer
+to answer than the page’s fast poll waits is not cut off.
+
+```console
+$ node tests/dom/github-issue-unanswered-session.js reads
+{
+  "the first read brings no answer": [
+    {
+      "fault": "refused",
+      "while_it_cannot": {
+        "reads": 14,
+        "asks_at_s": "",
+        "state": "unavailable",
+        "says": "Could not load this issue from the server.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "pressed": {
+        "asked": [
+          "300 s read -> refused"
+        ],
+        "state": "unavailable",
+        "says": "Could not load this issue from the server.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "by_itself": {
+        "asked": [
+          "330 s read -> stale"
+        ],
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "answered 500",
+      "while_it_cannot": {
+        "reads": 14,
+        "asks_at_s": "",
+        "state": "unavailable",
+        "says": "This issue could not be loaded.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "pressed": {
+        "asked": [
+          "300 s read -> answered 500"
+        ],
+        "state": "unavailable",
+        "says": "This issue could not be loaded.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "by_itself": {
+        "asked": [
+          "330 s read -> stale"
+        ],
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "answered plugin_error",
+      "while_it_cannot": {
+        "reads": 14,
+        "asks_at_s": "",
+        "state": "unavailable",
+        "says": "This issue could not be loaded.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "pressed": {
+        "asked": [
+          "300 s read -> answered plugin_error"
+        ],
+        "state": "unavailable",
+        "says": "This issue could not be loaded.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "by_itself": {
+        "asked": [
+          "330 s read -> stale"
+        ],
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "never answered",
+      "while_it_cannot": {
+        "reads": 7,
+        "asks_at_s": "",
+        "state": "unavailable",
+        "says": "Could not load this issue from the server.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "pressed": {
+        "asked": [
+          "300 s read -> never answered"
+        ],
+        "state": "loading",
+        "can_refresh": false
+      },
+      "by_itself": {
+        "asked": [
+          "330 s given up: read",
+          "360 s read -> stale",
+          "360.5 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "never finished",
+      "while_it_cannot": {
+        "reads": 7,
+        "asks_at_s": "",
+        "state": "unavailable",
+        "says": "Could not load this issue from the server.",
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "pressed": {
+        "asked": [
+          "300 s read -> never finished"
+        ],
+        "state": "loading",
+        "can_refresh": false
+      },
+      "by_itself": {
+        "asked": [
+          "330 s given up: read",
+          "360 s read -> stale",
+          "360.5 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    }
+  ],
+  "Retry is pressed once the server answers": {
+    "pressed": {
+      "asked": [
+        " 60 s read -> stale"
+      ],
+      "state": "stale",
+      "issue": "Issue, edition 1",
+      "can_refresh": true
+    }
+  },
+  "the server stops while a refresh runs": [
+    {
+      "fault": "refused",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks_at_s": "",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "Could not load this issue from the server.",
+        "refreshing": true,
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "at_last": {
+        "asked": [
+          "301.5 s read -> stale",
+          "302 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      },
+      "changed_again": {
+        "asked": [
+          "330 s ask, as the reader -> started",
+          "331 s read -> current"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 3",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "answered 500",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks_at_s": "",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "This issue could not be loaded.",
+        "refreshing": true,
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "at_last": {
+        "asked": [
+          "301.5 s read -> stale",
+          "302 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      },
+      "changed_again": {
+        "asked": [
+          "330 s ask, as the reader -> started",
+          "331 s read -> current"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 3",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "answered plugin_error",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks_at_s": "",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "This issue could not be loaded.",
+        "refreshing": true,
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "at_last": {
+        "asked": [
+          "301.5 s read -> stale",
+          "302 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      },
+      "changed_again": {
+        "asked": [
+          "330 s ask, as the reader -> started",
+          "331 s read -> current"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 3",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "never answered",
+      "while_it_cannot": {
+        "reads": 7,
+        "asks_at_s": "",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "Could not load this issue from the server.",
+        "refreshing": true,
+        "can_refresh": false,
+        "offers": "read"
+      },
+      "at_last": {
+        "asked": [
+          "301.5 s given up: read",
+          "331.5 s read -> stale",
+          "332 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      },
+      "changed_again": {
+        "asked": [
+          "361 s ask, as the reader -> started",
+          "362 s read -> current"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 3",
+        "can_refresh": true
+      }
+    }
+  ],
+  "a refresh runs on after the server was away": {
+    "before": {
+      "asked": [
+        "  0 s read -> stale",
+        "0.5 s ask by itself -> started",
+        "1.5 s read -> stale"
+      ],
+      "state": "stale",
+      "issue": "Issue, edition 1",
+      "refreshing": true,
+      "can_refresh": false
+    },
+    "while_it_runs": {
+      "reads": 22,
+      "asks_at_s": "",
+      "state": "stale",
+      "issue": "Issue, edition 1",
+      "refreshing": true,
+      "can_refresh": false
+    },
+    "at_last": {
+      "asked": [
+        "50.5 s read -> current"
+      ],
+      "state": "current",
+      "issue": "Issue, edition 2",
+      "can_refresh": true
+    }
+  },
+  "a server is slow to answer": [
+    {
+      "and": "another tab is looked at meanwhile",
+      "ten_seconds": {
+        "asked": [
+          "  0 s read -> stale",
+          "  1 s given up: read",
+          "  1 s read -> stale",
+          "  3 s the answer arrives: read",
+          "3.5 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    },
+    {
+      "and": "the reader's Refresh is refused meanwhile",
+      "ten_seconds": {
+        "asked": [
+          "  0 s read -> stale",
+          "0.5 s ask, as the reader -> refused",
+          "  2 s the answer arrives: read",
+          "2.5 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    },
+    {
+      "and": "the reader presses Retry, for it had refused the first read",
+      "ten_seconds": {
+        "asked": [
+          "  0 s read -> refused",
+          "0.5 s read -> stale",
+          "2.5 s the answer arrives: read",
+          "  3 s ask by itself -> not due"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      }
+    }
+  ]
+}
+? 0
+```
+
+## When It Asks for the Events Again
+
+The issue’s events come from a request of their own once the issue is read.
+Those that did not come, or came in part, are asked for again on a read answered after
+the wait the answer names, or after a freshness window when it names none
+(`loadTimeline` in `builtin_plugins/github/issue-page.js`). Those the server says asking
+again would not bring are not, and offline the page asks only for saved ones, once.
+Each scene gives the second of each ask since the scene before, and how many events the
+page shows, which never falls.
+
+```console
+$ node tests/dom/github-issue-unanswered-session.js events
+{
+  "they come in full only after five minutes": [
+    {
+      "until_then_they": "cannot be read now",
+      "until_then": {
+        "asked_at_s": "0 60.5 121 181 241.5",
+        "on_show": 0
+      },
+      "at_last": {
+        "asked_at_s": "302",
+        "on_show": 2
+      }
+    },
+    {
+      "until_then_they": "come in part",
+      "until_then": {
+        "asked_at_s": "0 60.5 121 181 241.5",
+        "on_show": 1
+      },
+      "at_last": {
+        "asked_at_s": "302",
+        "on_show": 2
+      }
+    }
+  ],
+  "the ask for them brings no answer for five minutes": [
+    {
+      "fault": "refused",
+      "until_then": {
+        "asked_at_s": "0 60.5 121 181 241.5",
+        "on_show": 0
+      },
+      "at_last": {
+        "asked_at_s": "302",
+        "on_show": 2
+      }
+    },
+    {
+      "fault": "answered 500",
+      "until_then": {
+        "asked_at_s": "0 60.5 121 181 241.5",
+        "on_show": 0
+      },
+      "at_last": {
+        "asked_at_s": "302",
+        "on_show": 2
+      }
+    },
+    {
+      "fault": "answered plugin_error",
+      "until_then": {
+        "asked_at_s": "0 60.5 121 181 241.5",
+        "on_show": 0
+      },
+      "at_last": {
+        "asked_at_s": "302",
+        "on_show": 2
+      }
+    },
+    {
+      "fault": "never answered",
+      "until_then": {
+        "asked_at_s": "0 90.5 181 271.5",
+        "on_show": 0
+      },
+      "at_last": {
+        "asked_at_s": "362",
+        "on_show": 2
+      }
+    }
+  ],
+  "the budget holds them for ten minutes": {
+    "wait_named_s": 150,
+    "until_then": {
+      "asked_at_s": "0 151 302 452.5",
+      "on_show": 0
+    },
+    "at_last": {
+      "asked_at_s": "603.5",
+      "on_show": 2
+    }
+  },
+  "asking again would not bring them": {
+    "ten_minutes": {
+      "asked_at_s": "0",
+      "on_show": 0
+    }
+  },
+  "the issue changes, and its new events cannot be read at first": {
+    "before": {
+      "asked_at_s": "0",
+      "on_show": 2
+    },
+    "at_first": {
+      "asked_at_s": "6",
+      "on_show": 2
+    },
+    "at_last": {
+      "asked_at_s": "66",
+      "on_show": 3
+    }
+  },
+  "they are due while the server answers no read": {
+    "before": {
+      "asked_at_s": "0",
+      "on_show": 0
+    },
+    "while_it_cannot": {
+      "asked_at_s": "",
+      "on_show": 0
+    },
+    "at_last": {
+      "asked_at_s": "330.5",
+      "on_show": 2
+    }
+  },
+  "the browser is offline when the page opens": {
+    "offline": {
+      "asked_at_s": "0",
+      "on_show": 0
+    },
+    "online_again": {
+      "asked_at_s": "300",
+      "on_show": 2
+    }
+  },
+  "ten minutes with nothing wrong": {
+    "ten_minutes": {
+      "asked_at_s": "0",
+      "on_show": 2
     }
   }
 }
