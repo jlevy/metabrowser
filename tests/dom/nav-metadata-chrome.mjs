@@ -415,6 +415,9 @@ try {
   // `--file-tab-padding-x` in wide panes, stays continuous inside nested inline-size
   // containers (registered `@property --tab-padding-x`), and keeps every nav tab row's
   // leading label pinned on `--pane-header-padding-x`.
+  // `navigationController.start()` / `renderFile()` mounts `#preview-pane > .tab-bar`
+  // asynchronously after `.tree-summary` lands, so wait for the main tab bar to commit.
+  await waitFor(`document.querySelector("#preview-pane > .tab-bar .tab-btn") !== null`);
   const tabDensity = await evaluate(
     `(() => {
     const navPane = document.querySelector(".tree-pane");
