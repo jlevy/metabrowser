@@ -36,6 +36,7 @@ from metabrowser.cache.local_sqlite import (
     CopyTooLargeError,
     DirLock,
     DirLockTimeoutError,
+    NameTakenError,
     NestedUseError,
     OversizedUnrecoveredWalError,
     PoolCloseTimeoutError,
@@ -1263,16 +1264,19 @@ def test_what_is_published_in_place_of_a_file_has_no_log_made_beside_that_file(
     Another process opens the file at the name just as its log has gone, writes, and
     stays open. By then the name is free: opened as the pool opens a database there is
     nothing to open, and plain SQLite makes a database of its own, which the publication
-    leaves as it is. Before 2026-12-26 the log went while the file still had the name,
-    the other process made a new log for it, and the database published next was read
-    with that log: "database disk image is malformed", while the other was open and after.
+    leaves as it is. Its caller is then told that nothing was published
+    (:class:`NameTakenError`), so that it writes nothing in the other's database. Before
+    2026-12-26 the log went while the file still had the name, the other process made a
+    new log for it, and the database published next was read with that log: "database
+    disk image is malformed", while the other was open and after.
     """
 
     home, relative, _ = theirs
     database = home / relative
     if publishes == "ensure_initialized":
         database.write_bytes(b"")
-    uri = database.as_uri() + ("?mode=rw" if opens.startswith("as the pool's") else "")
+    pools_way = opens.startswith("as the pool's")
+    uri = database.as_uri() + ("?mode=rw" if pools_way else "")
     other = subprocess.Popen(
         [sys.executable, "-c", _OPENS_BY_THE_NAME, uri],
         stdin=subprocess.PIPE,
@@ -1296,9 +1300,15 @@ def test_what_is_published_in_place_of_a_file_has_no_log_made_beside_that_file(
             watched.setattr(
                 type(LOCAL_SQLITE_POOL), "_remove_sidecars", staticmethod(then_another_opens)
             )
-            _PUBLISHES[publishes](home, relative)
-        found = [999] if told == ["written"] else list(range(9))
-        assert told == (["refused"] if opens.startswith("as the pool's") else ["written"])
+            if pools_way:
+                _PUBLISHES[publishes](home, relative)
+            else:
+                with pytest.raises(NameTakenError) as taken:
+                    _PUBLISHES[publishes](home, relative)
+                assert "another program made a file" in str(taken.value.strerror)
+                assert str(home) not in str(taken.value)
+        found = list(range(9)) if pools_way else [999]
+        assert told == (["refused"] if pools_way else ["written"])
         assert _whole_rows(database) == found
     finally:
         other.communicate("close\n", timeout=10)

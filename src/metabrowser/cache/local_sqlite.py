@@ -232,6 +232,24 @@ class UnownedLogError(OSError):
     """
 
 
+# What a NameTakenError says, which a reader may be shown: it names no path.
+_NAME_TAKEN: Final = (
+    "another program made a file at the database's name while it was being published"
+)
+
+
+class NameTakenError(FileExistsError):
+    """A database was not published: another program made a file at its name first.
+
+    Between the name going and the new database taking it
+    (:meth:`LocalSqlitePool._publish_in_place`), a program that opens the name as plain
+    SQLite does makes a file there, which this pool never does. That file is the other
+    program's, and is left as it is, so the database the caller asked for is not there
+    and nothing of the caller's may be written there. No wait ends it: only removing what
+    holds the name does. ``strerror`` says so without naming a path.
+    """
+
+
 class CopyTooLargeError(OSError):
     """The database is larger than the caller of a copy lets the copy be."""
 
@@ -1836,7 +1854,11 @@ class LocalSqlitePool:
         *,
         lock_name: str = MAINTENANCE_LOCK_NAME,
     ) -> None:
-        """Atomically publish an initial database if absent or empty, without opening FDs on hit."""
+        """Atomically publish an initial database if absent or empty, without opening FDs on hit.
+
+        Raises :class:`NameTakenError` if another program made a file at the name while
+        the database was being published there.
+        """
         directory, _, name = relative_path.rpartition("/")
         target = home / relative_path
         # Fast path: verify FD-free so calling this while a writer holds a transaction
@@ -1859,7 +1881,8 @@ class LocalSqlitePool:
             except FileNotFoundError:
                 pass
             self.close_database(home, relative_path)
-            self._publish_in_place(home, relative_path, build_bytes())
+            if not self._publish_in_place(home, relative_path, build_bytes()):
+                raise NameTakenError(errno.EEXIST, _NAME_TAKEN)
 
     def initialize_from(
         self,
@@ -1947,7 +1970,7 @@ class LocalSqlitePool:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(f"{target}{suffix}")
 
-    def _publish_in_place(self, home: Path, relative_path: str, data: bytes) -> None:
+    def _publish_in_place(self, home: Path, relative_path: str, data: bytes) -> bool:
         """Publish *data* as the database at *relative_path*, in place of what is there.
 
         The caller holds the maintenance lock and has closed this process's connections.
@@ -1961,6 +1984,10 @@ class LocalSqlitePool:
         and the database published next was read with that log ("database disk image is
         malformed"). A call killed once the name went leaves no database there, and the
         next to publish there removes what is left, the staged file among it, first.
+
+        Returns whether *data* took the name. It did not if another program made a file
+        there meanwhile, which is then the other program's, and its caller raises
+        :class:`NameTakenError`, so that nothing of the caller's is written into that file.
         """
         directory, _, name = relative_path.rpartition("/")
         parent = home / directory if directory else home
@@ -1983,12 +2010,17 @@ class LocalSqlitePool:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(target)
             self._remove_sidecars(target)
-            with contextlib.suppress(FileExistsError):
+            try:
                 rename_without_replacing(staged, target)
+            except FileExistsError:
+                published = False
+            else:
+                published = True
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(staged)
         sync_directory(parent)
+        return published
 
     @staticmethod
     def _remove_staged(parent: Path, name: str) -> None:
@@ -2025,12 +2057,15 @@ class LocalSqlitePool:
 
         The old file and its log go before the new file is published
         (:meth:`_publish_in_place`), so a reader finds the old database, none, or the new.
+        Raises :class:`NameTakenError` if another program made a file at the name
+        meanwhile: the new database is then not there, and the old is gone.
         """
         directory, _, _ = relative_path.rpartition("/")
         lock_parent = home / directory if directory else home
         with DirLock(lock_parent, lock_name):
             self.close_database(home, relative_path)
-            self._publish_in_place(home, relative_path, build_bytes())
+            if not self._publish_in_place(home, relative_path, build_bytes()):
+                raise NameTakenError(errno.EEXIST, _NAME_TAKEN)
 
     def vacuum(
         self,
@@ -3435,6 +3470,7 @@ __all__ = [
     "DirLockTimeoutError",
     "EmptyDatabaseError",
     "LocalSqlitePool",
+    "NameTakenError",
     "NestedUseError",
     "NotSqliteDatabaseError",
     "OversizedUnrecoveredWalError",

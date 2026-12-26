@@ -104,6 +104,7 @@ from metabrowser.cache.local_sqlite import (
     CopyTooLargeError,
     DirLockTimeoutError,
     EmptyDatabaseError,
+    NameTakenError,
     NotSqliteDatabaseError,
     OversizedUnrecoveredWalError,
     ReadRaceError,
@@ -2987,6 +2988,11 @@ def _replacing_damage[T](home: Path, slug: str, label: str, write: Callable[[], 
     this format does not have. It is left as it is and the writer hears
     :class:`UnknownCatalogError`, as for a catalog whose versions cannot be read: only
     the reader clearing the cache removes it. *label* names the repository in the log.
+
+    If another program makes a file at the catalog's name while it is replaced
+    (:class:`~metabrowser.cache.local_sqlite.NameTakenError`), that is logged and raised,
+    and *write* is not run in that file. It is an ``OSError``, which the writer's caller
+    answers as ``cache_unwritable`` with the command that clears the cache.
     """
     try:
         try:
@@ -2998,7 +3004,16 @@ def _replacing_damage[T](home: Path, slug: str, label: str, write: Callable[[], 
                 label,
                 failure_line(exc),
             )
-            _replace_path(home, slug)
+            try:
+                _replace_path(home, slug)
+            except NameTakenError as taken:
+                log.warning(
+                    "the pull-request catalog of %s was not replaced (%s), so the write "
+                    "was not made",
+                    label,
+                    failure_line(taken),
+                )
+                raise
             return write()
     except CatalogDamagedError:
         raise

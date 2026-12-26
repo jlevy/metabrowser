@@ -78,6 +78,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
 from metabrowser.cache.local_sqlite import (
     LOCAL_SQLITE_POOL,
+    NameTakenError,
     PoolCloseTimeoutError,
     ReadTurnError,
     WriteTurnError,
@@ -1373,6 +1374,54 @@ def test_a_catalog_sqlite_cannot_read_is_replaced_by_the_next_write(
     assert len(replaced) == 1 and "\n" not in replaced[0]
     assert "https://github.com/octo/demo" in replaced[0]
     assert pull_catalog.CatalogDamagedError.__name__ in replaced[0]
+
+
+def test_a_replacement_another_programs_file_took_the_place_of_is_not_written_and_says_so(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A write whose replacement finds another program's file at the name stops there.
+
+    The catalog SQLite cannot read has gone, and another program has made a database of
+    its own at the name before the replacement took it, as plain SQLite makes one where
+    there is none. The replacement is not published, and nothing of the refresh is
+    written in the other's database. The refresh answers ``cache_unwritable``, which says
+    why and names the command that clears the cache, since no wait ends it.
+    """
+
+    _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
+    path = _path(repository)
+    path.write_bytes(b"not a database" * 10)
+    remove = type(LOCAL_SQLITE_POOL)._remove_sidecars  # pyright: ignore[reportPrivateUsage]
+
+    def then_another_makes_one(target: Path) -> None:
+        remove(target)
+        # Owner-only, as the home's files are, so that nothing but the name is in the way.
+        mask = os.umask(0o077)
+        try:
+            with contextlib.closing(sqlite3.connect(target)) as db, db:
+                db.execute("CREATE TABLE theirs (n INTEGER)")
+        finally:
+            os.umask(mask)
+
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+    with monkeypatch.context() as watched:
+        watched.setattr(
+            type(LOCAL_SQLITE_POOL), "_remove_sidecars", staticmethod(then_another_makes_one)
+        )
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    message = str(caught.value)
+    assert "another program made a file" in message
+    assert gh_lists.cache_clear_command(repository.source, checkout=False) in message
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT name FROM sqlite_schema").fetchall() == [("theirs",)]
+    told = [r.getMessage() for r in caplog.records if "was not replaced" in r.getMessage()]
+    assert len(told) == 1 and NameTakenError.__name__ in told[0]
 
 
 @pytest.mark.parametrize(

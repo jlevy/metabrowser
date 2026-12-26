@@ -11,6 +11,8 @@
   them are closed, and a reset removes the database before anything else.
   Saved data that could not be read is replaced the same way, so another Metabrowser
   that opens it just then no longer damages the empty data that takes its place.
+  If another program makes a file in its place just then, the refresh says so and names
+  the command that clears the cache.
 
 - **Reset saved data** no longer waits without end for a page of the same server that is
   still reading the saved data.

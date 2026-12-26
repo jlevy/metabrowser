@@ -812,8 +812,10 @@ while un-upgraded v6 and v7 caches remain read-only searchable on `GET` with zer
 mutations. Only a file SQLite cannot read as a database (it is empty, is no SQLite file,
 or SQLite reports it damaged) is replaced with an empty catalog, under the catalog’s
 `DirLock`, and its list is fetched again.
-The module docstring gives each case, and `tests/test_github_pull_list.py` pins the
-shape each version names.
+If another program makes a file at the catalog’s name while it is replaced, the write
+stops there and answers `cache_unwritable` with the command that clears the cache
+(`_replacing_damage`). The module docstring gives each case, and
+`tests/test_github_pull_list.py` pins the shape each version names.
 
 **Reading.** `GET pulls` answers an indexed window of up to `MAX_WINDOW` rows below the
 `after` row, each projected by `project_pull_list_row` (`pull_list.py`) to the canonical

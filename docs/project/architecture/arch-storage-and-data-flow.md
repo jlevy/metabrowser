@@ -470,6 +470,8 @@ Key concurrency invariants from first principles:
   connection can make a log there.
   An earlier log is removed from a name just before a database is published at it, and
   the publication replaces nothing that has come there meanwhile.
+  One that finds another program’s file there has published nothing and says so
+  (`NameTakenError`), and its caller writes nothing in that file.
   SQLite looks for the log only at a connection’s first use, so every connection the
   pool opens by name, unless it is `immutable` and looks for none, is first used inside
   `_first_use` (`cache/local_sqlite.py`), which looks at the name before and after.
