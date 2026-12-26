@@ -5,7 +5,7 @@ title: Give the GitHub projections' refresh requests a deadline
 kind: bug
 status: in_progress
 priority: 3
-version: 2
+version: 3
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,7 +13,11 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-25T16:33:59.071Z
-updated_at: 2026-12-26T01:07:51.260Z
+updated_at: 2026-12-26T09:12:00.003Z
 started_at: 2026-12-26T01:07:51.260Z
 ---
 Found in review of Stack 1230 at 720e4a2e, by reading. The projection sources' fetches in plugin-sdk-views.js (for example repo-metadata's postRefresh) carry an abort signal but no deadline, so a refresh that is never answered keeps its surface refreshing, and keeps savedGitHubData.reset() pending. The clear itself has a deadline since 82d958a3b. MetabrowserRequestErrors.withRequestDeadline is the existing helper.
+
+## Notes
+
+In https://github.com/jlevy/metabrowser/pull/1239 (draft, in review), 2026-12-26.

@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 32
+version: 46
 labels: []
 dependencies: []
 child_order_hints:
@@ -37,27 +37,40 @@ child_order_hints:
   - is-01marckb3bg46d0xc1jfe3gmxh
   - is-01marckbnksb1s8c5vtb72gwn1
   - is-01marckc712ycjk3qfpge4y0ej
+  - is-01marfj8h3knyen1a3hhpq10dj
+  - is-01marfj967da4p1wz8r8f8m062
+  - is-01marhna8v6m9y0eb8bvy86qh6
+  - is-01marhnaw3x8grna5j5hyzmrv8
+  - is-01marhnbfs20nv44ftwygxxwe5
+  - is-01marrarkvfxtsj409aw9ek5yr
+  - is-01marras7rmvhxz6fr1k0qrabd
+  - is-01marsx2kzcbrtf1ajftnasfd9
+  - is-01marsx355mdeb0kxcgee292aw
+  - is-01marsx3sbmg27cmp9sn4dh5c6
+  - is-01marsx4d12vvsw17d10wn7f55
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T05:18:57.760Z
+updated_at: 2026-12-26T09:12:03.878Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
 ## Notes
 
-Root cause observed 2026-12-25 in live event log events-20261225T132345Z-p4947-000.jsonl: concurrent newer build wrote catalog schema 9 into shared cache while this branch reads up to schema 8, producing newer_cache across repo_metadata, contributors, pull_list, pull_record, and pull_files. Immediate UI fix implemented on mb-qh1j (Stack #1230 layer 3). Remaining: design spec (mb-3wyd), seamless refetch + multi-version cache isolation (mb-9oao), and full loading-honesty audit (mb-bpx2).
+Status, 2026-12-26.
 
+Merged to main:
+- Stack: https://github.com/jlevy/metabrowser/pull/1228 (mb-svt7), https://github.com/jlevy/metabrowser/pull/1229 (mb-1wly), https://github.com/jlevy/metabrowser/pull/1231 (mb-qh1j)
+- https://github.com/jlevy/metabrowser/pull/1233 (mb-bpx2, mb-4yq3, mb-erj9, mb-oy3b), https://github.com/jlevy/metabrowser/pull/1234 (mb-ozr1), https://github.com/jlevy/metabrowser/pull/1235 (mb-e3uu)
+- https://github.com/jlevy/metabrowser/pull/1236 (mb-al2p, mb-ktdy, mb-3wyd: each saved-data format in a store of its own, with carry-over)
 
-Status, 2026-12-25 20:30 UTC.
+- https://github.com/jlevy/metabrowser/pull/1237 (mb-re7w, mb-fonb, mb-1bv2, mb-alfm, mb-qker, part of mb-daji), merged as 05df6ab6b on top of the GitHub Issues stack
 
-Merged to main, CI green at b58ec20d4:
-- https://github.com/jlevy/metabrowser/pull/1228 (mb-svt7), https://github.com/jlevy/metabrowser/pull/1229 (mb-1wly), https://github.com/jlevy/metabrowser/pull/1231 (mb-qh1j, one Reset saved data for every view)
-- https://github.com/jlevy/metabrowser/pull/1233 (mb-bpx2, mb-4yq3, mb-erj9, mb-oy3b: loading placeholders only while work is in flight)
-- https://github.com/jlevy/metabrowser/pull/1234 (mb-ozr1: test race that turned main red)
+Waiting on the owner: whether saved data of a format unused for 30 days is deleted (mb-kju1, T4 and T5); mb-g4x2 and mb-tqjx are held for that answer. Decisions to review: mb-h6kq, mb-kju1, mb-alfm.
 
-Not merged:
-- https://github.com/jlevy/metabrowser/pull/1235 (mb-e3uu): on hold for a technical ruling; see that bead.
-- Cache isolation Phase 1 and the carry-over of older saved data (mb-al2p, mb-ktdy): draft https://github.com/jlevy/metabrowser/pull/1236 holds the committed half; see those beads.
+In progress, 2026-12-26:
+- https://github.com/jlevy/metabrowser/pull/1239, draft, in review: mb-jphr, mb-mt16, mb-euc2, mb-v1ei
+- work/cache-tidy (local): mb-9d6t, mb-x286, mb-4esl; reviewed, small fixes going in
+- work/pool-close (local): mb-52ra
+- work/pulls-filter-honesty (local): mb-uuta, mb-hb77
+- work/issues-refresh (local): mb-3llw, mb-bjsp, mb-c6vy, mb-q43d
 
-Not started: mb-tqjx, mb-g4x2, mb-f6f6, mb-6f7f, mb-mt16, mb-yy3a, mb-bt1x, mb-2pyo.
-Decisions for the maintainer: mb-h6kq, mb-kju1.
-Lesson: three wrong conclusions in mb-e3uu came from test stubs that answer unlike the server. Claims about behaviour now have to say whether they were seen in a rig, against the real server, or in a real browser.
+Upgrade check, 2026-12-26: saved data survives 19312d51b and v0.18.0 to 05df6ab6b with real builds, 20 kill trials, and the pre-Issues build beside the new one. Its two faults are mb-uuta and mb-hb77.
