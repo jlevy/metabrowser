@@ -4,8 +4,8 @@
 // the store's revalidation timers, the sources' `now`, and the page's visibility are this
 // session's, so a hold lifts when the session moves the clock to its `retry_at`.
 //
-// Every story prints the requests the server is asked, what `mb.refreshWork` says, and the
-// revalidations the store has armed. `tests/test_github_refresh_hold_lift_session.py`
+// Every story prints the requests the server is asked, each at the recorded time it was
+// asked, what `mb.refreshWork` says, and the revalidations the store has armed. `tests/test_github_refresh_hold_lift_session.py`
 // holds the record to its invariants; `cli-ui-github-refresh-hold-lift.tryscript.md`
 // pins it.
 //
@@ -32,6 +32,7 @@ const ROUTES = {
 const NAMES = Object.keys(ROUTES);
 
 const iso = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
+const clockTime = (ms) => new Date(ms).toISOString().slice(11, 19);
 
 /** What *name*'s route holds: saved data whose background update is due, or a fresh one. */
 function envelope(name, { fresh = false, refreshing = false, hold = null } = {}) {
@@ -77,21 +78,37 @@ function createClock() {
     setTimeout(fn, delayMs) {
       const id = nextId;
       nextId += 1;
-      timers.set(id, { at: now + delayMs, fn });
+      // A delay past a signed 32-bit millisecond count overflows the platform's timer, which
+      // then fires at once, in browsers and in Node alike.
+      timers.set(id, { at: now + (delayMs > 2 ** 31 - 1 ? 1 : delayMs), fn });
       return id;
     },
     clearTimeout(id) {
       timers.delete(id);
     },
     armed: () => [...timers.values()].map((timer) => iso(timer.at)),
+    /** Move the clock to *ms*, firing each timer due by then at its own time, in order. */
     async moveTo(ms) {
-      now = ms;
-      for (const [id, timer] of [...timers]) {
-        if (timer.at <= now) {
-          timers.delete(id);
-          timer.fn();
+      // A store that rearms at once would fire without end: a loop fails the move.
+      for (let fired = 0; ; fired += 1) {
+        if (fired > 1000) {
+          throw new Error(`more than 1000 timers fired before ${iso(ms)}: a loop`);
         }
+        let due = null;
+        for (const [id, timer] of timers) {
+          if (timer.at <= ms && (due === null || timer.at < due[1].at)) {
+            due = [id, timer];
+          }
+        }
+        if (due === null) {
+          break;
+        }
+        timers.delete(due[0]);
+        now = Math.max(now, due[1].at);
+        due[1].fn();
+        await settle();
       }
+      now = ms;
       await settle();
     },
   };
@@ -115,14 +132,22 @@ const response = (status, body) => ({
 
 /**
  * The recorded server: it holds every automatic ask until `holdUntil` on its own clock
- * (`lagMs` behind the session's), and every speculative one once `speculativeSpent`. A
- * reader's retry and a contributor's targeted lookup pass every hold but a rate limit, as
- * `bypasses_floor` does. Every envelope names the hold the page's own automatic ask would
- * meet, and the log says how each POST was answered.
+ * (`lagMs` behind the session's), or always `holdAheadMs` past its clock, and every
+ * speculative one once `speculativeSpent`. A reader's retry and a contributor's targeted
+ * lookup pass every hold but a rate limit, as `bypasses_floor` does. Every envelope names
+ * the hold the page's own automatic ask would meet, and the log says how each POST was
+ * answered. The next `failedReads` reads answer 503.
  */
 function createWorld() {
   const clock = createClock();
-  const server = { holdUntil: null, reason: "budget_floor", lagMs: 0, speculativeSpent: false };
+  const server = {
+    holdUntil: null,
+    holdAheadMs: null,
+    reason: "budget_floor",
+    lagMs: 0,
+    speculativeSpent: false,
+    failedReads: 0,
+  };
   /** @type {Set<string>} */
   const refreshed = new Set();
   /** @type {Set<() => void>} */
@@ -135,6 +160,12 @@ function createWorld() {
       return { reason: "self_ceiling", retry_at: null };
     }
     const serverNow = clock.now() - server.lagMs;
+    if (server.holdAheadMs !== null) {
+      return {
+        reason: server.reason,
+        retry_at: new Date(serverNow + server.holdAheadMs).toISOString(),
+      };
+    }
     return server.holdUntil !== null && serverNow < server.holdUntil
       ? { reason: server.reason, retry_at: iso(server.holdUntil) }
       : null;
@@ -148,13 +179,17 @@ function createWorld() {
     const method = init.method ?? "GET";
     const { pathname } = new URL(String(url), "http://localhost");
     const body = init.body ? JSON.parse(String(init.body)) : null;
-    const asked =
-      body === null ? `${method} ${pathname}` : `${method} ${pathname} ${JSON.stringify(body)}`;
+    const asked = `${clockTime(clock.now())} ${method} ${pathname}${body === null ? "" : ` ${JSON.stringify(body)}`}`;
     const name = nameOf(pathname);
     if (name === undefined) {
       throw new Error(`Unexpected ${method} ${pathname}`);
     }
     if (method === "GET") {
+      if (server.failedReads > 0) {
+        server.failedReads -= 1;
+        log.push(`${asked} -> 503`);
+        return response(503, { error: "unavailable" });
+      }
       log.push(asked);
       return response(200, envelope(name, { fresh: refreshed.has(name), hold: automaticHold() }));
     }
@@ -209,6 +244,12 @@ function createWorld() {
   });
   const mb = sandbox.metabrowser;
 
+  /** Every `mb.refreshWork` state a subscriber of *handle* is shown from now on. */
+  const watch = (handle) => {
+    const seen = [];
+    handle.subscribe(() => seen.push(mb.refreshWork(handle).state));
+    return seen;
+  };
   /** What the reader is shown of *handle* now, and what the session has seen since. */
   const look = (handle) => {
     const work = mb.refreshWork(handle);
@@ -230,7 +271,17 @@ function createWorld() {
     }
     await settle();
   };
-  return { clock, server, store, look, hide, show, waiting: () => shownCallbacks.size };
+  return {
+    clock,
+    server,
+    store,
+    look,
+    watch,
+    hide,
+    show,
+    log,
+    waiting: () => shownCallbacks.size,
+  };
 }
 
 async function main() {
@@ -275,8 +326,8 @@ async function main() {
     handle.release();
   }
 
-  // 3. A server whose clock is behind still names the hold at its time: one read and one
-  // ask, then nothing until a surface takes the projection again.
+  // 3. A server whose clock is behind still names the hold at its time: the projection is
+  // read again after a wait, longer each time, until the server lets the ask through.
   {
     const world = createWorld();
     world.server.holdUntil = LIFT;
@@ -287,18 +338,53 @@ async function main() {
     await world.clock.moveTo(LIFT);
     const atLift = world.look(handle);
     await world.clock.moveTo(LIFT + 60_000);
-    const minuteLater = world.look(handle);
-    handle.release();
-    const retaken = world.store.projection({ name: "github-activity" });
-    await settle();
     stories.push({
-      story: "an answer naming a hold already due is not read again at once",
+      story: "a server whose clock is behind is read again until it lets the ask through",
       name: "github-activity",
       atLift,
-      minuteLater,
-      retaken: world.look(retaken),
+      minuteLater: world.look(handle),
     });
-    retaken.release();
+    handle.release();
+  }
+
+  // 3b. A read at the lift that fails is tried again after the same wait.
+  {
+    const world = createWorld();
+    world.server.holdUntil = LIFT;
+    const handle = world.store.projection({ name: "repo-metadata" });
+    await settle();
+    world.look(handle);
+    world.server.failedReads = 1;
+    await world.clock.moveTo(LIFT);
+    const atLift = world.look(handle);
+    await world.clock.moveTo(LIFT + 60_000);
+    stories.push({
+      story: "a read at the lift that fails is tried again",
+      name: "repo-metadata",
+      atLift,
+      minuteLater: world.look(handle),
+    });
+    handle.release();
+  }
+
+  // 3c. A server that always names a time a moment ahead is read at a widening interval.
+  {
+    const world = createWorld();
+    world.server.holdAheadMs = 1;
+    const handle = world.store.projection({ name: "github-activity" });
+    const seen = world.watch(handle);
+    await settle();
+    await world.clock.moveTo(T0 + 10 * 60_000);
+    const asked = world.log.splice(0);
+    stories.push({
+      story: "a server naming a time a moment ahead is read at a widening interval",
+      name: "github-activity",
+      readsAt: asked.filter((line) => line.includes(" GET ")).map((line) => line.split(" ")[0]),
+      posts: asked.filter((line) => line.includes(" POST ")).length,
+      seen: [...new Set(seen)],
+      armed: world.clock.armed().length,
+    });
+    handle.release();
   }
 
   // 4. The hourly ceiling names no time: read again only when a surface takes it.
@@ -412,6 +498,63 @@ async function main() {
       name: "github-contributors",
       reason,
       taken: world.look(handle),
+    });
+    handle.release();
+  }
+
+  // 8. A lift asks as eagerly as the surfaces that hold the projection when it lifts:
+  // speculatively only when every one took it so, as Overview's warm-up does, however
+  // eager one that has left was.
+  for (const name of ["github-activity", "github-releases"]) {
+    for (const holders of [
+      ["speculative"],
+      ["speculative", "eager"],
+      ["speculative", "eager, released"],
+    ]) {
+      const world = createWorld();
+      world.server.holdUntil = LIFT;
+      const handles = holders.map((holder) =>
+        world.store.projection({ name }, holder === "speculative" ? { speculative: true } : {}),
+      );
+      await settle();
+      holders.forEach((holder, index) => {
+        if (holder.endsWith("released")) {
+          handles[index].release();
+        }
+      });
+      world.look(handles[0]);
+      await world.clock.moveTo(LIFT);
+      stories.push({
+        story: "a lift asks as eagerly as its holders",
+        name,
+        holders,
+        lifted: world.look(handles[0]),
+      });
+      for (const handle of handles) {
+        handle.release();
+      }
+    }
+  }
+
+  // 9. A hold weeks ahead waits within what the platform's timer can count, and then waits
+  // again: it is not read in a loop.
+  {
+    const world = createWorld();
+    world.server.holdUntil = T0 + 60 * 24 * 3_600_000;
+    world.server.reason = "rate_limit";
+    const handle = world.store.projection({ name: "repo-metadata" });
+    await settle();
+    const held = world.look(handle);
+    await world.clock.moveTo(T0 + 24 * 3_600_000);
+    const dayLater = world.look(handle);
+    const bound = Date.parse(dayLater.armed[0] ?? "");
+    await world.clock.moveTo(bound);
+    stories.push({
+      story: "a hold weeks ahead waits within the platform's timer",
+      name: "repo-metadata",
+      held,
+      dayLater,
+      atBound: world.look(handle),
     });
     handle.release();
   }

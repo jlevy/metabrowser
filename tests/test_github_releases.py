@@ -1023,6 +1023,16 @@ def test_post_single_flight_joining_and_not_due_reads_one_sqlite_snapshot(
         assert res2.json()["refresh"] == "not_due"
         assert calls == 1
 
+        # A reader's Refresh asks again though nothing is due. The job takes its slot once for
+        # the account, once a page, and once to publish, all through the coordinator's own.
+        fixed_clock[0] += timedelta(minutes=2)
+        res3 = client.post("/api/plugin/github/releases-refresh", json={"retry": True})
+        assert res3.status_code == 202
+        retried = _wait_idle(client, RELEASES_ROUTE)
+        assert retried["state"] == "current"
+        assert retried["last_refresh"]["outcome"] == settled["last_refresh"]["outcome"]
+        assert retried["last_refresh"]["at"] > settled["last_refresh"]["at"]
+
     # Explicit single-flight coalescing test via start_refresh + RefreshCoordinator.
     from metabrowser.mirror_refresh import RefreshCoordinator
 

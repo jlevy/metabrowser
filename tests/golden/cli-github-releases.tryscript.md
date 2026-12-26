@@ -1525,6 +1525,23 @@ Error: /api/plugin/github/releases?after=v1:0000000000000000:5 returned HTTP 409
 ? 1
 ```
 
+## Test: a reader’s Refresh asks GitHub again though nothing is due
+
+`{"retry": true}` is what the page’s Refresh, a notice’s Retry, and Reset saved data
+send. The job takes its provider slot again for each page it reads, so a job that cannot
+would start and then ask GitHub nothing.
+
+```console
+$ printf '{"retry": true}\n' > retry.json; grep -c '/releases?' fake-gh-log.jsonl > reads-before.txt; PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/releases-refresh -C checkout --cache-dir home --config-dir config --data retry.json > retry.txt
+```
+
+```console
+$ grep -m1 '"refresh"' retry.txt; echo "releases reads added: $(( $(grep -c '/releases?' fake-gh-log.jsonl) - $(cat reads-before.txt) ))"
+  "refresh": "started",
+releases reads added: 1
+? 0
+```
+
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
 -->

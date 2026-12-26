@@ -1060,7 +1060,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         "latePassReceipts": ["ready", "partial", "failed", "busy", "not_owner", "invalid"],
         "hiddenBatches": [8, 8, 8],
         "busyAttemptsMs": [0, 1000, 3000, 7000],
-        "allVisibleReadyMs": 12000,
+        "allVisibleReadyMs": 10120,
         "recoveredAfterLongBusyMs": 91000,
         "cachedAfterColdStart": 24,
         "recoveredRaceAndRevision": [24, 25],
@@ -1080,7 +1080,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         # A visible demand aborts the background batch on its way instead of waiting for it.
         "preemption": {"visibleSentAfterMs": 0, "backgroundAbortedAfterMs": 0},
         # Every answer taking 6.5 s, the slowest logged, still covers the catalog.
-        "slowCoveredMs": 51500,
+        "slowCoveredMs": 49060,
         "giveUpMs": {"visible": 10000, "background": 30000},
         # Disposal, a pause, or a hidden page aborts the batch on its way at once, and the
         # token the server admitted for it is released.
@@ -1100,6 +1100,10 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
             },
             "rateLimitAhead": {"asks": 6, "gapsMs": [59000, 2000, 4000, 8000, 16000]},
         },
+        # A cold list whose first read takes 40 s, every batch of the walk held: the rows in
+        # view are asked for one sample (PEEK_MS) after the list is painted, a batch at a time,
+        # and wait for nothing the walk does, as in Chromium.
+        "laneHolds": {"listedAtMs": 40000, "viewBatchesAskedAfterMs": [60, 1120, 2180]},
     }
 
 

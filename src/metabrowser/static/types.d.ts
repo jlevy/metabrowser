@@ -4418,6 +4418,11 @@ declare global {
      * projection's next epoch (a restart, an invalidation, a superseding refresh) drops it.
      */
     track?(work: Promise<unknown>): void;
+    /**
+     * Whether every surface holding the projection now took it speculatively, as none
+     * holding it did: what the source asks of its own accord is speculative only then.
+     */
+    speculative?(): boolean;
   }
   interface MetabrowserProjectionSource {
     scope?: MetabrowserObjectScope;
