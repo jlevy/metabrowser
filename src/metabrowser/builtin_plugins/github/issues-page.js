@@ -24,11 +24,11 @@ import {
   createIssuesController,
   getActiveIssuesPanel,
   ISSUE_PREFETCH_TOP_ROWS,
+  issuesRequest,
   subscribeActiveIssuesPanel,
 } from "./issues-panel.js";
-import { browserRequests } from "./operational-requests.js";
 import { avatarUrl, labelChip, labelColorProperties, tipWhenCut } from "./pull-page.js";
-import { pullsRequest, repositoryName } from "./pulls-panel.js";
+import { repositoryName } from "./pulls-panel.js";
 
 const VALID_ISSUE_STATES = new Set(["open", "closed"]);
 const VALID_FILTERS = new Set(["open", "closed", "all"]);
@@ -691,15 +691,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     {
       objects: mb.objects ?? null,
       savedData: mb.savedGitHubData ?? null,
-      request: (method, route, options) =>
-        browserRequests.readMetadata(
-          (s) =>
-            pullsRequest(mb.perf, method, route, {
-              ...options,
-              signal: options?.signal ?? s,
-            }),
-          signal,
-        ),
+      request: issuesRequest(mb, signal),
       schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       formatInteger: (value) =>
@@ -719,13 +711,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     typeof mb.mountOperationalStatus === "function"
       ? mb.mountOperationalStatus(statusHost, {
           scope: "issues.page",
-          activate: () => {
-            if (controller.model().connection?.action === "reset_data") {
-              void controller.resetSavedData();
-            } else {
-              void controller.refresh();
-            }
-          },
+          activate: () => void controller.retry(),
           restoreFocus() {
             root.focus?.({ preventScroll: true });
           },

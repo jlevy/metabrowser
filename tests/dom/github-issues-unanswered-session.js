@@ -1,0 +1,503 @@
+// Browserless session: what the Issues list does when a request of its own brings no answer.
+// The production `/issues` page and Issues panel, each with its own controller
+// (`issues-panel.js`), run on the page of github-issues-page-session.js against a recorded
+// server on a recorded clock. The clock is the page's timers and each request's deadline,
+// so a story passes one by moving it.
+//
+// Every scene prints the requests since the one before, each at the second it was sent or
+// given up, counted from the story's start, then what the view shows, leaving out what it
+// does not: its counts, its notice with the state of its Retry, its rows, and what it says
+// in place of rows. `tests/test_github_issues_unanswered_session.py` holds the record to
+// its invariants and `cli-ui-github-issues-unanswered.tryscript.md` pins it, one console
+// block a part.
+//
+//   node tests/dom/github-issues-unanswered-session.js        the first read, and Retry
+//   node tests/dom/github-issues-unanswered-session.js held   an ask, a filter's read, a reset
+
+const { collectByClass, makeIssueObject, openPage } = require("./github-issues-page-session.js");
+const { createClock, settle } = require("./github-refresh-recorded-server.js");
+
+/** The three ways a server that cannot answer is met. */
+const FAULTS = ["refused", "answered 500", "never answered"];
+/** Past the deadline of a request never answered, so a scene after it sees its end. */
+const REQUEST_ENDS_S = 11;
+/** Past the polls that find a started job running, and then ended. */
+const JOB_ENDS_S = 5;
+
+/**
+ * The recorded server, as `issue_list_route.py` answers: a list that is not saved is
+ * `absent`, or `pending` while a job that will save it runs, beside a `matched` of zero
+ * nobody counted. A job is found running by the next `jobReads` reads and has then saved
+ * the list, or, while `jobsFail`, could not reach GitHub. `closed` is how many closed
+ * issues GitHub counts, and how many of them a job has read. While `fault` is set, the
+ * requests `faulty` names get no answer of the routes'.
+ */
+function createServer({ clock, bounded }) {
+  const server = {
+    saved: false,
+    jobReads: 1,
+    jobsFail: false,
+    closed: { github: 1, read: 1 },
+    /** @type {string | null} */
+    fault: null,
+    faulty: (_request) => true,
+    log: /** @type {string[]} */ ([]),
+    from: clock.now(),
+  };
+  let running = 0;
+  /** @type {Record<string, unknown> | null} */
+  let failure = null;
+  const rows = {
+    open: [makeIssueObject(12), makeIssueObject(11)],
+    closed: [makeIssueObject(9, { state: "closed", closed_at: "2026-12-18T12:00:00Z" })],
+  };
+
+  function envelope(state) {
+    const base = {
+      source: "https://github.com/octo/demo",
+      list: state,
+      has_issues_enabled: true,
+      fresh_for_s: 60,
+      refreshing: running > 0,
+      facets: { authors: [], labels: [], assignees: [], milestones: [], types: [] },
+      backfill_capped: false,
+      next_after: null,
+    };
+    if (!server.saved) {
+      return {
+        ...base,
+        state: running > 0 ? "pending" : "absent",
+        reason: running > 0 ? null : "not_cached",
+        last_refresh: failure,
+        total: null,
+        repository_total: null,
+        filter_totals: null,
+        matched: 0,
+        catalog_fetched: 0,
+        complete: false,
+        generation: null,
+        rows: [],
+      };
+    }
+    const { github, read } = server.closed;
+    const totals = { open: rows.open.length, closed: github, all: rows.open.length + github };
+    const saved = rows[state].slice(0, state === "closed" ? read : undefined);
+    return {
+      ...base,
+      state: "current",
+      reason: null,
+      last_refresh: {
+        outcome: "succeeded",
+        message: null,
+        reset_at: null,
+        at: "2026-12-20T15:00:00Z",
+      },
+      total: totals[state],
+      repository_total: totals.all,
+      filter_totals: totals,
+      matched: saved.length,
+      catalog_fetched: rows.open.length + read,
+      complete: read === github,
+      generation: "g1",
+      rows: saved,
+    };
+  }
+
+  const response = (status, body, etag = null) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => (name === "etag" ? etag : null) },
+    json: async () => {
+      if (body === undefined) {
+        throw new SyntaxError("Unexpected token 'S', \"Server got \"... is not valid JSON");
+      }
+      return body;
+    },
+  });
+  const seconds = () => `${String((clock.now() - server.from) / 1000).padStart(3)} s`;
+
+  async function fetch(url, init = {}) {
+    const method = init.method ?? "GET";
+    const { pathname, searchParams } = new URL(String(url), "http://localhost");
+    const route = pathname.replace("/api/plugin/github/", "");
+    const state = searchParams.get("state") ?? "open";
+    if (route === "issues-prefetch") {
+      return response(202, {});
+    }
+    if (route === "cache-clear") {
+      server.saved = false;
+      running = 0;
+      server.log.push(`${seconds()} the saved data is cleared`);
+      return response(200, {});
+    }
+    const body = init.body ? JSON.parse(String(init.body)) : null;
+    const asked = `${method} ${route} ${method === "GET" ? state : body.retry ? "by the reader" : "by itself"}`;
+    const signal = init.signal ?? null;
+    const say = (outcome) =>
+      server.log.push(
+        `${seconds()} ${asked}${bounded(signal) ? "" : " (no deadline)"} -> ${outcome}`,
+      );
+    if (server.fault !== null && server.faulty({ method, route, state })) {
+      say(server.fault);
+      if (server.fault === "refused") {
+        throw new TypeError("Failed to fetch");
+      }
+      if (server.fault === "answered 500") {
+        return response(500, undefined);
+      }
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener(
+          "abort",
+          () => {
+            server.log.push(`${seconds()} given up: ${asked}`);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
+    }
+    if (method === "POST") {
+      const joined = running > 0;
+      running = Math.max(running, server.jobReads);
+      say(joined ? "joined" : "started");
+      return response(202, { refresh: joined ? "joined" : "started", issues: envelope(state) });
+    }
+    const answer = envelope(state);
+    if (running > 0) {
+      running -= 1;
+      if (running === 0 && server.jobsFail) {
+        failure = {
+          outcome: "network_error",
+          message: "could not connect",
+          reset_at: null,
+          at: "2026-12-20T15:00:00Z",
+        };
+      } else if (running === 0) {
+        server.saved = true;
+        failure = null;
+      }
+    }
+    const etag = JSON.stringify([answer.state, answer.refreshing, state]);
+    if (init.headers?.["if-none-match"] === etag) {
+      say("304");
+      return response(304, null, etag);
+    }
+    say(answer.state);
+    return response(200, answer, etag);
+  }
+
+  return Object.assign(server, { fetch });
+}
+
+async function createTeller() {
+  const clock = createClock();
+  const page = await openPage(clock);
+  const { doc, sandbox, pageMod, panelMod, deadlines } = page;
+  const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+  /** Press a control the story says is there: one that is not fails the session. */
+  const press = (el) => {
+    if (!el) {
+      throw new Error("the control to press is not on the page");
+    }
+    el.dispatch("click");
+  };
+  const visible = (el) => {
+    for (let at = el; at; at = at.parentNode) {
+      if (at.hidden === true) {
+        return false;
+      }
+    }
+    return el !== undefined && el !== null;
+  };
+
+  /**
+   * Everything a story needs of one view: how it is opened, where it says what, and the
+   * navigation's Refresh, as the view registers it.
+   */
+  const VIEWS = {
+    page() {
+      const host = doc.createElement("div");
+      let refresh = () => {};
+      const { objects } = sandbox.metabrowser;
+      const view = pageMod.mountIssuesPage(
+        host,
+        {},
+        {
+          ...sandbox.metabrowser,
+          objects: {
+            ...objects,
+            registerRefreshPart(_name, handler) {
+              refresh = handler;
+              return () => {};
+            },
+          },
+        },
+      );
+      return {
+        host,
+        refresh: () => refresh(),
+        dispose: () => view.dispose(),
+        choose: (state) =>
+          press(collectByClass(host, "tab-btn").find((tab) => tab.dataset.issuesFilter === state)),
+        counts: () => text(collectByClass(host, "view-header-line")[0]),
+        rows: () => collectByClass(host, "github-issue-wide-number").map(text),
+      };
+    },
+    panel() {
+      const host = doc.createElement("div");
+      const metadata = doc.createElement("div");
+      const operationalStatus = doc.createElement("div");
+      let refresh = () => {};
+      const view = panelMod.mountIssuesPanel(
+        host,
+        {
+          issuesNav: {
+            filter: "open",
+            current: null,
+            shown: true,
+            checkout: false,
+            toolbar: doc.createElement("div"),
+            metadata,
+            operationalStatus,
+            refreshParts: {
+              provide(_name, handler) {
+                refresh = handler;
+                return () => {};
+              },
+            },
+            scrollRoot: host,
+            open() {},
+            pageFor: () => null,
+            onPageChange: () => () => {},
+            filterChanged() {},
+            onIssuesDisabled() {},
+          },
+        },
+        sandbox.metabrowser,
+      );
+      return {
+        host,
+        status: operationalStatus,
+        refresh: () => refresh(),
+        show: (on) => view.setShown(on),
+        dispose: () => view.dispose(),
+        choose: (state) => view.setFilter(state),
+        counts: () => text(metadata),
+        rows: () => collectByClass(host, "github-issue-row-number").map(text),
+      };
+    },
+  };
+
+  /** Open *name* on a server of its own, which the story then makes answer or not. */
+  async function open(name, prepare = () => {}) {
+    const server = createServer({ clock, bounded: deadlines.bounds });
+    prepare(server);
+    page.serve(server.fetch);
+    // The page takes its filter from the address, where the story before may have left one.
+    sandbox.history.replaceState(null, "", "/issues");
+    const view = VIEWS[name]();
+    await settle();
+
+    const notice = () =>
+      collectByClass(view.status ?? view.host, "operational-status").find(visible);
+    const retryButton = () => {
+      const told = notice();
+      return told && collectByClass(told, "btn").find((el) => visible(el) && text(el) === "Retry");
+    };
+    /** What the view shows now, and what its server was asked since the story last looked. */
+    function look() {
+      const told = notice();
+      const button = retryButton();
+      const rows = view.rows();
+      return {
+        asked: server.log.splice(0),
+        counts: view.counts() || undefined,
+        notice: told ? text(collectByClass(told, "mb-refreshing-muted")[0]) : undefined,
+        retry: button && (button.getAttribute("aria-disabled") === "true" ? "waiting" : "ready"),
+        rows: rows.length > 0 ? rows.join(" ") : undefined,
+        in_place_of_rows:
+          collectByClass(view.host, "github-pulls-empty").filter(visible).map(text).join(" ") ||
+          undefined,
+      };
+    }
+    const act = async (action) => {
+      action();
+      await settle();
+    };
+    return {
+      server,
+      look,
+      choose: (state) => act(() => view.choose(state)),
+      retry: () => act(() => press(retryButton())),
+      refresh: () => act(() => view.refresh()),
+      show: (on) => act(() => view.show(on)),
+      reset: () => act(() => void sandbox.metabrowser.savedGitHubData.reset()),
+      pass: (seconds) => clock.moveTo(clock.now() + seconds * 1000),
+      close: () => view.dispose(),
+    };
+  }
+  return { open };
+}
+
+/** Tell *story* of both views and every way a server that cannot answer is met. */
+async function ofEach(story) {
+  const stories = [];
+  for (const view of ["page", "panel"]) {
+    for (const fault of FAULTS) {
+      stories.push({ view, fault, ...(await story(view, fault)) });
+    }
+  }
+  return stories;
+}
+
+/** The first read of the list brings no answer, and the reader presses Retry. */
+async function first({ open }) {
+  return {
+    "the first read brings no answer": await ofEach(async (view, fault) => {
+      const told = await open(view, (server) => {
+        server.fault = fault;
+      });
+      const opened = told.look();
+      await told.pass(REQUEST_ENDS_S);
+      const failed = told.look();
+      await told.retry();
+      const pressed = told.look();
+      await told.pass(REQUEST_ENDS_S);
+      const failed_again = told.look();
+      told.server.fault = null;
+      await told.retry();
+      const answered = told.look();
+      await told.pass(JOB_ENDS_S);
+      const at_last = told.look();
+      told.close();
+      return { opened, failed, pressed, failed_again, answered, at_last };
+    }),
+  };
+}
+
+/** What a view holds, when a later request of its own brings no answer. */
+async function held({ open }) {
+  const saved = (server) => {
+    server.saved = true;
+  };
+  return {
+    "the ask for a list that is not saved brings no answer": await ofEach(async (view, fault) => {
+      const told = await open(view, (server) => {
+        server.fault = fault;
+        server.faulty = ({ method }) => method === "POST";
+      });
+      const opened = told.look();
+      await told.pass(REQUEST_ENDS_S);
+      const failed = told.look();
+      told.server.fault = null;
+      await told.retry();
+      const pressed = told.look();
+      told.close();
+      return { opened, failed, pressed };
+    }),
+    "the job for a list that is not saved cannot reach GitHub": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        const told = await open(view, (server) => {
+          server.jobsFail = true;
+        });
+        await told.pass(JOB_ENDS_S);
+        const failed = told.look();
+        told.server.jobsFail = false;
+        await told.retry();
+        const pressed = told.look();
+        told.close();
+        stories.push({ view, failed, pressed });
+      }
+      return stories;
+    })(),
+    "a reader's Refresh brings no answer": await ofEach(async (view, fault) => {
+      const told = await open(view, saved);
+      const opened = told.look();
+      told.server.fault = fault;
+      await told.refresh();
+      await told.pass(REQUEST_ENDS_S);
+      const failed = told.look();
+      told.close();
+      return { opened, failed };
+    }),
+    "a filter's read brings no answer": await ofEach(async (view, fault) => {
+      const told = await open(view, saved);
+      told.look();
+      told.server.fault = fault;
+      told.server.faulty = ({ state }) => state === "closed";
+      await told.choose("closed");
+      await told.pass(REQUEST_ENDS_S);
+      const closed = told.look();
+      await told.choose("open");
+      const open_again = told.look();
+      told.close();
+      return { closed, open_again };
+    }),
+    "a saved list holds no closed issues": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        for (const github of [1, 0]) {
+          const told = await open(view, (server) => {
+            server.saved = true;
+            server.closed = { github, read: 0 };
+          });
+          told.look();
+          await told.choose("closed");
+          stories.push({ view, github_counts: github, closed: told.look() });
+          told.close();
+        }
+      }
+      return stories;
+    })(),
+    "the saved data is reset while a read is on its way": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        const told = await open(view, (server) => {
+          server.fault = "never answered";
+          server.faulty = ({ method }) => method === "GET";
+        });
+        told.look();
+        told.server.fault = null;
+        await told.reset();
+        const reset = told.look();
+        await told.pass(JOB_ENDS_S);
+        const at_last = told.look();
+        told.close();
+        stories.push({ view, reset, at_last });
+      }
+      return stories;
+    })(),
+    "the saved data is reset while the panel is not shown": await (async () => {
+      const told = await open("panel", saved);
+      told.look();
+      await told.show(false);
+      await told.reset();
+      const reset = told.look();
+      await told.show(true);
+      const shown = told.look();
+      await told.pass(JOB_ENDS_S);
+      const at_last = told.look();
+      told.close();
+      return { reset, shown, at_last };
+    })(),
+  };
+}
+
+const PARTS = { first, held };
+
+async function main() {
+  const tell = PARTS[process.argv[2] ?? "first"];
+  if (tell === undefined) {
+    throw new Error(`no such part: ${process.argv[2]}`);
+  }
+  const RealDateNow = Date.now;
+  const record = await tell(await createTeller());
+  Date.now = RealDateNow;
+  process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

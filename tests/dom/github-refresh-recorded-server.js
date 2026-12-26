@@ -8,6 +8,7 @@
 // `github-refresh-hold-lift-session.js` and `github-source-deadline-session.js` tell their
 // stories against it.
 
+const { clockDeadlines } = require("./request-deadlines.js");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const T0 = Date.parse("2026-12-20T15:00:00Z");
@@ -234,10 +235,7 @@ function createWorld({ deadlines = false } = {}) {
   const shownCallbacks = new Set();
   const page = { visible: true, online: true };
   const log = [];
-  /** @type {number[]} the length of each deadline a request was given */
-  const deadlineLengths = [];
-  /** @type {WeakSet<AbortSignal>} the signals a deadline ends */
-  const bounded = new WeakSet();
+  const armed = deadlines ? clockDeadlines(clock) : null;
 
   const automaticHold = (name) => {
     if (server.holdUntil === Number.POSITIVE_INFINITY) {
@@ -324,7 +322,7 @@ function createWorld({ deadlines = false } = {}) {
           });
         }
       });
-    const sent = `${clockTime(clock.now())} ${request}${deadlines && !bounded.has(signal) ? " (no deadline)" : ""}`;
+    const sent = `${clockTime(clock.now())} ${request}${armed !== null && !armed.bounds(signal) ? " (no deadline)" : ""}`;
     const lost = server.unanswered?.({ method, name, running: jobs.has(name) }) ?? false;
     if (lost === true) {
       log.push(`${sent} -> never answered`);
@@ -419,28 +417,7 @@ function createWorld({ deadlines = false } = {}) {
       name: "demo",
       served_prefix: "",
     },
-    ...(deadlines
-      ? {
-          AbortSignal: class extends AbortSignal {
-            static any(signals) {
-              const any = AbortSignal.any(signals);
-              if (signals.some((signal) => bounded.has(signal))) {
-                bounded.add(any);
-              }
-              return any;
-            }
-            static timeout(ms) {
-              deadlineLengths.push(ms);
-              const controller = new AbortController();
-              bounded.add(controller.signal);
-              clock.after(ms, () =>
-                controller.abort(new DOMException("signal timed out", "TimeoutError")),
-              );
-              return controller.signal;
-            }
-          },
-        }
-      : {}),
+    ...(armed !== null ? { AbortSignal: armed.signals } : {}),
   });
   const storeApi = sandbox.MetabrowserObjectStore;
   const store = storeApi.createObjectStore({
@@ -522,7 +499,7 @@ function createWorld({ deadlines = false } = {}) {
     store,
     look,
     work: (handle) => mb.refreshWork(handle).state,
-    deadlines: () => [...new Set(deadlineLengths)],
+    deadlines: () => armed?.lengths() ?? [],
     watch,
     connection,
     openRepository,
@@ -580,6 +557,7 @@ module.exports = {
   ROUTES,
   T0,
   clockTime,
+  createClock,
   createWorld,
   iso,
   settle,

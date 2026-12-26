@@ -1570,6 +1570,34 @@ null when nothing names it.
   The projections registered beside these sources, Git’s and the updates feed, have the
   shorter `PROJECTION_REQUEST_TIMEOUT_MS`.
 
+## Unanswered Requests
+
+The Issues list and an issue’s page read their own routes instead of an object-store
+projection, so what a request of theirs that brings no answer means is decided in their
+controllers.
+
+- **What was not read is not said to be empty.** The Issues list
+  (`createIssuesController` in `issues-panel.js`, one for the `/issues` page and one for
+  the panel) counts a list, or says it has no issues, only from an answer that has one:
+  `matched` is null until then, since the zero the server sends beside no list is one
+  nobody counted, and a saved list that holds none of the issues GitHub counts, as when
+  the closed ones wait for the budget, says they are not saved yet.
+  A read that was refused, answered with an error, or never answered, and an ask that
+  could not start, are the model’s `error`. Both views say it as their operational
+  status with Retry, in the Pulls tab’s words, and the next request that is answered
+  clears it. Retry reads again what was not read, and asks GitHub only as a first read’s
+  answer does; after any other failure it is the reader’s own ask.
+  The first ask is owed until a read is answered, so a first read that failed does not
+  lose it. Rows stay under a failure while they answer the chosen filter: those of
+  another, whose own read ended without an answer, are not shown under it.
+  Clearing the saved data ends the list’s requests, which is no failure.
+- **Every request has a deadline that ends it.** The list’s views send theirs through
+  `issuesRequest`, under the plugin’s allowance for metadata
+  (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), the body included.
+  The deadline ends the request itself, so one the server never answers gives its
+  connection back. `tests/dom/github-issues-unanswered-session.js`
+  (`cli-ui-github-issues-unanswered.tryscript.md`) tells each case on a recorded clock.
+
 ## Background Prefetch
 
 The

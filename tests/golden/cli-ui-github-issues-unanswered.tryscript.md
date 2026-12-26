@@ -1,0 +1,841 @@
+---
+cwd: ../..
+sandbox: false
+---
+# Golden Test: The Issues List When a Request Brings No Answer
+
+What the `/issues` page and the Issues panel say when a request of their own is refused,
+answered with an error, or never answered.
+Both run the production controller (`createIssuesController` in
+`builtin_plugins/github/issues-panel.js`) against one recorded server on a recorded
+clock, which is also the clock of each request’s deadline.
+Each scene is what the server was asked since the scene before, at the second it was
+asked or given up, and what the view then shows; what it does not show is left out.
+
+A list no answer has given is not an empty one.
+A view with none shows no count and no “No open issues.”, says what failed, and offers
+Retry. Retry reads the list again, and the answer asks GitHub for it as a first read
+does.
+
+```console
+$ node tests/dom/github-issues-unanswered-session.js
+{
+  "the first read brings no answer": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "failed_again": {
+        "asked": [],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "counts": "Refreshing…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed_again": {
+        "asked": [],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "counts": "Refreshing…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> never answered"
+        ]
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: GET issues open"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> never answered"
+        ],
+        "counts": "Refreshing…",
+        "notice": "The server did not answer.",
+        "retry": "waiting"
+      },
+      "failed_again": {
+        "asked": [
+          " 21 s given up: GET issues open"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "counts": "Refreshing…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "failed_again": {
+        "asked": [],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed_again": {
+        "asked": [],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> never answered"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: GET issues open"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> never answered"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "waiting"
+      },
+      "failed_again": {
+        "asked": [
+          " 21 s given up: GET issues open"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    }
+  ]
+}
+? 0
+```
+
+## What Is Held When a Later Request Fails
+
+A refresh that could not start leaves the rows and their counts, and says so.
+The rows of one filter are not shown under another whose own read failed, and are back
+as soon as their filter is.
+A saved list that holds none of the closed issues GitHub counts says they are not saved
+yet, and only a count of none is said as none.
+Clearing the saved data ends a read on its way, which is no failure, and a list cleared
+while nobody looks starts again when it is next shown.
+
+```console
+$ node tests/dom/github-issues-unanswered-session.js held
+{
+  "the ask for a list that is not saved brings no answer": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> refused"
+        ],
+        "notice": "The refresh request failed.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The refresh request failed.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "Refreshing…"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> answered 500"
+        ],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "Refreshing…"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> never answered"
+        ],
+        "counts": "Refreshing…"
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: POST issues-refresh by itself"
+        ],
+        "notice": "The refresh request failed.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "Refreshing…"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> refused"
+        ],
+        "notice": "The refresh request failed.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The refresh request failed.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> answered 500"
+        ],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> never answered"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: POST issues-refresh by itself"
+        ],
+        "notice": "The refresh request failed.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      }
+    }
+  ],
+  "the job for a list that is not saved cannot reach GitHub": [
+    {
+      "view": "page",
+      "failed": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> started",
+          "1.5 s GET issues open -> pending",
+          "  3 s GET issues open -> absent"
+        ],
+        "notice": "Could not reach GitHub.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          "  5 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "Refreshing…",
+        "notice": "Could not reach GitHub.",
+        "retry": "waiting"
+      }
+    },
+    {
+      "view": "panel",
+      "failed": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> started",
+          "1.5 s GET issues open -> pending",
+          "  3 s GET issues open -> absent"
+        ],
+        "notice": "Could not reach GitHub.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          "  5 s POST issues-refresh by the reader -> started"
+        ],
+        "notice": "Could not reach GitHub.",
+        "retry": "waiting"
+      }
+    }
+  ],
+  "a reader's Refresh brings no answer": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> refused"
+        ],
+        "counts": "2 issues",
+        "notice": "The refresh request failed. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> answered 500"
+        ],
+        "counts": "2 issues",
+        "notice": "The refresh could not be started. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> never answered",
+          " 10 s given up: POST issues-refresh by the reader"
+        ],
+        "counts": "2 issues",
+        "notice": "The refresh request failed. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> refused"
+        ],
+        "counts": "3 issues · ,2 open",
+        "notice": "The refresh request failed. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> answered 500"
+        ],
+        "counts": "3 issues · ,2 open",
+        "notice": "The refresh could not be started. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> never answered",
+          " 10 s given up: POST issues-refresh by the reader"
+        ],
+        "counts": "3 issues · ,2 open",
+        "notice": "The refresh request failed. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    }
+  ],
+  "a filter's read brings no answer": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> never answered",
+          " 10 s given up: GET issues closed"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> refused"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered 500"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> never answered",
+          " 10 s given up: GET issues closed"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    }
+  ],
+  "a saved list holds no closed issues": [
+    {
+      "view": "page",
+      "github_counts": 1,
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> current"
+        ],
+        "counts": "1 issue",
+        "in_place_of_rows": "No issues saved yet. Refresh to fetch from GitHub."
+      }
+    },
+    {
+      "view": "page",
+      "github_counts": 0,
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> current"
+        ],
+        "counts": "0 issues",
+        "in_place_of_rows": "No closed issues."
+      }
+    },
+    {
+      "view": "panel",
+      "github_counts": 1,
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> current"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "in_place_of_rows": "No issues saved yet. Refresh to fetch from GitHub."
+      }
+    },
+    {
+      "view": "panel",
+      "github_counts": 0,
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> current"
+        ],
+        "counts": "2 issues · ,0 closed",
+        "in_place_of_rows": "No closed issues."
+      }
+    }
+  ],
+  "the saved data is reset while a read is on its way": [
+    {
+      "view": "page",
+      "reset": {
+        "asked": [
+          "  0 s the saved data is cleared",
+          "  0 s given up: GET issues open",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "Refreshing…"
+      },
+      "at_last": {
+        "asked": [
+          "1.5 s GET issues open -> pending",
+          "  3 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "reset": {
+        "asked": [
+          "  0 s the saved data is cleared",
+          "  0 s given up: GET issues open",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "at_last": {
+        "asked": [
+          "1.5 s GET issues open -> pending",
+          "  3 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    }
+  ],
+  "the saved data is reset while the panel is not shown": {
+    "reset": {
+      "asked": [
+        "  0 s the saved data is cleared"
+      ],
+      "in_place_of_rows": "Fetching issues…"
+    },
+    "shown": {
+      "asked": [
+        "  0 s GET issues open -> absent",
+        "  0 s POST issues-refresh by itself -> started"
+      ],
+      "in_place_of_rows": "Fetching issues…"
+    },
+    "at_last": {
+      "asked": [
+        "1.5 s GET issues open -> pending",
+        "  3 s GET issues open -> current"
+      ],
+      "counts": "3 issues · ,2 open",
+      "rows": "#12 #11"
+    }
+  }
+}
+? 0
+```

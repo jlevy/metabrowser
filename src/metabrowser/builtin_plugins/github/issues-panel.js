@@ -7,7 +7,7 @@
 // refresh until `metabrowser:overview-primary-settled`, and calls `issuesNav.onIssuesDisabled()`
 // immediately if GitHub reports `has_issues_enabled === false`.
 
-import { savedDataCopy } from "./copy.js";
+import { refreshRefusedText, savedDataCopy, unavailableText } from "./copy.js";
 import {
   defaultListQuery,
   describeListEmptyState,
@@ -40,6 +40,8 @@ const AGE_RETELL_MS = 60_000;
 const ISSUE_FILTER_GROUP = "issues-filter";
 const ISSUE_LISTS = /** @type {const} */ (["open", "closed", "all"]);
 const ISSUE_LIST_LABELS = Object.freeze({ open: "Open", closed: "Closed", all: "All" });
+/** @type {readonly Record<string, any>[]} */
+const NO_ROWS = Object.freeze([]);
 
 /**
  * @typedef {{
@@ -75,6 +77,23 @@ function setActiveIssuesPanel(next) {
       console.error("issues panel subscriber error", error);
     }
   }
+}
+
+/**
+ * How an Issues view sends its controller's requests: each under the plugin's metadata
+ * allowance, whose deadline ends the request itself, so one the server never answers gives
+ * its connection back. *owner* is the view's signal, for a request that brings none.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {AbortSignal} owner
+ * @returns {Parameters<typeof createIssuesController>[0]["request"]}
+ */
+export function issuesRequest(mb, owner) {
+  return (method, route, options) =>
+    browserRequests.readMetadata(
+      (signal) => pullsRequest(mb.perf, method, route, { ...options, signal }),
+      options?.signal ?? owner,
+    );
 }
 
 /**
@@ -117,6 +136,7 @@ export function createIssuesController(deps, initial = {}) {
   let etag = null;
   /** @type {string | null} */
   let nextAfter = null;
+  // What the last answer said of the list; `pending` before any.
   /** @type {"absent" | "pending" | "current" | "stale"} */
   let listState = "pending";
   /** @type {string | null} */
@@ -126,7 +146,10 @@ export function createIssuesController(deps, initial = {}) {
   let loadingMore = false;
   let backfillCapped = false;
   let complete = false;
-  let matched = 0;
+  // How many issues the query matches in a saved list. Null until the server has a list:
+  // its `matched` beside no list is a zero nobody counted.
+  /** @type {number | null} */
+  let matched = null;
   let catalogFetched = 0;
   /** @type {number | null} */
   let total = null;
@@ -136,6 +159,21 @@ export function createIssuesController(deps, initial = {}) {
   let lastRefresh = null;
   /** @type {string | null} */
   let resetError = null;
+  // The list's last request to the server, when it brought no answer to use: an ask that
+  // could not start, or a read, with the query it was for, that was refused, answered with
+  // an error, or never answered. The words are the Pulls tab's for the same failures. The
+  // next request answered clears it.
+  /** @type {{text: string, unread: string | null} | null} */
+  let error = null;
+  // The query the answer held was read for, as the server was sent it; null before any.
+  /** @type {string | null} */
+  let heldQuery = null;
+  // The first answer of a list that is absent or stale asks for its refresh. It is owed
+  // until a read is answered, so a first read that failed does not lose it.
+  let firstAskDue = false;
+  // Requests of the list's own that its views say are on their way: each ask, and the read
+  // a reader's Retry sent.
+  let asking = 0;
   /** @type {MetabrowserRefreshTooltipTiming | null} */
   let refreshTiming = null;
   /** @type {string | null} */
@@ -145,6 +183,7 @@ export function createIssuesController(deps, initial = {}) {
   let disposed = false;
   let surfaces = 0;
   let readGeneration = 0;
+  let askGeneration = 0;
   /** @type {unknown} */
   let pollTimer = null;
   /** @type {unknown} */
@@ -259,9 +298,16 @@ export function createIssuesController(deps, initial = {}) {
     }, POLL_INTERVAL_MS);
   }
 
+  /** The query as the server is sent it, without the window's size: what an answer is for. */
+  function serverQuery() {
+    return formatListQueryParams("issue", query).toString();
+  }
+
   /** @param {Record<string, any>} body @param {{append?: boolean}} [opts] */
   function applyEnvelope(body, opts = {}) {
     resetError = null;
+    error = null;
+    heldQuery = serverQuery();
     if (typeof body.source === "string") {
       source = body.source;
     }
@@ -290,7 +336,10 @@ export function createIssuesController(deps, initial = {}) {
     refreshing = body.refreshing === true;
     backfillCapped = body.backfill_capped === true;
     complete = body.complete === true;
-    matched = typeof body.matched === "number" ? body.matched : 0;
+    matched =
+      (listState === "current" || listState === "stale") && typeof body.matched === "number"
+        ? body.matched
+        : null;
     catalogFetched = typeof body.catalog_fetched === "number" ? body.catalog_fetched : 0;
     total = typeof body.total === "number" ? body.total : null;
     repositoryTotal = typeof body.repository_total === "number" ? body.repository_total : null;
@@ -367,7 +416,7 @@ export function createIssuesController(deps, initial = {}) {
     notify();
   }
 
-  /** @param {{keepEtag?: boolean, autoRefresh?: boolean, fromPoll?: boolean}} [opts] */
+  /** @param {{keepEtag?: boolean, fromPoll?: boolean}} [opts] */
   async function readWindow(opts = {}) {
     if (disposed) {
       return;
@@ -395,6 +444,10 @@ export function createIssuesController(deps, initial = {}) {
         return;
       }
       if (res.status === 304) {
+        if (error !== null) {
+          error = null;
+          notify();
+        }
         if (refreshing) {
           schedulePoll();
         }
@@ -403,24 +456,18 @@ export function createIssuesController(deps, initial = {}) {
       if (res.status === 200 && res.body && typeof res.body === "object") {
         etag = res.etag;
         applyEnvelope(res.body, { append: false });
-        if (
-          opts.autoRefresh &&
-          hasIssuesEnabled &&
-          reason !== "not_github" &&
-          (listState === "absent" || listState === "stale") &&
-          !refreshing
-        ) {
+        const first = firstAskDue;
+        firstAskDue = false;
+        if (first && (listState === "absent" || listState === "stale") && !refreshing) {
           void requestRefresh({ background: !shown });
         }
-      } else if (listState === "pending") {
-        listState = "absent";
+      } else {
+        error = { text: unavailableText("The list"), unread: serverQuery() };
         notify();
       }
     } catch {
       if (!disposed && mine === readGeneration) {
-        if (listState === "pending") {
-          listState = "absent";
-        }
+        error = { text: "The server did not answer.", unread: serverQuery() };
         notify();
       }
     }
@@ -431,7 +478,10 @@ export function createIssuesController(deps, initial = {}) {
     if (disposed || !hasIssuesEnabled || reason === "not_github") {
       return;
     }
+    const mine = ++askGeneration;
     resetError = null;
+    asking += 1;
+    notify();
     try {
       const res = await deps.request("POST", ISSUES_REFRESH_ROUTE, {
         body: {
@@ -441,10 +491,11 @@ export function createIssuesController(deps, initial = {}) {
           lane: opts.background === true ? "attended" : "visible",
         },
       });
-      if (disposed) {
+      if (disposed || mine !== askGeneration) {
         return;
       }
       if ((res.status === 202 || res.status === 200) && res.body?.issues) {
+        error = null;
         refreshing = res.body.issues.refreshing === true || res.body.refresh === "started";
         if (res.body.issues.has_issues_enabled === false) {
           applyEnvelope(res.body.issues);
@@ -456,12 +507,38 @@ export function createIssuesController(deps, initial = {}) {
         } else {
           void readWindow({ keepEtag: false });
         }
+      } else {
+        const code = typeof res.body?.code === "string" ? res.body.code : null;
+        error = { text: refreshRefusedText("The refresh", code), unread: null };
       }
     } catch {
+      if (!disposed && mine === askGeneration) {
+        error = { text: "The refresh request failed.", unread: null };
+      }
+    } finally {
+      asking -= 1;
       if (!disposed) {
         notify();
       }
     }
+  }
+
+  /**
+   * The notice's own button. A read that failed is read again, and asks GitHub only as the
+   * first read would have; anything else is the reader's ask, as the navigation's Refresh.
+   */
+  async function retry() {
+    if (model().connection?.action === "reset_data") {
+      return resetSavedData();
+    }
+    if (error === null || error.unread === null) {
+      return requestRefresh({ retry: true, background: false });
+    }
+    asking += 1;
+    notify();
+    await readWindow({ keepEtag: false });
+    asking -= 1;
+    notify();
   }
 
   function savedDataCleared() {
@@ -469,11 +546,16 @@ export function createIssuesController(deps, initial = {}) {
       return;
     }
     clearPoll();
+    // A read or an ask on its way is of the data now cleared: its end says nothing of the
+    // list.
+    readGeneration += 1;
+    askGeneration += 1;
     activeReadAbort?.abort();
     activeReadAbort = null;
     activeMoreAbort?.abort();
     activeMoreAbort = null;
     etag = null;
+    heldQuery = null;
     nextAfter = null;
     rows = [];
     rowsSnapshot = Object.freeze([]);
@@ -483,11 +565,19 @@ export function createIssuesController(deps, initial = {}) {
     lastRefresh = null;
     resetError = null;
     reason = null;
+    error = null;
+    matched = null;
+    total = null;
+    repositoryTotal = null;
     listState = "pending";
+    refreshing = false;
     loadingMore = false;
     if (shown || surfaces > 0) {
       void requestRefresh({ retry: true, background: false });
     } else {
+      // Nobody is looking, so nothing is asked now: the list starts again, with its first
+      // read, when it is next shown.
+      started = false;
       notify();
     }
   }
@@ -622,7 +712,8 @@ export function createIssuesController(deps, initial = {}) {
       return;
     }
     started = true;
-    void readWindow({ keepEtag: false, autoRefresh: true });
+    firstAskDue = true;
+    void readWindow({ keepEtag: false });
   }
 
   /** @param {boolean} nextShown */
@@ -637,14 +728,44 @@ export function createIssuesController(deps, initial = {}) {
     }
   }
 
+  /**
+   * Whether the read of the query chosen failed while the answer held is another's. Rows
+   * read for one filter stay on the page until the next filter's read ends, so choosing
+   * one blanks nothing; once that read has failed they would be the wrong list under the
+   * chosen filter's name.
+   */
+  function holdsAnother() {
+    const unread = error?.unread ?? null;
+    return unread !== null && unread === serverQuery() && heldQuery !== unread;
+  }
+
+  function shownRows() {
+    return holdsAnother() ? NO_ROWS : rowsSnapshot;
+  }
+
   function model() {
     const hasFilters = hasActiveListFilters("issue", query);
-    const empty = describeListEmptyState("issue", {
-      state: query.state,
-      hasIssuesEnabled,
-      hasFilters,
-      reason,
-    });
+    const another = holdsAnother();
+    // A list waits only for a request on its way: one that failed ended the wait, and
+    // `connection` says what failed.
+    const state = another || (listState === "pending" && error !== null) ? "absent" : listState;
+    const held = shownRows();
+    // A job the last read named is known to run only while the list can be read.
+    const working = asking > 0 || (refreshing && (error === null || error.unread === null));
+    // "No open issues." is a count of a saved list. Without one, only the server's own
+    // reason for having none is said (not GitHub, issues disabled, nothing saved yet), and
+    // a saved list that holds none of the issues GitHub counts has yet to fetch them.
+    const known = state === "current" || state === "stale";
+    const unsaved = known && held.length === 0 && !hasFilters && total !== 0;
+    const empty =
+      known || reason !== null || !hasIssuesEnabled
+        ? describeListEmptyState("issue", {
+            state: query.state,
+            hasIssuesEnabled,
+            hasFilters,
+            reason: unsaved ? "not_cached" : reason,
+          })
+        : { text: "", canClearFilters: false };
     const formattedCount =
       typeof deps.formatInteger === "function"
         ? deps.formatInteger(catalogFetched)
@@ -657,45 +778,57 @@ export function createIssuesController(deps, initial = {}) {
       ? refreshFailure(
           /** @type {any} */ ({
             last_refresh: lastRefresh,
-            refreshing,
+            refreshing: working,
           }),
           { includeWhileRefreshing: true },
         )
       : null;
-    const connection = failed
+    const connection = error
       ? {
-          state: /** @type {"paused" | "unavailable"} */ (
-            failed.outcome === "rate_limited" ? "paused" : "unavailable"
-          ),
-          text: resetError ?? failed.text,
-          help: failed.help,
-          action: failed.action,
-          canRefresh: failed.action === "retry" || failed.action === "reset_data",
-          ...(refreshing
+          state: /** @type {"paused" | "unavailable"} */ ("unavailable"),
+          text: error.text + (held.length > 0 ? " Showing the issues last loaded." : ""),
+          help: /** @type {"install" | "update" | null} */ (null),
+          action: /** @type {RefreshOutcomePolicy["action"]} */ ("retry"),
+          canRefresh: !working,
+          ...(working
             ? { refreshing: /** @type {const} */ (true), retrying: /** @type {const} */ (true) }
             : {}),
-          failureAt: failed.at,
+          failureAt: /** @type {string | null} */ (null),
         }
-      : null;
-    const operation = describeOperationalStatus(connection, rows.length > 0);
+      : failed
+        ? {
+            state: /** @type {"paused" | "unavailable"} */ (
+              failed.outcome === "rate_limited" ? "paused" : "unavailable"
+            ),
+            text: resetError ?? failed.text,
+            help: failed.help,
+            action: failed.action,
+            canRefresh: !working && (failed.action === "retry" || failed.action === "reset_data"),
+            ...(working
+              ? { refreshing: /** @type {const} */ (true), retrying: /** @type {const} */ (true) }
+              : {}),
+            failureAt: failed.at,
+          }
+        : null;
+    const operation = describeOperationalStatus(connection, held.length > 0);
     return {
       query: { ...query, labels: [...query.labels] },
-      state: listState,
+      state,
       reason,
       source,
       hasIssuesEnabled,
-      refreshing,
+      refreshing: working,
       loadingMore,
       canLoadMore: nextAfter !== null && !loadingMore,
       backfillCapped,
       complete,
-      matched,
-      total,
+      matched: another ? null : matched,
+      total: another ? null : total,
       repositoryTotal,
       catalogFetched,
       filterTotals,
       facets,
-      rows: rowsSnapshot,
+      rows: held,
       empty,
       advisory,
       connection,
@@ -710,11 +843,12 @@ export function createIssuesController(deps, initial = {}) {
     setQuery,
     setFilter,
     refresh: () => requestRefresh({ retry: true, background: false }),
+    retry,
     resetSavedData,
     prefetchVisible,
     reachedEnd,
     model,
-    rows: () => rowsSnapshot,
+    rows: shownRows,
     object: (/** @type {number} */ number) => objectsByNumber.get(number) ?? null,
     source: () => source,
     query: () => ({ ...query, labels: [...query.labels] }),
@@ -792,15 +926,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     {
       objects: mb.objects ?? null,
       savedData: mb.savedGitHubData ?? null,
-      request: (method, route, options) =>
-        browserRequests.readMetadata(
-          (s) =>
-            pullsRequest(mb.perf, method, route, {
-              ...options,
-              signal: options?.signal ?? s,
-            }),
-          signal,
-        ),
+      request: issuesRequest(mb, signal),
       schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       formatInteger: (value) =>
@@ -882,13 +1008,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     host.operationalStatus && typeof mb.mountOperationalStatus === "function"
       ? mb.mountOperationalStatus(host.operationalStatus, {
           scope: "github.issues",
-          activate: () => {
-            if (controller.model().connection?.action === "reset_data") {
-              void controller.resetSavedData();
-            } else {
-              void controller.refresh();
-            }
-          },
+          activate: () => void controller.retry(),
           restoreFocus() {
             listEl.focus?.({ preventScroll: true });
           },
