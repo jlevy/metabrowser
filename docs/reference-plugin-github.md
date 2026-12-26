@@ -612,8 +612,13 @@ own inside the cache, so installing another version neither changes nor clears w
 one saved.
 A version new to a repository begins with a copy of what the version before it
 saved, so the pull requests are shown at once, offline too, at the age they were
-fetched. What was cleared is not copied again: after this command a repository’s pull
-requests come from GitHub, in this version and in one installed later.
+fetched.
+Where the cache cannot be written, it shows that version’s list of pull requests
+from where it is kept, and each pull request’s own page once the copy can be made.
+What was cleared is not copied again: after this command a repository’s pull requests
+come from GitHub, in this version and in one installed later.
+Clearing in one version does not clear what another has already copied, so each
+installed version is cleared with its own command.
 
 ## When Something Does Not Open
 

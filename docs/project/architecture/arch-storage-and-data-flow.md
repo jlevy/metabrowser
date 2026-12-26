@@ -216,18 +216,28 @@ exactly when they agree on all of it.
   what changed.
 - **A new store is born from the one before it.** The first read or write of a store
   that has never held anything copies the best catalog another version keeps for the
-  repository, brings the private copy to this build’s schema, and copies the payloads
-  observed most recently beside it (`ensure_born` in
+  repository, with the write-ahead log or journal its owner left beside it, brings the
+  private copy to this build’s schema, and copies the payloads observed most recently
+  beside it (`ensure_born` in
   `src/metabrowser/builtin_plugins/github/provider_seed.py`). The rows are there with or
   without a network, at the age they were fetched, and the other version’s files are
   only read. A carry never runs on the event loop or from a check of the cache.
   `tests/test_github_provider_seed.py` holds it to that, and
   `cli-github-pulls-carried.txt` shows a first read offline through `metab api`.
+- **Until a store can be born, reads answer from the one before it.** In a cache this
+  process cannot write, on a disk with no room for the copy, and while another process
+  holds the store’s lock, a read answers from the best earlier catalog where it stands,
+  as the version before did, and writes nothing (`stand_in` in `provider_seed.py`). Only
+  the catalog stands in: a page that reads a payload reads as not cached until the store
+  is born. A refresh in that time ends `cache_unwritable` before it asks GitHub for a
+  page of the list. `cli-github-pulls-read-where-kept.txt` shows a cache that refuses
+  writes through `metab api`.
 - **A store is born once.** `POST cache-clear` empties the build’s own store and nothing
   beside it, and records in the store’s `format.json` that it did, so nothing is carried
   into the store afterward.
   A list fetched before the latest Reset any store of the source records is carried into
   no store, so what a reader cleared stays cleared in a later version too.
+  A Reset does not cross to a store that is already born: each version clears its own.
 - **`sources/<slug>/pulls/` belongs to the versions before provider stores**, which keep
   the same data there for every version at once.
   This version never creates, writes, or removes anything in it

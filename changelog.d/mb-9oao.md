@@ -19,9 +19,14 @@
   again when they are next opened, and are not available offline until then.
   The earlier version’s files are only read.
   A list saved before the last **Reset saved data** is not brought back, by this version
-  or a later one, and a cache directory that cannot be written shows nothing saved by an
-  earlier version. Until old stores are collected, each version that opened a repository
-  keeps its own copy of that repository’s GitHub data.
+  or a later one. A **Reset saved data** in one version does not clear what another
+  version has already copied into its own store: each version clears its own.
+  While the copy cannot be made, in a cache directory that cannot be written or on a
+  disk with no room, the earlier version’s list is shown from where that version keeps
+  it, a pull request’s own page reads as not cached, and a refresh ends
+  `cache_unwritable` without asking GitHub for the list.
+  Until old stores are collected, each version that opened a repository keeps its own
+  copy of that repository’s GitHub data.
 
 - A pull-request catalog that is well formed but is not the shape its version names is
   no longer replaced with an empty one: it is kept, the refresh ends `unknown_cache`,

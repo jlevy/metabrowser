@@ -238,6 +238,8 @@ build with other shapes keeps another store and the two never open one file.
 A store that has never held anything is born from the best store another version keeps
 for the repository (`provider_seed.py`): its first read carries that store’s catalog and
 most recent payloads, so a new version opens with what the one before it saved.
+Until it can be born, as in a cache that cannot be written, a read answers from that
+store’s catalog where it stands.
 None holds the source-alias lock: ordinary reads and writes serialize through SQLite WAL
 (`cache/local_sqlite.py`) and content-addressed blobs (`cache/provider_blobs.py`),
 leaving `source_alias_lock` to core Git store acquisition and layout migration alone.
@@ -728,24 +730,34 @@ provider format write.
 What another version saved for the repository is in another directory, so it is never
 refused, upgraded, or replaced where it stands, and is only ever read.
 A build whose own store has never held anything carries the best of them on its first
-read or write (`ensure_born` in `provider_seed.py`): a private copy, taken inside one
-validated read, that the catalog’s own `_upgrade` brings to `CATALOG_SCHEMA` and whose
-every list row and status this build’s models accept, published without replacing under
-the store’s maintenance `DirLock` (`tests/test_github_provider_seed.py`,
-`cli-github-pulls-carried.txt`). The checkpoint comes with it, so the list shows when
+read or write (`ensure_born` in `provider_seed.py`): a private copy that the catalog’s
+own `_upgrade` brings to `CATALOG_SCHEMA` and whose every list row and status this
+build’s models accept, published without replacing under the store’s maintenance
+`DirLock` (`tests/test_github_provider_seed.py`, `cli-github-pulls-carried.txt`). The
+copy of a store that reads where it stands is taken inside one validated read.
+A store left with its write-ahead log, which is how a stopped server leaves it, or with
+the journal of a writer that died, is copied as its files, and SQLite recovers the copy
+(`LocalSqlitePool.copy_database`). The checkpoint comes with it, so the list shows when
 the earlier version fetched it and is refreshed from where that version left it.
 A store this build cannot use, because a newer version wrote it, it is damaged, or it
 holds a row these models refuse, is passed over and never touched, and the build answers
 as for a repository first visited and fetches its own list
-(`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). A check of
-the cache (`metab doctor` and the cache commands) reads each store as it stands and
-carries nothing. Inside its own store the checks below answer a file that damage or
-another program changed.
-A catalog that declares a newer version, in `user_version` (checked in the SQLite file
-header before opening), the checkpoint’s schema, or a row’s projection, is left as it is
-with the refresh ending `newer_cache`. One whose versions cannot all be read safely, or
-whose tables are not exactly the ones its version names, is left as it is too and ends
-`unknown_cache`, where **Reset saved data** clears it.
+(`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). One that
+cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same files each time, is
+passed over too, so no earlier store keeps this build out of its own for good.
+While the store cannot be born, in a cache that cannot be written, on a disk with no
+room for the copy, or while another process holds the store’s lock, a read answers from
+the best earlier catalog where it stands and writes nothing (`stand_in`), a page that
+needs a payload reads as not cached, and a refresh ends `cache_unwritable` before it
+asks GitHub for a page of the list (`bear_store`;
+`cli-github-pulls-read-where-kept.txt`). A check of the cache (`metab doctor` and the
+cache commands) reads each store as it stands and carries nothing.
+Inside its own store the checks below answer a file that damage or another program
+changed. A catalog that declares a newer version, in `user_version` (checked in the
+SQLite file header before opening), the checkpoint’s schema, or a row’s projection, is
+left as it is with the refresh ending `newer_cache`. One whose versions cannot all be
+read safely, or whose tables are not exactly the ones its version names, is left as it
+is too and ends `unknown_cache`, where **Reset saved data** clears it.
 One of an earlier version that `_UPGRADES` names, with exactly its schema, is brought to
 `CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
 the first writer in a single transaction.
@@ -1573,9 +1585,12 @@ list fetched before the latest Reset any store of the source records is carried 
 store: what a reader cleared is fetched from GitHub, in this version and in a later one.
 What another version of Metabrowser saved for the repository stays, in `pulls/` or in
 another format’s store, as do the source’s own records, its Git store, and that store’s
-manifest bank. The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name
-it as the command to paste (`cache_clear_command` in `gh_lists.py`), and so does the
-remedy `metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`).
+manifest bank.
+A Reset run in another version likewise clears that version’s store alone,
+and does not reach one this build has already carried into.
+The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
+command to paste (`cache_clear_command` in `gh_lists.py`), and so does the remedy
+`metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`).
 
 In the browser, **Reset saved data** is the page’s one reset,
 `window.metabrowser.savedGitHubData` (`createSavedDataReset` in

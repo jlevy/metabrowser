@@ -253,7 +253,7 @@ running build derives from its own persisted shapes.**
 | Format directories inside `pulls/` | Rejected | Released versions remove every entry of `pulls/` on reset |
 | A new top-level cache area | Rejected | Released maintenance drops to audit only, refusing every cleanup, when the cache has an unrecognized top-level area; it measures a source directory as a whole |
 | New helper names beside the old ones | Rejected | A caller left on the old name would write to the legacy store without failing. The stack adds such callers |
-| A read that falls back to another format’s store | Rejected | The path a write lands on would depend on what happens to be on disk |
+| A read that falls back to another format’s store | Rejected, but for one state | The path a write lands on would depend on what happens to be on disk. While a store cannot be born, a read answers from an earlier store’s catalog, and no write lands there ([When the Store Cannot Be Born](#when-the-store-cannot-be-born)) |
 | **Format-keyed directory beside `pulls/`, content-derived id** | **Chosen** | Disjoint by construction, tolerated by released versions, and no call site changes |
 
 ### File Naming
@@ -398,11 +398,15 @@ Invariants 8 and 9 are those of the lease and of collection, which are not built
    A store is carried into only at birth.
    Reset leaves a store born and empty, so a reset store fills from GitHub, and a list
    fetched before the latest Reset of any store in the source is carried into none.
-7. **A carry only reads its source:** The source’s catalog file, write-ahead log, and
-   blobs are byte-identical afterward, no entry of its directory is created or removed,
-   no permission there is changed, and no lock is taken there, unless another process
-   did so. SQLite may move a reader mark in a `-shm` index that a live process already
-   has open; that file holds no data.
+7. **Another version’s store is only read:** By a carry, and by a read that answers from
+   that store where it stands.
+   Its catalog file, write-ahead log, journal, and blobs are byte-identical afterward,
+   no entry of its directory is created or removed, no permission there is changed, and
+   no lock is taken there, unless another process did so.
+   SQLite makes two exceptions, in files that hold no saved data: it may move a reader
+   mark in a `-shm` index that a live process already has open, and it can leave an
+   empty `-wal` and a `-shm` beside a catalog whose owner closed at that moment
+   ([The Race with a Closing Owner](#the-race-with-a-closing-owner)).
 8. **Lease before access:** A process holds the shared lease of a format before it opens
    or creates anything in a store of that format: its own from its first provider access
    until it releases the cache-use lease, a carried store’s for the length of the copy.
@@ -448,8 +452,8 @@ yet run the shapes test, and a difference the digest does not read, which
 A store that has never held anything is **born** from the best store beside it.
 `ensure_born` in `builtin_plugins/github/provider_seed.py` decides whether and from
 which, and `pull_catalog.py` supplies what a catalog is: which candidate this build can
-use (`_look_at_candidate`), and how one is copied and brought to this build’s schema
-(`_carry_candidate`).
+use (`_look_at_candidate`), how a whole copy of one is made (`_stage_candidate`), and
+how the copy is brought to this build’s schema (`_prepare_candidate`).
 
 **Born** is a catalog in the store, or the record of a Reset in its `format.json`.
 
@@ -460,8 +464,11 @@ use (`_look_at_candidate`), and how one is copied and brought to this build’s 
   so the first read of any page carries the rows, with or without a network.
   A read with nothing to carry creates nothing.
 - **Before any write:** Every write passes `_initialize_path`, which lets the store be
-  born before it creates anything, so no write begins an empty store beside a catalog it
-  could have carried, and a write that cannot carry creates nothing.
+  born before it creates anything (`_bear`), so no write begins an empty store beside a
+  catalog it could have carried, and a write that cannot carry creates nothing.
+- **Before a refresh asks GitHub:** `refresh_pull_list` takes that step first
+  (`bear_store`), so a refresh whose store cannot be born asks for no page of the list,
+  which it could not keep.
 - **Never on the event loop:** A read on a thread whose event loop is running answers
   from the store as it stands, and a later read off the loop carries.
   A write there that would create the store beside a candidate is refused
@@ -474,35 +481,56 @@ use (`_look_at_candidate`), and how one is copied and brought to this build’s 
 
 1. If the store has a catalog, there is nothing to do.
    If it has the record of a Reset, it is born and empty.
-2. List the candidates by name: the legacy catalog and the catalog of every other
-   format’s store in the source, looking at no more than `SEED_STORES_MAX` entries.
-3. Look at each as this build reads its own catalog: the file’s header refuses a newer
-   version before anything is opened, and `_state` admits only a schema this build has
-   or upgrades, with a checkpoint it reads.
+2. List the candidates: the legacy catalog, and the catalogs of the other formats’
+   stores in the source.
+   Every store’s name is read, and of the other formats’ stores the `SEED_STORES_MAX`
+   written most recently are candidates (`candidates`), so the bound on what is opened
+   never leaves out the store written last, nor the record of a Reset.
+3. Check this build’s side.
+   A write creates the store’s directory and requires that it can be written; a read
+   asks whether it could be, and creates nothing.
+   A store that cannot be written is not carried into, and no candidate is looked at for
+   it ([When the Store Cannot Be Born](#when-the-store-cannot-be-born)).
+4. Look at each candidate where it stands, as this build reads its own catalog: the
+   file’s header refuses a newer version before anything is opened, and `_state` admits
+   only a schema this build has or upgrades, with a checkpoint it reads.
    Passed over are a candidate this build cannot use, one larger than
    `SEED_CATALOG_MAX_BYTES` with its write-ahead log, and one whose list was fetched no
-   later than the latest Reset any store of the source records (`cleared_at`).
-4. Rank the rest: a catalog with a list before one with none, then the list fetched most
+   later than the latest Reset any store of the source records (`cleared_at`). A
+   candidate that no connection can read where it stands is read from its copy in step
+   8: one whose log holds frames with no live owner, which is how a stopped server
+   leaves every store it wrote, and one whose writer died inside a transaction and left
+   a rollback journal.
+5. Rank the rest: a catalog with a list before one with none, then the list fetched most
    recently, then the legacy store, then the catalog file written last.
    Two stores with one fetch time are a store and a copy of it.
-5. With nothing to carry, stop.
+6. With nothing to carry, stop.
    Nothing has been written.
-6. Create the store’s directory and take its maintenance lock.
-   If a catalog or a Reset record appeared meanwhile, stop.
-7. Copy the best candidate’s pages into an owner-only file beside the catalog’s path,
-   inside one read of the candidate and after that read admits it, with SQLite’s backup.
-8. On a connection of its own to the copy, in one transaction: admit it, run this
+7. Create the store’s directory, which a write did in step 3, and take its maintenance
+   lock. If a catalog or a Reset record appeared meanwhile, stop.
+8. Copy the best candidate into an owner-only file beside the catalog’s path
+   (`LocalSqlitePool.copy_database`). A candidate that reads where it stands is copied
+   page by page with SQLite’s backup, inside one read of it and after that read admits
+   it. One that does not is copied as its files, the catalog and then its log or journal,
+   up to the same bound, and the copy counts only if both files were the same after it
+   as before; SQLite then recovers the log, or rolls the journal back, in the copy.
+   Candidates of that kind are copied to be ranked, the most recently written first,
+   until the best so far was fetched after every one left was last written: a list is no
+   older than the catalog that holds it.
+9. On a connection of its own to the copy, in one transaction: admit it, run this
    build’s `_upgrade`, require exactly this build’s schema, and validate every list row
    and status against this build’s models (`_prepare_carried`).
-9. Bring the payloads (`_carry_payloads`), up to `SEED_BLOBS_MAX` of them and
-   `SEED_BLOB_BYTES_MAX` together.
-   Kinds of payload take turns, each giving the one it observed most recently
-   (`_pointers_in_turn`), so what a repository has one of, such as its releases, is
-   carried however many pull request payloads were observed after it.
-   Each file is copied into this build’s blob directory and verified against the digest
-   its pointer names (`carry_blobs` in `cache/provider_blobs.py`), and every pointer
-   whose payload did not arrive is deleted in the same transaction.
-10. Commit, flush the file, rename it to the catalog’s path without replacing, and flush
+10. Bring the payloads (`_carry_payloads`), up to `SEED_BLOBS_MAX` of them and
+    `SEED_BLOB_BYTES_MAX` together.
+    Kinds of payload take turns, each giving the one it observed most recently
+    (`_pointers_in_turn`), so what a repository has one of, such as its releases, is
+    carried however many pull request payloads were observed after it.
+    A payload larger than what is left of the byte bound is passed over, and smaller
+    ones after it are still carried.
+    Each file is copied into this build’s blob directory and verified against the digest
+    its pointer names (`carry_blobs` in `cache/provider_blobs.py`), and every pointer
+    whose payload did not arrive is deleted in the same transaction.
+11. Commit, flush the file, rename it to the catalog’s path without replacing, and flush
     the directory (`LocalSqlitePool.initialize_from`).
 
 Properties of this protocol:
@@ -520,17 +548,26 @@ Properties of this protocol:
   No lock is taken in its directory and nothing there is opened for writing, which is
   why this needs no lease: a lease is what collection will need, to know that nobody is
   reading a store it removes.
+  SQLite itself writes beside a candidate in two cases, and in neither does it touch
+  saved data. A read of a log that a live owner has open may move a reader mark in the
+  `-shm` index. And a read-only connection to a catalog in write-ahead-log mode creates
+  an empty `-wal`, and unless it is told not to write the index a `-shm`, beside a
+  catalog whose owner removed them at that moment
+  ([The Race with a Closing Owner](#the-race-with-a-closing-owner)).
+- **One thread at a time reads a candidate:** Closing any descriptor of a file drops
+  every POSIX lock the process holds on it, SQLite’s read lock among them, and each cold
+  look at a database opens and closes its files.
+  Two threads at one candidate could so let its owner checkpoint under a copy being
+  made, and that copy would be kept.
+  `_alone_at` in `pull_catalog.py` gives each candidate one reader at a time within the
+  process, and records the measurement.
 - **A judgment passes a candidate over; a moment does not:** A candidate is refused only
-  for what it is: newer, unreadable, damaged, too large, not this build’s shape, or
+  for what it is: newer, not a database, damaged, too large, not this build’s shape, or
   cleared. A refused candidate is remembered for the process by its files’ identity,
   size, and time, and is looked at again when they change.
-  A failure that says nothing about the candidate (no room on the disk, a candidate its
-  owner holds locked, this store’s lock held by another process) is `CarryDeferredError`
-  or a lock timeout, and leaves the store unborn.
-  A read then answers from the store as it stands, and leaves it alone for
-  `SEED_RETRY_AFTER_S`, as it does a store it finds it cannot write; a write fails with
-  that reason, which a refresh reports as `cache_unwritable`. The store is created empty
-  only by a Reset or when no candidate can be carried.
+  A failure that says nothing about what the candidate holds leaves the store unborn
+  ([When the Store Cannot Be Born](#when-the-store-cannot-be-born)). The store is
+  created empty only by a Reset or when no candidate can be carried.
 - **Concurrent first opens carry once:** The copy is made under the store’s maintenance
   lock and renamed without replacing.
   A second process waits its turn, `SEED_READ_WAIT_S` for a read, and finds the catalog.
@@ -548,7 +585,85 @@ Properties of this protocol:
   Refresh stamps come too, so a rate limit the earlier version met still holds.
 - **Bounded, and measured:** The bounds are the constants named above, in
   `provider_seed.py`, with the measurements that set them beside each.
-  `devtools/bench_provider_seed.py` makes the measurements again.
+  `devtools/bench_provider_seed.py` makes the measurements again, beside a store its
+  owner closed, one its owner has open, and one left with its log.
+
+### When the Store Cannot Be Born
+
+A carry needs a store this process can write, room for the copy, the store’s lock, and a
+candidate that can be read.
+While one of them is missing the store stays unborn.
+A version before provider stores read its one catalog in place through all of these, so
+each is handled to leave a reader with no less of the list than that version showed:
+
+- **This build’s side is checked first:** A write creates the store’s directory and
+  requires that it can be written before any candidate is looked at; a read asks whether
+  it could be, and creates nothing (`_could_be_written`). A cache that cannot be
+  written, and a directory above the stores that is not private, are this build’s
+  condition, and are never held against a candidate.
+- **A failure belongs to the side that was being read or written:** One met while only
+  the candidate was being read is `CandidateBusyError`. One of writing the copy is this
+  build’s own, since `LocalSqlitePool.copy_database` says which side failed: no room on
+  the disk is `CarryDeferredError`, and a wait for the store’s lock that runs out is
+  `DirLockTimeoutError`.
+- **The wait for a candidate is bounded:** An owner at work changes its files.
+  A candidate that cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same
+  files each time, has no owner at work and will not become readable, so it is refused
+  as it stands, with one warning, and the next best is carried or the store begins
+  empty. A write makes those tries in its one call.
+  A read makes one, and reads leave the store alone for `SEED_RETRY_AFTER_S` between
+  them. Without the bound such a candidate kept every write out of this build’s store
+  until a Reset. A failure of this build’s side is never counted, so a full disk or a
+  cache that cannot be written never gets a good candidate refused.
+- **A read answers from the earlier store where it stands:** `stand_in` in
+  `provider_seed.py` names the best candidate that can be read now, by the ranking of a
+  carry, and `_read` answers from its catalog, through the pool as for any catalog.
+  A store left with its log, which is how a stopped server leaves every store it wrote,
+  is read in place too: SQLite, told not to write the log’s index, reads the log through
+  an index it builds in its own memory (`in_place` of
+  `LocalSqlitePool.read_connection`). So the read writes nothing, copies nothing, and
+  needs no room, on a full disk as in a cache that cannot be written.
+  It admits what a read of this build’s own catalog admits, which is narrower than what
+  a carry upgrades, and it reads no payload: a page that needs one reads as not cached.
+  Nothing is written and nothing is settled, so the store is still unborn and is carried
+  into when it can be.
+  A candidate this build would not carry does not stand in, and neither does any once
+  the store is born, which a Reset makes it.
+  No write lands in the earlier store, and a write planned from what it showed cannot
+  land in a store born from another catalog, because a list commit compares the epoch
+  and revision it read (`_commit`).
+- **A refresh stops before it asks GitHub for the list:** `bear_store` raises what the
+  first write would have, so the refresh ends `cache_unwritable` with the reason and
+  asks for no page of the list.
+  The scan of statuses that a refresh starts still asks for its first page, as it does
+  in any cache that refuses writes, and keeps none of it; the process remembers how that
+  scan ended, which spaces the next.
+- **A question about this build’s own catalog reads no other:** `catalog_refusal` and
+  `upgrade_catalog` ask about the catalog a write would touch.
+
+### The Race with a Closing Owner
+
+A read-only connection to a database in write-ahead-log mode opens the log and its
+`-shm` index, and SQLite creates either beside a database that lacks it.
+The pool opens such a connection in two cases, each after it saw both files: when a live
+owner holds the log, and, for a read that answers from a store left with its log, with
+SQLite told not to write the index.
+An owner that closes cleanly between that look and the open removes both files.
+SQLite then leaves a new, empty `-wal` in that version’s directory, and in the first
+case a new `-shm` beside it.
+Neither holds saved data, the next process to open the catalog takes them over, and the
+catalog and the blobs are unchanged.
+
+Once the read has begun there is no such moment.
+It holds the lock a checkpoint needs, so an owner that arrives, writes, checkpoints, or
+closes moves no page of the catalog and removes no file until the read ends
+(`tests/test_local_sqlite_wal.py`).
+
+The race is narrow, and a version before provider stores has it too, in its own
+directory. Here it remains where a store is read in place: the carry’s look and its copy
+of pages, for a store its owner has open, and a read that answers from the store where
+it stands, for one its owner has open or left with its log.
+The `provider_seed.py` module records what SQLite was seen to create.
 
 ### What an Upgrade Still Loses
 
@@ -567,29 +682,58 @@ These are the cases where someone is worse off than with one shared catalog:
   A pull request page whose payloads fall past that, or past `SEED_BLOB_BYTES_MAX`, is
   fetched again when it is next opened, and is not shown offline until then.
   So is a payload whose file is missing, damaged, or not private in the earlier store.
-- **A cache directory this process cannot write:** An earlier version read its catalog
-  in place there. This build has no store to carry into, so it reads as a repository
-  first visited (T8).
-- **A catalog that is not carried:** One larger than `SEED_CATALOG_MAX_BYTES`, one whose
-  crashed write-ahead log is past what the pool copies to read it, and one holding a row
-  or status that this build’s models refuse.
-  The list is fetched from GitHub, as for a repository first visited.
+- **Payloads while the store cannot be born:** In a cache directory this process cannot
+  write, on a disk with no room for the copy, and while another process holds the
+  store’s lock, the list an earlier version saved is shown from where that version keeps
+  it, and a refresh ends `cache_unwritable`, as it did in that version.
+  The pages that read a payload, a pull request’s record and changed files among them,
+  read as not cached until the store is born, where that version showed them from its
+  own directory. A read falls back to another version’s catalog and never to its blob
+  directory ([When the Store Cannot Be Born](#when-the-store-cannot-be-born)).
+- **A catalog that is not carried:** One larger than `SEED_CATALOG_MAX_BYTES` with its
+  log, and one holding a row or status that this build’s models refuse.
+  The list is fetched from GitHub, as for a repository first visited, and neither stands
+  in for a store that cannot be born.
+- **A store that reads only from a copy, while this build’s cannot be born:** Two states
+  of an earlier store cannot be read where it stands.
+  One is a log with no index file beside it: SQLite opens a log only where an index file
+  stands beside it, and this build creates none beside another version’s catalog.
+  The pool copies such a store for one request, up to `COPY_MAX_BYTES` in
+  `sqlite_access.py` and where the temporary folder has room, and otherwise the
+  repository reads as one first visited.
+  The other is a journal left by a writer that died inside a transaction, which no read
+  rolls back, so its list is not shown.
+  The version that owns the store recovers either at its next write, where its cache can
+  be written, and shows its list from then on.
+  This build shows it once its own store can be born, since both are carried.
+- **A candidate that cannot be read at all:** A lasting error on its files that is
+  neither damage nor a moment’s, such as an I/O error, ends with the candidate passed
+  over after the bounded wait and the list fetched from GitHub.
+  The version that owns the store meets the same error where it stands.
+  A catalog whose writer died inside a transaction is not such a case.
+  The releases before `v0.18.0` kept the catalog with a rollback journal, and the copy
+  rolls the journal back as that version’s next start would (`_copy_with_journal` in
+  `cache/local_sqlite.py`). A journal that names a super-journal is the exception, since
+  its rollback reaches outside the copy; no version of the catalog writes one.
 - **A first open that arrives at a bad moment:** While another process holds the store
-  longer than `SEED_READ_WAIT_S`, reads answer as for a repository not yet fetched, and
-  the refresh that follows waits its turn and finds the rows.
-  While the earlier version’s catalog is locked past SQLite’s busy timeout, or the disk
-  has no room for the copy, reads answer the same way and a refresh ends
-  `cache_unwritable`, as a write to a locked catalog or a full disk does today; the
-  carry is made once that has passed.
-  A reader who follows that notice’s advice and resets gets the list from GitHub
-  instead.
-- **A candidate that cannot be read at all:** An error that is neither damage nor a
-  passing condition fails this build’s writes until a Reset, as the same error on a
-  catalog in place does today.
+  longer than `SEED_READ_WAIT_S`, while an earlier version is writing its catalog past
+  SQLite’s busy timeout, or while the disk has no room for the copy, reads answer from
+  the earlier store where it stands, and the carry is made once that has passed.
+  The store shown meanwhile is the best that can be read at that moment, which is a
+  lesser one while the best is being written.
+  A refresh in that time ends `cache_unwritable`. A reader who follows that notice’s
+  advice and resets gets the list from GitHub instead.
+- **A Reset in another version:** Reset clears the store of the version that runs it.
+  One pressed in a released version, which keeps `pulls/`, does not reach a store this
+  build has already carried into, and this build’s Reset leaves `pulls/` as it is, so
+  each version goes on showing what it saved.
+  Only a store not yet born honors a Reset made elsewhere: it carries nothing fetched
+  before the latest one a provider store records, and finds `pulls/` empty after a Reset
+  there.
 - **Time and disk:** The first read after an upgrade takes the measured carry once for
   each repository. The copy stands beside the store it came from until
   [Phase 5](#phase-5-automatic-collection) collects idle stores or the source is
-  removed.
+  removed, and a Reset frees only the running build’s store.
 - **A downgrade:** A build with an older catalog version does not carry from a newer
   one’s store. It finds its own store as it left it, without what the newer version
   fetched since, which is no worse than the `newer_cache` it met before this plan.
@@ -697,6 +841,10 @@ The lease is what makes that event not happen; this is what bounds it if it does
   the latest Reset any store of the source records is carried into no store, so a
   version installed after a Reset does not bring the cleared rows back from the legacy
   store. The legacy store records no Reset, since a Reset there removed what it held.
+- **A Reset does not cross to a store that is already born:** One pressed in a released
+  version empties `pulls/` and leaves a store this build has carried into as it is, and
+  one pressed in this build leaves `pulls/` as it is.
+  Each version shows what it saved until its own Reset.
 - In the browser the reset is one control for the page: `createSavedDataReset` in
   `static/plugin-sdk-views.js`, which a surface reaches as
   `window.metabrowser.savedGitHubData`. Every surface that offers Reset presses it,
@@ -779,6 +927,7 @@ a newer version, so Phase 7 moves it into the first group.
 - **Offline:** A born store reads as today.
   An unborn store with an admissible older catalog is carried on the first read and
   shows what that catalog held, at the age it was fetched.
+  One that cannot be born now shows that catalog’s list from where it stands.
   An unborn store with nothing to carry shows an absent list and the refresh’s own
   failure, with Retry.
   Nothing is deleted in any of these.
@@ -793,6 +942,9 @@ a newer version, so Phase 7 moves it into the first group.
   the closed vocabulary because the layout-level refusal in `github/checkout.py` and
   `checkout_store.py` still produces it.
 - `unknown_cache` and `cache_unwritable` keep their meaning and their notices.
+- While a store cannot be born, the list route answers the earlier version’s rows, at
+  the age they were fetched, and a route that reads a payload answers `not_cached`
+  (`cli-github-pulls-read-where-kept.txt`).
 - `GET /api/cache/source/{slug}` and `metab cache list --json` gain the list of provider
   formats in Phase 4. The paged `/api/cache/sources` route is unchanged, because its
   cost is measured beside it in `cache/projection.py`.
@@ -859,11 +1011,11 @@ The conditions are those of the provider store of the running build, for one sou
 | Condition | Pages | `metab api` GET | Refresh | Reset and `cache-clear` | `metab cache list` and `metab doctor` |
 | --- | --- | --- | --- | --- | --- |
 | **C1** The store is born and valid | Draw from disk and refresh as today | `current` or `stale` | `succeeded`, or its own failure | Clears this store; the next fill comes from GitHub | The format is listed as this build’s; doctor is `ok` |
-| **C2** Not born; an admissible older catalog exists | Every page draws what was carried, at the age it was fetched, then refreshes as C1. A page whose payload was not carried fetches it | The first read of any provider route carries once and answers `current` or `stale` for what the catalog holds | The first write carries, then publishes | Leaves the store born and empty: nothing is carried afterward, and the next fill comes from GitHub | Doctor is `ok`, and its check leaves the store unborn |
+| **C2** Not born; an admissible older catalog exists | Every page draws what was carried, at the age it was fetched, then refreshes as C1. A page whose payload was not carried fetches it | The first read of any provider route carries once and answers `current` or `stale` for what the catalog holds | Carries before it asks GitHub, then publishes | Leaves the store born and empty: nothing is carried afterward, and the next fill comes from GitHub | Doctor is `ok`, and its check leaves the store unborn |
 | **C3** Not born; only newer, unknown, or no other data | Loading while the first refresh runs, then data. No cache notice and no Reset button | `absent` with `not_cached` and no last refresh. Nothing is written; other stores are untouched | Fetches from GitHub, creates the store, publishes | Leaves the store born and empty | Other formats are listed with their sizes; doctor is `ok` |
 | **C4** This store’s catalog is damaged | `absent`, then refreshed as C3; no notice | `absent` | Replaces the catalog, logs it, then fetches | Clears the store | Doctor is `ok`: nothing refuses a write, and the next write repairs the store |
 | **C5** This store cannot be verified | The `unknown_cache` notice with **Reset saved data**; automatic refresh pauses, as today | The envelope carries `unknown_cache` in its last refresh | Refuses before asking GitHub; `unknown_cache` | Clears this store only and ends the condition | Doctor reports a problem and names Reset |
-| **C6** The cache is not writable | This store’s data if it exists, else absent with the `cache_unwritable` notice | Data, or `absent` | `cache_unwritable`; nothing is carried | `409` with `cache_unwritable`, as today | The list still reads; doctor reports that the directory is not writable |
+| **C6** The cache is not writable | This store’s data if it exists. Else the list an earlier version kept, read where it stands, with the `cache_unwritable` notice once a refresh has failed; the pages that need a payload are absent | Data. Else that list as `current` or `stale`, and `absent` with `not_cached` for a payload | `cache_unwritable`, as today, and nothing is carried. With no store of this build’s it ends so before any page of the list is asked for | `409` with `cache_unwritable`, as today | The list still reads; doctor reports that the directory is not writable |
 | **C7** `layout.yml` names a newer layout | Unchanged: the whole cache is refused | Unchanged | Unchanged; `newer_cache` from the layout | Unchanged | Unchanged |
 | **C8** Offline, or GitHub refuses | C1: data with the refresh’s own notice. C2: what was carried, with that notice. C3: absent with the failure’s notice and Retry | As the store’s condition | `network_error`, `rate_limited`, or the cause GitHub gave | As the store’s condition | Unchanged |
 
@@ -988,8 +1140,17 @@ and Phase 6 carries the payloads Phase 2 leaves.
   database beside its path and renames it without replacing under the maintenance lock,
   and `ReadRaceError`, which says a lock-free read was written across.
 - [x] In `pull_catalog.py`, let the store be born from `_read` and from
-  `_initialize_path`, and add `_look_at_candidate`, `_carry_candidate`,
-  `_prepare_carried`, `_carry_payloads`, and `_pointers_in_turn`.
+  `_initialize_path`, and add `_look_at_candidate`, `_stage_candidate`,
+  `_prepare_candidate`, `_prepare_carried`, `_carry_payloads`, and `_pointers_in_turn`.
+- [x] Add `LocalSqlitePool.copy_database`, which copies a database another owner keeps
+  to where the copy stays: its pages inside one read, or its files with the log or the
+  journal that no connection reads in place, saying which side a failure belongs to.
+- [x] Check this build’s side before any candidate, bound the wait for a candidate whose
+  files never change, and answer reads from the earlier store where it stands while the
+  store cannot be born (`stand_in`).
+- [x] Settle the birth before a refresh asks GitHub (`bear_store`).
+- [x] Read a store left with its log where it stands for such a read, with no copy and
+  no write (`in_place` of `LocalSqlitePool.read_connection`).
 - [x] Add `carry_blobs` to `cache/provider_blobs.py`, which copies and verifies payloads
   from another blob directory that it only reads.
 - [x] Make `clear_pulls` record the Reset before it removes anything, and keep the
@@ -1002,6 +1163,8 @@ and Phase 6 carries the payloads Phase 2 leaves.
   (`tests/test_github_saved_data_deadline.py`).
 - [x] Pin the first read after an upgrade through the real route, offline, in
   `tests/golden/cli-github-pulls-carried.txt`, with its parity row.
+- [x] Pin the reads and the refresh of a cache that refuses writes, through the real
+  routes, in `tests/golden/cli-github-pulls-read-where-kept.txt`, with its parity row.
 - [x] Rewrite the schema-bump policy in
   [Storage, Caching, Schemas, and Data Flow](../../architecture/arch-storage-and-data-flow.md):
   a bump needs an `_UPGRADES` step so a carry can bring rows forward, and costs a copy
@@ -1111,10 +1274,22 @@ Each test states an invariant, and none restates a path or a constant from the s
   this build’s schema, schema 5, and the first release’s. The list fetched last is the
   one carried; a newer, damaged, oversized, or differently shaped candidate is passed
   over and never touched.
-  First opens by several processes carry once, and by two builds each into their own
-  store. A process killed at each step leaves no catalog or a whole one.
+  An earlier store is carried as its owner left it: closed, open in a live owner, left
+  with its log by an owner that was killed, and left in the middle of a write, with the
+  bound on one request’s private copy set below the catalog.
+  Of more stores than are opened, the one written last is carried and a Reset in any is
+  kept. First opens by several processes carry once, and by two builds each into their
+  own store. A process killed at each step leaves no catalog or a whole one.
   A Reset before or after the birth is not undone, in this version or a later one.
-  A carry that cannot be made now leaves the store unborn.
+  A carry that cannot be made now leaves the store unborn, asks GitHub nothing, and
+  never gets a good candidate refused; a store that cannot be born shows the earlier
+  version’s list where it stands and nothing of its payloads.
+  One left with its log is read there with nothing written or copied, whatever its index
+  file holds; a log with no index file, and a library older than the one measured, take
+  the private copy; and an owner that arrives during such a read moves nothing under it.
+  A store that can never be read is given up on after the bounded wait, by a write and
+  by reads, and one that keeps changing is not.
+  No thread looks at an earlier store while another reads it.
   Nothing is carried on the event loop or by a check of the cache.
   The payloads observed last are carried up to the bounds, no kind taking the place of
   another, each a private file of this build’s own, and the rest read as never fetched.
@@ -1130,11 +1305,12 @@ Each test states an invariant, and none restates a path or a constant from the s
   collection removes the rest.
   The legacy store, a format with no lease file, and the collector’s own format are
   never collected. No `GET` collects.
-- **Surfaces:** Transcripts for the list route in C2 (`cli-github-pulls-carried.txt`)
-  and C3 (`cli-github-pulls-other-stores.txt`), the refresh outcomes, `cache-clear`
-  beside a sibling store, and `metab doctor` with another format present and with this
-  store unverifiable. `metab cache list` with its formats is Phase 4. The browserless
-  Pulls panel session shows no notice in C3.
+- **Surfaces:** Transcripts for the list route in C2 (`cli-github-pulls-carried.txt`),
+  in C2 while the cache refuses writes (`cli-github-pulls-read-where-kept.txt`), and in
+  C3 (`cli-github-pulls-other-stores.txt`), the refresh outcomes, `cache-clear` beside a
+  sibling store, and `metab doctor` with another format present and with this store
+  unverifiable. `metab cache list` with its formats is Phase 4. The browserless Pulls
+  panel session shows no notice in C3.
 - **Released versions:** Before each release that changes the format id, run the latest
   published `metab` against a cache the candidate wrote, and the reverse, as
   [Choosing a Version](../../../dev-publishing.md#choosing-a-version) already requires
@@ -1197,9 +1373,14 @@ Each states what the plan takes until it is reviewed, then the alternative.
   replacements are proposed.
   Without it the same-format case rests on two SQLite libraries agreeing, which is
   likely but not a construction.
-- **T8, read-only caches:** A cache that cannot be written is readable only by builds
-  whose format already has a store in it.
-  Reading an older store in place would be a tolerant reader with no known consumer.
+- **T8, read-only caches (settled in review):** While this build’s store cannot be born,
+  a read answers from the catalog of the best earlier store, where it stands, and from
+  none of its payloads.
+  The plan first left such a cache showing nothing, taking a read of an older store in
+  place for a tolerant reader with no known consumer.
+  The consumer is the reader whose cache cannot be written or whose disk is full, who
+  saw the list in the version before.
+  The alternative that remains is to read the earlier store’s payloads in place too.
 - **T9, carrying on reads (settled):** Any read of the catalog that finds none carries,
   so every page shows carried data at first open, offline included.
   The rows have to be there when a page first reads: a refresh that fails offline would
