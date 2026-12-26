@@ -1,13 +1,14 @@
 - Fixed **Reset saved data** damaging a repository’s saved GitHub data while a second
   Metabrowser was using the same cache.
-  A reset closed the server’s connections to the saved data while its own pages were
-  still reading it, which dropped the file locks SQLite relies on, and a reset that
-  could not finish could leave the data without its write-ahead log.
+  While a reset waited to close the server’s connections to the saved data, pages that
+  read it meanwhile opened and closed its files beside those connections, which dropped
+  the file locks SQLite relies on, and a reset that could not finish could leave the
+  data without its write-ahead log.
   Saved rows could then go missing without a word, or the data be damaged so that no
   refresh could write it until it was reset again.
   Only data fetched from GitHub is kept there, and it is fetched again.
-  A server now closes a database only once none of its threads is using it, and a reset
-  removes the database before anything else.
+  A server now lets nothing else open the saved data’s files until its connections to
+  them are closed, and a reset removes the database before anything else.
   Saved data that could not be read is replaced the same way, so another Metabrowser
   that opens it just then no longer damages the empty data that takes its place.
 
