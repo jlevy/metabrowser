@@ -263,8 +263,9 @@ Rendered text is one of two things, and the dividing line is again what the text
   the reader chooses Sans.
 
 - **Chrome prose** is text the app shows about the content: a pull request’s
-  description, comments, and reviews, a commit message, and any other message or
-  Markdown in the app’s own interface.
+  description, comments, and reviews, an issue’s description and comments, a commit
+  message, a guide’s commentary, GitHub release notes, and any other message or Markdown
+  in the app’s own interface.
   It is sans in either reading font, as the rest of the chrome is.
 
 The reading font exists for reading a document at length.
@@ -314,10 +315,11 @@ under `/kpress-static/` whatever KPress’s version (`kpressStylesheets` in
 or one that does not load.
 Without them, its document reads in sans.
 
-`test_serif_is_only_for_documents` holds which rules may set a face and which builders
-mark chrome prose. `tests/test_prose_faces_chrome.py` reads the faces they draw in, and
-each Markdown text’s h2 style, in Chrome, under both reading fonts and both font sets,
-and a pull request’s rendered Markdown under a development KPress’s addresses.
+`test_serif_is_only_for_documents` holds which rules may set a face and classifies every
+KPress and `md-body` host so no chrome-prose surface can omit `.chrome-prose`.
+`tests/test_prose_faces_chrome.py` reads the faces they draw in, and each Markdown
+text’s h2 style, in Chrome, under both reading fonts and both font sets, and a pull
+request’s rendered Markdown under a development KPress’s addresses.
 
 ### Type Scale
 
