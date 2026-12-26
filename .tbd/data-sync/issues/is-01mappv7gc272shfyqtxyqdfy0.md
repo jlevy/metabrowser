@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 57
+version: 64
 labels: []
 dependencies: []
 child_order_hints:
@@ -55,8 +55,15 @@ child_order_hints:
   - is-01mas897k39c7tk3hbnyv6w4wp
   - is-01mas92rz3rmxm97wk3s802htr
   - is-01mas92vr1k0kn9kw6p1zhbjy7
+  - is-01masbbcynmpzexzk3vhjj81g6
+  - is-01masbbddeva80p6p2tht0njyk
+  - is-01masbbdwdjw4jydybvpavdzcq
+  - is-01masbbed7gkvtr2533anapwjz
+  - is-01mascjcgvvp7z5qdhg2rb9rx3
+  - is-01masd8140gpth3kdcetpm48b9
+  - is-01masdwbt7nsryzz9pmf6gqyhe
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T14:00:57.915Z
+updated_at: 2026-12-26T15:00:35.271Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
