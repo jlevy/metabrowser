@@ -2953,6 +2953,32 @@ def test_a_use_that_waited_its_bound_for_the_pool_says_so_and_is_made_afterwards
     assert _USES[arrives](home, relative, target) == _rows_after(*written)
 
 
+@pytest.mark.usefixtures("leases_released")
+def test_a_write_given_a_time_keeps_to_it_behind_another_threads_write(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller's time bounds a write's wait for another thread's write as well.
+
+    An answer about a list that has to upgrade its catalog makes that write within the
+    wait its reads share. Here another thread holds the pooled writer, and a write given
+    0.3 s says the database is in use and writes nothing; once the other is done, the
+    same write is made. Before 2026-12-26 it waited for the other write however long that
+    took, and the answer with it.
+    """
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "SLOT_WAIT_S", 40.0)  # it is not the pool's bound
+    answers: dict[str, Any] = {}
+    with _writing(home, relative, answers) as writing:
+        assert writing.wait(10), answers
+        began = time.monotonic()
+        with pytest.raises(WriteTurnError):
+            _written_until(home, relative, target, began + 0.3)
+        assert time.monotonic() - began < 5
+    assert answers == {"the writer": None}
+    assert _written_until(home, relative, target, time.monotonic() + 40) == _rows_after(50, 7)
+
+
 @pytest.mark.parametrize("comes", ["a close", "a write"])
 @pytest.mark.usefixtures("leases_released")
 def test_a_close_and_a_writers_first_open_wait_for_the_turn_whoever_has_it(

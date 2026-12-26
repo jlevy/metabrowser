@@ -307,6 +307,10 @@ def _read_held_up() -> ReadTurnError:
     return ReadTurnError("this process is opening or closing its connections to the database")
 
 
+def _write_turn_busy() -> WriteTurnError:
+    return WriteTurnError("another write of the database is still open in this process")
+
+
 def _write_held_up() -> WriteTurnError:
     return WriteTurnError(
         "this process has reads of the database open, or is closing its connections to it"
@@ -1491,14 +1495,32 @@ class LocalSqlitePool:
         with self._pool_lock:
             return self._slots.get(key)
 
-    def _acquire_lock_cancelable(self, lock: threading.Lock) -> None:
+    def _acquire_lock_cancelable(
+        self,
+        lock: threading.Lock,
+        *,
+        until: float | None = None,
+        busy: Callable[[], Exception] = _write_turn_busy,
+    ) -> None:
+        """Take *lock*, which another thread's use of a pooled connection holds.
+
+        With *until*, a time of the monotonic clock, the wait ends then with what *busy*
+        makes, by default that another write is open; a lock that is free is taken
+        whatever the time. Without it the wait ends only where the caller's work is
+        abandoned.
+        """
         abandon = _current_abandon()
-        if abandon is None:
+        if abandon is None and until is None:
             lock.acquire()
             return
-        while not lock.acquire(timeout=0.02):
-            if abandon.is_set():
+        while True:
+            left = 0.02 if until is None else max(0.0, until - time.monotonic())
+            if lock.acquire(timeout=left if abandon is None else min(left, 0.02)):
+                return
+            if abandon is not None and abandon.is_set():
                 raise cache_locks.LockWaitAbandonedError("abandoned waiting for SQLite connection")
+            if until is not None and time.monotonic() >= until:
+                raise busy()
 
     def _turn_for(self, key: PoolKey) -> _Turn:
         """The turn at the database *key* names. The caller holds the pool's lock."""
@@ -2968,9 +2990,11 @@ class LocalSqlitePool:
         process has open with no pooled connection are done. A write waits for those,
         and for this process's own close of the database, until *turn_until* where one
         is given, as for a read (:meth:`read_connection`), and at its bound says so
-        (:class:`WriteTurnError`). It is never begun inside another use of the database
-        on the calling thread (:class:`NestedUseError`), and neither *inspect_header*
-        nor *admit_write* may use the database through the pool.
+        (:class:`WriteTurnError`). Its wait for another thread's write of the database
+        ends then too; given no *turn_until*, a write waits for that one however long
+        it takes, as a ``VACUUM`` may. It is never begun inside another use of the
+        database on the calling thread (:class:`NestedUseError`), and neither
+        *inspect_header* nor *admit_write* may use the database through the pool.
         """
         until = time.monotonic() + SLOT_WAIT_S if turn_until is None else turn_until
         while True:
@@ -2984,7 +3008,7 @@ class LocalSqlitePool:
                     )
                 if not self._make_way(slot, until, _write_held_up, for_first_open=False):
                     continue
-            self._acquire_lock_cancelable(slot.writer_lock)
+            self._acquire_lock_cancelable(slot.writer_lock, until=turn_until)
             holding_writer_lock = True
             try:
                 with slot.cond:
@@ -3273,7 +3297,8 @@ class LocalSqlitePool:
         requests leave ``-shm`` byte-for-byte unchanged, and triggers a DirLock-serialized
         PASSIVE checkpoint when running on SQLite ``< 3.51.3`` past the WAL size threshold.
         *turn_until* is how long it waits for this process's own uses of the database
-        (:meth:`write_connection`), and not for another process's lock.
+        (:meth:`write_connection`), another thread's write among them, and not for another
+        process's lock.
         """
         deadline = time.monotonic() + WRITE_RETRY_BUDGET_S
         backoff = WRITE_RETRY_MIN_S

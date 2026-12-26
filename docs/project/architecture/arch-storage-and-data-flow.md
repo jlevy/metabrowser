@@ -458,6 +458,8 @@ Key concurrency invariants from first principles:
   Each of these waits ends too, at `SLOT_WAIT_S` or at the caller’s time, and says what
   was not done: a close that gave up (`PoolCloseTimeoutError`) has closed nothing, and a
   use that gave up (`WriteTurnError`, `ReadTurnError`) was not begun.
+  A write given a time keeps to it behind another thread’s write as well; one given
+  none waits for that write as long as it takes, as for a `VACUUM`.
   A thread that is using a database may read it inside its own write, and nothing else:
   a write, a close, or a read inside a read would wait for that thread itself or drop
   its locks, and is refused at once (`NestedUseError`).
