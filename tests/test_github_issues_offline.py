@@ -1,0 +1,148 @@
+"""The Issues routes start nothing while GitHub is known not to be reached.
+
+In manual offline mode (Work offline) no ask starts a job, a reader's own included, so a
+view that goes on asking leaves no attempt behind that failed. While the connectivity
+coordinator holds ``api.github.com`` offline, an automatic ask waits for its next probe and
+a reader's own goes through. Each test asks the same again once GitHub can be reached, so a
+refusal is offline's and no other rule's.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Generator
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+from starlette.testclient import TestClient
+
+from metabrowser import network_cause
+from metabrowser.builtin_plugins.github import issues, pull_list
+from metabrowser.connectivity import connectivity_coordinator
+from metabrowser.server import app
+from tests.fault_injector import DualClock, FaultInjector, fault_injection
+from tests.github_pull_fixture import (
+    FETCHED_AT,
+    Origin,
+    clone_checkout,
+    default_issue_items,
+    issue_catalog_entries,
+    issue_record_entries,
+    repo_metadata_entries,
+)
+from tests.required_tools import needs_git
+from tests.test_github_issue_list import (  # pyright: ignore[reportPrivateUsage]
+    _gh,
+    _serving,
+)
+
+pytestmark = [
+    needs_git,
+    pytest.mark.skipif(os.name != "posix", reason="owner-only cache and fake gh require POSIX"),
+]
+
+_JSON: Final = {"origin": "http://testserver"}
+_ISSUE: Final = 101
+
+
+@dataclass(frozen=True)
+class Stand:
+    """A server of a checkout whose GitHub answers through the fake ``gh``."""
+
+    client: TestClient
+    github: FaultInjector
+    clock: DualClock
+
+    def ask(self, route: str, **body: object) -> str:
+        """What the ask is answered with: whether it started a job."""
+        answer = self.client.post(f"/api/plugin/github/{route}", json=body, headers=_JSON)
+        assert answer.status_code in (200, 202), answer.text
+        return answer.json()["refresh"]
+
+    def work_offline(self, on: bool) -> None:
+        body = {"manual_offline": on}
+        answer = self.client.post("/api/source/connectivity", json=body, headers=_JSON)
+        assert answer.json()["manual_offline"] is on, answer.text
+
+    def says(self) -> dict[str, tuple[str, Any]]:
+        """What the server has of the list and of the issue, and of its last try at each."""
+        deadline = time.monotonic() + 15
+        found: dict[str, tuple[str, Any]] = {}
+        for name, route in (("list", "issues?state=all"), ("issue", f"issue?number={_ISSUE}")):
+            while (body := self.client.get(f"/api/plugin/github/{route}").json())["refreshing"]:
+                assert time.monotonic() < deadline, f"the job for {name} did not end"
+                time.sleep(0.02)
+            found[name] = (body["state"], body["last_refresh"])
+        return found
+
+
+@pytest.fixture
+def stand(pull_origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Stand]:
+    clock = DualClock(start_wall=FETCHED_AT)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "home"))
+    for module in (pull_list, issues):
+        monkeypatch.setattr(module, "utc_now", clock.now)
+    answers = {
+        **issue_catalog_entries(default_issue_items()),
+        **issue_record_entries(),
+        **repo_metadata_entries(pull_origin),
+    }
+    _gh(tmp_path, monkeypatch, answers)
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    with fault_injection(monkeypatch) as github, _serving(checkout) as client:
+        yield Stand(client, github, clock)
+
+
+def test_work_offline_nothing_unsaved_is_fetched_or_said_to_have_failed(stand: Stand) -> None:
+    stand.work_offline(True)
+    nothing_tried = {"list": ("absent", None), "issue": ("absent", None)}
+    assert stand.says() == nothing_tried
+    for retry in (False, True):
+        assert stand.ask("issues-refresh", retry=retry) == "not_due"
+        assert stand.ask("issue-refresh", number=_ISSUE, retry=retry) == "not_due"
+    assert stand.ask("issues-refresh", reconnect=True) == "not_due"
+    assert stand.says() == nothing_tried
+    stand.github.assert_zero_spawns("gh")
+
+    stand.work_offline(False)
+    assert stand.ask("issues-refresh") == "started"
+    assert stand.ask("issue-refresh", number=_ISSUE, retry=True) == "started"
+    assert {name: state for name, (state, _) in stand.says().items()} == {
+        "list": "current",
+        "issue": "current",
+    }
+
+
+def test_work_offline_what_is_saved_keeps_its_last_refresh(stand: Stand) -> None:
+    assert stand.ask("issues-refresh") == "started"
+    assert stand.ask("issue-refresh", number=_ISSUE, retry=True) == "started"
+    stand.says()
+    stand.clock.advance(timedelta(days=2).total_seconds())
+    stale = stand.says()
+    assert {state for state, _ in stale.values()} == {"stale"}
+
+    stand.work_offline(True)
+    for retry in (False, True):
+        assert stand.ask("issues-refresh", retry=retry) == "not_due"
+        assert stand.ask("issue-refresh", number=_ISSUE, retry=retry) == "not_due"
+    assert stand.says() == stale
+
+    stand.work_offline(False)
+    assert stand.ask("issues-refresh") == "started"
+    assert stand.ask("issue-refresh", number=_ISSUE) == "started"
+
+
+def test_an_outage_holds_automatic_asks_and_not_the_readers(stand: Stand) -> None:
+    coordinator = connectivity_coordinator(app)
+    assert coordinator is not None
+    coordinator.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+    assert stand.ask("issues-refresh") == "not_due"
+    assert stand.ask("issue-refresh", number=_ISSUE) == "not_due"
+    stand.github.assert_zero_spawns("gh")
+    assert stand.ask("issues-refresh", retry=True) == "started"
+    assert stand.ask("issue-refresh", number=_ISSUE, retry=True) == "started"
+    stand.says()

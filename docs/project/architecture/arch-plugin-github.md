@@ -1574,6 +1574,12 @@ null when nothing names it.
   on a recorded clock.
   The projections registered beside these sources, Git’s and the updates feed, have the
   shorter `PROJECTION_REQUEST_TIMEOUT_MS`.
+- **Work offline starts no Issues job.** In manual offline mode the Issues list and an
+  issue answer every ask `not_due`, a reader’s own included
+  (`gh_budget.connectivity_would_defer`), so a view that goes on asking leaves no
+  attempt behind that failed.
+  While `ConnectivityCoordinator` holds `api.github.com` offline, an automatic ask waits
+  for its next probe and a reader’s own goes through.
 
 ## Unanswered Requests
 
