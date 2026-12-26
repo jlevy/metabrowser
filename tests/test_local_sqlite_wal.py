@@ -2410,6 +2410,83 @@ def test_a_writer_keeps_its_lock_while_the_pool_waits_to_close_its_database(
     assert answers == {"the writer": None, "the close": None, "the use": found}
 
 
+@pytest.mark.usefixtures("leases_released")
+def test_a_write_that_waited_for_the_writers_lock_as_a_close_began_waits_for_the_close(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write let in before a close began asks again once it has the writer's lock.
+
+    It waits for that lock behind another thread's write, and meanwhile a close begins
+    and waits for that write too. When the write ends, both go on; here the close is held
+    before its turn, so the waiting write has the lock while the slot is being closed. It
+    waits for the close, and is made through the database's next slot. Were it to go on
+    with the pooled connection, the close would shut that under it, and its rows would
+    not be committed ("Cannot operate on a closed database").
+    """
+
+    home, relative, _target = theirs
+    monkeypatch.setattr(local_sqlite, "SLOT_WAIT_S", 40.0)  # the test is no race
+    pool = type(LOCAL_SQLITE_POOL)
+    at_the_lock, held_up = threading.Event(), threading.Event()
+    take_lock, wait = pool._acquire_lock_cancelable, pool._wait  # pyright: ignore[reportPrivateUsage]
+
+    def takes_lock(self: Any, lock: threading.Lock, *args: Any, **kwargs: Any) -> None:
+        if threading.current_thread().name == "the second write":
+            at_the_lock.set()
+        take_lock(self, lock, *args, **kwargs)
+
+    def waits(slot: Any, ready: Callable[[Any], bool], *args: Any, **kwargs: Any) -> None:
+        not_closing = local_sqlite._DatabaseSlot.not_closing  # pyright: ignore[reportPrivateUsage]
+        if threading.current_thread().name == "the second write" and ready is not_closing:
+            held_up.set()
+        wait(slot, ready, *args, **kwargs)
+
+    monkeypatch.setattr(pool, "_acquire_lock_cancelable", takes_lock)
+    monkeypatch.setattr(pool, "_wait", staticmethod(waits))
+    before_its_turn, go = _stopped(monkeypatch, "._take_turn", "the close")
+    closed = threading.Event()
+    written_through: list[object] = []
+
+    def second() -> list[int]:
+        def write(db: sqlite3.Connection) -> None:
+            db.execute("INSERT INTO made VALUES (7)")
+            written_through.append(LOCAL_SQLITE_POOL._lookup_slot(home, relative))  # pyright: ignore[reportPrivateUsage]
+            held_up.set()  # it goes on, and the close is to come under it
+            assert closed.wait(10)
+            db.execute("INSERT INTO made VALUES (8)")
+
+        LOCAL_SQLITE_POOL.write_transaction(home, relative, write)
+        return LOCAL_SQLITE_POOL.read(home, relative, _made_in)
+
+    def close() -> None:
+        try:
+            LOCAL_SQLITE_POOL.close_database(home, relative)
+        finally:
+            closed.set()
+
+    answers: dict[str, Any] = {}
+    with _writing(home, relative, answers) as writing:
+        assert writing.wait(10), answers
+        slot = LOCAL_SQLITE_POOL._lookup_slot(home, relative)  # pyright: ignore[reportPrivateUsage]
+        assert slot is not None
+        writes = _in_a_thread(answers, "the second write", second)
+        assert at_the_lock.wait(10), answers
+        closes = _in_a_thread(answers, "the close", close)
+        assert _comes(lambda: slot.closing), answers
+    assert before_its_turn.wait(10), answers
+    assert held_up.wait(10), answers
+    go.set()
+    for thread in (closes, writes):
+        thread.join(10)
+    assert not closes.is_alive() and not writes.is_alive()
+    assert answers == {
+        "the writer": None,
+        "the close": None,
+        "the second write": _rows_after(50, 7, 8),
+    }
+    assert slot.closed and written_through and written_through[0] is not slot
+
+
 @pytest.mark.parametrize("arrives", _USES)
 @pytest.mark.usefixtures("leases_released")
 def test_nothing_looks_at_a_database_whose_connections_the_pool_is_closing(
