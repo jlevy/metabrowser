@@ -511,6 +511,17 @@ async function runDomMountChecks(issuePage, sdkMb) {
   assert.equal(headerEl.classList.contains("github-pull-cold"), true);
 
   await handle.ready;
+  // Before issue-markdown resolves, every unrendered text slot carries `.chrome-prose` and
+  // renders its plain fallback in a `<div>` (not `<pre>`) so it inherits `--prose-sans-font`.
+  const initialPlainNodes = container.querySelectorAll(".github-pull-plain");
+  assert.ok(initialPlainNodes.length >= 2, "expected plain fallback nodes before markdown renders");
+  for (const plainNode of initialPlainNodes) {
+    assert.equal(plainNode.tagName, "DIV", "plain fallback must be a <div>, not <pre>");
+    assert.ok(
+      plainNode.parentElement?.classList.contains("chrome-prose"),
+      "plain fallback parent text slot must carry .chrome-prose",
+    );
+  }
   for (let i = 0; i < 12; i += 1) {
     await new Promise((r) => setImmediate(r));
   }

@@ -3962,32 +3962,43 @@ _CHROME_PROSE_BUILDERS = {
 _DOCUMENT_PROSE_HOSTS = frozenset(
     {
         "builtin_plugins/diff/diff-markdown.js",  # Markdown file in a PR's Docs / Changes diff
+        "builtin_plugins/diff/diff-view.js",  # passes loadKpressAssets to diff-markdown.js
         "builtin_plugins/markdown/inert-render.js",  # untrusted Markdown Document view
         "builtin_plugins/markdown/manifest.toml",  # Document view & Overview README container
+        "builtin_plugins/markdown/place-rendered.js",  # places rendered Markdown document HTML
         "builtin_plugins/markdown/rendered.js",  # trusted Markdown Document view & README
+        "builtin_plugins/markdown/transclusion.js",  # transcluded Markdown notes in documents
     }
 )
 # Files that construct a `.kpress-prose` element only to hand it to a chrome-prose builder
-# in `_CHROME_PROSE_BUILDERS` (never mounting `metabrowser-kpress-host` or `kpress-inert`
-# on their own).
+# in `_CHROME_PROSE_BUILDERS` (never mounting a KPress host on their own).
 _DELEGATED_CHROME_PROSE_BUILDERS = frozenset(
     {
         "builtin_plugins/github/stack-page.js",  # loadDrawProse -> guided-review.js:proseHost
     }
 )
-# Shared KPress infrastructure that defines or queries the host classes without mounting a
-# prose surface of its own.
+# Shared KPress infrastructure that defines, documents, or queries host classes/helpers
+# without mounting a prose surface of its own.
 _KPRESS_INFRASTRUCTURE = frozenset(
     {
         "static/app.js",  # `.closest(".metabrowser-kpress-host")` link/viewport guards
         "static/inert-html.js",  # defines `kpressProse`
+        "static/plugin-sdk.js",  # SDK doc comments naming KPress helpers
+        "static/plugin-sdk-views.js",  # defines `loadKpressAssets` and `fetchKpressRender`
+        "builtin_plugins/markdown/frontmatter-view.js",  # queries `article.kpress-doc`
+        "builtin_plugins/markdown/print-indicator.js",  # queries `article.kpress`
         "builtin_plugins/markdown/render-refusal.js",  # removes `metabrowser-kpress-host`
     }
 )
 _PROSE_HOST_MARKERS = re.compile(
-    r"\b(?:kpressProse|kpress-prose|kpress-inert|metabrowser-kpress-host|md-body)\b"
+    r"\b(?:kpressProse|kpress-prose|kpress-inert|kpress-doc|metabrowser-kpress-host|md-body|"
+    r"fetchKpressRender|placeRendered|loadKpressAssets)\b|article\.kpress\b|"
+    r'render_runtime\s*=\s*"kpress"'
 )
-_DIRECT_KPRESS_HOST = re.compile(r"\b(?:kpress-inert|metabrowser-kpress-host|md-body)\b")
+_DIRECT_KPRESS_HOST = re.compile(
+    r"\b(?:kpress-inert|kpress-doc|metabrowser-kpress-host|md-body|fetchKpressRender|"
+    r'placeRendered)\b|article\.kpress\b|render_runtime\s*=\s*"kpress"'
+)
 
 
 def test_serif_is_only_for_documents() -> None:
@@ -4090,11 +4101,23 @@ def test_serif_is_only_for_documents() -> None:
     assert sum(len(bucket) for bucket in buckets) == len(classified), (
         "Prose-host classification buckets must be disjoint"
     )
-    assert prose_surfaces == classified, (
+    assert prose_surfaces <= classified, (
         "Every KPress / md-body host must be classified as a document host or carry "
-        f"`.chrome-prose`: unclassified={sorted(prose_surfaces - classified)}, "
-        f"stale={sorted(classified - prose_surfaces)}"
+        f"`.chrome-prose`: unclassified={sorted(prose_surfaces - classified)}"
     )
+    kpress_only_buckets = (
+        _DOCUMENT_PROSE_HOSTS | _DELEGATED_CHROME_PROSE_BUILDERS | _KPRESS_INFRASTRUCTURE
+    )
+    assert kpress_only_buckets <= prose_surfaces, (
+        f"Stale KPress classification entries: {sorted(kpress_only_buckets - prose_surfaces)}"
+    )
+    for rel, chrome_count in _CHROME_PROSE_BUILDERS.items():
+        text = (source / rel).read_text(encoding="utf-8")
+        host_count = text.count("metabrowser-kpress-host")
+        assert host_count <= chrome_count, (
+            f"{rel} constructs {host_count} metabrowser-kpress-host element(s) with only "
+            f"{chrome_count} `.chrome-prose` wrapper(s)"
+        )
     for rel in sorted(_DELEGATED_CHROME_PROSE_BUILDERS):
         text = (source / rel).read_text(encoding="utf-8")
         assert _DIRECT_KPRESS_HOST.search(text) is None, (

@@ -553,8 +553,10 @@ try {
     document.body.append(probe);
     const expectedSans = getComputedStyle(probe).fontFamily;
     probe.remove();
+    const kpressDocumentLink = document.querySelector('link[data-kpress-asset][href*="document.css"]');
     return {
       proseFont: document.documentElement.dataset.proseFont ?? null,
+      hasKpressDocumentCss: Boolean(kpressDocumentLink?.sheet),
       hasChromeProse: host?.classList.contains("chrome-prose") ?? false,
       expectedSans,
       itemFamily: item ? getComputedStyle(item).fontFamily : null,
@@ -563,6 +565,7 @@ try {
     };
   })()`);
   assert.equal(releaseNotesTypography.proseFont, "serif");
+  assert.equal(releaseNotesTypography.hasKpressDocumentCss, true);
   assert.equal(releaseNotesTypography.hasChromeProse, true);
   assert.equal(releaseNotesTypography.itemFamily, releaseNotesTypography.expectedSans);
   assert.equal(releaseNotesTypography.h2Family, releaseNotesTypography.expectedSans);
