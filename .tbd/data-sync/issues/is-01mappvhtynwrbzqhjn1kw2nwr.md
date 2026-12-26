@@ -3,14 +3,24 @@ type: is
 id: is-01mappvhtynwrbzqhjn1kw2nwr
 title: Specify cache format mismatch, version-scoped cache isolation, and seamless automatic refetch workflows
 kind: task
-status: open
+status: closed
 priority: 1
-version: 2
+version: 5
+delegate: claude-code@vm
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
+child_order_hints:
+  - is-01mapwy86vey1h01vmqcnrehgn
+hold: null
+hold_until: null
 created_at: 2026-12-25T13:39:42.556Z
-updated_at: 2026-12-25T13:44:11.814Z
+updated_at: 2026-12-26T01:06:53.641Z
+started_at: 2026-12-25T14:19:17.713Z
+closed_at: 2026-12-26T01:06:53.641Z
+close_reason: Merged in https://github.com/jlevy/metabrowser/pull/1236
+resolution: null
+duplicate_of: null
 ---
 Write a systematic spec covering pull_catalog.sqlite, repo_metadata, pull_record, layout.yml, and checkout_store: evaluate schema-versioned cache namespaces (so concurrent dev/app builds never collide or ping-pong rebuild) and seamless automatic refetch for disposable invalid caches instead of manual Reset saved data dead-end notices.
 

@@ -3,9 +3,9 @@ type: is
 id: is-01mappvesrn8fk0h4ajhcs7nb4
 title: Fix /pulls status bar margin, remove fake breathing skeletons on newer_cache/failure states, and add Reset saved data action to Overview/Pulse/Activity/Contributors notices
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 3
+version: 4
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -13,8 +13,12 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:39:39.447Z
-updated_at: 2026-12-25T13:45:11.953Z
+updated_at: 2026-12-25T16:38:59.433Z
 started_at: 2026-12-25T13:41:00.489Z
+closed_at: 2026-12-25T16:38:59.433Z
+close_reason: Merged to main in https://github.com/jlevy/metabrowser/pull/1231
+resolution: null
+duplicate_of: null
 ---
 Immediate UI fixes when saved GitHub data hits newer_cache / unknown_cache / failed states: align .github-pulls-page-status and /pulls advisory with content gutter (--content-padding-x + --reading-inset), stop pulls-panel listStatus/pulls-page from marking failed/paused envelopes as pending skeletons, avoid printing 'No pull requests match this filter.' below an error banner, and wire Reset saved data (POST /api/plugin/github/cache-clear) on Overview, Pulse, Activity, and Contributors notices.
 
