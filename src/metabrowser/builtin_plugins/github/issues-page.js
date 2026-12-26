@@ -694,6 +694,7 @@ export function mountIssuesPage(container, _ctx, mb) {
       request: issuesRequest(mb, signal),
       schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+      isVisible: () => document.visibilityState === "visible",
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
       onFilterChanged: () => syncIssuesLocation(controller.query()),
@@ -878,6 +879,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     controller.prefetchVisible(ordered);
   }
 
+  document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
   const unsubController = controller.subscribe(syncChrome);
   controller.start({ shown: true });
 

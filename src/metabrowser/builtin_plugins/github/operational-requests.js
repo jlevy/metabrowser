@@ -9,6 +9,24 @@
 // cache reads and the acknowledgements that only admit work, not wait for its result.
 export const VISIBLE_METADATA_TIMEOUT_MS = 10000;
 
+// The longest a view waits to read again what a read brought no answer to: how often a
+// page of the plugin reads with nothing to wait for (`ISSUE_SLOW_POLL_MS`, `SLOW_POLL_MS`),
+// so a server that has stopped is met no more often than one with no news.
+export const UNANSWERED_READ_MAX_MS = 30_000;
+
+/**
+ * How long a view that polls every *pollMs* waits before its next read, once *unanswered*
+ * reads in a row have brought no answer. Each wait is twice the one before, so a poll that
+ * failed is followed by another soon, and a server that cannot answer is not asked in a
+ * loop.
+ *
+ * @param {number} pollMs
+ * @param {number} unanswered
+ */
+export function nextReadMs(pollMs, unanswered) {
+  return Math.min(UNANSWERED_READ_MAX_MS, pollMs * 2 ** unanswered);
+}
+
 /**
  * Route policy over the shell's shared ownership primitive. Each host supplies its own
  * SDK; the policy holds no active request, owner, queue, or mutable configuration.

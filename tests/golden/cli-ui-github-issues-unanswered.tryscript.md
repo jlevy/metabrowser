@@ -32,7 +32,10 @@ $ node tests/dom/github-issues-unanswered-session.js
         "retry": "ready"
       },
       "failed": {
-        "asked": [],
+        "asked": [
+          "  3 s GET issues open -> refused",
+          "  9 s GET issues open -> refused"
+        ],
         "notice": "The server did not answer.",
         "retry": "ready"
       },
@@ -75,7 +78,10 @@ $ node tests/dom/github-issues-unanswered-session.js
         "retry": "ready"
       },
       "failed": {
-        "asked": [],
+        "asked": [
+          "  3 s GET issues open -> answered 500",
+          "  9 s GET issues open -> answered 500"
+        ],
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -164,7 +170,10 @@ $ node tests/dom/github-issues-unanswered-session.js
         "retry": "ready"
       },
       "failed": {
-        "asked": [],
+        "asked": [
+          "  3 s GET issues open -> refused",
+          "  9 s GET issues open -> refused"
+        ],
         "notice": "The server did not answer.",
         "retry": "ready"
       },
@@ -207,7 +216,10 @@ $ node tests/dom/github-issues-unanswered-session.js
         "retry": "ready"
       },
       "failed": {
-        "asked": [],
+        "asked": [
+          "  3 s GET issues open -> answered 500",
+          "  9 s GET issues open -> answered 500"
+        ],
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -618,7 +630,9 @@ $ node tests/dom/github-issues-unanswered-session.js held
       "fault": "refused",
       "closed": {
         "asked": [
-          "  0 s GET issues closed -> refused"
+          "  0 s GET issues closed -> refused",
+          "  3 s GET issues closed -> refused",
+          "  9 s GET issues closed -> refused"
         ],
         "notice": "The server did not answer.",
         "retry": "ready"
@@ -636,7 +650,9 @@ $ node tests/dom/github-issues-unanswered-session.js held
       "fault": "answered 500",
       "closed": {
         "asked": [
-          "  0 s GET issues closed -> answered 500"
+          "  0 s GET issues closed -> answered 500",
+          "  3 s GET issues closed -> answered 500",
+          "  9 s GET issues closed -> answered 500"
         ],
         "notice": "The list could not be loaded.",
         "retry": "ready"
@@ -673,7 +689,9 @@ $ node tests/dom/github-issues-unanswered-session.js held
       "fault": "refused",
       "closed": {
         "asked": [
-          "  0 s GET issues closed -> refused"
+          "  0 s GET issues closed -> refused",
+          "  3 s GET issues closed -> refused",
+          "  9 s GET issues closed -> refused"
         ],
         "counts": "3 issues · ,1 closed",
         "notice": "The server did not answer.",
@@ -692,7 +710,9 @@ $ node tests/dom/github-issues-unanswered-session.js held
       "fault": "answered 500",
       "closed": {
         "asked": [
-          "  0 s GET issues closed -> answered 500"
+          "  0 s GET issues closed -> answered 500",
+          "  3 s GET issues closed -> answered 500",
+          "  9 s GET issues closed -> answered 500"
         ],
         "counts": "3 issues · ,1 closed",
         "notice": "The list could not be loaded.",
@@ -836,6 +856,594 @@ $ node tests/dom/github-issues-unanswered-session.js held
       "rows": "#12 #11"
     }
   }
+}
+? 0
+```
+
+## How Often It Reads Again
+
+A read that brings no answer is followed by another, so one failed poll does not end the
+polling and the list is current soon after the server can say so.
+Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS`
+(`builtin_plugins/github/operational-requests.js`), and GitHub is asked nothing
+meanwhile. A hidden page and a panel behind another tab read nothing, and read at once
+when they are looked at again; a list with nothing to wait for is not read at all.
+
+```console
+$ node tests/dom/github-issues-unanswered-session.js polls
+{
+  "one poll brings no answer while a job runs": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "4.5 s GET issues open -> pending",
+          "  6 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "4.5 s GET issues open -> pending",
+          "  6 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> never answered",
+          "11.5 s given up: GET issues open"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "14.5 s GET issues open -> pending",
+          " 16 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "4.5 s GET issues open -> pending",
+          "  6 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "4.5 s GET issues open -> pending",
+          "  6 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> never answered",
+          "11.5 s given up: GET issues open"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "14.5 s GET issues open -> pending",
+          " 16 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    }
+  ],
+  "nothing is answered for five minutes": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30 30 30 30",
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "316.5 s GET issues open -> pending",
+          "318 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30 30 30 30",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "316.5 s GET issues open -> pending",
+          "318 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "while_it_cannot": {
+        "reads": 10,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30",
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "326.5 s GET issues open -> pending",
+          "328 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30 30 30 30",
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "316.5 s GET issues open -> pending",
+          "318 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30 30 30 30",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "316.5 s GET issues open -> pending",
+          "318 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "while_it_cannot": {
+        "reads": 10,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30",
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "326.5 s GET issues open -> pending",
+          "328 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    }
+  ],
+  "Refresh is pressed once the server can answer again": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    }
+  ],
+  "a poll brings no answer once more rows were loaded": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> refused"
+        ],
+        "counts": "150 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #160 to #143"
+      },
+      "pressed": {
+        "asked": [
+          "  2 s GET issues open -> current"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> answered 500"
+        ],
+        "counts": "150 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #160 to #143"
+      },
+      "pressed": {
+        "asked": [
+          "  2 s GET issues open -> current"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> never answered",
+          "11.5 s given up: GET issues open"
+        ],
+        "counts": "150 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #160 to #143"
+      },
+      "pressed": {
+        "asked": [
+          " 13 s GET issues open -> current"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> refused"
+        ],
+        "counts": "151 issues · ,150 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "150, #160 to #11"
+      },
+      "pressed": {
+        "asked": [
+          "  2 s GET issues open -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> answered 500"
+        ],
+        "counts": "151 issues · ,150 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "150, #160 to #11"
+      },
+      "pressed": {
+        "asked": [
+          "  2 s GET issues open -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> never answered",
+          "11.5 s given up: GET issues open"
+        ],
+        "counts": "151 issues · ,150 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "150, #160 to #11"
+      },
+      "pressed": {
+        "asked": [
+          " 13 s GET issues open -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      }
+    }
+  ],
+  "nothing is answered while nobody looks": [
+    {
+      "view": "page",
+      "out_of_sight": "the page is hidden",
+      "unseen": {
+        "asked": [],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "seen": {
+        "asked": [
+          "3600 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      }
+    },
+    {
+      "view": "panel",
+      "out_of_sight": "the page is hidden",
+      "unseen": {
+        "asked": [],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "seen": {
+        "asked": [
+          "3600 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      }
+    },
+    {
+      "view": "panel",
+      "out_of_sight": "another tab is shown",
+      "unseen": {
+        "asked": []
+      },
+      "seen": {
+        "asked": [
+          "3600 s GET issues open -> refused"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      }
+    }
+  ],
+  "a list with nothing to wait for": [
+    {
+      "view": "page",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      },
+      "an_hour_later": {
+        "asked": [],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      },
+      "an_hour_later": {
+        "asked": [],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    }
+  ]
 }
 ? 0
 ```

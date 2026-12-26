@@ -183,6 +183,7 @@ const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
     },
     schedule: () => 1,
     cancel: () => {},
+    isVisible: () => true,
   });
   ctrl.start({ shown: true });
   await new Promise((r) => setTimeout(r, 10));

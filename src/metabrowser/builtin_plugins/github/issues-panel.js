@@ -16,7 +16,7 @@ import {
   renderCommentCount,
 } from "./github-list-chrome.js";
 import { displayIssueState, issueStateIcon, noteListedIssues } from "./issue-state.js";
-import { browserRequests } from "./operational-requests.js";
+import { browserRequests, nextReadMs } from "./operational-requests.js";
 import { avatarUrl, isPlainClick } from "./pull-page.js";
 import {
   describeOperationalStatus,
@@ -105,6 +105,7 @@ export function issuesRequest(mb, owner) {
  *   request: (method: "GET" | "POST", route: string, options?: {etag?: string | null, body?: unknown, signal?: AbortSignal}) => Promise<{status: number, etag: string | null, body: any}>,
  *   schedule: (fn: () => void, delayMs: number) => unknown,
  *   cancel: (handle: unknown) => void,
+ *   isVisible: () => boolean,
  *   formatInteger?: (value: number) => string,
  *   onFilterChanged?: (state: import("./github-list-chrome.js").ListStateFilter) => void,
  *   onIssuesDisabled?: () => void,
@@ -183,6 +184,8 @@ export function createIssuesController(deps, initial = {}) {
   let disposed = false;
   let surfaces = 0;
   let readGeneration = 0;
+  // Reads in a row that brought no answer, which is how far the next is put off.
+  let unansweredReads = 0;
   let askGeneration = 0;
   /** @type {unknown} */
   let pollTimer = null;
@@ -287,15 +290,39 @@ export function createIssuesController(deps, initial = {}) {
     }
   }
 
-  function schedulePoll() {
+  /** Whether the list has something to read again for: a job's end, or an answer at all. */
+  function awaitsRead() {
+    return hasIssuesEnabled && (refreshing || unansweredReads > 0);
+  }
+
+  /**
+   * Arm the list's next read by itself, if it waits for one and somebody looks at it. Every
+   * read ends here, however it ended, so one failed poll does not end the polling.
+   */
+  function scheduleRead() {
     clearPoll();
-    if (disposed || !refreshing || (surfaces === 0 && !shown)) {
+    if (disposed || !awaitsRead() || !deps.isVisible() || (surfaces === 0 && !shown)) {
       return;
     }
-    pollTimer = deps.schedule(() => {
-      pollTimer = null;
-      void readWindow({ keepEtag: true, fromPoll: true });
-    }, POLL_INTERVAL_MS);
+    pollTimer = deps.schedule(
+      () => {
+        pollTimer = null;
+        void readAgain();
+      },
+      nextReadMs(POLL_INTERVAL_MS, unansweredReads),
+    );
+  }
+
+  /** Read the list as it stands: the rows loaded so far, and only if they have changed. */
+  function readAgain() {
+    return readWindow({ keepEtag: true, fromPoll: true });
+  }
+
+  /** Somebody looks at the list again: what it waited to read is read now. */
+  function resume() {
+    if (started && !disposed && activeReadAbort === null && awaitsRead()) {
+      void readAgain();
+    }
   }
 
   /** The query as the server is sent it, without the window's size: what an answer is for. */
@@ -307,6 +334,7 @@ export function createIssuesController(deps, initial = {}) {
   function applyEnvelope(body, opts = {}) {
     resetError = null;
     error = null;
+    unansweredReads = 0;
     heldQuery = serverQuery();
     if (typeof body.source === "string") {
       source = body.source;
@@ -318,7 +346,6 @@ export function createIssuesController(deps, initial = {}) {
       objectsByNumber.clear();
       nextAfter = null;
       refreshing = false;
-      clearPoll();
       notify();
       deps.onIssuesDisabled?.();
       return;
@@ -408,11 +435,13 @@ export function createIssuesController(deps, initial = {}) {
         }
       }
     }
-    if (refreshing) {
-      schedulePoll();
-    } else {
-      clearPoll();
-    }
+    notify();
+  }
+
+  /** @param {string} text */
+  function readUnanswered(text) {
+    unansweredReads += 1;
+    error = { text, unread: serverQuery() };
     notify();
   }
 
@@ -422,6 +451,7 @@ export function createIssuesController(deps, initial = {}) {
       return;
     }
     const mine = ++readGeneration;
+    clearPoll();
     activeReadAbort?.abort();
     activeMoreAbort?.abort();
     activeMoreAbort = null;
@@ -444,16 +474,12 @@ export function createIssuesController(deps, initial = {}) {
         return;
       }
       if (res.status === 304) {
+        unansweredReads = 0;
         if (error !== null) {
           error = null;
           notify();
         }
-        if (refreshing) {
-          schedulePoll();
-        }
-        return;
-      }
-      if (res.status === 200 && res.body && typeof res.body === "object") {
+      } else if (res.status === 200 && res.body && typeof res.body === "object") {
         etag = res.etag;
         applyEnvelope(res.body, { append: false });
         const first = firstAskDue;
@@ -462,13 +488,16 @@ export function createIssuesController(deps, initial = {}) {
           void requestRefresh({ background: !shown });
         }
       } else {
-        error = { text: unavailableText("The list"), unread: serverQuery() };
-        notify();
+        readUnanswered(unavailableText("The list"));
       }
     } catch {
       if (!disposed && mine === readGeneration) {
-        error = { text: "The server did not answer.", unread: serverQuery() };
-        notify();
+        readUnanswered("The server did not answer.");
+      }
+    } finally {
+      if (mine === readGeneration) {
+        activeReadAbort = null;
+        scheduleRead();
       }
     }
   }
@@ -496,6 +525,7 @@ export function createIssuesController(deps, initial = {}) {
       }
       if ((res.status === 202 || res.status === 200) && res.body?.issues) {
         error = null;
+        unansweredReads = 0;
         refreshing = res.body.issues.refreshing === true || res.body.refresh === "started";
         if (res.body.issues.has_issues_enabled === false) {
           applyEnvelope(res.body.issues);
@@ -503,7 +533,7 @@ export function createIssuesController(deps, initial = {}) {
         }
         notify();
         if (refreshing) {
-          schedulePoll();
+          scheduleRead();
         } else {
           void readWindow({ keepEtag: false });
         }
@@ -536,7 +566,7 @@ export function createIssuesController(deps, initial = {}) {
     }
     asking += 1;
     notify();
-    await readWindow({ keepEtag: false });
+    await readAgain();
     asking -= 1;
     notify();
   }
@@ -550,6 +580,7 @@ export function createIssuesController(deps, initial = {}) {
     // list.
     readGeneration += 1;
     askGeneration += 1;
+    unansweredReads = 0;
     activeReadAbort?.abort();
     activeReadAbort = null;
     activeMoreAbort?.abort();
@@ -664,6 +695,8 @@ export function createIssuesController(deps, initial = {}) {
         notify();
         if (reloadStale) {
           void readWindow({ keepEtag: false });
+        } else {
+          scheduleRead();
         }
       }
     }
@@ -718,13 +751,23 @@ export function createIssuesController(deps, initial = {}) {
 
   /** @param {boolean} nextShown */
   function setShown(nextShown) {
+    const before = shown;
     shown = nextShown === true;
     if (shown && !started) {
       start({ shown: true });
-    } else if (shown && refreshing) {
-      schedulePoll();
+    } else if (shown && !before) {
+      resume();
     } else if (!shown && surfaces === 0) {
       clearPoll();
+    }
+  }
+
+  /** The page was hidden, which nothing is read for, or is shown again. */
+  function onVisibility() {
+    if (!deps.isVisible()) {
+      clearPoll();
+    } else if (shown || surfaces > 0) {
+      resume();
     }
   }
 
@@ -840,6 +883,7 @@ export function createIssuesController(deps, initial = {}) {
   return Object.freeze({
     start,
     setShown,
+    onVisibility,
     setQuery,
     setFilter,
     refresh: () => requestRefresh({ retry: true, background: false }),
@@ -862,8 +906,8 @@ export function createIssuesController(deps, initial = {}) {
       surfaces += 1;
       if (!started) {
         start({ shown: true });
-      } else if (refreshing) {
-        schedulePoll();
+      } else {
+        resume();
       }
       return () => {
         surfaces = Math.max(0, surfaces - 1);
@@ -929,6 +973,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       request: issuesRequest(mb, signal),
       schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+      isVisible: () => document.visibilityState === "visible",
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
       onFilterChanged: (state) => host.filterChanged(state),
@@ -940,6 +985,8 @@ export function mountIssuesPanel(container, ctx, mb) {
       },
     },
   );
+
+  document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
 
   loadMoreBtn.addEventListener("click", () => {
     void controller.reachedEnd();

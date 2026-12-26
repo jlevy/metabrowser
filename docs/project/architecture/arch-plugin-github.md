@@ -1591,6 +1591,16 @@ controllers.
   lose it. Rows stay under a failure while they answer the chosen filter: those of
   another, whose own read ended without an answer, are not shown under it.
   Clearing the saved data ends the list’s requests, which is no failure.
+- **An unanswered read is read again, ever less often.** Every read of the list ends by
+  arming the next it waits for (`scheduleRead`), so a poll that failed does not end the
+  polling, and a list whose job ended meanwhile is current soon after the server can say
+  so. Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS` (`nextReadMs` in
+  `operational-requests.js`): a server that cannot answer is met no more often than an
+  idle page meets one that can, and is asked nothing until a read is answered.
+  An answer to anything, a reader’s Refresh included, starts the waits afresh, and Retry
+  makes the read the timer would have made.
+  A list nobody looks at, on a hidden page or behind another tab, reads nothing and
+  reads at once when it is looked at again.
 - **Every request has a deadline that ends it.** The list’s views send theirs through
   `issuesRequest`, under the plugin’s allowance for metadata
   (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), the body included.

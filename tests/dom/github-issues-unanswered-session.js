@@ -13,6 +13,7 @@
 //
 //   node tests/dom/github-issues-unanswered-session.js        the first read, and Retry
 //   node tests/dom/github-issues-unanswered-session.js held   an ask, a filter's read, a reset
+//   node tests/dom/github-issues-unanswered-session.js polls  how often it reads again
 
 const { collectByClass, makeIssueObject, openPage } = require("./github-issues-page-session.js");
 const { createClock, settle } = require("./github-refresh-recorded-server.js");
@@ -21,6 +22,10 @@ const { createClock, settle } = require("./github-refresh-recorded-server.js");
 const FAULTS = ["refused", "answered 500", "never answered"];
 /** Past the deadline of a request never answered, so a scene after it sees its end. */
 const REQUEST_ENDS_S = 11;
+/** Past the list's next poll while a job runs. */
+const POLL_S = 2;
+/** The longest a list waits to read again (`UNANSWERED_READ_MAX_MS`). */
+const WIDEST_WAIT_S = 30;
 /** Past the polls that find a started job running, and then ended. */
 const JOB_ENDS_S = 5;
 
@@ -28,15 +33,17 @@ const JOB_ENDS_S = 5;
  * The recorded server, as `issue_list_route.py` answers: a list that is not saved is
  * `absent`, or `pending` while a job that will save it runs, beside a `matched` of zero
  * nobody counted. A job is found running by the next `jobReads` reads and has then saved
- * the list, or, while `jobsFail`, could not reach GitHub. `closed` is how many closed
- * issues GitHub counts, and how many of them a job has read. While `fault` is set, the
- * requests `faulty` names get no answer of the routes'.
+ * the list, or, while `jobsFail`, could not reach GitHub. `open` is how many open issues
+ * there are, which a read gets a window of; `closed` is how many closed ones GitHub counts,
+ * and how many of them a job has read. While `fault` is set, the requests `faulty` names get
+ * no answer of the routes'.
  */
 function createServer({ clock, bounded }) {
   const server = {
     saved: false,
     jobReads: 1,
     jobsFail: false,
+    open: 2,
     closed: { github: 1, read: 1 },
     /** @type {string | null} */
     fault: null,
@@ -47,12 +54,14 @@ function createServer({ clock, bounded }) {
   let running = 0;
   /** @type {Record<string, unknown> | null} */
   let failure = null;
-  const rows = {
-    open: [makeIssueObject(12), makeIssueObject(11)],
-    closed: [makeIssueObject(9, { state: "closed", closed_at: "2026-12-18T12:00:00Z" })],
-  };
+  const closedIssue = makeIssueObject(9, { state: "closed", closed_at: "2026-12-18T12:00:00Z" });
+  const savedIssues = (state) =>
+    state === "closed"
+      ? [closedIssue].slice(0, server.closed.read)
+      : Array.from({ length: server.open }, (_, at) => makeIssueObject(10 + server.open - at));
 
-  function envelope(state) {
+  /** The answer for the *limit* issues of *state* that follow the one numbered *after*. */
+  function envelope(state, limit = 100, after = null) {
     const base = {
       source: "https://github.com/octo/demo",
       list: state,
@@ -80,8 +89,10 @@ function createServer({ clock, bounded }) {
       };
     }
     const { github, read } = server.closed;
-    const totals = { open: rows.open.length, closed: github, all: rows.open.length + github };
-    const saved = rows[state].slice(0, state === "closed" ? read : undefined);
+    const totals = { open: server.open, closed: github, all: server.open + github };
+    const saved = savedIssues(state);
+    const from = after === null ? 0 : saved.findIndex(({ id }) => id === after) + 1;
+    const rows = saved.slice(from, from + limit);
     return {
       ...base,
       state: "current",
@@ -96,10 +107,11 @@ function createServer({ clock, bounded }) {
       repository_total: totals.all,
       filter_totals: totals,
       matched: saved.length,
-      catalog_fetched: rows.open.length + read,
+      catalog_fetched: server.open + read,
       complete: read === github,
       generation: "g1",
-      rows: saved,
+      next_after: from + limit < saved.length ? rows[rows.length - 1].id : null,
+      rows,
     };
   }
 
@@ -162,7 +174,9 @@ function createServer({ clock, bounded }) {
       say(joined ? "joined" : "started");
       return response(202, { refresh: joined ? "joined" : "started", issues: envelope(state) });
     }
-    const answer = envelope(state);
+    const limit = Number(searchParams.get("limit"));
+    const after = searchParams.get("after");
+    const answer = envelope(state, limit, after);
     if (running > 0) {
       running -= 1;
       if (running === 0 && server.jobsFail) {
@@ -177,7 +191,7 @@ function createServer({ clock, bounded }) {
         failure = null;
       }
     }
-    const etag = JSON.stringify([answer.state, answer.refreshing, state]);
+    const etag = JSON.stringify([answer.state, answer.refreshing, state, limit, after]);
     if (init.headers?.["if-none-match"] === etag) {
       say("304");
       return response(304, null, etag);
@@ -193,6 +207,14 @@ async function createTeller() {
   const clock = createClock();
   const page = await openPage(clock);
   const { doc, sandbox, pageMod, panelMod, deadlines } = page;
+  /** @type {Set<() => void>} */
+  const onVisibility = new Set();
+  doc.addEventListener = (type, listener, { signal } = {}) => {
+    if (type === "visibilitychange") {
+      onVisibility.add(listener);
+      signal?.addEventListener("abort", () => onVisibility.delete(listener), { once: true });
+    }
+  };
   const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   /** Press a control the story says is there: one that is not fails the session. */
   const press = (el) => {
@@ -239,6 +261,7 @@ async function createTeller() {
         dispose: () => view.dispose(),
         choose: (state) =>
           press(collectByClass(host, "tab-btn").find((tab) => tab.dataset.issuesFilter === state)),
+        more: () => collectByClass(host, "btn").find((el) => text(el) === "Load more issues"),
         counts: () => text(collectByClass(host, "view-header-line")[0]),
         rows: () => collectByClass(host, "github-issue-wide-number").map(text),
       };
@@ -282,6 +305,7 @@ async function createTeller() {
         show: (on) => view.setShown(on),
         dispose: () => view.dispose(),
         choose: (state) => view.setFilter(state),
+        more: () => collectByClass(host, "btn").find((el) => text(el) === "Load more"),
         counts: () => text(metadata),
         rows: () => collectByClass(host, "github-issue-row-number").map(text),
       };
@@ -314,7 +338,10 @@ async function createTeller() {
         counts: view.counts() || undefined,
         notice: told ? text(collectByClass(told, "mb-refreshing-muted")[0]) : undefined,
         retry: button && (button.getAttribute("aria-disabled") === "true" ? "waiting" : "ready"),
-        rows: rows.length > 0 ? rows.join(" ") : undefined,
+        rows:
+          rows.length > 3
+            ? `${rows.length}, ${rows[0]} to ${rows[rows.length - 1]}`
+            : rows.join(" ") || undefined,
         in_place_of_rows:
           collectByClass(view.host, "github-pulls-empty").filter(visible).map(text).join(" ") ||
           undefined,
@@ -328,9 +355,17 @@ async function createTeller() {
       server,
       look,
       choose: (state) => act(() => view.choose(state)),
+      more: () => act(() => press(view.more())),
       retry: () => act(() => press(retryButton())),
       refresh: () => act(() => view.refresh()),
       show: (on) => act(() => view.show(on)),
+      hidePage: (hidden) =>
+        act(() => {
+          doc.visibilityState = hidden ? "hidden" : "visible";
+          for (const listener of [...onVisibility]) {
+            listener();
+          }
+        }),
       reset: () => act(() => void sandbox.metabrowser.savedGitHubData.reset()),
       pass: (seconds) => clock.moveTo(clock.now() + seconds * 1000),
       close: () => view.dispose(),
@@ -484,7 +519,133 @@ async function held({ open }) {
   };
 }
 
-const PARTS = { first, held };
+/**
+ * What a long run of requests comes to: the reads, the asks, and the seconds from the end
+ * of one read, answered or given up, to the next.
+ */
+function tally(lines) {
+  const reads = lines.filter((line) => line.includes(" GET "));
+  const at = (line) => Number.parseFloat(line);
+  const waits = [];
+  let ended = null;
+  for (const line of reads) {
+    if (!line.includes("given up") && ended !== null) {
+      waits.push(at(line) - ended);
+    }
+    ended = at(line);
+  }
+  return {
+    reads: reads.filter((line) => !line.includes("given up")).length,
+    asks: lines.filter((line) => line.includes(" POST ")).length,
+    seconds_between_them: waits.join(" "),
+  };
+}
+
+/** How often the list reads again when a read brings no answer, and when it does not. */
+async function polls({ open }) {
+  const reads = ({ method }) => method === "GET";
+  return {
+    "one poll brings no answer while a job runs": await ofEach(async (view, fault) => {
+      const told = await open(view);
+      told.look();
+      told.server.fault = fault;
+      told.server.faulty = reads;
+      await told.pass(POLL_S);
+      if (fault === "never answered") {
+        await told.pass(REQUEST_ENDS_S);
+      }
+      const failed = told.look();
+      told.server.fault = null;
+      await told.pass(JOB_ENDS_S);
+      const at_last = told.look();
+      told.close();
+      return { failed, at_last };
+    }),
+    "nothing is answered for five minutes": await ofEach(async (view, fault) => {
+      const told = await open(view);
+      told.look();
+      told.server.fault = fault;
+      await told.pass(5 * 60);
+      const { asked, ...shown } = told.look();
+      told.server.fault = null;
+      await told.pass(WIDEST_WAIT_S + JOB_ENDS_S);
+      const at_last = told.look();
+      told.close();
+      return { while_it_cannot: { ...tally(asked), ...shown }, at_last };
+    }),
+    "Refresh is pressed once the server can answer again": await ofEach(async (view, fault) => {
+      const told = await open(view);
+      told.server.fault = fault;
+      await told.pass(5 * 60);
+      told.look();
+      told.server.fault = null;
+      await told.refresh();
+      await told.pass(JOB_ENDS_S);
+      const at_last = told.look();
+      told.close();
+      return { at_last };
+    }),
+    "a poll brings no answer once more rows were loaded": await ofEach(async (view, fault) => {
+      const told = await open(view, (server) => {
+        server.saved = true;
+        server.open = 150;
+      });
+      await told.more();
+      await told.refresh();
+      const grown = told.look();
+      told.server.fault = fault;
+      await told.pass(POLL_S);
+      if (fault === "never answered") {
+        await told.pass(REQUEST_ENDS_S);
+      }
+      const failed = told.look();
+      told.server.fault = null;
+      await told.retry();
+      const pressed = told.look();
+      told.close();
+      return { grown, failed, pressed };
+    }),
+    "nothing is answered while nobody looks": await (async () => {
+      const stories = [];
+      for (const [view, out_of_sight] of [
+        ["page", "the page is hidden"],
+        ["panel", "the page is hidden"],
+        ["panel", "another tab is shown"],
+      ]) {
+        const look = (told, on) =>
+          out_of_sight === "the page is hidden" ? told.hidePage(!on) : told.show(on);
+        const told = await open(view, (server) => {
+          server.fault = "refused";
+        });
+        told.look();
+        await look(told, false);
+        await told.pass(60 * 60);
+        const unseen = told.look();
+        await look(told, true);
+        const seen = told.look();
+        told.close();
+        stories.push({ view, out_of_sight, unseen, seen });
+      }
+      return stories;
+    })(),
+    "a list with nothing to wait for": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        const told = await open(view, (server) => {
+          server.saved = true;
+        });
+        const opened = told.look();
+        await told.pass(60 * 60);
+        const an_hour_later = told.look();
+        told.close();
+        stories.push({ view, opened, an_hour_later });
+      }
+      return stories;
+    })(),
+  };
+}
+
+const PARTS = { first, held, polls };
 
 async function main() {
   const tell = PARTS[process.argv[2] ?? "first"];

@@ -7,14 +7,18 @@ record to what must be true however its details change: a list no answer has giv
 neither counted nor said to be empty; a request with no answer, whichever it was and
 however it got none, is said with a Retry; Retry leads to the list once the server
 answers; nothing is asked of GitHub before a read is answered; every request has a
-deadline; rows read for one filter are never shown under another whose read failed; and
-clearing the saved data is no failure.
+deadline; rows read for one filter are never shown under another whose read failed;
+clearing the saved data is no failure; and a read that brought no answer is followed by
+another, each wait longer than the last up to the bound ``operational-requests.js`` names,
+while somebody looks, and by no ask of GitHub.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from itertools import pairwise
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
@@ -22,6 +26,7 @@ import pytest
 from tests.golden_harness import run_session
 
 SESSION: Final = "github-issues-unanswered-session.js"
+PLUGIN: Final = Path(__file__).parents[1] / "src/metabrowser/builtin_plugins/github"
 VIEWS: Final = ("page", "panel")
 FAULTS: Final = ("refused", "answered 500", "never answered")
 #: How a view says that the list it shows has nothing in it.
@@ -41,6 +46,19 @@ def first() -> dict[str, Any]:
 def held() -> dict[str, Any]:
     """A later request of the list's own brings no answer, or the saved data is cleared."""
     return run_session(SESSION, "held")
+
+
+@pytest.fixture(scope="module")
+def polls() -> dict[str, Any]:
+    """How often the list reads again when a read brings no answer, and when it does not."""
+    return run_session(SESSION, "polls")
+
+
+def _constant_ms(module: str, name: str) -> int:
+    source = (PLUGIN / module).read_text(encoding="utf-8")
+    found = re.search(rf"^(?:export )?const {name} = ([\d_]+);", source, re.MULTILINE)
+    assert found is not None, name
+    return int(found[1])
 
 
 def _scenes(value: object) -> Iterator[Scene]:
@@ -175,3 +193,53 @@ def test_a_list_cleared_out_of_sight_is_fetched_when_it_is_next_shown(
     assert not _sent(story["reset"]), story
     assert [match[2] for match in _sent(story["shown"])] == ["GET", "POST"], story
     assert story["at_last"]["rows"], story
+
+
+def test_a_poll_that_failed_is_followed_by_another(polls: dict[str, Any]) -> None:
+    for entry in polls["one poll brings no answer while a job runs"]:
+        assert _says_a_failure(entry["failed"]), entry
+        assert entry["at_last"]["rows"], entry
+        assert not entry["at_last"].get("notice"), entry
+        sent = [*_sent(entry["failed"]), *_sent(entry["at_last"])]
+        assert {match[2] for match in sent} == {"GET"}, entry
+
+
+def test_a_server_that_cannot_answer_is_read_ever_less_often(polls: dict[str, Any]) -> None:
+    widest_s = _constant_ms("operational-requests.js", "UNANSWERED_READ_MAX_MS") / 1000
+    poll_s = _constant_ms("issues-panel.js", "POLL_INTERVAL_MS") / 1000
+    for entry in polls["nothing is answered for five minutes"]:
+        told = entry["while_it_cannot"]
+        waits = [float(wait) for wait in told["seconds_between_them"].split()]
+        assert len(waits) == told["reads"] - 1
+        assert waits[0] > poll_s, entry
+        assert all(earlier < later or later == widest_s for earlier, later in pairwise(waits))
+        assert max(waits) == widest_s, entry
+        assert told["asks"] == 0, entry
+        # And it is read within that long of being able to answer.
+        assert entry["at_last"]["rows"], entry
+        assert not entry["at_last"].get("notice"), entry
+
+
+def test_an_answered_refresh_ends_the_long_waits(polls: dict[str, Any]) -> None:
+    for entry in polls["Refresh is pressed once the server can answer again"]:
+        assert entry["at_last"]["rows"], entry
+        assert not entry["at_last"].get("notice"), entry
+
+
+def test_a_failed_poll_and_its_retry_keep_the_rows_loaded(polls: dict[str, Any]) -> None:
+    for entry in polls["a poll brings no answer once more rows were loaded"]:
+        assert _says_a_failure(entry["failed"]), entry
+        assert not entry["pressed"].get("notice"), entry
+        assert entry["grown"]["rows"] == entry["failed"]["rows"] == entry["pressed"]["rows"], entry
+
+
+def test_nothing_is_read_while_nobody_looks(polls: dict[str, Any]) -> None:
+    for entry in polls["nothing is answered while nobody looks"]:
+        assert entry["unseen"]["asked"] == [], entry
+        assert [match[2] for match in _sent(entry["seen"])] == ["GET"], entry
+
+
+def test_a_list_with_nothing_to_wait_for_sends_nothing(polls: dict[str, Any]) -> None:
+    for entry in polls["a list with nothing to wait for"]:
+        assert entry["an_hour_later"]["asked"] == [], entry
+        assert entry["an_hour_later"]["rows"] == entry["opened"]["rows"], entry
