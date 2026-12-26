@@ -1030,7 +1030,7 @@ export function mountIssuePage(container, ctx, mb) {
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
   const stickySlot = h("div", { class: "github-sticky-slot" });
   const body = h("div", { class: "github-pull-body github-detail-main page-reading-column" });
-  const railSlot = h("div", { class: "github-rail-slot" });
+  const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
   const layout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
   const shell = h("div", { class: "github-detail-shell" }, [layout]);
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
@@ -1512,6 +1512,7 @@ export function mountIssuePage(container, ctx, mb) {
   /** @param {IssueModel} model */
   function paintRail(model) {
     if (!model.issue) {
+      railSlot.hidden = true;
       if (railSlot.firstChild !== null) {
         railSlot.replaceChildren();
       }
@@ -1539,14 +1540,23 @@ export function mountIssuePage(container, ctx, mb) {
       ...railInput,
       knownLabels: [...model.knownLabels.entries()],
     });
-    if (railCache.key !== railKey || railCache.node === null) {
+    if (railCache.key !== railKey) {
       railCache = {
         key: railKey,
         node: renderMetadataRail(railInput, { mb, onOpenRoute: openRoute }),
       };
     }
-    if (railCache.node !== null && railSlot.firstChild !== railCache.node) {
-      railSlot.replaceChildren(railCache.node);
+    const railNode = railCache.node;
+    if (railNode === null) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      return;
+    }
+    railSlot.hidden = false;
+    if (railSlot.firstChild !== railNode) {
+      railSlot.replaceChildren(railNode);
     }
   }
 

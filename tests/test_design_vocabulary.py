@@ -5974,3 +5974,71 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     assert row_top.get("align-items") == "start"
     row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
     assert row_icon.get("height") == "1lh"
+
+
+def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
+    """Family A companion rails share one geometry/token/heading contract, no wide TOC
+    fade-in animation, no `.content-body` grid row stretch on `.github-pull`, and
+    compact heading-proximate KPress table rhythm (mb-wkd4)."""
+
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    root: dict[str, str] = {}
+    for selector, decls in _rules_of(STATIC / "styles.css"):
+        if selector == ":root":
+            root.update(decls)
+    for token in (
+        "--companion-rail-width",
+        "--companion-rail-gap",
+        "--companion-rail-span",
+        "--companion-rail-padding-start",
+        "--companion-rail-padding-end",
+    ):
+        assert token in root, f"missing shared companion-rail token {token} on :root"
+
+    rail_heading = dict(_rules_of(STATIC / "styles.css"))[".companion-rail-heading"]
+    for prop, token in (
+        ("color", "var(--label-color)"),
+        ("font-size", "var(--label-font-size)"),
+        ("font-weight", "var(--label-font-weight)"),
+        ("letter-spacing", "var(--label-letter-spacing)"),
+        ("text-transform", "var(--label-text-transform)"),
+    ):
+        assert rail_heading.get(prop) == token, (
+            f".companion-rail-heading {prop}={rail_heading.get(prop)}"
+        )
+
+    # Wide-band docked TOC must not replay a custom chrome-reveal-fade-in animation.
+    wide_toc_block = styles[styles.index("@container kpress-doc (width >= 70rem)") :][:500]
+    assert "chrome-reveal-fade-in" not in wide_toc_block
+
+    # File Overview's legend rail stays in flow (no position: absolute overlap with README TOC).
+    overview_rules = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder" / "overview.css"))
+    legend_share = overview_rules[".file-overview-body .file-type-summary-share"]
+    assert legend_share.get("position") != "absolute"
+    assert legend_share.get("grid-column") == "2"
+
+    # GitHub metadata rail uses shared companion-rail primitives, zero bespoke headings,
+    # zero per-section horizontal dividers, zero 68rem local queries, and never turns
+    # `.github-pull` (.content-body flex: 1) into an unanchored CSS Grid.
+    github_css_path = REPO_ROOT / BUILTIN_PLUGINS / "github" / "styles.css"
+    github_css = github_css_path.read_text(encoding="utf-8")
+    github_rules: dict[str, dict[str, str]] = {}
+    for selector, decls in _rules_of(github_css_path):
+        github_rules.setdefault(selector, {}).update(decls)
+    assert ".github-rail-heading" not in github_css
+    assert "min-width: 68rem" not in github_css
+    assert "border-bottom" not in github_rules[".github-rail-section"]
+    assert github_rules[".github-rail-narrow-disclosure"].get("border") == "0"
+    assert github_rules[".github-rail-narrow-disclosure"].get("background") == "transparent"
+    assert "@container kpress-doc (width >= 70rem)" in github_css
+    for selector, decls in _rules_of(github_css_path):
+        if selector.startswith(".github-pull:has("):
+            assert decls.get("display") != "grid", (
+                f"{selector} must not turn full-height .content-body .github-pull into display: grid"
+            )
+
+    rail_js = (REPO_ROOT / BUILTIN_PLUGINS / "github" / "metadata-rail.js").read_text(
+        encoding="utf-8"
+    )
+    assert "companion-rail-heading" in rail_js
+    assert "github-rail-heading" not in rail_js

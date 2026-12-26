@@ -61,7 +61,6 @@ def test_issue_page_and_pull_metadata_browserless_session() -> None:
     assert data["prRailSections"] == [
         "reviewers:3",
         "assignees:1",
-        "labels:1",
         "milestone:1",
         "development:1",
         "participants:2",

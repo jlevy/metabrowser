@@ -1033,6 +1033,20 @@ kind of box is added to the table.
 it, and `tests/test_github_pull_text_chrome.py` measures the padding the boxes lay out,
 in a wide and a narrow pane, with nothing padded twice and no overflow.
 
+### Block Rhythm and Heading Proximity
+
+Prose blocks inside `.kpress-prose` keep vertical margins proportional to the paragraph
+rhythm and never break heading proximity:
+
+- Tables (`.kpress-table-wrap`), diagrams, figures, tabs, and videos use one compact
+  block margin in `static/styles.css` rather than KPress’s oversized standalone-essay
+  table spacing, and nested first/last blocks inside `.chrome-prose` `<blockquote>`,
+  `<li>`, and `<details>` trim their outer margins against the enclosing box’s padding.
+- Any table, blockquote, diagram, or figure immediately following a heading (`h1`–`h6`)
+  tightens its top margin so every heading stays nearer the section it opens than the
+  section before it. `tests/test_github_pull_text_chrome.py` measures this in Chrome
+  across paragraphs, lists, code blocks, blockquotes, and tables.
+
 ### Rendered Diff Spacing
 
 Rendered diff table headers and alternating rows use the diff plugin’s
@@ -1144,11 +1158,12 @@ against a document’s in both themes.
 
 Metabrowser requests KPress’s normalized TOC collapse depth `1`, which keeps the
 top-level section spine visible and lets scroll-follow open the active deeper branch.
-At KPress’s wide document band, the docked TOC is a borderless rail with a hidden but
-scrollable scrollbar.
-The docked rail fades in with the shared reveal motion.
-The narrow overlay drawer keeps its border and visible scrollbar so it remains distinct
-from the document it covers.
+At KPress’s wide document band, the docked TOC is a borderless companion rail with a
+hidden but scrollable scrollbar that renders immediately without a fade-in animation so
+it stays consistent with sibling companion rails on Overview, Pull Requests, and Issues
+across resizes and navigation-pane toggles ([Companion Rails](#companion-rails)). The
+narrow overlay drawer keeps its border and visible scrollbar so it remains distinct from
+the document it covers.
 The drawer and its backdrop open and close with the shared disclosure timing.
 
 The overlay’s toggle belongs to its document.
@@ -4187,13 +4202,62 @@ panes:
 
 - **Wide panes:** float legends, metadata rails, companion charts, paired lists, and
   master-detail panes side by side whenever horizontal room improves scanning—for
-  example, aligned 15 rem right rails on `Overview` (`Repo Summary` About with recent
-  releases, `Files Summary` legend, `README` TOC), side-by-side `Top Contributors` and
+  example, aligned companion right rails on `Overview` (`Repo Summary` About with recent
+  releases, `Files Summary` legend, `README` TOC), Markdown documents (`TOC`), and
+  GitHub `Pull Request` and `Issue` pages, side-by-side `Top Contributors` and
   `Recent Branches`, single-row KPI strips, side-by-side commit-cadence and weekday
   charts, two-column `Branches` and `Tags`, side-by-side `Contributors` directory and
   hairline-separated profile panel, and wider X-axis tick density on timelines.
 - **Narrow panes:** stack those same pairs vertically with zero horizontal clipping and
   no nested scrollboxes.
+
+### Companion Rails
+
+Right-placed companion surfaces belong to one of three explicit layout families:
+
+- **Reading-column companion rails** (Markdown document `TOC`, Folder `Overview`’s About
+  rail, File Overview legend, and `README` `TOC`, and GitHub `Pull Request` and `Issue`
+  metadata rails) share one geometry and vocabulary contract anchored on
+  `static/styles.css`’s `--companion-rail-width`, `--companion-rail-gap`,
+  `--companion-rail-span`, `--companion-rail-padding-start`, and
+  `--companion-rail-padding-end` tokens at `@container kpress-doc (width >= 70rem)`:
+  - **Anchored beside the reading column, never stranded:** the rail sits in an in-flow
+    second grid track `--companion-rail-gap` to the right of the reading column (never
+    `position: absolute`, never pushed across an empty viewport void), caps the main
+    track against `--companion-rail-span` so wide `--doc-max-chars` settings never
+    overflow `#preview-pane`, declares `--reading-unit` so the column and rail center
+    together when the navigation pane is collapsed, and paints immediately with no
+    wide-band fade-in animation.
+  - **Shared visual vocabulary with domain-appropriate structure:** each rail keeps the
+    structure and weight hierarchy its domain calls for (nested outline links in a
+    `TOC`, swatch shares in `File Overview`, release chips and ages in `Overview` About,
+    and reviewers, status badges, assignees, milestones, relationships, and participants
+    on Pull Requests and Issues), while drawing every heading (`.companion-rail-heading`
+    for key/value facets, `.section-heading` without a rule for drill-down lists),
+    badge, actor identity, and weight from the shared design tokens, on `--bg` with
+    whitespace separation and zero inter-section horizontal rules.
+    Empty read-only rail sections are omitted, and `Labels` stay canonically in
+    `.github-pull-header`.
+  - **Narrow panes:** below the wide band, a collapsible metadata rail sits at the top
+    of the body band (aligned to `--content-padding-x`) as a flat, borderless disclosure
+    on `--bg` with `.section-disclosure-trigger` (no shaded box or duplicate native
+    marker) and expands into a compact wrapping grid.
+- **Wide-dashboard master-detail inspectors** (such as `Contributors`’ profile panel)
+  live inside `--content-wide-max-width` with a wider detail track separated by a single
+  calm `--viz-border-subtle` hairline.
+- **Peer two-column dashboard bands** (such as `Pulse`’s paired charts and `Branches` /
+  `Tags` columns) split `--content-wide-max-width` horizontally on wide containers and
+  stack vertically when narrow.
+
+### Content-Independent Vertical Spacing
+
+Vertical spacing between a page’s header, tab bar, and body is invariant with content
+length. Because `#preview-pane` is a column flex container and `.content-body` sets
+`flex: 1`, a full-height `.content-body` host must never turn its outer page stack into
+an unanchored CSS Grid whose implicit `auto` rows stretch across spare viewport height
+on short pages. Multi-column body/rail grids live on an inner band with
+`align-content: start` (`tests/test_companion_rail_chrome.py` and
+`test_companion_rails_and_vertical_rhythm_share_one_contract` hold these invariants).
 
 ## Overlays, Menus, and Dialogs
 
