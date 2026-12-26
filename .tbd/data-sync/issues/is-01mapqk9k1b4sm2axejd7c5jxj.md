@@ -5,7 +5,7 @@ title: "Online performance and offline graceful handling: two-plane connectivity
 kind: epic
 status: in_progress
 priority: 1
-version: 23
+version: 26
 spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
@@ -52,8 +52,11 @@ child_order_hints:
   - is-01mas92wmg3fa7e97q5dfr0z5h
   - is-01mas97cgwgdnq9yx5k50ntnhe
   - is-01mas9x7najhncygtr2pvyyye3
+  - is-01masj6h00wnyez5g04tpcw5x2
+  - is-01masjhzbzf5zeygpcjn4jhzdt
+  - is-01masjhztjrcrw39szhgf8tcg3
 created_at: 2026-12-25T13:52:40.544Z
-updated_at: 2026-12-26T13:51:09.481Z
+updated_at: 2026-12-26T16:22:18.194Z
 extensions:
   linear:
     id: 717bbd0e-6067-4953-a622-52b0492e8cc6
