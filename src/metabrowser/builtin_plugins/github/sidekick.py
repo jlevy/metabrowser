@@ -2132,21 +2132,34 @@ async def releases_refresh_handler(request: Request) -> Response:
     )
 
 
+# What a clear that waited its time for a use of the saved data says to a reader.
+CLEAR_BUSY_TEXT: Final = (
+    "The data saved for this repository is in use, so none of it was cleared. "
+    "Try again in a moment."
+)
+
+
 async def cache_clear_handler(request: Request) -> JSONResponse:
     """``POST /api/plugin/github/cache-clear`` — discard the served repository's GitHub cache.
 
     The body is an empty JSON object. Everything this build of the plugin keeps for the
-    repository goes, under the lock its writers take (:func:`.pull_record.clear_pulls`),
-    and is fetched again when it is next wanted: ``cleared`` counts the files removed.
+    repository goes (:func:`.pull_record.clear_pulls`) and is fetched again when it is
+    next wanted: ``cleared`` counts the files removed.
     What another version keeps is in a store of its own, which stays and is not brought
-    back into this one. The repository's source and Git store stay. A cache that refuses
-    answers ``409`` with ``cache_unwritable`` and why. The failures that name this route
-    say what to paste.
+    back into this one. The repository's source and Git store stay.
+
+    Every refusal is a ``409``. Core answers a plugin's ``5xx`` with a ``200`` of its own
+    (``plugin_error``), which a page would take for a clear that was made. A clear that
+    waited its time for a use of the data to end, this process's or that of whoever
+    holds the store's lock, removed nothing and says ``cache_busy``: the same request
+    again is the remedy. A cache that refuses says ``cache_unwritable`` and why. The
+    failures that name this route say what to paste.
     """
 
     from metabrowser.builtin_plugins.github.gh_lists import cache_failure_reason
     from metabrowser.builtin_plugins.github.pull_list_route import served_repository
     from metabrowser.builtin_plugins.github.pull_record import clear_pulls
+    from metabrowser.cache.local_sqlite import DirLockTimeoutError, PoolCloseTimeoutError
     from metabrowser.cache.locks import run_lock_section
     from metabrowser.home import PrivateStorageError
 
@@ -2164,6 +2177,10 @@ async def cache_clear_handler(request: Request) -> JSONResponse:
         )
     try:
         cleared = await run_lock_section(partial(clear_pulls, repository.home, repository.slug))
+    except (DirLockTimeoutError, PoolCloseTimeoutError):
+        return JSONResponse(
+            {"error": CLEAR_BUSY_TEXT, "code": "cache_busy"}, status_code=409, headers=_NO_STORE
+        )
     except (PrivateStorageError, OSError) as exc:
         name = repository.source.removeprefix("https://github.com/")
         return JSONResponse(

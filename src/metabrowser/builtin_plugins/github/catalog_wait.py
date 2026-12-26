@@ -15,7 +15,8 @@ this cache may hold:
 
 The reads of each are made in one wait: they end at one time however many there are, and
 the first that could not be made raises :class:`CatalogBusyError`, which no reader takes
-for a catalog that is not there.
+for a catalog that is not there. The write that has to upgrade or recover the catalog
+before it can be read is one of them (:func:`.pull_catalog.upgrade_catalog`).
 """
 
 from __future__ import annotations

@@ -241,10 +241,10 @@ exactly when they agree on all of it.
   read of a list the cache may hold (`CatalogBusyError` in `catalog_wait.py`;
   `cli-github-pulls-in-use.txt`). Most jobs that an ask started without having read it
   decide again on what it holds before they ask GitHub (`decide_again` there).
-  A refresh that waited for such a use ends `cache_unwritable` with advice to retry, and
-  names no command that clears the cache.
-  Only what ends by itself counts as a use: a store that a write has to recover first
-  reads as empty, so that a refresh is due, whose write recovers it.
+  A refresh that waited for such a use, or for a close of the catalog’s connections,
+  ends `cache_unwritable` with advice to retry, and names no command that clears the
+  cache. Only what ends by itself counts as a use: a store that a write has to recover
+  first reads as empty, so that a refresh is due, whose write recovers it.
 - **A store is born once.** `POST cache-clear` empties the build’s own store and nothing
   beside it, and records in the store’s `format.json` that it did, so nothing is carried
   into the store afterward.
@@ -451,7 +451,25 @@ Key concurrency invariants from first principles:
   A writer’s first open waits for all of them, those in line for a turn included.
   The wait for a turn is bounded, by `COLD_READ_TURN_WAIT_S` or by the time the caller
   gives, and a look that gives up says the database is in use, which is not that it
-  holds nothing.
+  holds nothing. A close of the pooled connections has its place in the same order.
+  A database has one slot in the pool (`_DatabaseSlot`) until that slot’s connections
+  are closed: the close waits for the uses in progress, a use that arrives meanwhile
+  waits for the close, and nothing of the process looks at the files in between.
+  Each of these waits ends too, at `SLOT_WAIT_S` or at the caller’s time, and says what
+  was not done: a close that gave up (`PoolCloseTimeoutError`) has closed nothing, and a
+  use that gave up (`WriteTurnError`, `ReadTurnError`) was not begun.
+  A thread that is using a database may read it inside its own write, and nothing else:
+  a write, a close, or a read inside a read would wait for that thread itself or drop
+  its locks, and is refused at once (`NestedUseError`).
+- **A database goes with its own log only:** SQLite finds a write-ahead log by the
+  database’s name and applies whatever log is there, another database’s included.
+  A name is therefore cleared of an earlier log before a database is published at it,
+  and a clear removes the catalog before its log.
+  SQLite looks for the log only at a connection’s first use, so every connection the
+  pool opens by name, unless it is `immutable` and looks for none, is first used inside
+  `_first_use` (`cache/local_sqlite.py`), which looks at the name before and after.
+  Where another process has put another database there in the meantime, a read or a
+  write starts over; where there is none any more, it says so.
 - **Free-threaded Python safety:** Pooled connections disable CPython’s per-connection
   statement cache via `_CACHED_STATEMENTS` in `cache/local_sqlite.py` so cross-thread
   closing cannot defer statement finalization and leave zombie descriptors or

@@ -40,7 +40,11 @@ from metabrowser.builtin_plugins.github.pull_record import (
     RefreshFailureOutcome,
     RefreshOutcome,
 )
-from metabrowser.cache.local_sqlite import ReadRaceError
+from metabrowser.cache.local_sqlite import (
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
+)
 
 log = logging.getLogger(__name__)
 
@@ -141,8 +145,14 @@ def _with_instructions(head: str, diagnostic: str, tail: str) -> str:
 
 # What a write, or a read it goes on from, raises that waited its time for a use of the
 # cache which ends by itself: one of what an earlier version saved, or one of this
-# build's own catalog.
-_WAITED: Final = (CarryWaitsError, CatalogBusyError, ReadRaceError)
+# build's own catalog, by this process or by another that kept writing it.
+_WAITED: Final = (
+    CarryWaitsError,
+    CatalogBusyError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
+)
 
 
 def cache_unwritable(

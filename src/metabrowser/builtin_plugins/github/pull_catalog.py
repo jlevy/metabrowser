@@ -109,6 +109,7 @@ from metabrowser.cache.local_sqlite import (
     ReadRaceError,
     ReadTurnError,
     UnownedLogError,
+    WriteTurnError,
     run_retried_read,
 )
 from metabrowser.cache.paths import (
@@ -1062,7 +1063,13 @@ def _read_at[T](
     )
 
 
-def _write_tx[T](home: Path, slug: str, fn: Callable[[sqlite3.Connection], T]) -> T:
+def _write_tx[T](
+    home: Path,
+    slug: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    turn_until: float | None = None,
+) -> T:
     """Run *fn* inside ``BEGIN IMMEDIATE ... COMMIT`` with jittered ``SQLITE_BUSY`` retries."""
     try:
         return LOCAL_SQLITE_POOL.write_transaction(
@@ -1073,6 +1080,7 @@ def _write_tx[T](home: Path, slug: str, fn: Callable[[sqlite3.Connection], T]) -
             cache_kib=_CATALOG_CACHE_KIB,
             inspect_header=_inspect_catalog_header,
             admit_write=_admit_catalog_write,
+            turn_until=turn_until,
         )
     except NotSqliteDatabaseError as exc:
         raise CatalogDamagedError("the catalog is not an SQLite database") from exc
@@ -1581,6 +1589,9 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
     (:class:`~metabrowser.cache.local_sqlite.UnownedLogError`: its writer died inside a
     transaction, for one) is opened so here, whatever its version. So the list a crash
     left is there at the next read of it, and a refresh finds it before it asks GitHub.
+
+    An answer makes this write before it can read, so the write is in the wait its reads
+    share, and gives up as they do (:func:`_read`).
     """
     try:
 
@@ -1613,9 +1624,16 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
         return True, upgraded
 
     try:
-        migrated, upgraded = _write_tx(repository.home, repository.slug, migrate)
+        migrated, upgraded = _write_tx(
+            repository.home, repository.slug, migrate, turn_until=ends_at()
+        )
     except (FileNotFoundError, CatalogUnusableError):
         return False
+    except WriteTurnError as exc:
+        log.info("the catalog of %s is in use and was not upgraded: %s", repository.slug, exc)
+        if ends_at() is None:
+            raise
+        raise CatalogBusyError from exc
     if upgraded:
         _finish_upgrade(repository.home, repository.slug)
     return migrated

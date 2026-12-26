@@ -606,6 +606,10 @@ echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/owner
 In a checkout, omit `-C` (it defaults to `.`) instead, since the address would clone the
 repository. The cache-related failures below name this command.
 
+The command waits for a read or a refresh that is still using that data.
+Where that does not end in time it clears nothing, answers `cache_busy`, and is run
+again.
+
 The command clears what the running version of Metabrowser saved.
 Versions that save this data in different shapes keep it apart, each in a store of its
 own inside the cache, so installing another version neither changes nor clears what this

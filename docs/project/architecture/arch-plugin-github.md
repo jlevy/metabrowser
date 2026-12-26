@@ -851,7 +851,9 @@ revisions from a bounded process-local warm RAM overlay (`_WARM_OVERLAY_MAX_ENTR
 
 **A catalog in use.** A catalog is in use while another thread of a process that has yet
 to write it is at it, or while its owner writes it on every try a read makes.
-That ends by itself, and says nothing of what is saved.
+A process that has written it is in its own way only while it closes its connections to
+it, as a clear does.
+Each ends by itself, and says nothing of what is saved.
 Only what ends by itself counts.
 A store that a write has to recover first, as one a killed process left with a rollback
 journal, reads as one with nothing saved, and so does an earlier version’s that its
@@ -863,8 +865,9 @@ The answer about the list of pull requests recovers this build’s own store too
 
 `catalog_wait.py` has how long a reader waits for a catalog in use.
 The reads that make one answer about a list share one wait, which ends before the page’s
-own deadline (`ANSWER_WAIT_S`). When one could not be made by then (`CatalogBusyError`),
-`GET pulls` and `GET issues` answer `503 cache_busy`, and so do `POST pulls-refresh` and
+own deadline (`ANSWER_WAIT_S`), and the write that upgrades or recovers the store for
+them is in it too. When one could not be made by then (`CatalogBusyError`), `GET pulls`
+and `GET issues` answer `503 cache_busy`, and so do `POST pulls-refresh` and
 `POST issues-refresh`, which start no job.
 SQLite’s own wait for a lock that another process holds is part of the shared wait, and
 `_busy_wait_s` in `cache/local_sqlite.py` cuts it to the time left.
@@ -1920,6 +1923,11 @@ The one entry it leaves is the record that it ran, `format.json` (`StoreBirth` i
 A store with that record is born and empty, so nothing is carried into it again, and a
 list fetched before the latest Reset any store of the source records is carried into no
 store: what a reader cleared is fetched from GitHub, in this version and in a later one.
+The catalog goes first, and what else is in the store is listed after it.
+A writer takes no lock the clear holds, so a clear can stop halfway, as when a payload
+is written into a folder it is removing; it then leaves payloads nothing names, and
+never a catalog without its log, which a process that has it open would damage.
+The next clear removes the rest.
 What another version of Metabrowser saved for the repository stays, in `pulls/` or in
 another format’s store, as do the source’s own records, its Git store, and that store’s
 manifest bank.
@@ -1930,6 +1938,15 @@ command to paste (`cache_clear_command` in `gh_lists.py`), and so does the remed
 `metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`). A
 `cache_unwritable` for a wait that ends by itself names none (`cache_unwritable` in
 `gh_lists.py`).
+
+A clear waits for this process’s own uses of the store’s databases and for the store’s
+`DirLock`, both by one time, `DIR_LOCK_TIMEOUT_S` after it began.
+One that could not wait them out has removed nothing and answers `409 cache_busy`, and
+the same request is the remedy.
+One the storage refused, or that stopped halfway, answers `409 cache_unwritable` with
+the reason. Neither is a `5xx`, which core would answer with a `200` of its own
+([Plugin System](arch-plugin-system.md)) and the page would take for a clear that was
+made (`cli-github-pulls-in-use.txt`).
 
 In the browser, **Reset saved data** is the page’s one reset,
 `window.metabrowser.savedGitHubData` (`createSavedDataReset` in

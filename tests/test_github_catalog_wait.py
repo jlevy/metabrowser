@@ -89,7 +89,14 @@ from metabrowser.config_file import ResolvedContributorAliases
 from metabrowser.mirror_refresh import RefreshCoordinator, lifespan_refresh
 from metabrowser.plugin_loader.discovery import LoadedPlugin, _try_load_plugin
 from metabrowser.plugin_loader.static_assets import _make_data_hook_handler
-from tests.github_pull_fixture import CANONICAL, FETCHED_AT, READER, generated_item, seed_catalog
+from tests.github_pull_fixture import (
+    CANONICAL,
+    FETCHED_AT,
+    READER,
+    generated_item,
+    make_v8_catalog,
+    seed_catalog,
+)
 from tests.provider_store_support import (
     built_apart,
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -357,6 +364,43 @@ def test_a_wait_that_is_over_reads_what_is_free_and_waits_for_nothing(
                 listed()
             # A read made alone waits five seconds for its turn.
             assert time.monotonic() - asked < 1
+
+
+def test_a_list_whose_catalog_could_not_be_upgraded_in_time_is_in_use_and_not_empty(
+    repository: ListedRepository, routes: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one write an answer makes, to bring an earlier schema's catalog to this build's.
+
+    The rows are read once that is done. Here another thread comes to the catalog after
+    the look that finds it earlier and before that write, which then waits for the
+    thread. It waits no longer than the answer's reads do, and says what they say then:
+    an answer with no list would have GitHub asked for one that is saved.
+    """
+
+    make_v8_catalog(repository)
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    pool = local_sqlite.LocalSqlitePool
+    write = pool.write_transaction
+
+    def once_another_came(*args: Any, **kwargs: Any) -> Any:
+        another.come()
+        return write(*args, **kwargs)
+
+    with monkeypatch.context() as now:
+        now.setattr(catalog_wait, "ANSWER_WAIT_S", 0.5)
+        now.setattr(pool, "write_transaction", once_another_came)
+        asked = time.monotonic()
+        try:
+            answer = routes.get(f"{PULLS}?author=contributor")
+            # A write made alone waits ten seconds for the pool (SLOT_WAIT_S).
+            assert time.monotonic() - asked < 5
+        finally:
+            another.leave()
+    _says_in_use(answer)
+    assert [row["number"] for row in routes.get(f"{PULLS}?author=contributor").json()["rows"]] == [
+        2,
+        1,
+    ]
 
 
 def test_no_scan_of_the_statuses_starts_while_when_the_last_one_ran_cannot_be_read(

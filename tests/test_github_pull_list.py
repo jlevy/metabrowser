@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -75,7 +76,12 @@ from metabrowser.builtin_plugins.github.pull_record import (
     clear_pulls,
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
-from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+from metabrowser.cache.local_sqlite import (
+    LOCAL_SQLITE_POOL,
+    PoolCloseTimeoutError,
+    ReadTurnError,
+    WriteTurnError,
+)
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import (
     MAX_PULL_REQUEST_NUMBER,
@@ -1685,6 +1691,42 @@ def test_a_catalog_the_cache_refuses_is_not_replaced_and_names_the_command(
     ), logged
 
     assert clear_pulls(repository.home, repository.slug) > 0
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
+
+
+# What the pool raises for a use of the catalog that outlasted a write's wait for it.
+_IN_USE: dict[str, Exception] = {
+    "a read of it": ReadTurnError("another read of the database is still open in this process"),
+    "its writer's first open": WriteTurnError("this process has reads of the database open"),
+    "a close of it": PoolCloseTimeoutError(errno.EBUSY, "the database is still in use"),
+}
+
+
+@pytest.mark.parametrize("held_up", _IN_USE)
+def test_a_write_that_waited_for_a_use_of_the_catalog_says_to_retry_and_names_no_command(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, held_up: str
+) -> None:
+    """A catalog in use for longer than a write waits is no reason to clear it.
+
+    The use ends by itself, so the refresh is to be tried again, which then succeeds. The
+    command that clears the cache, which every other refusal names, would throw away what
+    is saved for nothing.
+    """
+
+    _seed(repository, [generated_item(1)])
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+
+    def in_use(*_args: Any) -> bool:
+        raise _IN_USE[held_up]
+
+    with monkeypatch.context() as held:
+        held.setattr(pull_list_refresh, "publish_page", in_use)
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    message = str(caught.value)
+    assert message.startswith("the pull-request list could not be written to the cache: ")
+    assert message.endswith(". Retry in a moment") and "cache-clear" not in message
     assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
 
 
