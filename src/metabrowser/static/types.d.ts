@@ -4591,14 +4591,20 @@ declare global {
   /**
    * How one run of a projection's `refresh()` ended, as `refreshRun` tells the caller
    * that started or joined it. `applied`: the projection took the source's answer,
-   * *snapshot*. `failed`: it took the source's failure, *error*, and keeps what it held.
-   * `superseded`: it took neither, because a later refresh, a restart, an invalidation,
-   * or the release of the handle overtook the run, or the run's request was aborted.
+   * *snapshot*. `failed`: the run ended in *error* while it was the projection's own,
+   * which is the source's failure, with the projection keeping what it held, or an error
+   * raised while it took the answer. `superseded`: the projection had moved past the run,
+   * to a later refresh, a restart, an invalidation, or its disposal, and took nothing
+   * from it. `aborted`: the run's request was aborted while it was the projection's own,
+   * or the handle was released before it asked, so there is no answer, no failure, and
+   * nothing on its way in the run's place. A caller that asks again as soon as it hears
+   * `aborted` asks in a loop; after `superseded` it looks at what overtook the run.
    */
   type MetabrowserRefreshRun =
     | { readonly ended: "applied"; readonly snapshot: unknown }
     | { readonly ended: "failed"; readonly error: unknown }
-    | { readonly ended: "superseded" };
+    | { readonly ended: "superseded" }
+    | { readonly ended: "aborted" };
   interface MetabrowserProjectionHandle {
     readonly ref: MetabrowserProjectionRef;
     get(): unknown;

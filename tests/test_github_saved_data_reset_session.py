@@ -149,3 +149,23 @@ def test_a_clear_under_a_hold_leaves_every_surface_with_data_or_the_hold(
     # A rate limit holds even the restart's own retry, so every surface says it.
     rate = next(step for step in held if "rate_limit" in step["step"])
     assert {surface["work"] for surface in rate["after"].values()} == {"held"}
+
+
+def test_a_restarted_projection_never_answered_lets_the_reset_answer_at_its_deadline(
+    steps: list[dict[str, Any]],
+) -> None:
+    step = next(step for step in steps if step["step"].startswith("a restarted projection"))
+    waiting, after, again = step["waiting"], step["after"], step["again"]
+    restart = 'POST /api/plugin/github/repo-metadata-refresh {"retry":true}'
+    # While the restarted request stands the reset is running, and the button it holds
+    # with it: nothing says yet whether the data was cleared.
+    assert (waiting["cleared"], waiting["work"]) == ("not yet", "in_flight")
+    assert waiting["look"]["button"] != "Reset saved data"
+    # At that request's deadline it is given up. The reset answers that the data was
+    # cleared, and the surface says a failure with its button back, not work without end.
+    assert step["requests"][-2:] == [restart, f"aborted {restart}"]
+    assert (after["cleared"], after["work"]) == (True, "failed")
+    assert after["look"]["button"] == "Reset saved data"
+    # The next press is sent and answered, and the view recovers.
+    assert again["requests"] == [f"{CLEAR} {{}}", restart]
+    assert (again["work"], again["look"]) == ("idle", None)

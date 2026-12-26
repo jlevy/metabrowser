@@ -404,7 +404,7 @@ $ node tests/dom/object-store-session.js
           "refresh": "rejected: no answer"
         },
         "its request is aborted": {
-          "ended": "superseded",
+          "ended": "aborted",
           "whenTold": {
             "freshness": "stale",
             "error": null,
@@ -431,8 +431,18 @@ $ node tests/dom/object-store-session.js
           }
         },
         "its handle was released": {
-          "ended": "superseded",
+          "ended": "aborted",
           "requests": 0
+        },
+        "its answer arrives, and the source cannot seed from it": {
+          "ended": "failed",
+          "error": "nothing to seed from",
+          "refresh": "rejected: nothing to seed from"
+        },
+        "its request fails, and the source cannot say when to read again": {
+          "ended": "failed",
+          "error": "no time to give",
+          "refresh": "rejected: no time to give"
         }
       }
     }

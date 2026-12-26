@@ -108,6 +108,7 @@ const REPOSITORY_CONTEXT = {
  * @typedef {{
  *   assert: typeof import("node:assert/strict"),
  *   createMiniDocument: () => any,
+ *   model: {createIdentityAsk: Function},
  *   viewMod: {renderContributorsView: Function},
  *   pulseMod: {mountRepoPulsePanel: Function},
  *   gitEnv: Record<string, unknown>,
@@ -154,6 +155,7 @@ function storyteller({ assert, createMiniDocument, viewMod, pulseMod, gitEnv, gi
    * @param {(
    *   server: ReturnType<typeof createContributorsServer>,
    *   clock: ReturnType<typeof createRecordedClock>,
+   *   known: ReturnType<typeof knownToGitHub>,
    * ) => void | Promise<void>} [prepare]
    */
   async function openTab(
@@ -169,7 +171,7 @@ function storyteller({ assert, createMiniDocument, viewMod, pulseMod, gitEnv, gi
     });
     const known = knownToGitHub();
     const server = createContributorsServer(clock, known, jobMs === undefined ? {} : { jobMs });
-    await prepare(server, clock);
+    await prepare(server, clock, known);
     const directory = directoryOf(rows);
     const fetch = async (url, init = {}) => {
       const answer = await server.fetch(url, init);
@@ -216,8 +218,15 @@ function storyteller({ assert, createMiniDocument, viewMod, pulseMod, gitEnv, gi
       clearTimeout: clock.clearTimeout,
       ...(maxPolls === undefined ? {} : { maxPolls }),
     });
+    // The page's reset of saved GitHub data, on this page's store and server. The clear
+    // is answered at once or fails the session, so it needs no deadline.
+    const savedGitHubData = storeApi.createSavedDataReset(store, {
+      fetch,
+      deadline: () => new AbortController().signal,
+    });
     const mb = Object.assign(Object.create(sandbox.metabrowser), {
       objects: store,
+      savedGitHubData,
       navigation: {
         current: () => ({ path: "", fragment: "" }),
         open: async () => {},
@@ -334,7 +343,13 @@ function storyteller({ assert, createMiniDocument, viewMod, pulseMod, gitEnv, gi
       },
       /** The page's own Refresh, as the shell calls it on the view in front. */
       async refresh() {
+        server.reader("refreshes the page");
         void handle.refresh();
+        await settle();
+      },
+      /** The reader resets saved GitHub data, as the button of a notice does. */
+      async reset() {
+        assert.equal(await savedGitHubData.reset(), true, "the reset is answered");
         await settle();
       },
       close() {
@@ -718,24 +733,26 @@ async function runFailureStories(session) {
     },
   );
 
-  for (const lost of /** @type {const} */ (["no answer", "HTTP 500"])) {
-    await tell(
-      lost === "no answer"
-        ? "no server answers when a hold lifts: each view asks once, then the page only reads"
-        : "a proxy answers HTTP 500 when a hold lifts: each view asks once, then the page only reads",
-      [bothViews, underAHold],
-      async (page, scenes) => {
-        scenes.push(page.look("the page opens under a hold"));
-        page.server.lost = lost;
-        await page.clock.moveTo(HOLD_LIFTS + 1000);
-        scenes.push(page.look("the hold's time comes"));
-        await page.clock.advance(30_000);
-        scenes.push(page.look("half a minute later"));
-        page.server.lost = null;
-        await page.clock.advance(35_000);
-        scenes.push(page.look("requests are answered again"));
-      },
-    );
+  const WHEN_A_HOLD_LIFTS = /** @type {const} */ ({
+    "no answer":
+      "no server answers when a hold lifts: each view asks once, then the page only reads",
+    "HTTP 500":
+      "a proxy answers HTTP 500 when a hold lifts: each view asks once, then the page only reads",
+    aborted:
+      "requests are aborted when a hold lifts: each view asks once, then the page only reads",
+  });
+  for (const lost of /** @type {const} */ (["no answer", "HTTP 500", "aborted"])) {
+    await tell(WHEN_A_HOLD_LIFTS[lost], [bothViews, underAHold], async (page, scenes) => {
+      scenes.push(page.look("the page opens under a hold"));
+      page.server.lost = lost;
+      await page.clock.moveTo(HOLD_LIFTS + 1000);
+      scenes.push(page.look("the hold's time comes"));
+      await page.clock.advance(30_000);
+      scenes.push(page.look("half a minute later"));
+      page.server.lost = null;
+      await page.clock.advance(35_000);
+      scenes.push(page.look("requests are answered again"));
+    });
   }
 
   await tell(
@@ -757,7 +774,248 @@ async function runFailureStories(session) {
     },
   );
 
+  return { stories, aViewThatCannotRepaint: await tellAViewThatCannotRepaint(session) };
+}
+
+/**
+ * The production ask (`createIdentityAsk`) of a view whose repaint throws, on the
+ * production store and source: a reader's Retry overtakes the ask, so the view is
+ * revisited, and what it throws there is said once and left with no one else to catch.
+ * Without that the rejection is nobody's, which ends this session as it would report an
+ * error on a page.
+ *
+ * @param {StorySession} session
+ */
+async function tellAViewThatCannotRepaint({ createMiniDocument, model }) {
+  const clock = createRecordedClock();
+  const sandbox = createSdkSandbox({ document: createMiniDocument(), Date: clock.Date });
+  const server = createContributorsServer(clock, knownToGitHub());
+  const storeApi = sandbox.MetabrowserObjectStore;
+  const store = storeApi.createObjectStore({
+    getScope: () => ({ revision: "rev-identities", repository: "github.com/octo/demo" }),
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    isVisible: () => true,
+    whenVisible: () => () => {},
+  });
+  storeApi.registerPulseProjections(store, {
+    fetch: async (url, init = {}) => {
+      const answer = await server.fetch(url, init);
+      if (answer === null) {
+        throw server.fail(new Error(`Unexpected request ${String(url)}`));
+      }
+      return answer;
+    },
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  });
+  const handle = store.projection({ name: "github-contributors" });
+  await settle();
+  /** @type {string[]} */
+  const said = [];
+  const consoleError = console.error;
+  console.error = (...args) => {
+    said.push(args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(": "));
+  };
+  let revisits = 0;
+  try {
+    const ask = model.createIdentityAsk(handle, sandbox.metabrowser, {
+      revisit() {
+        revisits += 1;
+        throw new Error("the view cannot repaint");
+      },
+    });
+    const targets = { sampleOids: [ALICE, BOB], logins: [] };
+    const arrive = server.delayNextPost();
+    ask.want(targets, { inView: true });
+    await settle();
+    // The reader's Retry overtakes the view's ask before it arrives.
+    void handle.refresh({ sample_oids: [ALICE, BOB], retry: true }).catch(() => {});
+    arrive();
+    await settle();
+    const overtaken = server.asked();
+    await clock.advance(2500);
+    server.asked();
+    // The overtaken ask was forgotten all the same: the same question, put by the view's
+    // next paint, is sent.
+    ask.want(targets, { inView: true });
+    await settle();
+    const putAgain = server.asked();
+    return { overtaken, revisits, said, putAgain };
+  } finally {
+    console.error = consoleError;
+    handle.release();
+  }
+}
+
+/**
+ * What a reader's own hand does to the tab's standing question: the page's Refresh, a
+ * notice's Retry, and a reset of saved GitHub data. The first two are told in a directory
+ * one batch and two rows long, since a Refresh or a Retry names the first batch of rows
+ * only (`CONTRIBUTORS_ENRICH_BATCH_SIZE` in `contributors-model.js`).
+ *
+ * @param {StorySession} session
+ */
+async function runReaderStories(session) {
+  const { tell, stories } = storyteller(session);
+  const batch = /** @type {{CONTRIBUTORS_ENRICH_BATCH_SIZE: number}} */ (session.model)
+    .CONTRIBUTORS_ENRICH_BATCH_SIZE;
+  // Uma and Val have not pushed their commits as a story begins.
+  const UMA = "e1".padEnd(40, "0");
+  const VAL = "e2".padEnd(40, "0");
+  // The rows of the first batch after Alice and Bob: each commit is on GitHub under its
+  // author's own account.
+  const others = Array.from({ length: batch - 2 }, (_, index) => {
+    const number = String(index + 3).padStart(2, "0");
+    return { name: `Dev${number}`, login: `octo-dev${number}`, oid: `c0${number}`.padEnd(40, "0") };
+  });
+  const LONG_ROWS = [
+    gitRow("Alice", ALICE, 30, 0.3),
+    gitRow("Bob", BOB, 29, 0.29),
+    ...others.map(({ name, oid }) => gitRow(name, oid, 2, 0.02)),
+    gitRow("Uma", UMA, 1, 0.01),
+    gitRow("Val", VAL, 1, 0.01),
+  ];
+  /** @param {ReturnType<typeof knownToGitHub>} known */
+  const withTheFirstBatch = (known) => {
+    for (const { name, login, oid } of others) {
+      known.commits.set(oid, { login, gitId: gitIdOf(oid) });
+      known.names[login] = name;
+    }
+    known.names["octo-uma"] = "Uma";
+  };
+  const longDirectory = /** @type {Parameters<typeof tell>[1]} */ ([
+    { rows: LONG_ROWS },
+    (_server, _clock, known) => withTheFirstBatch(known),
+  ]);
+  /**
+   * A scene of the long directory: how many rows of the first batch show an account or a
+   * badge, and the rows past it in full.
+   *
+   * @param {{rows: string[]}} scene
+   */
+  const pastTheBatch = ({ rows, ...scene }) => ({
+    ...scene,
+    firstBatchAnswered: rows.slice(0, batch).filter((row, index) => row !== LONG_ROWS[index].title)
+      .length,
+    rowsPastTheFirstBatch: rows.slice(batch),
+  });
+
+  await tell(
+    "a commit past the first batch is pushed: the reader's Refresh has the tab ask about it again",
+    longDirectory,
+    async (tab, scenes) => {
+      await tab.clock.advance(2500);
+      scenes.push(pastTheBatch(tab.look("GitHub has answered for the first batch")));
+      await tab.clock.advance(2500);
+      scenes.push(pastTheBatch(tab.look("and has neither commit past it")));
+      tab.known.commits.set(UMA, { login: "octo-uma", gitId: gitIdOf(UMA) });
+      await tab.clock.advance(FRESHNESS_WINDOW_MS);
+      scenes.push(pastTheBatch(tab.look("Uma pushes, and the server's freshness window passes")));
+      await tab.refresh();
+      await tab.clock.advance(2500);
+      scenes.push(pastTheBatch(tab.look("the reader refreshes the page")));
+      await tab.clock.advance(2500);
+      scenes.push(pastTheBatch(tab.look("GitHub has answered again")));
+    },
+  );
+
+  {
+    // The last row of the first batch has not pushed either, as the story begins.
+    const lastOfBatch = others[others.length - 1];
+    await tell(
+      "the Refresh's own answer changes what the tab lacks: the question that follows is put once",
+      [
+        { rows: LONG_ROWS },
+        (_server, _clock, known) => {
+          withTheFirstBatch(known);
+          known.commits.delete(lastOfBatch.oid);
+        },
+      ],
+      async (tab, scenes) => {
+        await tab.clock.advance(5000);
+        scenes.push(pastTheBatch(tab.look("GitHub has answered what it can")));
+        tab.known.commits.set(lastOfBatch.oid, {
+          login: lastOfBatch.login,
+          gitId: gitIdOf(lastOfBatch.oid),
+        });
+        await tab.clock.advance(FRESHNESS_WINDOW_MS);
+        await tab.refresh();
+        await tab.clock.advance(5000);
+        scenes.push(
+          pastTheBatch(
+            tab.look("the last of the first batch pushes, and the reader refreshes the page"),
+          ),
+        );
+      },
+    );
+  }
+
+  await tell(
+    "a Refresh that gets no answer leaves the tab's question asked, and the next one is answered",
+    longDirectory,
+    async (tab, scenes) => {
+      await tab.clock.advance(5000);
+      scenes.push(pastTheBatch(tab.look("GitHub has answered what it can")));
+      tab.known.commits.set(UMA, { login: "octo-uma", gitId: gitIdOf(UMA) });
+      await tab.clock.advance(FRESHNESS_WINDOW_MS);
+      tab.server.lost = "no answer";
+      await tab.refresh();
+      await tab.clock.advance(FRESHNESS_WINDOW_MS);
+      scenes.push(
+        pastTheBatch(tab.look("Uma pushes, the server stops, and the reader refreshes the page")),
+      );
+      tab.server.lost = null;
+      await tab.refresh();
+      await tab.clock.advance(5000);
+      scenes.push(pastTheBatch(tab.look("the server is back, and the reader refreshes again")));
+    },
+  );
+
+  {
+    /** @type {() => void} */
+    let arrive = () => {};
+    await tell(
+      "the tab's ask gets no answer, and Retry's finds nothing new: the tab's question stays asked",
+      [
+        { rows: [gitRow("Fae", FAE, 2, 1)] },
+        (server) => {
+          arrive = server.delayNextPost();
+        },
+      ],
+      async (tab, scenes) => {
+        tab.server.lost = "no answer";
+        arrive();
+        await settle();
+        scenes.push(tab.look("the server stops as the tab asks"));
+        tab.server.lost = null;
+        await tab.press();
+        await tab.clock.advance(2500);
+        scenes.push(tab.look("the server is back, and the reader presses Retry"));
+        await tab.clock.advance(FRESHNESS_WINDOW_MS);
+        scenes.push(tab.look("the server's freshness window passes"));
+      },
+    );
+  }
+
+  await tell(
+    "saved GitHub data is reset: the tab asks again about a commit GitHub lacked",
+    [{ rows: [gitRow("Fae", FAE, 2, 1)] }],
+    async (tab, scenes) => {
+      await tab.clock.advance(2500);
+      scenes.push(tab.look("GitHub has no commit of Fae's"));
+      tab.known.commits.set(FAE, FAE_PUSHED);
+      await tab.clock.advance(1000);
+      scenes.push(tab.look("Fae pushes"));
+      await tab.reset();
+      await tab.clock.advance(2500);
+      scenes.push(tab.look("the reader resets saved GitHub data"));
+    },
+  );
+
   return { stories };
 }
 
-module.exports = { runFailureStories, runIdentityStories };
+module.exports = { runFailureStories, runIdentityStories, runReaderStories };

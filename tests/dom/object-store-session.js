@@ -1508,19 +1508,42 @@ async function main() {
         return new Promise((resolve, reject) => requests.set(ask, { resolve, reject }));
       },
     }));
+    // A source whose own hooks can throw while the projection takes an answer or a
+    // failure: what it seeds from a snapshot, and when it asks to be read again.
+    const awkward = { seeding: false, dating: false };
+    store.registerProjection("awkward", () => ({
+      scope: "repository",
+      read: () => ({ answer: "read" }),
+      refresh(options) {
+        const ask = /** @type {{ask: string}} */ (options).ask;
+        sent.push(ask);
+        return new Promise((resolve, reject) => requests.set(ask, { resolve, reject }));
+      },
+      seedObjects() {
+        if (awkward.seeding) {
+          throw new Error("nothing to seed from");
+        }
+      },
+      revalidateAt() {
+        if (awkward.dating) {
+          throw new Error("no time to give");
+        }
+        return null;
+      },
+    }));
     const handle = store.projection({ name: "asked" });
     await turn();
-    /** What a caller hears of its run, with what the handle showed as it heard. */
-    const hear = (promise) =>
+    /** What a caller hears of its run, with what *from* (its handle) showed as it heard. */
+    const hear = (promise, from = handle) =>
       promise.then(
         (run) => ({
           ended: run.ended,
           ...(run.ended === "applied" ? { snapshot: run.snapshot } : {}),
           ...(run.ended === "failed" ? { error: run.error.message } : {}),
           whenTold: {
-            freshness: handle.freshness(),
-            error: handle.error()?.message ?? null,
-            value: handle.get(),
+            freshness: from.freshness(),
+            error: from.error()?.message ?? null,
+            value: from.get(),
           },
         }),
         (error) => ({ rejected: error?.message ?? String(error) }),
@@ -1635,6 +1658,36 @@ async function main() {
       const before = sent.length;
       const run = await released.refreshRun({ ask: "after release" });
       stories["its handle was released"] = { ended: run.ended, requests: sent.length - before };
+    }
+    {
+      // The end told is the run's, whatever the source's own hooks throw on the way:
+      // `refresh()` of the same run says what was thrown. What the handle shows after
+      // such a throw is not this story's.
+      const other = store.projection({ name: "awkward" });
+      await turn();
+      const both = async (ask) => {
+        const told = hear(other.refreshRun({ ask }), other);
+        const refresh = other.refresh({ ask }).then(
+          () => "resolved",
+          (error) => `rejected: ${error.message}`,
+        );
+        await turn();
+        return async () => {
+          const { whenTold: _shown, ...run } = await told;
+          return { ...run, refresh: await refresh };
+        };
+      };
+      awkward.seeding = true;
+      const unseeded = await both("unseeded");
+      answer("unseeded", { answer: "unseeded" });
+      stories["its answer arrives, and the source cannot seed from it"] = await unseeded();
+      awkward.seeding = false;
+      awkward.dating = true;
+      const undated = await both("undated");
+      fail("undated", "no answer");
+      stories["its request fails, and the source cannot say when to read again"] = await undated();
+      awkward.dating = false;
+      other.release();
     }
     handle.release();
     steps.push({

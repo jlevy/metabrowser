@@ -13,6 +13,12 @@ function manualDeadlines() {
     expireLast() {
       deadlines.at(-1).abort(new DOMException("Request timed out", "TimeoutError"));
     },
+    /** Every deadline given so far passes: a request already answered is not listening. */
+    expireAll() {
+      for (const deadline of deadlines.splice(0)) {
+        deadline.abort(new DOMException("Request timed out", "TimeoutError"));
+      }
+    },
   };
 }
 

@@ -612,7 +612,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /**
    * Forget which rows GitHub was asked about, so the next paint asks for every one again.
    * Only what the server's answers cannot show calls for it: the tab coming into view,
-   * and saved data being reset.
+   * and saved data being reset. A reader's Refresh that was answered forgets too, where
+   * it could not name every row (`refreshForReader`).
    */
   const forgetEnrichment = () => identityAsk?.forget();
   // A reset of saved GitHub data drops every profile it was told, so the rows are asked
@@ -856,9 +857,10 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   }
 
   /**
-   * Fetch again for the rows shown now, as the reader's own ask. Like the page's Refresh,
-   * it leaves the tab's standing ask as it is: that ask notices by itself the hold a
-   * reader's failed job leaves, and is put again when the hold lifts.
+   * Fetch again for the rows shown now, as the reader's own ask. It leaves the tab's
+   * standing ask as it is: Retry answers a notice about a hold or a failure, and that ask
+   * notices by itself the hold a reader's failed job leaves, and is put again when the
+   * hold lifts. The page's Refresh is what has every row asked about again.
    */
   function refreshFromNotice() {
     const targets = collectEnrichmentTargets(noticeRows, null, { firstId: selectedId });
@@ -2087,18 +2089,15 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (detailHandle) {
         jobs.push(detailHandle.refresh().catch(() => undefined));
       }
-      if (ghHandle) {
+      if (identityAsk) {
         const { rows } = collectLoadedDirectory();
-        const targets = collectEnrichmentTargets(rows, null, { firstId: selectedId });
-        const opts =
-          targets.sampleOids.length > 0 || targets.logins.length > 0
-            ? {
-                sample_oids: [...targets.sampleOids],
-                logins: [...targets.logins],
-                retry: true,
-              }
-            : undefined;
-        jobs.push(ghHandle.refresh(opts).catch(() => undefined));
+        // The Refresh names the first rows only. Once it is answered the tab's standing
+        // ask is put again, by the paint below, for what it names of the rows past them.
+        jobs.push(
+          identityAsk.refreshForReader(
+            collectEnrichmentTargets(rows, null, { firstId: selectedId }),
+          ),
+        );
       }
       if (targetedGhHandle && targetedGhLogin) {
         jobs.push(
