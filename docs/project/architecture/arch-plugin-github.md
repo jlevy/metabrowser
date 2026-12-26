@@ -865,8 +865,8 @@ The reads that make one answer about a list share one wait, which ends before th
 own deadline (`ANSWER_WAIT_S`). When one could not be made by then (`CatalogBusyError`),
 `GET pulls` and `GET issues` answer `503 cache_busy`, and so do `POST pulls-refresh` and
 `POST issues-refresh`, which start no job.
-SQLite’s own wait for a lock that another process holds is part of the shared wait
-(`_busy_wait_s` in `cache/local_sqlite.py`).
+SQLite’s own wait for a lock that another process holds is part of the shared wait, and
+`_busy_wait_s` in `cache/local_sqlite.py` cuts it to the time left.
 Core shows a plugin’s `5xx` as `plugin_error` ([Plugin System](arch-plugin-system.md)),
 which is no envelope, so a page keeps its rows, says the list could not be loaded, asks
 GitHub nothing, and reads again at its next poll (`cli-github-pulls-in-use.txt`).
