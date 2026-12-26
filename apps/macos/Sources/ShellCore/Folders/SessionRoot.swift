@@ -50,8 +50,25 @@ public nonisolated enum SessionRoot: Hashable, Sendable {
         }
     }
 
+    /// Reconstructs a `SessionRoot` from a `SavedPage.root` string: a canonical GitHub
+    /// repository URL (`PresentPlan.repositoryURL`) or an absolute local folder path.
+    public static func fromSavedRoot(_ root: String) -> SessionRoot? {
+        if let repository = PresentPlan.repositoryURL(root) {
+            return .repository(repository)
+        }
+        guard root.hasPrefix("/") else { return nil }
+        return .folder(URL(filePath: root, directoryHint: .isDirectory))
+    }
+
     /// Which servers it starts among: its port walk, and the launch gate it waits at.
-    public var lane: LaunchLane { isLocal ? .folders : .repositories }
+    public var lane: LaunchLane { lane(cloning: false) }
+
+    /// Which lane starts this root, separating uncached cold clones from already-cached
+    /// repository mirrors so a slow clone never stalls cached mirrors or local folders.
+    public func lane(cloning: Bool) -> LaunchLane {
+        guard !isLocal else { return .folders }
+        return cloning ? .cloningRepositories : .repositories
+    }
 }
 
 /// A kind of server that starts behind a `LaunchGate` of its own, because its port walk
@@ -59,14 +76,18 @@ public nonisolated enum SessionRoot: Hashable, Sendable {
 /// port its walk starts from cannot disagree: the app holds one gate per lane.
 public nonisolated enum LaunchLane: CaseIterable, Hashable, Sendable {
     case folders
-    /// Repositories, whose start can clone for minutes before it walks.
+    /// Already-cached repository mirrors, whose servers bind promptly without cloning.
     case repositories
+    /// Uncached repositories performing a first clone, which can run for minutes before
+    /// binding a port and must not block cached mirrors or local folders.
+    case cloningRepositories
 
     /// Where its servers' port walk starts.
     public var basePort: Int {
         switch self {
         case .folders: CLIServeLaunch.defaultBasePort
         case .repositories: CLIServeLaunch.repositoryBasePort
+        case .cloningRepositories: CLIServeLaunch.cloningRepositoryBasePort
         }
     }
 

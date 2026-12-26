@@ -16,13 +16,14 @@ import Foundation
 /// either.
 public nonisolated struct DoctorReport: Equatable, Sendable {
     public enum State: Equatable, Sendable {
-        case ok, warning, problem
+        case ok, info, warning, problem
         /// A state this app does not know, shown as `metab` named it.
         case other(String)
 
         init(_ named: String) {
             switch named {
             case "ok": self = .ok
+            case "info", "offline", "network_error": self = .info
             case "warning": self = .warning
             case "problem": self = .problem
             default: self = .other(named)
@@ -32,9 +33,19 @@ public nonisolated struct DoctorReport: Equatable, Sendable {
         public var label: String {
             switch self {
             case .ok: "ok"
+            case .info: "info"
             case .warning: "warning"
             case .problem: "problem"
             case .other(let named): named
+            }
+        }
+
+        /// Whether this state requires attention in Check Setup: `.ok` and calm offline
+        /// `.info` rows are excluded so working offline does not trigger setup warnings.
+        public var needsAttention: Bool {
+            switch self {
+            case .ok, .info: false
+            case .warning, .problem, .other: true
             }
         }
     }
@@ -89,6 +100,9 @@ public nonisolated struct DoctorReport: Equatable, Sendable {
     public var rows: [Row]
     /// False for a `metab` whose doctor reports no setup checks: one built before them.
     public var hasChecks: Bool
+
+    /// Rows that need the user's attention (excludes `.ok` and neutral `.info` rows).
+    public var attentionRows: [Row] { rows.filter(\.state.needsAttention) }
 
     public init(ok: Bool, rows: [Row], hasChecks: Bool) {
         self.ok = ok
@@ -394,8 +408,14 @@ public nonisolated enum DoctorRun {
             details.append(DoctorReport.Detail(name: "gh", value: "not found on PATH"))
         }
         if let account = github.account { details.append(DoctorReport.Detail(name: "account", value: account)) }
+        let state: DoctorReport.State
+        switch github.state {
+        case "ok": state = .ok
+        case "offline", "network_error": state = .info
+        default: state = .warning
+        }
         return DoctorReport.Row(
-            id: "github", title: "GitHub CLI", state: github.state == "ok" ? .ok : .warning,
+            id: "github", title: "GitHub CLI", state: state,
             summary: github.message, details: details, remedy: github.remedy.map(remedyOf))
     }
 

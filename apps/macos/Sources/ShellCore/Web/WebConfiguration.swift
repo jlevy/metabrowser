@@ -2,16 +2,21 @@ import WebKit
 
 /// The configurations every folder window's web views are built from.
 public enum WebConfiguration {
+    /// The `window.webkit.messageHandlers` name posted by the Cloud Status popover's
+    /// "Open full logs" button (`src/metabrowser/static/health-status.js`).
+    public static let openEventLogHandlerName = "metabrowserOpenEventLog"
+
     /// A window's page: persistent cookies and local storage in the default store, since
     /// Metabrowser keeps its preferences in host-only cookies that every folder's server
     /// shares across ports, element full screen, the rules in `restrict(_:)`, and, given
     /// them, the page's own Print button (`PagePrintRequests`), its links marked to open
-    /// in a web pane (`WebViewRequests`), and its links marked to open a file in its
-    /// default app (`OpenFileRequests`), with the host descriptor that names the actions
-    /// those handlers answer (`HostDescriptor`).
+    /// in a web pane (`WebViewRequests`), its links marked to open a file in its default
+    /// app (`OpenFileRequests`), its navigation-history bridge (`NavigationHistoryRequests`),
+    /// and its Cloud Status "Open full logs" bridge (`EventLogRequests`), with the host
+    /// descriptor that names the actions those handlers answer (`HostDescriptor`).
     public static func make(
         pagePrints: PagePrintRequests? = nil, webViews: WebViewRequests? = nil, openFiles: OpenFileRequests? = nil,
-        navigationHistory: NavigationHistoryRequests? = nil
+        navigationHistory: NavigationHistoryRequests? = nil, openEventLog: EventLogRequests? = nil
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
@@ -21,6 +26,7 @@ public enum WebConfiguration {
         webViews?.install(in: configuration)
         openFiles?.install(in: configuration)
         navigationHistory?.install(in: configuration)
+        openEventLog?.install(in: configuration)
         let actions = [openFiles == nil ? nil : OpenFileRequests.action,
                        navigationHistory == nil ? nil : NavigationHistoryRequests.action].compactMap { $0 }
         HostDescriptor.install(actions: actions, in: configuration)
@@ -57,6 +63,51 @@ public enum WebConfiguration {
     ///   window of the folder without a click.
     public static func restrict(_ configuration: WKWebViewConfiguration) {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    }
+}
+
+/// Bridges the Cloud Status popover's "Open full logs" button
+/// (`window.webkit.messageHandlers.metabrowserOpenEventLog.postMessage({})` in
+/// `src/metabrowser/static/health-status.js`) to the native macOS Event Log window.
+public final class EventLogRequests: NSObject, WKScriptMessageHandler {
+    public static let handlerName = WebConfiguration.openEventLogHandlerName
+
+    private let onRequest: (WKWebView, WKFrameInfo) -> Void
+
+    public init(onRequest: @escaping (WKWebView, WKFrameInfo) -> Void) {
+        self.onRequest = onRequest
+    }
+
+    public func install(in configuration: WKWebViewConfiguration) {
+        configuration.userContentController.add(self, name: Self.handlerName)
+    }
+
+    public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let webView = message.webView else { return }
+        onRequest(webView, message.frameInfo)
+    }
+
+    /// Only the main frame of a page served by the folder's own loopback server may ask to
+    /// open the native Event Log window, refusing opaque sandboxed `/raw` documents,
+    /// subframes, and external origins.
+    public static func allows(_ frame: WKFrameInfo, under policy: NavigationPolicy) -> Bool {
+        let origin = frame.securityOrigin
+        return policy.isAppDocument(
+            scheme: origin.protocol, host: origin.host, port: origin.port, isMainFrame: frame.isMainFrame)
+    }
+}
+
+/// Non-retaining `WKScriptMessageHandler` forwarding proxy so registering an instance
+/// handler on `WKUserContentController` never creates a retain cycle.
+public final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    public private(set) weak var target: (any WKScriptMessageHandler)?
+
+    public init(_ target: any WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
     }
 }
 

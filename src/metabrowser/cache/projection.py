@@ -40,6 +40,9 @@ from metabrowser.cache.identity import (
     is_slug,
     is_store_key,
     name_suffixes,
+    slug_candidates,
+    source_identity,
+    store_key_candidates,
     store_key_matches_identity,
 )
 from metabrowser.cache.layout import (
@@ -51,7 +54,11 @@ from metabrowser.cache.layout import (
     retain_cache_for_read,
 )
 from metabrowser.cache.lender import lender_present, read_alternates
-from metabrowser.cache.listing import ListingLimitError, list_private_directory
+from metabrowser.cache.listing import (
+    ListingLimitError,
+    list_private_directory,
+    verify_private_directory,
+)
 from metabrowser.cache.locks import is_entry_name
 from metabrowser.cache.paths import (
     CACHE_ROOT,
@@ -66,6 +73,7 @@ from metabrowser.cache.paths import (
     store_git_directory,
     store_record,
 )
+from metabrowser.cache.providers import url_reducers
 from metabrowser.cache.records import (
     REPOSITORY_SOURCE_CONTRACT_ID,
     REPOSITORY_SOURCE_STATE_CONTRACT_ID,
@@ -80,6 +88,7 @@ from metabrowser.cache.records import (
     RepositoryStoreAlias,
     RepositoryStoreState,
 )
+from metabrowser.cache.urls import GitSource, classify_root_argument
 from metabrowser.cache.wire import (
     CacheError,
     CacheLayoutResponse,
@@ -142,6 +151,12 @@ log = logging.getLogger(__name__)
 # for one budget over the whole request rather than a generous bound per phase.
 DEFAULT_PAGE_LIMIT: Final = 25
 MAX_PAGE_LIMIT: Final = 100
+# Maximum repeatable ``url`` filters accepted by ``GET /api/cache/sources?url=...``.
+# Each lookup reads at most ``_SOURCE_ROW_RECORDS`` (3) records, so 64 URLs spend at most
+# 192 reads—comfortably under ``MAX_RECORDS_PER_REQUEST`` (400)—while answering an entire
+# desktop session restore in a single O(1)-per-URL batch without scanning ``sources/``.
+# Pinned to ``RepositoryCache.maxURLFilters`` by ``tests/test_macos_app_pins.py``.
+MAX_URL_FILTERS: Final = 64
 # Every verified record read in one request, whether it builds a row or resolves a store
 # reference, draws from this. An explicit limit=100 spends at most 300 of it on source
 # rows or 200 on store rows; what is left bounds the alias scan, and a scan cut short
@@ -221,9 +236,13 @@ def layout_response() -> CacheAnswer[CacheLayoutResponse]:
     return _answer(_layout)
 
 
-def sources_response(*, limit: int, after: str | None) -> CacheAnswer[CacheSourcesResponse]:
-    """``/api/cache/sources``: one page of sources in slug order."""
+def sources_response(
+    *, limit: int, after: str | None, urls: Sequence[str] | None = None
+) -> CacheAnswer[CacheSourcesResponse]:
+    """``/api/cache/sources``: one page of sources in slug order, or direct ``url`` lookups."""
 
+    if urls is not None:
+        return _answer(lambda: _sources_by_urls(limit, after, urls))
     return _answer(lambda: _sources(limit, after))
 
 
@@ -566,12 +585,19 @@ def _source_alias(alias: RepositoryStoreAlias) -> SourceAlias:
 
 
 def _source_row(
-    home: Path, slug: str, stores: _StoreNames
+    home: Path,
+    slug: str,
+    stores: _StoreNames | None = None,
+    *,
+    has_store: Callable[[str], bool] | None = None,
+    expected_source_id: str | None = None,
 ) -> tuple[SourceRow, RepositoryStoreAlias | None] | None:
     """One source's three records, with ``publication`` decided after all of them.
 
     Both routes build their row here, so one entry cannot be ``published`` on the list
-    and ``damaged`` on its own route, or carry problems its publication ignores.
+    and ``damaged`` on its own route, or carry problems its publication ignores. When
+    *expected_source_id* is set (direct ``?url=`` lookup), a readable ``source.yml``
+    whose identity differs belongs to a prefix-colliding source and returns ``None``.
     """
 
     problems: list[RecordProblem] = []
@@ -585,6 +611,8 @@ def _source_row(
         required=True,
     )
     if source is None and not _exists(home, source_directory(slug)):
+        return None
+    if expected_source_id is not None and source is not None and source.id != expected_source_id:
         return None
     alias = read_catalog_alias(home, source_record(slug, "store-alias.yml"), problems)
     state = read_catalog_record(
@@ -612,6 +640,13 @@ def _source_row(
                 "message": "store-alias.yml names a different source than source.yml.",
             }
         )
+    store_present = (
+        has_store(alias.store_id)
+        if alias is not None and has_store is not None
+        else bool(stores.named_for(alias.store_id))
+        if alias is not None and stores is not None
+        else False
+    )
     publication: SourcePublication
     if any(problem["code"] == "not_private" for problem in problems):
         publication = "not_private"
@@ -619,7 +654,7 @@ def _source_row(
         publication = "damaged"
     elif alias is None:
         publication = "unattached"
-    elif not stores.named_for(alias.store_id):
+    elif not store_present:
         publication = "dangling"
     else:
         publication = "published"
@@ -669,6 +704,89 @@ def _store_names(home: Path) -> _StoreNames:
 
 def _invalid_parameter(message: str) -> _Refusal:
     return _Refusal(400, {"error": message, "code": "invalid_parameter"})
+
+
+def _sources_by_urls(limit: int, after: str | None, urls: Sequence[str]) -> CacheSourcesResponse:
+    """Direct O(1)-per-URL lookup on ``GET /api/cache/sources?url=...`` without scanning."""
+
+    if after is not None:
+        raise _invalid_parameter("after cannot be combined with url.")
+    if len(urls) > MAX_URL_FILTERS:
+        raise _invalid_parameter(
+            f"At most {MAX_URL_FILTERS} url filters are permitted per request."
+        )
+    reducers = url_reducers()
+    requested: list[tuple[GitSource, str]] = []
+    seen_ids: set[str] = set()
+    for raw_url in urls:
+        classified = classify_root_argument(raw_url, reducers=reducers)
+        if not isinstance(classified, GitSource):
+            raise _invalid_parameter("Each url filter must be a valid Git repository URL.")
+        src_id = source_identity(classified.transport, classified.normalized)
+        if src_id in seen_ids:
+            continue
+        seen_ids.add(src_id)
+        requested.append((classified, src_id))
+
+    home = _resolve_home()
+    layout = None if home is None else _entries_layout(home)
+    if home is None or layout is None:
+        return {
+            "home": "absent" if home is None else "present",
+            "layout_format": None,
+            "sources": [],
+            "unrecognized_entries": 0,
+            "limit": limit,
+            "next_after": None,
+        }
+    try:
+        sources_present = verify_private_directory(home, SOURCES, shared=_READ_ONLY)
+        stores_present = verify_private_directory(home, REPOSITORY_STORES, shared=_READ_ONLY)
+    except PrivateStorageError as error:
+        raise _not_private(error, home) from error
+    if not sources_present:
+        return {
+            "home": "present",
+            "layout_format": layout.format,
+            "sources": [],
+            "unrecognized_entries": 0,
+            "limit": limit,
+            "next_after": None,
+        }
+
+    budget = _Budget(MAX_RECORDS_PER_REQUEST)
+    rows: list[SourceRow] = []
+    for source, src_id in requested:
+        for candidate in slug_candidates(source.transport, source.normalized, src_id):
+            if not _exists(home, source_directory(candidate)):
+                continue
+            if not budget.reserve(_SOURCE_ROW_RECORDS):
+                break
+
+            def _has_store(store_id: str, *, _src: GitSource = source) -> bool:
+                return stores_present and any(
+                    _exists(home, store_directory(key))
+                    for key in store_key_candidates(_src.transport, _src.normalized, store_id)
+                )
+
+            read = _source_row(
+                home,
+                candidate,
+                has_store=_has_store,
+                expected_source_id=src_id,
+            )
+            if read is not None:
+                rows.append(read[0])
+                break
+    rows.sort(key=lambda row: row["slug"])
+    return {
+        "home": "present",
+        "layout_format": layout.format,
+        "sources": rows,
+        "unrecognized_entries": 0,
+        "limit": limit,
+        "next_after": None,
+    }
 
 
 def _sources(limit: int, after: str | None) -> CacheSourcesResponse:
@@ -975,6 +1093,7 @@ __all__ = [
     "MAX_DIRECTORY_ENTRIES",
     "MAX_PAGE_LIMIT",
     "MAX_RECORDS_PER_REQUEST",
+    "MAX_URL_FILTERS",
     "CacheAnswer",
     "layout_response",
     "page_limit",

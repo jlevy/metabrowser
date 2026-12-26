@@ -31,6 +31,44 @@ public nonisolated struct SavedSession: Codable, Equatable, Sendable {
         background = try container.decodeIfPresent([SavedPage].self, forKey: .background) ?? []
     }
 
+    /// Admits one saved root: a canonical GitHub repository URL
+    /// (`PresentPlan.repositoryURL`) bypasses filesystem `RootAdmission` and is `.open`
+    /// only when `isCachedRepository` confirms its mirror is still published in `metab`'s
+    /// cache, returning `.gone` otherwise so evicted caches never trigger unasked cold
+    /// clones on launch. Every other root is admitted as a local folder path.
+    public static func admitRoot(
+        _ root: String,
+        local: (String) -> RootAdmission,
+        isCachedRepository: (URL) -> Bool = { _ in false }
+    ) -> RootAdmission {
+        if let repository = PresentPlan.repositoryURL(root) {
+            return isCachedRepository(repository) ? .open(repository.absoluteString) : .gone
+        }
+        return local(root)
+    }
+
+    /// Admits local folder roots with `local` and repository roots against
+    /// `cachedRepositories` without touching the filesystem for repository entries.
+    public func admitted(
+        local: (String) -> RootAdmission,
+        cachedRepositories: Set<URL> = []
+    ) -> AdmittedSession {
+        admitted { Self.admitRoot($0, local: local, isCachedRepository: cachedRepositories.contains) }
+    }
+
+    /// Every distinct canonical GitHub repository URL referenced by this session's windows
+    /// or background pages, in order.
+    public var repositoryURLs: [URL] {
+        var seen = Set<URL>()
+        var urls: [URL] = []
+        for root in roots {
+            if let repository = PresentPlan.repositoryURL(root), seen.insert(repository).inserted {
+                urls.append(repository)
+            }
+        }
+        return urls
+    }
+
     /// The session with each page's root admitted (`RootAdmission`): an open root takes its
     /// canonical identity, so aliases of one folder share one session and one server, a
     /// deferred root keeps the identity it resolved to, and a page whose root is gone or
@@ -196,9 +234,11 @@ public nonisolated struct SavedWindow: Codable, Equatable, Sendable {
 }
 
 public nonisolated struct SavedPage: Codable, Equatable, Sendable {
-    /// The canonical path of the folder whose server serves the page.
+    /// The canonical path of a local folder, or the canonical URL of a cached GitHub
+    /// repository (`PresentPlan.repositoryURL`), whose server serves the page. Kept as a
+    /// plain string so dev and release builds share `session.json` cleanly.
     public var root: String
-    /// The page shown, or nil for the folder's entry page.
+    /// The page shown, or nil for the entry page.
     public var page: PageAddress?
 
     public init(root: String, page: PageAddress?) {

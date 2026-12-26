@@ -34,6 +34,11 @@ final class FolderSession: ManagedServer {
     var backgroundPage: FolderPage? { pages.first { $0.host == nil } }
     private var endpoint: ServerEndpoint?
     private var failure: ServerFailure?
+    /// Whether this session's server has reached `.ready` at least once, meaning a
+    /// repository mirror is published in `metab`'s cache and safe to persist in `session.json`.
+    private var hasServedReady = false
+    /// Whether this repository session was restored after batch cache verification.
+    private let isRestoredCached: Bool
     /// What every window of the folder calls itself: from the folder's path until the
     /// server answers `/api/identity`.
     private(set) var title: WindowTitle
@@ -80,26 +85,36 @@ final class FolderSession: ManagedServer {
     /// A link into this repository could not be opened in its mirror (not found, refresh
     /// failed offline, or an unreadable answer): the window stays where it was (`SourceLink`).
     var onLinkFailure: ((FolderSession, URL, SourceLink.Outcome) -> Void)?
+    /// The server just entered `.ready`, letting the app push any current offline or Low
+    /// Data Mode connectivity hint immediately.
+    var onServerReady: ((FolderSession, ServerEndpoint, WebAuthorization) -> Void)?
 
     /// `accepted` is the runtime a server may start from at the moment it would start,
     /// which every start, Retry, and Restart Server ask, not `setup`.
     ///
+    /// - Parameter lane: overrides `served.lane`, used to place uncached cold clones on
+    ///   `LaunchLane.cloningRepositories` without blocking cached mirrors.
+    /// - Parameter restoredCached: true when this repository session was restored after
+    ///   batch `RepositoryCache` verification so an early session save keeps it.
     /// - Parameter link: for a repository, the canonical link it was opened with
     ///   (`PresentPlan.link`), which its first ready server opens (`SourceLink`). The
     ///   server is started on the repository itself whatever the link, so one mirror
     ///   serves every link into the repository. Nil, or the repository's own URL, opens
     ///   the entry page.
     init(
-        root served: SessionRoot, link: URL? = nil, setup: RuntimeSetup, gate: LaunchGate,
-        accepted: @escaping () -> RuntimeSetup?, logDirectory: URL = appIdentity.logsDirectory()
+        root served: SessionRoot, lane: LaunchLane? = nil, restoredCached: Bool = false, link: URL? = nil,
+        setup: RuntimeSetup, gate: LaunchGate, accepted: @escaping () -> RuntimeSetup?,
+        logDirectory: URL = appIdentity.logsDirectory()
     ) {
         self.served = served
+        self.isRestoredCached = restoredCached
         let root = served.url
         title = WindowTitle(served.identity())
         windowTitle = title.text
         let log = FolderLog(root: root, directory: logDirectory)
         self.log = log
-        let launch = CLIServeLaunch(basePort: served.lane.basePort)
+        let effectiveLane = lane ?? served.lane
+        let launch = CLIServeLaunch(basePort: effectiveLane.basePort)
         links = RepositoryLinks(waiting: link.flatMap { $0.absoluteString == root.absoluteString ? nil : $0 })
         let spec = { (setup: RuntimeSetup) in
             launch.spec(serving: root, with: setup, inherited: ProcessInfo.processInfo.environment, logURL: log.url)
@@ -186,6 +201,27 @@ final class FolderSession: ManagedServer {
         return false
     }
 
+    /// The ready server's loopback origin and authorization, or nil when not serving.
+    var servingOrigin: (origin: URL, authorization: WebAuthorization)? {
+        guard case .ready(let ready) = supervisor.state else { return nil }
+        return (ready.origin, supervisor.launch.authorization(for: ready))
+    }
+
+    /// Whether this session's windows are saved in `session.json`: always for local
+    /// folders, and for cached repository mirrors once ready (or while a cache-verified
+    /// restored mirror is starting). Unready or failed cold clones are never persisted.
+    var isPersistableInSession: Bool {
+        if served.isLocal { return true }
+        if isServing || hasServedReady { return true }
+        if isRestoredCached {
+            switch supervisor.state {
+            case .stopped, .starting, .ready: return true
+            case .failed, .stopping: return false
+            }
+        }
+        return false
+    }
+
     /// A folder the user opened: starts its server from the runtime accepted when it
     /// spawns, unless one is starting, running, or stopping, and returns once that start
     /// is ready or has failed. Without an accepted runtime the windows say so, and the
@@ -245,6 +281,18 @@ final class FolderSession: ManagedServer {
         let state = failure.gitHub?.state ?? ""
         AppLog.app.info(
             "\(self.root.lastPathComponent, privacy: .public): starting again on activation after \(state, privacy: .public)")
+        retry()
+    }
+
+    /// Connectivity returned, the active network interface switched, or the Mac woke online:
+    /// retries a repository server whose start failed with a reconnect-recoverable failure
+    /// (`ServerFailure.rechecksOnReconnect`), without disturbing healthy windows or retrying
+    /// permanent auth, missing-repository, or rate-limit refusals.
+    func recheckAfterReconnect() {
+        guard case .failed = supervisor.state, let failure, failure.rechecksOnReconnect else { return }
+        let state = failure.gitHub?.state ?? ""
+        AppLog.app.info(
+            "\(self.root.lastPathComponent, privacy: .public): starting again on reconnect after \(state, privacy: .public)")
         retry()
     }
 
@@ -471,10 +519,15 @@ final class FolderSession: ManagedServer {
         case .ready(let ready):
             endpoint = ready
             failure = nil
+            hasServedReady = true
             let authorization = supervisor.launch.authorization(for: ready)
             pages.forEach { $0.attach(ready, authorization: authorization) }
             requestIdentity(from: ready, authorization: authorization)
-            if !served.isLocal, let link = links.serverReady() { request(link, from: ready) }
+            onServerReady?(self, ready, authorization)
+            if !served.isLocal {
+                onLayoutChange?()
+                if let link = links.serverReady() { request(link, from: ready) }
+            }
         case .failed(let failed):
             endpoint = nil
             let shown = served.isLocal ? failed : failed.diagnosingGitHub(repository: root)

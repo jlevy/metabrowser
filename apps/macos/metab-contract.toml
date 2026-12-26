@@ -111,16 +111,15 @@ note = "Clear Menu. Only the exit status is read."
 
 [[command]]
 id = "cache-sources"
-argv = ["api", "/api/cache/sources?limit={limit}{after}", "--root", "{folder}", "--json"]
+argv = ["api", "/api/cache/sources?url={url}", "--root", "{folder}", "--json"]
 source = "Sources/ShellCore/Folders/RepositoryCache.swift"
-json = ["sources[].identity.display_url", "sources[].publication", "sources[].problems", "next_after"]
+json = ["sources[].identity.display_url", "sources[].publication", "sources[].problems"]
 values = { "sources[].publication" = ["published"] }
-opaque = ["next_after"]
-note = "Whether the cache holds a repository, asked before a link clones one. The app's limit is `RepositoryCache.pageLimit`; a smaller one in the golden shows the cursor."
+note = "Whether the cache holds one or more repositories (`url` repeats up to `RepositoryCache.maxURLFilters` times), asked before a link clones one or when restoring mirror sessions. Also queried over loopback HTTP against a running local-folder server when available."
 
 [[command]]
 id = "cache-sources-future-format"
-argv = ["api", "/api/cache/sources?limit={limit}{after}", "--root", "{folder}", "--json"]
+argv = ["api", "/api/cache/sources?url={url}", "--root", "{folder}", "--json"]
 source = "Sources/ShellCore/Folders/RepositoryCache.swift"
 json = ["code", "found", "supported", "error"]
 values = { code = ["future_format"] }
@@ -169,7 +168,7 @@ json = [
     "github.gh_minimum",
     "github.account",
 ]
-values = { "checks[].state" = ["ok", "warning", "problem"], "github.state" = ["ok"] }
+values = { "checks[].state" = ["ok", "warning", "problem"], "github.state" = ["ok", "network_error"] }
 shown = [
     "problems[]",
     "checks[].title",
@@ -232,6 +231,14 @@ json = ["href", "code", "outcome"]
 values = { code = ["selection_pending", "selection_fetch_failed"] }
 values_in = "cli-api-source-link.txt"
 note = "Opens a link into the repository a mirror's server serves, its only one: the page its window goes to (`href`), switching the pin first where the link names another revision. A ref the mirror lacks needs a refresh against an origin, which cli-api-source-link.txt records with each kind of link, including `selection_fetch_failed` and `outcome` when that refresh could not reach the origin; any other code is not found or a refusal, which leaves the window where it was."
+
+[[route]]
+id = "source-connectivity"
+route = "/api/source/connectivity"
+literal = "api/source/connectivity"
+data = "{body}"
+source = "Sources/ShellCore/Supervision/ConnectivityBridge.swift"
+note = "Pushes macOS NWPathMonitor reachability, Low Data Mode, and system wake hints (`hint`, `constrained`, `reason`) to running servers. The app sends JSON and checks only that the request finished 2xx."
 
 # ── Lines ───────────────────────────────────────────────────────────────────────────────
 #
@@ -373,6 +380,12 @@ pinned_by = "tests/golden/cli-ui-key-reveal.tryscript.md"
 holds = '{"kind":"history","direction":"back","url":"http://127.0.0.1:8457/pull/927"}'
 
 [[behavior]]
+id = "open-event-log"
+source = "Sources/ShellCore/Web/WebConfiguration.swift"
+what = "The Cloud Status popover's Open full logs button posts `{}` to `window.webkit.messageHandlers.metabrowserOpenEventLog` when hosted in the macOS app, opening the native Event Log window for the server's own main frame."
+pinned_by = "tests/test_macos_app_pins.py::test_the_event_log_bridge_handler_name_matches_health_status_js"
+
+[[behavior]]
 id = "raw-media-type"
 source = "Sources/ShellCore/Web/OpenFileDownloads.swift"
 what = "`/raw?path=<identity>` answers with a `Content-Type` that names the file's media type: the one its name's extension gives, or, for a name that gives none, the one its leading bytes give where they name one (`content_sniff.media_type_from_prefix`: a PDF's `%PDF-`), else `application/octet-stream`. The app names an Open link's downloaded copy by it (`OpenFileTypes.copyName`), so a pinned revision's PDF named `untitled` is kept as `untitled.pdf` and opens in the Mac's PDF app. A `metab` that answers `application/octet-stream` leaves the copy its name, which the app refuses, as before."
@@ -459,11 +472,11 @@ values = [
 ]
 
 [[copy]]
-swift = "RepositoryCache.pageLimit"
+swift = "RepositoryCache.maxURLFilters"
 source = "Sources/ShellCore/Folders/RepositoryCache.swift"
-metab = "MAX_PAGE_LIMIT in cache/projection.py"
-pinned_by = "tests/test_macos_app_pins.py::test_the_cache_page_is_the_routes_largest"
-values = ["metabrowser.cache.projection:MAX_PAGE_LIMIT"]
+metab = "MAX_URL_FILTERS in cache/projection.py"
+pinned_by = "tests/test_macos_app_pins.py::test_the_cache_url_batch_limit_is_metabs"
+values = ["metabrowser.cache.projection:MAX_URL_FILTERS"]
 
 [[copy]]
 swift = "GitHubFailure.kinds, errorPrefix, installHint"
@@ -574,14 +587,17 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 
 [files.http]
 "Sources/ShellCore/Folders/FolderIdentity.swift" = ["identity", "source-status"]
+"Sources/ShellCore/Folders/RepositoryCache.swift" = ["cache-sources", "cache-sources-future-format"]
 "Sources/ShellCore/Folders/SourceLink.swift" = ["source-link"]
+"Sources/ShellCore/Supervision/ConnectivityBridge.swift" = ["source-connectivity"]
 "Sources/ShellCore/Supervision/ReadinessProbe.swift" = ["entry-page-answers"]
 "Sources/Metabrowser/FolderPage.swift" = ["own: the page a window loads, which the web view requests"]
 "Sources/Metabrowser/WebPane.swift" = ["own: a known site's pages, such as github.com's, in the web pane"]
 "Sources/ShellCore/Web/OpenFileDownloads.swift" = ["open-file-link", "raw-media-type"]
 
 [files.script]
-"Sources/Metabrowser/FolderPage.swift" = ["navigation-history"]
+"Sources/Metabrowser/FolderPage.swift" = ["navigation-history", "open-event-log"]
+"Sources/ShellCore/Web/WebConfiguration.swift" = ["open-event-log"]
 "Sources/ShellCore/Web/NavigationHistoryRequests.swift" = ["navigation-history"]
 "Sources/ShellCore/Web/PagePrint.swift" = ["own: window.print, which WebKit gives the app no public way to receive"]
 "Sources/ShellCore/Web/WebViewRequests.swift" = ["web-view-link"]
