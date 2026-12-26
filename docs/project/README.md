@@ -438,9 +438,28 @@ A research record stays here while it informs open work, and moves to
 - [Paraverse and Metabrowser tables](research/research-2026-11-26-paraverse-table-design.md):
   live view comparison and shared table, relationship, and record design
 
+- [Annotated collections, with Guided PR as the first](research/research-2026-11-22-annotated-collections-and-guided-pr.md):
+  the decision that made Guided PR’s guide the first form of one collection format,
+  Collection/v1, with its phases; the format as built is
+  [Collection Format](architecture/arch-collection-format.md)
+
 - [Drawing dense, deep treemaps in the browser](research/research-2026-11-22-dense-treemap-rendering.md):
   how desktop disk-usage tools and web libraries draw treemaps down to single files, and
   measured canvas, DOM, and hit-testing costs in Chrome and WKWebView
+
+- [Collection documents for dashboards, reading lists, and boards](research/research-2026-11-20-collection-documents.md):
+  a brainstorm on a Markdown and YAML format whose link lists render as cards, tables,
+  and boards through plugins: every design choice, its options, and their trade-offs
+
+- [Prior art for plain-text collections and dashboards](research/research-2026-11-20-collection-formats-prior-art.md):
+  the syntax and data models of Notion, Obsidian Bases and Kanban, Quarto, directive
+  syntaxes, bookmark formats, and Kanban as text, and the patterns that recur
+
+- [Design memo for collection documents](research/research-2026-11-20-collection-documents-design.md):
+  authoring ergonomics, card anatomy, layouts, interaction, and a mockup
+
+- [Collection documents: reading list](research/research-2026-11-20-collection-documents-reading-list.md):
+  the collection-documents records as a collection document in one candidate syntax
 
 - [Operational visibility into Claude Code and Codex](research/research-2026-11-19-agent-home-visibility.md):
   every file format under `~/.claude` and `~/.codex`, what Metabrowser shows of them
@@ -511,6 +530,9 @@ A research record stays here while it informs open work, and moves to
 
 ## Reviews
 
+- [Technical review of the collection documents brainstorm](reviews/review-2026-11-20-collection-documents-technical.md):
+  where the brainstorm’s first draft failed against the object model plans and the code,
+  and the smallest first step the reviewer would take
 - [Bead and spec audit, 2026-11-14](reviews/review-2026-11-14-bead-and-spec-audit.md):
   every bead closed, updated, or held in the audit after 0.12.0, with its evidence
 - [Changes to existing behavior in the v0.12 stack](reviews/review-2026-10-01-v012-changes-to-existing-behavior.md):
