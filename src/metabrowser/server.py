@@ -36,6 +36,7 @@ if __name__ == "__main__":
 import asyncio
 import contextlib
 import datetime as _dt
+import hashlib
 import json as _json
 import logging
 import os
@@ -4855,7 +4856,8 @@ async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
 
     source_override: str | None = None
-    if getattr(request, "method", "GET") == "POST":
+    is_get = getattr(request, "method", "GET") == "GET"
+    if not is_get:
         try:
             with server_timing.phase("read"):
                 body = await _read_bounded_json_request(request, _KPRESS_RENDER_REQUEST_MAX_BYTES)
@@ -5040,9 +5042,10 @@ async def api_kpress_render(request: Request) -> Response:
     mtime_hash = file_mtime_hash(target)
     fence_origin = await read_fence_origin(subpath, mtime_hash, content, ext, view, profile)
 
+    active_content = get_capabilities().active_content
     try:
         with server_timing.phase("render"):
-            if get_capabilities().active_content:
+            if active_content:
                 rendered = await asyncio.to_thread(
                     kpress_adapter.render_kpress_view,
                     source_text=content,
@@ -5121,14 +5124,35 @@ async def api_kpress_render(request: Request) -> Response:
         raw_versions = await asyncio.to_thread(
             _raw_versions, str(rendered.get("html") or ""), subpath
         )
-    return JSONResponse(
-        {
-            **rendered,
-            **_frontmatter_detail(frontmatter_error),
-            "raw_versions": raw_versions,
-        },
-        headers={"cache-control": "no-cache"},
+    payload = {
+        **rendered,
+        **_frontmatter_detail(frontmatter_error),
+        "raw_versions": raw_versions,
+    }
+    if not is_get:
+        return JSONResponse(payload, headers={"cache-control": "no-cache"})
+    body_bytes = bytes(JSONResponse(payload).body)
+    body_digest = hashlib.sha256(body_bytes).hexdigest()[:32]
+    raw_versions_key = _json.dumps(sorted(raw_versions.items()), separators=(",", ":"))
+    etag = build_scoped_etag(
+        "\0".join(
+            (
+                "kpress-render",
+                subpath,
+                view,
+                profile or "",
+                include_toc,
+                mtime_hash,
+                "active" if active_content else "inert",
+                raw_versions_key,
+                body_digest,
+            )
+        )
     )
+    headers = etag_headers(etag)
+    if matches_if_none_match(request, etag, wildcard=False):
+        return Response(status_code=304, headers=headers)
+    return Response(content=body_bytes, media_type="application/json", headers=headers)
 
 
 _KPRESS_EXPORT_MODES_SUPPORTED = {"page", "static-hosted", "hashed-static-hosted", "pdf"}

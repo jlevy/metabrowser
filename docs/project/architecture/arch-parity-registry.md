@@ -66,7 +66,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/updates` | covered | `api` | `cli-api-updates.tryscript.md`, `cli-github-activity.tryscript.md` |
 | `/api/updates/item` | covered | `api` | `cli-api-updates.tryscript.md`, `cli-github-activity.tryscript.md` |
 | `/api/kpress/render` | covered | `api`, `api --data` | `cli-api-shell.tryscript.md`, `cli-api-untrusted-markdown.tryscript.md`, `cli-api-render-diagnostics.tryscript.md`, `cli-api-frontmatter-bounds.tryscript.md`, `cli-api-pin-frontmatter.tryscript.md` |
-| `/api/kpress/export` | covered | `api --data` | `cli-api-shell.tryscript.md` |
+| `/api/kpress/export` | covered | `api --data` | `cli-api-export.tryscript.md` |
 | `/api/plugin/agents/charts` | covered | `api` | `cli-api-agent-logs.tryscript.md`, `cli-api-plugins.tryscript.md` |
 | `/api/plugin/agents/catalog` | covered | `api` | `cli-api-agents-catalog.tryscript.md` |
 | `/api/plugin/agents/sessions` | covered | `api` | `cli-api-agents-catalog.tryscript.md` |
@@ -90,7 +90,8 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/github/pull-refresh` | covered | `api` | `cli-github-pull.tryscript.md`, `cli-github-pull-refresh.txt`, `cli-github-checkout-idle.txt` |
 | `/api/plugin/github/pull-markdown` | covered | `api` | `cli-github-pull.tryscript.md`, `cli-github-pull-markdown.tryscript.md`, `cli-github-pulls-refresh.txt` |
 | `/api/plugin/github/guided-review` | covered | `api` | `cli-github-guided-review.tryscript.md`, `cli-github-stack-guide.txt` |
-| `/api/plugin/github/pull-timeline` | covered | `api --data` | `cli-github-pull-timeline.txt` |
+| `/api/plugin/github/pull-timeline` | covered | `api` | `cli-github-pull-timeline.txt` |
+| `/api/plugin/github/pull-timeline-refresh` | covered | `api --data` | `cli-github-pull-timeline.txt` |
 | `/api/plugin/github/pull-image` | covered | `api` | `cli-github-pull-image.txt` |
 | `/api/plugin/github/pull-rendered-diff` | covered | `api` | `cli-github-pull-rendered.txt`, `cli-github-pull-rendered-structured.txt`, `cli-github-pull-rendered-views.txt` |
 | `/api/plugin/github/pull-size` | covered | `api` | `cli-github-pull-size.txt` |
@@ -315,7 +316,7 @@ interaction session and fails when a named function did not execute.
 | `github.guided-review-tab` | interaction | `builtin_plugins/github/guided-review.js#mountGuidedReview`, `builtin_plugins/github/guided-review.js#pullRow`, `builtin_plugins/github/guided-review.js#commitRow`, `builtin_plugins/github/pull-page.js#mountPullPage` | `/api/plugin/github/pull`, `/api/plugin/github/guided-review`, `/api/plugin/github/stacks` | `node tests/dom/github-guided-review-mount-behavior.js` | `cli-ui-github-guided-review.tryscript.md` |
 | `github.guided-review-documents` | interaction | `builtin_plugins/github/guided-review.js#referenceDrawing`, `builtin_plugins/github/guided-review.js#renderDocument`, `builtin_plugins/diff/index.js#mountRenderedFile` | `/api/plugin/github/guided-review`, `/api/plugin/github/pull-comparison`, `/api/plugin/github/pull-rendered-diff` | `node tests/dom/github-guided-review-documents-behavior.js` | `cli-ui-github-guided-review-documents.tryscript.md` |
 | `github.guided-review-file-fold` | interaction | `builtin_plugins/diff/diff-view.js#fileDisclosure`, `builtin_plugins/github/guided-review.js#renderReference`, `builtin_plugins/github/guided-review.js#referenceBar`, `builtin_plugins/github/guide-reads.js#createGuideReads` | `/api/plugin/github/guided-review` | `node tests/dom/github-guided-review-mount-behavior.js` | `cli-ui-github-guided-review.tryscript.md` |
-| `github.pull-timeline-data` | data | `/api/plugin/github/pull-timeline` | `owned-route` | `metab api /api/plugin/github/pull-timeline -C https://github.com/octo/demo/pull/7 --data timeline.json` | `cli-github-pull-timeline.txt` |
+| `github.pull-timeline-data` | data | `/api/plugin/github/pull-timeline` | `owned-route` | `metab api '/api/plugin/github/pull-timeline?number=7' -C https://github.com/octo/demo/pull/7` | `cli-github-pull-timeline.txt` |
 | `github.pull-readiness` | data | `/api/plugin/github/pull` | `owned-route` | `metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7` | `cli-github-pull-refresh.txt` |
 | `github.pull-statuses` | data | `/api/plugin/github/pull-statuses` | `owned-route` | `metab api '/api/plugin/github/pull-statuses?numbers=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,999' -C https://github.com/octo/demo` | `cli-github-pull-statuses.txt` |
 | `github.provider-store-isolation` | data | `/api/plugin/github/pulls` | `owned-route` | `metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo` | `cli-github-pulls-other-stores.txt` |
@@ -333,7 +334,7 @@ interaction session and fails when a named function did not execute.
 | `github.pull-late-waits` | interaction | `builtin_plugins/github/pull-page.js#noteSummaryWait`, `builtin_plugins/github/pull-page.js#reportedWait`, `builtin_plugins/github/pull-page.js#describePullHealth` | `/api/event-log` | `node tests/dom/github-pull-page-mount-behavior.js` | `cli-ui-github-pull-page.tryscript.md` |
 | `github.pull-page-tab-keys` | interaction | `builtin_plugins/github/pull-page.js#attachTabKeys`, `builtin_plugins/github/pull-page.js#numberHeaderControls` | `/api/plugin/github/pull` | `node tests/dom/github-pull-page-mount-behavior.js` | `cli-ui-github-pull-page.tryscript.md` |
 | `github.pull-summary-brief` | interaction | `builtin_plugins/github/pull-summary-brief.js#createSummaryBrief`, `builtin_plugins/github/pull-summary-brief.js#briefLine`, `builtin_plugins/github/pull-page.js#mountPullPage` | `/api/plugin/github/pull-files-summary`, `/api/plugin/github/pull` | `node tests/dom/github-pull-page-mount-behavior.js` | `cli-ui-github-pull-page.tryscript.md` |
-| `github.pull-timeline` | interaction | `builtin_plugins/github/pull-page.js#mountPullPage` | `/api/plugin/github/pull-timeline` | `node tests/dom/github-pull-timeline-session.js` | `cli-ui-github-pull-page.tryscript.md` |
+| `github.pull-timeline` | interaction | `builtin_plugins/github/pull-page.js#mountPullPage` | `/api/plugin/github/pull-timeline`, `/api/plugin/github/pull-timeline-refresh` | `node tests/dom/github-pull-timeline-session.js` | `cli-ui-github-pull-page.tryscript.md` |
 | `github.pull-label-set` | interaction | `builtin_plugins/github/pull-page.js#createPullController` | `/api/plugin/github/pull`, `/api/plugin/github/labels-refresh` | `node tests/dom/github-pull-labels-behavior.js` | `cli-ui-github-pull-page.tryscript.md` |
 | `github.selected-core-preview` | interaction | `builtin_plugins/github/pull-page.js#describePull`, `builtin_plugins/github/pull-page.js#createPullController` | `/api/plugin/github/pull`, `/api/plugin/github/pull-refresh`, `/api/plugin/github/pull-markdown` | `node tests/dom/github-pull-core-preview-behavior.js` | `cli-ui-github-pull-page.tryscript.md` |
 | `github.checkout-comparison-fetch` | interaction | `builtin_plugins/github/pull-page.js#createPullController`, `builtin_plugins/github/pull-page.js#describePull` | `/api/plugin/github/pull`, `/api/plugin/github/pull-refresh` | `node tests/dom/github-checkout-comparison-session.js` | `cli-ui-github-checkout-comparison.tryscript.md` |

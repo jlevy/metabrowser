@@ -501,11 +501,15 @@
 
   /**
    * Whether the reader has turned off the images of the web, in the shell's settings
-   * (`BLOCK_REMOTE_IMAGES`, which the server reads from the reader's preference). It is
-   * read at each use, so a page that changes it needs only load again.
+   * (`BLOCK_REMOTE_IMAGES`, which the server reads from the reader's preference), or the
+   * browser is currently offline (`navigator.onLine === false`). Read at each use, so a
+   * page that changes it or reconnects needs only load again.
    */
   function blocksRemoteImages() {
-    return window.METABROWSER_SETTINGS?.BLOCK_REMOTE_IMAGES === true;
+    return (
+      window.METABROWSER_SETTINGS?.BLOCK_REMOTE_IMAGES === true ||
+      window.navigator?.onLine === false
+    );
   }
 
   /**
@@ -628,13 +632,43 @@
       /** @param {string} name */
       const read = (name) => source.getAttribute(name);
       if (tag === "img") {
-        // An image from the web is kept unless the reader has turned them off.
-        const fetched = remoteImage(read("src"), base) !== null;
-        if (keepsImage(read("src"), base) && !(fetched && blocksRemoteImages())) {
-          out.push(element(doc, "img", allowedAttributes("img", read, base)));
+        // An image from the web is kept unless the reader has turned them off or the
+        // browser is offline. Any kept image that fails to load degrades cleanly into
+        // `imageFallback` instead of showing a broken-image icon.
+        const src = read("src");
+        const alt = read("alt");
+        const fetched = remoteImage(src, base) !== null;
+        if (keepsImage(src, base) && !(fetched && blocksRemoteImages())) {
+          const img = element(doc, "img", allowedAttributes("img", read, base));
+          if (typeof img.addEventListener === "function") {
+            img.addEventListener(
+              "error",
+              () => {
+                const owner = /** @type {Pick<Document, "createElement" | "createTextNode">} */ (
+                  img.ownerDocument ?? doc
+                );
+                const insideLink =
+                  inLink || (typeof img.closest === "function" && img.closest("a") !== null);
+                const currentSrc =
+                  typeof img.getAttribute === "function" ? (img.getAttribute("src") ?? src) : src;
+                const currentAlt =
+                  typeof img.getAttribute === "function" ? (img.getAttribute("alt") ?? alt) : alt;
+                const fallback = imageFallback(
+                  owner,
+                  currentSrc,
+                  currentAlt,
+                  fetched ? base : null,
+                  insideLink,
+                );
+                img.replaceWith?.(fallback.node);
+              },
+              { once: true },
+            );
+          }
+          out.push(img);
           continue;
         }
-        const fallback = imageFallback(doc, read("src"), read("alt"), base, inLink);
+        const fallback = imageFallback(doc, src, alt, base, inLink);
         shown(fallback.text);
         out.push(fallback.node);
         continue;

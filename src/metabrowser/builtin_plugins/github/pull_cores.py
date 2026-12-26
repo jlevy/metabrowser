@@ -450,7 +450,12 @@ async def _prepare(
             await asyncio.to_thread(_eligible, window) if eligible is None else eligible
         )
         slot = window.coordinator.slot()
-        if not owns() or catalog is None or pulls_set.foreground_pending(running) or slot.locked():
+        if (
+            not owns()
+            or catalog is None
+            or pulls_set.foreground_pending(running)
+            or slot.locked(kind="api")
+        ):
             return
         disk = await asyncio.to_thread(_cached_previews, window, admitted)
         if not owns():
@@ -712,17 +717,22 @@ async def request_preparation(
     now = pulls.utc_now()
     if ask.lane == "visible":
         # Rows on screen: the floor is a reserve for the reader, and these are what the
-        # reader is looking at, so only a rate-limit hold and the process's own ceiling
+        # reader is looking at, so only a rate-limit hold and the GraphQL self-ceiling
         # hold them (the owner's rule of 2026-11-22, in :mod:`.gh_budget`'s docstring).
-        held = gh_budget.held_until(now) is not None or gh_budget.over_ceiling(now)
+        held = gh_budget.held_until(now) is not None or gh_budget.over_ceiling(
+            now, resource="graphql"
+        )
     else:
-        # The walk past them prepares rows a reader may open: speculative work, held by the
-        # floor and by speculative work's share of the ceiling less what the prefetch keeps
-        # (:func:`.pull_prefetch.reserved`), so the prefetch goes first (:mod:`.gh_budget`),
-        # and behind the catalog's backfill, which Quick Search waits for.
+        # The walk past them prepares rows a reader may open: speculative GraphQL work,
+        # held by the floor and by speculative work's GraphQL share less what prefetch
+        # reserves for GraphQL status warming (:func:`.pull_prefetch.reserved`), and
+        # behind the catalog's backfill, which Quick Search waits for.
         held = _backfill_first(catalog, listed, coordinator, pulls_set.source) or (
             not gh_budget.admission(
-                ("graphql",), now=now, speculative=True, reserved=pull_prefetch.reserved(now)
+                ("graphql",),
+                now=now,
+                speculative=True,
+                reserved=pull_prefetch.reserved(now, resource="graphql"),
             ).admitted
         )
     if held:
@@ -748,7 +758,7 @@ async def request_preparation(
         )
 
     def busy() -> bool:
-        return held_back() or coordinator.running(key) or coordinator.slot().locked()
+        return held_back() or coordinator.running(key) or coordinator.slot().locked(kind="api")
 
     # A reader's rows do not wait for the walk's: a running background batch is preempted.
     # The slot it may hold is freed by preempting it, so only what else holds work back

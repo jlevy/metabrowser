@@ -1363,12 +1363,12 @@ def test_rate_hold_and_gh_budget_lanes_and_speculative_share(
     # the request saying a reader selected the contributor passes the floor.
     assert not refresh_wanted(repository, ContributorsRefreshRequest(logins=("octocat",)))
 
-    # Above floor, exhausting SPECULATIVE_CORE_PER_HOUR blocks speculative=True while admitting
+    # Above floor, exhausting SPECULATIVE_GRAPHQL_PER_HOUR blocks speculative=True while admitting
     # visible automatic batch (speculative=False)!
     gh_budget.forget()
     now_t = FETCHED_AT + timedelta(seconds=3601)
     with gh_budget.speculative():
-        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=now_t)
+        gh_budget.spent(gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR, now=now_t, resource="graphql")
     assert not refresh_wanted(
         repository, ContributorsRefreshRequest(sample_oids=(OID_ALICE,), speculative=True)
     )

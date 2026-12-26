@@ -216,10 +216,6 @@ class Built:
     head_sha: str
 
     @property
-    def timeline_request(self) -> Path:
-        return self.root / "timeline-request.json"
-
-    @property
     def issue_timeline_request(self) -> Path:
         return self.root / "issue-timeline-request.json"
 
@@ -393,7 +389,7 @@ def _build(root: Path, origin: Origin) -> Built:
         for key, value in install_fake_gh(root, answers).items():
             patch.setenv(key, value)
         ask = {"number": 7, "record_revision": envelope["record_revision"]}
-        assert answer(_post(root, f"{ROUTES}/pull-timeline", ask))["state"] == "complete"
+        assert answer(_post(root, f"{ROUTES}/pull-timeline-refresh", ask))["state"] == "complete"
         window = run_metab(["api", f"{ROUTES}/pulls?state=all&limit=0", "-C", CANONICAL]).payload()
         prepared = _post(
             root,
@@ -417,7 +413,6 @@ def _build(root: Path, origin: Origin) -> Built:
         issue_revision=issue_env["record_revision"],
         head_sha=envelope["record"]["comparison"]["head"],
     )
-    built.timeline_request.write_text(json.dumps(ask), encoding="utf-8")
     built.issue_timeline_request.write_text(json.dumps(issue_tl_ask), encoding="utf-8")
     return built
 
@@ -489,8 +484,6 @@ class Drawn:
 
     def args(self, built: Built) -> list[str]:
         query = self.query(built)
-        if self.route == "pull-timeline":
-            return ["api", f"{ROUTES}/{self.route}", "--data", str(built.timeline_request)]
         if self.route == "issue-timeline":
             return ["api", f"{ROUTES}/{self.route}", "--data", str(built.issue_timeline_request)]
         return ["api", query if query.startswith("/") else f"{ROUTES}/{self.route}?{query}"]
@@ -866,7 +859,13 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
     Drawn(
         "Description Markdown", "PR page", "pull-markdown", _fixed("number=7&part=body"), _markdown
     ),
-    Drawn("Conversation timeline", "PR page", "pull-timeline", _fixed(""), _timeline),
+    Drawn(
+        "Conversation timeline",
+        "PR page",
+        "pull-timeline",
+        lambda built: f"number=7&record_revision={built.revision}",
+        _timeline,
+    ),
     Drawn("PR commits list", "PR page", "pull-commits", _fixed("number=7"), _pull_commits),
     Drawn(
         "PR single-commit comparison",
@@ -954,6 +953,7 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
 # Every other route, and why it draws nothing a reader sees: each starts or reports work.
 JOBS: Final[dict[str, str]] = {
     "pull-refresh": "starts the record's refresh, which reads GitHub and fetches the head",
+    "pull-timeline-refresh": "starts the pull request's Conversation timeline refresh",
     "pull-cores-prepare": "starts a batch of cores, one GraphQL read",
     "pulls-refresh": "starts the catalog's scan, and the scan of every open pull request's status",
     "issues-refresh": "starts the Issues catalog's scan and bounded closed-issue backfill",

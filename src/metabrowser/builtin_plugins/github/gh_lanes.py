@@ -40,9 +40,11 @@ so. A job shared by asks of different lanes serves the most urgent of them where
 (:meth:`.served_pull.ServedPull.refresh` reads its asks), and otherwise the lane it was
 started in, as a job a reader's click only joins keeps its budget.
 
-The lanes are recorded, not yet scheduled by: what is in flight is bounded by the
-coordinator's network slots and the probes' cap, whatever the lane, and ordering them is
-among that plan's tuning.
+The lanes are scheduled by :class:`metabrowser.mirror_refresh.NetworkSlots` via
+:func:`metabrowser.mirror_refresh.slot_priority` (``visible`` -> ``"interactive"``,
+``attended`` -> ``"attended"``, ``prefetch`` -> ``"prefetch"``,
+``background`` -> ``"background"``), so interactive user reads jump ahead of queued
+prefetch and background jobs.
 """
 
 from __future__ import annotations
@@ -52,12 +54,27 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Final, Literal
 
+from metabrowser.mirror_refresh import SlotPriority, slot_priority
+
 type Lane = Literal["visible", "attended", "prefetch", "background"]
 # The lanes, most urgent first; the module docstring says what each holds.
 LANES: Final[tuple[Lane, ...]] = ("visible", "attended", "prefetch", "background")
 
+_LANE_PRIORITY: Final[dict[Lane, SlotPriority]] = {
+    "visible": "interactive",
+    "attended": "attended",
+    "prefetch": "prefetch",
+    "background": "background",
+}
+
 # The lane the work running in this context serves. A task created inside copies it.
 _LANE: ContextVar[Lane] = ContextVar("metabrowser_gh_lane", default="visible")
+
+
+def lane_priority(lane: Lane | None = None) -> SlotPriority:
+    """The :class:`~metabrowser.mirror_refresh.NetworkSlots` priority for *lane* (or current)."""
+
+    return _LANE_PRIORITY[current_lane() if lane is None else lane]
 
 
 @contextmanager
@@ -66,12 +83,14 @@ def serving(lane: Lane) -> Generator[None]:
 
     A scheduler enters it around the start of work no page shows (a job's task copies the
     context when it is created), or around one step of a job that serves another lane than
-    the job was started for, as a catalog page past every reader's prefix does.
+    the job was started for, as a catalog page past every reader's prefix does. Also sets
+    the matching :class:`~metabrowser.mirror_refresh.NetworkSlots` priority.
     """
 
     token = _LANE.set(lane)
     try:
-        yield
+        with slot_priority(_LANE_PRIORITY[lane]):
+            yield
     finally:
         _LANE.reset(token)
 
@@ -82,4 +101,4 @@ def current_lane() -> Lane:
     return _LANE.get()
 
 
-__all__ = ["LANES", "Lane", "current_lane", "serving"]
+__all__ = ["LANES", "Lane", "current_lane", "lane_priority", "serving"]

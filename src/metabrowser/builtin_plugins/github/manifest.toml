@@ -56,10 +56,18 @@ route = "pull-size"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_size_handler"
 methods = ["GET"]
 
-# A selected PR's bounded Conversation projection, held separately from discussion.
+# A selected PR's cached Conversation timeline projection. Reads strictly from disk and
+# memory with zero gh calls; only pull-timeline-refresh contacts GitHub.
 [[data_hook]]
 route = "pull-timeline"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_timeline_handler"
+methods = ["GET"]
+
+# Start or join a coordinator-managed background refresh for a pull request's Conversation
+# timeline. Same-origin POST returns at once and names status_route.
+[[data_hook]]
+route = "pull-timeline-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_timeline_refresh_handler"
 methods = ["POST"]
 
 # One text of a pull request's cached record -- its description or one comment or

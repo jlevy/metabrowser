@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import heapq
 import logging
 import mimetypes
@@ -150,6 +151,12 @@ from metabrowser.git.tree_source import (
     split_git_container_wire,
 )
 from metabrowser.gz_io import ArtifactPath
+from metabrowser.http_caching import (
+    build_scoped_etag,
+    etag_headers,
+    matches_if_none_match,
+    store_tag,
+)
 from metabrowser.inventory_engine.contract import ascii_casefold
 from metabrowser.inventory_rollup import RollupOptions, build_rollup, group_rollup_children
 from metabrowser.invisible_chars import display_segment
@@ -1133,6 +1140,58 @@ def _json(payload: dict[str, Any], *, status_code: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status_code, headers={"cache-control": "no-store"})
 
 
+def _normalized_query(request: Request) -> str:
+    """Canonical query string folded into pinned Git revision ETags."""
+
+    return "&".join(f"{key}={value}" for key, value in sorted(request.query_params.multi_items()))
+
+
+def _git_etag(
+    route: str,
+    subject: GitRevisionSubject,
+    oid: str,
+    request: Request,
+    *extra: str,
+) -> str:
+    """Build a trust-profile-safe scoped ETag for a pinned Git revision route."""
+
+    parts = (
+        route,
+        store_tag(subject.command_target.git_dir),
+        subject.commit_oid,
+        oid,
+        _normalized_query(request),
+        "pinned:inert",
+        *extra,
+    )
+    return build_scoped_etag("\0".join(parts))
+
+
+def _git_etag_headers(etag: str) -> dict[str, str]:
+    """Revalidating private cache headers for pinned Git revision responses."""
+
+    return {**etag_headers(etag), "Cache-Control": "private, no-cache"}
+
+
+def _git_json_etag_response(
+    request: Request,
+    subject: GitRevisionSubject,
+    route: str,
+    oid: str,
+    payload: dict[str, Any],
+    *extra: str,
+) -> Response:
+    """Return a conditional JSON response with a scoped ETag and ``304`` support."""
+
+    body = bytes(JSONResponse(payload).body)
+    digest = hashlib.sha256(body).hexdigest()[:32]
+    etag = _git_etag(route, subject, oid, request, digest, *extra)
+    headers = _git_etag_headers(etag)
+    if matches_if_none_match(request, etag, wildcard=False):
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
+
+
 def git_content_failure_response(exc: GitError) -> JSONResponse:
     """Typed envelope for a Git failure on a pin. No git text, so no local paths.
 
@@ -1282,7 +1341,7 @@ async def git_revision_rollup(
     request: Request,
     subject: GitRevisionSubject,
     options: RollupOptions,
-) -> JSONResponse:
+) -> Response:
     """Bounded directory rollup from recursive blob names and sizes. No mtime."""
 
     try:
@@ -1299,7 +1358,11 @@ async def git_revision_rollup(
         return _json(_object_unavailable_payload(exc), status_code=404)
     wire = path.to_wire()
     if index is None:
-        return _json(
+        return _git_json_etag_response(
+            request,
+            subject,
+            "git-rollup",
+            located.oid,
             {
                 "subject": "git_revision",
                 "root": "",
@@ -1312,7 +1375,7 @@ async def git_revision_rollup(
                 "indexed_files": 0,
                 "max_files": subject.tree_source.max_files,
                 "truncated": True,
-            }
+            },
         )
     # The body is capped by ``options.max_nodes``, so the memo holds a small
     # response, not the per-blob entries it was reduced from.
@@ -1320,7 +1383,9 @@ async def git_revision_rollup(
         ("rollup", wire, options),
         lambda: _git_rollup_payload(index, path, children, options, subject.tree_source.max_files),
     )
-    return _json(payload, status_code=status_code)
+    if status_code != 200:
+        return _json(payload, status_code=status_code)
+    return _git_json_etag_response(request, subject, "git-rollup", located.oid, payload)
 
 
 def _git_rollup_payload(
@@ -1761,11 +1826,15 @@ async def git_revision_tree(
     request: Request,
     subject: GitRevisionSubject,
     tree_filter: TreeFilter,
-) -> JSONResponse:
+) -> Response:
     """List one Git tree. ``entries`` are Git facts; ``tree`` is the SPA nav."""
 
     payload, status = await _git_revision_tree_payload(request, subject, tree_filter)
-    return _json(payload, status_code=status)
+    if status != 200:
+        return _json(payload, status_code=status)
+    return _git_json_etag_response(
+        request, subject, "git-tree", str(payload.get("oid") or subject.tree_oid), payload
+    )
 
 
 @_typed_git_failures
@@ -1774,7 +1843,7 @@ async def git_revision_tree_groups(
     subject: GitRevisionSubject,
     tree_filter: TreeFilter,
     group_by: GroupBy,
-) -> JSONResponse:
+) -> Response:
     """`group_by` on a Git revision: each group's tree, as `git_revision_tree` lists it.
 
     An age split cuts every band at one instant, so the bands partition the file times, and
@@ -1823,7 +1892,8 @@ async def git_revision_tree_groups(
         # The Modified within counts, as the ungrouped tree carries them, so a page that
         # draws the groups when the answer lands has them with the rows.
         grouped["recency_tallies"] = await _git_recency_tallies(status.ages, as_of)
-    return _json(grouped)
+    oid = str(envelope.get("oid") or subject.tree_oid) if envelope is not None else subject.tree_oid
+    return _git_json_etag_response(request, subject, "git-tree-groups", oid, grouped)
 
 
 def _undated_label(ages: object) -> str:
@@ -2130,6 +2200,7 @@ _PREDICATE_PREFIX_BYTES = CONTENT_PREDICATE_MAX_BYTES + 1
 
 async def _windowed_blob_file_response(
     request: Request,
+    subject: GitRevisionSubject,
     source: GitTreeSource,
     entry: GitTreeEntry,
     size: int,
@@ -2137,7 +2208,7 @@ async def _windowed_blob_file_response(
     requested: GitPath,
     wire: str,
     ages: RevisionAges | None,
-) -> JSONResponse:
+) -> Response:
     """``/api/file`` for a blob larger than the pin reads whole.
 
     The filesystem types a large file from its extension and a bounded sniff, then
@@ -2155,7 +2226,13 @@ async def _windowed_blob_file_response(
         payload["ext"] = ext
     if ext in BROWSER_IMAGE_EXTS:
         payload.update({"type": "image", "kind": "image", "views": _views_for_kind("image")})
-        return _json(_with_requested_path(payload, entry, requested, ages))
+        return _git_json_etag_response(
+            request,
+            subject,
+            "git-file",
+            entry.oid,
+            _with_requested_path(payload, entry, requested, ages),
+        )
     offset, limit = _git_text_window(request, entry, ext)
     limit = min(limit, source.max_blob_bytes - offset)
     head, _size = await source.read_blob_window(
@@ -2169,9 +2246,17 @@ async def _windowed_blob_file_response(
     ):
         kind = plugin_magic_kind(head[:SNIFF_PREFIX_BYTES])
         payload.update({"type": "binary", "kind": kind, "views": _views_for_kind(kind)})
-        return _json(_with_requested_path(payload, entry, requested, ages))
+        return _git_json_etag_response(
+            request,
+            subject,
+            "git-file",
+            entry.oid,
+            _with_requested_path(payload, entry, requested, ages),
+        )
     if ext == ".jsonl":
-        return await _windowed_jsonl_response(source, entry, size, payload, requested, wire, ages)
+        return await _windowed_jsonl_response(
+            request, subject, source, entry, size, payload, requested, wire, ages
+        )
     if limit <= 0:
         return _json(
             {
@@ -2202,10 +2287,18 @@ async def _windowed_blob_file_response(
             **_git_frontmatter_envelope(mapping=frontmatter, error=frontmatter_error),
         }
     )
-    return _json(_with_requested_path(payload, entry, requested, ages))
+    return _git_json_etag_response(
+        request,
+        subject,
+        "git-file",
+        entry.oid,
+        _with_requested_path(payload, entry, requested, ages),
+    )
 
 
 async def _windowed_jsonl_response(
+    request: Request,
+    subject: GitRevisionSubject,
     source: GitTreeSource,
     entry: GitTreeEntry,
     size: int,
@@ -2213,7 +2306,7 @@ async def _windowed_jsonl_response(
     requested: GitPath,
     wire: str,
     ages: RevisionAges | None,
-) -> JSONResponse:
+) -> Response:
     """Parse a JSONL blob under the filesystem's parser ceiling, or say it is too large."""
 
     from metabrowser.jsonl_view import _JSONL_PARSE_MAX_BYTES, parse_jsonl_bytes
@@ -2238,7 +2331,13 @@ async def _windowed_jsonl_response(
         ".jsonl", adapter_name
     )
     payload.update({"type": "jsonl", "kind": kind, "views": _views_for_kind(kind), **parsed})
-    return _json(_with_requested_path(payload, entry, requested, ages))
+    return _git_json_etag_response(
+        request,
+        subject,
+        "git-file",
+        entry.oid,
+        _with_requested_path(payload, entry, requested, ages),
+    )
 
 
 def _container_child_payload(
@@ -2272,7 +2371,7 @@ def _container_child_payload(
 @_typed_git_failures
 async def git_revision_file(
     request: Request, session: SourceSession, subject: GitRevisionSubject
-) -> JSONResponse:
+) -> Response:
     """Publish a file envelope only while the requesting pin remains active."""
     try:
         response = await _git_revision_file(request, session, subject)
@@ -2286,7 +2385,7 @@ async def git_revision_file(
 
 async def _git_revision_file(
     request: Request, session: SourceSession, subject: GitRevisionSubject
-) -> JSONResponse:
+) -> Response:
     """File or folder envelope for one GitPath. No ignore state; the time
     of its last commit when the answer for the revision has it (`_with_requested_path`)."""
 
@@ -2315,7 +2414,13 @@ async def _git_revision_file(
             return _json(_NOT_FOUND, status_code=404)
         if kind is None:
             return _json(_NOT_FOUND, status_code=404)
-        return _json(_container_child_payload(entry, wire=wire, inner=inner, path=path, kind=kind))
+        return _git_json_etag_response(
+            request,
+            subject,
+            "git-file",
+            entry.oid,
+            _container_child_payload(entry, wire=wire, inner=inner, path=path, kind=kind),
+        )
     try:
         entry = await subject.tree_source.resolve_path(path)
         if entry is None:
@@ -2337,9 +2442,21 @@ async def _git_revision_file(
                 request_path=path,
                 tally=None if index is None else index.tally(),
             )
-            return _json(_with_requested_path(payload, entry, path, ages))
+            return _git_json_etag_response(
+                request,
+                subject,
+                "git-file",
+                entry.oid,
+                _with_requested_path(payload, entry, path, ages),
+            )
         if entry.is_gitlink:
-            return _json(_with_requested_path(_gitlink_file_payload(entry), entry, path, ages))
+            return _git_json_etag_response(
+                request,
+                subject,
+                "git-file",
+                entry.oid,
+                _with_requested_path(_gitlink_file_payload(entry), entry, path, ages),
+            )
         if not entry.is_blob:
             return _json(_NOT_FOUND, status_code=404)
         source = subject.tree_source
@@ -2356,10 +2473,16 @@ async def _git_revision_file(
                     await asyncio.to_thread(frontmatter_from_bytes, head)
                 ):
                     facts["title"] = title
-            return _json(_with_requested_path(facts, entry, path, ages))
+            return _git_json_etag_response(
+                request,
+                subject,
+                "git-file",
+                entry.oid,
+                _with_requested_path(facts, entry, path, ages),
+            )
         if size > source.max_blob_bytes:
             return await _windowed_blob_file_response(
-                request, source, entry, size, requested=path, wire=wire, ages=ages
+                request, subject, source, entry, size, requested=path, wire=wire, ages=ages
             )
         body = await source.read_blob(entry.path)
     except GitObjectUnavailableError as exc:
@@ -2367,7 +2490,9 @@ async def _git_revision_file(
     except GitBlobTooLargeError as exc:
         return _json(_blob_too_large_payload(exc), status_code=413)
     payload = await _blob_file_payload(entry, body, request)
-    return _json(_with_requested_path(payload, entry, path, ages))
+    return _git_json_etag_response(
+        request, subject, "git-file", entry.oid, _with_requested_path(payload, entry, path, ages)
+    )
 
 
 @_typed_git_failures
@@ -2381,7 +2506,7 @@ async def git_revision_kpress_render(
     source_override: str | None,
     include_toc: Literal["auto", "on", "off"],
     max_bytes: int,
-) -> JSONResponse:
+) -> Response:
     """Render one Git blob through KPress. No mtime; the cache key is the OID."""
 
     try:
@@ -2447,6 +2572,24 @@ async def git_revision_kpress_render(
             )
         content = body.decode("utf-8", "replace")
         logical_size = len(body)
+
+    is_get = getattr(request, "method", "GET") == "GET" and source_override is None
+    response_headers: dict[str, str] = {"cache-control": "no-cache"}
+    if is_get:
+        etag = _git_etag(
+            "git-kpress",
+            subject,
+            entry.oid,
+            request,
+            entry.path.to_wire(),
+            view,
+            profile or "",
+            include_toc,
+            str(max_bytes),
+        )
+        response_headers = _git_etag_headers(etag)
+        if matches_if_none_match(request, etag, wildcard=False):
+            return Response(status_code=304, headers=response_headers)
 
     kind = classify_by_ext(ext) if ext else "text"
     frontmatter = None
@@ -2527,7 +2670,7 @@ async def git_revision_kpress_render(
     detail = envelope.get("frontmatter_error_detail")
     return JSONResponse(
         {**rendered, **({"frontmatter_error_detail": detail} if detail is not None else {})},
-        headers={"cache-control": "no-cache"},
+        headers=response_headers,
     )
 
 
@@ -2542,6 +2685,10 @@ async def git_revision_raw(request: Request, subject: GitRevisionSubject) -> Res
     reaches `unsupported_for_subject` rather than a 404 that would misreport a
     present file as missing. Markdown images need no path form: the link enhancer
     resolves them to GitPath wires in the pinned tree and requests the query form.
+
+    Never emits ``immutable_headers`` on unversioned ``/raw?path=<wire>`` because
+    the same URL can re-serve different content when the pin moves. Uses a scoped
+    revalidating ETag (``private, no-cache``) with ``wildcard=False``.
     """
 
     if "path" in getattr(request, "path_params", {}):
@@ -2559,6 +2706,17 @@ async def git_revision_raw(request: Request, subject: GitRevisionSubject) -> Res
             if followed is None or not followed.is_blob or followed.is_gitlink:
                 return PlainTextResponse("Not found", status_code=404)
             entry = followed
+        size = (
+            entry.size
+            if entry.size is not None
+            else (await subject.tree_source.object_info(entry.oid)).size
+        )
+        etag = _git_etag("git-raw", subject, entry.oid, request, entry.path.to_wire())
+        headers = _git_etag_headers(etag)
+        if size <= subject.tree_source.max_blob_bytes and matches_if_none_match(
+            request, etag, wildcard=False
+        ):
+            return Response(status_code=304, headers=headers)
         body = await subject.tree_source.read_blob(entry.path)
     except GitObjectUnavailableError:
         return PlainTextResponse("Not found", status_code=404)
@@ -2569,7 +2727,7 @@ async def git_revision_raw(request: Request, subject: GitRevisionSubject) -> Res
         content=body,
         # A name that gives no type: the blob's leading bytes may (media_type_from_prefix).
         media_type=media_type or media_type_from_prefix(body) or "application/octet-stream",
-        headers={"cache-control": "no-store"},
+        headers=headers,
     )
 
 

@@ -1046,18 +1046,24 @@ view.
 
 ## Conversation Timeline
 
-`POST pull-timeline` (`pull_timeline.py`) gives Conversation the order of commits,
-comments, and reviews from GitHub’s timeline connection, for a record revision the page
-names. It reads at most `MAX_PAGES` pages of `PAGE_SIZE` events and keeps the projection
-as a `ProviderBlobStore` blob (`kind = 'pull_timeline'`), bound to the inputs it orders
-(`_discussion_revision`): the source, number, reader, base branch, head, and the
-discussion’s identifiers.
+`GET pull-timeline` and `POST pull-timeline-refresh` (`pull_timeline.py`) give
+Conversation the order of commits, comments, and reviews from GitHub’s timeline
+connection, for a record revision the page names.
+`GET pull-timeline` reads strictly from disk and memory with zero `gh` calls and carries
+a scoped `ETag` (`304 Not Modified` on match) plus `refreshing`, `hold`, and
+`last_refresh` state.
+`POST pull-timeline-refresh` starts or joins a single-flight coordinator job in
+`RefreshCoordinator` that honors `ConnectivityCoordinator`, shared persisted rate-limit
+holds, and exponential wall-clock failure backoff, acquires a network slot only around
+GraphQL transport calls, reads at most `MAX_PAGES` pages of `PAGE_SIZE` events, and
+keeps the projection as a `ProviderBlobStore` blob (`kind = 'pull_timeline'`), bound to
+the inputs it orders (`_discussion_revision`): the source, number, reader, base branch,
+head, and the discussion’s identifiers.
 An advance of the base branch keeps it usable; a retarget or a new head needs a new one.
-It answers `complete`, `partial` with a retryable verified prefix, or `unavailable`,
-retryable with `retry_after_s` when the budget held the read, which the page asks again
-after for as long as the budget holds it; it asks for no patch or Git object, and runs
-only after the selected Conversation paints, in a provider slot of its own once any
-metadata refresh settles.
+Verified partial prefixes from early pagination failures persist with `retryable: true`
+instead of being dropped, and upgrades replace them atomically when pagination later
+completes; it asks for no patch or Git object, and the page triggers refreshes only
+while online after the selected Conversation paints and any metadata refresh settles.
 
 ## Native Stacks
 
@@ -1689,7 +1695,8 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `pull-image` | `GET` | An image at either side of the comparison, for its rendered Markdown |
 | `pull-rendered-diff` | `GET` | One changed Markdown, YAML, or JSON file, rendered |
 | `pull-size` | `GET` | The size the comparison pushes, against its merge base, and its patch’s |
-| `pull-timeline` | `POST` | Conversation’s order of commits, comments, and reviews |
+| `pull-timeline` | `GET` | Conversation’s cached order of commits, comments, and reviews |
+| `pull-timeline-refresh` | `POST` | That timeline’s coordinator-managed background refresh |
 | `pull-markdown` | `GET` | One text of the record, or a core preview’s description, rendered inert |
 | `guided-review` | `GET` | One ordered step and its excerpts from the cached PR description and pinned comparison |
 | `pulls` | `GET` | A catalog window, or a search with `q` |

@@ -373,9 +373,18 @@ def test_golden_pull_files_failures(
         assert _after(refused)["last_refresh"]["outcome"] == state
         assert _after(refused)["fetched"] == 249, state
 
-    # The account changed during the pages.
+    # The account changed during the pages (token/config identity changed mid-read).
     session.answer(_with(online, auth=[account(), account(ANOTHER_READER)]))
-    switched = session.post({"number": TREE_PULL, "retry": True})
+    real_read_page = pull_files_refresh._read_page  # pyright: ignore[reportPrivateUsage]
+    with monkeypatch.context() as patched:
+
+        async def _read_page_then_switch(*args: Any, **kwargs: Any) -> Any:
+            result = await real_read_page(*args, **kwargs)
+            patched.setenv("GH_TOKEN", "switched-token")
+            return result
+
+        patched.setattr(pull_files_refresh, "_read_page", _read_page_then_switch)
+        switched = session.post({"number": TREE_PULL, "retry": True})
     assert _after(switched)["last_refresh"]["outcome"] == "account_changed"
     assert _after(switched)["state"] == "stale"
 

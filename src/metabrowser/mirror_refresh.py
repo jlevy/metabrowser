@@ -74,6 +74,7 @@ from collections.abc import (
 )
 from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -122,12 +123,57 @@ FRESHNESS_WINDOW_S: Final = 60.0
 # the store run one at a time (:class:`StoreTurn`), so two lets a list's refresh proceed
 # beside one without letting a burst of requests open unbounded connections to one host.
 MAX_CONCURRENT_REFRESHES: Final = 2
+# Separate bounded slot pool for slow Git transfers (``git fetch`` / mirror refresh) inside
+# :class:`NetworkSlots`, so a slow Git transfer never starves interactive API reads.
+MAX_CONCURRENT_GIT_TRANSFERS: Final = 2
 # Separate bounded slot pool for lightweight repository Pulse/Overview/Activity/Releases/
 # Contributors refreshes. Measured 2026-12-24 on jlevy/metabrowser (mb-gmta): sharing the
 # two primary slots with a cold 32 s ``pulls-refresh`` queued ``contributors-refresh``
 # for 17.6 s and delayed ``activity-refresh``. Two dedicated slots prevent catalog/mirror
 # work from starving visible Pulse tabs while keeping host concurrency tightly bounded.
 MAX_CONCURRENT_PULSE_REFRESHES: Final = 2
+
+type SlotPriority = Literal["interactive", "attended", "prefetch", "background"]
+type SlotKind = Literal["api", "git"]
+type _SlotTier = Literal["selected", "interactive", "attended", "prefetch", "background"]
+SLOT_PRIORITIES: Final[tuple[SlotPriority, ...]] = (
+    "interactive",
+    "attended",
+    "prefetch",
+    "background",
+)
+_SLOT_TIERS: Final[tuple[_SlotTier, ...]] = (
+    "selected",
+    "interactive",
+    "attended",
+    "prefetch",
+    "background",
+)
+# Current task's scheduling priority for :class:`NetworkSlots`. ``None`` means an unmarked
+# ordinary caller (scheduled at ``"attended"`` so explicit ``selected=True`` and
+# ``"interactive"`` user work jump ahead while ``"prefetch"`` and ``"background"`` yield).
+_SLOT_PRIORITY: ContextVar[SlotPriority | None] = ContextVar(
+    "metabrowser_slot_priority", default=None
+)
+
+
+@contextlib.contextmanager
+def slot_priority(priority: SlotPriority) -> Generator[None]:
+    """Run work inside this block at :class:`NetworkSlots` scheduling *priority*."""
+
+    token = _SLOT_PRIORITY.set(priority)
+    try:
+        yield
+    finally:
+        _SLOT_PRIORITY.reset(token)
+
+
+def current_slot_priority() -> SlotPriority:
+    """The active :class:`NetworkSlots` scheduling priority (``"attended"`` if unmarked)."""
+
+    return _SLOT_PRIORITY.get() or "attended"
+
+
 # Pull requests whose refresh may be queued or running at once. Past it a request is
 # refused and starts nothing, since the numbers are request text; the attended one may run
 # one over. Each job takes its turn at the store alone, so they run one after another.
@@ -1037,37 +1083,30 @@ class StoreTurn:
         chosen.turn.set_result(None)
 
 
-class NetworkSlots:
-    """Record waits for a shared provider slot, with bounded priority at handoff."""
+class _SlotPool:
+    """One bounded Tier 3 slot pool with priority handoff and anti-starvation."""
 
-    def __init__(self, value: int = 1) -> None:
+    def __init__(self, value: int) -> None:
         if value < 0:
             raise ValueError("the refresh concurrency limit must be nonnegative")
         self._value = value
-        self._ordinary: deque[asyncio.Future[None]] = deque()
-        self._selected: deque[asyncio.Future[None]] = deque()
-        self._selected_ahead = 0
+        self._waiters: dict[_SlotTier, deque[asyncio.Future[None]]] = {
+            tier: deque() for tier in _SLOT_TIERS
+        }
+        self._preferred_ahead = 0
 
     def locked(self) -> bool:
         return self._value == 0
 
-    async def acquire(self, *, selected: bool = False) -> Literal[True]:
-        asked = time.perf_counter()
-        await self._take(selected=selected)
-        # The request report totals time queued on both automatic and explicit jobs.
-        waiting = event_log.current()
-        waited_ms = (time.perf_counter() - asked) * 1000
-        before = waiting.attrs.get("queued_ms")
-        total = (before if isinstance(before, int | float) else 0.0) + waited_ms
-        waiting.set(queued_ms=round(total, 1))
-        return True
+    def available(self) -> int:
+        return self._value
 
-    async def _take(self, *, selected: bool) -> None:
+    async def take(self, tier: _SlotTier) -> None:
         if not self.locked():
             self._value -= 1
             return
         granted = asyncio.get_running_loop().create_future()
-        waiting = self._selected if selected else self._ordinary
+        waiting = self._waiters[tier]
         waiting.append(granted)
         try:
             await granted
@@ -1082,18 +1121,127 @@ class NetworkSlots:
             raise
 
     def release(self) -> None:
-        for waiting in (self._selected, self._ordinary):
+        for waiting in self._waiters.values():
             while waiting and waiting[0].cancelled():
                 waiting.popleft()
-        preferred = bool(self._selected) and (
-            not self._ordinary or self._selected_ahead < MAX_FIRST_IN_A_ROW
-        )
-        waiting = self._selected if preferred else self._ordinary
-        self._selected_ahead = self._selected_ahead + 1 if preferred and self._ordinary else 0
-        if waiting:
-            waiting.popleft().set_result(None)
-        else:
+        active: list[_SlotTier] = [tier for tier in _SLOT_TIERS if self._waiters[tier]]
+        if not active:
+            self._preferred_ahead = 0
             self._value += 1
+            return
+        chosen: _SlotTier
+        if len(active) == 1:
+            chosen = active[0]
+            self._preferred_ahead = 0
+        elif self._preferred_ahead < MAX_FIRST_IN_A_ROW:
+            chosen = active[0]
+            self._preferred_ahead += 1
+        else:
+            # Anti-starvation: after MAX_FIRST_IN_A_ROW high-priority handoffs ahead of
+            # waiting lower-priority work, grant one lower-priority waiter.
+            chosen = active[-1]
+            self._preferred_ahead = 0
+        self._waiters[chosen].popleft().set_result(None)
+
+
+def _effective_tier(*, selected: bool, priority: SlotPriority | None) -> _SlotTier:
+    if selected:
+        return "selected"
+    if priority is not None:
+        return priority
+    return current_slot_priority()
+
+
+class NetworkSlots:
+    """Tier 3 priority-scheduled network slots with separate bounded API and Git pools.
+
+    Waiters are ordered ``selected > interactive > attended > prefetch > background`` with
+    bounded anti-starvation (:data:`MAX_FIRST_IN_A_ROW`), and slow Git transfer slots
+    (``kind="git"``) never starve interactive API reads (``kind="api"``).
+    """
+
+    def __init__(self, value: int = 1, *, git_value: int | None = None) -> None:
+        if value < 0:
+            raise ValueError("the refresh concurrency limit must be nonnegative")
+        git_limit = value if git_value is None else git_value
+        if git_limit < 0:
+            raise ValueError("the git transfer concurrency limit must be nonnegative")
+        self._pools: dict[SlotKind, _SlotPool] = {
+            "api": _SlotPool(value),
+            "git": _SlotPool(git_limit),
+        }
+
+    def locked(self, *, kind: SlotKind = "api") -> bool:
+        return self._pools[kind].locked()
+
+    def available(self, *, kind: SlotKind = "api") -> int:
+        return self._pools[kind].available()
+
+    async def acquire(
+        self,
+        *,
+        selected: bool = False,
+        priority: SlotPriority | None = None,
+        kind: SlotKind = "api",
+    ) -> Literal[True]:
+        asked = time.perf_counter()
+        tier = _effective_tier(selected=selected, priority=priority)
+        await self._pools[kind].take(tier)
+        # The request report totals time queued on both automatic and explicit jobs.
+        waiting = event_log.current()
+        waited_ms = (time.perf_counter() - asked) * 1000
+        before = waiting.attrs.get("queued_ms")
+        total = (before if isinstance(before, int | float) else 0.0) + waited_ms
+        waiting.set(queued_ms=round(total, 1))
+        return True
+
+    def release(self, *, kind: SlotKind = "api") -> None:
+        self._pools[kind].release()
+
+    def for_kind(
+        self,
+        kind: SlotKind,
+        *,
+        selected: bool = False,
+        priority: SlotPriority | None = None,
+    ) -> SlotLease:
+        """Reusable context manager bound to *kind* (``"api"`` or ``"git"``)."""
+
+        return SlotLease(self, kind=kind, selected=selected, priority=priority)
+
+    async def __aenter__(self) -> None:
+        await self.acquire(kind="api")
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.release(kind="api")
+
+
+class SlotLease:
+    """Reusable async context manager bound to one :class:`NetworkSlots` pool *kind*."""
+
+    def __init__(
+        self,
+        slots: NetworkSlots,
+        *,
+        kind: SlotKind = "api",
+        selected: bool = False,
+        priority: SlotPriority | None = None,
+    ) -> None:
+        self._slots = slots
+        self._kind: SlotKind = kind
+        self._selected = selected
+        self._priority: SlotPriority | None = priority
+
+    def locked(self) -> bool:
+        return self._slots.locked(kind=self._kind)
+
+    async def acquire(self) -> Literal[True]:
+        return await self._slots.acquire(
+            selected=self._selected, priority=self._priority, kind=self._kind
+        )
+
+    def release(self) -> None:
+        self._slots.release(kind=self._kind)
 
     async def __aenter__(self) -> None:
         await self.acquire()
@@ -1110,14 +1258,15 @@ class SelectedSlots:
     entry raises.
     """
 
-    def __init__(self, slots: NetworkSlots) -> None:
+    def __init__(self, slots: NetworkSlots, *, kind: SlotKind = "api") -> None:
         self._slots = slots
+        self._kind: SlotKind = kind
 
     async def __aenter__(self) -> None:
-        await self._slots.acquire(selected=True)
+        await self._slots.acquire(selected=True, kind=self._kind)
 
     async def __aexit__(self, *exc: object) -> None:
-        self._slots.release()
+        self._slots.release(kind=self._kind)
 
 
 class RefreshCoordinator:
@@ -1136,9 +1285,10 @@ class RefreshCoordinator:
         self,
         *,
         limit: int = MAX_CONCURRENT_REFRESHES,
+        git_limit: int | None = None,
         pulse_limit: int = MAX_CONCURRENT_PULSE_REFRESHES,
     ) -> None:
-        self._semaphore = NetworkSlots(limit)
+        self._semaphore = NetworkSlots(limit, git_value=limit if git_limit is None else git_limit)
         self._pulse_semaphore = NetworkSlots(pulse_limit)
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._closed = False
@@ -1299,7 +1449,17 @@ class RefreshCoordinator:
     def selected_slot(self) -> SelectedSlots:
         """Give one selected checkout read the next available provider slot when due."""
 
-        return SelectedSlots(self._semaphore)
+        return SelectedSlots(self._semaphore, kind="api")
+
+    def git_slot(self) -> SlotLease:
+        """One bounded Git transfer slot, isolated from interactive API slots."""
+
+        return self._semaphore.for_kind("git")
+
+    def selected_git_slot(self) -> SelectedSlots:
+        """Give a reader-initiated Git transfer priority within the Git transfer pool."""
+
+        return SelectedSlots(self._semaphore, kind="git")
 
     def pulse_slot(self) -> NetworkSlots:
         """One of the dedicated slots for repository Pulse/Activity/Releases/Contributors jobs.
@@ -1510,10 +1670,12 @@ class StoreSession:
         if self._is_manual_offline():
             return True
         coord = self._coord()
+        if coord is None:
+            return False
         host = self._origin_host()
-        if coord is not None and host is not None:
+        if host is not None:
             return coord.should_defer(host, retry=False) is not None
-        return False
+        return coord.overall_state() in {"offline", "manual_offline"}
 
     # ── What a served pin adds ──────────────────────────────────
 
@@ -1638,6 +1800,17 @@ class StoreSession:
         return {"operation": "refresh", "outcome": result.outcome, "at": result.at}
 
     def _set_result(self, result: RefreshResult) -> None:
+        # R26: keep the first recorded timestamp across consecutive identical offline or
+        # transport failures so repeated failed refreshes do not churn status ETags or
+        # refs memos while nothing in Git changed.
+        if result.outcome in _OUTCOME_CAUSE and not result.swept:
+            previous = self._last_outcome()
+            if (
+                previous is not None
+                and previous["operation"] == "refresh"
+                and previous["outcome"] == result.outcome
+            ):
+                result = RefreshResult(result.outcome, previous["at"])
         self._last_result = result
         self._recorded_with_result = self._recorded
 
@@ -1936,6 +2109,15 @@ class StoreSession:
                     await self._idle_wake.wait()
                     continue
                 wait = max(self._idle_due_in(_monotonic()), IDLE_CHECK_FLOOR_S)
+                coord = self._coord()
+                if coord is not None:
+                    host = self._origin_host()
+                    if host is not None:
+                        hs = coord.host_state(host)
+                        if hs.state == "offline" and hs.next_probe_at is not None:
+                            wait = max(wait, hs.next_probe_at - coord.now_epoch())
+                    elif coord.overall_state() == "offline":
+                        wait = max(wait, STORE_IDLE_REFRESH_S)
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._idle_wake.wait(), timeout=wait)
                 if self._is_manual_offline():
@@ -1994,14 +2176,15 @@ class StoreSession:
         try:
             # The idle fetch is background work: it goes when nothing else waits at the
             # store, holds no network slot, and is cancelled when a reader's job starts
-            # waiting. A reader's or a page's fetch goes first, as a page of code waits on it.
+            # waiting. A reader's or a page's fetch takes a Git transfer slot so slow
+            # ``git fetch`` work never starves interactive API reads (D3: Tier 2 -> Tier 3).
             async with (
                 self._store_turn(
                     lambda: not idle(),
                     background=idle,
                     preempt=partial(self._coordinator.cancel, self.mirror.key),
                 ),
-                contextlib.nullcontext() if idle() else self._coordinator.slot(),
+                contextlib.nullcontext() if idle() else self._coordinator.git_slot(),
             ):
                 # The record just before this attempt, to tell whether another process's
                 # refresh this one may follow rewrote it. Read here so the job has its place
@@ -2200,6 +2383,12 @@ class MirrorSession(StoreSession):
         self._pull_jobs: set[str] = set()
         # The keys of background pull-request jobs not yet promoted; each removes its own.
         self._background_pulls: set[str] = set()
+
+    @property
+    def serving(self) -> bool:
+        """Whether this session runs in resident serve mode (not one-shot CLI)."""
+
+        return self._fetch_on_miss
 
     def pin_switch(self) -> asyncio.Lock:
         """The lock every change of the served pin is made under, this session's own
@@ -2405,7 +2594,7 @@ class MirrorSession(StoreSession):
 
     # ── Refresh ─────────────────────────────────────────────────
 
-    def request_refresh(self, *, for_selection: bool = False) -> RefreshStart:
+    def request_refresh(self, *, for_selection: bool = False, quiet: bool = False) -> RefreshStart:
         """Start a background refresh of the mirror, or join the one running.
 
         A URL selection still waiting, as after a fetch that failed, waits for this one.
@@ -2413,6 +2602,8 @@ class MirrorSession(StoreSession):
         and in a server, when only it is stale, only it is refreshed, which a full queue
         can refuse (``"too_many"``). *for_selection* is the fetch a pin the mirror lacks
         waits for, also used by an explicit refs-list request: the mirror's alone.
+        *quiet* marks an unasked automatic startup refresh so status reports
+        ``refresh_quiet: true`` until a reader explicitly joins it.
         """
 
         now = _now_utc()
@@ -2421,7 +2612,7 @@ class MirrorSession(StoreSession):
         skip_mirror = self._fetch_on_miss and self._pending_selection is None
         if companion_stale and skip_mirror and not self._mirror_stale(now):
             return self.request_companion_refresh("due") or "joined"
-        return self._refresh_mirror(companion_stale=companion_stale)
+        return self._refresh_mirror(companion_stale=companion_stale, quiet=quiet)
 
     def request_commit_fetch(self, *, retry: bool) -> CommitFetchAnswer:
         """Ask for the fetch a commit the mirror lacks waits for.
@@ -2920,6 +3111,19 @@ def refresh_coordinator(app: Any) -> RefreshCoordinator | None:
     return coordinator if isinstance(coordinator, RefreshCoordinator) else None
 
 
+def _startup_offline(session: MirrorSession, connectivity: ConnectivityCoordinator | None) -> bool:
+    """Whether startup must stay quiet and skip doomed fetch jobs (R26)."""
+
+    if connectivity is not None:
+        if connectivity.manual_offline:
+            return True
+        host = session._origin_host()  # pyright: ignore[reportPrivateUsage]
+        if host is not None:
+            return connectivity.host_state(host).state in {"offline", "manual_offline"}
+        return connectivity.overall_state() in {"offline", "manual_offline"}
+    return is_manual_offline()
+
+
 @asynccontextmanager
 async def lifespan_refresh(app: Any) -> AsyncGenerator[None]:
     """Own the refresh coordinator and, when a mirror is served, its session.
@@ -2953,18 +3157,18 @@ async def lifespan_refresh(app: Any) -> AsyncGenerator[None]:
             except Exception:
                 log.warning("could not read the served mirror's freshness", exc_info=True)
             app.state.source_mirror = session
-            manual_offline = (
-                connectivity.manual_offline if connectivity is not None else is_manual_offline()
-            )
+            startup_offline = _startup_offline(session, connectivity)
             # A one-shot command fetches for a waiting selection only when it asks for a
-            # refresh; a server fetches for it at once unless manual offline is active.
-            if config.pending_selection is not None and config.serving and not manual_offline:
+            # refresh; a server skips startup fetches when offline or manual_offline (R26)
+            # and runs automatic stale startup refreshes quietly (quiet=True) when online.
+            if config.pending_selection is not None and config.serving and not startup_offline:
                 session.start_pending_selection()
-            elif config.serving and not manual_offline and session.is_stale():
-                session.request_refresh()
+            elif config.serving and not startup_offline and session.is_stale():
+                session.request_refresh(quiet=True)
             if config.serving:
                 # A one-shot command fetches only what it asks for; a server keeps its
-                # mirror from growing old while no page is visible.
+                # mirror from growing old while no page is visible, and wakes cleanly on
+                # connectivity recovery even after an offline start.
                 idle = asyncio.create_task(
                     session.run_idle_refresh(), name="metabrowser-idle-refresh"
                 )
@@ -2991,10 +3195,12 @@ async def drain_refreshes(app: Any, *, timeout_s: float) -> None:
 
 __all__ = [
     "FRESHNESS_WINDOW_S",
+    "MAX_CONCURRENT_GIT_TRANSFERS",
     "MAX_CONCURRENT_PULSE_REFRESHES",
     "MAX_CONCURRENT_REFRESHES",
     "MAX_FIRST_IN_A_ROW",
     "MAX_PULL_JOBS",
+    "SLOT_PRIORITIES",
     "STORE_FAILURE_BACKOFF_CAP_S",
     "STORE_IDLE_BACKOFF_CAP_S",
     "STORE_IDLE_REFRESH_S",
@@ -3034,9 +3240,13 @@ __all__ = [
     "SelectionRefMovedError",
     "SelectionState",
     "ServedMirror",
+    "SlotKind",
+    "SlotLease",
+    "SlotPriority",
     "StoreFields",
     "StoreSession",
     "StoreTurn",
+    "current_slot_priority",
     "drain_refreshes",
     "follow_served_ref",
     "followed_outcome",
@@ -3047,4 +3257,5 @@ __all__ = [
     "pull_head_number",
     "refresh_coordinator",
     "serve_mirror",
+    "slot_priority",
 ]

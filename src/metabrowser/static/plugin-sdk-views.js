@@ -1531,6 +1531,13 @@
     }
   }
 
+  function blocksRemoteAvatars() {
+    return (
+      global.METABROWSER_SETTINGS?.BLOCK_REMOTE_IMAGES === true ||
+      global.navigator?.onLine === false
+    );
+  }
+
   /**
    * A person, as every page draws one (docs/design-system.md, "Actor Identity"): an
    * avatar's box, then the bold name in the shell's person-name primitive, `.actor-name`.
@@ -1559,14 +1566,15 @@
   function actorIdentity(name, options = {}) {
     const identity = document.createElement("span");
     identity.className = `actor-identity${options.className ? ` ${options.className}` : ""}`;
-    const avatar = safeAvatarUrl(options.avatar);
+    const validAvatar = safeAvatarUrl(options.avatar);
+    const avatar = validAvatar !== null && !blocksRemoteAvatars() ? validAvatar : null;
     const avatarSize =
       typeof options.avatarSize === "number" &&
       Number.isFinite(options.avatarSize) &&
       options.avatarSize > 0
         ? String(Math.round(options.avatarSize))
         : "18";
-    if (avatar !== null || options.placeholder !== false) {
+    if (validAvatar !== null || options.placeholder !== false) {
       const box = document.createElement("span");
       box.className = "actor-avatar";
       box.setAttribute("aria-hidden", "true");
@@ -3460,17 +3468,21 @@
   // whole.
 
   const LINK_PREVIEWS_BUNDLE = "link-previews";
+  /** Cooldown before retrying the link-previews bundle after a transient load failure. */
+  const LINK_CARDS_RETRY_COOLDOWN_MS = 30_000;
   /** Bounds URL parsing work for one link, as the resolver's `MAX_URL_LENGTH` does. */
   const MAX_OUTSIDE_URL_LENGTH = 16 * 1024;
 
   /**
-   * @typedef {{target: MetabrowserLinkPreviewTarget, options: {authorTitle?: string | null}}} PendingLink
+   * @typedef {{target: MetabrowserLinkPreviewTarget, options: {authorTitle?: string | null}, titlesReturned?: boolean}} PendingLink
    * @typedef {{links: Map<Element, PendingLink>, over: (event: Event) => void, out: (event: Event) => void, ref: WeakRef<Element>}} PendingRoot
    * @typedef {{root: Element, anchor: Element, since: number, ended: boolean}} PendingRest
    */
 
   /** @type {"waiting" | "loading" | "loaded" | "failed"} */
   let linkCards = "waiting";
+  /** Monotonic timestamp of the last failed bundle load, for cooldown retries. @type {number | null} */
+  let linkCardsFailedAt = null;
   /** Each root's links, and its listeners, until the bundle loads. @type {WeakMap<Element, PendingRoot>} */
   const pendingRoots = new WeakMap();
   /** Those roots, to hand over. @type {Set<WeakRef<Element>>} */
@@ -3482,6 +3494,32 @@
   const pendingRootOf = new WeakMap();
   /** The pointer's rest on a registered link while the bundle loads. @type {PendingRest | null} */
   let pendingRest = null;
+
+  function linkCardsNow() {
+    return typeof global.performance?.now === "function" ? global.performance.now() : Date.now();
+  }
+
+  function linkCardsInCooldown() {
+    if (linkCards !== "failed") {
+      return false;
+    }
+    if (
+      linkCardsFailedAt !== null &&
+      linkCardsNow() - linkCardsFailedAt >= LINK_CARDS_RETRY_COOLDOWN_MS
+    ) {
+      linkCards = "waiting";
+      linkCardsFailedAt = null;
+      return false;
+    }
+    return true;
+  }
+
+  global.addEventListener?.("online", () => {
+    if (linkCards === "failed") {
+      linkCards = "waiting";
+      linkCardsFailedAt = null;
+    }
+  });
 
   function linkCardRegistry() {
     return linkCards === "loaded" ? (global.MetabrowserLinkPreviews ?? null) : null;
@@ -3536,7 +3574,7 @@
     if (registry !== null) {
       return registry.register(root, anchor, target, mb, options);
     }
-    if (linkCards === "failed" || !namesLinkCard(target)) {
+    if (linkCardsInCooldown() || !namesLinkCard(target)) {
       forgetPreview(anchor);
       return false;
     }
@@ -3730,6 +3768,9 @@
     if (/** @type {PointerEvent} */ (event).pointerType === "touch") {
       return;
     }
+    if (linkCardsInCooldown()) {
+      return;
+    }
     const anchor = pendingAnchorOf(root, event.target);
     if (anchor === null || pendingRest?.anchor === anchor) {
       return;
@@ -3764,9 +3805,9 @@
     }
   }
 
-  /** Load the bundle, once, and hand it every link registered here. */
+  /** Load the bundle, once (with bounded cooldown retry after transient failure), and hand it every link registered here. */
   function loadLinkCards() {
-    if (linkCards !== "waiting") {
+    if (linkCardsInCooldown() || linkCards !== "waiting") {
       return;
     }
     linkCards = "loading";
@@ -3802,15 +3843,32 @@
   /**
    * Hand every link of a root the page still keeps to *registry*, or, with none, since the
    * bundle did not load, give each back the titles its surface handed its card, as a link
-   * the registry turns down gets them (`giveAuthorTitlesBack`).
+   * the registry turns down gets them (`giveAuthorTitlesBack`), while retaining the weak root
+   * registrations so a later hover after cooldown or reconnect can recover cleanly.
    * @param {MetabrowserLinkPreviewsRuntime | null} registry
    */
   function handOverLinkCards(registry) {
     const rest = pendingRest;
     const refs = Array.from(pendingRootRefs);
     pendingRest = null;
-    pendingRootRefs.clear();
     linkCards = registry ? "loaded" : "failed";
+    linkCardsFailedAt = registry ? null : linkCardsNow();
+    if (!registry) {
+      for (const ref of refs) {
+        const root = ref.deref();
+        const state = root && pendingRoots.get(root);
+        if (!root || !state) {
+          pendingRootRefs.delete(ref);
+          continue;
+        }
+        for (const [anchor, link] of state.links) {
+          giveAuthorTitlesBack(anchor);
+          link.titlesReturned = true;
+        }
+      }
+      return;
+    }
+    pendingRootRefs.clear();
     for (const ref of refs) {
       const root = ref.deref();
       const state = root && pendingRoots.get(root);
@@ -3822,12 +3880,16 @@
       root.removeEventListener("pointerout", state.out);
       for (const [anchor, link] of state.links) {
         pendingRootOf.delete(anchor);
-        if (!registry?.register(root, anchor, link.target, mb, link.options)) {
+        if (registry.register(root, anchor, link.target, mb, link.options)) {
+          if (link.titlesReturned) {
+            takeAuthorTitles(anchor, link.options.authorTitle);
+          }
+        } else {
           giveAuthorTitlesBack(anchor);
         }
       }
     }
-    if (registry && rest !== null) {
+    if (rest !== null) {
       registry.rest(rest.anchor, {
         elapsed: global.performance.now() - rest.since,
         ended: rest.ended,

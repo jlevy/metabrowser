@@ -42,7 +42,11 @@
 // from GitHub reaches a class, a style, or markup. The only markup parsed is the shell's own
 // chip group and icons.
 
-import { createComparisonWarmer, diffComparisonLoader } from "./comparison-prefetch.js";
+import {
+  createComparisonWarmer,
+  diffComparisonLoader,
+  pullSizeLoader,
+} from "./comparison-prefetch.js";
 import {
   rateLimitText,
   refreshFailureText,
@@ -1241,6 +1245,8 @@ export function createPullsController(deps, options = {}) {
   let primeHeldCores = false;
   let warming = false;
   let warmPaused = false;
+  /** Wall-clock deadline while a source-wide outage or rate hold pauses viewport core sends. */
+  let warmHoldUntil = 0;
   /** Last settled catalog row, retained across browser suspension. @type {number | null} */
   let warmAfter = null;
   /** @type {string | null} */
@@ -1438,6 +1444,7 @@ export function createPullsController(deps, options = {}) {
     if (live() || ((warming || warmIdentity !== null) && visible() && !disposed)) {
       readAhead = readAhead || (!active() && warming);
       warmPaused = false;
+      warmHoldUntil = 0;
       probeOnWake = true;
       render();
       void poll(!active());
@@ -1487,7 +1494,12 @@ export function createPullsController(deps, options = {}) {
   function pauseCoreQueue(failure) {
     warmPaused = true;
     cancelWarmTimer();
-    if (!coreLive() || shouldPauseRefreshWatch(failure?.outcome ?? "")) {
+    if (shouldPauseRefreshWatch(failure?.outcome ?? "")) {
+      warmHoldUntil = Number.POSITIVE_INFINITY;
+      return;
+    }
+    if (!coreLive()) {
+      warmHoldUntil = failure != null ? Number.POSITIVE_INFINITY : 0;
       return;
     }
     const reset = typeof failure?.reset_at === "string" ? Date.parse(failure.reset_at) : NaN;
@@ -1499,9 +1511,11 @@ export function createPullsController(deps, options = {}) {
         ? Math.max(CORE_BUSY_RETRY_MS, reset - deps.now())
         : warmRetryDelay;
     warmRetryDelay = Math.min(warmRetryDelay * 2, SLOW_POLL_MS);
+    warmHoldUntil = failure != null ? deps.now() + delay : 0;
     warmTimer = deps.schedule(() => {
       warmTimer = null;
       warmPaused = false;
+      warmHoldUntil = 0;
       // Refresh the held generation before retrying revoked or failed demand.
       // This reads local metadata; askIfDue retains provider freshness admission.
       readAhead = readAhead || (!shown && warming);
@@ -1519,6 +1533,7 @@ export function createPullsController(deps, options = {}) {
     passedOverUntil = null;
     warming = true;
     warmPaused = false;
+    warmHoldUntil = 0;
     visibleCoreKey = "";
     visibleCores = [];
     visibleCoreAt = 0;
@@ -2007,7 +2022,20 @@ export function createPullsController(deps, options = {}) {
     visibleCoreKey = key;
     visibleCores = rows;
     visibleCoreAt = 0;
+    // Respect active rate-limit and GitHub outage holds so scrolling does not trigger
+    // `pull-cores-prepare` storms; the updated viewport runs once the hold lifts.
+    const sourceHeld =
+      (warmPaused && deps.now() < warmHoldUntil) ||
+      rateHoldMs(list.envelope, deps.now()) > 0 ||
+      shouldPauseRefreshWatch(list.envelope?.last_refresh?.outcome ?? "");
+    if (sourceHeld) {
+      if (rows.length === 0) {
+        clearCoreWindow();
+      }
+      return;
+    }
     warmPaused = false;
+    warmHoldUntil = 0;
     if (rows.length === 0) {
       clearCoreWindow();
       queueCores();
@@ -2934,6 +2962,7 @@ export function createPullsController(deps, options = {}) {
       rateHoldMs(list.envelope, deps.now()) === 0
     ) {
       warmPaused = false;
+      warmHoldUntil = 0;
     }
     queueCores();
     recheckTail();
@@ -4449,6 +4478,7 @@ export function createPullsController(deps, options = {}) {
       warming = readAhead;
       primeHeldCores = warming;
       warmPaused = false;
+      warmHoldUntil = 0;
       render();
       return poll(true);
     },
@@ -4739,6 +4769,7 @@ export function createPullsController(deps, options = {}) {
     onFocus: wake,
     onOnline() {
       warmPaused = false;
+      warmHoldUntil = 0;
       queueCores();
       arrivalBaseline = null;
       reconnectOnWake = true;
@@ -4767,6 +4798,7 @@ export function createPullsController(deps, options = {}) {
         return;
       }
       warmPaused = false;
+      warmHoldUntil = 0;
       queueCores();
       wake();
     },
@@ -7077,6 +7109,7 @@ export function mountPullsPanel(container, ctx, mb) {
             };
           },
           load: diffComparisonLoader(mb),
+          loadSize: pullSizeLoader(),
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",

@@ -482,64 +482,84 @@ def test_golden_pull_timeline_fetch_and_offline(
     revision = envelope["record_revision"]
     body = tmp_path / "timeline.json"
     body.write_text(json.dumps({"number": 7, "record_revision": revision}), encoding="utf-8")
-    args = ("api", f"{ROUTE}-timeline", "-C", selected, "--data", str(body))
+    read_args = ("api", f"{ROUTE}-timeline?number=7", "-C", selected)
+    refresh_args = ("api", f"{ROUTE}-timeline-refresh", "-C", selected, "--data", str(body))
+    session.blocks.append(
+        "## Cache-only GET reads strictly from disk with zero gh calls before any refresh.\n"
+    )
+    absent = session.run(*read_args)
+    assert absent.exit_code == 0, absent.stderr
+    assert absent.payload() == {
+        "record_revision": revision,
+        "state": "unavailable",
+        "events": [],
+        "refreshing": False,
+        "hold": None,
+        "last_refresh": None,
+    }, session.blocks[-1]
+    assert "gh api graphql timeline" not in session.blocks[-1]
     session.blocks.append(
         "## GitHub reports 1,000 of 5,000 GraphQL points left, under the quarter automatic "
         "work leaves to the reader. The page's own ask for the timeline waits: nothing is "
         "asked of GitHub, and the answer says to ask again in a minute, which the page does "
         "for as long as the budget refuses.\n"
     )
+    reset_at = (datetime.now(UTC) + timedelta(hours=1)).replace(microsecond=0)
     gh_budget.observe(
         {
             "x-ratelimit-limit": "5000",
             "x-ratelimit-remaining": "1000",
-            "x-ratelimit-reset": str(int((datetime.now(UTC) + timedelta(hours=1)).timestamp())),
+            "x-ratelimit-reset": str(int(reset_at.timestamp())),
         },
         resource="graphql",
     )
-    waiting = session.run(*args)
+    waiting = session.run(*refresh_args)
     assert waiting.exit_code == 0, waiting.stderr
-    assert waiting.payload() == {
-        "record_revision": revision,
-        "state": "unavailable",
-        "retryable": True,
-        "retry_after_s": pull_timeline.HELD_RETRY_S,
-        "events": [],
-    }, session.blocks[-1]
+    waiting_payload = waiting.payload()
+    assert waiting_payload["refresh"] == "not_due"
+    assert waiting_payload["timeline"]["state"] == "unavailable"
+    assert waiting_payload["timeline"]["retryable"] is True
+    assert waiting_payload["timeline"]["retry_after_s"] == pull_timeline.HELD_RETRY_S
+    assert waiting_payload["timeline"]["hold"]["reason"] == "below_floor"
     assert "gh api graphql timeline" not in session.blocks[-1]
     gh_budget.forget()
-    session.blocks.append("## With the budget above the floor again, it is read.\n")
-    live = session.run(*args)
+    pull_timeline.forget()
+    session.blocks.append("## With the budget above the floor again, the coordinator reads it.\n")
+    live = session.run(*refresh_args)
     assert live.exit_code == 0, live.stderr
-    assert live.payload() == {
-        "record_revision": revision,
-        "state": "complete",
-        "events": [
-            {
-                "kind": "commit",
-                "oid": first,
-                "subject": "Prepare the fixture",
-                "committed_at": "2026-08-29T00:00:00Z",
-            },
-            {"kind": "comment", "id": comment},
-            {
-                "kind": "commit",
-                "oid": head,
-                "subject": "Address the review",
-                "committed_at": "2026-08-29T01:00:00Z",
-            },
-            {"kind": "review", "id": review},
-        ],
-    }, session.blocks[-1]
+    assert (
+        "status: 202" in live.stdout
+        and f"after: {ROUTE}-timeline?number=7&record_revision={revision}" in live.stdout
+    )
+    expected_events = [
+        {
+            "kind": "commit",
+            "oid": first,
+            "subject": "Prepare the fixture",
+            "committed_at": "2026-08-29T00:00:00Z",
+        },
+        {"kind": "comment", "id": comment},
+        {
+            "kind": "commit",
+            "oid": head,
+            "subject": "Address the review",
+            "committed_at": "2026-08-29T01:00:00Z",
+        },
+        {"kind": "review", "id": review},
+    ]
     session.answer(
         _with(online, api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1})
     )
-    held = session.run(*args)
+    held = session.run(*read_args)
     assert held.exit_code == 0, held.stderr
-    assert held.payload() == live.payload()
+    assert held.payload()["state"] == "complete"
+    assert held.payload()["events"] == expected_events
+    assert held.payload()["refreshing"] is False
     assert "gh api graphql timeline" not in session.blocks[-1]
     unchanged = run_metab(("api", f"{ROUTE}?number=7", "-C", selected))
     assert unchanged.payload() == envelope
     rendered = label_home(Labels().apply("".join(session.blocks)), session.home)
+    # Normalize wall-clock reset_at/at stamps produced by the live clock inside the golden.
+    rendered = rendered.replace(reset_at.strftime("%Y-%m-%dT%H:%M:%SZ"), "<RESET_AT>")
     assert str(tmp_path) not in rendered
     check_golden("cli-github-pull-timeline.txt", operational_once(rendered))

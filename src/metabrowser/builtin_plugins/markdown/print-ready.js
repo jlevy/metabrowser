@@ -39,8 +39,48 @@
 export const PRINT_READY_BOUND_MS = 3000;
 
 /**
+ * Whether *image* points to a remote `http://` or `https://` origin outside the page's own
+ * origin, which will stall or fail when the browser is offline.
+ *
+ * @param {HTMLImageElement} image
+ * @returns {boolean}
+ */
+function isRemoteImage(image) {
+  const raw = image.getAttribute("src") ?? image.src ?? "";
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  if (!lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("//")) {
+    return false;
+  }
+  const pageOrigin =
+    image.ownerDocument?.defaultView?.location?.origin ??
+    globalThis.window?.location?.origin ??
+    null;
+  try {
+    const base =
+      image.ownerDocument?.baseURI ||
+      (pageOrigin && pageOrigin !== "null" ? `${pageOrigin}/` : "https://invalid.example/");
+    const parsed = new URL(trimmed, base);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    if (pageOrigin && pageOrigin !== "null" && parsed.origin === pageOrigin) {
+      return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Make each image in *root* that has not loaded eager, and resolve, with how many it
- * waited for, once each has loaded or failed.
+ * waited for, once each has loaded or failed. When the browser is offline, uncached remote
+ * (`http://` / `https://`) images are skipped so print preview never stalls waiting on
+ * unreachable external hosts.
  *
  * An image that has loaded is left alone: in WebKit, setting `loading` on one that is
  * shown made it blank for the print.
@@ -49,10 +89,16 @@ export const PRINT_READY_BOUND_MS = 3000;
  * @returns {Promise<number>}
  */
 export function loadImagesForPrint(root) {
+  const rootNode = /** @type {Node} */ (root);
+  const doc = "ownerDocument" in root ? (rootNode.ownerDocument ?? null) : null;
+  const offline = (doc?.defaultView?.navigator ?? globalThis.navigator)?.onLine === false;
   /** @type {Promise<void>[]} */
   const pending = [];
   for (const image of /** @type {Iterable<HTMLImageElement>} */ (root.querySelectorAll("img"))) {
     if (image.complete) {
+      continue;
+    }
+    if (offline && isRemoteImage(image)) {
       continue;
     }
     pending.push(

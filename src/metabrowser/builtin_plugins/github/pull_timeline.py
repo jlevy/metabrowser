@@ -1,14 +1,34 @@
-"""A selected pull request's bounded GitHub timeline, separate from its discussion record."""
+"""A selected pull request's bounded GitHub timeline, separate from its discussion record.
+
+Split cleanly into a strictly cache-only read (``GET /api/plugin/github/pull-timeline``)
+and a coordinator-managed background refresh
+(``POST /api/plugin/github/pull-timeline-refresh``).
+
+Reads never invoke ``gh``, never write to disk, and never block HTTP workers. Background
+refreshes run single-flight per ``(source, number)`` in
+:class:`~metabrowser.mirror_refresh.RefreshCoordinator`, acquire a network slot only
+around GraphQL transport calls, honor
+:class:`~metabrowser.connectivity.ConnectivityCoordinator`, shared persisted rate-limit
+holds, and exponential wall-clock failure backoff, and persist verified partial prefixes
+with ``retryable=True`` when pagination stops early on a transient error.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
+import math
 import sqlite3
+import threading
+from collections import OrderedDict
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -25,12 +45,15 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     UnreadableItemError,
     as_dict,
     asked_repository,
+    refresh_outcome_for_error,
+    utc_stamp,
 )
 from metabrowser.builtin_plugins.github.pull_catalog import (
     NewerCatalogError,
     UnknownCatalogError,
     catalog_blob_store,
 )
+from metabrowser.builtin_plugins.github.pull_list import parse_stamp
 from metabrowser.builtin_plugins.github.pull_record import (
     PULL_RECORD_BLOB_KIND,
     PullRecord,
@@ -57,9 +80,14 @@ from metabrowser.builtin_plugins.github.urls import parse_repository_url
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
 from metabrowser.cache.provider_blobs import BlobMeta, select_blob_meta
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
-from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
+from metabrowser.http_caching import build_scoped_etag
+from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, NetworkSlots, RefreshCoordinator
 from metabrowser.objects.common import LinkedEntityRef, ReactionGroup
+
+TIMELINE_ROUTE: Final = "/api/plugin/github/pull-timeline"
+TIMELINE_REFRESH_ROUTE: Final = "/api/plugin/github/pull-timeline-refresh"
 
 # Public timeline samples and the 50/100 request comparison are in the Pulls plan.
 PAGE_SIZE: Final = 100
@@ -77,7 +105,13 @@ PULL_TIMELINE_PROJECTION: Final = provider_format.PULL_TIMELINE_PROJECTION
 # the floor lifts at a reset the page need not know. At most an hour, which the answer's
 # schema and the page both bound it to.
 HELD_RETRY_S: Final = int(FRESHNESS_WINDOW_S)
+# Wall-clock exponential backoff for consecutive transient failures (5 s -> 10 s -> 20 s
+# -> 40 s -> 60 s cap), cleared immediately on connectivity recovery or explicit retry.
+FAILURE_BACKOFF_BASE_S: Final = 5.0
+FAILURE_BACKOFF_CAP_S: Final = float(HELD_RETRY_S)
+_MAX_REFRESH_STATES: Final = 128
 _GRAPHQL_MAX_NUMBER: Final = (1 << 31) - 1
+_RETRYABLE_GH_STATES: Final = frozenset({"network_error", "server_error", "timed_out"})
 
 _TIMELINE_ITEMS_SELECTION: Final = (
     f"""      timelineItems(first: 100, after: $cursor,
@@ -141,6 +175,8 @@ query MetabrowserPullTimeline($owner: String!, $name: String!, $number: Int!, $c
 )
 
 type _Revision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+type RefreshWanted = Literal["due", "not_due", "not_cached"]
+type RefreshStart = Literal["started", "joined", "not_due", "not_cached"]
 
 
 class _Model(BaseModel):
@@ -150,7 +186,7 @@ class _Model(BaseModel):
 class TimelineRequest(_Model):
     number: int = Field(ge=1, le=MAX_PULL_REQUEST_NUMBER)
     record_revision: _Revision
-    cached_only: bool = False
+    retry: bool = False
 
 
 class _Timeline(_Model):
@@ -198,6 +234,96 @@ class _StoredTimeline(_Model):
     timeline: _Timeline
 
 
+class TimelineHold(TypedDict):
+    reason: str
+    until: str | None
+    retry_after_s: int
+
+
+class TimelineLastRefresh(TypedDict):
+    outcome: str
+    message: str | None
+    reset_at: str | None
+    at: str
+
+
+@dataclass(frozen=True, slots=True)
+class _RefreshState:
+    discussion_revision: str
+    outcome: str
+    at: str
+    message: str | None = None
+    reset_at: str | None = None
+    retryable: bool = False
+    consecutive_failures: int = 0
+    backoff_until: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectOutcome:
+    timeline: _Timeline
+    outcome: str
+    message: str | None = None
+    reset_at: str | None = None
+    persist: bool = False
+
+
+# Tier 5 leaf lock protecting in-memory per-PR timeline refresh state and backoff.
+# Never held across I/O or await.
+_STATES_LOCK: Final = threading.Lock()
+_STATES: OrderedDict[tuple[str, str, int], _RefreshState] = OrderedDict()
+
+PULL_TIMELINE_BLOB_KIND: Final = "pull_timeline"
+
+
+def timeline_job_key(source: str, number: int) -> str:
+    """Coordinator job key for one pull request's timeline refresh."""
+
+    return f"{source}:pull:{number}:timeline"
+
+
+def status_route(number: int, record_revision: str | None = None) -> str:
+    """The cache-only GET route that reports how a timeline refresh ended."""
+
+    if record_revision is not None:
+        return f"{TIMELINE_ROUTE}?number={number}&record_revision={record_revision}"
+    return f"{TIMELINE_ROUTE}?number={number}"
+
+
+def forget() -> None:
+    """Clear in-memory timeline refresh state and backoff (for tests)."""
+
+    with _STATES_LOCK:
+        _STATES.clear()
+
+
+def clear_states(home: str, slug: str) -> None:
+    """Drop in-memory timeline refresh state for one cleared repository cache."""
+
+    with _STATES_LOCK:
+        for key in [k for k in _STATES if k[0] == home and k[1] == slug]:
+            _STATES.pop(key, None)
+
+
+def _get_state(home: Path, slug: str, number: int, disc_rev: str) -> _RefreshState | None:
+    key = (str(home), slug, number)
+    with _STATES_LOCK:
+        found = _STATES.get(key)
+        if found is None or found.discussion_revision != disc_rev:
+            return None
+        _STATES.move_to_end(key)
+        return found
+
+
+def _set_state(home: Path, slug: str, number: int, state: _RefreshState) -> None:
+    key = (str(home), slug, number)
+    with _STATES_LOCK:
+        _STATES[key] = state
+        _STATES.move_to_end(key)
+        while len(_STATES) > _MAX_REFRESH_STATES:
+            _STATES.popitem(last=False)
+
+
 def _discussion_revision(record: PullRecord) -> str:
     # Includes the projection version plus PR lifecycle/metadata and comment update
     # timestamps so upgraded caches replace legacy timelines and non-comment changes
@@ -236,6 +362,78 @@ def unavailable(
         retryable=retryable,
         retry_after_s=retry_after_s,
     )
+
+
+def _retry_after_for(until: str | None, now: datetime, default: int = HELD_RETRY_S) -> int:
+    if until is None:
+        return default
+    try:
+        remaining = (parse_stamp(until) - now).total_seconds()
+    except ValueError:
+        return default
+    return max(1, min(3600, math.ceil(remaining)))
+
+
+def _active_hold(
+    home: Path,
+    slug: str,
+    number: int,
+    disc_rev: str,
+    *,
+    retry: bool,
+    now: datetime,
+) -> TimelineHold | None:
+    """Return the active deferral hold blocking a timeline refresh, or ``None``.
+
+    Non-mutating: safe for both cache-only GET envelopes and refresh scheduling checks.
+    Manual offline and GitHub rate-limit holds apply even when *retry* is True.
+    """
+
+    if is_manual_offline():
+        return TimelineHold(reason="manual_offline", until=None, retry_after_s=HELD_RETRY_S)
+
+    rate_until: str | None = gh_budget.held_until(now)
+    persisted = gh_budget.read_persisted_rate_hold(home, slug, now=now)
+    if persisted is not None and (rate_until is None or persisted.reset_at > rate_until):
+        rate_until = persisted.reset_at
+    if rate_until is not None:
+        return TimelineHold(
+            reason="rate_hold",
+            until=rate_until,
+            retry_after_s=_retry_after_for(rate_until, now),
+        )
+
+    if gh_budget.connectivity_would_defer(retry=retry):
+        return TimelineHold(reason="offline", until=None, retry_after_s=HELD_RETRY_S)
+
+    if not retry:
+        admitted = gh_budget.admission(("graphql",), now=now)
+        if not admitted.admitted:
+            return TimelineHold(
+                reason=admitted.reason or "below_floor",
+                until=admitted.until,
+                retry_after_s=HELD_RETRY_S,
+            )
+
+        state = _get_state(home, slug, number, disc_rev)
+        if (
+            state is not None
+            and state.retryable
+            and state.backoff_until is not None
+            and not gh_budget.network_error_recovered(state.outcome, state.at)
+        ):
+            try:
+                if now < parse_stamp(state.backoff_until):
+                    return TimelineHold(
+                        reason=state.outcome,
+                        until=state.backoff_until,
+                        retry_after_s=_retry_after_for(
+                            state.backoff_until, now, default=int(FAILURE_BACKOFF_BASE_S)
+                        ),
+                    )
+            except ValueError:
+                pass
+    return None
 
 
 def _page(
@@ -310,8 +508,16 @@ def _page(
 
 
 async def _project(
-    owner: str, name: str, record: PullRecord, ask: TimelineRequest, *, deadline: float
-) -> _Timeline:
+    home: Path,
+    slug: str,
+    owner: str,
+    name: str,
+    record: PullRecord,
+    ask: TimelineRequest,
+    *,
+    deadline: float,
+    slot: NetworkSlots | None = None,
+) -> _ProjectOutcome:
     events: list[TimelineEvent] = []
     seen: set[tuple[str, str]] = set()
     comment_meta: dict[str, CommentEnrichment] = {}
@@ -319,34 +525,116 @@ async def _project(
     closing_issues: tuple[LinkedEntityRef, ...] = ()
     description_edited_at: str | None = None
     description_reactions: tuple[ReactionGroup, ...] = ()
-    cursor = None
+    cursor: str | None = None
     for _ in range(MAX_PAGES):
         query = _QUERY if cursor is None else _CONTINUATION_QUERY
         try:
             async with asyncio.timeout_at(deadline):
-                data = await gh_graphql(
-                    query,
-                    {"owner": owner, "name": name, "number": ask.number, "cursor": cursor},
-                    max_bytes=MAX_PROVIDER_BYTES,
-                    now=pulls.utc_now(),
-                )
-        except (GhError, TimeoutError) as exc:
-            if isinstance(exc, GhError) and exc.state != "network_error":
-                raise
-            return _Timeline(
-                record_revision=ask.record_revision,
-                state="unavailable" if cursor is None else "partial",
-                events=tuple(events),
-                review_threads=review_threads,
-                closing_issues=closing_issues,
-                comment_meta=comment_meta,
-                description_edited_at=description_edited_at,
-                description_reactions=description_reactions,
-                retryable=True,
+                if slot is not None:
+                    async with slot:
+                        data = await gh_graphql(
+                            query,
+                            {
+                                "owner": owner,
+                                "name": name,
+                                "number": ask.number,
+                                "cursor": cursor,
+                            },
+                            max_bytes=MAX_PROVIDER_BYTES,
+                            now=pulls.utc_now(),
+                        )
+                else:
+                    data = await gh_graphql(
+                        query,
+                        {"owner": owner, "name": name, "number": ask.number, "cursor": cursor},
+                        max_bytes=MAX_PROVIDER_BYTES,
+                        now=pulls.utc_now(),
+                    )
+        except TimeoutError:
+            has_prefix = bool(events)
+            return _ProjectOutcome(
+                timeline=_Timeline(
+                    record_revision=ask.record_revision,
+                    state="partial" if has_prefix else "unavailable",
+                    events=tuple(events),
+                    review_threads=review_threads,
+                    closing_issues=closing_issues,
+                    comment_meta=comment_meta,
+                    description_edited_at=description_edited_at,
+                    description_reactions=description_reactions,
+                    retryable=True,
+                ),
+                outcome="timed_out",
+                message="GitHub timeline request timed out",
+                persist=has_prefix,
             )
-        page, cursor, threads, closing, edited, reactions = _page(
-            data, record, cursor, comment_meta
-        )
+        except GhError as exc:
+            outcome = refresh_outcome_for_error(exc)
+            if exc.state == "rate_limited":
+                now = pulls.utc_now()
+                gh_budget.hold(exc.reset_at, now=now)
+                await asyncio.to_thread(
+                    gh_budget.write_persisted_rate_hold,
+                    home,
+                    slug,
+                    resource="graphql",
+                    reset_at=exc.reset_at,
+                    observed_at=now,
+                    unknown_reset=exc.reset_at is None,
+                )
+                has_prefix = bool(events)
+                return _ProjectOutcome(
+                    timeline=_Timeline(
+                        record_revision=ask.record_revision,
+                        state="partial" if has_prefix else "unavailable",
+                        events=tuple(events),
+                        review_threads=review_threads,
+                        closing_issues=closing_issues,
+                        comment_meta=comment_meta,
+                        description_edited_at=description_edited_at,
+                        description_reactions=description_reactions,
+                        retryable=True,
+                    ),
+                    outcome="rate_limited",
+                    message=str(exc) or "GitHub's API rate limit is exhausted",
+                    reset_at=exc.reset_at,
+                    persist=has_prefix,
+                )
+            if exc.state in _RETRYABLE_GH_STATES:
+                has_prefix = bool(events)
+                return _ProjectOutcome(
+                    timeline=_Timeline(
+                        record_revision=ask.record_revision,
+                        state="partial" if has_prefix else "unavailable",
+                        events=tuple(events),
+                        review_threads=review_threads,
+                        closing_issues=closing_issues,
+                        comment_meta=comment_meta,
+                        description_edited_at=description_edited_at,
+                        description_reactions=description_reactions,
+                        retryable=True,
+                    ),
+                    outcome=outcome,
+                    message=str(exc) or None,
+                    persist=has_prefix,
+                )
+            return _ProjectOutcome(
+                timeline=unavailable(ask),
+                outcome=outcome,
+                message=str(exc) or None,
+                persist=False,
+            )
+        try:
+            page, cursor, threads, closing, edited, reactions = _page(
+                data, record, cursor, comment_meta
+            )
+        except (KeyError, UnreadableItemError, ValueError):
+            return _ProjectOutcome(
+                timeline=unavailable(ask),
+                outcome="unreadable",
+                message="GitHub returned a timeline response that could not be read.",
+                persist=False,
+            )
         if threads and not review_threads:
             review_threads = threads
         if closing and not closing_issues:
@@ -362,38 +650,39 @@ async def _project(
                 events.append(event)
         if cursor is None:
             break
-    return _Timeline(
-        record_revision=ask.record_revision,
-        state="complete" if cursor is None else "partial",
-        events=tuple(events),
-        review_threads=review_threads,
-        closing_issues=closing_issues,
-        comment_meta=comment_meta,
-        description_edited_at=description_edited_at,
-        description_reactions=description_reactions,
+    return _ProjectOutcome(
+        timeline=_Timeline(
+            record_revision=ask.record_revision,
+            state="complete" if cursor is None else "partial",
+            events=tuple(events),
+            review_threads=review_threads,
+            closing_issues=closing_issues,
+            comment_meta=comment_meta,
+            description_edited_at=description_edited_at,
+            description_reactions=description_reactions,
+        ),
+        outcome="succeeded",
+        persist=True,
     )
 
 
-def _current_record(home: Path, slug: str, source: str, ask: TimelineRequest) -> PullRecord | None:
-    record, _, revision = cached_pull_record(home, slug, ask.number)
-    if (
-        isinstance(record, PullRecord)
-        and record.source == source
-        and revision == ask.record_revision
-    ):
-        return record
-    return None
-
-
-PULL_TIMELINE_BLOB_KIND: Final = "pull_timeline"
+def _current_record(
+    home: Path, slug: str, source: str, number: int, record_revision: str | None
+) -> tuple[PullRecord | None, str | None]:
+    record, _, revision = cached_pull_record(home, slug, number)
+    if not isinstance(record, PullRecord) or record.source != source or revision is None:
+        return None, None
+    if record_revision is not None and revision != record_revision:
+        return None, None
+    return record, revision
 
 
 def _read_sidecar(
-    home: Path, slug: str, ask: TimelineRequest, record: PullRecord
+    home: Path, slug: str, record: PullRecord, record_revision: str
 ) -> _Timeline | None:
     found = catalog_blob_store(home, slug).read_bytes(
         PULL_TIMELINE_BLOB_KIND,
-        str(ask.number),
+        str(record.number),
         max_bytes=MAX_SIDECAR_BYTES,
         shared="refuse",
     )
@@ -403,116 +692,316 @@ def _read_sidecar(
         stored = _StoredTimeline.model_validate_json(found.data)
     except ValidationError:
         return None
-    if (
-        stored.timeline.state == "unavailable"
-        or stored.timeline.retryable
-        or stored.discussion_revision != _discussion_revision(record)
+    if stored.timeline.state == "unavailable" or stored.discussion_revision != _discussion_revision(
+        record
     ):
         return None
-    return stored.timeline.model_copy(update={"record_revision": ask.record_revision})
+    if stored.timeline.retryable and not stored.timeline.events:
+        return None
+    return stored.timeline.model_copy(update={"record_revision": record_revision})
 
 
 def _snapshot(
-    home: Path, slug: str, source: str, ask: TimelineRequest
-) -> tuple[PullRecord | None, _Timeline | None]:
-    record = _current_record(home, slug, source, ask)
-    return record, None if record is None else _read_sidecar(home, slug, ask, record)
+    home: Path, slug: str, source: str, number: int, record_revision: str | None
+) -> tuple[PullRecord | None, str | None, _Timeline | None]:
+    record, resolved_rev = _current_record(home, slug, source, number, record_revision)
+    if record is None or resolved_rev is None:
+        return None, None, None
+    return record, resolved_rev, _read_sidecar(home, slug, record, resolved_rev)
+
+
+def _retryable_prefix_count(revision: str, disc_rev: str) -> int | None:
+    prefix = f"{disc_rev}:retryable:"
+    if not revision.startswith(prefix):
+        return None
+    tail = revision[len(prefix) :]
+    return int(tail) if tail.isdigit() else None
 
 
 def _publish(
-    home: Path, slug: str, source: str, ask: TimelineRequest, timeline: _Timeline
-) -> _Timeline:
-    record, cached = _snapshot(home, slug, source, ask)
+    home: Path,
+    slug: str,
+    source: str,
+    number: int,
+    record_revision: str,
+    timeline: _Timeline,
+) -> _Timeline | None:
+    record, _resolved, cached = _snapshot(home, slug, source, number, record_revision)
     if record is None:
-        return unavailable(ask)
-    if cached is not None:
+        return None
+    if cached is not None and not cached.retryable:
+        return cached
+    if cached is not None and timeline.retryable and len(timeline.events) <= len(cached.events):
         return cached
     store = catalog_blob_store(home, slug, source_label=source)
-    entity_key = str(ask.number)
+    entity_key = str(number)
     rec_meta = store.read_meta(PULL_RECORD_BLOB_KIND, entity_key)
     if rec_meta is None:
-        return unavailable(ask)
+        return None
     disc_rev = _discussion_revision(record)
-    stored = _StoredTimeline(discussion_revision=disc_rev, timeline=timeline)
+    # Persist retryable partial prefixes without transient retry_after_s countdowns.
+    persisted_timeline = timeline.model_copy(update={"retry_after_s": None})
+    stored = _StoredTimeline(discussion_revision=disc_rev, timeline=persisted_timeline)
     data = stored.model_dump_json().encode("utf-8")
     if len(data) > MAX_SIDECAR_BYTES:
-        return timeline
+        return persisted_timeline
+
+    blob_revision = (
+        f"{disc_rev}:retryable:{len(persisted_timeline.events)}"
+        if persisted_timeline.retryable
+        else disc_rev
+    )
 
     def still_matches(db: sqlite3.Connection, current: BlobMeta | None) -> bool:
         live_rec = select_blob_meta(db, PULL_RECORD_BLOB_KIND, entity_key)
         if live_rec is None or live_rec.blob_sha256 != rec_meta.blob_sha256:
             return False
-        return not (current is not None and current.revision == disc_rev)
+        if current is None:
+            return True
+        if current.revision == disc_rev:
+            # Never overwrite a final timeline for this discussion revision.
+            return False
+        if persisted_timeline.retryable:
+            existing_count = _retryable_prefix_count(current.revision, disc_rev)
+            if existing_count is not None and len(persisted_timeline.events) <= existing_count:
+                return False
+        return True
 
     committed, _ = store.put(
         PULL_TIMELINE_BLOB_KIND,
         entity_key,
         data,
-        revision=disc_rev,
+        revision=blob_revision,
         reader=record.reader,
         observed_at=record.fetched_at,
-        meta_json=json.dumps({"discussion_revision": disc_rev}, separators=(",", ":")),
+        meta_json=json.dumps(
+            {"discussion_revision": disc_rev, "retryable": bool(persisted_timeline.retryable)},
+            separators=(",", ":"),
+        ),
         precondition=still_matches,
     )
     if not committed:
-        record_after, cached_after = _snapshot(home, slug, source, ask)
+        record_after, _rev_after, cached_after = _snapshot(
+            home, slug, source, number, record_revision
+        )
         if record_after is None:
-            return unavailable(ask)
+            return None
         if cached_after is not None:
             return cached_after
-    return timeline
+    return persisted_timeline
 
 
-async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio.Lock) -> _Timeline:
-    """Read a held projection or verify and cache it through a bounded selected read."""
+def _last_refresh_wire(state: _RefreshState | None) -> TimelineLastRefresh | None:
+    if state is None:
+        return None
+    return TimelineLastRefresh(
+        outcome=state.outcome,
+        message=state.message,
+        reset_at=state.reset_at,
+        at=state.at,
+    )
+
+
+def timeline_envelope(
+    served: ServedPulls | None,
+    coordinator: RefreshCoordinator | None,
+    *,
+    number: int,
+    record_revision: str | None = None,
+    refreshing: bool | None = None,
+) -> dict[str, Any]:
+    """Build the cache-only GET timeline envelope strictly from disk and memory.
+
+    Never invokes ``gh``, never writes to disk, and never blocks on the network.
+    """
+
+    is_refreshing = (
+        refreshing
+        if refreshing is not None
+        else bool(
+            served is not None
+            and coordinator is not None
+            and coordinator.running(timeline_job_key(served.source, number))
+        )
+    )
+    if served is None:
+        return {
+            "record_revision": record_revision,
+            "state": "unavailable",
+            "events": [],
+            "refreshing": False,
+            "hold": None,
+            "last_refresh": None,
+        }
+    home, slug, source = served.home, served.slug, served.source
+    record, resolved_rev, cached = _snapshot(home, slug, source, number, record_revision)
+    if record is None or resolved_rev is None:
+        return {
+            "record_revision": record_revision,
+            "state": "unavailable",
+            "events": [],
+            "refreshing": is_refreshing,
+            "hold": None,
+            "last_refresh": None,
+        }
+    disc_rev = _discussion_revision(record)
+    last_state = _get_state(home, slug, number, disc_rev)
+    last_refresh = _last_refresh_wire(last_state)
+
+    if cached is not None and not cached.retryable:
+        dumped = cached.model_dump(mode="json")
+        return {
+            **dumped,
+            "refreshing": is_refreshing,
+            "hold": None,
+            "last_refresh": last_refresh,
+        }
+
+    now = pulls.utc_now()
+    hold = (
+        None if is_refreshing else _active_hold(home, slug, number, disc_rev, retry=False, now=now)
+    )
+    if cached is not None:
+        # Persisted retryable partial prefix from disk.
+        dumped = cached.model_dump(mode="json")
+        dumped["retryable"] = True
+        if hold is not None:
+            dumped["retry_after_s"] = hold["retry_after_s"]
+        return {
+            **dumped,
+            "refreshing": is_refreshing,
+            "hold": hold,
+            "last_refresh": last_refresh,
+        }
+
+    envelope: dict[str, Any] = {
+        "record_revision": resolved_rev,
+        "state": "unavailable",
+        "events": [],
+        "refreshing": is_refreshing,
+        "hold": hold,
+        "last_refresh": last_refresh,
+    }
+    if hold is not None:
+        envelope["retryable"] = True
+        envelope["retry_after_s"] = hold["retry_after_s"]
+    elif last_state is not None and last_state.retryable and not is_refreshing:
+        envelope["retryable"] = True
+    return envelope
+
+
+def envelope_etag(envelope: Mapping[str, Any]) -> str:
+    """Scoped ETag for ``GET /api/plugin/github/pull-timeline``.
+
+    Omits volatile ``retry_after_s`` countdowns (keeping ``hold.until``) so polling
+    while held or refreshing returns ``304 Not Modified`` until state changes.
+    """
+
+    stable = {key: value for key, value in envelope.items() if key != "retry_after_s"}
+    if isinstance(stable.get("hold"), Mapping):
+        stable["hold"] = {
+            key: value for key, value in stable["hold"].items() if key != "retry_after_s"
+        }
+    digest = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
+    return build_scoped_etag(f"pull-timeline-{digest[:32]}")
+
+
+def timeline_refresh_wanted(served: ServedPulls, ask: TimelineRequest) -> RefreshWanted:
+    """Decide whether a timeline refresh should start now. Blocking and read-only."""
+
+    home, slug, source = served.home, served.slug, served.source
+    record, _resolved, cached = _snapshot(home, slug, source, ask.number, ask.record_revision)
+    if record is None:
+        return "not_cached"
+    if cached is not None and not cached.retryable:
+        return "not_due"
+    if ask.number > _GRAPHQL_MAX_NUMBER:
+        return "not_due"
+    disc_rev = _discussion_revision(record)
+    now = pulls.utc_now()
+    if _active_hold(home, slug, ask.number, disc_rev, retry=ask.retry, now=now) is not None:
+        return "not_due"
+    if not ask.retry:
+        last_state = _get_state(home, slug, ask.number, disc_rev)
+        if (
+            last_state is not None
+            and last_state.outcome != "succeeded"
+            and not last_state.retryable
+        ):
+            return "not_due"
+    return "due"
+
+
+def start_timeline_refresh(
+    served: ServedPulls,
+    coordinator: RefreshCoordinator,
+    ask: TimelineRequest,
+    *,
+    wanted: RefreshWanted,
+) -> RefreshStart:
+    """Start or join the single-flight coordinator job for one PR's timeline."""
+
+    key = timeline_job_key(served.source, ask.number)
+    if coordinator.running(key):
+        return "joined"
+    if wanted != "due":
+        return wanted
+    return coordinator.start(
+        key,
+        partial(refresh_timeline, served, ask, slot=coordinator.slot()),
+        network=False,
+    )
+
+
+async def refresh_timeline(
+    served: ServedPulls,
+    ask: TimelineRequest,
+    *,
+    slot: NetworkSlots | None = None,
+) -> None:
+    """Coordinator-managed background job that fetches and persists a PR's timeline.
+
+    Acquires *slot* strictly around GraphQL transport calls (never across SQLite writes),
+    honors connectivity and persisted rate-limit holds, records wall-clock backoff on
+    transient errors, and persists verified partial prefixes instead of discarding them.
+    """
 
     publication = served.published
     home, slug, source = served.home, served.slug, served.source
-    record, cached = await asyncio.to_thread(_snapshot, home, slug, source, ask)
-    if cached is not None:
-        return cached
-    if ask.cached_only or record is None or ask.number > _GRAPHQL_MAX_NUMBER:
-        return unavailable(ask)
+    record, _resolved, cached = await asyncio.to_thread(
+        _snapshot, home, slug, source, ask.number, ask.record_revision
+    )
+    if record is None or (cached is not None and not cached.retryable):
+        return
+    if ask.number > _GRAPHQL_MAX_NUMBER:
+        return
+    disc_rev = _discussion_revision(record)
     now = pulls.utc_now()
     if (
-        not gh_budget.admission(("graphql",), now=now).admitted
-        or await asyncio.to_thread(gh_budget.read_persisted_rate_hold, home, slug, now=now)
+        await asyncio.to_thread(
+            _active_hold, home, slug, ask.number, disc_rev, retry=ask.retry, now=now
+        )
         is not None
     ):
-        # The page asks for this by itself, once for each revision of the record: automatic
-        # work, held as the budget holds any, and asked for again later. The answer says
-        # when, and the page asks again then for as long as the budget refuses, where a
-        # transient failure is retried once.
-        return unavailable(ask, retryable=True, retry_after_s=HELD_RETRY_S)
-    if gh_budget.connectivity_defer(retry=False):
-        return unavailable(ask, retryable=True, retry_after_s=HELD_RETRY_S)
+        return
+    if gh_budget.connectivity_defer(retry=ask.retry):
+        return
+    repository = parse_repository_url(source)
+    if repository is None:
+        return
+
     deadline = asyncio.get_running_loop().time() + TIMEOUT_S
     try:
-        async with asyncio.timeout_at(deadline):
-            await gate.acquire()
-    except TimeoutError:
-        return unavailable(ask, retryable=True)
-    try:
-        async with asyncio.timeout_at(deadline):
-            record, cached = await asyncio.to_thread(_snapshot, home, slug, source, ask)
-        if cached is not None:
-            return cached
-        if record is None or served.published is not publication:
-            return unavailable(ask)
-        repository = parse_repository_url(source)
-        if repository is None:
-            return unavailable(ask)
-        timeline = await _project(*repository, record, ask, deadline=deadline)
-        if served.published is not publication:
-            return unavailable(ask)
-        if timeline.retryable:
-            # Keep a verified first page for this view without making it a held result.
-            record, cached = await asyncio.to_thread(_snapshot, home, slug, source, ask)
-            return (cached or timeline) if record is not None else unavailable(ask)
-        async with asyncio.timeout_at(deadline):
-            return await run_lock_section(partial(_publish, home, slug, source, ask, timeline))
+        result = await _project(
+            home,
+            slug,
+            *repository,
+            record,
+            ask,
+            deadline=deadline,
+            slot=slot,
+        )
     except (
-        GhError,
         KeyError,
         NewerCatalogError,
         OSError,
@@ -521,23 +1010,119 @@ async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio
         UnreadableItemError,
         ValueError,
         sqlite3.Error,
-    ) as exc:
-        if isinstance(exc, GhError) and exc.state == "rate_limited":
-            await asyncio.to_thread(
-                gh_budget.write_persisted_rate_hold,
-                home,
-                slug,
-                resource="graphql",
-                reset_at=exc.reset_at,
-                observed_at=pulls.utc_now(),
-                unknown_reset=exc.reset_at is None,
+    ):
+        _set_state(
+            home,
+            slug,
+            ask.number,
+            _RefreshState(
+                discussion_revision=disc_rev,
+                outcome="unreadable",
+                at=utc_stamp(pulls.utc_now()),
+                message="Could not read the saved pull request timeline.",
+                retryable=False,
+            ),
+        )
+        return
+
+    if served.published is not publication:
+        return
+
+    if result.persist and result.timeline.state != "unavailable":
+        with contextlib.suppress(
+            NewerCatalogError,
+            OSError,
+            PrivateStorageError,
+            UnknownCatalogError,
+            sqlite3.Error,
+        ):
+            await run_lock_section(
+                partial(
+                    _publish,
+                    home,
+                    slug,
+                    source,
+                    ask.number,
+                    ask.record_revision,
+                    result.timeline,
+                )
             )
-        return unavailable(ask)
-    finally:
-        gate.release()
+    finished = pulls.utc_now()
+    finished_at = utc_stamp(finished)
+    if result.outcome == "succeeded":
+        _set_state(
+            home,
+            slug,
+            ask.number,
+            _RefreshState(
+                discussion_revision=disc_rev,
+                outcome="succeeded",
+                at=finished_at,
+                retryable=False,
+                consecutive_failures=0,
+                backoff_until=None,
+            ),
+        )
+        return
+
+    if result.outcome == "rate_limited":
+        backoff_until = result.reset_at or utc_stamp(finished + timedelta(seconds=HELD_RETRY_S))
+        _set_state(
+            home,
+            slug,
+            ask.number,
+            _RefreshState(
+                discussion_revision=disc_rev,
+                outcome="rate_limited",
+                at=finished_at,
+                message=result.message,
+                reset_at=result.reset_at,
+                retryable=True,
+                consecutive_failures=1,
+                backoff_until=backoff_until,
+            ),
+        )
+        return
+
+    if result.timeline.retryable:
+        prev = _get_state(home, slug, ask.number, disc_rev)
+        failures = (prev.consecutive_failures + 1) if prev is not None else 1
+        delay_s = min(FAILURE_BACKOFF_CAP_S, FAILURE_BACKOFF_BASE_S * (2 ** (failures - 1)))
+        _set_state(
+            home,
+            slug,
+            ask.number,
+            _RefreshState(
+                discussion_revision=disc_rev,
+                outcome=result.outcome,
+                at=finished_at,
+                message=result.message,
+                retryable=True,
+                consecutive_failures=failures,
+                backoff_until=utc_stamp(finished + timedelta(seconds=delay_s)),
+            ),
+        )
+        return
+
+    _set_state(
+        home,
+        slug,
+        ask.number,
+        _RefreshState(
+            discussion_revision=disc_rev,
+            outcome=result.outcome,
+            at=finished_at,
+            message=result.message,
+            retryable=False,
+            consecutive_failures=0,
+            backoff_until=None,
+        ),
+    )
 
 
 __all__ = [
+    "FAILURE_BACKOFF_BASE_S",
+    "FAILURE_BACKOFF_CAP_S",
     "HELD_RETRY_S",
     "MAX_PAGES",
     "MAX_PROVIDER_BYTES",
@@ -547,7 +1132,19 @@ __all__ = [
     "PULL_TIMELINE_BLOB_KIND",
     "PULL_TIMELINE_PROJECTION",
     "TIMEOUT_S",
+    "TIMELINE_REFRESH_ROUTE",
+    "TIMELINE_ROUTE",
+    "TimelineHold",
+    "TimelineLastRefresh",
     "TimelineRequest",
-    "read_timeline",
+    "clear_states",
+    "envelope_etag",
+    "forget",
+    "refresh_timeline",
+    "start_timeline_refresh",
+    "status_route",
+    "timeline_envelope",
+    "timeline_job_key",
+    "timeline_refresh_wanted",
     "unavailable",
 ]

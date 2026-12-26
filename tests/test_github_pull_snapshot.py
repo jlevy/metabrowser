@@ -333,7 +333,14 @@ def test_renamed_and_deleted_documents_keep_each_images_path_and_exact_revision(
             served = client.get(images.sources[alt])
             assert served.status_code == 200, served.text
             assert served.content == content
-            assert served.headers["cache-control"] == "no-store"
+            assert served.headers["cache-control"] == "no-cache"
+            assert "etag" in served.headers
+            assert (
+                client.get(
+                    images.sources[alt], headers={"if-none-match": served.headers["etag"]}
+                ).status_code
+                == 304
+            )
 
     route = envelope["image_route"]
     assert client.get(_image(route, "shared.png", "old")).content == old_image
