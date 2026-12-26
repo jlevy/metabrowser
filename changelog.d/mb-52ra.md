@@ -18,3 +18,5 @@
   be pressed again; `POST /api/plugin/github/cache-clear` answers `409 cache_busy`. A
   refresh that waited for the same reason says to retry in a moment, and does not name
   the command that clears the cache.
+  A reset that another Metabrowser keeps from the saved data’s lock all that time
+  answers `409 cache_busy` too, where it answered `409 cache_unwritable`.
