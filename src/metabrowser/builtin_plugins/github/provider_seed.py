@@ -331,6 +331,21 @@ _struck: OrderedDict[tuple[str, str], tuple[_Signature, int]] = OrderedDict()
 _standing: OrderedDict[tuple[str, str], tuple[object, Candidate | None]] = OrderedDict()
 
 
+def forget_candidates() -> None:
+    """Drop what this process remembers of candidates, as one started now knows none.
+
+    A refusal, a wait, and a stand-in are remembered for the life of a process. A test
+    that runs several commands in one process, each of which is a process of its own
+    to a user, calls this between them.
+    """
+
+    with _remembered_lock:
+        _refused.clear()
+        _deferred.clear()
+        _struck.clear()
+        _standing.clear()
+
+
 def _on_event_loop() -> bool:
     try:
         asyncio.get_running_loop()
@@ -913,6 +928,7 @@ __all__ = [
     "candidates",
     "cleared_at",
     "ensure_born",
+    "forget_candidates",
     "record_reset",
     "stand_in",
 ]

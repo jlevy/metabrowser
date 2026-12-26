@@ -257,10 +257,7 @@ _ONE_MORE_ROW = _a_row(99)
 def _as_a_new_process() -> None:
     """Forget what this process remembers of candidates, as one started now would."""
 
-    provider_seed._refused.clear()  # pyright: ignore[reportPrivateUsage]
-    provider_seed._deferred.clear()  # pyright: ignore[reportPrivateUsage]
-    provider_seed._struck.clear()  # pyright: ignore[reportPrivateUsage]
-    provider_seed._standing.clear()  # pyright: ignore[reportPrivateUsage]
+    provider_seed.forget_candidates()
 
 
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:

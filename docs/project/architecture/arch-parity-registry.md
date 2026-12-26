@@ -89,8 +89,8 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/github/pull-rendered-diff` | covered | `api` | `cli-github-pull-rendered.txt`, `cli-github-pull-rendered-structured.txt`, `cli-github-pull-rendered-views.txt` |
 | `/api/plugin/github/pull-size` | covered | `api` | `cli-github-pull-size.txt` |
 | `/api/plugin/github/pull-comparison` | covered | `api` | `cli-github-pull.tryscript.md`, `cli-github-checkout.txt` |
-| `/api/plugin/github/pulls` | covered | `api` | `cli-github-pulls.tryscript.md`, `cli-github-pulls-refresh.txt`, `cli-github-pulls-backfill.txt`, `cli-github-pulls-other-stores.txt`, `cli-github-pulls-carried.txt` |
-| `/api/plugin/github/pulls-refresh` | covered | `api` | `cli-github-pulls.tryscript.md`, `cli-github-pulls-refresh.txt`, `cli-github-pulls-failures.txt`, `cli-github-pulls-backfill.txt`, `cli-github-pulls-probe.txt`, `cli-github-pull-statuses.txt`, `cli-github-pulls-other-stores.txt`, `cli-github-pulls-carried.txt` |
+| `/api/plugin/github/pulls` | covered | `api` | `cli-github-pulls.tryscript.md`, `cli-github-pulls-refresh.txt`, `cli-github-pulls-backfill.txt`, `cli-github-pulls-other-stores.txt`, `cli-github-pulls-carried.txt`, `cli-github-pulls-read-where-kept.txt` |
+| `/api/plugin/github/pulls-refresh` | covered | `api` | `cli-github-pulls.tryscript.md`, `cli-github-pulls-refresh.txt`, `cli-github-pulls-failures.txt`, `cli-github-pulls-backfill.txt`, `cli-github-pulls-probe.txt`, `cli-github-pull-statuses.txt`, `cli-github-pulls-other-stores.txt`, `cli-github-pulls-carried.txt`, `cli-github-pulls-read-where-kept.txt` |
 | `/api/plugin/github/pull-cores-prepare` | covered | `api` | `cli-github-pulls-refresh.txt` |
 | `/api/plugin/github/stacks` | covered | `api` | `cli-github-stacks.txt` |
 | `/api/plugin/github/stacks-refresh` | covered | `api` | `cli-github-stacks.txt` |
@@ -302,6 +302,7 @@ interaction session and fails when a named function did not execute.
 | `github.pull-statuses` | data | `/api/plugin/github/pull-statuses` | `owned-route` | `metab api '/api/plugin/github/pull-statuses?numbers=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,999' -C https://github.com/octo/demo` | `cli-github-pull-statuses.txt` |
 | `github.provider-store-isolation` | data | `/api/plugin/github/pulls` | `owned-route` | `metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo` | `cli-github-pulls-other-stores.txt` |
 | `github.provider-store-birth` | data | `/api/plugin/github/pulls` | `owned-route` | `metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo` | `cli-github-pulls-carried.txt` |
+| `github.provider-store-unborn` | data | `/api/plugin/github/pulls` | `owned-route` | `metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo` | `cli-github-pulls-read-where-kept.txt` |
 | `github.repo-metadata` | data | `/api/plugin/github/repo-metadata` | `owned-route` | `metab api /api/plugin/github/repo-metadata -C checkout --cache-dir home --config-dir config` | `cli-github-repo-metadata.tryscript.md` |
 | `github.refresh-hold` | data | `/api/plugin/github/repo-metadata` | `owned-route` | `metab api /api/plugin/github/repo-metadata -C checkout --cache-dir home --config-dir config` | `cli-github-repo-metadata.tryscript.md` |
 | `github.contributors` | data | `/api/plugin/github/contributors` | `owned-route` | `metab api /api/plugin/github/contributors -C checkout --cache-dir home --config-dir config` | `cli-github-contributors.tryscript.md` |

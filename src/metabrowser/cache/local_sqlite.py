@@ -1948,7 +1948,10 @@ class LocalSqlitePool:
                     current = os.lstat(obs.path)
                     if (current.st_dev, current.st_ino) != (obs.main.dev, obs.main.ino):
                         raise OSError(errno.ESTALE, "the database changed while it was opened")
-                except (sqlite3.Error, OSError):
+                except (sqlite3.Error, OSError) as exc:
+                    # The copy below is this read's answer, as before; why it was needed
+                    # is worth a line to whoever asks why a read took one.
+                    log.debug("a log nobody owns was not read where it stands: %r", exc)
                     if standing is not None:
                         _close_reader_cleanly(standing)
                         standing = None

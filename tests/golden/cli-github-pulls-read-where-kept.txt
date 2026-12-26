@@ -1,0 +1,243 @@
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 40 cached PRs
+--- stderr ---
+cloning https://github.com/octo/demo into <HOME>
+cloned https://github.com/octo/demo in 0.0 s
+--- body ---
+{}
+--- gh ---
+gh auth status
+gh api repos/octo/demo --jq .size
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=all cursor=start
+## The list above now stands where a release before provider stores kept it, this build has never opened the repository, and the repository's cache refuses every write, as on a volume mounted read-only.
+## The clock moves on 3600 s, to 2026-09-17T13:00:00Z.
+## A read answers the earlier version's rows from where that version keeps them.
+# metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=2
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:octo-reader",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  },
+  "total": 40,
+  "repository_total": 40,
+  "filter_totals": {
+    "all": 40,
+    "open": 40,
+    "closed": 0
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 40,
+  "generation": "<CATALOG_EPOCH_1>:0",
+  "fetched": 40,
+  "complete": true,
+  "truncated": false,
+  "limit": 2,
+  "next_after": 39,
+  "rows": [
+    {
+      "type": "pull-request",
+      "id": "40",
+      "href": "/pull/40",
+      "title": "Work item 40",
+      "updated_at": "2026-09-17T08:40:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 40,
+      "state": "open",
+      "created_at": "2026-09-17T08:40:00Z",
+      "closed_at": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-40",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
+    },
+    {
+      "type": "pull-request",
+      "id": "39",
+      "href": "/pull/39",
+      "title": "Work item 39",
+      "updated_at": "2026-09-17T08:39:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 39,
+      "state": "open",
+      "created_at": "2026-09-17T08:39:00Z",
+      "closed_at": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-39",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
+    }
+  ],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 3,
+    "response_body_bytes": 36044
+  }
+}
+--- stderr ---
+--- gh ---
+## A refresh could keep no page of the list, so it asks GitHub for none of it, and says why. The scan of statuses it starts asks for its first page, as in any cache that refuses writes, and keeps none. The rows stay.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 1
+--- stdout ---
+status: 202 started
+status: 200 cache_unwritable, 40 cached PRs
+--- stderr ---
+Error: the refresh ended with cache_unwritable
+--- body ---
+{"retry": true}
+--- gh ---
+gh api graphql statuses cursor=start
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=0
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:octo-reader",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "cache_unwritable",
+    "message": "the pull-request list could not be written to the cache: An entry in the Metabrowser storage directory cannot be verified as private to the current user: permission was denied while creating it. Make sure the current user can write to the directory that holds it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. To clear the GitHub cache of octo/demo, run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, then retry",
+    "reset_at": null,
+    "at": "2026-09-17T13:00:00Z"
+  },
+  "total": 40,
+  "repository_total": 40,
+  "filter_totals": {
+    "all": 40,
+    "open": 40,
+    "closed": 0
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 40,
+  "generation": "<CATALOG_EPOCH_1>:0",
+  "fetched": 40,
+  "complete": true,
+  "truncated": false,
+  "limit": 0,
+  "next_after": null,
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 3,
+    "response_body_bytes": 36044
+  }
+}
+--- stderr ---
+--- gh ---
+## This build's store holds: (no store)
+## The entries of the earlier version's store that all of the above wrote, replaced, created, or removed:
+(none)
+## The cache can be written again. The next read carries the list, and the last refresh is still the one that was refused.
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=0
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:octo-reader",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "cache_unwritable",
+    "message": "the pull-request list could not be written to the cache: An entry in the Metabrowser storage directory cannot be verified as private to the current user: permission was denied while creating it. Make sure the current user can write to the directory that holds it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. To clear the GitHub cache of octo/demo, run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, then retry",
+    "reset_at": null,
+    "at": "2026-09-17T13:00:00Z"
+  },
+  "total": 40,
+  "repository_total": 40,
+  "filter_totals": {
+    "all": 40,
+    "open": 40,
+    "closed": 0
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 40,
+  "generation": "<CATALOG_EPOCH_1>:0",
+  "fetched": 40,
+  "complete": true,
+  "truncated": false,
+  "limit": 0,
+  "next_after": null,
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 3,
+    "response_body_bytes": 36044
+  }
+}
+--- stderr ---
+--- gh ---
+## This build's store holds: catalog.sqlite3
+## And of the earlier version's store, since the cache could be written:
+(none)

@@ -23,9 +23,10 @@ import io
 import json
 import os
 import sqlite3
+import stat
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import replace
 from datetime import timedelta
 from itertools import count
@@ -1066,6 +1067,107 @@ def test_golden_pull_list_carried_from_an_earlier_versions_store(
     rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
     check_golden("cli-github-pulls-carried.txt", rendered)
+
+
+@contextlib.contextmanager
+def _refusing_writes(directory: Path) -> Generator[None]:
+    """*directory* and all below it without a write bit, as on a volume mounted read-only."""
+
+    modes = {
+        entry: stat.S_IMODE(entry.lstat().st_mode)
+        for entry in (directory, *directory.rglob("*"))
+        if not entry.is_symlink()
+    }
+    for entry, mode in modes.items():
+        entry.chmod(mode & ~0o222)
+    try:
+        yield
+    finally:
+        for entry, mode in modes.items():
+            entry.chmod(mode)
+
+
+def test_golden_pull_list_read_where_an_earlier_version_keeps_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """A cache that refuses writes shows the list an earlier version saved in it.
+
+    This build's store is one it has never opened, and in a cache it may not write it
+    cannot make one. The version before read its list from the store it wrote, so this
+    one answers from that store's catalog where it stands, and writes nothing. A refresh
+    could keep no page of the list, so it asks GitHub for none of it and says why. Once
+    the cache can be written the next read carries the list, and the earlier version's
+    store is compared entry by entry, by inode, modification time, and bytes.
+    """
+
+    require_mode_denials()
+    session = _Session(tmp_path, monkeypatch, pull_origin)
+    slug = origin_identity(CANONICAL).slug
+    own = session.home / source_pulls_directory(slug)
+    online = scenario(session.origin)
+    items = [generated_item(number) for number in range(40, 0, -1)]
+    session.answer({**online, "api": {**online["api"], **catalog_entries(items)}})
+    fetched = _after(session.post({}, summarize=True))
+    assert (fetched["last_refresh"]["outcome"], fetched["fetched"]) == ("succeeded", 40)
+
+    earlier = hand_store_to(session.home, slug, legacy_pulls_directory(slug))
+    session.say(
+        "The list above now stands where a release before provider stores kept it, this "
+        "build has never opened the repository, and the repository's cache refuses every "
+        "write, as on a volume mounted read-only."
+    )
+    session.advance(3600)
+    with _refusing_writes(session.home / source_directory(slug)):
+        theirs = snapshot(earlier)
+        session.say("A read answers the earlier version's rows from where that version keeps them.")
+        first = session.get("?limit=2")
+        assert first.exit_code == 0, first.stderr
+        shown = first.payload()
+        assert (shown["state"], shown["fetched"]) == ("stale", 40)
+        assert shown["fetched_at"] == fetched["fetched_at"]
+        assert _numbers(first) == [40, 39]
+        assert logged_gh_calls(tmp_path) == []
+
+        session.say(
+            "A refresh could keep no page of the list, so it asks GitHub for none of it, "
+            "and says why. The scan of statuses it starts asks for its first page, as in "
+            "any cache that refuses writes, and keeps none. The rows stay."
+        )
+        refused = session.post({"retry": True}, summarize=True)
+        assert refused.exit_code == 1
+        assert "catalog" not in session.blocks[-1].rsplit("--- gh ---\n", 1)[1]
+        kept = session.get("?limit=0").payload()
+        assert kept["last_refresh"]["outcome"] == "cache_unwritable"
+        assert (kept["state"], kept["fetched"], kept["fetched_at"]) == (
+            "stale",
+            40,
+            fetched["fetched_at"],
+        )
+        session.say(f"This build's store holds: {_kept_in(own)}")
+        assert _kept_in(own) == "(no store)"
+        session.say(
+            "The entries of the earlier version's store that all of the above wrote, "
+            "replaced, created, or removed:"
+        )
+        session.blocks.append(f"{_changed(theirs, snapshot(earlier))}\n")
+        assert snapshot(earlier) == theirs
+
+    theirs = snapshot(earlier)
+    session.say(
+        "The cache can be written again. The next read carries the list, and the last "
+        "refresh is still the one that was refused."
+    )
+    carried = session.get("?limit=0").payload()
+    assert (carried["state"], carried["fetched"]) == ("stale", 40)
+    session.say(f"This build's store holds: {_kept_in(own)}")
+    assert _kept_in(own) == Path(source_pulls_catalog(slug)).name
+    session.say("And of the earlier version's store, since the cache could be written:")
+    session.blocks.append(f"{_changed(theirs, snapshot(earlier))}\n")
+    assert snapshot(earlier) == theirs
+
+    rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
+    assert str(tmp_path) not in rendered and str(session.home) not in rendered
+    check_golden("cli-github-pulls-read-where-kept.txt", rendered)
 
 
 def test_golden_pull_list_beside_another_versions_store(
