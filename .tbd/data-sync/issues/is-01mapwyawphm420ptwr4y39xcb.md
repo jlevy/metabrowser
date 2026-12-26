@@ -3,9 +3,9 @@ type: is
 id: is-01mapwyawphm420ptwr4y39xcb
 title: "Cache isolation Phase 3: birth and seeding from an older catalog on disk"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 7
+version: 8
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,8 +13,12 @@ parent_id: is-01mappvjc20vbekjgag0p1wmgm
 hold: null
 hold_until: null
 created_at: 2026-12-25T15:26:05.206Z
-updated_at: 2026-12-26T00:50:05.636Z
+updated_at: 2026-12-26T01:06:51.004Z
 started_at: 2026-12-25T20:27:45.316Z
+closed_at: 2026-12-26T01:06:51.003Z
+close_reason: Merged in https://github.com/jlevy/metabrowser/pull/1236
+resolution: null
+duplicate_of: null
 ---
 As specified in docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md, Implementation Plan.
 

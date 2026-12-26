@@ -3,9 +3,9 @@ type: is
 id: is-01mapwy92qpgp6vrqs39d63vzp
 title: "Cache isolation Phase 1: format-keyed provider paths, so no build meets another's catalog"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 4
+version: 5
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,8 +13,12 @@ parent_id: is-01mappvjc20vbekjgag0p1wmgm
 hold: null
 hold_until: null
 created_at: 2026-12-25T15:26:03.351Z
-updated_at: 2026-12-25T20:29:02.957Z
+updated_at: 2026-12-26T01:06:48.398Z
 started_at: 2026-12-25T20:27:45.061Z
+closed_at: 2026-12-26T01:06:48.398Z
+close_reason: Merged in https://github.com/jlevy/metabrowser/pull/1236
+resolution: null
+duplicate_of: null
 ---
 As specified in docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md, Implementation Plan.
 
