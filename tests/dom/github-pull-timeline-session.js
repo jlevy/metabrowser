@@ -36,6 +36,7 @@ const firstCommit = "0123456789".repeat(4);
 const lastCommit = "abcdef0123".repeat(4);
 const wideId = "9007199254740993";
 const timelineRoute = "/api/plugin/github/pull-timeline";
+const timelineRefreshRoute = "/api/plugin/github/pull-timeline-refresh";
 
 function fixture(state = "current") {
   const envelope = structuredClone(recorded.current.body);
@@ -54,9 +55,11 @@ function fixture(state = "current") {
   return envelope;
 }
 
-const response = (body, status = 200) => ({
+const response = (body, status = 200, etag = null) => ({
   status,
-  headers: { get: () => null },
+  headers: {
+    get: (name) => (String(name).toLowerCase() === "etag" ? etag : null),
+  },
   json: async () => body,
 });
 
@@ -65,7 +68,9 @@ function mount(mountPullPage, envelope, how = {}) {
   const timers = new Map();
   const marks = [];
   const timelines = [];
+  const refreshes = [];
   const markdown = [];
+  const listeners = new Map();
   let current = envelope;
   let finishRefresh;
   globalThis.document = {
@@ -77,6 +82,12 @@ function mount(mountPullPage, envelope, how = {}) {
   };
   globalThis.window = {
     location: { pathname: "/pull/7" },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) {
+        listeners.set(type, new Set());
+      }
+      listeners.get(type).add(fn);
+    },
     setTimeout(callback, delay) {
       const id = Symbol();
       timers.set(id, { callback, delay });
@@ -104,15 +115,19 @@ function mount(mountPullPage, envelope, how = {}) {
       return { body: { firstElementChild: null } };
     }
   };
-  globalThis.fetch = async (route, options) => {
-    if (route === timelineRoute) {
-      assert.equal(options.method, "POST");
-      assert.equal(options.headers["content-type"], "application/json");
-      const request = JSON.parse(options.body);
+  globalThis.fetch = async (route, options = {}) => {
+    const parsed = new URL(String(route), "http://localhost");
+    if (parsed.pathname === timelineRoute) {
+      assert.equal(options.method, "GET");
+      const request = {
+        number: Number(parsed.searchParams.get("number")),
+        record_revision: parsed.searchParams.get("record_revision"),
+      };
       marks.push("timeline request");
       return new Promise((finish) =>
         timelines.push({
           request,
+          etagSent: options.headers?.["if-none-match"] ?? null,
           signal: options.signal,
           answer: (
             state,
@@ -120,15 +135,63 @@ function mount(mountPullPage, envelope, how = {}) {
             revision = request.record_revision,
             retryable = false,
             retryAfterS = null,
+            { refreshing = false, etag = null } = {},
           ) =>
             finish(
-              response({
-                state,
-                events,
-                record_revision: revision,
-                ...(retryable ? { retryable } : {}),
-                ...(retryAfterS === null ? {} : { retry_after_s: retryAfterS }),
-              }),
+              response(
+                {
+                  state,
+                  events,
+                  record_revision: revision,
+                  refreshing,
+                  hold: null,
+                  last_refresh: null,
+                  ...(retryable ? { retryable } : {}),
+                  ...(retryAfterS === null ? {} : { retry_after_s: retryAfterS }),
+                },
+                200,
+                etag,
+              ),
+            ),
+          answer304: (etag = null) => finish(response(null, 304, etag)),
+        }),
+      );
+    }
+    if (parsed.pathname === timelineRefreshRoute) {
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers["content-type"], "application/json");
+      const request = JSON.parse(options.body);
+      marks.push("timeline refresh");
+      return new Promise((finish) =>
+        refreshes.push({
+          request,
+          signal: options.signal,
+          answer: (
+            refresh,
+            state,
+            events,
+            revision = request.record_revision,
+            retryable = false,
+            retryAfterS = null,
+          ) =>
+            finish(
+              response(
+                {
+                  refresh,
+                  timeline: {
+                    state,
+                    events,
+                    record_revision: revision,
+                    refreshing: refresh === "started" || refresh === "joined",
+                    hold: null,
+                    last_refresh: null,
+                    ...(retryable ? { retryable } : {}),
+                    ...(retryAfterS === null ? {} : { retry_after_s: retryAfterS }),
+                  },
+                  status_route: `${timelineRoute}?number=${request.number}&record_revision=${revision}`,
+                },
+                refresh === "started" || refresh === "joined" ? 202 : 200,
+              ),
             ),
         }),
       );
@@ -177,8 +240,14 @@ function mount(mountPullPage, envelope, how = {}) {
     marks,
     markdown,
     timelines,
+    refreshes,
     body: () => container.querySelector(".github-pull-body"),
     note: () => container.querySelector(".github-pull-note"),
+    dispatch(type) {
+      for (const fn of listeners.get(type) ?? []) {
+        fn();
+      }
+    },
     frame() {
       const ready = [...frames.values()];
       frames.clear();
@@ -251,10 +320,10 @@ async function run() {
     { kind: "commit", oid: lastCommit, subject: "Last commit", committed_at: null },
     { kind: "commit", oid: "https://example.com/", subject: "Invalid ID" },
   ];
-  const cachedOnly = { number: 7, record_revision: firstRevision, cached_only: true };
 
-  // The conversation paints at once, reading no commits; the commits that answer once it is
-  // shown go after everything it painted, in their order, with every painted node in place.
+  // The conversation paints at once, reading no commits; the cache GET misses, triggers
+  // POST pull-timeline-refresh, polls GET with ETag (backing off on 304), and appends
+  // late commits after everything painted with every painted node in place.
   const session = mount(mountPullPage, fixture());
   await session.handle.ready;
   await settle();
@@ -273,16 +342,40 @@ async function run() {
   session.frame();
   assert.equal(session.timelines.length, 0, "the useful Conversation paints first");
   session.frame();
-  const [first] = session.timelines;
+  const [firstGet] = session.timelines;
   // Commits join a conversation already shown without a routine header note.
   assert.equal(placed.querySelector(".spinner"), null);
   assert.equal(session.note().hidden, true);
-  assert.deepEqual(first.request, { number: 7, record_revision: firstRevision });
+  assert.deepEqual(firstGet.request, { number: 7, record_revision: firstRevision });
+  assert.equal(session.refreshes.length, 0, "GET runs before any POST refresh");
   assert.ok(
     session.marks.indexOf("githubPull:conversationReady") <
       session.marks.indexOf("timeline request"),
   );
-  first.answer("partial", events);
+  firstGet.answer("unavailable", [], firstRevision, false, null, { etag: '"tl-1"' });
+  await settle();
+  session.frame();
+  session.frame();
+  assert.equal(
+    session.refreshes.length,
+    1,
+    "cache miss online triggers POST pull-timeline-refresh",
+  );
+  assert.deepEqual(session.refreshes[0].request, { number: 7, record_revision: firstRevision });
+  session.refreshes[0].answer("started", "unavailable", []);
+  await settle();
+  assert.ok(session.hasTimer(1000), "polls GET after 202 started");
+  session.timer(1000);
+  await settle();
+  assert.equal(session.timelines.length, 2);
+  assert.equal(session.timelines[1].etagSent, '"tl-1"', "poll sends If-None-Match");
+  session.timelines[1].answer304('"tl-1"');
+  await settle();
+  assert.ok(session.hasTimer(2000), "304 backs off polling delay");
+  session.timer(2000);
+  await settle();
+  assert.equal(session.timelines.length, 3);
+  session.timelines[2].answer("partial", events, firstRevision, false, null, { etag: '"tl-2"' });
   await settle();
   assert.equal(session.note().hidden, true);
   const appended = order(placed);
@@ -328,14 +421,14 @@ async function run() {
   assert.equal(placed.children[2].querySelector(".github-pull-commit-actor"), null);
   session.frame();
   session.frame();
-  assert.equal(session.timelines.length, 1, "a held projection is not read again");
+  assert.equal(session.timelines.length, 3, "a held projection is not read again");
 
   // The last published result is still shown if this exact record starts refreshing.
   session.replace({ ...fixture(), refreshing: true });
   session.timer(SLOW_POLL_MS);
   await settle();
   assert.deepEqual(order(placed), interleaved);
-  assert.equal(session.timelines.length, 1);
+  assert.equal(session.timelines.length, 3);
   // A changed record keeps the rows it shows, and its same texts, until its own answers.
   session.replace({ ...fixture(), record_revision: nextRevision });
   session.timer(FAST_POLL_MS);
@@ -344,7 +437,7 @@ async function run() {
   assert.equal(placed.children[0].querySelector(".metabrowser-kpress-host"), heldDescription);
   session.frame();
   session.frame();
-  const replacement = session.timelines[1];
+  const replacement = session.timelines[3];
   assert.equal(replacement.request.record_revision, nextRevision);
   // A held response from the prior revision may still resolve after its abort.
   session.replace(fixture());
@@ -356,7 +449,7 @@ async function run() {
   assert.deepEqual(order(placed), interleaved);
   session.frame();
   session.frame();
-  const departing = session.timelines[2];
+  const departing = session.timelines[4];
   assert.equal(departing.request.record_revision, firstRevision);
   // Its answer removes what it no longer has, and moves nothing else.
   departing.answer("complete", [commit]);
@@ -365,6 +458,7 @@ async function run() {
     order(placed),
     interleaved.filter((part) => !["Last commit", "Some commits may be missing."].includes(part)),
   );
+  assert.equal(session.refreshes.length, 1, "complete GET hit triggers zero POST refreshes");
   window.location.pathname = "/pull/7/files";
   session.handle.setTab("files");
   assert.equal(placed.querySelector(".github-pull-commit"), null);
@@ -381,8 +475,9 @@ async function run() {
     enriched.timelines[0].answer("partial", [commit], firstRevision, true);
     await settle();
     assert.equal(enriched.body().querySelector(".github-pull-commit-actor"), null);
-    enriched.timer(TIMELINE_RETRY_MS);
-    enriched.timelines[1].answer("complete", [
+    enriched.frame();
+    enriched.frame();
+    enriched.refreshes[0].answer("started", "complete", [
       {
         ...commit,
         author: "coauthor",
@@ -418,6 +513,11 @@ async function run() {
   superseded.frame();
   assert.equal(superseded.timelines[1].request.record_revision, nextRevision);
   superseded.timelines[1].answer("unavailable", []);
+  await settle();
+  superseded.frame();
+  superseded.frame();
+  assert.equal(superseded.refreshes[0].request.record_revision, nextRevision);
+  superseded.refreshes[0].answer("not_due", "unavailable", []);
   await settle();
   assert.equal(
     superseded.body().querySelector(".github-pull-commit"),
@@ -468,8 +568,8 @@ async function run() {
     aged.handle.dispose();
   }
 
-  // A stale page can show held commits without putting a timeline provider read
-  // ahead of metadata. A missed lookup is remembered throughout the refresh.
+  // A stale page can show held commits via cache-only GET without putting a timeline
+  // provider refresh ahead of metadata. A missed lookup waits until metadata settles.
   for (const outcome of ["hit", "miss", "late-miss", "replaced"]) {
     const stale = mount(mountPullPage, fixture("stale"));
     await stale.handle.ready;
@@ -479,7 +579,8 @@ async function run() {
     stale.frame();
     stale.frame();
     const [cached] = stale.timelines;
-    assert.deepEqual(cached.request, cachedOnly);
+    assert.deepEqual(cached.request, { number: 7, record_revision: firstRevision });
+    assert.equal(stale.refreshes.length, 0, "no POST while stale");
     assert.equal(stale.body().querySelector(".spinner"), null);
     if (outcome === "hit") {
       cached.answer("complete", [commit]);
@@ -495,12 +596,14 @@ async function run() {
     stale.frame();
     stale.frame();
     assert.equal(stale.timelines.length, 1);
+    assert.equal(stale.refreshes.length, 0);
     stale.replace({ ...fixture("stale"), refreshing: true });
     stale.acknowledgeRefresh();
     await settle();
     stale.frame();
     stale.frame();
     assert.equal(stale.timelines.length, 1);
+    assert.equal(stale.refreshes.length, 0);
     assert.equal(stale.body().querySelector(".spinner"), null);
     const settledRevision = outcome === "replaced" ? nextRevision : firstRevision;
     stale.replace({ ...fixture(), record_revision: settledRevision });
@@ -520,22 +623,84 @@ async function run() {
     stale.frame();
     if (outcome === "hit") {
       assert.equal(stale.timelines.length, 1);
+      assert.equal(stale.refreshes.length, 0);
       assert.ok(stale.body().querySelector(".github-pull-commit"));
-    } else {
+    } else if (outcome === "replaced") {
+      // New revision checks cache GET first, then POST refresh on miss.
       assert.equal(stale.timelines.length, 2);
       assert.deepEqual(stale.timelines[1].request, { number: 7, record_revision: settledRevision });
-      stale.timelines[1].answer("unavailable", [commit]);
+      stale.timelines[1].answer("unavailable", []);
+      await settle();
+      stale.frame();
+      stale.frame();
+      assert.equal(stale.refreshes.length, 1);
+      assert.deepEqual(stale.refreshes[0].request, { number: 7, record_revision: settledRevision });
+      stale.refreshes[0].answer("not_due", "unavailable", [commit]);
       await settle();
       assert.deepEqual(order(stale.body()), original);
       stale.timer(SLOW_POLL_MS);
       await settle();
       stale.frame();
       stale.frame();
-      assert.equal(stale.timelines.length, 2, "the settled provider result is not requested again");
+      assert.equal(stale.refreshes.length, 1, "the settled provider result is not requested again");
+      assert.equal(stale.hasTimer(TIMELINE_RETRY_MS), false, "an unflagged failure never retries");
+    } else {
+      assert.equal(stale.refreshes.length, 1);
+      assert.deepEqual(stale.refreshes[0].request, { number: 7, record_revision: settledRevision });
+      stale.refreshes[0].answer("not_due", "unavailable", [commit]);
+      await settle();
+      assert.deepEqual(order(stale.body()), original);
+      stale.timer(SLOW_POLL_MS);
+      await settle();
+      stale.frame();
+      stale.frame();
+      assert.equal(stale.refreshes.length, 1, "the settled provider result is not requested again");
       assert.equal(stale.hasTimer(TIMELINE_RETRY_MS), false, "an unflagged failure never retries");
     }
     stale.handle.dispose();
   }
+
+  // Offline: cache-only GET runs, zero POST pull-timeline-refresh while offline, resumes on online.
+  {
+    const prevNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, "navigator", {
+      value: { onLine: false },
+      configurable: true,
+    });
+    try {
+      const offline = mount(mountPullPage, fixture());
+      await offline.handle.ready;
+      await settle();
+      offline.handle.activate();
+      offline.frame();
+      offline.frame();
+      assert.equal(offline.timelines.length, 1, "cache-only GET still runs offline");
+      offline.timelines[0].answer("unavailable", []);
+      await settle();
+      offline.frame();
+      offline.frame();
+      assert.equal(offline.refreshes.length, 0, "zero POST pull-timeline-refresh while offline");
+      Object.defineProperty(globalThis, "navigator", {
+        value: { onLine: true },
+        configurable: true,
+      });
+      offline.dispatch("online");
+      await settle();
+      offline.frame();
+      offline.frame();
+      assert.equal(offline.refreshes.length, 1, "resumes POST refresh on online");
+      offline.refreshes[0].answer("not_due", "complete", [commit]);
+      await settle();
+      assert.ok(offline.body().querySelector(".github-pull-commit"));
+      offline.handle.dispose();
+    } finally {
+      Object.defineProperty(globalThis, "navigator", {
+        value: prevNavigator,
+        configurable: true,
+      });
+    }
+  }
+
   // The provider may flag one transient failure. The retry keeps partial output and
   // does not compete with metadata or leave its owning Conversation.
   for (const outcome of ["partial", "unavailable", "departed"]) {
@@ -545,8 +710,13 @@ async function run() {
     transient.handle.activate();
     transient.frame();
     transient.frame();
-    const firstRead = transient.timelines[0];
-    firstRead.answer(
+    transient.timelines[0].answer("unavailable", []);
+    await settle();
+    transient.frame();
+    transient.frame();
+    const firstAsk = transient.refreshes[0];
+    firstAsk.answer(
+      "not_due",
       outcome === "partial" ? "partial" : "unavailable",
       [commit],
       firstRevision,
@@ -554,7 +724,7 @@ async function run() {
     );
     await settle();
     assert.ok(transient.hasTimer(TIMELINE_RETRY_MS));
-    assert.equal(transient.timelines.length, 1);
+    assert.equal(transient.refreshes.length, 1);
     if (outcome === "departed") {
       window.location.pathname = "/pull/7/files";
       transient.handle.setTab("files");
@@ -572,7 +742,7 @@ async function run() {
       transient.replace({ ...fixture(), refreshing: true });
       transient.timer(SLOW_POLL_MS);
       await settle();
-      assert.equal(transient.timelines.length, 1);
+      assert.equal(transient.refreshes.length, 1);
       assert.equal(
         transient.body().querySelector(".github-pull-commit")?.querySelector("a[href]"),
         commitLink,
@@ -582,14 +752,14 @@ async function run() {
       await settle();
     }
     transient.timer(TIMELINE_RETRY_MS);
-    assert.equal(transient.timelines.length, 2);
-    assert.deepEqual(transient.timelines[1].request, firstRead.request);
+    assert.equal(transient.refreshes.length, 2);
+    assert.deepEqual(transient.refreshes[1].request, firstAsk.request);
     if (outcome === "partial") {
       assert.equal(
         transient.body().querySelector(".github-pull-commit")?.querySelector("a[href]"),
         commitLink,
       );
-      transient.timelines[1].answer("complete", [
+      transient.refreshes[1].answer("not_due", "complete", [
         { kind: "commit", oid: lastCommit, subject: "Recovered commit", committed_at: null },
         commit,
       ]);
@@ -605,7 +775,7 @@ async function run() {
         1,
       );
     } else {
-      transient.timelines[1].answer("unavailable", [], firstRevision, true);
+      transient.refreshes[1].answer("not_due", "unavailable", [], firstRevision, true);
       await settle();
     }
     assert.equal(transient.hasTimer(TIMELINE_RETRY_MS), false, "the retry budget is exhausted");
@@ -613,8 +783,7 @@ async function run() {
   }
   // A read the server's budget refused names how long to wait (`retry_after_s`): the page
   // asks again then, for as long as it is refused, and keeps the transient failure's one
-  // retry for after it (review A4 of #737: it asked once more a second later, refused
-  // again, and then showed no timeline until the record changed).
+  // retry for after it (review A4 of #737).
   {
     const waits = mount(mountPullPage, fixture());
     await waits.handle.ready;
@@ -622,16 +791,21 @@ async function run() {
     waits.handle.activate();
     waits.frame();
     waits.frame();
-    const refused = waits.timelines[0];
-    refused.answer("unavailable", [], firstRevision, true, 60);
+    waits.timelines[0].answer("unavailable", []);
+    await settle();
+    waits.frame();
+    waits.frame();
+    const refused = waits.refreshes[0];
+    refused.answer("not_due", "unavailable", [], firstRevision, true, 60);
     await settle();
     assert.equal(waits.hasTimer(TIMELINE_RETRY_MS), false, "a held read is no transient failure");
     for (const asked of [2, 3]) {
       assert.ok(waits.hasTimer(60_000), "the page waits as long as the server said");
       waits.timer(60_000);
-      assert.equal(waits.timelines.length, asked);
-      assert.deepEqual(waits.timelines[asked - 1].request, refused.request);
-      waits.timelines[asked - 1].answer(
+      assert.equal(waits.refreshes.length, asked);
+      assert.deepEqual(waits.refreshes[asked - 1].request, refused.request);
+      waits.refreshes[asked - 1].answer(
+        "not_due",
         "unavailable",
         [],
         firstRevision,
@@ -642,8 +816,8 @@ async function run() {
     }
     assert.equal(waits.hasTimer(60_000), false);
     waits.timer(TIMELINE_RETRY_MS);
-    assert.equal(waits.timelines.length, 4);
-    waits.timelines[3].answer("complete", [commit]);
+    assert.equal(waits.refreshes.length, 4);
+    waits.refreshes[3].answer("not_due", "complete", [commit]);
     await settle();
     assert.ok(waits.body().querySelector(".github-pull-commit"));
     assert.equal(waits.hasTimer(60_000) || waits.hasTimer(TIMELINE_RETRY_MS), false);
@@ -651,8 +825,7 @@ async function run() {
   }
   // The wait keeps its end. A page that paints while its refresh ask is on its way cancels
   // the waiting read, and asks again once that ask is answered for what is left of the
-  // wait, not for the whole of it again (review B3 of #737: the minute started again, so
-  // a page whose own asks kept coming waited longer each time).
+  // wait, not for the whole of it again (review B3 of #737).
   {
     const paints = mount(mountPullPage, fixture());
     await paints.handle.ready;
@@ -660,8 +833,12 @@ async function run() {
     paints.handle.activate();
     paints.frame();
     paints.frame();
-    const refused = paints.timelines[0];
-    refused.answer("unavailable", [], firstRevision, true, 60);
+    paints.timelines[0].answer("unavailable", []);
+    await settle();
+    paints.frame();
+    paints.frame();
+    const refused = paints.refreshes[0];
+    refused.answer("not_due", "unavailable", [], firstRevision, true, 60);
     await settle();
     assert.ok(paints.hasTimer(60_000), "the page waits as long as the server said");
     now += 20_000;
@@ -681,11 +858,11 @@ async function run() {
     await settle();
     assert.equal(paints.hasTimer(60_000), false, "the wait does not start again");
     assert.ok(paints.hasTimer(35_000), "the page waits what is left of it");
-    assert.equal(paints.timelines.length, 1);
+    assert.equal(paints.refreshes.length, 1);
     paints.timer(35_000);
-    assert.equal(paints.timelines.length, 2);
-    assert.deepEqual(paints.timelines[1].request, refused.request);
-    paints.timelines[1].answer("complete", [commit]);
+    assert.equal(paints.refreshes.length, 2);
+    assert.deepEqual(paints.refreshes[1].request, refused.request);
+    paints.refreshes[1].answer("not_due", "complete", [commit]);
     await settle();
     assert.ok(paints.body().querySelector(".github-pull-commit"));
     paints.handle.dispose();
@@ -700,7 +877,11 @@ async function run() {
     stepped.handle.activate();
     stepped.frame();
     stepped.frame();
-    stepped.timelines[0].answer("unavailable", [], firstRevision, true, 60);
+    stepped.timelines[0].answer("unavailable", []);
+    await settle();
+    stepped.frame();
+    stepped.frame();
+    stepped.refreshes[0].answer("not_due", "unavailable", [], firstRevision, true, 60);
     await settle();
     assert.ok(stepped.hasTimer(60_000));
     now -= 30_000;
@@ -720,11 +901,7 @@ async function run() {
   }
 
   // Every review's heading is its author, "reviewed", and its age, and a chip after the age
-  // only for a state the verb does not say (mb-novh): Approved, Changes requested, and
-  // Dismissed as GitHub marks them, and a state GitHub adds later as itself. A plain review
-  // (COMMENTED) and a pending one have no chip. The recorded record has only a plain review
-  // and an approval, and this fixture's pending review, so the other states are added here,
-  // with one named as an Object.prototype property is, which is a state like any other.
+  // only for a state the verb does not say (mb-novh).
   const stated = fixture();
   const approval = stated.record.reviews[1];
   for (const [id, state] of [

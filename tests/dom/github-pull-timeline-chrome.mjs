@@ -161,7 +161,12 @@ const MEASURE = `async (arrangement, width, theme) => {
     const url = new URL(String(route), "http://localhost");
     if (url.pathname === "/api/plugin/github/pull-timeline") {
       timelineAsked += 1;
-      return json({ record_revision: envelope.record_revision, state: "complete", events });
+      return json({
+        record_revision: envelope.record_revision,
+        state: "complete",
+        events,
+        refreshing: false,
+      });
     }
     if (url.pathname === "/api/plugin/github/pull") {
       return json(envelope);

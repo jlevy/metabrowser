@@ -66,6 +66,7 @@
 // tests/dom/github-stack-page-session.js runs the pure parts and the controller here from
 // the command line.
 
+import { comparisonKey, documentComparisons } from "./comparison-prefetch.js";
 import { refreshFailureText } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import { GUIDE_DOCUMENT_HOLD_MS, guideAsks, guideReads } from "./guide-reads.js";
@@ -2865,33 +2866,155 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /**
-   * The comparison's read, once per comparison, which the Diff summary and Changes share.
+   * The comparison whose first screen's Markdown this stack page asked for, and how to stop
+   * it, for Changes' view and for Docs'.
    *
-   * @param {{prefetch: (comparison: unknown, signal: AbortSignal) => Promise<unknown>}} view
+   * @type {Record<"concise" | "prefer-full", {key: string, controller: AbortController | null}>}
+   */
+  const markdownAsked = {
+    concise: { key: "", controller: null },
+    "prefer-full": { key: "", controller: null },
+  };
+  /** @type {{key: string, cancel: (() => void) | null}} */
+  let docsPrefetch = { key: "", cancel: null };
+
+  /**
+   * Ask, once the browser is idle, for the first screen's rendered Markdown of *comparison*,
+   * whose answer is *raw*, in the *view* its tab opens a document in, so the tab finds it
+   * kept (`documentRendered`).
+   *
+   * @param {StackComparison} comparison
+   * @param {unknown} raw
+   * @param {"concise" | "prefer-full"} [opens]
+   */
+  function askMarkdown(comparison, raw, opens = "concise") {
+    if (
+      listening.signal.aborted ||
+      typeof mb.whenIdle !== "function" ||
+      typeof comparison.rendered_route !== "string" ||
+      comparison.rendered_route === ""
+    ) {
+      return;
+    }
+    const target = diffComparison(comparison);
+    const key = comparisonKey(target);
+    const slot = markdownAsked[opens];
+    if (slot.key === key) {
+      return;
+    }
+    slot.controller?.abort();
+    const controller = new AbortController();
+    markdownAsked[opens] = { key, controller };
+    const cancel = mb.whenIdle(
+      () => {
+        const view =
+          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
+            mb.getRegisteredView("diff", "diff")
+          );
+        if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
+          void view.prefetchMarkdown(target, raw, controller.signal, opens).catch(() => {});
+        }
+      },
+      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
+    );
+    controller.signal.addEventListener("abort", () => cancel(), { once: true });
+  }
+
+  /**
+   * Read *comparison*'s whole or Docs-narrowed answer through `documentComparisons` so
+   * switching tabs and revisiting the stack page answer immediately, including offline.
+   *
+   * @param {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} view
+   * @param {StackComparison} comparison
+   * @param {string | null} [group]
+   */
+  function readComparison(view, comparison, group = null) {
+    const target =
+      group === null ? diffComparison(comparison) : { ...diffComparison(comparison), group };
+    const key = comparisonKey(target);
+    const read = documentComparisons.read(
+      key,
+      (signal) => Promise.resolve(view.prefetch(target, signal)),
+      listening.signal,
+    );
+    if (group === null) {
+      if (comparisonRead?.key !== comparison.key) {
+        comparisonRead = { key: comparison.key, read };
+        // A read that failed is not kept, so the next asks again. One that answered says what
+        // the comparison changes, which the notes drawn before it read their links with again.
+        read.then(
+          (raw) => {
+            const paths = changedPaths(raw);
+            if (!listening.signal.aborted && comparisonRead?.read === read && paths !== null) {
+              changedFiles = { key: comparison.key, paths };
+              relinkNotes();
+            }
+          },
+          () => {
+            if (comparisonRead?.read === read) {
+              comparisonRead = null;
+            }
+          },
+        );
+      }
+      return comparisonRead.read;
+    }
+    return read;
+  }
+
+  /**
+   * Warm the Docs comparison into `documentComparisons` and prefetch its first-screen
+   * rendered Markdown when idle, once `view=types` confirms the stack changes a document.
+   *
+   * @param {MetabrowserPublicViewSpec} view
    * @param {StackComparison} comparison
    */
-  function readComparison(view, comparison) {
-    if (comparisonRead?.key !== comparison.key) {
-      const read = Promise.resolve(view.prefetch(diffComparison(comparison), listening.signal));
-      // A read that failed is not kept, so the next asks again. One that answered says what
-      // the comparison changes, which the notes drawn before it read their links with again.
-      read.then(
-        (raw) => {
-          const paths = changedPaths(raw);
-          if (!listening.signal.aborted && comparisonRead?.read === read && paths !== null) {
-            changedFiles = { key: comparison.key, paths };
-            relinkNotes();
-          }
-        },
-        () => {
-          if (comparisonRead?.read === read) {
-            comparisonRead = null;
-          }
-        },
-      );
-      comparisonRead = { key: comparison.key, read };
+  function wantDocsComparison(view, comparison) {
+    if (
+      listening.signal.aborted ||
+      tab === "docs" ||
+      docsChanged !== true ||
+      typeof view.prefetch !== "function"
+    ) {
+      return;
     }
-    return comparisonRead.read;
+    const target = { ...diffComparison(comparison), group: DOCS_GROUP };
+    const key = comparisonKey(target);
+    const kept = documentComparisons.held(key);
+    if (kept !== undefined) {
+      askMarkdown(comparison, kept, "prefer-full");
+      return;
+    }
+    if (docsPrefetch.key === key || typeof mb.whenIdle !== "function") {
+      return;
+    }
+    docsPrefetch.cancel?.();
+    const prefetchView =
+      /** @type {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} */ (view);
+    const cancel = mb.whenIdle(
+      () => {
+        if (docsPrefetch.key === key) {
+          docsPrefetch.cancel = null;
+        }
+        if (listening.signal.aborted) {
+          return;
+        }
+        void readComparison(prefetchView, comparison, DOCS_GROUP).then(
+          (raw) => {
+            if (!listening.signal.aborted) {
+              askMarkdown(comparison, raw, "prefer-full");
+            }
+          },
+          () => {
+            if (docsPrefetch.key === key) {
+              docsPrefetch = { key: "", cancel: null };
+            }
+          },
+        );
+      },
+      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
+    );
+    docsPrefetch = { key, cancel };
   }
 
   /**
@@ -2986,10 +3109,16 @@ export function mountStackPage(container, ctx, mb) {
         if (!listening.signal.aborted && docsFor === comparison.key) {
           docsChanged = changesDocuments(counts);
           paintTabs();
+          wantDocsComparison(view, comparison);
         }
       },
-      // A count that did not come leaves Docs shown, as before it was asked.
-      () => {},
+      // A count that did not come leaves Docs shown, and clears the latch so a later paint
+      // or reconnect retries cleanly.
+      () => {
+        if (docsFor === comparison.key) {
+          docsFor = "";
+        }
+      },
     );
   }
 
@@ -3029,6 +3158,10 @@ export function mountStackPage(container, ctx, mb) {
       if (!owns()) {
         return;
       }
+      if (tab !== "changes") {
+        askMarkdown(comparison, raw, "concise");
+      }
+      wantDocsComparison(view, comparison);
       const stage = h("div", {});
       // The comparison read, and where a file the summary opens goes, as a pull request's
       // page passes them, so the summary starts collapsed, as every Diff summary does.
@@ -3384,6 +3517,7 @@ export function mountStackPage(container, ctx, mb) {
       // A cited pull request's title and author, as a stack menu's member draws them, and
       // the Layers glyph that names a stack other than the guide's.
       titleNodes: mb.titleNodes,
+      renderInlineNotice: mb.renderInlineNotice,
       stackGlyph: () => (layers === null ? null : document.importNode(layers, true)),
       identity: (login, avatar) =>
         authorLabel(mb, login, avatar, "github-pull-stack-member-author", {
@@ -3576,9 +3710,9 @@ export function mountStackPage(container, ctx, mb) {
         return;
       }
       const raw =
-        docs || typeof view.prefetch !== "function"
+        typeof view.prefetch !== "function"
           ? undefined
-          : await readComparison(view, comparison).catch(() => undefined);
+          : await readComparison(view, comparison, docs ? DOCS_GROUP : null).catch(() => undefined);
       if (!owns()) {
         return;
       }
@@ -3966,6 +4100,9 @@ export function mountStackPage(container, ctx, mb) {
           void paintBody();
           const resumed = controller.onConnectivityChange();
           if (type === "online") {
+            if (docsChanged === null) {
+              docsFor = "";
+            }
             void resumed.then(() => {
               if (
                 !listening.signal.aborted &&
@@ -4016,6 +4153,10 @@ export function mountStackPage(container, ctx, mb) {
     scrollPlace?.dispose();
     cancelGuideAhead?.();
     cancelGuideAhead = null;
+    docsPrefetch.cancel?.();
+    docsPrefetch = { key: "", cancel: null };
+    markdownAsked.concise.controller?.abort();
+    markdownAsked["prefer-full"].controller?.abort();
     controller.dispose();
     refreshDetailListeners.clear();
     stacks.dispose();

@@ -162,10 +162,10 @@ function normalizeHeaders(rawHeaders) {
  *
  * @param {string} method
  * @param {string} urlOrPath
- * @param {unknown} [body]
+ * @param {unknown} [_body]
  * @returns {RequestPlane}
  */
-function classifyRoute(method, urlOrPath, body = null) {
+function classifyRoute(method, urlOrPath, _body = null) {
   const verb = String(method || "GET").toUpperCase();
   const parsedUrl = new URL(String(urlOrPath), "http://localhost");
   const pathname = parsedUrl.pathname;
@@ -174,14 +174,6 @@ function classifyRoute(method, urlOrPath, body = null) {
   }
   if (UPSTREAM_POST_ROUTES.has(pathname) || GITHUB_REFRESH_ROUTE.test(pathname)) {
     return "planeBUpstream";
-  }
-  if (pathname === "/api/plugin/github/pull-timeline") {
-    const parsedBody = parseRequestBody(body);
-    const cachedOnly =
-      parsedBody !== null &&
-      typeof parsedBody === "object" &&
-      /** @type {Record<string, unknown>} */ (parsedBody).cached_only === true;
-    return cachedOnly ? "planeALocal" : "planeBUpstream";
   }
   return "planeALocal";
 }
@@ -1926,7 +1918,7 @@ async function scenarioHarnessPrimitives() {
     ["GET", "/api/plugin/github/pulls?state=all", null],
     ["GET", "/api/plugin/diff/comparison?left=a&right=b", null],
     ["GET", "/api/updates", null],
-    ["POST", "/api/plugin/github/pull-timeline", { number: 7, cached_only: true }],
+    ["GET", "/api/plugin/github/pull-timeline?number=7", null],
   ];
   for (const [method, url, body] of localCases) {
     assert.equal(
@@ -1940,7 +1932,7 @@ async function scenarioHarnessPrimitives() {
     ["POST", "/api/plugin/github/pull-refresh", { number: 7 }],
     ["POST", "/api/plugin/github/pulls-refresh", {}],
     ["POST", "/api/plugin/github/activity-refresh", {}],
-    ["POST", "/api/plugin/github/pull-timeline", { number: 7 }],
+    ["POST", "/api/plugin/github/pull-timeline-refresh", { number: 7 }],
   ];
   for (const [method, url, body] of upstreamCases) {
     assert.equal(

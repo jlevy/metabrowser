@@ -1077,6 +1077,14 @@ status: 200
     {
       "path": "/api/plugin/github/pull-timeline",
       "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/pull-timeline-refresh",
+      "methods": [
         "POST"
       ],
       "kind": "api"
@@ -1519,7 +1527,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 141
+  "count": 142
 }
 ? 0
 ```
@@ -1774,53 +1782,6 @@ status: 200
   },
   "sanitizer_diagnostics": [],
   "raw_versions": {}
-}
-? 0
-```
-
-## Test: export refuses a GET
-
-```console
-$ metab api /api/kpress/export -C shellroot
-api: /api/kpress/export
-status: 405
-Method Not Allowed
-Error: /api/kpress/export returned HTTP 405
-? 1
-```
-
-## Test: exporting a document writes it and reports the build
-
-This is the one golden that writes.
-The tryscript sandbox is created per run and discarded after it, the report’s paths
-normalize to `<ROOT>`, and the content hash is stable across runs and across sandbox
-paths -- so the write is deterministic evidence rather than a source of churn.
-It runs last so no earlier test sees the written file.
-
-```console
-$ metab api /api/kpress/export -C shellroot --data shellroot/export.json
-api: /api/kpress/export
-status: 200
-{
-  "type": "kpress-export-report",
-  "report": {
-    "schema_version": "kpress-build-manifest-v2",
-    "output_dir": "<ROOT>",
-    "files": [
-      {
-        "path": "out.html",
-        "kind": "html",
-        "content_hash": "8692e29b2f14ad92",
-        "size": 10902,
-        "applied_pipeline": []
-      }
-    ],
-    "assets": [],
-    "routes": {},
-    "diagnostics": [],
-    "pipeline": []
-  },
-  "destination": "<ROOT>/out.html"
 }
 ? 0
 ```

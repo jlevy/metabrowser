@@ -293,10 +293,7 @@ def test_a_first_fill_is_published_page_by_page_and_a_reread_at_the_end(
     ] == [
         "not_cached",
         "not_cached",
-        "not_cached",
         (100, False, 3),
-        (100, False, 3),
-        (200, False, 3),
         (200, False, 3),
     ]
 
@@ -307,7 +304,7 @@ def test_a_first_fill_is_published_page_by_page_and_a_reread_at_the_end(
     assert {item.generation for item in seen if isinstance(item, PullFileList)} == {
         first.generation
     }
-    assert len(seen) == 5
+    assert len(seen) == 4
     assert all(isinstance(item, PullFileList) and len(item.rows) == 249 for item in seen)
 
 
@@ -533,6 +530,7 @@ def test_progressive_prefixes_stay_with_the_verified_account(
         assert path == files_page(TREE_PULL, page)
         if page == switch_at:
             login = "reader-b"
+            monkeypatch.setenv("GH_TOKEN", f"token-{login}")
         if page == fail_at:
             raise GhError("the controlled next page is offline", state="network_error")
         headers = {"etag": f'"{login}-page-{page}"'}
@@ -576,7 +574,7 @@ def test_progressive_prefixes_stay_with_the_verified_account(
     else:
         assert listed == "not_cached" and envelope["state"] == "absent"
     assert len(requests) == (switch_at if switch_at is not None else 3)
-    assert len(account_reads) <= len(requests) + 1
+    assert len(account_reads) == (1 if switch_at is None else 2)
 
 
 # ── What starts a job ───────────────────────────────────────────
@@ -1224,7 +1222,7 @@ def test_successive_local_lists_keep_network_hold_until_expiry(
     monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT + timedelta(hours=12))
     fallback = asyncio.run(refresh_pull_files(repository, TREE_PULL, local=local, slot=_free))
     assert (fallback.listed_from, len(fallback.rows)) == ("github", 2)
-    assert len(log.read_text().splitlines()) == 3
+    assert len(log.read_text().splitlines()) == 2
     finished = read_files_refresh(repository.home, repository.slug, TREE_PULL)
     assert finished is not None and finished.outcome == "succeeded"
     assert finished.reset_at is None
@@ -1272,7 +1270,7 @@ def test_malformed_saved_reset_does_not_become_a_network_hold(
     assert read_files_refresh(repository.home, repository.slug, TREE_PULL) is None
     listed = asyncio.run(refresh_pull_files(repository, TREE_PULL, local=None, slot=_free))
     assert (listed.listed_from, len(listed.rows)) == ("github", 2)
-    assert len(Path(os.environ["FAKE_GH_LOG"]).read_text().splitlines()) == 3
+    assert len(Path(os.environ["FAKE_GH_LOG"]).read_text().splitlines()) == 2
 
 
 def _read_disk_files_stamp(home: Path, slug: str, number: int) -> PullRefreshStamp | None:

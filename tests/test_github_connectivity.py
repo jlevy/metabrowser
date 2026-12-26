@@ -522,11 +522,14 @@ def test_offline_coordinator_blocks_doomed_spawns_and_recovery_clears_holds(
     ask = pull_timeline.TimelineRequest(number=7, record_revision=rev)
 
     with fault_injection(monkeypatch, clock=clock) as fi, bind_connectivity(coord):
+        pull_timeline.forget()
         coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
-        ans_offline = asyncio.run(pull_timeline.read_timeline(served, ask, asyncio.Lock()))
-        assert ans_offline.state == "unavailable"
-        assert ans_offline.retryable is True
-        assert ans_offline.retry_after_s == pull_timeline.HELD_RETRY_S
+        assert pull_timeline.timeline_refresh_wanted(served, ask) == "not_due"
+        ans_offline = pull_timeline.timeline_envelope(served, None, number=7, record_revision=rev)
+        assert ans_offline["state"] == "unavailable"
+        assert ans_offline["retryable"] is True
+        assert ans_offline["retry_after_s"] == pull_timeline.HELD_RETRY_S
+        asyncio.run(pull_timeline.refresh_timeline(served, ask))
         fi.assert_zero_spawns("gh")
 
         # Online, but shared persisted rate hold is active -> still 0 spawns.
@@ -539,9 +542,11 @@ def test_offline_coordinator_blocks_doomed_spawns_and_recovery_clears_holds(
             observed_at=clock.now(),
             unknown_reset=True,
         )
-        ans_rate = asyncio.run(pull_timeline.read_timeline(served, ask, asyncio.Lock()))
-        assert ans_rate.state == "unavailable"
-        assert ans_rate.retryable is True
+        assert pull_timeline.timeline_refresh_wanted(served, ask) == "not_due"
+        ans_rate = pull_timeline.timeline_envelope(served, None, number=7, record_revision=rev)
+        assert ans_rate["state"] == "unavailable"
+        assert ans_rate["retryable"] is True
+        asyncio.run(pull_timeline.refresh_timeline(served, ask))
         fi.assert_zero_spawns("gh")
 
 

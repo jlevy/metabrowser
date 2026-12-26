@@ -171,6 +171,21 @@ class RefreshOutcome(StrEnum):
 # same outcome. The others describe why no fetch ran here, which is a fact about this
 # process, not about the store.
 _FETCHED: Final = frozenset({RefreshOutcome.succeeded, RefreshOutcome.default_branch_unknown})
+# Offline/transport failure outcomes that change no Git refs; repeated consecutive
+# identical occurrences skip rewriting ``state.yml`` so disk mtime/inode stay clean (R26).
+_TRANSPORT_FAILURE_OUTCOMES: Final = frozenset(
+    {
+        RefreshOutcome.origin_unavailable,
+        RefreshOutcome.fetch_failed,
+        RefreshOutcome.network_unreachable,
+        RefreshOutcome.connection_interrupted,
+        RefreshOutcome.tls_failed,
+        RefreshOutcome.timed_out,
+        RefreshOutcome.server_error,
+        RefreshOutcome.rate_limited,
+        RefreshOutcome.proxy_auth_required,
+    }
+)
 _RECORDED: Final[dict[RefreshOutcome, RecordedOutcome]] = {
     RefreshOutcome.succeeded: "succeeded",
     RefreshOutcome.default_branch_unknown: "default_branch_unknown",
@@ -592,15 +607,22 @@ def _record(home: Path, store_key: str, update: StoreUpdate) -> None:
             raise RecordError("state.yml did not validate", home / relative)
         fetched = update.outcome in _FETCHED
         observed = update.default_remote_ref is not None
+        recorded_outcome = _RECORDED[update.outcome]
+        if (
+            not fetched
+            and not observed
+            and update.outcome in _TRANSPORT_FAILURE_OUTCOMES
+            and previous.last_operation.kind == "refresh"
+            and previous.last_operation.outcome == recorded_outcome
+        ):
+            return
         state = RepositoryStoreState(
             default_remote_ref=(
                 update.default_remote_ref if observed else previous.default_remote_ref
             ),
             default_revision=update.default_revision if observed else previous.default_revision,
             last_fetch_at=update.at if fetched else previous.last_fetch_at,
-            last_operation=StoreOperation(
-                kind="refresh", outcome=_RECORDED[update.outcome], at=update.at
-            ),
+            last_operation=StoreOperation(kind="refresh", outcome=recorded_outcome, at=update.at),
         )
         write_record_atomic(home, relative, state, REPOSITORY_STORE_STATE_CONTRACT_ID)
 

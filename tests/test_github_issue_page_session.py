@@ -359,7 +359,7 @@ const { refHelpers, agesFrom } = require("./tests/dom/sdk-ref-fixture.js");
   let releaseTimeline;
   const timelineGate = new Promise((r) => { releaseTimeline = r; });
   globalThis.fetch = async (route) => {
-    if (route === "/api/plugin/github/pull-timeline") {
+    if (route.startsWith("/api/plugin/github/pull-timeline")) {
       await timelineGate;
       return {
         status: 200,

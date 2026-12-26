@@ -439,7 +439,7 @@
   },
   "markdown body": {
     "status": 200,
-    "etag": null,
+    "etag": "\"pull-4\"",
     "body": {
       "number": 7,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -450,7 +450,7 @@
   },
   "markdown issue_comment": {
     "status": 200,
-    "etag": null,
+    "etag": "\"pull-5\"",
     "body": {
       "number": 7,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -461,7 +461,7 @@
   },
   "markdown review": {
     "status": 200,
-    "etag": null,
+    "etag": "\"pull-6\"",
     "body": {
       "number": 7,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -472,7 +472,7 @@
   },
   "markdown review_comment": {
     "status": 200,
-    "etag": null,
+    "etag": "\"pull-7\"",
     "body": {
       "number": 7,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -513,7 +513,7 @@
   },
   "on_head": {
     "status": 200,
-    "etag": "\"pull-4\"",
+    "etag": "\"pull-8\"",
     "body": {
       "state": "current",
       "reason": null,
@@ -568,7 +568,7 @@
   },
   "stale": {
     "status": 200,
-    "etag": "\"pull-5\"",
+    "etag": "\"pull-9\"",
     "body": {
       "state": "stale",
       "reason": null,
@@ -682,7 +682,7 @@
   },
   "stale_refreshing": {
     "status": 200,
-    "etag": "\"pull-6\"",
+    "etag": "\"pull-10\"",
     "body": {
       "state": "stale",
       "reason": null,
@@ -737,7 +737,7 @@
   },
   "refreshed_unchanged": {
     "status": 200,
-    "etag": "\"pull-7\"",
+    "etag": "\"pull-11\"",
     "body": {
       "state": "current",
       "reason": null,
@@ -796,7 +796,7 @@
   },
   "refreshed": {
     "status": 200,
-    "etag": "\"pull-8\"",
+    "etag": "\"pull-12\"",
     "body": {
       "state": "current",
       "reason": null,
@@ -1044,7 +1044,7 @@
   },
   "markdown added": {
     "status": 200,
-    "etag": null,
+    "etag": "\"pull-13\"",
     "body": {
       "number": 7,
       "fetched_at": "2026-09-17T12:06:00Z",
@@ -1115,7 +1115,7 @@
   },
   "probed_current": {
     "status": 200,
-    "etag": "\"pull-9\"",
+    "etag": "\"pull-14\"",
     "body": {
       "state": "current",
       "reason": null,
@@ -1173,7 +1173,7 @@
   },
   "merged": {
     "status": 200,
-    "etag": "\"pull-10\"",
+    "etag": "\"pull-15\"",
     "body": {
       "state": "current",
       "reason": null,
@@ -1360,7 +1360,7 @@
   },
   "closed": {
     "status": 200,
-    "etag": "\"pull-11\"",
+    "etag": "\"pull-16\"",
     "body": {
       "state": "current",
       "reason": null,
@@ -1512,7 +1512,7 @@
   },
   "merged_unattributed": {
     "status": 200,
-    "etag": "\"pull-12\"",
+    "etag": "\"pull-17\"",
     "body": {
       "state": "current",
       "reason": null,
@@ -1567,7 +1567,7 @@
   },
   "failed": {
     "status": 200,
-    "etag": "\"pull-13\"",
+    "etag": "\"pull-18\"",
     "body": {
       "state": "stale",
       "reason": null,
@@ -1740,7 +1740,7 @@
   },
   "absent_14": {
     "status": 200,
-    "etag": "\"pull-15\"",
+    "etag": "\"pull-20\"",
     "body": {
       "state": "absent",
       "reason": "not_cached",
@@ -1816,7 +1816,7 @@
   },
   "not_github": {
     "status": 200,
-    "etag": "\"pull-16\"",
+    "etag": "\"pull-21\"",
     "body": {
       "state": "absent",
       "reason": "not_github",

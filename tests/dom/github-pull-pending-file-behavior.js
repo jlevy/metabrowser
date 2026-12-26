@@ -308,8 +308,21 @@ async function run() {
     window.location.pathname = "/pull/10";
     const posts = [];
     globalThis.fetch = async (route, options = {}) => {
+      if (route.includes("pull-timeline")) {
+        return {
+          status: 200,
+          headers: { get: () => null },
+          json: async () =>
+            options.method === "POST"
+              ? {
+                  refresh: "not_due",
+                  timeline: { state: "unavailable", events: [], refreshing: false },
+                }
+              : { state: "unavailable", events: [], refreshing: false },
+        };
+      }
       // A commit timeline read is not the refresh this counts.
-      if (options.method === "POST" && !route.includes("pull-timeline")) {
+      if (options.method === "POST") {
         posts.push(JSON.parse(options.body));
       }
       const answer = options.method === "POST" ? checkout.started : checkout.before;

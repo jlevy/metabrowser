@@ -46,6 +46,11 @@ from pydantic import ValidationError
 from metabrowser import event_log
 from metabrowser.builtin_plugins.github import pull_list
 from metabrowser.builtin_plugins.github.checkout import claim_source
+from metabrowser.builtin_plugins.github.gh import (
+    account_cache_key,
+    invalidate_account_cache,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
     UnreadableItemError,
@@ -298,11 +303,28 @@ async def _from_github(
     repository: ListedRepository,
     number: int,
     login: str,
+    account_key: object,
     slot: Slot,
     generation: str,
     known_head: Callable[[], KnownHead] | None,
 ) -> PullFileList:
     reader = f"gh:{login}"
+
+    async def _ensure_same_account() -> None:
+        # R11: Avoid spawning ``gh api user`` on every page when local gh binary/config/
+        # token state has not changed. If ``hosts.yml`` or env token identity changes
+        # mid-refresh, re-verify immediately and abort before writing mixed-account rows.
+        if account_cache_key() == account_key:
+            return
+        async with slot():
+            if await active_account() != login:
+                invalidate_account_cache()
+                raise PullDataError(
+                    "account_changed",
+                    "the active gh account changed during the read, so it is not taken as "
+                    "complete; open the files again",
+                )
+
     # Observed before the first page, so a push during the read can only make the list look
     # older than it is, which costs one more refresh and never passes a stale list as current.
     known: KnownHead = await asyncio.to_thread(known_head) if known_head else (None, None)
@@ -339,14 +361,7 @@ async def _from_github(
         )
         # Never fewer rows than the file holds, so a reread does not shrink what a reader has.
         if len(partial.rows) > held:
-            # A later page can fail before the final account check runs.
-            async with slot():
-                if await active_account() != login:
-                    raise PullDataError(
-                        "account_changed",
-                        "the active gh account changed during the read, so it is not taken as "
-                        "complete; open the files again",
-                    )
+            await _ensure_same_account()
             await _write(repository, partial)
     listed = _assembled(
         repository,
@@ -359,13 +374,7 @@ async def _from_github(
         final=True,
         known=known,
     )
-    async with slot():
-        if await active_account() != login:
-            raise PullDataError(
-                "account_changed",
-                "the active gh account changed during the read, so it is not taken as "
-                "complete; open the files again",
-            )
+    await _ensure_same_account()
     await _write(repository, listed)
     return listed
 
@@ -485,10 +494,16 @@ async def refresh_pull_files(
         elif fallback is not None and not await fallback():
             raise FallbackRefused
         else:
-            async with slot():
-                login = await active_account()
-            reader = f"gh:{login}"
-            listed = await _from_github(repository, number, login, slot, generation, known_head)
+            # R11: verify the active account once per refresh under reuse_verified_account
+            # instead of spawning per-page checks across every paginated files read.
+            with reuse_verified_account(now=pull_list.utc_now()):
+                async with slot():
+                    login = await active_account()
+                account_key = account_cache_key()
+                reader = f"gh:{login}"
+                listed = await _from_github(
+                    repository, number, login, account_key, slot, generation, known_head
+                )
     except PullDataError as exc:
         outcome = refresh_outcome_for_error(exc)
         # The job that runs this records the failure as its own (metabrowser.event_log).
