@@ -2,12 +2,17 @@
 
 ``tests/dom/github-refresh-hold-lift-session.js`` runs the production object store and
 GitHub projections against a recorded server on a recorded clock, and
-``cli-ui-github-refresh-hold-lift.tryscript.md`` pins its record. These tests hold the
+``cli-ui-github-refresh-hold-lift.tryscript.md`` and
+``cli-ui-github-refresh-failed-requests.tryscript.md`` pin its record. These tests hold the
 record to the contract in ``arch-plugin-github.md`` (Refresh Holds) and
 ``arch-object-model.md`` (Revalidation): the envelope's hold answers the page's own
 automatic ask; a hold is read again at its ``retry_at`` while a surface holds it and the
 page is shown, and whenever a surface takes it; an answer that leaves it stale is read again
-after a wait that widens; and nothing reads again in a loop.
+after a wait that widens; and nothing reads again in a loop. An automatic ask is made once
+for each hold its answers name, so a job that started and then failed is asked for again
+when the backoff it left lifts, and a hold the server goes on naming is not asked through.
+An ask is judged by its own request, so nothing is sent because a request failed: a server
+that cannot answer is read at a widening interval and asked nothing.
 """
 
 from __future__ import annotations
@@ -27,6 +32,32 @@ NAMES: Final = ("repo-metadata", "github-activity", "github-releases", "github-c
 @pytest.fixture(scope="module")
 def record() -> dict[str, Any]:
     return run_session("github-refresh-hold-lift-session.js")
+
+
+@pytest.fixture(scope="module")
+def failed_jobs() -> dict[str, Any]:
+    """The session's second part: every story in which a job starts and then fails."""
+    return run_session("github-refresh-hold-lift-session.js", "failed-jobs")
+
+
+@pytest.fixture(scope="module")
+def failed_requests() -> dict[str, Any]:
+    """The session's third part: two surfaces on a projection whose requests fail."""
+    return run_session("github-refresh-hold-lift-session.js", "failed-requests")
+
+
+#: Every projection the third part covers, a contributor's own page among them, and
+#: each way a request fails there: the server has stopped, or answers 500.
+PROJECTIONS: Final = {(name, None) for name in NAMES} | {("github-contributors", "octocat")}
+FAILED_REQUESTS: Final = {(*ref, how) for ref in PROJECTIONS for how in ("no answer", "500")}
+
+
+def _failed_stories(failed_requests: dict[str, Any], story: str) -> list[dict[str, Any]]:
+    """*story*'s entries, which cover every projection under every kind of failure."""
+    stories = _stories(failed_requests, story)
+    told = [(entry["name"], entry["login"], entry["how"]) for entry in stories]
+    assert set(told) == FAILED_REQUESTS and len(told) == len(FAILED_REQUESTS), told
+    return stories
 
 
 def _stories(record: dict[str, Any], story: str) -> list[dict[str, Any]]:
@@ -56,9 +87,18 @@ def _body(post: str) -> dict[str, Any]:
     return json.loads(post.split(" ", 3)[3].rsplit(" -> ", 1)[0])
 
 
+def _path(line: str) -> str:
+    return line.split(" ", 3)[2]
+
+
 def _seconds(clock_time: str) -> int:
     parsed = datetime.strptime(clock_time, "%H:%M:%S")
     return parsed.hour * 3600 + parsed.minute * 60 + parsed.second
+
+
+def _answers(asked: list[str]) -> list[str]:
+    """How the server answered each POST in *asked*, in order."""
+    return [post.rsplit(" -> ", 1)[1] for post in _posts(asked)]
 
 
 def test_a_warm_up_refused_by_its_own_share_leaves_the_pages_ask_free(
@@ -112,6 +152,8 @@ def test_an_answer_that_leaves_a_lift_stale_is_read_again_after_a_wait(
     assert _seconds(first_again.split(" ")[0]) > _seconds(at_lift["asked"][0].split(" ")[0])
     assert _posts(later["asked"])[-1].endswith("-> started"), entry
     assert later["work"] != "held" and later["armed"] == [], entry
+    # The hold one refusal named is not asked through again while the server names it.
+    assert _answers(at_lift["asked"] + later["asked"]).count("not_due") <= 1, entry
 
 
 def test_a_server_naming_a_time_a_moment_ahead_cannot_drive_reads(
@@ -205,12 +247,191 @@ def test_a_hold_weeks_ahead_is_not_read_until_the_timer_can_wait_no_longer(
     assert at_bound["work"] == "held" and len(at_bound["armed"]) == 1, entry
 
 
-def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(
-    record: dict[str, Any],
+def test_a_job_that_fails_is_asked_for_again_once_for_each_lift(
+    failed_jobs: dict[str, Any],
 ) -> None:
-    for entry in record["stories"]:
+    stories = _stories(
+        failed_jobs, "a job that fails is asked for again each time its backoff lifts"
+    )
+    assert {(entry["name"], entry["login"]) for entry in stories} == {
+        *((name, None) for name in NAMES),
+        ("github-contributors", "octocat"),
+    }
+    for entry in stories:
+        failed, before, again = entry["failed"], entry["before"], entry["failedAgain"]
+        healed, later = entry["healed"], entry["hourLater"]
+        # The job started, was followed to its end, and left a backoff the page waits for.
+        assert _answers(failed["asked"]) == ["started"], entry
+        assert failed["work"] == "held" and len(failed["armed"]) == 1, entry
+        assert before["asked"] == [] and before["armed"] == failed["armed"], entry
+        # Each lift is read and then asked at once, with the ask the page first made.
+        for lifted in (again, healed):
+            assert _method(lifted["asked"][0]) == "GET", entry
+            assert _answers(lifted["asked"]) == ["started"], entry
+            assert _body(_posts(lifted["asked"])[0]) == _body(_posts(failed["asked"])[0]), entry
+        assert again["work"] == "held" and again["armed"] > failed["armed"], entry
+        # A job that ends well is the last: nothing is armed and nothing more is asked.
+        assert healed["work"] == "idle" and healed["armed"] == [], entry
+        assert later["asked"] == [] and later["armed"] == [], entry
+
+
+def test_a_readers_retry_passes_a_backoff_and_its_failure_is_asked_again_at_its_lift(
+    failed_jobs: dict[str, Any],
+) -> None:
+    stories = _stories(
+        failed_jobs, "a reader's Retry that fails is asked for again when its backoff lifts"
+    )
+    assert {entry["name"] for entry in stories} == set(NAMES)
+    for entry in stories:
+        retried, at_first, lifted = entry["retried"], entry["atFirstBackoff"], entry["lifted"]
+        # The backoff the first failure left does not hold a reader's own ask.
+        (retry,) = _posts(retried["asked"])
+        assert _body(retry).get("retry") is True and retry.endswith("-> started"), entry
+        # Its failure left a later backoff, so the first one's time passes unread.
+        assert retried["work"] == "held" and len(retried["armed"]) == 1, entry
+        assert at_first["asked"] == [] and at_first["armed"] == retried["armed"], entry
+        # At the later one's lift the page asks by itself, once, as it does unprompted.
+        assert _method(lifted["asked"][0]) == "GET", entry
+        (ask,) = _posts(lifted["asked"])
+        assert "retry" not in _body(ask) and ask.endswith("-> started"), entry
+        assert lifted["work"] == "idle" and lifted["armed"] == [], entry
+
+
+def test_a_failed_warm_up_is_asked_for_again_as_a_warm_up(failed_jobs: dict[str, Any]) -> None:
+    stories = _stories(failed_jobs, "a warm-up whose job failed is asked for again as a warm-up")
+    assert {entry["name"] for entry in stories} == {"github-activity", "github-releases"}
+    for entry in stories:
+        for look in (entry["failed"], entry["lifted"]):
+            assert [_body(post) for post in _posts(look["asked"])] == [{"speculative": True}], entry
+            assert _answers(look["asked"]) == ["started"], entry
+
+
+def test_a_backoff_the_server_goes_on_naming_is_not_asked_through(
+    failed_jobs: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        failed_jobs,
+        "a failed job's backoff on a server whose clock is behind is asked at once it lifts",
+    )
+    at_time, later = entry["atItsTime"], entry["minuteLater"]
+    # The server still names the backoff the job left: it is read, and nothing is asked.
+    assert at_time["asked"] == _gets(at_time["asked"]) != [], entry
+    assert at_time["work"] == "held" and len(at_time["armed"]) == 1, entry
+    # It is read again after a wait, and asked once the server names none.
+    assert _answers(later["asked"]) == ["started"], entry
+    assert _method(later["asked"][-2]) == "POST", entry
+    assert later["work"] == "idle" and later["armed"] == [], entry
+
+
+def test_a_backoff_that_lifted_unheld_is_asked_at_by_the_surface_that_takes_it(
+    failed_jobs: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        failed_jobs,
+        "a backoff that lifted with no surface holding it is asked at when one takes it",
+    )
+    assert entry["unheld"]["asked"] == [] and entry["unheld"]["armed"] == [], entry
+    opened = entry["opened"]
+    # It reads first, then asks as the page a reader opened, whatever asked before it.
+    assert _method(opened["asked"][0]) == "GET", entry
+    (ask,) = _posts(opened["asked"])
+    assert _body(ask) == {} and ask.endswith("-> started"), entry
+    assert opened["work"] == "idle" and opened["armed"] == [], entry
+
+
+def test_an_ask_whose_request_fails_is_not_sent_again_until_a_reader_retries(
+    failed_requests: dict[str, Any],
+) -> None:
+    for entry in _failed_stories(
+        failed_requests, "an ask whose request fails is not sent again by itself"
+    ):
+        # Two surfaces hold the projection: one read, one ask, and the ask got no answer.
+        assert len(_gets(entry["opened"])) == 1, entry
+        assert _answers(entry["opened"]) == [entry["how"]], entry
+        assert entry["work"] == "failed" and "failed" in entry["shown"], entry
+        # Nothing follows it in an hour, and nothing is armed to.
+        assert entry["hourLater"] == [] and entry["armed"] == [], entry
+        # Surfaces that let the projection go and take it again do not send it again either.
+        assert _posts(entry["returned"]) == [], entry
+        # A reader's Retry is one ask, the reader's own.
+        (retry,) = _posts(entry["retried"])
+        assert _body(retry).get("retry") is True and retry.endswith("-> started"), entry
+
+
+def test_a_read_that_fails_while_a_job_runs_ends_the_wait_and_sends_nothing(
+    failed_requests: dict[str, Any],
+) -> None:
+    for entry in _failed_stories(
+        failed_requests, "a read that fails while a job runs ends the wait for it"
+    ):
+        assert _answers(entry["opened"]) == ["started"], entry
+        # The failed read is the last request: no ask and no read follows it.
+        assert entry["opened"][-1].endswith(f"GET {_path(entry['opened'][-1])} -> {entry['how']}")
+        assert entry["work"] == "failed" and "failed" in entry["shown"], entry
+        assert entry["hourLater"] == [] and entry["armed"] == [], entry
+
+
+def test_a_first_read_that_fails_is_one_request_and_so_is_each_retry(
+    failed_requests: dict[str, Any],
+) -> None:
+    for entry in _failed_stories(
+        failed_requests, "a first read that fails is not read again by itself"
+    ):
+        for sent in (entry["opened"], entry["retried"]):
+            assert len(sent) == 1 and sent[0].endswith(f"-> {entry['how']}"), entry
+        assert _method(entry["opened"][0]) == "GET", entry
+        assert entry["hourLater"] == [] and entry["armed"] == [], entry
+        assert entry["work"] == "failed", entry
+
+
+def test_a_server_that_fails_at_a_lift_is_read_at_a_widening_interval_and_asked_nothing(
+    failed_requests: dict[str, Any],
+) -> None:
+    for entry in _failed_stories(
+        failed_requests,
+        "a server that fails at a lift is read at a widening interval and asked nothing",
+    ):
+        failing, gaps = entry["failing"], entry["failing"]["gaps"]
+        # No ask while no read is answered, however many reads fail.
+        assert failing["asks"] == 0 and failing["reads"] == len(gaps) + 1 > 3, entry
+        # A floor between reads, a wait that only widens, and a bound it settles at.
+        assert min(gaps) >= 1 and gaps == sorted(gaps) and gaps[-1] > gaps[0], entry
+        assert len(set(gaps[-3:])) == 1, entry
+        assert entry["work"] == "failed", entry
+        # The first read the server answers finds the backoff lifted: one ask, at once.
+        again = entry["answersAgain"]
+        assert _method(again[0]) == "GET" and _answers(again) == ["started"], entry
+        assert "retry" not in _body(_posts(again)[0]), entry
+
+
+def test_a_retry_pressed_inside_the_failure_notification_is_the_only_ask_that_follows(
+    failed_requests: dict[str, Any],
+) -> None:
+    stories = _stories(
+        failed_requests, "a Retry pressed as a failure is shown is the only ask that follows it"
+    )
+    assert {(entry["name"], entry["login"]) for entry in stories} == PROJECTIONS
+    for entry in stories:
+        # The second surface asks inside the notification of each failure it is shown.
+        assert entry["pressed"] > 1, entry
+        own, *retries = entry["asks"]
+        assert "retry" not in _body(own), entry
+        assert [_body(retry).get("retry") for retry in retries] == [True] * entry["pressed"], entry
+        # The source's own ask is not sent again around them, and nothing is read again.
+        assert entry["reads"] == 1 and entry["work"] == "failed" and entry["armed"] == [], entry
+
+
+def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(
+    record: dict[str, Any], failed_jobs: dict[str, Any]
+) -> None:
+    for entry in [*record["stories"], *failed_jobs["stories"]]:
         for look in _looks(entry):
             assert len(look.get("armed", [])) <= 1, entry
-            # At any one time a projection reads at most twice, around its one ask.
-            at = Counter((line.split(" ")[0], _method(line)) for line in look["asked"])
+            # At any one time a projection reads at most twice, around its one ask, and
+            # once more for each read that found the job it follows still running.
+            at = Counter(
+                (line.split(" ")[0], _method(line))
+                for line in look["asked"]
+                if not line.endswith("-> running")
+            )
             assert all(count <= (2 if method == "GET" else 1) for (_, method), count in at.items())

@@ -1455,9 +1455,25 @@ null when nothing names it.
   names its snapshot’s `revalidateAt` (`holdLiftsAt`), and the object store reads it
   again then, behind what it shows, while a surface holds it and the page is shown, and
   whenever a surface takes it; a hold that names no time (`self_ceiling`) is read again
-  only then. An automatic ask the server held is not spent, so the read after a lift asks
-  again ([Revalidation](arch-object-model.md#revalidation)). A view’s ask for its rows’
-  GitHub identities is not spent by a failed job either ([Contributors](#contributors)).
+  only then ([Revalidation](arch-object-model.md#revalidation)).
+- **A source’s automatic ask is made once for each hold its answers name.** Each of the
+  four sources keeps one standing ask (`createStandingAsk` in
+  `static/plugin-sdk-views.js`) for the refresh it starts by itself, and counts a
+  reader’s Retry and a view’s ask sent through it as that ask.
+  An ask is due when the snapshot names another hold than the last answer did, so the
+  read after a lift asks again, whether the server held the ask or started a job that
+  failed and left a `backoff`. An answer whose job runs is judged by the first envelope
+  that says the job ended.
+  The same answer names the same hold, so the answer to one POST never starts the next,
+  and a server that goes on naming a hold the page’s clock has passed is read again and
+  not asked again. An ask is judged by its own request alone: one aborted before its
+  answer is forgotten, one whose request failed stays asked for the hold it was sent
+  under, and nothing is sent because a request settled.
+  So a server that cannot answer is read again only as the store retries a read that was
+  due ([Revalidation](arch-object-model.md#revalidation)), at a widening interval, and
+  is asked nothing until a read succeeds.
+  A view’s ask for its rows’ GitHub identities is the view’s own
+  ([Contributors](#contributors)).
 
 ## Background Prefetch
 
