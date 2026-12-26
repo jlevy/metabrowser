@@ -9,7 +9,8 @@
 // `node tests/dom/contributors-session.js identities` prints the stories of
 // `contributors-identity-stories.js`: what the tab asks GitHub about its rows' accounts,
 // and `node tests/dom/contributors-session.js failures` those of requests that fail, with
-// Overview's panel mounted beside the tab.
+// Overview's panel mounted beside the tab, and `node tests/dom/contributors-session.js
+// reader` those of what a reader's Refresh, Retry and reset of saved data do to that ask.
 // `tests/test_contributors_session.py` holds both to invariants and
 // `tests/golden/cli-ui-contributors.tryscript.md` pins the transcripts.
 
@@ -17,10 +18,15 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
-const { runFailureStories, runIdentityStories } = require("./contributors-identity-stories.js");
+const {
+  runFailureStories,
+  runIdentityStories,
+  runReaderStories,
+} = require("./contributors-identity-stories.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
-// Which record to print: the session's steps, or the `identities` or `failures` stories.
+// Which record to print: the session's steps, or the `identities`, `failures` or `reader`
+// stories.
 const PART = process.argv[2] ?? "steps";
 
 const emitWarning = process.emitWarning;
@@ -753,11 +759,17 @@ async function main() {
   const viewMod = await import(pathToFileURL(viewFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
 
-  if (PART === "identities" || PART === "failures") {
-    const tell = PART === "identities" ? runIdentityStories : runFailureStories;
+  const storiesOf = {
+    identities: runIdentityStories,
+    failures: runFailureStories,
+    reader: runReaderStories,
+  };
+  if (Object.hasOwn(storiesOf, PART)) {
+    const tell = storiesOf[/** @type {keyof typeof storiesOf} */ (PART)];
     const told = await tell({
       assert,
       createMiniDocument,
+      model,
       viewMod,
       pulseMod,
       gitEnv: SAMPLE_GIT_ENV,

@@ -29,6 +29,11 @@
 //   every hold as a reader's ask does, and reads that contributor's profile. Every envelope
 //   but another contributor's says `refreshing` while it runs.
 // - A job that reaches a failing GitHub writes nothing but its failure.
+// - `POST cache-clear` (`cache_clear_handler` in `sidekick.py`, `clear_pulls` in
+//   `pull_record.py`; read off the real server on 2026-12-26) answers `cleared` and drops
+//   everything saved for the repository: attributions, profiles, the commits GitHub
+//   lacked, the last refresh, and the Pulls catalog's counts. The envelope is then
+//   `absent` and `not_cached`, and every target is due again.
 // - A route that raises answers HTTP 200 with the dispatcher's `plugin_error` body
 //   (`_plugin_error_response` in `plugin_loader/static_assets.py`, read off the real
 //   server on 2026-12-26): the server answers no plugin route with a 5xx. A request to a
@@ -40,6 +45,7 @@
 
 const ROUTE = "/api/plugin/github/contributors";
 const REFRESH_ROUTE = `${ROUTE}-refresh`;
+const CLEAR_ROUTE = "/api/plugin/github/cache-clear";
 const SOURCE = "https://github.com/octo/demo";
 const READER = "gh:octo-reader";
 const T0 = Date.parse("2026-12-20T15:00:00Z");
@@ -172,7 +178,7 @@ function createRecordedClock() {
  *   saved pull request counts, as a page that has loaded has, and how long a job takes
  */
 function createContributorsServer(clock, github, options = {}) {
-  const pullCounts = options.pullCounts !== false;
+  let pullCounts = options.pullCounts !== false;
   const jobMs = options.jobMs ?? 2000;
   const server = {
     /** GitHub answers every query HTTP 500. */
@@ -188,9 +194,11 @@ function createContributorsServer(clock, github, options = {}) {
     /**
      * What becomes of a request on its way to the server: null for nothing; "no answer"
      * when the server is stopped; "HTTP 500" when something in front of it answers in
-     * its place, as a proxy does, since the server itself never answers these routes so.
+     * its place, as a proxy does, since the server itself never answers these routes so;
+     * "aborted" when it is given up with an `AbortError` that nothing in the page asked
+     * for and no other request follows, as a deadline that aborts does to a request.
      *
-     * @type {null | "no answer" | "HTTP 500"}
+     * @type {null | "no answer" | "HTTP 500" | "aborted"}
      */
     lost: null,
   };
@@ -429,7 +437,34 @@ function createContributorsServer(clock, github, options = {}) {
   };
 
   /**
-   * Answer a request to a contributors route, or null for any other route.
+   * Discard everything saved for the repository, as a reset of saved GitHub data asks.
+   * Only the clear read off the real server is answered: one that finds every job ended
+   * and no hold standing.
+   */
+  const clearSavedData = () => {
+    if (
+      server.lost !== null ||
+      server.raising ||
+      jobs.size > 0 ||
+      lastRefresh === null ||
+      automaticHold() !== null
+    ) {
+      throw server.fail(new Error("a cache-clear no recorded answer fits"));
+    }
+    byOid.clear();
+    byGitId.clear();
+    profiles.clear();
+    lacked.clear();
+    lastRefresh = null;
+    backoffUntil = null;
+    pullCounts = false;
+    note("POST cache-clear -> cleared");
+    return response(200, { cleared: 1, source: SOURCE });
+  };
+
+  /**
+   * Answer a request to a contributors route or the clear of saved data, or null for any
+   * other route.
    *
    * @param {unknown} url
    * @param {{method?: string, body?: unknown, signal?: AbortSignal}} [init]
@@ -437,6 +472,9 @@ function createContributorsServer(clock, github, options = {}) {
   server.fetch = async (url, init = {}) => {
     const { pathname, search, searchParams } = new URL(String(url), "http://localhost");
     const method = init.method ?? "GET";
+    if (method === "POST" && pathname === CLEAR_ROUTE) {
+      return clearSavedData();
+    }
     const reads = method === "GET" && pathname === ROUTE;
     if (!reads && (method !== "POST" || pathname !== REFRESH_ROUTE)) {
       return null;
@@ -472,6 +510,10 @@ function createContributorsServer(clock, github, options = {}) {
     if (server.lost === "no answer") {
       note(`${asked} gets no answer`);
       throw new TypeError("Failed to fetch");
+    }
+    if (server.lost === "aborted") {
+      note(`${asked} is aborted`);
+      throw new DOMException("The operation was aborted.", "AbortError");
     }
     if (server.lost === "HTTP 500") {
       note(`${asked} -> HTTP 500`);
@@ -520,6 +562,16 @@ function createContributorsServer(clock, github, options = {}) {
   /** Another page of the same repository asks, as a tab open elsewhere does. */
   server.otherPageAsks = (body) => {
     note(`(another page) POST ${shortOids(JSON.stringify(body))} -> ${judge(body)}`);
+  };
+
+  /**
+   * Write what the page's reader *did* among the requests, at the time they did it: a
+   * view sends a reader's Refresh as it sends a Retry, so only the story can say which.
+   *
+   * @param {string} did
+   */
+  server.reader = (did) => {
+    note(`the reader ${did}`);
   };
 
   /**

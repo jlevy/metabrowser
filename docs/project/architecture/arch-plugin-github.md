@@ -1284,12 +1284,19 @@ read-only caches.
   with a failed job asks again when that job’s backoff lifts; nothing is sent while a
   job runs or a hold stands.
   A hold is noticed while it stands, so the backoff a reader’s failed Retry or Refresh
-  leaves is not missed, and those asks of the reader’s leave the standing ask as it is.
+  leaves is not missed.
+  A reader’s Retry is an ask of its own and leaves the standing ask as it is.
+  So is a Refresh, which names only the first rows a batch holds
+  (`CONTRIBUTORS_ENRICH_BATCH_SIZE`): once the tab’s Refresh is answered, the standing
+  question is put again where it names a row the Refresh could not (`refreshForReader`),
+  so a contributor past the first batch whose commit GitHub lacked is asked about again
+  and not left until the tab next comes into view.
+  A Refresh that failed forgets nothing, and Overview’s Refresh names every row it has.
   How an ask ended is what the projection says of that run (`refreshRun`,
   [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
-  taken, a request that failed stays asked for the hold it was sent under, and only an
-  ask another overtook is forgotten and put again.
-  The handle’s state at that moment cannot say, because both surfaces hold one
+  taken, a request that failed or was aborted with nothing in its place stays asked for
+  the hold it was sent under, and only an ask another overtook is forgotten and put
+  again. The handle’s state at that moment cannot say, because both surfaces hold one
   projection and its subscribers are told before the asker is: read there, each view’s
   failed request looked like the other’s ask on its way, and the two sent theirs again
   without end. The view in view asks as the reader’s page; one kept behind another tab
@@ -1455,9 +1462,47 @@ null when nothing names it.
   names its snapshot’s `revalidateAt` (`holdLiftsAt`), and the object store reads it
   again then, behind what it shows, while a surface holds it and the page is shown, and
   whenever a surface takes it; a hold that names no time (`self_ceiling`) is read again
-  only then. An automatic ask the server held is not spent, so the read after a lift asks
-  again ([Revalidation](arch-object-model.md#revalidation)). A view’s ask for its rows’
-  GitHub identities is not spent by a failed job either ([Contributors](#contributors)).
+  only then ([Revalidation](arch-object-model.md#revalidation)).
+- **A source’s automatic ask is made once for each hold its answers name.** Each of the
+  four sources keeps one standing ask (`createStandingAsk` in
+  `static/plugin-sdk-views.js`) for the refresh it starts by itself, and counts a
+  reader’s Retry and a view’s ask sent through it as that ask.
+  An ask is due when the snapshot names another hold than the last answer did, so the
+  read after a lift asks again, whether the server held the ask or started a job that
+  failed and left a `backoff`. An answer whose job runs is judged by the first envelope
+  that says the job ended.
+  The same answer names the same hold, so the answer to one POST never starts the next,
+  and a server that goes on naming a hold the page’s clock has passed is read again and
+  not asked again. An ask is judged by its own request alone: one aborted before its
+  answer is forgotten, one whose request failed stays asked for the hold it was sent
+  under, and nothing is sent because a request settled.
+  So a server that cannot answer is read again only as the store retries a read that was
+  due ([Revalidation](arch-object-model.md#revalidation)), at a widening interval, and
+  is asked nothing until a read succeeds.
+  A view’s ask for its rows’ GitHub identities is the view’s own
+  ([Contributors](#contributors)).
+- **Every request of a source has a deadline.** Each read and each ask of the four
+  sources is sent through `githubRequest` (`static/plugin-sdk-views.js`), which gives it
+  `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` over `errors.withRequestDeadline`, the body
+  included. A request the server never answers therefore ends as a failed one: the
+  surface says a failure with Retry in place of work on its way, and what follows is
+  what follows a refused connection, nothing by itself and a read that was due retried
+  at the store’s widening interval.
+  The deadline rejects with a `TimeoutError`, which the store takes for a failure and
+  shows as one: the run ends `failed`, and a view’s ask given up there stays asked
+  ([Contributors](#contributors)). An abort leaves no error on the projection, so a
+  deadline that aborted would end with nothing said on the page.
+  A surface that goes still ends its request at once.
+  Neither answer waits for GitHub, so the bound is what the server can take to read the
+  store: the comment beside the constant says which waits, and
+  `tests/test_github_source_deadline.py` reads them off the routes and holds the
+  constant above them.
+  `tests/dom/github-source-deadline-session.js`
+  (`cli-ui-github-source-deadline.tryscript.md`) leaves each kind of request unanswered
+  on a recorded clock.
+  The Git projections registered beside these sources send their requests with no
+  deadline of the page’s: their routes run Git, each command under the server’s own
+  timeout.
 
 ## Background Prefetch
 
@@ -1662,9 +1707,12 @@ its tag and member asks and reads again.
 A surface that went unsubscribes.
 A clear the server refuses, or one that never reaches it, asks nothing more, and each
 surface pressed says the fixed sentence, never the server’s words, with its button back.
-A clear under a hold asks under it as any other ask does: a rate limit holds even the
-restart’s retry, so every folder surface says it; any other hold lets the retry past and
-holds only Contributors, whose restart only reads.
+The reset answers once the projections it restarted have, and each of their requests has
+a deadline ([Refresh Holds](#refresh-holds)), so a server that stops answering after the
+clear holds no button: the reset answers at that deadline and the surface says a
+failure. A clear under a hold asks under it as any other ask does: a rate limit holds
+even the restart’s retry, so every folder surface says it; any other hold lets the retry
+past and holds only Contributors, whose restart only reads.
 No surface shows a skeleton then, since nothing is on its way, and each hold’s Retry is
 its notice painter’s button.
 `tests/dom/github-saved-data-reset-session.js`

@@ -7,8 +7,10 @@
 ``static/plugin-sdk-views.js`` browserlessly, and
 ``tests/golden/cli-ui-contributors.tryscript.md`` pins its record. Its ``identities``
 part tells what the tab asks GitHub about its rows' accounts, as stories against
-``tests/dom/contributors-recorded-server.js``, and its ``failures`` part what the tab and
-Overview's panel ask together when requests fail.
+``tests/dom/contributors-recorded-server.js``, its ``failures`` part what the tab and
+Overview's panel ask together when requests fail, and its ``reader`` part what a reader's
+Refresh, Retry and reset of saved data do to the tab's standing question
+(``tests/golden/cli-ui-contributors-reader.tryscript.md``).
 """
 
 from __future__ import annotations
@@ -606,15 +608,21 @@ def test_a_commit_github_lacks_is_asked_about_once_until_a_reader_looks_again(
 
 
 @pytest.fixture(scope="module")
-def failures() -> dict[str, Story]:
+def failures_record() -> dict[str, Any]:
+    """The session's ``failures`` part, as it prints it."""
+
+    return run_session(SESSION.name, "failures")
+
+
+@pytest.fixture(scope="module")
+def failures(failures_record: dict[str, Any]) -> dict[str, Story]:
     """What Overview's panel and the tab ask, on the page's one projection, when requests fail.
 
     The recorded server fails the session when a page asks without end, so a view that
     takes a failed request for its cue to ask again fails every test that reads this.
     """
 
-    record = run_session(SESSION.name, "failures")
-    return {story["story"]: story["scenes"] for story in record["stories"]}
+    return {story["story"]: story["scenes"] for story in failures_record["stories"]}
 
 
 def _unjudged(*scenes: dict[str, Any]) -> list[PagePost]:
@@ -668,7 +676,14 @@ def test_a_hold_that_lifts_with_no_server_is_asked_about_once_by_each_view(
     proxied = failures[
         "a proxy answers HTTP 500 when a hold lifts: each view asks once, then the page only reads"
     ]
-    for story in (gone, proxied):
+    # Aborted with nothing in its place, which no request of the page is today: the
+    # projection calls that end `aborted`, not `superseded`, and a view leaves its question
+    # asked. Taken for an ask another had overtaken, each view put it again as it heard,
+    # without end (mb-euc2).
+    aborted = failures[
+        "requests are aborted when a hold lifts: each view asks once, then the page only reads"
+    ]
+    for story in (gone, proxied, aborted):
         _opened, lifted, waiting, answered = story
         assert len(_unjudged(lifted)) == 2 and len(lost_reads(lifted)) == 1
         # While nothing answers, the page only reads, and waits longer before each read.
@@ -679,10 +694,10 @@ def test_a_hold_that_lifts_with_no_server_is_asked_about_once_by_each_view(
         # A read that is answered names no hold, so the views ask again.
         assert [post.fate for post in page_posts(answered)] == ["started", "started"]
     # A request that fails is a request that fails, whatever it met on its way.
-    how = re.compile(r" (?:gets no answer|-> HTTP 500)$")
-    assert [[how.sub(" fails", line) for line in scene["asked"]] for scene in gone] == [
-        [how.sub(" fails", line) for line in scene["asked"]] for scene in proxied
-    ]
+    how = re.compile(r" (?:gets no answer|-> HTTP 500|is aborted)$")
+    told = [[how.sub(" fails", line) for line in scene["asked"]] for scene in gone]
+    for story in (proxied, aborted):
+        assert [[how.sub(" fails", line) for line in scene["asked"]] for scene in story] == told
 
 
 def test_routes_that_raise_are_asked_once_by_each_view(failures: dict[str, Story]) -> None:
@@ -691,3 +706,178 @@ def test_routes_that_raise_are_asked_once_by_each_view(failures: dict[str, Story
     ]
     assert [post.fate for post in _unjudged(opened)] == ["plugin_error", "plugin_error"]
     assert later["asked"] == []
+
+
+def test_a_view_that_cannot_repaint_is_told_of_once_and_its_ask_forgotten(
+    failures_record: dict[str, Any],
+) -> None:
+    told = failures_record["aViewThatCannotRepaint"]
+    # A reader's Retry overtook the view's ask, so the view was revisited, once.
+    assert [line.split(" ", 1)[1] for line in told["overtaken"][1:]] == [
+        'POST {"sample_oids":["a11ce00","b0b0000"]} is on its way',
+        'POST {"sample_oids":["a11ce00","b0b0000"],"retry":true} -> started',
+        'POST {"sample_oids":["a11ce00","b0b0000"]} is abandoned before it arrives',
+    ]
+    assert told["revisits"] == 1
+    # What its repaint threw is said, once, where it would otherwise be nobody's: a
+    # rejection nothing handles ends the session before it prints anything.
+    (said,) = told["said"]
+    assert said.endswith("the view cannot repaint")
+    # The ask is forgotten whatever the view did, so its question can be put again.
+    (again,) = told["putAgain"]
+    assert again.endswith('POST {"sample_oids":["a11ce00","b0b0000"]} -> not_due')
+
+
+@pytest.fixture(scope="module")
+def reader() -> dict[str, Story]:
+    """What a reader's Refresh, Retry and reset of saved data do to the tab's question."""
+
+    record = run_session(SESSION.name, "reader")
+    return {story["story"]: story["scenes"] for story in record["stories"]}
+
+
+def test_the_readers_stories_keep_the_rules_every_story_keeps(reader: dict[str, Story]) -> None:
+    for story in reader.values():
+        assert_nothing_is_asked_under_a_hold(story)
+        assert_asks_follow_the_view(story)
+        assert_one_answer_never_repeats_its_ask(story)
+        assert_a_question_is_put_once_until_something_changes(story)
+
+
+def _standing(scene: dict[str, Any]) -> list[PagePost]:
+    """The tab's own asks in *scene*: those no reader's Refresh, Retry or profile sent."""
+
+    return [
+        post
+        for post in page_posts(scene)
+        if post.body.get("retry") is not True and post.body.get("selected") is not True
+    ]
+
+
+def _batch_asks(scene: dict[str, Any]) -> list[PagePost]:
+    """A reader's Refresh or Retry of the tab's rows in *scene*, the open profile's apart."""
+
+    return [
+        post
+        for post in page_posts(scene)
+        if post.body.get("retry") is True and post.body.get("selected") is not True
+    ]
+
+
+def test_a_readers_refresh_has_the_tab_ask_again_about_rows_past_its_first_batch(
+    reader: dict[str, Story],
+) -> None:
+    answered, lacked, pushed, refreshed, again = reader[
+        "a commit past the first batch is pushed: the reader's Refresh has the tab ask about "
+        "it again"
+    ]
+    # The tab asks about its first batch of rows, then about the two rows past it, whose
+    # commits GitHub does not have, and then about nothing, whatever is pushed since.
+    first, past = _standing(answered)
+    assert (first.fate, past.fate) == ("started", "started")
+    assert not set(past.body["sample_oids"]) & set(first.body["sample_oids"])
+    assert lacked["rowsPastTheFirstBatch"] == ["Uma", "Val"]
+    assert page_posts(lacked) == [] and page_posts(pushed) == []
+    assert pushed["rowsPastTheFirstBatch"] == ["Uma", "Val"]
+
+    # The reader's Refresh names the first batch and nothing past it. Answered, it has the
+    # tab put the question it could not name again, which the server now takes.
+    (refresh,) = _batch_asks(refreshed)
+    assert refresh.body["sample_oids"] == first.body["sample_oids"]
+    assert [(post.targets, post.fate) for post in _standing(refreshed)] == [
+        (past.targets, "started")
+    ]
+    assert again["rowsPastTheFirstBatch"] == ["Uma @octo-uma", "Val"]
+    # What is left to ask about is another question, put once.
+    (rest,) = _standing(again)
+    assert set(rest.body["sample_oids"]) < set(past.body["sample_oids"])
+
+
+def test_a_question_the_refreshs_answer_changed_is_put_once(reader: dict[str, Story]) -> None:
+    answered, refreshed = reader[
+        "the Refresh's own answer changes what the tab lacks: the question that follows is put once"
+    ]
+    # A row of the first batch lacked its commit too, so the question that stood named it
+    # with the rows past the batch.
+    first, stood = _standing(answered)
+    in_batch = set(stood.body["sample_oids"]) & set(first.body["sample_oids"])
+    assert (
+        len(in_batch) == 1 and answered["firstBatchAnswered"] == len(first.body["sample_oids"]) - 1
+    )
+    # The Refresh's answer has that row's account, so the tab's question is another by the
+    # time the page has it, and is put as the answer lands. Forgotten after that as the
+    # question that stood is, it would be put a second time.
+    (refresh,) = _batch_asks(refreshed)
+    assert refresh.fate == "started"
+    (follows,) = _standing(refreshed)
+    assert set(follows.body["sample_oids"]) == set(stood.body["sample_oids"]) - in_batch
+    assert refreshed["firstBatchAnswered"] == len(first.body["sample_oids"])
+
+
+def test_a_refresh_that_named_every_row_the_tab_lacks_is_followed_by_no_question(
+    stories: dict[str, Story],
+) -> None:
+    answered, refreshed = stories[
+        "a reader's Refresh joins the lookup of the contributor they have open, "
+        "and is not sent again"
+    ]
+    # Fae's commit is the one the tab still lacks, and its question about it stands.
+    (stood,) = _standing(answered)[1:]
+    assert answered["rows"][-1] == "Fae" and refreshed["rows"][-1] == "Fae"
+    # The Refresh asked GitHub about that commit itself, so the tab's question is not put
+    # again behind it: only a question naming what a Refresh could not is.
+    (refresh,) = _batch_asks(refreshed)
+    assert set(stood.body["sample_oids"]) <= set(refresh.body["sample_oids"])
+    assert _standing(refreshed) == []
+
+
+def test_a_refresh_that_fails_leaves_the_tabs_question_asked(reader: dict[str, Story]) -> None:
+    answered, stopped, back = reader[
+        "a Refresh that gets no answer leaves the tab's question asked, and the next one is "
+        "answered"
+    ]
+    _first, past = _standing(answered)
+    # The Refresh is one request that fails, and nothing follows it for a whole freshness
+    # window: forgetting the question there would send it after every failure.
+    (lost,) = _batch_asks(stopped)
+    assert lost.fate == "no answer"
+    assert _standing(stopped) == []
+    assert stopped["rowsPastTheFirstBatch"] == ["Uma", "Val"]
+    # The next Refresh is answered, and only then is the question put again.
+    (refresh,) = _batch_asks(back)
+    assert refresh.fate == "started"
+    again, *_rest = _standing(back)
+    assert (again.targets, again.fate) == (past.targets, "started")
+    assert back["rowsPastTheFirstBatch"] == ["Uma @octo-uma", "Val"]
+
+
+def test_a_retry_leaves_the_tabs_question_asked(reader: dict[str, Story]) -> None:
+    stopped, retried, later = reader[
+        "the tab's ask gets no answer, and Retry's finds nothing new: the tab's question "
+        "stays asked"
+    ]
+    lost = _standing(stopped)[-1]
+    assert lost.fate == "no answer"
+    assert stopped["notice"] is not None and stopped["notice"].endswith("[Retry]")
+    # Retry asks GitHub about the same commit, which it still lacks. Nothing the server
+    # says has changed, so the tab's own question, the same one, is not put again.
+    (retry,) = page_posts(retried)
+    assert (retry.targets, retry.body.get("retry"), retry.fate) == (lost.targets, True, "started")
+    assert github_answers(retried) == [(retry.body["sample_oids"], True)]
+    assert retried["rows"] == ["Fae"] and retried["notice"] is None
+    assert page_posts(later) == [] and later["rows"] == ["Fae"]
+
+
+def test_a_reset_of_saved_data_has_the_tab_ask_again(reader: dict[str, Story]) -> None:
+    lacked, pushed, reset = reader[
+        "saved GitHub data is reset: the tab asks again about a commit GitHub lacked"
+    ]
+    (first,) = page_posts(lacked)
+    assert first.fate == "started" and lacked["rows"] == ["Fae"]
+    assert page_posts(pushed) == [] and pushed["rows"] == ["Fae"]
+    # The reset leaves the server nothing of its answers, and the tab its question to put
+    # again: the same one, which no answer would otherwise change.
+    assert reset["asked"][0].endswith("POST cache-clear -> cleared")
+    (again,) = page_posts(reset)
+    assert (again.targets, again.fate) == (first.targets, "started")
+    assert reset["rows"] == ["Fae @octo-fae"]

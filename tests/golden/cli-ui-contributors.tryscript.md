@@ -770,6 +770,7 @@ $ node tests/dom/contributors-session.js identities
           "when": "Fae pushes, and the reader refreshes the page",
           "inView": true,
           "asked": [
+            "+2.50s the reader refreshes the page",
             "+2.50s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
             "+2.50s POST {\"logins\":[\"octo-alice\"],\"retry\":true,\"selected\":true} -> started",
             "+2.75s GET contributors -> current, a job is running (7 times, the last at +4.25s)",
@@ -817,6 +818,7 @@ $ node tests/dom/contributors-session.js identities
           "inView": true,
           "asked": [
             "+2.50s (another page) POST {\"logins\":[\"octo-alice\"],\"retry\":true,\"selected\":true} -> started",
+            "+2.50s the reader refreshes the page",
             "+2.50s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
             "+2.50s POST {\"logins\":[\"octo-alice\"],\"retry\":true,\"selected\":true} -> joined",
             "+2.75s GET contributors -> current, a job is running (7 times, the last at +4.25s)",
@@ -1369,17 +1371,24 @@ with one of them in view, against the same recorded server.
 `inView` is the tab’s, Overview is in view when the tab is not, and `overview` lists
 Overview’s rows beside the tab’s.
 
-A request goes unanswered in three ways.
+A request goes unanswered in four ways.
 A stopped server gives no answer.
 Something in front of the server, as a proxy is, answers HTTP 500, which the server’s
 own plugin routes never do.
 A route that raises is answered with HTTP 200 and a `plugin_error` body
 (`plugin_loader/static_assets.py`), which these sources do not tell from an envelope.
+A request can also be aborted with nothing in its place, which no request of the page is
+today: the projection tells its asker `aborted`, not `superseded`, and the view leaves
+its question asked.
 
 Such a request has a line of its own each time, so the lines count the requests.
 A view whose request fails does not send it again until something changes, and the
 recorded server fails the session when more than its `BURST_CAP` requests arrive at one
 instant.
+
+`aViewThatCannotRepaint` is the production ask (`createIdentityAsk`) of a view whose
+repaint throws when a reader’s Retry has overtaken its ask: what it throws is said once,
+and the ask is forgotten all the same.
 
 ```console
 $ node tests/dom/contributors-session.js failures
@@ -1758,6 +1767,100 @@ $ node tests/dom/contributors-session.js failures
       ]
     },
     {
+      "story": "requests are aborted when a hold lifts: each view asks once, then the page only reads",
+      "scenes": [
+        {
+          "when": "the page opens under a hold",
+          "inView": false,
+          "asked": [
+            "+0.00s (another page) POST {\"sample_oids\":[\"a11ce00\"]} -> started",
+            "+2.00s GitHub is asked about [\"a11ce00\"] and answers HTTP 500",
+            "+2.00s GET contributors -> stale, held (backoff) until +62.00s (2 times, the last at +2.00s)"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ],
+          "identitiesOnTheirWay": false,
+          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "overview": [
+            "Alice",
+            "Bob"
+          ]
+        },
+        {
+          "when": "the hold's time comes",
+          "inView": false,
+          "asked": [
+            "+62.00s GET contributors is aborted",
+            "+62.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\"]} is aborted",
+            "+62.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"speculative\":true} is aborted"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ],
+          "identitiesOnTheirWay": false,
+          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "overview": [
+            "Alice",
+            "Bob"
+          ]
+        },
+        {
+          "when": "half a minute later",
+          "inView": false,
+          "asked": [
+            "+64.00s GET contributors is aborted",
+            "+68.00s GET contributors is aborted",
+            "+76.00s GET contributors is aborted",
+            "+92.00s GET contributors is aborted"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ],
+          "identitiesOnTheirWay": false,
+          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "overview": [
+            "Alice",
+            "Bob"
+          ]
+        },
+        {
+          "when": "requests are answered again",
+          "inView": false,
+          "asked": [
+            "+124.00s GET contributors -> stale",
+            "+124.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\"]} -> started",
+            "+124.25s GET contributors -> stale, a job is running (7 times, the last at +125.75s)",
+            "+126.00s GitHub is asked about [\"a11ce00\",\"b0b0000\"] and answers",
+            "+126.00s GET contributors -> current",
+            "+126.00s POST {\"sample_oids\":[\"fae0000\"],\"speculative\":true} -> started",
+            "+126.00s GET contributors?login=octo-alice&recent_limit=10 -> current, a job is running (8 times, the last at +127.75s)",
+            "+126.25s GET contributors -> current, a job is running (7 times, the last at +127.75s)",
+            "+128.00s GitHub is asked about [\"fae0000\"] and answers",
+            "+128.00s GET contributors -> current",
+            "+128.00s GET contributors?login=octo-alice&recent_limit=10 -> current"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob [Unlinked]",
+            "Fae"
+          ],
+          "identitiesOnTheirWay": false,
+          "notice": null,
+          "overview": [
+            "Alice @octo-alice",
+            "Bob"
+          ]
+        }
+      ]
+    },
+    {
       "story": "the routes raise: the page takes the server's plugin_error for an answer",
       "scenes": [
         {
@@ -1823,7 +1926,22 @@ $ node tests/dom/contributors-session.js failures
         }
       ]
     }
-  ]
+  ],
+  "aViewThatCannotRepaint": {
+    "overtaken": [
+      "+0.00s GET contributors -> stale",
+      "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\"]} is on its way",
+      "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\"],\"retry\":true} -> started",
+      "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\"]} is abandoned before it arrives"
+    ],
+    "revisits": 1,
+    "said": [
+      "contributors identity ask: the view could not be revisited: the view cannot repaint"
+    ],
+    "putAgain": [
+      "+2.50s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\"]} -> not_due"
+    ]
+  }
 }
 ? 0
 ```

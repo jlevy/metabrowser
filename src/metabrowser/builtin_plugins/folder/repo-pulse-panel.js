@@ -3100,6 +3100,10 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
                 retry: true,
               }
             : undefined;
+        // The pulse lists at most `OVERVIEW_TOP_CONTRIBUTORS` rows and the batch holds
+        // twice that, so this names every row and the panel's standing ask stays as it
+        // is. The Contributors tab's Refresh cannot always name every row, and sends its
+        // own through `refreshForReader` (contributors-model.js).
         jobs.push(githubContributorsHandle.refresh(opts).catch(() => undefined));
       }
       await Promise.all(jobs);

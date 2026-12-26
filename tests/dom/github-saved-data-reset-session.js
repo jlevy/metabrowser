@@ -17,7 +17,8 @@
 // goes with it: each restarted projection reads in flight until its own refresh answers, then
 // settled. A clear while the server holds GitHub refreshes leaves every folder surface with
 // data or saying the hold, with Retry through its notice painter, never a skeleton or
-// nothing.
+// nothing. A restarted projection whose request is never answered ends at that request's
+// deadline, so the reset answers and the surface offers its button again.
 // tests/test_github_saved_data_reset_session.py checks this against
 // tests/golden/cli-ui-github-saved-data-reset.tryscript.md.
 const assert = require("node:assert/strict");
@@ -27,6 +28,7 @@ const { pathToFileURL } = require("node:url");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
 const { createNoticeDocument, noticeSlot, shown } = require("./notice-dom-fixture.js");
 const { withOperationalRequests } = require("./operational-requests-fixture.js");
+const { manualDeadlines } = require("./request-deadlines.js");
 
 const root = path.resolve(__dirname, "../..");
 // The plugins are ES modules the package does not mark as such; Node says so once each.
@@ -274,7 +276,9 @@ async function settle(rounds = 12) {
 }
 
 async function main() {
-  const sandbox = createSdkSandbox();
+  // A projection's request passes its deadline when a story says so, not by the clock.
+  const requestDeadlines = manualDeadlines();
+  const sandbox = createSdkSandbox({ AbortSignal: requestDeadlines.signals });
   const storeApi = sandbox.MetabrowserObjectStore;
   globalThis.window = { metabrowser: sandbox.metabrowser };
   const load = (file) => import(pathToFileURL(path.join(root, "src/metabrowser", file)).href);
@@ -473,6 +477,8 @@ async function main() {
           controller.abort();
         }
       },
+      /** Every request a projection is waiting for passes its deadline. */
+      passRequestDeadlines: () => requestDeadlines.expireAll(),
     };
   }
 
@@ -780,6 +786,40 @@ async function main() {
     for (const surface of Object.values(surfaces)) {
       surface.dispose();
     }
+  }
+
+  // 9. A restarted projection whose request is never answered. The reset waits for the
+  // projections it restarted, so it answers when that request passes its deadline: the
+  // data was cleared, the surface says so with its Retry, and the press asks again.
+  {
+    const world = createWorld();
+    const overview = world.folder("overview");
+    await settle();
+    world.server.requests();
+    world.server.hold('repo-metadata-refresh {"retry":true}');
+    overview.press();
+    // The reset the press started, joined to hear its answer.
+    /** @type {boolean | "not yet"} */
+    let cleared = "not yet";
+    void world.savedData.reset().then((answer) => {
+      cleared = answer;
+    });
+    await settle();
+    const waiting = { cleared, work: overview.work(), look: overview.look() };
+    world.passRequestDeadlines();
+    await settle();
+    const after = { cleared, work: overview.work(), look: overview.look() };
+    const requests = world.server.requests();
+    overview.press();
+    await settle();
+    steps.push({
+      step: "a restarted projection never answered ends at its deadline, and the reset answers",
+      waiting,
+      after,
+      requests,
+      again: { requests: world.server.requests(), work: overview.work(), look: overview.look() },
+    });
+    overview.dispose();
   }
 
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);

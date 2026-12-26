@@ -21,8 +21,9 @@ Scene = dict[str, Any]
 Story = list[Scene]
 
 # How a request ends that the contributors routes never judged: the server is stopped,
-# something in front of it answers in its place, or the route raised.
-_LOST: Final = r"gets (?P<lost>no answer)|-> (?P<refused>HTTP 500|plugin_error)"
+# something in front of it answers in its place, the route raised, or the request was
+# aborted with nothing in its place.
+_LOST: Final = r"gets (?P<lost>no answer)|-> (?P<refused>HTTP 500|plugin_error)|is (?P<cut>aborted)"
 _PAGE_POST: Final = re.compile(
     r"^\+[\d.]+s POST (?P<body>\{.*\}) "
     r"(?:-> (?P<verdict>started|joined|not_due)"
@@ -36,10 +37,15 @@ _HOLD: Final = re.compile(r"held \(\w+\)(?: until \+[\d.]+s)?")
 _GITHUB: Final = re.compile(
     r"^\+[\d.]+s GitHub is asked about (?P<targets>\[.*\]) and answers(?P<failed> HTTP 500)?$"
 )
+# A reader's Refresh of the Contributors tab, as its stories say among the requests: the
+# tab sends a Refresh as it sends a Retry, so only the story can tell them apart.
+_REFRESHES: Final = re.compile(r"^\+[\d.]+s the reader refreshes the page$")
+# A reset of saved GitHub data, answered: the server has discarded everything it saved.
+_CLEARED: Final = re.compile(r"^\+[\d.]+s POST cache-clear -> cleared$")
 
-Unjudged = Literal["no answer", "HTTP 500", "plugin_error"]
+Unjudged = Literal["no answer", "HTTP 500", "plugin_error", "aborted"]
 Fate = Literal["started", "joined", "not_due", "on its way", "abandoned", Unjudged]
-UNJUDGED: Final[tuple[Unjudged, ...]] = ("no answer", "HTTP 500", "plugin_error")
+UNJUDGED: Final[tuple[Unjudged, ...]] = ("no answer", "HTTP 500", "plugin_error", "aborted")
 
 
 @dataclass(frozen=True)
@@ -71,7 +77,7 @@ def page_posts(scene: Scene) -> list[PagePost]:
         match = _PAGE_POST.match(line)
         if match is None:
             continue
-        fate = match["verdict"] or match["lost"] or match["refused"]
+        fate = match["verdict"] or match["lost"] or match["refused"] or match["cut"]
         if fate is None:
             fate = "abandoned" if "abandoned" in match["fate"] else "on its way"
         posts.append(PagePost(json.loads(match["body"]), fate))  # type: ignore[arg-type]
@@ -135,9 +141,13 @@ def assert_a_question_is_put_once_until_something_changes(story: Story) -> None:
     What changes it: the server naming another hold than it did when the question was
     put, which is how a failed job's backoff comes and goes; a view coming into view,
     which asks afresh as the reader's page; a job the ask joined, whose end the source
-    waits for before sending it again; and a reader's own ask that overtook it while its
-    job ran, so that its own answer was never taken. A request that failed is none of
-    these, and neither is a reader's Refresh or Retry that it did not meet.
+    waits for before sending it again; a reader's own ask that overtook it while its job
+    ran, so that its own answer was never taken; a reset of saved GitHub data, which
+    leaves nothing of any answer; and a reader's Refresh of the Contributors tab once the
+    page has its answer, since that Refresh names only the tab's first rows. A request
+    that failed is none of these, and neither is a Refresh that failed, a reader's Retry,
+    or a Refresh of Overview, which names every row it has and whose stories say nothing
+    of it among the requests.
 
     A question is what is asked about and from which share, so the ask of a view in front
     and the same ask from a view kept behind another tab are two. Scenes tell a view
@@ -147,14 +157,25 @@ def assert_a_question_is_put_once_until_something_changes(story: Story) -> None:
     put: dict[str, str | None] = {}
     running: str | None = None
     named: str | None = None
+    # A reader's Refresh of the tab is on its way, and nothing of it has failed.
+    refreshing = False
     in_view = story[0]["inView"]
     for scene in story:
         if scene["inView"] is not in_view:
             in_view = scene["inView"]
             put.clear()
         for line in scene["asked"]:
+            if _REFRESHES.match(line) is not None:
+                refreshing = True
+                continue
+            if _CLEARED.match(line) is not None:
+                put.clear()
+                running = None
+                continue
             if _LOST_READ.match(line) is not None:
-                # A read nothing judged names no hold, and ends no job.
+                # A read nothing judged names no hold, and ends no job. A Refresh that
+                # waited for it has failed.
+                refreshing = False
                 continue
             read = _READ.match(line)
             if read is not None:
@@ -163,6 +184,10 @@ def assert_a_question_is_put_once_until_something_changes(story: Story) -> None:
                 put = {question: under for question, under in put.items() if under == named}
                 if "a job is running" not in read["said"]:
                     running = None
+                    if refreshing:
+                        # The page has its Refresh's answer: no job of it is left.
+                        put.clear()
+                        refreshing = False
                 continue
             match = _PAGE_POST.match(line)
             if match is None or match["fate"] == "on its way":
@@ -173,6 +198,14 @@ def assert_a_question_is_put_once_until_something_changes(story: Story) -> None:
                 if running is not None:
                     put.pop(running, None)
                     running = None
+                if refreshing and body.get("selected") is not True:
+                    # The Refresh's own ask. Refused as not due, the page has its answer;
+                    # with a job to wait for, it has it when a read says the job ended;
+                    # unanswered or abandoned, the Refresh has failed.
+                    if match["verdict"] == "not_due":
+                        put.clear()
+                    if match["verdict"] not in ("started", "joined"):
+                        refreshing = False
                 continue
             question = json.dumps(body, sort_keys=True)
             assert question not in put, (scene["when"], line)

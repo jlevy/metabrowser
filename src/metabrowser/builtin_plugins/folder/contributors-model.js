@@ -749,13 +749,23 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * - A hold is noticed on every paint, while it stands too. One that came and went between
  *   two asks, as the backoff of a reader's failed Retry does, would otherwise leave the
  *   snapshot naming what it named when the question was last put, and the view silent.
- * - An ask that ended with no answer of its own, superseded by a reader's Retry or
- *   aborted with its projection, was never judged: it is forgotten, and `revisit` lets the
- *   view ask again.
+ * - An ask another run overtook, as a reader's Retry does, was never judged: it is
+ *   forgotten, and `revisit` lets the view ask again once what overtook it has landed.
  * - A request that failed stays asked for the hold it was sent under, so a server that
- *   cannot answer is not asked in a loop; the view's notice offers Retry.
- * - A reader's Retry or Refresh is an ask of its own, and leaves this one as it is. What
- *   it changes shows in the snapshot: rows that lack something else, or another hold.
+ *   cannot answer is not asked in a loop; the view's notice offers Retry. So does one
+ *   that was aborted with nothing in its place, or sent through a released handle: no
+ *   run is on its way whose answer could differ, and forgetting it would ask at once,
+ *   and again as each ask ended the same way (mb-euc2).
+ * - A reader's Retry is an ask of its own, and leaves this one as it is. What it changes
+ *   shows in the snapshot: rows that lack something else, or another hold.
+ * - A reader's Refresh of the Contributors tab is an ask of its own too, and names only
+ *   the tab's first rows (`CONTRIBUTORS_ENRICH_BATCH_SIZE`). Sent through
+ *   `refreshForReader`, it forgets the question that stood once the projection has taken
+ *   its answer, where that question names what the Refresh did not: a row past the batch
+ *   that GitHub could not answer for is asked about again, and not left until the tab
+ *   next comes into view (mb-v1ei). A Refresh that named all of it has asked GitHub
+ *   itself, and one that failed forgets nothing. Overview's panel lists fewer
+ *   contributors than its Refresh names, so its Refresh reaches every row.
  *
  * How an ask ended is what the projection says of that run (`refreshRun`), never what the
  * handle shows when the ask settles: the projection's other subscribers are told first,
@@ -773,7 +783,17 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * @param {{revisit: () => void}} options `revisit` repaints the view, which asks again
  */
 export function createIdentityAsk(handle, sdk, options) {
-  /** @type {{question: string, hold: string | null, answered: boolean} | null} */
+  /**
+   * The question last put: its wording, the commits and accounts it names, the hold it
+   * was put under, and whether its ask has ended.
+   *
+   * @type {{
+   *   question: string,
+   *   names: readonly string[],
+   *   hold: string | null,
+   *   answered: boolean,
+   * } | null}
+   */
   let last = null;
 
   /** @param {unknown} snapshot @returns {string | null} */
@@ -809,7 +829,8 @@ export function createIdentityAsk(handle, sdk, options) {
       if (last !== null && last.question === question) {
         return;
       }
-      const mine = { question, hold, answered: false };
+      const names = [...targets.sampleOids, ...targets.logins];
+      const mine = { question, names, hold, answered: false };
       last = mine;
       void handle
         .refreshRun({
@@ -826,17 +847,52 @@ export function createIdentityAsk(handle, sdk, options) {
             options.revisit();
             return;
           }
-          // An answer names its own hold. A request that failed names none, and stays
-          // asked for the hold it was sent under.
+          // An answer names its own hold. A request that failed or was aborted names
+          // none, and stays asked for the hold it was sent under.
           if (run.ended === "applied") {
             mine.hold = holdNamed(run.snapshot);
           }
           mine.answered = true;
+        })
+        // `refreshRun` never rejects, so this is the view's own repaint failing in
+        // `revisit`: said here, where nothing else would hear of it.
+        .catch((error) => {
+          console.error("contributors identity ask: the view could not be revisited", error);
         });
     },
     /** Forget what was asked, so the next `want` asks whatever its rows lack. */
     forget() {
       last = null;
+    },
+    /**
+     * Send a reader's Refresh of the view's page for *targets*, the first of its rows,
+     * as the reader's own ask. Once the projection has taken its answer, the question
+     * that stood when it was sent is forgotten if it names anything the Refresh did not,
+     * so the next `want` puts it again. A question put since that answer landed already
+     * asks afresh, and stays. A Refresh that failed, was aborted or was overtaken forgets
+     * nothing: forgetting there would send the question after every failure.
+     *
+     * @param {Readonly<{sampleOids: readonly string[], logins: readonly string[]}>} targets
+     * @returns {Promise<MetabrowserRefreshRun>}
+     */
+    refreshForReader(targets) {
+      const stood = last;
+      const named = new Set([...targets.sampleOids, ...targets.logins]);
+      const asked =
+        named.size > 0
+          ? { sample_oids: [...targets.sampleOids], logins: [...targets.logins], retry: true }
+          : undefined;
+      return handle.refreshRun(asked).then((run) => {
+        if (
+          run.ended === "applied" &&
+          stood !== null &&
+          last === stood &&
+          stood.names.some((name) => !named.has(name))
+        ) {
+          last = null;
+        }
+        return run;
+      });
     },
   });
 }
