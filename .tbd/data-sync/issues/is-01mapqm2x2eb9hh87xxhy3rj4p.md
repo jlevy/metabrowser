@@ -5,8 +5,12 @@ title: "Phase 4: Native macOS app NWPathMonitor/wake/mirror-session restore and 
 kind: feature
 status: in_progress
 priority: 2
-version: 4
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1244
+    at: 2026-12-26T10:40:09.114Z
 delegate: antigravity-0b744282@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +18,11 @@ parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:53:06.465Z
-updated_at: 2026-12-26T05:42:53.999Z
+updated_at: 2026-12-26T10:40:26.820Z
 started_at: 2026-12-26T05:42:53.998Z
 ---
 Add NWPathMonitor (including Low Data Mode isConstrained) and NSWorkspace.didWakeNotification in apps/macos/ pushing POST /api/source/connectivity and auto-retrying .network failures; persist cached mirror windows in session.json; decouple cached mirrors from cold clones on repositoryLaunchGate (R22) and add O(1) RepositoryCache lookup (R30). Make CLI serve mode non-blocking for uncached PR URLs (R22), make metab --doctor offline-safe with neutral info reporting in Check Setup (R30), add native offline error view + Reload button to WebPane (R30), and close low-severity cause/polish items (R31).
+
+## Notes
+
+Implemented on branch oo-06-macos-and-cli-continuity -> PR #1244 (Stack #1245, layer 7/7, carries stack-review guide). CI (ci-ok) green, make macos-test green, and guided-review + stack-review verified ready; awaiting human review and merge.

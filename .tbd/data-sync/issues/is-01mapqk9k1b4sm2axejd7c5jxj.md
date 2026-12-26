@@ -5,12 +5,34 @@ title: "Online performance and offline graceful handling: two-plane connectivity
 kind: epic
 status: in_progress
 priority: 1
-version: 15
+version: 18
 spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1232
     at: 2026-12-25T13:57:18.940Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1238
+    at: 2026-12-26T10:40:05.568Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1240
+    at: 2026-12-26T10:40:05.569Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1241
+    at: 2026-12-26T10:40:05.569Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1242
+    at: 2026-12-26T10:40:05.569Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1243
+    at: 2026-12-26T10:40:05.569Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1244
+    at: 2026-12-26T10:40:05.569Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/stacks/1245
+    title: "GitHub Stack #1245"
+    at: 2026-12-26T10:40:05.926Z
 labels:
   - Improvement
   - linear
@@ -26,10 +48,14 @@ child_order_hints:
   - is-01mapqpyjn1xp81c4wkverxnzc
   - is-01maqc3xqrwqtj14xqc006tezw
 created_at: 2026-12-25T13:52:40.544Z
-updated_at: 2026-12-25T19:51:16.984Z
+updated_at: 2026-12-26T10:40:09.465Z
 extensions:
   linear:
     id: 717bbd0e-6067-4953-a622-52b0492e8cc6
     linked_at: 2026-12-25T13:56:35.015Z
 ---
 End-to-end effort to make Metabrowser aggressively fast and current online while degrading gracefully across offline, low-bandwidth, flaky-API, blackholed-network, and sleep/wake scenarios (including full cloud-mirror offline usability), with a green/yellow/offline Refresh button indicator + hover details and a lightweight fault-injection simulation harness. Anchored by docs/project/reviews/review-2026-12-25-offline-online-graceful-handling.md (reconciled at a7c9323e7).
+
+## Notes
+
+Implemented end-to-end in formal GitHub Stack #1245 (https://github.com/jlevy/metabrowser/stacks/1245) on origin/main (05df6ab6b): #1232 (review), #1238 (plan + docs + fault harness), #1240 (Blocker/High fixes), #1241 (ConnectivityCoordinator + SSE watchdog), #1242 (/api/health + Cloud Status MenuMeters popover + Two-Tier Error UX), #1243 (split budgets + priority NetworkSlots + ETags + atomic timeline + offline keeps), #1244 (macOS NWPathMonitor/wake + mirror restore + CLI continuity + stack-review guide). All 7 PRs CI-green (ci-ok) and guided reviews verified ready; left open for human review.
