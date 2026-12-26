@@ -172,7 +172,11 @@ def test_no_rule_makes_the_pane_or_an_element_above_the_toc_a_containing_block()
 def test_the_scroller_keeps_the_scroll_and_the_query_container() -> None:
     pane = _declarations(".preview-pane")
     assert ("overflow-y", "auto") in pane
-    assert ("container", "kpress-doc / inline-size") in pane
+    container_decls = [value for name, value in pane if name == "container"]
+    assert container_decls, ".preview-pane lost its container declaration"
+    names, _, container_type = container_decls[-1].partition("/")
+    assert container_type.strip() == "inline-size"
+    assert {"kpress-doc", "tab-host"} <= set(names.split())
 
 
 def test_the_frame_is_the_containing_block_and_does_not_scroll() -> None:

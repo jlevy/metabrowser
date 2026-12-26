@@ -848,9 +848,11 @@
      them inside @container tab-host (width < 480px) so widening a pane is strictly
      monotonic and never re-wraps a tab bar. Measured in headless Chrome (2026-12-26,
      tests/dom/nav-metadata-chrome.mjs): all four nav tabs (FILES, PULLS, ISSUES,
-     COMMITS) fit on one line from 219 px in Clean fonts and 247 px in System fonts. */
+     COMMITS) fit on one line from 219 px in Clean fonts, and from 247 px on macOS
+     (264 px on Linux CI) in System fonts. */
   --file-tab-padding-x: 12px;
   --tab-compact-padding-x: 6px;
+  --tab-padding-x: var(--file-tab-padding-x);
   --file-tab-padding-y: 4px;
   --file-tab-align-adjust: 3px;
   --file-tab-padding-top: calc(var(--file-tab-padding-y) + var(--file-tab-align-adjust));
@@ -4281,8 +4283,17 @@ html[data-prose-font="sans"] .kpress-prose h2,
 
 /* ── Tab bar ─────────────────────────────────────────────────── */
 
+/* Contextual horizontal tab padding, registered as a length so `2.5cqi` resolves
+   on the direct children of `.tree-pane` and `.preview-pane` (where `cqi` is the
+   `tab-host` pane's own width, never a nested container such as `.folder-overview-host`)
+   and inherits down in resolved pixels to every `.tab-bar` inside. */
+@property --tab-padding-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 12px;
+}
+
 .tab-bar {
-  --tab-padding-x: var(--file-tab-padding-x);
   display: flex;
   gap: 0;
   border-bottom: 1px solid var(--border);
@@ -4367,10 +4378,12 @@ a.tab-btn {
    inside any `tab-host` container narrower than 480 px (such as the left nav
    column at its default 300 px width or a narrowed main view), scale tab
    padding continuously from --tab-compact-padding-x up to --file-tab-padding-x
-   at 2.5 cqi (continuous at 480 px where 2.5 cqi = 12 px). Typical main views
-   (>= 480 px) and wide nav columns keep the full --file-tab-padding-x. */
+   at 2.5 cqi (continuous at 480 px where 2.5 cqi = 12 px). Applied on direct
+   children of the host panes so `2.5cqi` always resolves against `tab-host`
+   before inheriting as a resolved length into nested containers. Typical main
+   views (>= 480 px) and wide nav columns keep the full --file-tab-padding-x. */
 @container tab-host (width < 480px) {
-  .tab-bar {
+  :is(.tree-pane, .preview-pane) > * {
     --tab-padding-x: clamp(var(--tab-compact-padding-x), 2.5cqi, var(--file-tab-padding-x));
   }
 }
