@@ -3,9 +3,9 @@ type: is
 id: is-01masgbp4yf2j68jz5h70k307q
 title: "Design system harmonization: companion right rails, content-independent vertical spacing, and prose block rhythm"
 kind: epic
-status: in_progress
+status: closed
 priority: 1
-version: 10
+version: 11
 delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies: []
@@ -19,9 +19,14 @@ child_order_hints:
   - is-01masjdhmhn5v347r519t13wec
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-26T15:43:54.524Z
-updated_at: 2026-12-26T16:21:50.582Z
+updated_at: 2026-12-26T18:31:45.538Z
 started_at: 2026-12-26T16:21:50.580Z
+closed_at: 2026-12-26T18:31:45.538Z
+close_reason: "Merged in PR #1258 (merge commit 8737b7963, head c3c6e51f3); Round 1 Review A (#pullrequestreview-6516103380), Round 2 Review B (#pullrequestreview-6516226121), Round 3 Review C Approve (#pullrequestreview-6516299634); PR CI 51987649884 and post-merge main CI 51989208345 both passed 100% green."
+resolution: null
+duplicate_of: null
 ---
 Systematically harmonize all right-placed companion rails (Markdown TOC, Folder Overview About/Legend rails, GitHub PR/Issue metadata rail) under one documented design-system contract, eliminate viewport-height vertical row stretching on short pages, and fix excessive vertical spacing around tables and block elements in prose comments.
 
