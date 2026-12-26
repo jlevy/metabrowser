@@ -5,8 +5,15 @@ title: Retire changelog fragments and needless repository ceremony
 kind: epic
 status: in_progress
 priority: 2
-version: 7
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-26-retire-changelog-fragments-and-repo-ceremony.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1247
+    at: 2026-12-26T13:39:15.239Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1248
+    at: 2026-12-26T13:39:15.735Z
 delegate: antigravity-fe959989@spud10.local
 labels: []
 dependencies: []
@@ -19,7 +26,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-26T04:09:52.426Z
-updated_at: 2026-12-26T13:10:51.508Z
+updated_at: 2026-12-26T13:39:15.736Z
 started_at: 2026-12-26T13:10:51.506Z
 ---
 Eliminate per-PR changelog fragment queues (changelog.d/ and apps/macos/changelog.d/) in favor of judgment-based release-time synthesis from git history and beads, replace prose-marker app-contract versioning with direct previous-tag comparison, and clean up adjacent repository process ceremony audited across devtools, docs, and tbd doc-forks.
