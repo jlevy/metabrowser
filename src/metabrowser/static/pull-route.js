@@ -18,9 +18,18 @@
 
 (() => {
   const PULL_PREFIX = "/pull/";
-  // Keep aligned with view_routes._PULL_NUMBER and PULL_ROUTE_TABS.
+  // Keep aligned with view_routes._PULL_NUMBER, _PULL_COMMIT_SHA, and PULL_ROUTE_TABS.
   const PULL_NUMBER_PATTERN = /^[1-9][0-9]{0,9}$/;
-  const PULL_TABS = Object.freeze(["", "conversation", "docs", "files", "guided", "checks"]);
+  const PULL_COMMIT_SHA = /^[0-9a-f]{7,64}$/;
+  const PULL_TABS = Object.freeze([
+    "",
+    "conversation",
+    "commits",
+    "docs",
+    "files",
+    "guided",
+    "checks",
+  ]);
   // Keep aligned with view_routes.PULLS_ROUTE and cache.paths.PULL_LIST_NAMES.
   const PULLS_PATH = "/pulls";
   const PULL_LISTS = Object.freeze(["open", "closed", "all"]);
@@ -60,6 +69,12 @@
    * @returns {string}
    */
   function pullHref(number, tab = "", file = "") {
+    if (tab === "commits" && file) {
+      if (!PULL_NUMBER_PATTERN.test(String(number)) || !PULL_COMMIT_SHA.test(file)) {
+        throw new TypeError("pull route requires a pull number and a 7 to 64 hex commit ID");
+      }
+      return `${PULL_PREFIX}${number}/commits/${file}`;
+    }
     return tabbedHref(PULL_PREFIX, PULL_TABS, "files", "pull", number, tab, file);
   }
 
@@ -114,6 +129,27 @@
    * @returns {Readonly<{number: number, tab: string, file: string}> | null}
    */
   function parsePull(pathname) {
+    if (typeof pathname === "string" && pathname.startsWith(PULL_PREFIX)) {
+      const segments = pathname.slice(PULL_PREFIX.length).split("/");
+      if (
+        (segments.length === 2 || segments.length === 3) &&
+        segments[segments.length - 1] === ""
+      ) {
+        segments.pop();
+      }
+      if (
+        segments.length === 3 &&
+        segments[1] === "commits" &&
+        PULL_NUMBER_PATTERN.test(segments[0]) &&
+        PULL_COMMIT_SHA.test(segments[2])
+      ) {
+        return Object.freeze({
+          number: Number(segments[0]),
+          tab: "commits",
+          file: segments[2],
+        });
+      }
+    }
     return parseTabbed(pathname, PULL_PREFIX, PULL_TABS, "files");
   }
 
@@ -277,7 +313,7 @@
    * `open` takes `{stack: true}` for another of its tabs and a plain route for a member's
    * page.
    *
-   * @template {{land?: (route: {tab: string, file?: string}) => void, setTab?: (tab: string) => void, showFile?: (path: string) => unknown, flush?: () => void, ready?: Promise<void>, cancelPending?: () => void, dispose?: () => void}} Handle
+   * @template {{land?: (route: {tab: string, file?: string}) => void, setTab?: (tab: string) => void, showFile?: (path: string) => unknown, showCommit?: (sha: string) => unknown, flush?: () => void, ready?: Promise<void>, cancelPending?: () => void, dispose?: () => void}} Handle
    * @param {{
    *   claim: () => number,
    *   isCurrent: (claim: number) => boolean,
@@ -346,7 +382,9 @@
         handle?.setTab?.(route.tab);
       } else if (restore) {
         handle?.land?.(route);
-      } else if (route.file && typeof handle?.showFile === "function") {
+      } else if (route.tab === "commits" && typeof handle?.showCommit === "function") {
+        handle.showCommit(route.file || "");
+      } else if (route.tab !== "commits" && route.file && typeof handle?.showFile === "function") {
         handle.showFile(route.file);
       } else {
         handle?.setTab?.(route.tab);
@@ -428,7 +466,13 @@
       if (route.stack === true) {
         return showStack(route, how);
       }
-      return showAt(route.number, route, (claim) => deps.mount(claim, route, open), how, "files");
+      return showAt(
+        route.number,
+        route,
+        (claim) => deps.mount(claim, route, open),
+        how,
+        route.tab === "commits" ? "commits" : "files",
+      );
     }
 
     /**
@@ -670,7 +714,7 @@
         return null;
       }
       const host = document.createElement("div");
-      host.className = `content-body ${kind}-host`;
+      host.className = page ? `content-body ${kind}-host` : `${kind}-host`;
       const retained = page && shell.beginNavigation(claim);
       const cleanupStage = retained ? shell.stageNode(host, claim) : null;
       if (!retained) {

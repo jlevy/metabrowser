@@ -101,6 +101,23 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
+  plan (`mb-3wyd`; implementation `mb-9oao`, epic `mb-x0ay`) giving each GitHub provider
+  format its own directory in a source, named by a format id the build derives from its
+  persisted shapes, so builds sharing one cache stop answering `newer_cache`, carry what
+  an older store on disk holds, and collect idle formats only under a kernel lock;
+  Phases 1 and 2, the format-keyed paths and the carry at a store’s birth, are
+  implemented, the lease, the inventory, and collection are not, and the open tentative
+  decisions await review
+- [GitHub issues browsing and pull request parity](specs/active/plan-2026-12-24-github-issues-and-pr-parity.md):
+  approved plan in progress (`mb-07ky`, `mb-vwkd`, `mb-iny2`) to deliver read-only
+  GitHub Issues (`Issues` `I` tab, `/issues`, `/issue/<n>`, unified WAL
+  `issues`/`issues_fts` catalog, Quick Search, and Pulse integration), systematic
+  GitHub.com parity upgrades for both Pull Requests and Issues (faceted filtering,
+  sorting, density, shared `conversation-view.js`, 15 rem metadata rail, reactions, full
+  timeline events, threaded review discussions, and bidirectional `#N` links), and a
+  dedicated PR `Commits` (`M`) tab (`/pull/<n>/commits` and `/pull/<n>/commits/<sha>`)
+  with cross-surface commit and mention visual vocabulary unification
 - [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
   approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
   release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning

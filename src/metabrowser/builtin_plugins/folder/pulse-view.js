@@ -284,10 +284,10 @@ function isPlainPrimaryClick(event) {
 }
 
 /**
- * Switch to a main navigation tab (`git` or `pulls`) or open an internal route cleanly.
+ * Switch to a main navigation tab (`git`, `pulls`, or `issues`) or open an internal route cleanly.
  *
  * @param {MetabrowserPublicSdk} mb
- * @param {"git" | "pulls"} tabId
+ * @param {"git" | "pulls" | "issues"} tabId
  * @param {string | null} fallbackHref
  * @param {Document} doc
  */
@@ -1178,7 +1178,8 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
         primaryNodes: issuePrimary,
         secondaryNodes: issueSub.length > 0 ? mb.countPartsNodes(issueSub) : [],
         href: summary.issues.href,
-        external: Boolean(summary.issues.href),
+        external: false,
+        onClick: () => openMainSurface(mb, "issues", summary.issues.href, doc),
         tip:
           summary.issues.bounded && summary.issues.coversSinceLabel
             ? `Opened and closed counts cover GitHub events since ${summary.issues.coversSinceLabel}.`

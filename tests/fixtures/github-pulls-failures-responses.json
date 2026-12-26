@@ -1,0 +1,537 @@
+{
+ "failed newer_cache": {
+  "status": 200,
+  "etag": "\"pulls-14\"",
+  "body": {
+   "state": "absent",
+   "reason": "not_cached",
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": null,
+   "checked_at": null,
+   "reader": null,
+   "fresh_for_s": 60.0,
+   "probe_every_s": null,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "newer_cache",
+    "message": "the pull-request list in the cache was written by a newer Metabrowser (row projection 4, where this release reads up to 3), and this one leaves it as it is. Upgrade metab to read it, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": null,
+   "repository_total": null,
+   "filter_totals": null,
+   "count_at": null,
+   "catalog_fetched": 0,
+   "generation": null,
+   "fetched": 0,
+   "complete": false,
+   "truncated": false,
+   "limit": 100,
+   "next_after": null,
+   "matched": 0,
+   "rows": [],
+   "facets": {
+    "same_as": "absent"
+   }
+  }
+ },
+ "failed unknown_cache": {
+  "status": 200,
+  "etag": "\"pulls-15\"",
+  "body": {
+   "state": "absent",
+   "reason": "not_cached",
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": null,
+   "checked_at": null,
+   "reader": null,
+   "fresh_for_s": 60.0,
+   "probe_every_s": null,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "unknown_cache",
+    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog's checkpoint table is not one this release reads), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": null,
+   "repository_total": null,
+   "filter_totals": null,
+   "count_at": null,
+   "catalog_fetched": 0,
+   "generation": null,
+   "fetched": 0,
+   "complete": false,
+   "truncated": false,
+   "limit": 100,
+   "next_after": null,
+   "matched": 0,
+   "rows": [],
+   "facets": {
+    "same_as": "absent"
+   }
+  }
+ },
+ "failed not_logged_in": {
+  "status": 200,
+  "etag": "\"pulls-16\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "not_logged_in",
+    "message": "GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry.",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed gh_too_old": {
+  "status": 200,
+  "etag": "\"pulls-17\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "gh_too_old",
+    "message": "This GitHub CLI cannot report the active account. Update gh from https://cli.github.com/, then run gh auth status --hostname github.com.",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed not_found_or_private": {
+  "status": 200,
+  "etag": "\"pulls-18\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "not_found_or_private",
+    "message": "the saved catalog refresh failed",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed network_error": {
+  "status": 200,
+  "etag": "\"pulls-19\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "network_error",
+    "message": "the saved catalog refresh failed",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed gh_failed": {
+  "status": 200,
+  "etag": "\"pulls-20\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "gh_failed",
+    "message": "the saved catalog refresh failed",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed account_changed": {
+  "status": 200,
+  "etag": "\"pulls-21\"",
+  "body": {
+   "state": "stale",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "account_changed",
+    "message": "the saved catalog refresh failed",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed gh_missing": {
+  "status": 200,
+  "etag": "\"pulls-22\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "gh_missing",
+    "message": "Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com.",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed cache_unwritable": {
+  "status": 200,
+  "etag": "\"pulls-23\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "cache_unwritable",
+    "message": "the saved catalog refresh failed",
+    "reset_at": null,
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ },
+ "failed rate_limited": {
+  "status": 200,
+  "etag": "\"pulls-24\"",
+  "body": {
+   "state": "current",
+   "reason": null,
+   "source": "https://github.com/octo/demo",
+   "list": "all",
+   "fetched_at": "2026-09-17T12:01:01Z",
+   "checked_at": "2026-09-17T12:01:11Z",
+   "reader": "gh:octo-reader",
+   "fresh_for_s": 60.0,
+   "probe_every_s": 10.0,
+   "refreshing": false,
+   "last_refresh": {
+    "outcome": "rate_limited",
+    "message": "the saved catalog refresh failed",
+    "reset_at": "2026-09-18T00:00:00Z",
+    "at": "2026-09-17T12:01:01Z"
+   },
+   "total": 102,
+   "repository_total": 102,
+   "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+   },
+   "count_at": "2026-09-17T12:01:01Z",
+   "catalog_fetched": 102,
+   "generation": "catalog-1",
+   "fetched": 102,
+   "complete": true,
+   "truncated": false,
+   "limit": 100,
+   "next_after": 9,
+   "matched": 102,
+   "rows": {
+    "same_as": "current"
+   },
+   "facets": {
+    "same_as": "current"
+   },
+   "refresh_timing": {
+    "finished_at": "2026-09-17T12:01:01Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 60933
+   }
+  }
+ }
+}

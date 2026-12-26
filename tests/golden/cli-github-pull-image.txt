@@ -126,7 +126,7 @@ pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj returned HTTP 404
 --- gh ---
-# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)
+# sources/<SLUG>/provider/<FORMAT>/catalog.sqlite3 pull_ops(pull_snapshots, 7)
 [{"store":"<STORE>","reader":"gh:octo-reader","base":"f92fd713acd521d4ebb62fb9f345ec927b8b6d1b","head":"85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"}]
 
 # metab api /api/plugin/github/pull-refresh -C <PATH>/pull/7 --data reader.json
@@ -149,7 +149,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": true,
-    "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+    "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -165,7 +165,7 @@ status: 202
     "size_route": "/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>",
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "<PATH>",
       "number": 7,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -197,6 +197,27 @@ status: 202
         ],
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [
+          {
+            "login": "forker",
+            "avatar_url": null,
+            "is_bot": false
+          },
+          {
+            "login": "maintainer",
+            "avatar_url": null,
+            "is_bot": false
+          }
+        ],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -218,8 +239,12 @@ status: 202
           "id": 3341937855,
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "Thanks. CI is green; one question inline.",
           "body_truncated": false,
+          "reactions": [],
+          "html_url": null,
           "created_at": "2026-09-16T17:34:17Z",
           "updated_at": "2026-09-16T17:35:33Z"
         }
@@ -230,8 +255,11 @@ status: 202
           "state": "COMMENTED",
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "",
           "body_truncated": false,
+          "html_url": null,
           "submitted_at": "2026-09-16T12:32:50Z",
           "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
         },
@@ -240,8 +268,11 @@ status: 202
           "state": "APPROVED",
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "Looks right.",
           "body_truncated": false,
+          "html_url": null,
           "submitted_at": "2026-09-16T17:36:02Z",
           "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
         }
@@ -263,8 +294,12 @@ status: 202
           "diff_hunk_truncated": false,
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "Why does this line change?",
           "body_truncated": false,
+          "reactions": [],
+          "html_url": null,
           "created_at": "2026-09-16T12:32:50Z",
           "updated_at": "2026-09-16T12:32:50Z"
         },
@@ -284,8 +319,12 @@ status: 202
           "diff_hunk_truncated": false,
           "author": "forker",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "It no longer does; the second line is new.",
           "body_truncated": false,
+          "reactions": [],
+          "html_url": null,
           "created_at": "2026-09-16T17:30:11Z",
           "updated_at": "2026-09-16T17:30:11Z"
         }
@@ -441,7 +480,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "e4e39de15ab57ee72d4ab44d89747c3bd6ef12ff92cc38774db618ef93ffe1ea",
+  "record_revision": "dcb9f16112dcb0c92392424e5150f7c1bd35c318006e6c4ffa6497dfea70e7ce",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -457,7 +496,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "<PATH>",
     "number": 7,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -489,6 +528,27 @@ status: 200
       ],
       "author": "forker",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "forker",
+          "avatar_url": null,
+          "is_bot": false
+        },
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -510,8 +570,12 @@ status: 200
         "id": 3341937855,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Thanks. CI is green; one question inline.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:34:17Z",
         "updated_at": "2026-09-16T17:35:33Z"
       }
@@ -522,8 +586,11 @@ status: 200
         "state": "COMMENTED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T12:32:50Z",
         "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
       },
@@ -532,8 +599,11 @@ status: 200
         "state": "APPROVED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Looks right.",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T17:36:02Z",
         "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
       }
@@ -555,8 +625,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Why does this line change?",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T12:32:50Z",
         "updated_at": "2026-09-16T12:32:50Z"
       },
@@ -576,8 +650,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "It no longer does; the second line is new.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:30:11Z",
         "updated_at": "2026-09-16T17:30:11Z"
       }
@@ -632,7 +710,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)
+# sources/<SLUG>/provider/<FORMAT>/catalog.sqlite3 pull_ops(pull_snapshots, 7)
 [{"store":"<STORE>","reader":"gh:octo-reader","base":"f92fd713acd521d4ebb62fb9f345ec927b8b6d1b","head":"85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"},{"store":"<STORE>","reader":"gh:octo-reader","base":"f92fd713acd521d4ebb62fb9f345ec927b8b6d1b","head":"de22d10b6b8d1dd5f87861fb532b0ab66af5f408"}]
 
 # metab api '/api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&side=new&path=g1-bG9nby5wbmc' -C <PATH>/pull/7

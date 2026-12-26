@@ -297,6 +297,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_github_pulls_priority.py \
 	tests/test_guided_review_route.py \
 	tests/test_github_pull_list.py \
+	tests/test_github_issue_record.py \
 	tests/test_pulls_nav.py \
 	tests/test_checkout_overlay.py \
 	tests/test_checkout_overlay_storage.py \
@@ -331,6 +332,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_github_ref_pulls.py \
 	tests/test_cli_github_ref_pulls_golden.py \
 	tests/test_github_pull_files.py \
+	tests/test_github_pull_commits.py \
 	tests/test_github_pull_files_summary.py \
 	tests/test_github_pull_status_scan.py \
 	tests/test_github_drawn_from_disk.py \
@@ -456,6 +458,7 @@ GOLDEN_DRIVERS := \
 	tests/test_app_contract_golden.py \
 	tests/test_diff_comparison_cache.py \
 	tests/test_agents_mapping_golden.py \
+	tests/test_github_provider_shapes.py \
 	tests/test_github_browsing_benchmark.py
 
 # `make golden-update ONLY='<file>...'` runs these steps on only what ONLY names:

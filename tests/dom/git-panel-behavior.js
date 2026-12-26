@@ -7109,12 +7109,18 @@ async function run() {
           },
         });
         internals.renderPanel();
+        const aliceRowBefore = document
+          .getElementById("tab-git")
+          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
         await internals.loadContributorIdentities();
         assertEqual("contributor identity: projection acquired once", projAcquires, 1);
         assertEqual("contributor identity: projection subscriber attached", projListeners.size, 1);
         projValue = {
           state: "current",
-          attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+          attributions_by_git_id: {
+            "git:aaaaaaaaaaaa": "OctoAlice",
+            "git:999999999999": "EvilHost",
+          },
           attributions_by_oid: {},
           profiles: {
             OctoAlice: {
@@ -7122,17 +7128,39 @@ async function run() {
               name: "Alice Octocat",
               avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
             },
+            EvilHost: {
+              login: "EvilHost",
+              name: "Evil Host",
+              avatar_url: "https://evil.example/tracker.png",
+            },
           },
         };
         for (const fn of [...projListeners]) {
           fn();
         }
+        const aliceRowAfter = document
+          .getElementById("tab-git")
+          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+        assertEqual(
+          "contributor identity: projection update patches row in place without tearing it down",
+          aliceRowAfter === aliceRowBefore,
+          true,
+        );
         assertContains(
           "contributor identity: projection update repaints Commits row automatically",
-          document
-            .getElementById("tab-git")
-            ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`)?.innerHTML ?? "",
+          aliceRowAfter?.innerHTML ?? "",
           "Alice Octocat",
+        );
+        // Arbitrary external avatar hosts are rejected while GitHub avatars render in tooltips.
+        assertEqual(
+          "contributor identity: non-GitHub avatar host is rejected",
+          internals.resolveCommitAuthor(unlinkedCommit).avatarUrl,
+          null,
+        );
+        assertContains(
+          "contributor identity: commit hover tooltip renders cached GitHub avatar",
+          internals.renderCommitTooltip(aliceDetail),
+          'src="https://avatars.githubusercontent.com/u/1?s=40"',
         );
         internals.teardown();
         assertEqual(

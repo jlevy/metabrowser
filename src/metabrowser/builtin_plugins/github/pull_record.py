@@ -7,7 +7,7 @@ checks stand are its operational status, which changes without anyone touching t
 request and is kept apart from the record (:mod:`.pull_status`), so a check that
 finishes gives the record no new revision.
 It lives in the source's Model 3 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
-(``sources/<slug>/pulls/blobs/<h[:2]>/<h>.json`` indexed by ``blob_meta`` in
+(``blobs/<h[:2]>/<h>.json`` in the provider store, indexed by ``blob_meta`` in its
 ``catalog.sqlite3``), staged lock-free and committed via SQLite WAL ``BEGIN IMMEDIATE``
 with zero source-alias lock contention. Pydantic validates it on write and parses it
 on read; a record whose ``schema_version`` is not :data:`PULL_RECORD_SCHEMA` is
@@ -32,8 +32,10 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Final, Literal, get_args
+from urllib.parse import urlsplit
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     BeforeValidator,
@@ -45,9 +47,11 @@ from pydantic import (
 )
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github.avatars import AvatarUrl
+from metabrowser.builtin_plugins.github import provider_seed
+from metabrowser.builtin_plugins.github.avatars import AvatarUrl, avatar_of
 from metabrowser.builtin_plugins.github.refresh_metrics import GitHubAnswers, RefreshTiming
 from metabrowser.cache.paths import (
+    source_pulls_birth,
     source_pulls_blobs,
     source_pulls_directory,
     source_record,
@@ -66,6 +70,12 @@ from metabrowser.home import (
     SharedEntryPolicy,
     ensure_private_directory,
 )
+from metabrowser.objects.common import (
+    AuthorAssociation,
+    MilestoneSummary,
+    ReactionContent,
+    ReactionGroup,
+)
 
 log = logging.getLogger(__name__)
 
@@ -73,12 +83,16 @@ log = logging.getLogger(__name__)
 # the check runs, and the combined status, which are the operational status's
 # (:mod:`.pull_status`).
 PULL_RECORD_SCHEMA: Final = 3
-# 1 added each actor's avatar; 2 each label's color and description (:class:`PullLabel`).
-# A record of an earlier projection is still shown, but the catalog never vouches for it
+# 1 added each actor's avatar; 2 each label's color and description (:class:`PullLabel`);
+# 3 added assignees, requested reviewers/teams, milestone, lock state, author
+# associations, bot markers, comment reactions, comment permalinks, and participants from
+# the existing REST reads (PR-body reactions come from GraphQL ``reactionGroups`` in
+# ``PullCore`` and ``MetabrowserPullTimeline``). A record of an earlier projection is
+# still shown, but the catalog never vouches for it
 # (:func:`.pull_freshness.record_freshness`), so once its window has passed it is stale,
 # and the next page that shows it refreshes it, closed or open, asking GitHub for every
 # part again, without the ETags that would let a 304 keep what it lacks.
-PULL_RECORD_PROJECTION: Final = 2
+PULL_RECORD_PROJECTION: Final = 3
 
 # Measured on ten public pull requests (octocat/Hello-World#1, cli/cli#14462,
 # kubernetes/kubernetes#18085 and #102884, rust-lang/rust#69864, #137944, and #162519,
@@ -118,11 +132,57 @@ MAX_PULL_RECORD_BYTES: Final = 16 * 1024 * 1024
 # about 3,500 of them.
 _FLAG_SLACK_BYTES: Final = 16 * 1024
 
+_GITHUB_URL_HOSTS: Final = frozenset({"github.com", "www.github.com"})
+_GITHUB_REPO_RE: Final = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+
+
+def github_https_url(value: object) -> str | None:
+    """Validate an ``https://github.com/...`` entity URL, rejecting unsafe or foreign URLs."""
+
+    if not isinstance(value, str) or not value.startswith("https://") or len(value) > 4096:
+        return None
+    if any(ord(ch) < 33 or ord(ch) == 127 or ch == "\\" for ch in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.hostname not in _GITHUB_URL_HOSTS
+    ):
+        return None
+    return value
+
+
+def valid_github_repo(value: object) -> str | None:
+    """Return *value* when it is a valid GitHub ``owner/repo`` slug excluding ``.`` / ``..``."""
+
+    if not isinstance(value, str) or _GITHUB_REPO_RE.fullmatch(value) is None:
+        return None
+    _, _, repo = value.partition("/")
+    if repo in {".", ".."}:
+        return None
+    return value
+
+
+def _require_github_https_url(value: str) -> str:
+    validated = github_https_url(value)
+    if validated is None:
+        raise ValueError("expected a valid https://github.com/ URL")
+    return validated
+
+
 type Sha = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")]
 type Timestamp = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")]
 type Login = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}$")]
 type Short = Annotated[str, StringConstraints(max_length=1024)]
 type Url = Annotated[str, StringConstraints(pattern=r"^https://", max_length=4096)]
+type GitHubUrl = Annotated[str, AfterValidator(_require_github_https_url)]
 type Reader = Annotated[str, StringConstraints(pattern=r"^gh:[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")]
 type UnavailablePart = Literal["comparison"]
 
@@ -197,6 +257,249 @@ class PullSide(_Model):
     repository: Short | None
 
 
+class ActorSummary(_Model):
+    """A compact GitHub actor carried on pull-request and issue records."""
+
+    login: Login
+    avatar_url: AvatarUrl = None
+    is_bot: bool = False
+
+
+class TeamSummary(_Model):
+    """A GitHub review team requested on a pull request."""
+
+    name: Short
+    slug: Short
+
+
+_REACTION_ORDER: Final[tuple[ReactionContent, ...]] = (
+    "+1",
+    "-1",
+    "laugh",
+    "hooray",
+    "confused",
+    "heart",
+    "rocket",
+    "eyes",
+)
+_GRAPHQL_REACTION_MAP: Final[dict[str, ReactionContent]] = {
+    "THUMBS_UP": "+1",
+    "THUMBS_DOWN": "-1",
+    "LAUGH": "laugh",
+    "HOORAY": "hooray",
+    "CONFUSED": "confused",
+    "HEART": "heart",
+    "ROCKET": "rocket",
+    "EYES": "eyes",
+}
+_VALID_ASSOCIATIONS: Final[dict[str, AuthorAssociation]] = {
+    "OWNER": "owner",
+    "MEMBER": "member",
+    "COLLABORATOR": "collaborator",
+    "CONTRIBUTOR": "contributor",
+    "FIRST_TIMER": "first_timer",
+    "FIRST_TIME_CONTRIBUTOR": "first_time_contributor",
+    "MANNEQUIN": "mannequin",
+    "NONE": "none",
+}
+MAX_ACTORS: Final = 50
+
+
+def normalize_association(value: object) -> AuthorAssociation:
+    """Normalize a GitHub ``author_association`` / ``authorAssociation`` token."""
+
+    if isinstance(value, str):
+        hit = _VALID_ASSOCIATIONS.get(value.strip().upper())
+        if hit is not None:
+            return hit
+    return "none"
+
+
+def normalize_reactions(value: object) -> tuple[ReactionGroup, ...]:
+    """Normalize REST ``reactions`` dict or GraphQL ``reactionGroups`` list into ordered groups."""
+
+    counts: dict[ReactionContent, int] = {}
+    if isinstance(value, dict):
+        for content in _REACTION_ORDER:
+            raw = value.get(content)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+                counts[content] = raw
+    elif isinstance(value, list):
+        for item in value:  # pyright: ignore[reportUnknownVariableType]
+            if not isinstance(item, dict):
+                continue
+            token = item.get("content")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            mapped = _GRAPHQL_REACTION_MAP.get(token.upper()) if isinstance(token, str) else None
+            if mapped is None and isinstance(token, str) and token in _REACTION_ORDER:
+                mapped = token  # type: ignore[assignment]
+            if mapped is None:
+                continue
+            reactors = item.get("reactors")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            if not isinstance(reactors, dict):
+                reactors = item.get("users")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            total = (
+                reactors.get("totalCount")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                if isinstance(reactors, dict)
+                else item.get("count")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            )
+            if isinstance(total, int) and not isinstance(total, bool) and total > 0:
+                counts[mapped] = total
+    return tuple(
+        ReactionGroup(content=content, count=counts[content])
+        for content in _REACTION_ORDER
+        if content in counts
+    )
+
+
+def actor_is_bot(raw: object) -> bool:
+    """Whether a REST or GraphQL user object represents a bot account."""
+
+    if not isinstance(raw, dict):
+        return False
+    user_type = raw.get("type")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    typename = raw.get("__typename")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    login = raw.get("login")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    if isinstance(user_type, str) and user_type.casefold() == "bot":
+        return True
+    if isinstance(typename, str) and typename == "Bot":
+        return True
+    return isinstance(login, str) and login.endswith("[bot]")
+
+
+def normalize_actor_summary(raw: object) -> ActorSummary | None:
+    """Extract a validated :class:`ActorSummary` from a REST or GraphQL user object."""
+
+    if not isinstance(raw, dict):
+        return None
+    login = raw.get("login")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    if not isinstance(login, str) or not login:
+        return None
+    try:
+        return ActorSummary(
+            login=login,
+            avatar_url=avatar_of(raw),
+            is_bot=actor_is_bot(raw),
+        )
+    except ValidationError:
+        return None
+
+
+def normalize_actor_list(raw: object, *, limit: int = MAX_ACTORS) -> tuple[ActorSummary, ...]:
+    """Normalize a REST list or GraphQL ``{nodes: [...]}`` actor collection, deduplicated."""
+
+    nodes: object = raw.get("nodes") if isinstance(raw, dict) else raw  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    if not isinstance(nodes, list):
+        return ()
+    out: list[ActorSummary] = []
+    seen: set[str] = set()
+    for item in nodes:  # pyright: ignore[reportUnknownVariableType]
+        actor = normalize_actor_summary(item)
+        if actor is None:
+            continue
+        key = actor.login.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(actor)
+        if len(out) >= limit:
+            break
+    return tuple(out)
+
+
+def normalize_team_list(raw: object, *, limit: int = MAX_ACTORS) -> tuple[TeamSummary, ...]:
+    """Normalize REST ``requested_teams`` into bounded :class:`TeamSummary` items."""
+
+    if not isinstance(raw, list):
+        return ()
+    out: list[TeamSummary] = []
+    seen: set[str] = set()
+    for item in raw:  # pyright: ignore[reportUnknownVariableType]
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        slug = item.get("slug")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        if not isinstance(slug, str) or not slug.strip():
+            continue
+        clean_slug = cut_text(slug.strip(), 1024)[0]
+        clean_name = (
+            cut_text(name.strip(), 1024)[0]
+            if isinstance(name, str) and name.strip()
+            else clean_slug
+        )
+        key = clean_slug.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            out.append(TeamSummary(name=clean_name, slug=clean_slug))
+        except ValidationError:
+            continue
+        if len(out) >= limit:
+            break
+    return tuple(out)
+
+
+def normalize_milestone(raw: object) -> MilestoneSummary | None:
+    """Normalize a REST or GraphQL milestone object into :class:`MilestoneSummary`."""
+
+    if not isinstance(raw, dict):
+        return None
+    number = raw.get("number")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    title = raw.get("title")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    state = raw.get("state")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    if (
+        type(number) is not int
+        or number < 1
+        or not isinstance(title, str)
+        or not title.strip()
+        or not isinstance(state, str)
+    ):
+        return None
+    norm_state = state.strip().lower()
+    if norm_state not in ("open", "closed"):
+        return None
+    due_raw = raw.get("due_on") if "due_on" in raw else raw.get("dueOn")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    due_on: str | None = due_raw if isinstance(due_raw, str) and due_raw.endswith("Z") else None
+    open_issues = raw.get("open_issues")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    closed_issues = raw.get("closed_issues")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    try:
+        return MilestoneSummary(
+            number=number,
+            title=cut_text(title.strip(), 256)[0],
+            state="open" if norm_state == "open" else "closed",
+            due_on=due_on,
+            open_issues=open_issues if type(open_issues) is int and open_issues >= 0 else None,
+            closed_issues=closed_issues
+            if type(closed_issues) is int and closed_issues >= 0
+            else None,
+        )
+    except ValidationError:
+        return None
+
+
+def collect_participants(
+    actors: tuple[ActorSummary | None, ...], *, limit: int = MAX_ACTORS
+) -> tuple[ActorSummary, ...]:
+    """Deduplicate participant actors preserving first-seen order and best avatar."""
+
+    ordered: list[ActorSummary] = []
+    index_by_key: dict[str, int] = {}
+    for actor in actors:
+        if actor is None:
+            continue
+        key = actor.login.casefold()
+        existing_idx = index_by_key.get(key)
+        if existing_idx is not None:
+            if ordered[existing_idx].avatar_url is None and actor.avatar_url is not None:
+                ordered[existing_idx] = actor
+            continue
+        if len(ordered) >= limit:
+            break
+        index_by_key[key] = len(ordered)
+        ordered.append(actor)
+    return tuple(ordered)
+
+
 class PullRequest(_Model):
     """The pull request itself: its core, which changes when a person changes it.
 
@@ -222,6 +525,16 @@ class PullRequest(_Model):
     )
     author: Login | None
     author_avatar_url: AvatarUrl = None
+    author_association: AuthorAssociation = "none"
+    author_is_bot: bool = False
+    assignees: tuple[ActorSummary, ...] = ()
+    requested_reviewers: tuple[ActorSummary, ...] = ()
+    requested_teams: tuple[TeamSummary, ...] = ()
+    milestone: MilestoneSummary | None = None
+    locked: bool = False
+    active_lock_reason: Short | None = None
+    reactions: tuple[ReactionGroup, ...] = ()
+    participants: tuple[ActorSummary, ...] = ()
     created_at: Timestamp
     updated_at: Timestamp
     merged_at: Timestamp | None
@@ -237,8 +550,12 @@ class IssueComment(_Model):
     id: int
     author: Login | None
     author_avatar_url: AvatarUrl = None
+    author_association: AuthorAssociation = "none"
+    author_is_bot: bool = False
     body: str
     body_truncated: bool
+    reactions: tuple[ReactionGroup, ...] = ()
+    html_url: GitHubUrl | None = None
     created_at: Timestamp
     updated_at: Timestamp
 
@@ -250,8 +567,11 @@ class Review(_Model):
     state: Short
     author: Login | None
     author_avatar_url: AvatarUrl = None
+    author_association: AuthorAssociation = "none"
+    author_is_bot: bool = False
     body: str
     body_truncated: bool
+    html_url: GitHubUrl | None = None
     submitted_at: Timestamp | None
     commit_id: Sha | None
 
@@ -274,8 +594,12 @@ class ReviewComment(_Model):
     diff_hunk_truncated: bool
     author: Login | None
     author_avatar_url: AvatarUrl = None
+    author_association: AuthorAssociation = "none"
+    author_is_bot: bool = False
     body: str
     body_truncated: bool
+    reactions: tuple[ReactionGroup, ...] = ()
+    html_url: GitHubUrl | None = None
     created_at: Timestamp
     updated_at: Timestamp
 
@@ -498,7 +822,7 @@ def serialize_pull_record(record: PullRecord) -> bytes:
 
 
 def ensure_pulls_directory(home: Path, slug: str) -> None:
-    """Create or verify the source's ``pulls`` directory, inside a published source only.
+    """Create or verify this build's provider store, inside a published source only.
 
     A source directory is published whole, with its ``source.yml``, by a mirror's
     acquisition or a checkout's first write (:mod:`.checkout`). So a write under a slug no
@@ -526,7 +850,11 @@ def _clear_process_caches(home: Path, slug: str) -> None:
     prefix = (str(home), slug)
     for module_name, hook in (
         ("metabrowser.builtin_plugins.github.pull_catalog", "_clear_warm_overlay_for_source"),
+        ("metabrowser.builtin_plugins.github.issue_catalog", "_clear_warm_overlay_for_source"),
+        ("metabrowser.builtin_plugins.github.catalog_query", "_clear_caches_for_source"),
         ("metabrowser.builtin_plugins.github.pull_list", "_clear_unwritten_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_commits", "_clear_unwritten_for_source"),
+        ("metabrowser.builtin_plugins.github.issue_list", "_clear_unwritten_for_source"),
         ("metabrowser.builtin_plugins.github.pull_status_store", "_clear_unwritten_for_source"),
         ("metabrowser.builtin_plugins.github.pull_stacks", "_clear_unwritten_for_source"),
         ("metabrowser.builtin_plugins.github.pull_labels", "_clear_caches_for_source"),
@@ -535,6 +863,7 @@ def _clear_process_caches(home: Path, slug: str) -> None:
         ("metabrowser.builtin_plugins.github.activity", "_clear_caches_for_source"),
         ("metabrowser.builtin_plugins.github.releases", "_clear_caches_for_source"),
         ("metabrowser.builtin_plugins.github.pull_route", "_clear_parsed_for_source"),
+        ("metabrowser.builtin_plugins.github.issue_route", "_clear_parsed_for_source"),
         ("metabrowser.builtin_plugins.github.pull_files_route", "_clear_parsed_for_source"),
         ("metabrowser.builtin_plugins.github.pull_files_summary", "_clear_kept_for_source"),
         ("metabrowser.builtin_plugins.github.pull_snapshot", "_clear_admitted_for_source"),
@@ -549,14 +878,24 @@ def _clear_process_caches(home: Path, slug: str) -> None:
 
 
 def clear_pulls(home: Path, slug: str) -> int:
-    """Remove every entry of the source's ``pulls`` directory; how many. Blocking.
+    """Remove every entry of this build's provider store of the source; how many. Blocking.
 
-    That directory is this plugin's whole cache of the repository: ``catalog.sqlite3``
-    (with its WAL sidecars, statuses, operational tables, and ``blob_meta``) and
-    ``blobs/`` (records, changed-file lists, checks, cores, timelines, stacks, and
-    labels), each fetched again when it is next wanted. The source's own records and its
-    store are the cache's and stay. A slug no source holds has nothing to clear, and
-    nothing is created for it.
+    That directory (:func:`~metabrowser.cache.paths.source_pulls_directory`) is this
+    build's whole cache of the repository: ``catalog.sqlite3`` (with its WAL sidecars,
+    statuses, operational tables, and ``blob_meta``) and ``blobs/`` (records,
+    changed-file lists, checks, cores, timelines, stacks, and labels), each fetched again
+    when it is next wanted. What another version of Metabrowser keeps for the repository
+    is in another directory and stays, as do the source's own records and its Git store,
+    which are the cache's. A slug no source holds has nothing to clear, and nothing is
+    created for it.
+
+    What stays in the store is the record that it was cleared
+    (:func:`~.provider_seed.record_reset`), written before anything is removed. A store
+    with that record is born, so what an earlier version kept is never carried into it:
+    the repository stays empty until this build fetches. For that reason a store that
+    does not exist yet is created to hold the record wherever an earlier version keeps a
+    catalog for the source; with none, there is nothing to clear or to keep out, and
+    nothing is created. The record is not counted.
 
     It runs under the source's maintenance :class:`DirLock`, closing pooled SQLite
     connections first so no handle pins files or replays an old WAL over a fresh catalog.
@@ -579,18 +918,21 @@ def clear_pulls(home: Path, slug: str) -> int:
     try:
         os.lstat(home / relative)
     except FileNotFoundError:
-        _clear_process_caches(home, slug)
-        return 0
+        if not provider_seed.candidates(home, slug):
+            _clear_process_caches(home, slug)
+            return 0
     directory = ensure_private_directory(home, relative)
+    kept = {MAINTENANCE_LOCK_NAME, Path(source_pulls_birth(slug)).name}
     with DirLock(directory, MAINTENANCE_LOCK_NAME):
         LOCAL_SQLITE_POOL.close_prefix(home, relative)
+        provider_seed.record_reset(home, slug)
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
             with os.scandir(fd) as listed:
                 entries = [
                     (entry.name, entry.is_dir(follow_symlinks=False))
                     for entry in listed
-                    if entry.name != MAINTENANCE_LOCK_NAME
+                    if entry.name not in kept
                 ]
             for name, is_directory in entries:
                 if is_directory:
@@ -849,6 +1191,7 @@ type PullDataState = Literal[
     "not_logged_in",
     "rate_limited",
     "not_found_or_private",
+    "is_pull_request",
     "network_error",
     "github_unavailable",
     "gh_failed",
@@ -1108,9 +1451,12 @@ __all__ = [
     "RECORD_REFRESH_OP_KIND",
     "RECORD_TIMING_OP_KIND",
     "Reader",
+    "ActorSummary",
     "Comparison",
+    "GitHubUrl",
     "IssueComment",
     "LabelColor",
+    "MAX_ACTORS",
     "PullLabel",
     "PullRecord",
     "PullRequest",
@@ -1119,24 +1465,35 @@ __all__ = [
     "RecordTooLargeError",
     "Review",
     "ReviewComment",
+    "TeamSummary",
     "Truncation",
     "UnavailablePart",
+    "actor_is_bot",
     "apply_text_budget",
     "bare_labels",
     "clear_pulls",
+    "collect_participants",
     "cut_escaped",
     "cut_text",
     "ensure_pulls_directory",
     "escaped_size",
     "fit_record",
+    "github_https_url",
     "label_color",
     "label_description",
+    "normalize_actor_list",
+    "normalize_actor_summary",
+    "normalize_association",
+    "normalize_milestone",
+    "normalize_reactions",
+    "normalize_team_list",
     "note_refresh_outcome",
     "pull_record_stamp",
     "read_pull_record",
     "read_pull_refresh",
     "same_observation",
     "serialize_pull_record",
+    "valid_github_repo",
     "write_pull_record",
     "write_pull_refresh",
 ]

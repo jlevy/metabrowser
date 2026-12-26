@@ -611,6 +611,23 @@ const SAMPLE_GH_SNAPSHOT = {
       readiness: null,
     },
   ],
+  issues_by_login: {
+    OctoAlice: { open: 1, completed: 1, not_planned: 0, closed: 1, total: 2 },
+  },
+  issues_limited: false,
+  recent_issues: [
+    {
+      number: 101,
+      title: "Track read-only issues",
+      state: "open",
+      state_reason: null,
+      href: "/issue/101",
+      created_at: "2024-12-05T10:00:00Z",
+      updated_at: "2024-12-08T12:00:00Z",
+      closed_at: null,
+      comments_count: 3,
+    },
+  ],
 };
 
 const SAMPLE_GIT_ENV = {
@@ -1022,6 +1039,10 @@ async function main() {
         recentPulls: profileClosed.recentPulls.map(
           (p) => `#${p.number}:${p.state}:${p.readiness?.label ?? "none"}`,
         ),
+        recentIssues: profileClosed.recentIssues.map(
+          (i) => `#${i.number}:${i.displayState}:${i.href}`,
+        ),
+        issueMetricTotal: profileClosed.metrics.issues?.total ?? 0,
         unsafeWebsiteRejected: botProfile.facts.website === null,
       },
       overviewTopMerged: {

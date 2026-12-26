@@ -965,6 +965,7 @@ _COMPACT_DIRECTIONAL_IDS = frozenset(
         ".section-disclosure-trigger::after",
         "REMOVE_GLYPH",
         "ACTIVITY_REMOVE_GLYPH",
+        "LIST_CLEAR_GLYPH",
     }
 )
 

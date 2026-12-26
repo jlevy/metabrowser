@@ -55,6 +55,7 @@ from metabrowser.builtin_plugins.github.pull_status_store import (
     write_pull_checks,
     write_status_outcome,
 )
+from metabrowser.cache.paths import source_pulls_catalog
 from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
     FixtureSource,
     _stage_and_publish_source,
@@ -598,7 +599,7 @@ def test_a_row_whose_columns_disagree_with_its_status_is_none(
     repository: ListedRepository,
 ) -> None:
     assert write_pull_status(repository, _status("2026-11-26T12:00:00Z"))
-    path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    path = repository.home / source_pulls_catalog(repository.slug)
     with sqlite3.connect(path) as db:
         db.execute("UPDATE pull_status SET head=?", (OTHER_HEAD,))
     assert read_pull_status(repository.home, repository.slug, 5) is None
@@ -667,7 +668,7 @@ def test_a_catalog_a_newer_release_wrote_is_left_as_it_is(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed_catalog(repository, [generated_item(5)])
-    path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    path = repository.home / source_pulls_catalog(repository.slug)
     with sqlite3.connect(path) as db:
         db.execute("PRAGMA user_version=999")
     _GitHub(monkeypatch, _answer([_run(1)], runs={"SUCCESS": 1}))
@@ -741,7 +742,7 @@ def test_a_catalog_an_earlier_release_wrote_keeps_its_rows_through_a_status_writ
     make_released_catalog(repository)
     released = read_catalog(repository.home, repository.slug)
     assert released is not None
-    path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    path = repository.home / source_pulls_catalog(repository.slug)
     assert write_pull_status(repository, _status("2026-11-26T12:00:00Z"))
     assert read_catalog(repository.home, repository.slug) == released
     with contextlib.closing(sqlite3.connect(path)) as db:

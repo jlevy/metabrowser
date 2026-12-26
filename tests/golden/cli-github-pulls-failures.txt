@@ -28,6 +28,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 0,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -68,13 +69,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -126,13 +128,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -177,13 +180,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -224,13 +228,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -283,13 +288,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -330,13 +336,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -389,13 +396,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -436,13 +444,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -495,13 +504,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -542,13 +552,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -599,13 +610,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -646,13 +658,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -705,13 +718,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -752,13 +766,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -808,13 +823,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -855,13 +871,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -906,6 +923,7 @@ status: 200
   "truncated": false,
   "limit": 1,
   "next_after": 106,
+  "matched": 100,
   "rows": [
     {
       "type": "pull-request",
@@ -935,15 +953,42 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
   ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  },
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -987,13 +1032,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1034,13 +1080,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -1093,13 +1140,14 @@ status: 200
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1149,13 +1197,14 @@ status: 200
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1206,13 +1255,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 4,
-      "response_body_bytes": 90436
+      "response_body_bytes": 123766
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1253,13 +1303,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:03:02Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44542
+    "response_body_bytes": 60982
   }
 }
 --- stderr ---
@@ -1312,13 +1363,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:03:02Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 2,
-      "response_body_bytes": 44542
+      "response_body_bytes": 60982
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1359,13 +1411,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:03:02Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44542
+    "response_body_bytes": 60982
   }
 }
 --- stderr ---
@@ -1431,13 +1484,14 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:03:02Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 2,
-      "response_body_bytes": 44542
+      "response_body_bytes": 60982
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1478,13 +1532,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:03:02Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44542
+    "response_body_bytes": 60982
   }
 }
 --- stderr ---
@@ -1497,7 +1552,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-## A catalog a newer Metabrowser wrote is left as it is and named, before any page is asked for; the command it names clears it, and the list is fetched again.
+## A newer version declared in this build's own store, which no build of its format writes there, is left as it is and named, before any page is asked for; the command it names clears it, and the list is fetched again.
 # metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
@@ -1528,6 +1583,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 0,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1549,7 +1605,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "newer_cache",
-    "message": "the pull-request list in the cache was written by a newer Metabrowser (row projection 3, where this release reads up to 2), and this one leaves it as it is. Upgrade metab to read it, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "message": "the pull-request list in the cache was written by a newer Metabrowser (row projection 4, where this release reads up to 3), and this one leaves it as it is. Upgrade metab to read it, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1564,6 +1620,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
@@ -1614,6 +1671,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 0,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1654,13 +1712,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:03:02Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -1702,6 +1761,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 0,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1738,6 +1798,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
@@ -1788,6 +1849,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 0,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1828,13 +1890,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:03:02Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---

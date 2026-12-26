@@ -465,6 +465,21 @@ exit: 0
 --- stderr ---
 --- contract ---
 present-dry-run/pull-request
+# metab open https://github.com/octo/demo/issues/42 --dry-run --json
+exit: 0
+--- stdout ---
+{
+  "kind": "issue",
+  "is_root": false,
+  "root": "https://github.com/octo/demo",
+  "handoff": [
+    "https://github.com/octo/demo/issues/42"
+  ],
+  "refusal": null
+}
+--- stderr ---
+--- contract ---
+present-dry-run/issue
 # metab open https://github.com/octo/demo/commit/523f476b --dry-run --json
 exit: 0
 --- stdout ---
@@ -510,7 +525,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 present-dry-run/file
-# metab open https://github.com/octo/demo/issues/1 --dry-run --json
+# metab open https://github.com/octo/demo/actions --dry-run --json
 exit: 3
 --- stdout ---
 {

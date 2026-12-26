@@ -704,14 +704,15 @@ The glyph lives beside the component in the view bundle, not in the eager icon r
 `static/icons.js`, which every folder’s first paint fetches
 ([Icons and Icon Buttons](#icons-and-icon-buttons)). The box is there from first paint
 either way, so the name starts at one x and an avatar that arrives later or fails moves
-nothing. A commit’s page draws its author through the markup form, and the GitHub
-plugin’s `authorLabel` builds every author on a pull request’s page through the nodes
-form, with GitHub’s avatar, so the box is one size on both pages and core reaches no
-plugin for it. A pull request’s author with no usable avatar shows the glyph too, in the
-header and on a Conversation card head, so the two pages read alike whether GitHub gave
-an avatar or not. A Pulls sidebar row shows the person glyph when the author has no
-usable image. A stack menu member with a missing avatar shows the login alone.
-A commit’s page has no source of avatars of its own, so its author shows the glyph.
+nothing. A commit’s page, commit hover card, and Commits sidebar rows draw their author
+through the markup form (`actorIdentityHtml`), resolving cached GitHub contributor
+avatars when present and falling back to the person glyph otherwise; the GitHub plugin’s
+`authorLabel` builds every author on pull request and issue pages (headers, Conversation
+cards and inline commit rows, the Commits tab, the metadata rail, Pulls and Issues rows,
+and stack menu members) through the nodes form, so the box is one size on every surface
+and core reaches no plugin for it.
+A pull request’s or commit’s author with no usable avatar shows the person glyph so
+every surface reads consistently whether GitHub gave an avatar or not.
 `tests/dom/actor-identity-session.js` holds what each form draws
 (`cli-ui-actor-identity.tryscript.md`), `test_a_person_is_one_identity_on_every_page` in
 `tests/test_design_vocabulary.py` that both pages draw through it, and
@@ -1363,11 +1364,14 @@ Every page also has none when the served folder has no repository on github.com
 | `/view/<path>` | `blob/<ref>/<repo path>` | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
 | `/view/<path>/` | `tree/<ref>/<repo path>` | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
 | `/view/` | `tree/<ref>/<served prefix>`, or repository URL, `tree/<name>`, `pulse`, `activity`, or `graphs/contributors` at the repository root | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
-| `/pull/<n>`, `/pull/<n>/conversation`, `/pull/<n>/files`, `/pull/<n>/guided`, `/pull/<n>/checks` | `pull/<n>`, `pull/<n>`, `pull/<n>/files`, `pull/<n>`, `pull/<n>/checks` | None |
+| `/pull/<n>`, `/pull/<n>/conversation`, `/pull/<n>/commits`, `/pull/<n>/files`, `/pull/<n>/guided`, `/pull/<n>/checks` | `pull/<n>`, `pull/<n>`, `pull/<n>/commits`, `pull/<n>/files`, `pull/<n>`, `pull/<n>/checks` | None |
+| `/pull/<n>/commits/<sha>` | `pull/<n>/commits/<sha>` | None |
 | `/pull/<n>/files/<path>` | `pull/<n>/files#diff-<hash>` | None |
 | `/commit/<sha>` | `commit/<sha>` | `not_on_origin` |
 | `/commit/<sha>/<path>` | `commit/<sha>#diff-<hash>` | `not_on_origin` |
 | `/pulls` | `pulls` | None |
+| `/issues` | `issues` | None |
+| `/issue/<n>` | `issues/<n>` | None |
 | `/stack/<n>`, `/stack/<n>/guided`, `/stack/<n>/docs`, `/stack/<n>/changes`, `/stack/<n>/changes/<path>` | `stack/<n>` | None |
 
 `CounterpartReason`, beside `PAGES`, says what each reason means.
@@ -5049,6 +5053,7 @@ The headings that carry a tally, each with the builder that writes its markup:
 | A pull request page’s Review comments | `reviewThreads` in `src/metabrowser/builtin_plugins/github/pull-page.js` | Never: an inline `.section-heading`, whose name wraps |
 | An event log view’s section headings, over what failed, what never ended, what the pages reported, and each kind | `tally` in `src/metabrowser/builtin_plugins/event_log/event-log-views.js` | Never: an inline `.section-heading`, whose name wraps |
 | Repository Pulse’s Overview, Pulse, Activity, and Contributors digest and section headings | `headingTallyHtml` in `src/metabrowser/builtin_plugins/folder/pulse-digest-rows.js` | Never: compact section and digest subheadings |
+| A pull request or issue metadata rail’s Participants heading | `renderMetadataRail` in `src/metabrowser/builtin_plugins/github/metadata-rail.js` | Never: an inline rail heading, whose name wraps |
 
 A filter menu’s group headings, the stack menu’s heading, Overview’s panel headings, and
 File Overview’s type groups count nothing.

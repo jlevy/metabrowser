@@ -135,15 +135,15 @@ def test_a_record_keeps_each_labels_color_and_description() -> None:
     assert [label.model_dump() for label in pull.labels] == _KEPT
 
 
-def test_a_row_keeps_each_labels_name_alone() -> None:
+def test_a_row_keeps_each_labels_color_and_description() -> None:
     row, cut = pull_list_refresh._row(generated_item(1) | {"labels": _LABELS})  # pyright: ignore[reportPrivateUsage]
-    assert row.labels == tuple(label["name"] for label in _KEPT)
+    assert [label.model_dump() for label in row.labels] == _KEPT
     # A label without a name is left out, which the row says.
     assert cut
-    # Neither a color nor a description is the row's, so neither cuts it.
+    # A malformed color is dropped without dropping the label; control chars in description are sanitized.
     long = {"name": "long", "color": "#ffffff", "description": "\x00" * 1000}
     row, cut = pull_list_refresh._row(generated_item(1) | {"labels": [long]})  # pyright: ignore[reportPrivateUsage]
-    assert not cut and row.labels == ("long",)
+    assert not cut and [label.name for label in row.labels] == ["long"]
 
 
 def test_a_label_an_earlier_projection_named_alone_reads_without_color_or_description() -> None:

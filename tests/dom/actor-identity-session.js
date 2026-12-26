@@ -85,6 +85,9 @@ function shape(node) {
 function markup(node) {
   const attributes = [...node.attributes].map(([name, value]) => ` ${name}="${value}"`).join("");
   const classes = node.className ? ` class="${node.className}"` : "";
+  if (node.tag === "img") {
+    return `<${node.tag}${classes}${attributes}>`;
+  }
   return (
     `<${node.tag}${classes}${attributes}>` +
     `${node.innerHTML}${mb.escapeHtml(node.textContent)}${node.children.map(markup).join("")}` +
@@ -154,6 +157,27 @@ const nodes = mb.actorIdentity(name, { nameClass: "git-commit-author" });
 assert.equal(nodes.children[1].textContent, name, "the name is its text");
 const html = mb.actorIdentityHtml(name, { nameClass: "git-commit-author" });
 assert.equal(html, markup(nodes), "the markup form draws what the nodes form draws");
+// Markup form with a validated GitHub avatar matches the nodes form, while non-allowlisted
+// external HTTPS origins are rejected in both forms.
+const nodesWithAvatar = mb.actorIdentity(name, {
+  nameClass: "git-commit-author",
+  avatar: AVATAR,
+  loading: "eager",
+});
+const htmlWithAvatar = mb.actorIdentityHtml(name, {
+  nameClass: "git-commit-author",
+  avatar: AVATAR,
+  loading: "eager",
+});
+assert.equal(htmlWithAvatar, markup(nodesWithAvatar));
+for (const unpinned of [
+  "https://evil.example/avatar.png",
+  "https://user:pass@avatars.githubusercontent.com/u/1?s=40",
+  "https://avatars.githubusercontent.com/u/1?s=40\n",
+]) {
+  assert.equal(mb.actorIdentity("ghost", { avatar: unpinned }).children[0].children.length, 0);
+  assert.equal(mb.actorIdentityHtml("ghost", { avatar: unpinned }).includes("<img"), false);
+}
 cases["markup, a name with markup in it"] = html.replace(glyph, "{the person glyph}");
 
 console.log(JSON.stringify(cases, null, 2));

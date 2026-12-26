@@ -144,8 +144,9 @@ nonisolated enum ContractGolden {
         "recent-clear",
         "identity/folder", "identity/under-home", "identity/checkout", "identity/mirror",
         "source-status/folder", "source-status/mirror", "source-link/repository", "source-link/elsewhere",
-        "present-dry-run/repository", "present-dry-run/pull-request", "present-dry-run/commit",
-        "present-dry-run/tree", "present-dry-run/file", "present-dry-run/refused",
+        "present-dry-run/repository", "present-dry-run/pull-request", "present-dry-run/issue",
+        "present-dry-run/commit", "present-dry-run/tree", "present-dry-run/file",
+        "present-dry-run/refused",
         "cache-sources/none", "cache-sources/held", "cache-sources/first-page", "cache-sources/next-page",
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
@@ -399,6 +400,7 @@ nonisolated enum ContractGolden {
         let plans: [(String, PresentPlan.Kind, Bool, String)] = [
             ("repository", .folder, true, "https://github.com/octo/demo"),
             ("pull-request", .pullRequest, false, "https://github.com/octo/demo/pull/12/files"),
+            ("issue", .issue, false, "https://github.com/octo/demo/issues/42"),
             ("commit", .commit, false, "https://github.com/octo/demo/commit/523f476b"),
             ("tree", .folder, false, "https://github.com/octo/demo/tree/main/docs"),
             // Sent with a token in its query, which the handoff drops.

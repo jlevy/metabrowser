@@ -80,6 +80,8 @@ type MetabrowserRenderContext = {
   reader?: MetabrowserPullReader | null;
   /** The Pulls tab's host, when the shell mounts the list in the tab. */
   pullsNav?: MetabrowserPullsNavHost;
+  /** The Issues tab's host, when the shell mounts the list in the tab. */
+  issuesNav?: MetabrowserIssuesNavHost;
   raw?: unknown;
 };
 
@@ -152,6 +154,39 @@ type MetabrowserPullsNavHost = Readonly<{
   stackFor?(number: number): unknown;
   onPageChange(listener: () => void): () => void;
   filterChanged(state: string): void;
+}>;
+
+type MetabrowserIssueRoute = {
+  number: number;
+  replace?: boolean;
+};
+
+type MetabrowserIssuesNavHost = Readonly<{
+  filter: string;
+  current: number | null;
+  shown: boolean;
+  checkout: boolean;
+  toolbar?: HTMLElement | null;
+  metadata?: HTMLElement | null;
+  operationalStatus?: HTMLElement | null;
+  refreshParts?: MetabrowserRefreshParts | null;
+  scrollRoot: HTMLElement | null;
+  open(route: MetabrowserIssueRoute): unknown;
+  pageFor(number: number): unknown;
+  onPageChange(listener: () => void): () => void;
+  filterChanged(state: string): void;
+  onIssuesDisabled(): void;
+}>;
+
+type MetabrowserIssuesPanelHandle = Readonly<{
+  setShown(shown: boolean): void;
+  setCurrent(number: number | null, options?: { preserveScroll?: boolean; again?: boolean }): void;
+  setFilter?(state: string): void;
+  move?(delta: -1 | 1): boolean;
+  edge?(end: "first" | "last"): boolean;
+  activateRow?(): boolean;
+  released?(): void;
+  dispose(): void;
 }>;
 
 /** What the list's view hands the Pulls tab's host. */
@@ -1008,6 +1043,73 @@ type MetabrowserPullStackNavigation = Readonly<{
   moveStack(delta: -1 | 1): boolean;
 }>;
 
+type MetabrowserIssueRouteRuntime = Readonly<{
+  attachedHost(): { pageFor(number: number): unknown } | null;
+  onPageChange(listener: () => void): () => void;
+  createIssuePageHost<
+    Handle extends {
+      activate?(): void;
+      flush?(): void;
+      ready?: Promise<void>;
+      cancelPending?(): void;
+      dispose?(): void;
+    },
+  >(deps: {
+    claim(): number;
+    isCurrent(claim: number): boolean;
+    mount(
+      claim: number,
+      route: Readonly<{ number: number }>,
+      open: (route: MetabrowserIssueRoute) => Promise<{ status: string }>,
+    ): Promise<Handle | null | undefined>;
+    mountList(claim: number): Promise<Handle | null | undefined>;
+    pathname(): string;
+    pushHref(href: string): void;
+    replaceHref(href: string): void;
+  }): Readonly<{
+    dispose(): void;
+    release(): (() => void) | null;
+    onHistory(
+      pathname: string,
+      heldTarget: boolean,
+    ): Readonly<{ action: "mount"; number: number } | { action: "list" }> | null;
+    open(route: MetabrowserIssueRoute): Promise<{ status: "opened" | "cancelled" }>;
+    show(route: Readonly<{ number: number }>): Promise<{ status: "opened" | "cancelled" }>;
+    showList(): Promise<{ status: "opened" | "cancelled" }>;
+    page(): Handle | null;
+    pageFor(number: number): Handle | null;
+    shown(): number | "list" | null;
+  }>;
+  createViewMount(shell: {
+    sdk: MetabrowserSdk;
+    isCurrent(claim: number): boolean;
+    renderHtml(html: string, claim: number): unknown;
+    renderNode(node: HTMLElement, claim: number): unknown;
+    beginNavigation(claim: number): boolean;
+    endNavigation(claim: number): void;
+    stageNode(node: HTMLElement, claim: number): (() => void) | null;
+    showLoadFailure(claim: number, what: string): void;
+  }): (
+    claim: number,
+    kind: string,
+    context: Record<string, unknown>,
+  ) => Promise<{
+    flush?(): void;
+    ready: Promise<void>;
+    cancelPending?(): void;
+    dispose(): void;
+  } | null>;
+  issueHistoryAction(
+    pathname: string,
+    shown: number | "list" | null,
+    heldTarget: boolean,
+  ): Readonly<{ action: "mount"; number: number } | { action: "list" }> | null;
+  issueHref(number: number): string;
+  issuesHref(state?: string): string;
+  parseIssue(pathname: string): Readonly<{ number: number }> | null;
+  parseIssues(pathname: string, search?: string): Readonly<{ state: string }> | null;
+}>;
+
 type MetabrowserPullRouteRuntime = Readonly<{
   createPullPageHost<
     Handle extends {
@@ -1716,6 +1818,11 @@ type GithubExports = {
     state: "open" | "draft" | "merged" | "closed",
     options?: { named?: boolean },
   ) => HTMLElement;
+  /** An issue's 3-way state as the Issues tab draws it: open, completed, or not_planned. */
+  issueStateIcon?: (
+    state: "open" | "completed" | "not_planned",
+    options?: { named?: boolean },
+  ) => HTMLElement;
 };
 
 type MarkdownExports = {
@@ -2198,10 +2305,13 @@ type MetabrowserSdk = {
    *  where it is not or the image fails; `placeholder: false` draws no box without one
    *  (docs/design-system.md, "Actor Identity"). */
   actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;
-  /** The same identity as markup, its box holding the person glyph. */
+  /** The same identity as markup, holding a validated avatar image or the person glyph. */
   actorIdentityHtml(
     name: string,
-    options?: Pick<MetabrowserActorIdentityOptions, "className" | "nameClass">,
+    options?: Pick<
+      MetabrowserActorIdentityOptions,
+      "avatar" | "loading" | "className" | "nameClass" | "avatarSize"
+    >,
   ): string;
   /** A page's external counterpart as a split button: its link, and a menu of Copy Link
    *  and Open in Browser (docs/design-system.md, "View on GitHub"). */
@@ -3241,6 +3351,7 @@ type MetabrowserSearchFileResult = Readonly<{
 }>;
 
 type MetabrowserSearchPullState = "open" | "draft" | "closed" | "merged";
+type MetabrowserSearchIssueState = "open" | "completed" | "not_planned";
 
 type MetabrowserSearchPullResult = Readonly<{
   id: string;
@@ -3253,7 +3364,21 @@ type MetabrowserSearchPullResult = Readonly<{
   state: MetabrowserSearchPullState;
 }>;
 
-type MetabrowserSearchResult = MetabrowserSearchFileResult | MetabrowserSearchPullResult;
+type MetabrowserSearchIssueResult = Readonly<{
+  id: string;
+  kind: "issue";
+  label: string;
+  matchRanges: ReadonlyArray<Readonly<{ start: number; end: number }>>;
+  number: number;
+  providerId: string;
+  score: number;
+  state: MetabrowserSearchIssueState;
+}>;
+
+type MetabrowserSearchResult =
+  | MetabrowserSearchFileResult
+  | MetabrowserSearchPullResult
+  | MetabrowserSearchIssueResult;
 
 type MetabrowserSearchBatch = Readonly<{
   candidateCount?: number;
@@ -3325,6 +3450,7 @@ type MetabrowserSearchRuntime = Readonly<{
   /** Rows pull requests have after the files' cap. */
   PULL_QUERY_DELAY_MS: number;
   PULL_RESULT_LIMIT: number;
+  ISSUE_RESULT_LIMIT: number;
   createController(options?: { maxResults?: number }): MetabrowserSearchController;
   createLocalFileProvider(options: {
     catalog: MetabrowserKnownFileCatalogApi;
@@ -3335,6 +3461,10 @@ type MetabrowserSearchRuntime = Readonly<{
     yieldControl?: (signal: AbortSignal) => Promise<void>;
   }): MetabrowserSearchProvider;
   createPullProvider(options?: {
+    fetch?: typeof fetch;
+    maxResults?: number;
+  }): MetabrowserSearchProvider;
+  createIssueProvider(options?: {
     fetch?: typeof fetch;
     maxResults?: number;
   }): MetabrowserSearchProvider;
@@ -3385,6 +3515,7 @@ type MetabrowserSearchPaletteRuntime = Readonly<{
     onOpen?(): void;
     openFile(path: string): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     openPull?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
+    openIssue?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     overlay: MetabrowserOverlayRuntime;
     resolveFocusFallback?(previous: HTMLElement | null): HTMLElement | null;
     shortcuts: MetabrowserShortcutRegistry;
@@ -4551,6 +4682,7 @@ declare global {
     readonly element: HTMLElement;
     focusRow(): boolean;
     setCurrent(ref: MetabrowserObjectRef | null): void;
+    setDensity?(density: "default" | "compact"): void;
     sync(): void;
     state(): Readonly<{
       focused: string | null;
@@ -4818,13 +4950,18 @@ declare global {
     | Readonly<{
         kind: "route";
         href: string;
-        localization: "pull" | "commit" | "pulls";
+        localization: "pull" | "commit" | "pulls" | "issue" | "issues";
         /** The pull request or stack a `pull` route opens, for a page that opens it in place. */
         pull: Readonly<{
           number: number;
-          tab: "" | "files" | "checks" | "changes";
+          tab: "" | "commits" | "files" | "checks" | "changes";
           file: string;
           stack: boolean;
+        }> | null;
+        /** The issue an `issue` route opens, for a page or link card that names it. */
+        issue?: Readonly<{
+          number: number;
+          fragment: string;
         }> | null;
       }>
     | Readonly<{ kind: "external"; url: string }>;
@@ -4930,14 +5067,16 @@ declare global {
         target: MetabrowserNavigationTarget;
       }>
     | Readonly<{ kind: "pulls" }>
+    | Readonly<{ kind: "issue"; number: number }>
+    | Readonly<{ kind: "issues" }>
     /** A page on another site: its `http` or `https` address, and the host it goes to. */
     | Readonly<{ kind: "external"; url: string; host: string }>;
 
   /** A provider's answer for a subject: text and measurements, never markup. */
   type MetabrowserLinkPreview = Readonly<{
     title?: string;
-    /** A pull request's state, which only its metadata can say. */
-    state?: "open" | "closed" | "merged" | "draft";
+    /** A pull request's or issue's state, which only its metadata can say. */
+    state?: "open" | "closed" | "merged" | "draft" | "completed" | "not_planned";
     detail?: string;
     bytes?: number;
     /** Last modification or commit time, in epoch seconds. */
@@ -5668,7 +5807,15 @@ declare global {
   };
 
   /** A part of the page the navigation's Refresh refreshes (static/refresh-plan.js). */
-  type MetabrowserRefreshPart = "source" | "refs" | "page" | "files" | "pulls" | "git" | "origin";
+  type MetabrowserRefreshPart =
+    | "source"
+    | "refs"
+    | "page"
+    | "files"
+    | "pulls"
+    | "issues"
+    | "git"
+    | "origin";
 
   /** A completed read, with provider measurements only when observed. */
   type MetabrowserRefreshTooltipTiming = {
@@ -5851,6 +5998,7 @@ declare global {
     isGitHistoryLanding(): boolean;
     isPreviewClaimCurrent(claim: MetabrowserPreviewClaim): boolean;
     openPullRequest(route: MetabrowserPullRoute): Promise<{ status: string }>;
+    openIssue(route: MetabrowserIssueRoute): Promise<{ status: string }>;
     registerNavPanel(panel: MetabrowserNavPanel): void;
     removeNavPanel(panelId: string): void;
     renderPreviewHtml(html: string, claim: MetabrowserPreviewClaim): HTMLElement | null;
@@ -5887,8 +6035,10 @@ declare global {
   type MetabrowserPublicTypeMenuOptions = MetabrowserTypeMenuOptions;
   type MetabrowserPublicTypePresetSection = MetabrowserTypePresetSection;
   type MetabrowserPublicPullRouteRuntime = MetabrowserPullRouteRuntime;
+  type MetabrowserPublicIssueRouteRuntime = MetabrowserIssueRouteRuntime;
   type MetabrowserPublicPullStackNavigation = MetabrowserPullStackNavigation;
   type MetabrowserPublicPullsPanelHandle = MetabrowserPullsPanelHandle;
+  type MetabrowserPublicIssuesPanelHandle = MetabrowserIssuesPanelHandle;
   type MetabrowserPublicPreparedViewComposition = MetabrowserPreparedViewComposition;
   type MetabrowserPublicRenderContext = MetabrowserRenderContext;
   /** One changed file, as a list of a change set's files gives it (static/changed-files-tree.js). */
@@ -6179,6 +6329,7 @@ declare global {
     | "not_logged_in"
     | "rate_limited"
     | "not_found_or_private"
+    | "is_pull_request"
     | "network_error"
     | "github_unavailable"
     | "gh_failed"
@@ -6219,6 +6370,7 @@ declare global {
   type MetabrowserPluginAssets = PluginAssets;
   type MetabrowserAgentLogRenderers = AgentLogRenderers;
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
+  type MetabrowserGithubIssueStateIcon = NonNullable<GithubExports["issueStateIcon"]>;
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
   type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;
@@ -6385,6 +6537,8 @@ declare global {
     }>;
     /** static/pull-route.js, the `pull-route` on-demand bundle. */
     MetabrowserPullRoute?: MetabrowserPullRouteRuntime;
+    /** static/issue-route.js, the `issue-route` on-demand bundle. */
+    MetabrowserIssueRoute?: MetabrowserIssueRouteRuntime;
     /** static/pulls-nav.js, which only a shell that drew the Pulls tab has. */
     MetabrowserPullsNav?: Readonly<{
       bindShortcuts(
@@ -6397,6 +6551,15 @@ declare global {
       landingHref?(): string | null;
       /** Quick Search selected this pull request, which Enter opens: warm its page. */
       pickPull?(number: number): void;
+    }>;
+    /** static/issues-nav.js, which only a shell that drew the Issues tab has. */
+    MetabrowserIssuesNav?: Readonly<{
+      bindShortcuts(
+        shortcuts: ReturnType<MetabrowserKeyboardShortcutsRuntime["create"]> | null,
+      ): void;
+      dispose(): void;
+      init(): Promise<void>;
+      routeChanged(options?: { preserveScroll?: boolean }): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;
     /** static/event-reports.js, the `event-reports` on-demand bundle. */

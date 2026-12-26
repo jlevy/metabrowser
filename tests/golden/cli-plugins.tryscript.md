@@ -36,7 +36,7 @@ diff           builtin  diff                    structured,pdf,markdown      1  
 event-log      builtin  event-log               agents                       5      4
 folder         builtin  -                       markdown                     5      -
 fsqlite        builtin  sqlite-store            sqlite,table                 3      3
-github         builtin  -                       markdown,diff                3     36
+github         builtin  -                       markdown,diff                5     46
 html           builtin  html                    -                            2      -
 image          builtin  -                       -                            1      -
 markdown       builtin  markdown,mermaid        pdf                          4      -
@@ -266,9 +266,11 @@ $ metab plugins list --json
       "views": [
         "pull-request",
         "pull-stack",
-        "pull-request-list"
+        "pull-request-list",
+        "issue-list",
+        "issue"
       ],
-      "view_count": 3,
+      "view_count": 5,
       "data_hooks": [
         "pull",
         "pull-refresh",
@@ -282,6 +284,13 @@ $ metab plugins list --json
         "guided-review",
         "pulls",
         "pulls-refresh",
+        "issues",
+        "issues-refresh",
+        "issue",
+        "issue-refresh",
+        "issue-markdown",
+        "issue-timeline",
+        "issues-prefetch",
         "stacks",
         "stacks-refresh",
         "stack-change",
@@ -302,6 +311,9 @@ $ metab plugins list --json
         "pull-files-summary",
         "pull-statuses",
         "pull-files-refresh",
+        "pull-commits",
+        "pull-commits-refresh",
+        "pull-commit-comparison",
         "pulls-prefetch",
         "cache-clear",
         "status",

@@ -168,9 +168,15 @@ SQLite catalog schema (`CATALOG_SCHEMA` in `builtin_plugins/github/pull_catalog.
 - **Wide-row `/pulls` page:** `builtin_plugins/github/pulls-page.js` registers the
   `pull-request` type, `wide-row` renderer, and `pulls` collection source, mounting
   `/pulls` with `mb.mountViewHeaderFrame`, live Open / Closed / All filter tabs,
-  `mb.mountCounterpart`, and `mb.objects.mountList`
-  (`tests/dom/github-pulls-page-session.js`, `cli-ui-github-pulls-page.tryscript.md`,
-  `tests/test_github_pulls_page_chrome.py`).
+  `mb.mountCounterpart`, the shared faceted toolbar (`github-list-chrome.js`), and
+  `mb.objects.mountList` (`tests/dom/github-pulls-page-session.js`,
+  `cli-ui-github-pulls-page.tryscript.md`, `tests/test_github_pulls_page_chrome.py`).
+- **Wide-row `/issues` page and Issues sidebar:**
+  `builtin_plugins/github/issues-page.js` and `issues-panel.js` register the `issue`
+  type, `wide-row` renderer, and `issues` collection source backed by WAL
+  `CATALOG_SCHEMA = 9` (`issues`, `issues_fts`, `issue_checkpoint`, `issue_ops`),
+  sharing `github-list-chrome.js` with `/pulls`
+  (`tests/dom/github-issues-page-session.js`, `cli-ui-github-issues-page.tryscript.md`).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

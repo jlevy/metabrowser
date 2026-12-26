@@ -205,6 +205,11 @@
       label: "Pull requests",
       order: 25,
     }),
+    issues: Object.freeze({
+      context: "Available while an issue row has focus.",
+      label: "Issues",
+      order: 27,
+    }),
     "pull-stack": Object.freeze({
       context: "Available while a pull request in a stack is open.",
       label: "Pull request stack",

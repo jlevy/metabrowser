@@ -25,6 +25,7 @@ from metabrowser.builtin_plugins.github.urls import (
     activity_url,
     contributors_url,
     file_anchor,
+    issues_url,
     pulls_url,
     pulse_url,
     repository_url,
@@ -122,7 +123,7 @@ def test_a_request_without_a_page_is_refused(tmp_path: Path, query: dict[str, st
         "/view",
         "/tree/branch/topic/%2E%2E/README.md",
         "/pull/0",
-        "/pull/7/commits",
+        "/pull/7/commits/nope",
         # A stack's files are its header's Diff summary: it has no Files tab.
         "/stack/7/files",
         "/commit/6df6ba6",
@@ -573,3 +574,22 @@ def test_the_button_is_one_menu_button_and_the_slot_follows_the_page() -> None:
     came = mount["a page whose answer came before its header"]
     assert came["drawnBeforeTheAnswer"] == came["slot"] and len(came["asked"]) == 1
     assert len(mount["a page whose answer is in flight when its header is drawn"]["asked"]) == 1
+
+
+def test_issues_list_counterpart_maps_to_github_issues() -> None:
+    assert issues_url(CANONICAL) == f"{CANONICAL}/issues"
+    assert issues_url("https://example.com/octo/demo") is None
+    host = counterpart_host_for(
+        RepositoryContext(
+            host="github.com",
+            owner="octo",
+            name="demo",
+            revision=COMMIT,
+            branch="main",
+            branch_on_origin=True,
+            served_prefix="",
+        )
+    )
+    assert host is not None
+    provider, clone_url = host
+    assert provider.issues_url(clone_url) == f"{CANONICAL}/issues"

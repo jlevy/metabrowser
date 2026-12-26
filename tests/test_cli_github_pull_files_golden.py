@@ -37,6 +37,7 @@ from metabrowser.builtin_plugins.github import (
 from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
 from metabrowser.builtin_plugins.github.pull_file_anchor import path_digest
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+from metabrowser.cache.paths import source_pulls_directory
 from metabrowser.cache.urls import GitSource
 from tests.github_pull_fixture import (
     ANOTHER_READER,
@@ -419,7 +420,7 @@ def test_golden_pull_files_failures(
     # The cache will not take the list: the command still says why.
     session.answer(online)
     slug = origin_identity(CANONICAL).slug
-    pulls_directory = session.home / "sources" / slug / "pulls"
+    pulls_directory = session.home / source_pulls_directory(slug)
     pulls_directory.chmod(0o500)
     try:
         unwritable = session.post({"number": CAPPED_PULL, "retry": True})

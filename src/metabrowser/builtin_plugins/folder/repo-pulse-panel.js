@@ -312,7 +312,7 @@ function refreshOutcomeSdk() {
  *   label: string,
  *   href: string | null,
  *   external: boolean,
- *   action: "refs" | "pulls" | "releases" | null,
+ *   action: "refs" | "pulls" | "issues" | "releases" | null,
  *   readyCount?: number | null,
  *   failingCount?: number | null,
  * }>} RepoCountItem
@@ -1292,6 +1292,7 @@ export function describeRepoPulse(
   }
   if (
     isGithub &&
+    standing?.has_issues_enabled !== false &&
     typeof standing?.open_issues === "number" &&
     Number.isFinite(standing.open_issues)
   ) {
@@ -1301,9 +1302,9 @@ export function describeRepoPulse(
         kind: "issues",
         count: openIssues,
         label: openIssues === 1 ? "open issue" : "open issues",
-        href: repoUrl ? safeHttpUrl(`${repoUrl.replace(/\/+$/, "")}/issues`) : null,
-        external: true,
-        action: null,
+        href: "/issues",
+        external: false,
+        action: "issues",
       }),
     );
   }
@@ -1773,10 +1774,10 @@ export function describeRepoPulse(
 }
 
 /**
- * Switch to a main navigation tab (`git` or `pulls`) or open an internal route cleanly.
+ * Switch to a main navigation tab (`git`, `pulls`, or `issues`) or open an internal route cleanly.
  *
  * @param {MetabrowserPublicSdk} mb
- * @param {"git" | "pulls"} tabId
+ * @param {"git" | "pulls" | "issues"} tabId
  * @param {string | null} fallbackHref
  */
 function openMainSurface(mb, tabId, fallbackHref) {
@@ -2375,7 +2376,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       });
     }
 
-    // 4. Issues KPI (GitHub) -> external GitHub Issues
+    // 4. Issues KPI (GitHub) -> in-app `/issues`
     const issuesCount = countsByKind.get("issues");
     if (issuesCount) {
       kpiItems.push({
@@ -2388,6 +2389,9 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
         ]),
         href: issuesCount.href,
         external: issuesCount.external,
+        onClick: issuesCount.external
+          ? undefined
+          : () => openMainSurface(mb, "issues", issuesCount.href),
       });
     }
 

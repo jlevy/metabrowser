@@ -304,6 +304,12 @@ in `/`, so neither draws a folder icon.
 | `gitPullRequestDraft`, Lucide `git-pull-request-draft` | Plugin | A draft pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-draft` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitMerge`, Lucide `git-merge` | Plugin | A merged pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestClosed`, Lucide `git-pull-request-closed` | Plugin | A closed pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-closed` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `circleDot`, Lucide `circle-dot` | Plugin | An open issue | `builtin_plugins/github/issue-state.js` | `--github-issue-open` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `circleCheck`, Lucide `circle-check` | Plugin | An issue closed as completed | `builtin_plugins/github/issue-state.js` | `--github-issue-completed` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `circleSlash`, Lucide `circle-slash` | Plugin | An issue closed as not planned | `builtin_plugins/github/issue-state.js` | `--github-issue-not-planned` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `messageSquare`, Lucide `message-square` | Plugin | Comment count cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `milestone`, Lucide `milestone` | Plugin | Milestone cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `listTodo`, Lucide `list-todo` | Plugin | Sub-issue progress cue on an issue list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
 | `checkCheck`, Lucide `check-check` | Plugin | GitHub reports no pending merge requirements. A draft still has to leave draft mode. | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `gitMergeConflict`, Lucide `git-merge-conflict` | Plugin | A pull request has merge conflicts with its base | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `merge`, Lucide `merge` | Plugin | A pull request merges with its base with no conflicts: its Merge status row | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
@@ -469,7 +475,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `↑` | Text | The parent folder, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
-| `→` | Text | From one to the other: a rename, a mode or type change, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
+| `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `builtin_plugins/github/pull-page.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |
 | `→` | Text | An agent log’s tool call, going out, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
 | `←` | Text | An agent log’s tool result, coming back, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
@@ -484,7 +490,16 @@ The title carries the meaning; the symbol only marks the tab.
 | `▾` | Text | A table column’s menu, to sort, filter, or hide it, after its header’s label | `builtin_plugins/table/table-view.js` | The header’s, `--text` on hover | The header’s |
 | `REMOVE_GLYPH`, Lucide `x` | Plugin | Removes a table’s filter, at the end of its chip | `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `ACTIVITY_REMOVE_GLYPH`, Lucide `x` | Plugin | Removes an Activity tab’s active contributor filter, at the end of its chip | `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
-| `←` | Text | Return to the parent table or table catalog | `builtin_plugins/table/table-view.js` | The link’s | The link’s |
+| `LIST_CLEAR_GLYPH`, Lucide `x` | Plugin | Clears a GitHub issues or pull requests list’s search query, at the end of its input | `builtin_plugins/github/github-list-chrome.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
+| `←` | Text | Return to the parent table, table catalog, or pull request commit list | `builtin_plugins/github/pull-commits-view.js`, `builtin_plugins/table/table-view.js` | The link’s | The link’s |
+| `👍` | Text | GitHub `+1` thumbs-up reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `👎` | Text | GitHub `-1` thumbs-down reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `😄` | Text | GitHub `laugh` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `🎉` | Text | GitHub `hooray` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `😕` | Text | GitHub `confused` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `❤` | Text | GitHub `heart` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `🚀` | Text | GitHub `rocket` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `👀` | Text | GitHub `eyes` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
 
 <!-- END GENERATED ICON TABLE: ui-chrome-and-actions -->
 

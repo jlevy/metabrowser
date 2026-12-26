@@ -221,3 +221,88 @@ def test_panel_handoff_no_duplicate_history_and_direct_session_replacement(
     assert step["rowsOnPanel1"] == ["#90"]
     assert step["rowsAfterDirectReplace"] == ["#99"]
     assert step["rowsAfterPanel2FilterSwitch"] == ["#98"]
+
+
+def test_object_list_set_density_toggles_item_compact_class() -> None:
+    """Dynamic setDensity toggles .mb-object-item--compact on mounted items as well as links."""
+    require_node()
+    script = r"""
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { FakeElement } = require("./tests/dom/pulls-test-dom.js");
+const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
+(async () => {
+  const doc = {
+    createElement(tag) {
+      const el = new FakeElement(tag);
+      el.ownerDocument = doc;
+      el.tagName = String(tag).toUpperCase();
+      el.scrollTop = 0;
+      el.clientHeight = 600;
+      el.appendChild = (c) => { el.append(c); return c; };
+      el.removeEventListener = () => {};
+      return el;
+    },
+    createTextNode(text) { return String(text); },
+    createDocumentFragment() {
+      const f = new FakeElement("fragment");
+      f.ownerDocument = doc;
+      return f;
+    },
+    activeElement: null,
+  };
+  const sandbox = createSdkSandbox({ document: doc });
+  global.window = sandbox;
+  global.document = doc;
+  const listMod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/static/object-list.js")).href
+  );
+  const host = doc.createElement("div");
+  sandbox.metabrowser.objects.registerType("issue", {
+    normalize: (x) => x,
+    describe: (x) => ({ title: x.title, href: x.href }),
+  });
+  sandbox.metabrowser.objects.put({ type: "issue", id: "1", title: "One", href: "/issue/1" });
+  const rows = [{ type: "issue", id: "1" }];
+  const handle = listMod.mountList(host, {
+    collection: {
+      ref: { name: "issues" },
+      rows: () => rows,
+      freshness: () => "current",
+      subscribe: () => () => {},
+      release() {},
+    },
+    shape: "wide-row",
+    density: "default",
+    windowed: false,
+  });
+  const walk = (n, cls) => {
+    if (!n || typeof n === "string") return null;
+    if (n.classList?.contains(cls)) return n;
+    for (const c of n.childNodes ?? []) {
+      const hit = walk(c, cls);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const itemBefore = walk(host, "mb-object-item");
+  const beforeCompact = itemBefore?.classList.contains("mb-object-item--compact") ?? null;
+  handle.setDensity("compact");
+  const afterCompact = itemBefore?.classList.contains("mb-object-item--compact") ?? null;
+  handle.setDensity("default");
+  const afterDefault = itemBefore?.classList.contains("mb-object-item--compact") ?? null;
+  handle.dispose();
+  console.log(JSON.stringify({ beforeCompact, afterCompact, afterDefault }));
+})();
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert out == {"beforeCompact": False, "afterCompact": True, "afterDefault": False}

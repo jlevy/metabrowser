@@ -1362,8 +1362,8 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         '`<div class="git-commit-diff-summary metabrowser-diff-host page-header-line">',
     ):
         assert written in panel, written
-    page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
-    assert 'class: "github-pull-header page-header page-reading-column"' in page
+    ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
+    assert 'class: "github-pull-header page-header page-reading-column"' in ui
     for row in (
         "github-pull-meta",
         "github-pull-branches",
@@ -1371,8 +1371,8 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         "github-pull-status",
         "github-pull-summary metabrowser-diff-host",
     ):
-        assert re.search(r'class: "' + re.escape(row) + r' page-header-line(?: [^"]*)?"', page), row
-    assert 'class: "github-pull-labels"' in page, "the labels row is a row of chips"
+        assert re.search(r'class: "' + re.escape(row) + r' page-header-line(?: [^"]*)?"', ui), row
+    assert 'class: "github-pull-labels"' in ui, "the labels row is a row of chips"
     # A native stack's page is a pull request's header for the whole stack ("The Stack
     # Page"): it builds its header and the lines it shares with a pull request's page with
     # the pull request page's builders (`pageHeaderParts` and its neighbours in
@@ -1403,13 +1403,25 @@ def test_a_person_is_one_identity_on_every_page() -> None:
     icons = (STATIC / "icons.js").read_text(encoding="utf-8")
     assert "circle-user" not in icons and "person:" not in icons
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
-    assert 'window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author" })' in (
-        " ".join(panel.split())
+    panel_flat = " ".join(panel.split())
+    assert (
+        'window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author", '
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
+    )
+    assert (
+        "pluginSdk.actorIdentity(resolvedAuthor.name, { "
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
     )
     assert "github-pull-" not in panel and "authorLabel" not in panel, "core names no plugin's"
-    page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
-    assert "return mb.actorIdentity(name, {" in page
-    assert '"github-pull-avatar' not in page, "no avatar of the plugin's own"
+    ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
+    assert "return mb.actorIdentity(name, {" in ui
+    assert '"github-pull-avatar' not in ui, "no avatar of the plugin's own"
+    commits_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-commits-view.js").read_text(
+        encoding="utf-8"
+    )
+    assert "authorLabel(" in commits_view
+    pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    assert '"github-pull-commit-actor"' in pull_page
     types = (STATIC / "types.d.ts").read_text(encoding="utf-8")
     assert (
         "actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;"
@@ -1863,6 +1875,7 @@ _TOGGLE_SOURCES: dict[str, str] = {
     "agents/agent-log.js": "marks a chip of its groupHtml in place",
     "folder/treemap.js": "marks a chip of its groupHtml in place",
     "github/pulls-panel.js": "marks a chip of its groupHtml in place",
+    "github/issues-panel.js": "marks a chip of its groupHtml in place",
     "shell-keymap.js": "reads a filter menu's checked row to focus it, and renders none",
 }
 _TOGGLE_ARIA = re.compile(
@@ -2071,6 +2084,10 @@ FOLD_OPEN_PATH = "m7 20 5-5 5 5"
 _FOLD_BUILDERS = {
     "diff/diff-fold.js": '"fold-expander diff-fold-control disclosure-toggle"',
     "github/pull-page.js": '{ class: "fold-expander disclosure-toggle" }',
+    "github/github-ui.js": '{ class: "fold-expander disclosure-toggle github-minimized-summary" }',
+    "github/conversation-view.js": (
+        '{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" }'
+    ),
 }
 # The classes a fold is built of: the primitive, the diff's bar, and the pull page's fold.
 _FOLD_CLASSES = ("fold-expander", "diff-fold-control", "github-pull-hunk-earlier")
@@ -2259,6 +2276,18 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"btn github-pull-stack-trigger disclosure-toggle"',
         '{ class: "fold-expander disclosure-toggle" }',
     ),
+    "github/github-ui.js": (
+        '{ class: "fold-expander disclosure-toggle github-minimized-summary" }',
+    ),
+    "github/conversation-view.js": (
+        '{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" }',
+    ),
+    "github/metadata-rail.js": (
+        '{ class: "section-disclosure-trigger disclosure-toggle github-rail-narrow-summary" }',
+    ),
+    "github/pull-commits-view.js": (
+        'class: "action-btn disclosure-toggle github-commit-body-toggle"',
+    ),
     "github/stack-page.js": (
         '"summary-toggle github-pull-stack-members-toggle disclosure-toggle collapsed"',
     ),
@@ -2357,6 +2386,21 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "github/pull-page.js": (
         ('h( "summary"', '"btn github-pull-stack-trigger disclosure-toggle"'),
         ('h("summary"', '{ class: "fold-expander disclosure-toggle" }'),
+    ),
+    "github/github-ui.js": (
+        ('h("summary"', '{ class: "fold-expander disclosure-toggle github-minimized-summary" }'),
+    ),
+    "github/conversation-view.js": (
+        (
+            'h("summary"',
+            '{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" }',
+        ),
+    ),
+    "github/metadata-rail.js": (
+        (
+            'h( "summary"',
+            '{ class: "section-disclosure-trigger disclosure-toggle github-rail-narrow-summary" }',
+        ),
     ),
     "github/stack-page.js": (
         (
@@ -2914,6 +2958,8 @@ _PULL_NUMBERS = frozenset(
         ".github-pull-number",
         ".github-pulls-number",
         ".github-pull-wide-number",
+        ".github-issue-wide-number",
+        ".github-issue-row-number",
         ".github-pull-stack-position",
         ".github-pull-stack-member-position",
         ".github-pull-stack-member-number",
@@ -3229,19 +3275,20 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     """What "The Pull Request Page" says it reuses is what its markup says."""
 
     page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
     doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
     assert "## The Pull Request Page" in doc
     assert "test_the_pull_request_page_carries_the_shells_primitives" in doc
     # Branch names and file paths are chrome: no `<code>` for either.
     assert 'h("code"' not in page
     assert "mb.mergeRefs(" in page and 'kind: "remote"' in page
-    # One exact time, in the age's tooltip, not a timestamp at each call site.
-    assert page.count("mb.formatTimestamp(") == 1, "the exact time belongs in the age's tooltip"
-    assert "`file-header-badge github-pull-badge github-pull-${kind}`" in page
-    assert 'class: "notice github-pull-notice"' in page
+    # Exact timestamps belong in age and edited tooltips (`pullAge`, `editedCue` in github-ui.js).
+    assert "mb.formatTimestamp(" in ui
+    assert "`file-header-badge github-pull-badge github-pull-${kind}`" in ui
+    assert 'class: "notice github-pull-notice"' in ui
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     # The heading scales the shared glyph to its own type and wraps text in its own track.
-    assert 'class: "page-heading github-pull-title' in page
+    assert 'class: "page-heading github-pull-title' in ui
     assert (
         github[".github-pull-title-with-state"]["grid-template-columns"]
         == "auto minmax(0, 1fr) auto"
@@ -3266,7 +3313,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     # A conversation commit's hash links to it on GitHub and is a short commit ID, in the
     # commit-ID gray under the pointer too, which only underlines it (docs/design-system.md,
     # "Short Commit IDs"); tests/test_github_pull_timeline_chrome.py measures it.
-    assert '"github-pull-commit-id git-commit-sha"' in page
+    assert '"github-pull-commit-id git-commit-sha"' in ui and "commitRef(" in page
     assert not any(
         "color" in declarations
         for selector, declarations in _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
@@ -3306,15 +3353,15 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert 'h("span", {}, ["committed ", age(event.committed_at)])' in page
     # The events the line joins: the description, each comment and review, and each commit.
     assert page.count("github-pull-event") == 3, "the description, a card, and a commit"
-    # Every author there is the shell's identity, whose avatar's box is there for an author
-    # without one, the person glyph in it (mb-nunw); only a Pulls row, a stack menu member, and
-    # a guide's pull request row (mb-x0z1) ask for none.
-    assert page.count("authorLabel(mb, ") == 6, (
-        "the header, the description, a card, a reply, a member, a guide's pull request row"
+    # Every author on the pull request page is the shell's identity, whose avatar box is
+    # always present (real avatar when cached, person glyph fallback otherwise), including
+    # conversation commits, stack menu members, and guided review rows.
+    assert page.count("authorLabel(mb, ") == 7, (
+        "the header, the description, a card, a reply, a conversation commit, a member, "
+        "a guide's pull request row"
     )
-    # Biome sets the guide's on lines of their own, so its braces are read past white space.
-    assert len(re.findall(r"\{\s*placeholder: false,?\s*\}", page)) == 2, (
-        "a stack menu member and a guide's pull request row"
+    assert len(re.findall(r"\{\s*placeholder: false,?\s*\}", page)) == 0, (
+        "stack menu members and guided review rows now draw the uniform actor icon"
     )
     assert "{ slot: true }" not in page and "github-pull-avatar-slot" not in github
     shell = dict(_rules_of(STATIC / "styles.css"))
@@ -3336,7 +3383,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     # one of the header's metadata lines, and a bordered .btn made it 26 px where the row of
     # ages above it is 18 (mb-2u08). A switch to the head was one, until the server followed
     # the head itself (mb-6a6w). The page has no Refresh of its own.
-    assert '"github-pull-text-action github-pull-remedy"' in page
+    assert '"github-pull-text-action github-pull-remedy"' in ui
     assert "github-pull-refresh" not in page
     assert "github-pull-switch" not in page
     # A <button> is an atomic inline box whatever its display, so the link and the plain
@@ -3355,7 +3402,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert spinners == 2, "only the diff host and Changes with nothing cached spin"
     assert '"loading mb-delayed-loading github-pull-diff-loading"' in page
     assert '"loading mb-delayed-loading github-pull-changes-pending"' in page
-    assert 'h("span", { class: "github-pull-freshness mb-refreshing-muted" })' in page
+    assert 'h("span", { class: "github-pull-freshness mb-refreshing-muted" })' in ui
     assert 'meta.line.classList.toggle("mb-refreshing", busy);' in page
     assert 'meta.line.setAttribute("aria-busy", "true");' in page
     assert 'status.setAttribute("aria-busy"' not in page, "the status line's controls stay usable"
@@ -5792,3 +5839,44 @@ def test_design_principles_for_dividers_multiline_icons_and_link_gap() -> None:
     lead = styles_rules[".mb-object-slot-lead"]
     assert lead.get("align-self") == "start"
     assert lead.get("min-height") == "1lh"
+
+
+def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
+    """Structural gates for Issues sidebar chrome, row alignment, and static GitHub pills."""
+
+    github_dir = REPO_ROOT / BUILTIN_PLUGINS / "github"
+    issues_panel = _strip_js_comments((github_dir / "issues-panel.js").read_text(encoding="utf-8"))
+    # Sidebar filter bars must use the shared chip-group filter controls, never `.tab-bar`.
+    assert "tab-bar" not in issues_panel, (
+        "issues-panel.js must use mb.filterControls.groupHtml inside .nav-toolbar-row, not .tab-bar"
+    )
+    assert "nav-toolbar-row" in issues_panel
+    assert "controls.groupHtml" in issues_panel
+    assert "mb.countPartsNodes" in issues_panel
+
+    # Static GitHub pills must use compact chrome tokens without duplicate declarations.
+    github_css = github_dir / "styles.css"
+    raw_rules = _rules_of(github_css)
+    pill_selectors = (
+        ".github-label-overflow",
+        ".github-issue-type-pill",
+        ".github-review-decision-pill",
+    )
+    for selector in pill_selectors:
+        matches = [decls for sel, decls in raw_rules if sel == selector]
+        assert len(matches) == 1, f"{selector} must be declared once in github/styles.css"
+        decls = matches[0]
+        assert decls.get("border-radius") == "var(--radius-chrome)", (selector, decls)
+        assert decls.get("block-size") == "var(--compact-chip-height)", (selector, decls)
+
+    # Sidebar issue rows are borderless nav rows with row-1 icon grid alignment.
+    github_rules = dict(raw_rules)
+    issue_row = github_rules[".github-issues-row"]
+    assert "border" not in issue_row, "sidebar issue rows must not render card borders"
+    assert issue_row.get("border-left") == "2px solid transparent"
+    row_top = github_rules[".github-issues-row-top"]
+    assert row_top.get("display") == "grid"
+    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr)"
+    assert row_top.get("align-items") == "start"
+    row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
+    assert row_icon.get("height") == "1lh"

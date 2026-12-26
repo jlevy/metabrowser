@@ -344,6 +344,11 @@ function withLinkCards(sdk) {
 async function importPage(url) {
   const page = await import(url).then(withOperationalRequests);
   const { documentComparisons } = await import(comparisonPrefetchUrl).then(withOperationalRequests);
+  const { sharedRenderedTextCache } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/conversation-view.js"))
+      .href
+  );
+  sharedRenderedTextCache.clear();
   return {
     ...page,
     mountPullPage(container, options, sdk, ...rest) {
@@ -2050,7 +2055,7 @@ async function tabKeys(page) {
       .map((command) => command.bindings.visible.join(""))
       .join(" ");
   const live = () =>
-    ["conversation", "docs", "files", "guided", "checks"].filter((id) =>
+    ["conversation", "commits", "docs", "files", "guided", "checks"].filter((id) =>
       registry.isLive(`plugin.github.pull.tab.${id}`),
     );
   /** Press `key`, and say what the page did: the route it opened, or the tab now shown. */
@@ -2917,7 +2922,7 @@ async function headerShape(page) {
         // paints it from; one with a description has it as its tooltip; one without a
         // color is the neutral chip, and one without a description has no tooltip.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
@@ -2946,7 +2951,7 @@ async function headerShape(page) {
       if (name === "labels named alone") {
         // The one the repository's set holds is colored and titled from it on first paint.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
@@ -4684,6 +4689,7 @@ async function run() {
         .map((tab) => [tab.textContent, tab.getAttribute("href")]),
       [
         ["Conversation", "/pull/7"],
+        ["Commits", "/pull/7/commits"],
         ["Docs", "/pull/7/docs"],
         ["Changes", "/pull/7/files"],
         ["Checks", "/pull/7/checks"],

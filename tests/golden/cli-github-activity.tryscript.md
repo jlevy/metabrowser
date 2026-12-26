@@ -167,6 +167,8 @@ status: 200
     "limited": false
   },
   "issue_velocity": {
+    "available": false,
+    "has_issues_enabled": true,
     "open_total": null,
     "opened": 0,
     "closed": 0,
@@ -217,7 +219,7 @@ status: 202
     "window": "30d",
     "fetched_at": null,
     "fresh_for_s": 0.0,
-    "revision": "d3ae4e8c60c6d4989711627db60f8cd62a963f2c36703df6b2f0bca7043e603c",
+    "revision": "8f10f7de5375dba7ba691bb4acfb38037449e2e21f0a72bd3c11b12fa7f1cb28",
     "refreshing": true,
     "hold": null,
     "last_refresh": null,
@@ -287,6 +289,8 @@ status: 202
       "limited": false
     },
     "issue_velocity": {
+      "available": false,
+      "has_issues_enabled": true,
       "open_total": 5,
       "opened": 0,
       "closed": 0,
@@ -315,7 +319,7 @@ status: 200
   "window": "30d",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "c2d6f1964b51109cdd2cf06301fe7ea99f06ee850449ff5675858d4fb62c1f13",
+  "revision": "afc81c35405e8a5cc56cef62e0f291754216ebe954332210f81ce82cbabf2905",
   "refreshing": false,
   "hold": null,
   "last_refresh": {
@@ -390,6 +394,8 @@ status: 200
     "limited": false
   },
   "issue_velocity": {
+    "available": false,
+    "has_issues_enabled": true,
     "open_total": 5,
     "opened": 0,
     "closed": 0,
@@ -423,7 +429,7 @@ status: 200
   "window": "30d",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "28aee8298be8d58657a2b153eb144158de4260ba768177048fce300658a329c5",
+  "revision": "11c5c0455590529f05f6c3cce6897c26b6860a7850e75bf17604fa1cdedf0c71",
   "refreshing": false,
   "hold": null,
   "last_refresh": {
@@ -641,6 +647,8 @@ status: 200
     "limited": false
   },
   "issue_velocity": {
+    "available": false,
+    "has_issues_enabled": true,
     "open_total": 5,
     "opened": 1,
     "closed": 0,
@@ -710,7 +718,7 @@ status: 200
     "window": "30d",
     "fetched_at": "[TIMESTAMP]",
     "fresh_for_s": [FRESH_FOR],
-    "revision": "c2d6f1964b51109cdd2cf06301fe7ea99f06ee850449ff5675858d4fb62c1f13",
+    "revision": "afc81c35405e8a5cc56cef62e0f291754216ebe954332210f81ce82cbabf2905",
     "refreshing": false,
     "hold": null,
     "last_refresh": {
@@ -785,6 +793,8 @@ status: 200
       "limited": false
     },
     "issue_velocity": {
+      "available": false,
+      "has_issues_enabled": true,
       "open_total": 5,
       "opened": 0,
       "closed": 0,
@@ -814,7 +824,7 @@ status: 200
 {
   "release_id": "RE_kwDOdemo0002",
   "tag_name": "v1.2.0",
-  "revision": "2aab55f01b0224fb02475c9a0b278fe122390ecf82a2f3fc207627c4e08e0301",
+  "revision": "2dad851070f1d3ae7552112bfada6aa1804c5ad482c029b843ceef74740535bb",
   "truncated": false,
   "html": "\n<div><div><h2>Highlights</h2>\n<ul>\n<li>Added <strong>activity</strong> feed and <em>release notes</em>.</li>\n</ul></div></div>",
   "assets": {
@@ -965,7 +975,7 @@ status: 200
     {
       "type": "event",
       "id": "issue/101/issue-opened@2026-09-16T14:00:00Z",
-      "href": "https://github.com/octo/demo/issues/101",
+      "href": "/issue/101",
       "title": "Investigate cache latency",
       "updated_at": "2026-09-16T14:00:00Z",
       "actor": {
@@ -1149,9 +1159,9 @@ status: 200
     }
   ],
   "next_after": null,
-  "complete": true,
+  "complete": false,
   "truncated": false,
-  "generation": "be92027887439b38",
+  "generation": "4e7a4b5cf2514338",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -1173,6 +1183,12 @@ status: 200
       "state": "ready",
       "covers_since": null,
       "reason": null
+    },
+    {
+      "id": "issues",
+      "state": "pending",
+      "covers_since": null,
+      "reason": "not_cached"
     },
     {
       "id": "github-activity",
@@ -1203,7 +1219,7 @@ api: /api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z
 status: 200
 {
   "is_repo": true,
-  "generation": "20c21334290a548f",
+  "generation": "817345021c72722b",
   "item": {
     "type": "event",
     "id": "pull-request/41/merged@2026-09-16T12:00:00Z",
@@ -1288,6 +1304,8 @@ status: 200
     "limited": false
   },
   "issue_velocity": {
+    "available": false,
+    "has_issues_enabled": true,
     "open_total": null,
     "opened": 0,
     "closed": 0,

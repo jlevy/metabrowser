@@ -114,7 +114,7 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
     assert github["multiReleasesTotal"] == 8
     assert "releases:3:/view/#pulse-releases" in github["counts"]
     assert "pulls:2:/pulls" in github["counts"]
-    assert "issues:5:https://github.com/octo/demo/issues" in github["counts"]
+    assert "issues:5:/issues" in github["counts"]
     assert github["recentKinds"][0] == "pull:/pull/41"
     assert "release:/view/#pulse-releases" in github["recentKinds"]
     assert step["failureNotice"] == {

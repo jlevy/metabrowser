@@ -1,0 +1,786 @@
+// Browserless session: shared GitHub list chrome (`github-list-chrome.js`), Issues sidebar
+// panel (`issues-panel.js`), and the `/issues` wide-row page (`issues-page.js`), exercising
+// query/URL codecs, faceted filter toolbar, strict `issue` object normalization,
+// `describeIssueWideRow`, `paintIssueWideRow`, deferred hidden panel start, disabled-issues
+// callback, pagination, and disposal over the real SDK and `static/object-list.js`.
+//
+// `node tests/dom/github-issues-page-session.js` prints the record;
+// `tests/test_github_issues_page_session.py` holds it to its invariants.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
+const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
+
+const emitWarning = process.emitWarning;
+process.emitWarning = (warning, ...args) => {
+  if (!String(warning).includes("is not specified and it doesn't parse as CommonJS")) {
+    emitWarning.call(process, warning, ...args);
+  }
+};
+
+const repoRoot = path.resolve(__dirname, "../..");
+const githubDir = path.join(repoRoot, "src/metabrowser/builtin_plugins/github");
+const staticDir = path.join(repoRoot, "src/metabrowser/static");
+
+const VALID_AVATAR = "https://avatars.githubusercontent.com/u/1?s=40";
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+async function settle(turns = 14) {
+  for (let i = 0; i < turns; i += 1) {
+    await turn();
+  }
+}
+
+function createDom() {
+  let imgCreations = 0;
+  function wrapElement(tag) {
+    const el = new FakeElement(tag);
+    el.ownerDocument = doc;
+    el.tagName = String(tag).toUpperCase();
+    el.scrollTop = 0;
+    el.clientHeight = 600;
+    /** @type {Map<string, Set<Function>>} */
+    const multiListeners = new Map();
+    el.addEventListener = (type, listener, options) => {
+      let set = multiListeners.get(type);
+      if (!set) {
+        set = new Set();
+        multiListeners.set(type, set);
+      }
+      set.add(listener);
+      el.listeners.set(type, listener);
+      const sig = options && typeof options === "object" ? options.signal : null;
+      if (sig && typeof sig.addEventListener === "function") {
+        sig.addEventListener("abort", () => set.delete(listener), { once: true });
+      }
+    };
+    el.removeEventListener = (type, listener) => {
+      multiListeners.get(type)?.delete(listener);
+      if (el.listeners.get(type) === listener) {
+        el.listeners.delete(type);
+      }
+    };
+    el.dispatch = (type, event = {}) => {
+      const ev = {
+        type,
+        target: el,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {},
+        ...event,
+      };
+      for (const listener of [...(multiListeners.get(type) ?? [])]) {
+        listener(ev);
+      }
+      return ev;
+    };
+    el.focus = () => {
+      doc.activeElement = el;
+      el.dispatch("focus");
+    };
+    el.blur = () => {
+      if (doc.activeElement === el) {
+        doc.activeElement = null;
+      }
+    };
+    el.appendChild = (child) => {
+      el.adopt(child);
+      return child;
+    };
+    el.removeChild = (child) => {
+      el.drop(child);
+      return child;
+    };
+    el.closest = (selector) => {
+      for (let at = el; at; at = at.parentNode) {
+        if (selector.startsWith("[") && selector.endsWith("]")) {
+          const attr = selector.slice(1, -1);
+          if (at.getAttribute?.(attr) !== null) {
+            return at;
+          }
+        } else if (selector.startsWith("#")) {
+          if (at.id === selector.slice(1)) {
+            return at;
+          }
+        } else if (selector.startsWith(".")) {
+          if (at.classList?.contains(selector.slice(1))) {
+            return at;
+          }
+        }
+      }
+      return null;
+    };
+    el.cloneNode = () => wrapElement(tag);
+    el.querySelector = (sel) => el.querySelectorAll(sel)[0] ?? null;
+    el.querySelectorAll = (sel) => {
+      const out = [];
+      const walk = (node) => {
+        for (const child of node.childNodes ?? []) {
+          if (!child || typeof child === "string") {
+            continue;
+          }
+          if (sel.startsWith(".") && child.classList?.contains(sel.slice(1))) {
+            out.push(child);
+          }
+          walk(child);
+        }
+      };
+      walk(el);
+      return out;
+    };
+    el.getBoundingClientRect = () => ({ top: 0, bottom: 52, height: 52, width: 600 });
+    return el;
+  }
+  const doc = {
+    activeElement: null,
+    defaultView: null,
+    visibilityState: "visible",
+    addEventListener() {},
+    removeEventListener() {},
+    importNode(node) {
+      return node.cloneNode ? node.cloneNode(true) : wrapElement("svg");
+    },
+    createElement(tag) {
+      if (String(tag).toLowerCase() === "img") {
+        imgCreations += 1;
+      }
+      return wrapElement(tag);
+    },
+    createElementNS(_ns, tag) {
+      return wrapElement(tag);
+    },
+    createDocumentFragment() {
+      return wrapElement("#fragment");
+    },
+    createTextNode(text) {
+      return String(text);
+    },
+    get imgCreations() {
+      return imgCreations;
+    },
+  };
+  doc.body = doc.createElement("body");
+  return doc;
+}
+
+function makeIssueObject(number, overrides = {}) {
+  return {
+    type: "issue",
+    id: String(number),
+    href: `/issue/${number}`,
+    title: `fix: handle issue ${number}`,
+    updated_at: "2026-12-19T12:00:00Z",
+    created_at: "2026-12-18T10:00:00Z",
+    closed_at: null,
+    actor: {
+      name: "ada",
+      login: "ada",
+      avatar_url: VALID_AVATAR,
+      is_bot: false,
+      contributor_id: "gh:ada",
+    },
+    number,
+    state: "open",
+    state_reason: null,
+    labels: [
+      { name: "bug", color: "d73a4a", description: "Something broken" },
+      { name: "ui", color: "0e8a16", description: "Interface work" },
+    ],
+    assignees: [{ name: "grace", login: "grace", avatar_url: VALID_AVATAR }],
+    milestone: { title: "v1.0" },
+    issue_type: { name: "Bug", color: "red", description: "Defect report" },
+    sub_issues: { total: 5, completed: 2, percent_completed: 40 },
+    comments_count: 3,
+    reactions_count: 4,
+    ...overrides,
+  };
+}
+
+function makeIssuesEnvelope(state, rows, overrides = {}) {
+  return {
+    state: "current",
+    reason: null,
+    source: "https://github.com/octo/demo",
+    has_issues_enabled: true,
+    list: state,
+    refreshing: false,
+    last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+    total: rows.length,
+    matched: rows.length,
+    repository_total: 4,
+    filter_totals: { open: 2, closed: 2, all: 4 },
+    facets: {
+      authors: ["ada", "grace"],
+      labels: [
+        { name: "bug", color: "d73a4a", description: "Something broken" },
+        { name: "ui", color: "0e8a16", description: "Interface work" },
+      ],
+      assignees: ["grace"],
+      milestones: ["v1.0"],
+      types: [{ name: "Bug", color: "red", description: "Defect report" }],
+    },
+    catalog_fetched: 4,
+    backfill_capped: false,
+    complete: true,
+    generation: "1:1",
+    limit: 100,
+    next_after: null,
+    rows,
+    ...overrides,
+  };
+}
+
+function collectByClass(root, className) {
+  const out = [];
+  const walk = (node) => {
+    if (!node || typeof node === "string") {
+      return;
+    }
+    if (node.classList?.contains(className)) {
+      out.push(node);
+    }
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+async function main() {
+  const doc = createDom();
+  const listMod = await import(pathToFileURL(path.join(staticDir, "object-list.js")).href);
+
+  const pushedHrefs = [];
+  const openedRoutes = [];
+  const windowListeners = new Map();
+  const fakeNowMs = Date.parse("2026-12-19T12:05:00Z");
+  const RealDateNow = Date.now;
+  Date.now = () => fakeNowMs;
+
+  const locationObj = {
+    origin: "http://localhost",
+    pathname: "/issues",
+    search: "",
+    href: "http://localhost/issues",
+    assign() {},
+  };
+  const historyObj = {
+    state: null,
+    pushState(_state, _title, url) {
+      pushedHrefs.push(String(url));
+      const parsed = new URL(String(url), "http://localhost");
+      locationObj.pathname = parsed.pathname;
+      locationObj.search = parsed.search;
+      locationObj.href = parsed.href;
+    },
+    replaceState(_state, _title, url) {
+      const parsed = new URL(String(url), "http://localhost");
+      locationObj.pathname = parsed.pathname;
+      locationObj.search = parsed.search;
+      locationObj.href = parsed.href;
+    },
+  };
+
+  const sandbox = createSdkSandbox({
+    AbortSignal,
+    performance,
+    document: doc,
+    location: locationObj,
+    history: historyObj,
+    addEventListener(type, fn, opts) {
+      let set = windowListeners.get(type);
+      if (!set) {
+        set = new Set();
+        windowListeners.set(type, set);
+      }
+      set.add(fn);
+      const sig = opts && typeof opts === "object" ? opts.signal : null;
+      if (sig && typeof sig.addEventListener === "function") {
+        sig.addEventListener("abort", () => set.delete(fn), { once: true });
+      }
+    },
+    removeEventListener(type, fn) {
+      windowListeners.get(type)?.delete(fn);
+    },
+    requestAnimationFrame(fn) {
+      return setImmediate(fn);
+    },
+    cancelAnimationFrame(id) {
+      clearImmediate(id);
+    },
+    METABROWSER_REPOSITORY_CONTEXT: { host: "github.com", owner: "octo", name: "demo" },
+  });
+  vm.runInContext(fs.readFileSync(path.join(staticDir, "view-header.js"), "utf8"), sandbox, {
+    filename: path.join(staticDir, "view-header.js"),
+  });
+
+  global.document = doc;
+  global.window = sandbox;
+  global.HTMLElement = FakeElement;
+  global.Element = FakeElement;
+  sandbox.HTMLElement = FakeElement;
+  sandbox.Element = FakeElement;
+  global.DOMParser = class {
+    parseFromString() {
+      return {
+        body: { firstElementChild: doc.createElement("svg") },
+        documentElement: doc.createElement("svg"),
+      };
+    }
+  };
+  sandbox.DOMParser = global.DOMParser;
+  sandbox.document = doc;
+  sandbox.MetabrowserMainTabs = {
+    openRoute(href) {
+      openedRoutes.push(href);
+      return true;
+    },
+  };
+  sandbox.metabrowser.ensureModule = async (name) => {
+    if (name === "object-list") {
+      return listMod;
+    }
+    throw new Error(`unexpected module ${name}`);
+  };
+  sandbox.metabrowser.ensureAsset = async () => {};
+  sandbox.metabrowser.mountCounterpart = async (slot, page) => {
+    const link = doc.createElement("a");
+    link.className = "counterpart";
+    link.setAttribute("data-page", page);
+    link.textContent = "View on GitHub";
+    slot.replaceChildren(link);
+    return link;
+  };
+  // Minimal deterministic filterControls stub exercising real toolbar bindings.
+  let boundHandlers = null;
+  sandbox.metabrowser.filterControls = {
+    groupHtml(spec) {
+      return `<span data-group="${spec.key}" data-val="${spec.value}"></span>`;
+    },
+    menuGroupHtml(spec) {
+      return `<span data-menu="${spec.key}" data-open="${spec.open === true}"></span>`;
+    },
+    clearHtml(spec) {
+      return `<button data-clear>${spec?.label ?? "Clear"}</button>`;
+    },
+    keepFocus() {
+      return () => {};
+    },
+    bind(_root, handlers) {
+      boundHandlers = handlers;
+      return () => {
+        if (boundHandlers === handlers) {
+          boundHandlers = null;
+        }
+      };
+    },
+  };
+
+  let fetchHandler = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({ rows: [] }),
+  });
+  global.fetch = (url, init) => fetchHandler(String(url), init);
+  sandbox.fetch = global.fetch;
+
+  const chromeMod = await import(pathToFileURL(path.join(githubDir, "github-list-chrome.js")).href);
+  const pageMod = await import(pathToFileURL(path.join(githubDir, "issues-page.js")).href);
+  const panelMod = await import(pathToFileURL(path.join(githubDir, "issues-panel.js")).href);
+
+  const steps = [];
+
+  // 1. Shared list query codec, label overflow partitioning, and truthful empty states.
+  {
+    const parsedIssue = chromeMod.parseListQueryFromSearch(
+      "issue",
+      "?state=closed&substate=not_planned&q=crash&author=ada&label=bug&label=BUG&label=ui&assignee=none&milestone=v1.0&type=Bug&sort=comments&order=asc&density=compact",
+    );
+    const parsedPull = chromeMod.parseListQueryFromSearch(
+      "pull",
+      "?state=open&substate=draft&q=auth&review=approved&sort=updated&order=desc",
+    );
+    const pullParams = chromeMod.formatListQueryParams("pull", parsedPull, { limit: 100 });
+    const issueHref = chromeMod.formatListPageHref("issue", parsedIssue);
+    const partitioned = chromeMod.partitionRowLabels([
+      { name: "bug" },
+      { name: "ui" },
+      { name: "perf" },
+      { name: "docs" },
+      { name: "p1" },
+    ]);
+    steps.push({
+      step: "shared list query codec, label partition, and empty states",
+      parsedIssue,
+      issueHref,
+      pullQueryIncludesWindowMode: pullParams.get("mode") === "window",
+      pullReview: pullParams.get("review"),
+      partitionedVisible: partitioned.visible.map((l) => l.name),
+      partitionedOverflowCount: partitioned.overflowCount,
+      partitionedOverflowTip: partitioned.overflowTip,
+      emptyDisabled: chromeMod.describeListEmptyState("issue", {
+        state: "open",
+        hasIssuesEnabled: false,
+      }),
+      emptyFiltered: chromeMod.describeListEmptyState("issue", {
+        state: "open",
+        hasFilters: true,
+      }),
+      emptyNotCached: chromeMod.describeListEmptyState("issue", {
+        state: "open",
+        reason: "not_cached",
+      }),
+    });
+  }
+
+  // 2. Strict `normalizeIssueObject` and pure `describeIssueWideRow` projections.
+  {
+    const valid = pageMod.normalizeIssueObject(makeIssueObject(10));
+    const rejected = [];
+    for (const [label, bad] of [
+      ["non-integer number", { ...makeIssueObject(1), number: "1" }],
+      ["invalid state", { ...makeIssueObject(1), state: "merged" }],
+      ["non-array labels", { ...makeIssueObject(1), labels: "bug" }],
+    ]) {
+      try {
+        pageMod.normalizeIssueObject(bad);
+      } catch (error) {
+        rejected.push({ label, error: error.name });
+      }
+    }
+    const openRow = pageMod.describeIssueWideRow(makeIssueObject(10), { density: "default" });
+    const completedRow = pageMod.describeIssueWideRow(
+      makeIssueObject(11, {
+        state: "closed",
+        state_reason: "completed",
+        closed_at: "2026-12-19T11:00:00Z",
+        actor: {
+          name: "dependabot[bot]",
+          login: "dependabot[bot]",
+          avatar_url: "https://evil.example/a.png",
+          is_bot: true,
+          contributor_id: "gh:dependabot[bot]",
+        },
+      }),
+      { density: "compact" },
+    );
+    const notPlannedRow = pageMod.describeIssueWideRow(
+      makeIssueObject(12, { state: "closed", state_reason: "not_planned" }),
+      { density: "default" },
+    );
+    steps.push({
+      step: "issue normalizer and pure describeIssueWideRow",
+      acceptedNumber: valid.number,
+      rejected,
+      openState: openRow.state,
+      openAgeVerb: openRow.ageVerb,
+      openIssueType: openRow.issueType?.name ?? null,
+      openMilestone: openRow.milestone,
+      openSubIssues: openRow.subIssues,
+      completedState: completedRow.state,
+      completedAgeVerb: completedRow.ageVerb,
+      completedBot: completedRow.author.isBot,
+      completedEvilAvatarBlocked: completedRow.author.avatarUrl === null,
+      notPlannedState: notPlannedRow.state,
+    });
+  }
+
+  // 3. Full `/issues` wide-row page mount, toolbar filtering, advisory, Load more, and disposal.
+  {
+    const seenUrls = [];
+    const openRows = [
+      makeIssueObject(10, {
+        labels: [
+          { name: "bug", color: "d73a4a", description: null },
+          { name: "ui", color: "0e8a16", description: null },
+          { name: "perf", color: "1d76db", description: null },
+          { name: "docs", color: "5319e7", description: null },
+        ],
+      }),
+      makeIssueObject(9, { comments_count: 0, assignees: [] }),
+    ];
+    const closedRowsPage1 = [makeIssueObject(8, { state: "closed", state_reason: "completed" })];
+    const closedRowsPage2 = [makeIssueObject(7, { state: "closed", state_reason: "not_planned" })];
+    fetchHandler = async (url) => {
+      seenUrls.push(url);
+      const parsed = new URL(url, "http://localhost");
+      const state = parsed.searchParams.get("state") ?? "open";
+      const author = parsed.searchParams.get("author");
+      const after = parsed.searchParams.get("after");
+      if (state === "closed" && after === "8") {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => '"etag-c2"' },
+          json: async () =>
+            makeIssuesEnvelope("closed", closedRowsPage2, {
+              backfill_capped: true,
+              catalog_fetched: 2000,
+              next_after: null,
+            }),
+        };
+      }
+      if (state === "closed") {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => '"etag-c1"' },
+          json: async () =>
+            makeIssuesEnvelope("closed", closedRowsPage1, {
+              backfill_capped: true,
+              catalog_fetched: 2000,
+              next_after: "8",
+            }),
+        };
+      }
+      if (author === "ada") {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => '"etag-a"' },
+          json: async () => makeIssuesEnvelope("open", [openRows[0]], { matched: 1 }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"etag-o"' },
+        json: async () => makeIssuesEnvelope("open", openRows),
+      };
+    };
+
+    const container = doc.createElement("div");
+    doc.body.appendChild(container);
+    const refreshRegistered = [];
+    const refreshReleased = [];
+    const pageMb = {
+      ...sandbox.metabrowser,
+      objects: {
+        ...sandbox.metabrowser.objects,
+        registerRefreshPart(name, fn) {
+          refreshRegistered.push(name);
+          const release = sandbox.metabrowser.objects.registerRefreshPart(name, fn);
+          return () => {
+            refreshReleased.push(name);
+            release();
+          };
+        },
+      },
+      getRegisteredView(kind, name) {
+        return kind === "issue" && name === "issue" ? { kind: "issue", name: "issue" } : null;
+      },
+    };
+    const handle = pageMod.mountIssuesPage(container, {}, pageMb);
+    await settle();
+
+    const headerTitle = collectByClass(container, "view-header-title")[0]?.textContent ?? "";
+    const counterpartPage = collectByClass(container, "counterpart")[0]?.dataset?.page ?? null;
+    const initialRowNumbers = collectByClass(container, "github-issue-wide-number").map(
+      (el) => el.textContent,
+    );
+    const overflowBadge =
+      collectByClass(container, "github-label-overflow")[0]?.textContent ?? null;
+
+    // Activate first issue row -> opens `/issue/10` via `mb.navigation.openRoute`.
+    const firstRow = collectByClass(container, "mb-object-row")[0];
+    firstRow?.dispatch("click", { button: 0 });
+
+    // Pick author=ada via toolbar filter -> updates URL and narrows rows to #10.
+    boundHandlers?.onMenuPick?.("author", "ada");
+    await settle();
+    const afterAuthorNumbers = collectByClass(container, "github-issue-wide-number").map(
+      (el) => el.textContent,
+    );
+
+    // Clear filters -> restores full open window.
+    boundHandlers?.onClear?.();
+    await settle();
+
+    // Switch to Closed tab -> shows backfill_capped advisory and Load more button.
+    const closedTab = collectByClass(container, "tab-btn").find(
+      (btn) =>
+        btn.dataset?.issuesFilter === "closed" ||
+        btn.getAttribute("data-issues-filter") === "closed",
+    );
+    closedTab?.dispatch("click");
+    await settle();
+    const advisory = collectByClass(container, "github-pulls-advisory")[0];
+    const advisoryVisible = advisory ? !advisory.hidden : false;
+    const loadMoreBtn = collectByClass(container, "github-pulls-load-more")[0];
+    const loadMoreVisibleBefore = loadMoreBtn ? !loadMoreBtn.hidden : false;
+    loadMoreBtn?.dispatch("click");
+    await settle();
+    const closedAfterLoadMore = collectByClass(container, "github-issue-wide-number").map(
+      (el) => el.textContent,
+    );
+    const loadMoreHiddenAfter = loadMoreBtn ? loadMoreBtn.hidden : false;
+
+    // Live density toggle -> updates page dataset and repaints rows without refetching.
+    const fetchesBeforeDensity = seenUrls.length;
+    boundHandlers?.onChange?.("density", "compact");
+    await settle();
+    const fetchesAfterDensity = seenUrls.length;
+    const pageEl = collectByClass(container, "github-pulls-page")[0];
+    const compactDensityApplied =
+      pageEl?.dataset?.density === "compact" &&
+      collectByClass(container, "mb-object-row").every((row) =>
+        row.classList?.contains("mb-object-row--compact"),
+      );
+
+    handle.dispose();
+    steps.push({
+      step: "/issues wide-row page mount, toolbar filtering, advisory, pagination, and disposal",
+      headerTitle,
+      counterpartPage,
+      initialRowNumbers,
+      overflowBadge,
+      openedRoutes: [...openedRoutes],
+      afterAuthorNumbers,
+      pushedHrefs: [...pushedHrefs],
+      advisoryVisible,
+      loadMoreVisibleBefore,
+      closedAfterLoadMore,
+      loadMoreHiddenAfter,
+      compactDensityApplied,
+      densityRefetched: fetchesAfterDensity !== fetchesBeforeDensity,
+      refreshRegistered,
+      refreshReleased,
+      emptyAfterDispose: container.childNodes.length === 0,
+    });
+  }
+
+  // 4. Issues sidebar panel deferred hidden start, keyboard nav, and `has_issues_enabled: false`.
+  {
+    let requests = 0;
+    let disabledCalls = 0;
+    const openedFromPanel = [];
+    let staleReturned = false;
+    fetchHandler = async (url) => {
+      requests += 1;
+      const parsed = new URL(url, "http://localhost");
+      if (parsed.searchParams.get("after") === "20" && !staleReturned) {
+        staleReturned = true;
+        return {
+          ok: false,
+          status: 409,
+          headers: { get: () => null },
+          json: async () => ({ code: "catalog_stale" }),
+        };
+      }
+      if (parsed.searchParams.get("state") === "closed") {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => '"etag-p2"' },
+          json: async () => makeIssuesEnvelope("closed", [], { has_issues_enabled: false }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"etag-p1"' },
+        json: async () =>
+          makeIssuesEnvelope("open", [makeIssueObject(21), makeIssueObject(20)], {
+            next_after: staleReturned ? null : "20",
+          }),
+      };
+    };
+
+    const panelHost = doc.createElement("div");
+    const toolbarEl = doc.createElement("div");
+    const metadataEl = doc.createElement("div");
+    const panelMb = {
+      ...sandbox.metabrowser,
+      getRegisteredView(kind, name) {
+        return kind === "issue" && name === "issue" ? { kind: "issue", name: "issue" } : null;
+      },
+    };
+    const handle = panelMod.mountIssuesPanel(
+      panelHost,
+      {
+        issuesNav: {
+          filter: "open",
+          current: null,
+          shown: false,
+          checkout: false,
+          toolbar: toolbarEl,
+          metadata: metadataEl,
+          operationalStatus: null,
+          refreshParts: null,
+          scrollRoot: panelHost,
+          open(route) {
+            openedFromPanel.push(route.number);
+          },
+          pageFor: () => null,
+          onPageChange: () => () => {},
+          filterChanged() {},
+          onIssuesDisabled() {
+            disabledCalls += 1;
+          },
+        },
+      },
+      panelMb,
+    );
+    await settle();
+    const requestsBeforeOverviewSettled = requests;
+
+    // Fire overview-primary-settled -> starts deferred read!
+    for (const listener of [
+      ...(windowListeners.get("metabrowser:overview-primary-settled") ?? []),
+    ]) {
+      listener();
+    }
+    await settle();
+    const requestsAfterOverviewSettled = requests;
+    const statusLine = collectByClass(metadataEl, "github-issues-status")[0] ?? null;
+    const statusUsesNavMetadata = Boolean(statusLine?.classList?.contains("nav-metadata"));
+    const statusSummaryNumbers = statusLine
+      ? collectByClass(statusLine, "summary-number").map((el) => el.textContent)
+      : [];
+    const toolbarUsesNavRow = collectByClass(toolbarEl, "nav-toolbar-row").length === 1;
+    const toolbarHasTabBar = collectByClass(toolbarEl, "tab-bar").length > 0;
+    const moved = handle.move(1);
+    const activated = handle.activateRow();
+
+    // Load more -> receives HTTP 409 catalog_stale -> reloads window cleanly.
+    const loadMorePanelBtn = collectByClass(panelHost, "github-pulls-load-more")[0];
+    loadMorePanelBtn?.dispatch("click");
+    await settle();
+    const requestsAfterStaleReload = requests;
+
+    // Switch filter -> receives `has_issues_enabled: false` -> triggers `onIssuesDisabled`.
+    handle.setFilter("closed");
+    await settle();
+    handle.dispose();
+
+    steps.push({
+      step: "issues sidebar panel deferred start, keyboard nav, and disabled callback",
+      requestsBeforeOverviewSettled,
+      requestsAfterOverviewSettled,
+      statusUsesNavMetadata,
+      statusSummaryNumbers,
+      toolbarUsesNavRow,
+      toolbarHasTabBar,
+      moved,
+      activated,
+      openedFromPanel,
+      staleReturned,
+      requestsAfterStaleReload,
+      disabledCalls,
+    });
+  }
+
+  Date.now = RealDateNow;
+  process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

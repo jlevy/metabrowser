@@ -11,13 +11,17 @@
 // request, on its row, with the shapes and hues of the Pulls tab, and loads this plugin's
 // exports to do it (`metabrowser.plugins.load`, static/source-ref-selector.js).
 
+import { mountIssuePage } from "./issue-page.js";
+import { issueStateIcon } from "./issue-state.js";
+import { mountIssuesPage, registerIssueObjects } from "./issues-page.js";
+import { mountIssuesPanel } from "./issues-panel.js";
 import { mountPullPage } from "./pull-page.js";
 import { pullStateIcon } from "./pull-state.js";
 import { mountPullsPage, registerPullRequestObjects } from "./pulls-page.js";
 import { mountPullsPanel } from "./pulls-panel.js";
 import { mountStackPage } from "./stack-page.js";
 
-export { pullStateIcon };
+export { issueStateIcon, pullStateIcon };
 
 const mb = window.metabrowser;
 if (!mb) {
@@ -25,6 +29,7 @@ if (!mb) {
 }
 
 registerPullRequestObjects(mb);
+registerIssueObjects(mb);
 
 mb.registerView("pull-request", "pull-request", {
   render: (container, ctx) => mountPullPage(container, ctx, mb),
@@ -39,4 +44,15 @@ mb.registerView("pull-request-list", "pull-request-list", {
     ctx.pullsNav === undefined
       ? mountPullsPage(container, ctx, mb)
       : mountPullsPanel(container, ctx, mb),
+});
+
+mb.registerView("issue-list", "issue-list", {
+  render: (container, ctx) =>
+    ctx.issuesNav === undefined
+      ? mountIssuesPage(container, ctx, mb)
+      : mountIssuesPanel(container, { issuesNav: ctx.issuesNav }, mb),
+});
+
+mb.registerView("issue", "issue", {
+  render: (container, ctx) => mountIssuePage(container, ctx, mb),
 });

@@ -606,6 +606,22 @@ echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/owner
 In a checkout, omit `-C` (it defaults to `.`) instead, since the address would clone the
 repository. The cache-related failures below name this command.
 
+The command clears what the running version of Metabrowser saved.
+Versions that save this data in different shapes keep it apart, each in a store of its
+own inside the cache, so installing another version neither changes nor clears what this
+one saved.
+A version new to a repository begins with a copy of what the version before it
+saved, so the pull requests are shown at once, offline too, at the age they were
+fetched.
+Where the cache cannot be written, it shows that version’s list of pull requests
+from where it is kept.
+A pull request’s own page and its changed files read as not cached there until the copy
+can be made, where that version went on showing the pages it had saved.
+What was cleared is not copied again: after this command a repository’s pull requests
+come from GitHub, in this version and in one installed later.
+Clearing in one version does not clear what another has already copied, so each
+installed version is cleared with its own command.
+
 ## When Something Does Not Open
 
 A clone that fails stops the command with an `Error:` line and exit status 1. So does a
@@ -631,7 +647,7 @@ account’s scopes.
 | `account_changed`, `head_mismatch` | The `gh` account changed, or the pull request kept moving, during the read | **Retry** |
 | `fetch_failed`, `git_failed` | Git failed | **Retry**; for a clone, `--log-level debug` shows Git’s own message |
 | `cache_unwritable` | The cache refused the write | Fix what the message names, or clear the repository’s cache |
-| `newer_cache`, `unknown_cache` | A newer Metabrowser wrote the repository’s list, or its version cannot be read | Upgrade, or clear the repository’s cache |
+| `newer_cache`, `unknown_cache` | The cache’s layout is a newer Metabrowser’s, or what this version saved for the repository cannot be verified | Upgrade for a newer layout; otherwise clear the repository’s cache |
 
 A pull request’s conversation can stand while its **Changes** cannot.
 The record names why in `unavailable.comparison`:

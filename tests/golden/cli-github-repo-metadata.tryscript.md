@@ -142,7 +142,7 @@ status: 200
   "reader": "gh:octo-reader",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
+  "revision": "5865e201ef851160386f9d803a55ade2cd0d69e419c461181871ac2598f52cbc",
   "refreshing": false,
   "hold": null,
   "last_refresh": {
@@ -168,6 +168,7 @@ status: 200
       "is_archived": false,
       "is_template": false,
       "is_fork": false,
+      "has_issues_enabled": true,
       "parent": null,
       "description": "A small demonstration repository.",
       "homepage_url": "https://example.com/demo",
@@ -179,6 +180,34 @@ status: 200
         "git",
         "python"
       ],
+      "issue_types": [
+        {
+          "name": "Bug",
+          "color": "red",
+          "description": "A reported defect"
+        },
+        {
+          "name": "Feature",
+          "color": "blue",
+          "description": "A new capability"
+        },
+        {
+          "name": "Task",
+          "color": "yellow",
+          "description": "A scoped work item"
+        }
+      ],
+      "milestones": [
+        {
+          "number": 1,
+          "title": "v1.3",
+          "state": "open",
+          "due_on": "2026-11-01T00:00:00Z",
+          "open_issues": 3,
+          "closed_issues": 7
+        }
+      ],
+      "milestones_total": 1,
       "open_issues": 5,
       "open_pull_requests": 2,
       "default_branch": "topic",
@@ -271,7 +300,7 @@ status: 200
   "reader": "gh:octo-reader",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
+  "revision": "5865e201ef851160386f9d803a55ade2cd0d69e419c461181871ac2598f52cbc",
   "refreshing": false,
   "hold": null,
   "last_refresh": {
@@ -297,6 +326,7 @@ status: 200
       "is_archived": false,
       "is_template": false,
       "is_fork": false,
+      "has_issues_enabled": true,
       "parent": null,
       "description": "A small demonstration repository.",
       "homepage_url": "https://example.com/demo",
@@ -308,6 +338,34 @@ status: 200
         "git",
         "python"
       ],
+      "issue_types": [
+        {
+          "name": "Bug",
+          "color": "red",
+          "description": "A reported defect"
+        },
+        {
+          "name": "Feature",
+          "color": "blue",
+          "description": "A new capability"
+        },
+        {
+          "name": "Task",
+          "color": "yellow",
+          "description": "A scoped work item"
+        }
+      ],
+      "milestones": [
+        {
+          "number": 1,
+          "title": "v1.3",
+          "state": "open",
+          "due_on": "2026-11-01T00:00:00Z",
+          "open_issues": 3,
+          "closed_issues": 7
+        }
+      ],
+      "milestones_total": 1,
       "open_issues": 5,
       "open_pull_requests": 2,
       "default_branch": "topic",
@@ -402,7 +460,7 @@ status: 200
     "reader": "gh:octo-reader",
     "fetched_at": "[TIMESTAMP]",
     "fresh_for_s": [FRESH_FOR],
-    "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
+    "revision": "5865e201ef851160386f9d803a55ade2cd0d69e419c461181871ac2598f52cbc",
     "refreshing": false,
     "hold": null,
     "last_refresh": {
@@ -428,6 +486,7 @@ status: 200
         "is_archived": false,
         "is_template": false,
         "is_fork": false,
+        "has_issues_enabled": true,
         "parent": null,
         "description": "A small demonstration repository.",
         "homepage_url": "https://example.com/demo",
@@ -439,6 +498,34 @@ status: 200
           "git",
           "python"
         ],
+        "issue_types": [
+          {
+            "name": "Bug",
+            "color": "red",
+            "description": "A reported defect"
+          },
+          {
+            "name": "Feature",
+            "color": "blue",
+            "description": "A new capability"
+          },
+          {
+            "name": "Task",
+            "color": "yellow",
+            "description": "A scoped work item"
+          }
+        ],
+        "milestones": [
+          {
+            "number": 1,
+            "title": "v1.3",
+            "state": "open",
+            "due_on": "2026-11-01T00:00:00Z",
+            "open_issues": 3,
+            "closed_issues": 7
+          }
+        ],
+        "milestones_total": 1,
         "open_issues": 5,
         "open_pull_requests": 2,
         "default_branch": "topic",

@@ -21,7 +21,9 @@ import contextlib
 import hashlib
 import os
 import sqlite3
+import stat
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -58,10 +60,12 @@ from metabrowser.cache.provider_blobs import (
     BlobTxResult,
     StagedBlob,
     blob_relative_path,
+    carry_blobs,
     stat_blob_mtime_ns,
     unlink_unreferenced_blob_best_effort,
     upsert_blob_meta,
 )
+from metabrowser.home import ensure_private_directory
 from tests.cache_home_fixture import (
     FixtureSource,
     _stage_and_publish_source,  # pyright: ignore[reportPrivateUsage]
@@ -72,6 +76,10 @@ from tests.github_pull_fixture import (
     generated_item,
     make_v4_catalog,
     seed_catalog,
+)
+from tests.provider_store_support import (
+    leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    snapshot,
 )
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="owner-only cache is POSIX-only")
@@ -603,3 +611,189 @@ def test_github_plugin_has_zero_source_alias_lock_references() -> None:
         "src/metabrowser/cache/acquire.py",
     ):
         assert "source_alias_lock" in (repo_root / core_rel).read_text(encoding="utf-8")
+
+
+# ── Blobs carried from another blob directory ──────────────────────────────────
+
+_FROM = "earlier/blobs"
+_INTO = "mine/blobs"
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    made = tmp_path / "home"
+    build_empty_home(made)
+    ensure_private_directory(made, _FROM)
+    return made
+
+
+def _keep(home: Path, data: bytes, *, relative: str = _FROM) -> tuple[str, int]:
+    """Leave *data* in the blob directory *relative* as its store keeps it. Name and size."""
+
+    digest = hashlib.sha256(data).hexdigest()
+    ensure_private_directory(home, f"{relative}/{digest[:2]}")
+    fd = os.open(
+        home / blob_relative_path(relative, digest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+    )
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+    return digest, len(data)
+
+
+def _in_another_bucket(home: Path, digest: str) -> tuple[bytes, str, int]:
+    """A blob kept in a bucket other than *digest*'s, so what befalls one spares the other."""
+
+    for attempt in range(64):
+        data = b'{"kept": %d}' % attempt
+        if hashlib.sha256(data).hexdigest()[:2] != digest[:2]:
+            return data, *_keep(home, data)
+    raise AssertionError("no blob in another bucket")
+
+
+def _temporary(home: Path) -> list[str]:
+    staging = home / _INTO / TMP_SUBDIR
+    return sorted(entry.name for entry in staging.iterdir()) if staging.exists() else []
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_carried_blobs_are_whole_private_copies_and_their_source_is_only_read(home: Path) -> None:
+    """Each blob arrives under its name with its bytes, this directory's own file."""
+
+    kept: dict[str, bytes] = {}
+    for n in range(48):
+        data = b'{"n": %d}' % n
+        kept[_keep(home, data)[0]] = data
+    assert len({name[:2] for name in kept}) < len(kept), "two of them share a bucket"
+    before = snapshot(home / _FROM)
+
+    arrived = carry_blobs(home, _FROM, _INTO, [(name, len(data)) for name, data in kept.items()])
+
+    assert arrived == set(kept)
+    for name, data in kept.items():
+        copy = home / blob_relative_path(_INTO, name)
+        status = copy.stat()
+        assert copy.read_bytes() == data
+        assert (stat.S_IMODE(status.st_mode), status.st_nlink) == (0o600, 1)
+        assert status.st_ino != (home / blob_relative_path(_FROM, name)).stat().st_ino
+    assert snapshot(home / _FROM) == before
+    assert _temporary(home) == []
+
+
+def _missing(home: Path, blob: Path, data: bytes) -> None:
+    blob.unlink()
+
+
+def _cut_short(home: Path, blob: Path, data: bytes) -> None:
+    blob.write_bytes(data[:-1])
+
+
+def _other_bytes(home: Path, blob: Path, data: bytes) -> None:
+    blob.write_bytes(bytes(reversed(data)))
+
+
+def _a_link(home: Path, blob: Path, data: bytes) -> None:
+    elsewhere = home / "elsewhere.json"
+    os.rename(blob, elsewhere)
+    blob.symlink_to(elsewhere)
+
+
+def _two_names(home: Path, blob: Path, data: bytes) -> None:
+    os.link(blob, home / "second-name.json")
+
+
+def _others_read_it(home: Path, blob: Path, data: bytes) -> None:
+    blob.chmod(0o644)
+
+
+def _others_read_its_directory(home: Path, blob: Path, data: bytes) -> None:
+    blob.parent.chmod(0o755)
+
+
+def _a_directory(home: Path, blob: Path, data: bytes) -> None:
+    blob.unlink()
+    blob.mkdir(mode=0o700)
+
+
+_NOT_WHAT_IT_NAMES = [
+    _missing,
+    _cut_short,
+    _other_bytes,
+    _a_link,
+    _two_names,
+    _others_read_it,
+    _others_read_its_directory,
+    _a_directory,
+]
+
+
+@pytest.mark.parametrize(
+    "spoil", _NOT_WHAT_IT_NAMES, ids=lambda spoil: spoil.__name__.strip("_").replace("_", " ")
+)
+@pytest.mark.usefixtures("leases_released")
+def test_a_blob_that_is_not_what_its_name_says_is_left_out_and_left_as_it_is(
+    home: Path, spoil: Callable[[Path, Path, bytes], None]
+) -> None:
+    """Only bytes that are the named digest, in a file nobody else could write, are carried.
+
+    And the directory they are read from is not put right: no mode is tightened there,
+    nothing is removed, and nothing is opened for writing.
+    """
+
+    data = b'{"wanted": true}'
+    name, size = _keep(home, data)
+    _, good, good_size = _in_another_bucket(home, name)
+    spoil(home, home / blob_relative_path(_FROM, name), data)
+    before = snapshot(home / _FROM)
+
+    arrived = carry_blobs(home, _FROM, _INTO, [(name, size), (good, good_size)])
+
+    assert arrived == {good}
+    assert not os.path.lexists(home / blob_relative_path(_INTO, name))
+    assert snapshot(home / _FROM) == before
+    assert _temporary(home) == []
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_a_blob_already_there_counts_only_with_the_bytes_it_names(home: Path) -> None:
+    """A copy a crashed carry left is found again; a file of other bytes is not a copy."""
+
+    whole, half = b'{"whole": 1}', b'{"half": 1}'
+    whole_name, whole_size = _keep(home, whole)
+    half_name, half_size = _keep(home, half)
+    for name, data in ((whole_name, whole), (half_name, half[:-3] + b"???")):
+        ensure_private_directory(home, f"{_INTO}/{name[:2]}")
+        fd = os.open(home / blob_relative_path(_INTO, name), os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    there = (home / blob_relative_path(_INTO, whole_name)).stat().st_ino
+
+    arrived = carry_blobs(home, _FROM, _INTO, [(whole_name, whole_size), (half_name, half_size)])
+
+    assert arrived == {whole_name}
+    assert (home / blob_relative_path(_INTO, whole_name)).stat().st_ino == there
+    assert (home / blob_relative_path(_INTO, whole_name)).read_bytes() == whole
+    # The file of other bytes is gone, and a second carry brings the blob it stood for.
+    assert not (home / blob_relative_path(_INTO, half_name)).exists()
+    assert carry_blobs(home, _FROM, _INTO, [(half_name, half_size)]) == {half_name}
+    assert (home / blob_relative_path(_INTO, half_name)).read_bytes() == half
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_a_carry_of_nothing_creates_nothing(home: Path) -> None:
+    """No blob directory is made for a store with no payload to bring, or none it can name."""
+
+    name, _ = _keep(home, b'{"kept": 1}')
+    not_names: list[tuple[str, int]] = [
+        (name, -1),
+        (name[:-1], 11),
+        (name.upper(), 11),
+        (f"../{name}", 11),
+        ("", 0),
+    ]
+    assert carry_blobs(home, _FROM, _INTO, []) == set()
+    assert carry_blobs(home, _FROM, _INTO, not_names) == set()
+    assert not (home / "mine").exists()

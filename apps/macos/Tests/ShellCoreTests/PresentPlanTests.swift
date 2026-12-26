@@ -180,6 +180,8 @@ private nonisolated enum Fixture {
     @Test func aPullRequestIsServedWithItsCanonicalLink() {
         #expect(answer(Fixture.pullRequest) == .plan(PresentPlan(
             kind: .pullRequest, repository: repository, link: URL(string: "https://github.com/jlevy/tbd/pull/12")!)))
+        #expect(answer(Fixture.plan(kind: "issue", isRoot: false, handoff: #"["https://github.com/jlevy/tbd/issues/4"]"#))
+            == .plan(PresentPlan(kind: .issue, repository: repository, link: URL(string: "https://github.com/jlevy/tbd/issues/4")!)))
     }
 
     /// A null page, which #540 gives where only the mirror knows where a ref ends, is no
@@ -280,12 +282,13 @@ private nonisolated enum Fixture {
         (#"{"kind": null, "is_root": null, "root": null, "page": null, "handoff": null, "refusal": null}"#, Int32(0)),
         // A plan must come with exit 0.
         (Fixture.plan(), Int32(1)),
-        (Fixture.plan(kind: "issue", isRoot: false), Int32(0)),
+        (Fixture.plan(kind: "discussion", isRoot: false), Int32(0)),
         // Legacy unaligned tokens and missing/contradictory is_root are refused.
         (Fixture.plan(kind: "repository"), Int32(0)),
         (Fixture.plan(kind: "tree", isRoot: false), Int32(0)),
         (Fixture.plan(kind: "pull_request", isRoot: false), Int32(0)),
         (Fixture.plan(kind: "file", isRoot: true), Int32(0)),
+        (Fixture.plan(kind: "issue", isRoot: true), Int32(0)),
         (#"{"kind": "folder", "root": "https://github.com/jlevy/tbd", "page": "/view/", "handoff": ["https://github.com/jlevy/tbd"], "refusal": null}"#, Int32(0)),
         // A link resolves to a canonical GitHub repository, never a folder on this Mac (B5).
         (Fixture.plan(root: "/tmp/account/notes", handoff: #"["/tmp/account/notes"]"#), Int32(0)),

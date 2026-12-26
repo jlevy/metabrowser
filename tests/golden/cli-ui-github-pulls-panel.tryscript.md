@@ -148,7 +148,7 @@ $ node tests/dom/github-pulls-panel-session.js
         "duration_ms": 300,
         "provider": "github_cli",
         "request_count": 3,
-        "response_body_bytes": 45891
+        "response_body_bytes": 62740
       }
     },
     {
@@ -1071,7 +1071,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a row with a current record is probed at once, and an unchanged probe fetches nothing",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         0,
@@ -1092,7 +1092,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a click on a row whose record is stale refreshes it at once",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         0,
@@ -1113,7 +1113,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a key stopping on a stale row refreshes it after the wait",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         500,
@@ -1151,7 +1151,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       },
       "once let go": {
         "asked": [
-          "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+          "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
         ],
         "message": null,
         "revalidating": false

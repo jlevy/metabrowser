@@ -293,6 +293,7 @@ const CHECKOUT_NOT_LISTED =
  *   total: number | null,
  *   repository_total: number | null,
  *   filter_totals: PullFilterTotals | null,
+ *   facets?: import("./github-list-chrome.js").ListFacets | null,
  *   catalog_fetched: number,
  *   generation: string | null,
  *   count_at: string | null,
@@ -1164,6 +1165,8 @@ export function createPullsController(deps, options = {}) {
   // Counts describe the repository, so switching filters keeps the last accepted tallies.
   /** @type {PullFilterTotals | null} */
   let filterTotals = null;
+  /** @type {import("./github-list-chrome.js").ListFacets | null} */
+  let lastFacets = null;
   // Background prefetch (`PREFETCH_ROUTE`): the scan it last asked after, by the list's
   // `fetched_at`, and whether a request is on its way. An ask made meanwhile waits as the
   // one pending ask, sent when that request answers and built from the panel as it is then,
@@ -2153,6 +2156,9 @@ export function createPullsController(deps, options = {}) {
     list.error = null;
     shownRequest = request;
     filterTotals = envelope.filter_totals ?? null;
+    if (envelope.facets && typeof envelope.facets === "object") {
+      lastFacets = /** @type {import("./github-list-chrome.js").ListFacets} */ (envelope.facets);
+    }
   }
 
   /**
@@ -2943,6 +2949,7 @@ export function createPullsController(deps, options = {}) {
       lists.set(name, next);
     }
     filterTotals = null;
+    lastFacets = null;
     arrivalBaseline = null;
     warmIdentity = null;
     warmGeneration = null;
@@ -4794,6 +4801,8 @@ export function createPullsController(deps, options = {}) {
     model,
     /** Canonical GitHub repository URL (`https://github.com/owner/repo`) from the active envelope. */
     source: () => held().envelope?.source ?? null,
+    /** Latest cached filter facets from the active envelope, or null. */
+    facets: () => lastFacets,
     /**
      * Subscribe to controller model and row updates.
      *

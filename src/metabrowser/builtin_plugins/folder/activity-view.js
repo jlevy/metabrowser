@@ -465,6 +465,7 @@ function ensureFeedObjectViews(mb) {
             formatInteger: mb.formatInteger,
             shortCommit: mb.shortCommit,
             githubContributorsSnapshot: feedContributorsSnapshotByStore.get(store)?.() ?? null,
+            repository: mb.repository,
           }),
         paint: paintRow,
       });

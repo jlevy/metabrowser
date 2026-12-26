@@ -14,6 +14,7 @@
   const commitStage = ":scope > .git-commit-stage";
   const stackOverview = "Stack Overview";
   const pullsList = "Pull requests";
+  const issuesList = "Issues";
   const rootIcons = new Map([
     ["folder", "folderDot"],
     ["git", "folderGit2"],
@@ -23,6 +24,11 @@
     ["draft", "gitPullRequestDraft"],
     ["closed", "gitPullRequestClosed"],
     ["merged", "gitMerge"],
+  ]);
+  const issueIcons = new Map([
+    ["open", "circleDot"],
+    ["completed", "circleCheck"],
+    ["not_planned", "circleSlash"],
   ]);
   const tabNames = new Map([
     ["conversation", "Conversation"],
@@ -201,6 +207,40 @@
         committed: !!preview?.querySelector(
           ":scope > .pull-request-list-host > .github-pulls-page",
         ),
+      };
+    }
+
+    const issueRoutes = window.MetabrowserIssueRoute;
+    const issue = issueRoutes?.parseIssue(pathname);
+    if (issue) {
+      const heading = preview?.querySelector(
+        ":scope > .issue-page-host .github-pull-title, :scope > .github-issue .github-pull-title",
+      );
+      const host = heading?.closest(".issue-page-host, .github-issue");
+      const number = `#${issue.number}`;
+      const committed =
+        !!heading &&
+        !(/** @type {HTMLElement | null} */ (host)?.inert) &&
+        heading.querySelector(".github-pull-number")?.textContent === number;
+      const title = committed
+        ? heading.querySelector(".github-pull-title-text")?.textContent
+        : null;
+      const state = heading?.querySelector(".github-issue-state-icon")?.getAttribute("data-state");
+      return {
+        title: title || `Issue ${number}`,
+        icon: issueIcons.get(state ?? "") || "circleDot",
+        context: title ? number : null,
+        committed,
+      };
+    }
+
+    const issueListRoute = issueRoutes?.parseIssues(pathname, search);
+    if (issueListRoute) {
+      return {
+        title: issuesList,
+        icon: "circleDot",
+        context: filters.get(issueListRoute.state),
+        committed: !!preview?.querySelector(":scope > .issue-list-host"),
       };
     }
 
@@ -414,7 +454,9 @@
         const node = target instanceof Element ? target : target.parentElement;
         return (
           node === preview ||
-          node?.matches(".view-header, .github-pull, .pull-request-list-host") === true ||
+          node?.matches(
+            ".view-header, .github-pull, .pull-request-list-host, .issue-list-host, .issue-page-host, .github-issue",
+          ) === true ||
           !!node?.closest(
             ".view-header-title, .page-header.github-pull-header, .git-commit-subject",
           )

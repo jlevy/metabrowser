@@ -24,12 +24,18 @@ from metabrowser.objects import (
     ChangeTotals,
     CollectionRef,
     FolderTotals,
+    IssueTypeSummary,
     Label,
+    LinkedEntityRef,
+    MilestoneSummary,
     ObjectHeader,
     ObjectType,
+    ReactionGroup,
     Reference,
+    SubIssuesSummary,
     ViewShape,
     collection_envelope,
+    derive_issue_display_state,
     derive_pull_request_state,
     format_utc_timestamp,
     parse_utc_timestamp,
@@ -341,7 +347,7 @@ def test_project_pull_list_row_conforms_to_pull_request_summary() -> None:
         base_ref="main",
         head_ref="feat/objects",
         head_repository="octo/fork",
-        labels=("bug", "priority"),
+        labels=(Label(name="bug"), Label(name="priority")),
         head_oid="a" * 40,
     )
     projected = project_pull_list_row(row)
@@ -383,24 +389,130 @@ def test_project_pull_list_row_conforms_to_pull_request_summary() -> None:
     assert ghost_validated.model_dump(mode="json") == ghost_projected
 
     # A13: empty-string label names in cached PullListRow are filtered so PullRequestSummary validates.
-    empty_labels_row = PullListRow(
-        number=8,
-        title="Row with blank label",
-        state="open",
-        draft=False,
-        merged_at=None,
-        author="ada",
-        author_avatar_url=None,
-        created_at="2026-12-17T08:00:00Z",
-        updated_at="2026-12-18T09:00:00Z",
-        closed_at=None,
-        base_ref="main",
-        head_ref="feat/labels",
-        head_repository=None,
-        labels=("", "bug", ""),
-        head_oid=None,
+    empty_labels_row = PullListRow.model_validate(
+        {
+            "number": 8,
+            "title": "Row with blank label",
+            "state": "open",
+            "draft": False,
+            "merged_at": None,
+            "author": "ada",
+            "author_avatar_url": None,
+            "created_at": "2026-12-17T08:00:00Z",
+            "updated_at": "2026-12-18T09:00:00Z",
+            "closed_at": None,
+            "base_ref": "main",
+            "head_ref": "feat/labels",
+            "head_repository": None,
+            "labels": ("", "bug", ""),
+            "head_oid": None,
+        }
     )
     empty_labels_projected = project_pull_list_row(empty_labels_row)
     empty_labels_validated = PullRequestSummary.model_validate(empty_labels_projected)
     assert [label.name for label in empty_labels_validated.labels] == ["bug"]
     assert empty_labels_validated.model_dump(mode="json") == empty_labels_projected
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"state": "open"}, "open"),
+        ({"state": "OPEN"}, "open"),
+        ({"state": "open", "state_reason": "reopened"}, "open"),
+        ({"state": "closed"}, "completed"),
+        ({"state": "CLOSED", "state_reason": None}, "completed"),
+        ({"state": "closed", "state_reason": ""}, "completed"),
+        ({"state": "closed", "state_reason": "completed"}, "completed"),
+        ({"state": "closed", "state_reason": "COMPLETED"}, "completed"),
+        ({"state": "closed", "state_reason": "reopened"}, "completed"),
+        ({"state": "closed", "state_reason": "not_planned"}, "not_planned"),
+        ({"state": "closed", "state_reason": "NOT_PLANNED"}, "not_planned"),
+        ({"state": "closed", "state_reason": "duplicate"}, "not_planned"),
+        ({"state": "closed", "state_reason": "DUPLICATE"}, "not_planned"),
+    ],
+)
+def test_derive_issue_display_state(kwargs: dict[str, object], expected: str) -> None:
+    assert derive_issue_display_state(**kwargs) == expected  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"state": "merged"},
+        {"state": ""},
+        {"state": "closed", "state_reason": "wontfix"},
+    ],
+)
+def test_derive_issue_display_state_rejects_unknown(kwargs: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="unknown issue"):
+        derive_issue_display_state(**kwargs)  # type: ignore[arg-type]
+
+
+def test_github_issue_and_pr_shared_value_primitives() -> None:
+    ms = MilestoneSummary(
+        number=4,
+        title="v1.3",
+        state="open",
+        due_on="2026-11-01T00:00:00Z",
+        open_issues=3,
+        closed_issues=7,
+    )
+    assert ms.number == 4 and ms.state == "open"
+    with pytest.raises(ValidationError):
+        MilestoneSummary(number=0, title="v1.3", state="open")
+    with pytest.raises(ValidationError):
+        MilestoneSummary(number=1, title="", state="open")
+
+    issue_type = IssueTypeSummary(name="Task", color="yellow", description="Scoped work")
+    assert issue_type.color == "yellow"
+    with pytest.raises(ValidationError):
+        IssueTypeSummary(name="Task", color="YELLOW")
+    with pytest.raises(ValidationError):
+        IssueTypeSummary(name="Task", color="#ffee00")
+
+    sub = SubIssuesSummary(total=5, completed=2, percent_completed=40)
+    assert sub.percent_completed == 40
+    with pytest.raises(ValidationError, match="completed cannot exceed total"):
+        SubIssuesSummary(total=2, completed=3, percent_completed=100)
+    with pytest.raises(ValidationError):
+        SubIssuesSummary(total=2, completed=1, percent_completed=101)
+
+    reaction = ReactionGroup(content="+1", count=4)
+    assert reaction.content == "+1"
+    with pytest.raises(ValidationError):
+        ReactionGroup(content="+1", count=0)
+    with pytest.raises(ValidationError):
+        ReactionGroup(content="thumbsup", count=1)  # type: ignore[arg-type]
+
+    linked_pr = LinkedEntityRef(
+        type="pull-request",
+        number=42,
+        title="Fix caching",
+        state="merged",
+        href="/pull/42",
+    )
+    assert linked_pr.type == "pull-request"
+    linked_issue = LinkedEntityRef(
+        type="issue",
+        number=1008,
+        title="Support issues tab",
+        state="closed",
+        state_reason="completed",
+        href="/issue/1008",
+        repository="octo/demo",
+    )
+    assert linked_issue.state_reason == "completed"
+    with pytest.raises(ValidationError, match="unknown pull-request state"):
+        LinkedEntityRef(type="pull-request", number=1, title="x", state="bogus", href="/pull/1")
+    with pytest.raises(ValidationError, match="state_reason applies only to issues"):
+        LinkedEntityRef(
+            type="pull-request",
+            number=1,
+            title="x",
+            state="closed",
+            state_reason="completed",
+            href="/pull/1",
+        )
+    with pytest.raises(ValidationError, match="unknown issue state"):
+        LinkedEntityRef(type="issue", number=1, title="x", state="merged", href="/issue/1")

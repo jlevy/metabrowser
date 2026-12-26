@@ -422,6 +422,138 @@ icon_catalog:
       y: 3.0
       width: 18.0
       height: 18.0
+  - id: circleDot
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: An open issue
+    defined_in:
+    - builtin_plugins/github/issue-state.js
+    ink: '`--github-issue-open`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-dot
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleCheck
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: An issue closed as completed
+    defined_in:
+    - builtin_plugins/github/issue-state.js
+    ink: '`--github-issue-completed`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-check
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleSlash
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: An issue closed as not planned
+    defined_in:
+    - builtin_plugins/github/issue-state.js
+    ink: '`--github-issue-not-planned`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-slash
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: messageSquare
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Comment count cue on an issue or pull request list row
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: message-square
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 19.0
+  - id: milestone
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Milestone cue on an issue or pull request list row
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: milestone
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 19.0
+  - id: listTodo
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Sub-issue progress cue on an issue list row
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: list-todo
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 5.0
+      width: 18.0
+      height: 14.0
   - id: checkCheck
     table: git-and-github-objects
     source: Plugin
@@ -2116,10 +2248,12 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: eager
-    meaning: 'From one to the other: a rename, a mode or type change, and a merge’s
-      source and target'
+    meaning: 'From one to the other: a rename, a mode or type change, a title rename,
+      and a merge’s source and target'
     defined_in:
     - builtin_plugins/diff/diff-model.js
+    - builtin_plugins/github/conversation-view.js
+    - builtin_plugins/github/pull-page.js
     - static/git-panel.js
     - static/plugin-sdk-views.js
     ink: The text’s
@@ -2318,15 +2452,134 @@ icon_catalog:
       y: 6.0
       width: 12.0
       height: 12.0
+  - id: LIST_CLEAR_GLYPH
+    table: ui-chrome-and-actions
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Clears a GitHub issues or pull requests list’s search query, at the end of its input
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
+    ink: '`--muted`, `--text` on hover'
+    size: '`--toggle-chevron-size`'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: stroke
+    upstream:
+      family: lucide
+      id: x
+    view_box: 0 0 24 24
+    stroke_width: 2.0
+    ink_bounds:
+      x: 6.0
+      y: 6.0
+      width: 12.0
+      height: 12.0
   - id: ←
     table: ui-chrome-and-actions
     source: Text
     loading_tier: on-demand
-    meaning: Return to the parent table or table catalog
+    meaning: Return to the parent table, table catalog, or pull request commit list
     defined_in:
+    - builtin_plugins/github/pull-commits-view.js
     - builtin_plugins/table/table-view.js
     ink: The link’s
     size: The link’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 👍
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `+1` thumbs-up reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 👎
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `-1` thumbs-down reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 😄
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `laugh` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 🎉
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `hooray` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 😕
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `confused` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ❤
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `heart` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 🚀
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `rocket` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 👀
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `eyes` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
     usages:
     - ui-chrome-and-actions
     render_mode: text

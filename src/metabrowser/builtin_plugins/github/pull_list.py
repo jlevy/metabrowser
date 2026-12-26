@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Final, Literal, Self
+from typing import Annotated, Any, ClassVar, Final, Literal, Self, get_args
 
 from pydantic import (
     BaseModel,
@@ -27,7 +28,7 @@ from pydantic import (
     model_validator,
 )
 
-from metabrowser.builtin_plugins.github.avatars import AvatarUrl
+from metabrowser.builtin_plugins.github.avatars import AvatarUrl, avatar_of
 from metabrowser.builtin_plugins.github.pull_record import (
     API_PAGE_SIZE,
     MAX_LABELS,
@@ -40,6 +41,9 @@ from metabrowser.builtin_plugins.github.pull_record import (
     Sha,
     Timestamp,
     Url,
+    cut_escaped,
+    label_color,
+    label_description,
     note_refresh_outcome,
 )
 from metabrowser.cache.paths import (
@@ -53,13 +57,21 @@ from metabrowser.home import (
 )
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 from metabrowser.objects.common import (
+    Actor,
+    AuthorAssociation,
     BranchSide,
+    IssueStateReason,
+    IssueTypeSummary,
     Label,
+    MilestoneSummary,
     ObjectHeader,
     ObjectTypeToken,
     PullRequestState,
+    ReviewDecision,
+    SubIssuesSummary,
     UtcTimestamp,
     derive_pull_request_state,
+    format_utc_timestamp,
 )
 
 log = logging.getLogger(__name__)
@@ -72,6 +84,14 @@ log = logging.getLogger(__name__)
 MAX_ROW_TITLE_BYTES: Final = 1024
 MAX_ROW_REF_BYTES: Final = 256
 MAX_ROW_LABEL_BYTES: Final = 64
+# Matches GitHub's GraphQL `assignees(first: 10)` cap on list rows.
+MAX_ROW_ASSIGNEES: Final = 10
+
+_AUTHOR_ASSOCIATIONS: Final[frozenset[str]] = frozenset(get_args(AuthorAssociation.__value__))
+_REVIEW_DECISIONS: Final[frozenset[str]] = frozenset(get_args(ReviewDecision.__value__))
+_ISSUE_STATE_REASONS: Final[frozenset[str]] = frozenset(get_args(IssueStateReason.__value__))
+_ISSUE_TYPE_COLOR_RE: Final = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_LOGIN_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}$")
 
 # What ``gh_api`` will send as ``If-None-Match``, the same as ``gh.py``'s, which this module
 # does not load. It raises on anything else, which is no failure a job names, so a file
@@ -129,12 +149,242 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+def _normalize_optional_utc(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    try:
+        return format_utc_timestamp(parsed)
+    except ValueError:
+        return None
+
+
+def _login_of_mapping(user: object) -> str | None:
+    if not isinstance(user, Mapping):
+        return None
+    login = user.get("login")
+    return login if isinstance(login, str) and _LOGIN_RE.fullmatch(login) else None
+
+
+def is_bot_user(user: object) -> bool:
+    """Detect GitHub bots across GraphQL (``__typename: "Bot"``), REST (``type: "Bot"``), and login."""
+    if not isinstance(user, Mapping):
+        return False
+    if user.get("__typename") == "Bot" or user.get("type") == "Bot":
+        return True
+    login = user.get("login")
+    if isinstance(login, str) and login.endswith("[bot]"):
+        return True
+    avatar = user.get("avatar_url") or user.get("avatarUrl")
+    return isinstance(avatar, str) and "/in/" in avatar
+
+
+def normalize_author_association(value: object) -> AuthorAssociation | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if normalized in _AUTHOR_ASSOCIATIONS:
+        return normalized  # type: ignore[return-value]
+    return None
+
+
+def normalize_review_decision(value: object) -> ReviewDecision | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if normalized in _REVIEW_DECISIONS:
+        return normalized  # type: ignore[return-value]
+    return None
+
+
+def normalize_issue_state_reason(value: object) -> IssueStateReason | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if normalized in _ISSUE_STATE_REASONS:
+        return normalized  # type: ignore[return-value]
+    return None
+
+
+def parse_catalog_labels(raw: object) -> tuple[tuple[Label, ...], bool]:
+    """Parse bounded ``Label`` objects from REST arrays or GraphQL ``labels`` connections."""
+    has_next = False
+    if isinstance(raw, Mapping):
+        nodes = raw.get("nodes")
+        page_info = raw.get("pageInfo")
+        if isinstance(page_info, Mapping) and page_info.get("hasNextPage") is True:
+            has_next = True
+        listed: list[object] = nodes if isinstance(nodes, list) else []
+    elif isinstance(raw, list):
+        listed = raw
+    else:
+        return (), False
+
+    truncated = has_next or len(listed) > MAX_LABELS
+    labels: list[Label] = []
+    seen: set[str] = set()
+    for item in listed[:MAX_LABELS]:
+        if isinstance(item, str):
+            raw_name: object = item
+            raw_color: object = None
+            raw_desc: object = None
+        elif isinstance(item, Mapping):
+            raw_name = item.get("name")
+            raw_color = item.get("color")
+            raw_desc = item.get("description")
+        else:
+            truncated = True
+            continue
+        if not isinstance(raw_name, str) or not raw_name:
+            truncated = True
+            continue
+        name, cut = cut_escaped(raw_name, MAX_ROW_LABEL_BYTES)
+        if cut:
+            truncated = True
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        color = label_color(raw_color) if raw_color is not None else None
+        raw_parsed_desc = label_description(raw_desc) if raw_desc is not None else None
+        description = cut_escaped(raw_parsed_desc, 512)[0] if raw_parsed_desc else None
+        labels.append(Label(name=name, color=color, description=description))
+    return tuple(labels), truncated
+
+
+def parse_catalog_assignees(raw: object) -> tuple[Actor, ...]:
+    """Parse bounded ``Actor`` assignees from REST arrays or GraphQL ``assignees`` connections."""
+    if isinstance(raw, Mapping):
+        nodes = raw.get("nodes")
+        listed: list[object] = nodes if isinstance(nodes, list) else []
+    elif isinstance(raw, list):
+        listed = raw
+    else:
+        return ()
+
+    actors: list[Actor] = []
+    seen: set[str] = set()
+    for user in listed[:MAX_ROW_ASSIGNEES]:
+        login = _login_of_mapping(user)
+        if login is None:
+            continue
+        key = login.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        actors.append(
+            Actor(
+                name=login,
+                login=login,
+                avatar_url=avatar_of(user),
+                is_bot=is_bot_user(user),
+                contributor_id=f"gh:{login}",
+            )
+        )
+    return tuple(actors)
+
+
+def parse_catalog_milestone(raw: object) -> MilestoneSummary | None:
+    """Parse a GitHub REST or GraphQL milestone node into a :class:`MilestoneSummary`."""
+    if not isinstance(raw, Mapping):
+        return None
+    raw_num = raw.get("number")
+    raw_title = raw.get("title")
+    raw_state = raw.get("state")
+    if (
+        type(raw_num) is not int
+        or raw_num < 1
+        or not isinstance(raw_title, str)
+        or not raw_title.strip()
+        or not isinstance(raw_state, str)
+    ):
+        return None
+    state = raw_state.strip().lower()
+    if state not in ("open", "closed"):
+        return None
+    due_on = _normalize_optional_utc(raw.get("dueOn") or raw.get("due_on"))
+    open_issues = raw.get("open_issues")
+    closed_issues = raw.get("closed_issues")
+    return MilestoneSummary(
+        number=raw_num,
+        title=cut_escaped(raw_title.strip(), 256)[0],
+        state=state,  # type: ignore[arg-type]
+        due_on=due_on,
+        open_issues=open_issues if type(open_issues) is int and open_issues >= 0 else None,
+        closed_issues=closed_issues if type(closed_issues) is int and closed_issues >= 0 else None,
+    )
+
+
+def parse_catalog_issue_type(raw: object) -> IssueTypeSummary | None:
+    """Parse a GitHub GraphQL ``issueType`` node into an :class:`IssueTypeSummary`."""
+    if not isinstance(raw, Mapping):
+        return None
+    raw_name = raw.get("name")
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return None
+    name = cut_escaped(raw_name.strip(), 128)[0]
+    raw_color = raw.get("color")
+    color: str | None = None
+    if isinstance(raw_color, str):
+        candidate = raw_color.strip().lower()
+        if _ISSUE_TYPE_COLOR_RE.fullmatch(candidate):
+            color = candidate
+    raw_desc = raw.get("description")
+    description = (
+        cut_escaped(raw_desc.strip(), 512)[0]
+        if isinstance(raw_desc, str) and raw_desc.strip()
+        else None
+    )
+    return IssueTypeSummary(name=name, color=color, description=description)
+
+
+def parse_catalog_sub_issues(raw: object) -> SubIssuesSummary | None:
+    """Parse a GraphQL ``subIssuesSummary`` node; omit empty ``total == 0`` summaries."""
+    if not isinstance(raw, Mapping):
+        return None
+    total = raw.get("total")
+    completed = raw.get("completed")
+    percent = raw.get("percentCompleted")
+    if percent is None:
+        percent = raw.get("percent_completed")
+    if (
+        type(total) is not int
+        or total <= 0
+        or type(completed) is not int
+        or not 0 <= completed <= total
+        or type(percent) is not int
+        or not 0 <= percent <= 100
+    ):
+        return None
+    return SubIssuesSummary(total=total, completed=completed, percent_completed=percent)
+
+
+def non_negative_count(raw: object) -> int:
+    """Extract a non-negative integer count from a scalar or ``{"totalCount": n}`` mapping."""
+    if isinstance(raw, Mapping):
+        raw = raw.get("totalCount")
+    if type(raw) is int and raw >= 0:
+        return raw
+    return 0
+
+
 class PullListRow(_Model):
     """One pull request as a list shows it.
 
     ``head_repository`` is ``owner/name``, or ``None`` when a fork was deleted.
     ``head_oid`` is the head commit GitHub reported with the row, or ``None`` for a row
     written before the catalog read it, which the next projection upgrade rewrites.
+    Projection 3 adds colored :class:`Label` entries, ``author_is_bot``,
+    ``author_association``, ``comments_count``, ``reactions_count``, ``assignees``,
+    ``milestone``, and ``review_decision``; rows cached under projection 2 decode
+    cleanly offline until enriched.
     """
 
     number: PullNumber
@@ -144,18 +394,43 @@ class PullListRow(_Model):
     merged_at: Timestamp | None
     author: Login | None
     author_avatar_url: AvatarUrl = None
+    author_is_bot: bool = False
+    author_association: AuthorAssociation | None = None
     created_at: Timestamp
     updated_at: Timestamp
     closed_at: Timestamp | None
     base_ref: _RowText
     head_ref: _RowText
     head_repository: _RowText | None
-    labels: tuple[_LabelName, ...] = Field(max_length=MAX_LABELS)
+    labels: tuple[Label, ...] = Field(default=(), max_length=MAX_LABELS)
     head_oid: Sha | None = None
+    comments_count: int = Field(default=0, ge=0)
+    reactions_count: int = Field(default=0, ge=0)
+    assignees: tuple[Actor, ...] = Field(default=(), max_length=MAX_ROW_ASSIGNEES)
+    milestone: MilestoneSummary | None = None
+    review_decision: ReviewDecision | None = None
+
+    @field_validator("labels", mode="before")
+    @classmethod
+    def _coerce_legacy_labels(cls, value: object) -> object:
+        if not isinstance(value, (list, tuple)):
+            return value
+        coerced: list[object] = []
+        for item in value:
+            if isinstance(item, str):
+                if item:
+                    coerced.append({"name": item, "color": None, "description": None})
+            else:
+                coerced.append(item)
+        return coerced
 
     @property
     def merged(self) -> bool:
         return self.merged_at is not None
+
+    @property
+    def label_names(self) -> tuple[str, ...]:
+        return tuple(label.name for label in self.labels)
 
 
 class PullRequestSummary(ObjectHeader):
@@ -170,6 +445,12 @@ class PullRequestSummary(ObjectHeader):
     base: BranchSide
     head: BranchSide
     labels: tuple[Label, ...] = ()
+    assignees: tuple[Actor, ...] = ()
+    milestone: MilestoneSummary | None = None
+    comments_count: int = Field(default=0, ge=0)
+    reactions_count: int = Field(default=0, ge=0)
+    review_decision: ReviewDecision | None = None
+    author_association: AuthorAssociation | None = None
 
 
 def project_pull_list_row(row: PullListRow) -> dict[str, Any]:
@@ -186,8 +467,20 @@ def project_pull_list_row(row: PullListRow) -> dict[str, Any]:
             "name": row.author,
             "login": row.author,
             "avatar_url": row.author_avatar_url,
-            "is_bot": row.author.endswith("[bot]"),
+            "is_bot": row.author_is_bot or row.author.endswith("[bot]"),
             "contributor_id": f"gh:{row.author}",
+        }
+    )
+    milestone = (
+        None
+        if row.milestone is None
+        else {
+            "number": row.milestone.number,
+            "title": row.milestone.title,
+            "state": row.milestone.state,
+            "due_on": row.milestone.due_on,
+            "open_issues": row.milestone.open_issues,
+            "closed_issues": row.milestone.closed_issues,
         }
     )
     return {
@@ -211,8 +504,29 @@ def project_pull_list_row(row: PullListRow) -> dict[str, Any]:
             "repository": row.head_repository,
         },
         "labels": [
-            {"name": name, "color": None, "description": None} for name in row.labels if name
+            {
+                "name": label.name,
+                "color": label.color,
+                "description": label.description,
+            }
+            for label in row.labels
+            if label.name
         ],
+        "assignees": [
+            {
+                "name": assignee.name,
+                "login": assignee.login,
+                "avatar_url": assignee.avatar_url,
+                "is_bot": assignee.is_bot,
+                "contributor_id": assignee.contributor_id,
+            }
+            for assignee in row.assignees
+        ],
+        "milestone": milestone,
+        "comments_count": row.comments_count,
+        "reactions_count": row.reactions_count,
+        "review_decision": row.review_decision,
+        "author_association": row.author_association,
     }
 
 
@@ -677,6 +991,7 @@ __all__ = [
     "MAX_FILE_PATH_BYTES",
     "MAX_PULL_FILES",
     "MAX_PULL_FILES_BYTES",
+    "MAX_ROW_ASSIGNEES",
     "MAX_ROW_LABEL_BYTES",
     "MAX_ROW_REF_BYTES",
     "MAX_ROW_TITLE_BYTES",
@@ -692,6 +1007,16 @@ __all__ = [
     "PullFileRow",
     "PullListRow",
     "PullRequestSummary",
+    "is_bot_user",
+    "non_negative_count",
+    "normalize_author_association",
+    "normalize_issue_state_reason",
+    "normalize_review_decision",
+    "parse_catalog_assignees",
+    "parse_catalog_issue_type",
+    "parse_catalog_labels",
+    "parse_catalog_milestone",
+    "parse_catalog_sub_issues",
     "parse_stamp",
     "project_pull_list_row",
     "pull_files_stamp",

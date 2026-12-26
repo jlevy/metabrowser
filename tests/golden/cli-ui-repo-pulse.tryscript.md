@@ -216,7 +216,7 @@ $ node tests/dom/repo-pulse-session.js
           "tags:2:/view/#pulse-refs",
           "releases:3:/view/#pulse-releases",
           "pulls:2:/pulls",
-          "issues:5:https://github.com/octo/demo/issues"
+          "issues:5:/issues"
         ],
         "recentKinds": [
           "pull:/pull/41",
@@ -735,7 +735,7 @@ $ node tests/dom/repo-pulse-session.js
           "key": "issues",
           "label": "Issues",
           "value": "7 open",
-          "href": "https://github.com/octo/demo/issues"
+          "href": "/issues"
         },
         {
           "key": "branches",

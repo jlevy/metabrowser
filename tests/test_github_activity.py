@@ -79,7 +79,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     read_repo_metadata,
 )
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
-from metabrowser.cache.paths import source_pulls_directory
+from metabrowser.cache.paths import source_pulls_catalog, source_pulls_directory
 from metabrowser.diff.markdown_projection_worker import InertRenderRefused
 from metabrowser.git.pulse import contributor_id_for
 from metabrowser.objects.common import Actor
@@ -117,6 +117,7 @@ from tests.github_pull_fixture import (
     make_v5_catalog,
     make_v6_catalog,
     make_v7_catalog,
+    make_v8_catalog,
     ok,
     repo_metadata_data,
     repo_metadata_entries,
@@ -324,11 +325,10 @@ def _init_git_repo(
 # ── 1. repo_ops persistence, newer_cache refusal, and chmod 500 RO safety ────
 
 
-def test_repo_ops_storage_stays_on_schema_v8_decoupled_from_checkpoint_and_uses_pk_index(
+def test_repo_ops_storage_stays_decoupled_from_checkpoint_and_uses_pk_index(
     repository: ListedRepository,
     fixed_clock: list[Any],
 ) -> None:
-    assert CATALOG_SCHEMA == 8
     items = [
         head_item(7, "feat/one", "Feature one", state="open"),
         head_item(8, "feat/two", "Feature two", state="closed", merged=True),
@@ -347,7 +347,7 @@ def test_repo_ops_storage_stays_on_schema_v8_decoupled_from_checkpoint_and_uses_
 
     db_path = _catalog_db_path(repository)
     with contextlib.closing(sqlite3.connect(db_path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (CATALOG_SCHEMA,)
         assert (
             db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='repo_activity'"
@@ -373,9 +373,7 @@ def test_future_catalog_schema_is_refused_as_newer_cache_without_replacement(
 ) -> None:
     seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         db.execute(f"PRAGMA user_version={CATALOG_SCHEMA + 1}")
@@ -397,10 +395,11 @@ def test_future_catalog_schema_is_refused_as_newer_cache_without_replacement(
         (5, make_v5_catalog),
         (6, make_v6_catalog),
         (7, make_v7_catalog),
-        (8, None),
+        (8, make_v8_catalog),
+        (9, None),
     ],
 )
-def test_readonly_chmod_500_v5_v6_v7_v8_caches_leave_zero_wal_or_shm_side_effects(
+def test_readonly_chmod_500_v5_through_v9_caches_leave_zero_wal_or_shm_side_effects(
     repository: ListedRepository,
     version: int,
     downgrade: Any,
@@ -414,7 +413,7 @@ def test_readonly_chmod_500_v5_v6_v7_v8_caches_leave_zero_wal_or_shm_side_effect
         downgrade(repository)
 
     pulls_dir = repository.home / source_pulls_directory(repository.slug)
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     pull_catalog.clear_warm_overlay()
 
@@ -1133,9 +1132,7 @@ def test_corrupted_stored_etags_are_discarded_on_read_and_self_heal_on_refresh(
 ) -> None:
     _seed_sample_activity(repository)
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         (raw_body,) = db.execute(
@@ -1173,9 +1170,7 @@ def test_safe_http_url_and_avatar_url_strip_poisoned_sqlite_rows_on_read(
 
     # Directly poison persisted JSON in SQLite with javascript:, data:, and off-origin URLs.
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         (raw_op,) = db.execute(
@@ -1705,9 +1700,7 @@ def test_release_markdown_inline_spilled_xss_sanitization_and_errors(
 
         # 4. Fallback link_base percent-encodes release.tag_name when release.url is absent.
         db_path = _catalog_db_path(served_repo)
-        LOCAL_SQLITE_POOL.close_database(
-            served_repo.home, f"sources/{served_repo.slug}/pulls/catalog.sqlite3"
-        )
+        LOCAL_SQLITE_POOL.close_database(served_repo.home, source_pulls_catalog(served_repo.slug))
         pull_catalog.clear_warm_overlay()
         with contextlib.closing(sqlite3.connect(db_path)) as db, db:
             (raw_meta,) = db.execute("SELECT payload_json FROM repo_metadata").fetchone()
@@ -2306,7 +2299,6 @@ def test_activity_commit_groups_pairs_pulls_merge_oids_and_repo_stacks_offline(
     fixed_clock: list[Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert CATALOG_SCHEMA == 8
     _ = fixed_clock
     reader = f"gh:{READER}"
     head_41 = "a" * 40

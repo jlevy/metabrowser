@@ -1001,12 +1001,13 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
         # title's button, is not numbered (mb-4wqh).
         "tabKeys": [
             "before the record, the tab column in the page: "
-            "Conversation C, Docs D, Changes G, Checks E; live conversation docs files checks",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E; "
+            "live conversation commits docs files checks",
             "C: showed Conversation",
             "G: opened the files route",
             "the record arrives and paintHeader keeps the column: "
-            "Conversation C, Docs D, Changes G, Checks E",
-            "live: conversation docs files checks",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E",
+            "live: conversation commits docs files checks",
             "numbered: 1 Browse code",
             "1: POST /api/source/pin "
             '{"oid":"85fcb2fa9e77eb5db485ffef445cbbc645d6db4a","under":"refs/pull/7/head",'
@@ -1043,15 +1044,15 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             "Ctrl+G: not handled",
             "staged inert: G: not handled",
             "committed: G: opened the files route",
-            "disposed: Conversation none, Docs none, Changes none, Checks none; keys none; G: not handled",
+            "disposed: Conversation none, Commits none, Docs none, Changes none, Checks none; keys none; G: not handled",
             "a failed first read takes the column out: live none",
             "G: not handled",
             "on Changes, Shift held while it is out: badges none",
             "the next read answers, and the returning tabs are badged: "
-            "Conversation C, Docs D, Changes G, Checks E",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E",
             "the next read answers and paintHeader puts the column back: "
-            "Conversation C, Docs D, Changes G, Checks E",
-            "live: conversation docs files checks",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E",
+            "live: conversation commits docs files checks",
             "G: showed Changes",
             # Guided Review's tab and its key R (Docs holds D) exist only where the description
             # opens a `guided-review` fence: the link leads the bar when a record brings one, stays while its tab is shown, and leaves the bar, and the
@@ -1059,22 +1060,22 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             # another fence, which the server's parse can (mb-y0en), so the example shows
             # the tab too. On the front page, which a block makes the guide, R shows the
             # page on screen and opens no second entry of it (B20 of review B on #677).
-            "no block in the description: Conversation C, Docs D, Changes G, Checks E; "
-            "live conversation docs files checks",
+            "no block in the description: Conversation C, Commits M, Docs D, Changes G, Checks E; "
+            "live conversation commits docs files checks",
             "R: not handled",
             "a block in the description: "
-            "Guided Review R, Conversation C, Docs D, Changes G, Checks E; "
-            "live conversation docs files guided checks",
+            "Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E; "
+            "live conversation commits docs files guided checks",
             "R: showed Guided Review",
             "the route arrives: Guided Review",
             "the block leaves while its tab is shown: "
-            "Guided Review R, Conversation C, Docs D, Changes G, Checks E; Guided Review",
-            "back on Conversation: Conversation C, Docs D, Changes G, Checks E; R: not handled",
+            "Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E; Guided Review",
+            "back on Conversation: Conversation C, Commits M, Docs D, Changes G, Checks E; R: not handled",
             "the block returns while Shift is held: "
-            "badges Guided Review R, Conversation C, Docs D, Changes G, Checks E",
+            "badges Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E",
             "R: showed Guided Review",
             "an example of the block inside another fence: "
-            "Guided Review R, Conversation C, Docs D, Changes G, Checks E",
+            "Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E",
             # The guide loads what draws its steps as it mounts, so a step shows whole
             # (mb-7bu6); this page has neither, and the guide says so once for each.
             "the guide, with no diff plugin or allowlist here, said: "
@@ -1389,8 +1390,8 @@ def test_description_is_final_at_first_paint_and_on_a_revisit() -> None:
             "whileHeld": {
                 "holding": True,
                 "tabColumn": "live",
-                "live": ["conversation", "docs", "files", "checks"],
-                "badges": "Conversation C, Docs D, Changes G, Checks E",
+                "live": ["conversation", "commits", "docs", "files", "checks"],
+                "badges": "Conversation C, Commits M, Docs D, Changes G, Checks E",
                 "g": "opened the files route",
                 "stackMenus": 1,
                 "stackKeys": "pulls.stack.top, pulls.stack.base",
@@ -1400,8 +1401,8 @@ def test_description_is_final_at_first_paint_and_on_a_revisit() -> None:
             "released": {
                 "holding": False,
                 "tabColumn": "live",
-                "live": ["conversation", "docs", "files", "checks"],
-                "badges": "Conversation C, Docs D, Changes G, Checks E",
+                "live": ["conversation", "commits", "docs", "files", "checks"],
+                "badges": "Conversation C, Commits M, Docs D, Changes G, Checks E",
                 # Nothing went inert, so focus never left the Changes link to be given back.
                 "focus": "none",
                 "g": "opened the files route",
