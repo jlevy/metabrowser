@@ -739,7 +739,7 @@ export function mountPullCommitsView(host, options) {
         commitLeft,
         commitRight,
       );
-      const diffHost = h("div", { class: "github-commit-diff-host" });
+      const diffHost = h("div", { class: "github-commit-diff-host metabrowser-diff-host" });
       slot.replaceChildren(diffHost);
       const handle = /** @type {{dispose?: () => void} | null} */ (
         await view.render(diffHost, {

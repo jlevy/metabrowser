@@ -10,65 +10,94 @@ video:
   overlays: true
   scale: 2
   hold_end: 1.5
-  webp: { fps: 30, quality: 82, compression_level: 4, width: 1200 }
+  webp: { fps: 20, quality: 78, compression_level: 5, width: 1200 }
   still: { at: 0 }
 stage:
   style: studio
   backdrop: mist
   padding: 36
+  badges_position: bottom-center
+  badges_size: large
+  captions: false
   chapters: false
   title: false
+  callout_surface: glass
+  callout_position: lower-center
+  callout_fade: 0.35
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 13 }
 typing: { seed: 29 }
-captions: { min_seconds: 2.2, fade: 0.2 }
 hygiene:
   allow:
     - text: "Joshua Levy"
       reason: the repository's public Git commit author, not the operator's account
     - text: "joshua@cal.berkeley.edu"
       reason: the repository's public Git author email in commit history, not private data
-lead_in: 0.4
+lead_in: 0
 tail: 0.8
 steps:
+  - chapter: Intro
+    callout:
+      eyebrow: REPOSITORY INTELLIGENCE
+      title: Pulse, activity, and Git history
+      body: Commit cadence, unified activity feeds, contributor sparklines, and instant diffs.
+      surface: backdrop
+      position: center
+      size: large
+      fade_in: 0
+      fade_out: 0.45
+    hold: 1.9
   - chapter: Pulse
     key: L
     wait: pulse.ready
-    caption: "Press L for Repository Pulse: cadence, KPIs, and trends."
-    hold: 1.6
+    callout:
+      title: Repository Pulse
+      body: Press L for commit velocity, change trends, and repository KPIs.
+      seconds: 2.1
+    hold: 1.8
   - scroll: { over: preview.pane, by: 460, duration: 1.0, move_pointer: false }
-    hold: 1.3
+    hold: 1.4
   - chapter: Activity
     key: Y
     wait: activity.ready
-    caption: "Press Y for a unified Activity feed of commits and pull requests."
-    hold: 1.6
+    callout:
+      title: Unified Activity Feed
+      body: Press Y to follow recent commits and pull requests in one timeline.
+      seconds: 2.0
+    hold: 1.7
   - scroll: { over: preview.pane, by: 360, duration: 0.9, move_pointer: false }
-    hold: 1.1
+    hold: 1.2
   - chapter: Contributors
     key: C
     wait: contributors.ready
-    caption: "Press C for Contributors, commit sparklines, and code areas."
+    callout:
+      title: Contributors & Code Areas
+      body: Press C for author sparklines, recency, and top directories.
+      seconds: 2.1
     hold: 2.3
   - chapter: Commits
     key: H
     wait: commits.listed
-    caption: "Press H for the Git commit graph and instant commit diffs."
-    hold: 1.0
+    callout:
+      title: Git Graph & Inline Diffs
+      body: Press H to walk the commit graph with instant syntax-highlighted diffs.
+      seconds: 2.1
+    hold: 1.1
   - click: commit.row(1)
     wait: commit.shows(1)
     hold: 1.4
   - scroll: { over: preview.pane, by: 420, duration: 1.0, move_pointer: false }
-    hold: 1.3
+    hold: 1.4
 ---
 # Repository Pulse, Activity, Contributors, and Git History
 
 ## Purpose
 
-A focused ~20-second feature clip showcasing Metabrowser’s repository intelligence and
+A focused ~22-second feature clip showcasing Metabrowser’s repository intelligence and
 Git history views: Pulse (`L`), Activity (`Y`), Contributors (`C`), and Commits (`H`)
-with inline commit diffs.
+with inline commit diffs, prominent lower-middle keystroke badges, and translucent
+frosted callouts.
 
 ## Regenerate
 

@@ -77,7 +77,8 @@ export const DEMOS = {
     set: [],
     deliver: ["--webp", "--still"],
     pulls: [974],
-    about: "the hero README demo: studio-framed macOS window with keystroke pills and captions",
+    about:
+      "the hero README demo: studio-framed macOS window with drop-in titles, lower-middle keycaps, and frosted callouts",
   },
   "files-macos-frame": {
     scenario: "files-explore.vidtk.md",
@@ -96,7 +97,8 @@ export const DEMOS = {
     set: [],
     deliver: ["--webp", "--still"],
     pulls: [974],
-    about: "Pulls list, # Quick Search, multi-step Guided Review, Docs diff, and Split/Unified",
+    about:
+      "Pulls list, # Quick Search, Guided Review, PR Commits (M), Docs diff, Split/Unified, and Issues (I)",
   },
   "quick-chrome": {
     scenario: "quick.vidtk.md",

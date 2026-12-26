@@ -25,9 +25,14 @@ targets:
   # request. A press on the title opens the pull request; one on the row's change counts
   # shows its files instead, so the point is in the first line.
   pulls.row: { selector: ".github-pulls-row[data-number]", nth: "$1", at: [0.5, 0.2] }
-  # A pull request page's tab, by its label: Conversation, Docs, Changes, Checks
+  # A pull request page's tab, by its label: Conversation, Docs, Changes, Commits, Checks
   # (github/pull-page.js). The tabs carry a role and a label and no data attribute.
   pull.tab: { role: tab, name: "$1", within: "#preview-pane > .pull-request-host" }
+  # The nth commit title link in a pull request's Commits (`M`) tab, counting from 1
+  # (github/pull-commits-view.js).
+  pull.commit.row: { selector: ".github-pull-commits-page .github-commit-row-title", nth: "$1" }
+  # The nth issue row of the Issues list (`I`), counting from 1 (github/issues-panel.js).
+  issues.row: { selector: ".github-issues-row[data-issue-number]", nth: "$1", at: [0.5, 0.35] }
   # A row of the Commits list, by its place from the newest, counting from 0 (git-panel.js,
   # `git-graph-row`). The corpus is this checkout's HEAD, so place 0 is its newest commit.
   commit.row: '#tab-git .git-graph-row[data-ordinal="$1"]'
@@ -47,6 +52,9 @@ targets:
   # Files tree Group-by dropdown trigger and its menu rows (app.js, filter-controls.js).
   filter.group: '#nav-filter-bar .chip-menu-trigger[data-chip-menu-toggle="group"]'
   filter.group.option: '#filter-group-menu .chip-menu-item[data-chip-value="$1"]'
+  # Diff toolbar File-type filter dropdown trigger and preset rows (diff/diff-type-filter.js).
+  diff.type: "#preview-pane .diff-type-control [data-chip-menu-toggle]"
+  diff.type.preset: '#preview-pane .diff-type-control .chip-menu-item[data-chip-preset="$1"]'
   # A Guided Review step button in the outline, counting from 1 (1 is Overview, 2 is Step 1;
   # github/guided-review.js).
   guide.step: { selector: ".github-pull-guided-review .github-pull-guide-steps-link", nth: "$1" }
@@ -182,6 +190,49 @@ waits:
       - "#preview-pane .spinner"
       - '#preview-pane [data-tone="refreshing"]'
       - "#preview-pane .mb-refreshing"
+  # A pull request's Commits (`M`) tab has its commit rows drawn (github/pull-commits-view.js).
+  pull.commits.ready:
+    text:
+      - ['#preview-pane > .pull-request-host [role="tab"][aria-selected="true"]', "Commits"]
+    present: [".github-pull-commits-page .github-commit-row-title"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - ".github-commits-diff-pending"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+  # A pull request's single-commit detail view has its header and diff drawn.
+  pull.commit.detail:
+    present:
+      - ".github-commit-detail-page .github-commit-detail-header"
+      - ".github-commit-diff-host.metabrowser-diff-host .diff-file"
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - ".github-commits-diff-pending"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+  # A switch to Issues (`I`) has the Issues sidebar and `/issues` wide-row list drawn.
+  issues.listed:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="issues"]'
+      - ".github-issues-row[data-issue-number]"
+      - "#preview-pane .view-header-title"
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+  # An issue's detail page (`/issue/<n>`) has its header and metadata rail drawn.
+  issue.page.ready:
+    present:
+      - "#preview-pane > .github-issue-page > .github-pull-header"
+      - ".github-issue-page .github-rail-slot"
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
   # Home: Files in front, and the served folder's own view in the main pane.
   home:
     present:
@@ -268,6 +319,19 @@ waits:
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
+  # Diff file-type filter menu is open or closed (diff/diff-type-filter.js).
+  diff.type.open:
+    present: ['#preview-pane .diff-type-control .chip-menu[aria-expanded="true"]']
+  diff.type.closed:
+    present: ['#preview-pane .diff-type-control .chip-menu[aria-expanded="false"]']
+  # Diff file-type preset $1 (e.g. `family:javascript`) is active and its diff files are drawn.
+  diff.type.on:
+    present:
+      - '#preview-pane .diff-type-control .chip-menu-item[data-chip-preset="$1"][aria-checked="true"]'
+      - "#preview-pane .metabrowser-diff-host .diff-file"
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
   # Full folder Treemap is active and its directory cells are rendered (folder-treemap.js).
   treemap.ready:
     present:
@@ -305,6 +369,7 @@ busy:
   - ".github-pull-summary-pending"
   - ".tally-pending"
   - ".github-pulls-change-pending"
+  - ".github-commits-diff-pending"
   - '[class*="skeleton"]'
   # The one `aria-busy` a style keys on: a diff file view's progress cursor.
   - '.metabrowser-diff-host .diff-file-view[aria-busy="true"]'

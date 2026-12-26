@@ -126,6 +126,12 @@ function readStepTimeline(trackFile) {
       if (existing) {
         existing.caption = String(rec.text ?? "");
       }
+    } else if (rec.kind === "callout" && typeof rec.step === "number" && rec.out !== true) {
+      const existing = byStep.get(rec.step);
+      if (existing && !existing.caption) {
+        const text = [rec.title, rec.body].filter(Boolean).join(" — ");
+        existing.caption = text || null;
+      }
     }
   }
   return [...byStep.values()].sort((a, b) => a.index - b.index);

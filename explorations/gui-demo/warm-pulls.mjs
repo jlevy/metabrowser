@@ -9,6 +9,9 @@ const RENDERED = new Set([
   "pull-markdown",
   "pull-rendered-diff",
   "pull-comparison",
+  "pull-commits",
+  "pull-commit-comparison",
+  "issue-markdown",
 ]);
 
 /** @param {string} track */
@@ -49,6 +52,45 @@ export function pullFixtures(track) {
   const reveals = visible.map(([route]) => route);
   const headers = [...new Set(visible.flatMap(([, numbers]) => numbers))];
   return { opened, reveals, headers, renders };
+}
+
+/** Collect pull-commits and Issues requests seen during setup so live prewarm refreshes them.
+ * @param {string} track */
+function extraGithubFixtures(track) {
+  const openedCommits = new Set();
+  const openedIssues = new Set();
+  let sawIssuesList = false;
+  for (const line of fs.readFileSync(track, "utf8").trim().split("\n")) {
+    if (!line.trim()) {
+      continue;
+    }
+    const event = JSON.parse(line);
+    if (
+      event.kind !== "request" ||
+      event.method !== "GET" ||
+      event.status !== 200 ||
+      typeof event.url !== "string" ||
+      !event.url.startsWith(API)
+    ) {
+      continue;
+    }
+    const url = new URL(event.url, "http://localhost");
+    const route = url.pathname.slice(API.length);
+    if (route === "pull-commits") {
+      const number = Number(url.searchParams.get("number"));
+      if (Number.isSafeInteger(number) && number > 0) {
+        openedCommits.add(number);
+      }
+    } else if (route === "issues") {
+      sawIssuesList = true;
+    } else if (route === "issue" && url.searchParams.size === 1) {
+      const number = Number(url.searchParams.get("number"));
+      if (Number.isSafeInteger(number) && number > 0) {
+        openedIssues.add(number);
+      }
+    }
+  }
+  return { openedCommits, openedIssues, sawIssuesList };
 }
 
 /** @param {string} base @param {string} route @param {Record<string, unknown>} [body] */
@@ -129,14 +171,16 @@ async function warmRevealHeaders(base, numbers) {
 }
 
 /**
- * Ensure the checkout's comparison store holds each pinned pull request's comparison so
- * Guided Review and Docs open immediately, even on a cold cache.
+ * Ensure the checkout's comparison store holds each pinned pull request's comparison and
+ * commit list so Guided Review, Docs, and Commits open immediately, even on a cold cache.
  * @param {string} base @param {number[]} numbers
  */
 export async function warmPullComparisons(base, numbers) {
   for (const number of numbers) {
     await request(base, `${API}pull-refresh`, { number, retry: true, comparison: true });
     await settled(base, `${API}pull?number=${number}`);
+    await request(base, `${API}pull-commits-refresh`, { number, retry: true });
+    await settled(base, `${API}pull-commits?number=${number}`);
   }
 }
 
@@ -144,6 +188,7 @@ export async function warmPullComparisons(base, numbers) {
  * @param {string} base @param {string} track @param {"cache" | "live"} github */
 export async function warmPullViews(base, track, github) {
   const { opened, headers, renders } = pullFixtures(track);
+  const { openedCommits, openedIssues, sawIssuesList } = extraGithubFixtures(track);
   for (const route of renders) {
     await request(base, route);
   }
@@ -154,5 +199,17 @@ export async function warmPullViews(base, track, github) {
   for (const number of opened) {
     await request(base, `${API}pull-refresh`, { number, retry: true, comparison: true });
     await settled(base, `${API}pull?number=${number}`);
+  }
+  for (const number of openedCommits) {
+    await request(base, `${API}pull-commits-refresh`, { number, retry: true });
+    await settled(base, `${API}pull-commits?number=${number}`);
+  }
+  if (sawIssuesList) {
+    await request(base, `${API}issues-refresh`, { state: "open", retry: true });
+    await settled(base, `${API}issues?state=open&limit=1`);
+  }
+  for (const number of openedIssues) {
+    await request(base, `${API}issue-refresh`, { number, retry: true });
+    await settled(base, `${API}issue?number=${number}`);
   }
 }

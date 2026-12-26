@@ -2,3 +2,6 @@
   (`.panel-card-head`, `.panel-card-body`), `.toolbar-divider`, and
   `body.standalone-page` primitives to `static/styles.css` and documented them under
   [Control Families](docs/design-system.md#control-families).
+- Fixed missing `metabrowser-diff-host` styling on pull-request single-commit diff views
+  (`/pull/<n>/commits/<sha>`) and ensured `mountDiffView` applies the scope class on any
+  mounted diff container.

@@ -10,60 +10,84 @@ video:
   overlays: true
   scale: 2
   hold_end: 1.5
-  webp: { fps: 30, quality: 82, compression_level: 4, width: 1200 }
+  webp: { fps: 20, quality: 78, compression_level: 5, width: 1200 }
   still: { at: 0 }
 stage:
   style: studio
   backdrop: mist
   padding: 36
+  badges_position: bottom-center
+  badges_size: large
+  captions: false
   chapters: false
   title: false
+  callout_surface: glass
+  callout_position: lower-center
+  callout_fade: 0.35
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml
 pointer: { seed: 11 }
 typing: { seed: 23 }
-captions: { min_seconds: 2.2, fade: 0.2 }
 hygiene:
   allow:
     - text: "Joshua Levy"
       reason: the repository's public Git commit author in Overview's Top Contributors card, not the operator's account
-lead_in: 0.4
+lead_in: 0
 tail: 0.8
 steps:
+  - chapter: Intro
+    callout:
+      eyebrow: FILES & DOCS
+      title: Explore code, data, and diagrams
+      body: Interactive treemaps, recency grouping, structured JSON, and distraction-free reading.
+      surface: backdrop
+      position: center
+      size: large
+      fade_in: 0
+      fade_out: 0.45
+    hold: 1.9
   - chapter: Treemap
     key: M
     wait: treemap.ready
-    caption: "Press M for an interactive treemap scaled by files or bytes."
-    hold: 0.8
+    callout:
+      title: Visual Treemap
+      body: Press M and switch between file count and byte size.
+      seconds: 2.1
+    hold: 0.9
   - click: overview.metric(size)
     wait: overview.metric.on(size)
     hold: 0.9
   - hover: overview.cell(src/)
     wait: tooltip.shows(src)
-    hold: 1.1
+    hold: 1.2
   - chapter: Grouping
     click: filter.group
     wait: filter.group.open
-    caption: "Group the file tree by age to spot recent activity."
     hold: 0.35
   - click: filter.group.option(age)
     wait: tree.grouped
-    hold: 1.6
+    callout:
+      title: Group by Recency
+      body: Spot what changed today, this week, or this month at a glance.
+      seconds: 2.0
+    hold: 2.1
   - key: "0"
     wait: home
     hold: 0.35
   - chapter: Structured Data
     click: tree.row(biome.json)
     wait: preview.shows(biome.json)
-    caption: "Inspect JSON and YAML as structured Values or an interactive Tree."
+    callout:
+      title: Structured Data Views
+      body: Inspect JSON and YAML as formatted Values or press V for a Tree.
+      seconds: 2.2
     hold: 1.1
   - key: V
     wait: view.on(tree)
-    hold: 1.3
+    hold: 1.4
   - chapter: Distraction-Free Docs
     key: T
     wait: palette.open
-    caption: "Read Markdown with Mermaid diagrams in distraction-free mode."
     hold: 0.25
   - type: diff-syntax-highlighting
     wait: palette.searched(plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
@@ -76,16 +100,20 @@ steps:
     hold: 0.5
   - click: doc.toc(Design)
     wait: settled
-    hold: 1.8
+    callout:
+      title: Distraction-Free Reading
+      body: Press \ to collapse the sidebar and jump straight to live Mermaid diagrams.
+      seconds: 2.2
+    hold: 2.3
 ---
 # Files, Treemap, Structured Data, and Rich Docs
 
 ## Purpose
 
-A focused ~20-second feature clip demonstrating Metabrowser’s local repository browsing:
+A focused ~22-second feature clip demonstrating Metabrowser’s local repository browsing:
 Files/Bytes rollups, full interactive Treemap (`M`), tree grouping by recency,
 structured JSON (`Values` and `Tree`), and distraction-free Mermaid Markdown reading
-(`\`).
+(`\`) with prominent lower-middle keystroke badges and translucent frosted callouts.
 
 ## Regenerate
 
