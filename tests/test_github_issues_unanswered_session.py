@@ -151,6 +151,19 @@ def test_a_filter_says_that_none_match_only_of_every_issue_github_counts(
     assert met == {(True, False), (False, False), (False, True)}
 
 
+def test_loading_rows_are_drawn_beside_a_failure_only_while_retry_waits(
+    first: dict[str, Any], held: dict[str, Any], polls: dict[str, Any], asks: dict[str, Any]
+) -> None:
+    # Loading rows say that a request is on its way: one that failed has ended the wait.
+    scenes = [scene for record in (first, held, polls, asks) for scene in _scenes(record)]
+    for scene in scenes:
+        if scene.get("loading_rows") and "notice" in scene:
+            assert scene.get("retry") == "waiting", scene
+    assert any(scene.get("loading_rows") for scene in scenes)
+    pages = [entry for entry in first["the first read brings no answer"] if entry["view"] == "page"]
+    assert pages and all(_says_a_failure(entry["failed"]) for entry in pages)
+
+
 def test_a_request_with_no_answer_is_said_with_a_retry(
     first: dict[str, Any], held: dict[str, Any]
 ) -> None:
@@ -243,6 +256,14 @@ def test_clearing_the_saved_data_is_no_failure(held: dict[str, Any]) -> None:
         for scene in (entry["reset"], entry["at_last"]):
             assert not scene.get("notice"), entry
         assert entry["at_last"]["rows"], entry
+
+
+def test_closing_a_view_ends_its_read_and_sends_nothing_more(held: dict[str, Any]) -> None:
+    stories = held["the view is closed while a read is on its way"]
+    assert {entry["view"] for entry in stories} == set(VIEWS)
+    for entry in stories:
+        sent = entry["closed"]["asked"]
+        assert sent and all(re.fullmatch(r" *0 s given up: .+", line) for line in sent), entry
 
 
 def test_a_list_cleared_out_of_sight_is_fetched_when_it_is_next_shown(

@@ -263,6 +263,8 @@ async function createTeller() {
     page() {
       const host = doc.createElement("div");
       let refresh = () => {};
+      /** @type {MetabrowserCollectionHandle | null} */
+      let list = null;
       const { objects } = sandbox.metabrowser;
       const view = pageMod.mountIssuesPage(
         host,
@@ -274,6 +276,10 @@ async function createTeller() {
             registerRefreshPart(_name, handler) {
               refresh = handler;
               return () => {};
+            },
+            mountList(listHost, options) {
+              list = options.collection;
+              return objects.mountList(listHost, options);
             },
           },
         },
@@ -287,6 +293,9 @@ async function createTeller() {
         more: () => collectByClass(host, "btn").find((el) => text(el) === "Load more issues"),
         counts: () => text(collectByClass(host, "view-header-line")[0]),
         rows: () => collectByClass(host, "github-issue-wide-number").map(text),
+        // `object-list.js` draws loading rows for a list with none that is pending, once a
+        // delay on the real clock has passed: what it reads, not the rows, tells it here.
+        loading: () => list?.rows().length === 0 && list.freshness() === "pending",
       };
     },
     panel() {
@@ -368,6 +377,7 @@ async function createTeller() {
         in_place_of_rows:
           collectByClass(view.host, "github-pulls-empty").filter(visible).map(text).join(" ") ||
           undefined,
+        loading_rows: view.loading?.() || undefined,
       };
     }
     const act = async (action) => {
@@ -568,6 +578,36 @@ async function held({ open }) {
         await told.label(label);
         stories.push({ github_counts: 3, saved, label, chosen: told.look() });
         told.close();
+      }
+      return stories;
+    })(),
+    // A list the server answered as pending, for a job that will save it, waits no more once
+    // a read of it fails. The panel says so in its counts, which this page draws none of.
+    "a poll brings no answer while the list waits for its job": await (async () => {
+      const told = await open("page", (server) => {
+        server.jobReads = 3;
+      });
+      await told.pass(POLL_S);
+      const waiting = told.look();
+      told.server.fault = "refused";
+      await told.pass(POLL_S);
+      const failed = told.look();
+      told.close();
+      return { waiting, failed };
+    })(),
+    "the view is closed while a read is on its way": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        const told = await open(view, (server) => {
+          server.fault = "never answered";
+        });
+        told.look();
+        told.close();
+        await told.pass(REQUEST_ENDS_S);
+        stories.push({
+          view,
+          closed: { asked: told.server.log.splice(0).map(({ line }) => line) },
+        });
       }
       return stories;
     })(),

@@ -13,6 +13,7 @@ Both run the production controller (`createIssuesController` in
 clock, which is also the clock of each request’s deadline.
 Each scene is what the server was asked since the scene before, at the second it was
 asked or given up, and what the view then shows; what it does not show is left out.
+`loading_rows` is whether the page draws loading rows in place of rows.
 
 A list no answer has given is not an empty one.
 A view with none shows no count and no “No open issues.”, says what failed, and offers
@@ -58,7 +59,8 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -104,7 +106,8 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -150,7 +153,8 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -167,7 +171,8 @@ $ node tests/dom/github-issues-unanswered-session.js
       "opened": {
         "asked": [
           "  0 s GET issues open -> never answered"
-        ]
+        ],
+        "loading_rows": true
       },
       "failed": {
         "asked": [
@@ -182,7 +187,8 @@ $ node tests/dom/github-issues-unanswered-session.js
         ],
         "counts": "Refreshing…",
         "notice": "The server did not answer.",
-        "retry": "waiting"
+        "retry": "waiting",
+        "loading_rows": true
       },
       "failed_again": {
         "asked": [
@@ -196,7 +202,8 @@ $ node tests/dom/github-issues-unanswered-session.js
           " 22 s GET issues open -> absent",
           " 22 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
@@ -407,6 +414,8 @@ A saved list that holds none of the closed issues GitHub counts says they are no
 yet, and only a count of none is said as none.
 Under a filter, the matches among closed issues not all saved are counted as a lower
 bound, and none of them is said to match only once every one is saved.
+A list that waits for its job waits no more once a read of it fails, and a view that is
+closed ends the read it has on its way.
 Clearing the saved data ends a read on its way, which is no failure, and a list cleared
 while nobody looks starts again when it is next shown.
 
@@ -434,7 +443,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       }
     },
     {
@@ -457,7 +467,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       }
     },
     {
@@ -480,7 +491,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       }
     },
     {
@@ -491,7 +503,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s GET issues open -> absent",
           "  0 s POST issues-refresh by itself -> never answered"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       },
       "failed": {
         "asked": [
@@ -504,7 +517,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       }
     },
     {
@@ -620,7 +634,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
         ],
         "counts": "Refreshing…",
         "notice": "Could not reach GitHub.",
-        "retry": "waiting"
+        "retry": "waiting",
+        "loading_rows": true
       }
     },
     {
@@ -1442,6 +1457,42 @@ $ node tests/dom/github-issues-unanswered-session.js held
       }
     }
   ],
+  "a poll brings no answer while the list waits for its job": {
+    "waiting": {
+      "asked": [
+        "  0 s GET issues open -> absent",
+        "  0 s POST issues-refresh by itself -> started",
+        "1.5 s GET issues open -> pending"
+      ],
+      "counts": "Refreshing…",
+      "loading_rows": true
+    },
+    "failed": {
+      "asked": [
+        "  3 s GET issues open -> refused"
+      ],
+      "notice": "The server did not answer.",
+      "retry": "ready"
+    }
+  },
+  "the view is closed while a read is on its way": [
+    {
+      "view": "page",
+      "closed": {
+        "asked": [
+          "  0 s given up: GET issues open"
+        ]
+      }
+    },
+    {
+      "view": "panel",
+      "closed": {
+        "asked": [
+          "  0 s given up: GET issues open"
+        ]
+      }
+    }
+  ],
   "the saved data is reset while a read is on its way": [
     {
       "view": "page",
@@ -1451,7 +1502,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s given up: GET issues open",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…"
+        "counts": "Refreshing…",
+        "loading_rows": true
       },
       "at_last": {
         "asked": [
