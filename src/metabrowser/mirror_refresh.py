@@ -80,7 +80,17 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, Protocol, TypedDict, cast
 
 from metabrowser import event_log
+from metabrowser.connectivity import (
+    ConnectivityCoordinator,
+    ConnectivityEvent,
+    connectivity_coordinator,
+    current_connectivity,
+    host_port_from_url,
+    is_manual_offline,
+    jittered_backoff,
+)
 from metabrowser.git.process import GIT_ACQUISITION_TIMEOUT_S
+from metabrowser.network_cause import NetworkCause, classify
 from metabrowser.paths_safe import register_root_callback
 from metabrowser.repository_context import RepositoryContext
 from metabrowser.source import (
@@ -204,6 +214,21 @@ STORE_PROBE_WAIT_S: Final = 3.0
 # The cost would allow a shorter interval; five minutes is the "every few minutes" the
 # owner asked for, and the fetch a returning page's first ask starts takes a second or two.
 STORE_IDLE_REFRESH_S: Final = 300.0
+# Upper bounds for jittered exponential backoff on repeated StoreSession offline failures (R25).
+STORE_FAILURE_BACKOFF_CAP_S: Final = 600.0
+STORE_IDLE_BACKOFF_CAP_S: Final = 1800.0
+
+# Map RefreshResult outcomes to NetworkCause for ConnectivityCoordinator updates.
+_OUTCOME_CAUSE: Final[Mapping[str, NetworkCause]] = {
+    "network_unreachable": "network_unreachable",
+    "network_error": "connect_failed",
+    "connection_interrupted": "connection_reset",
+    "timed_out": "connect_timeout",
+    "tls_failed": "tls_failed",
+    "proxy_auth_required": "proxy_auth_required",
+    "server_error": "server_error",
+    "rate_limited": "rate_limited",
+}
 
 type StartedOrJoined = Literal["started", "joined"]
 # How a visible page's own ask was answered (:meth:`MirrorSession.page_ask`): the fetch
@@ -1354,11 +1379,16 @@ class StoreSession:
         window_s: float = FRESHNESS_WINDOW_S,
         follow_elsewhere: bool = False,
         store_turn: StoreTurn | None = None,
+        connectivity: ConnectivityCoordinator | None = None,
     ) -> None:
         self.mirror = mirror
         self._coordinator = coordinator
         self._window_s = window_s
         self._follow_elsewhere = follow_elsewhere
+        self._connectivity = connectivity if connectivity is not None else current_connectivity()
+        self._seen_recovery_epoch = (
+            self._connectivity.recovery_epoch if self._connectivity is not None else 0
+        )
         self._recorded = RecordedFreshness(None, None, None, None)
         self._last_result: RefreshResult | None = None
         # The record as last observed when that result was set, to break a tie.
@@ -1369,16 +1399,23 @@ class StoreSession:
         # until a fetch brings one back, which a pull request's own fetch does.
         self._swept: set[str] = set()
         self._store_turn = store_turn if store_turn is not None else StoreTurn()
-        # Probes of the served branch at its origin (:meth:`page_ask`), on the monotonic
-        # clock: the one running, when one last started, when one last failed, and the
-        # origin's tip the last probe started a fetch for, and when.
+        # Probes of the served branch at its origin (:meth:`page_ask`), kept on both
+        # monotonic and wall clocks so macOS sleep advances holds cleanly (R7).
         self._probe_task: asyncio.Task[ProbeEnd] | None = None
         self._probe_attempt: float | None = None
         self._probe_failed: float | None = None
+        self._probe_failed_wall: float | None = None
         self._probe_fetched: tuple[str | None, float] | None = None
-        # When a fetch of the mirror last ended, and when one last failed.
+        # When a fetch of the mirror last ended, when one last failed, and the current
+        # failure backoff duration (exponential with jitter on repeated failures, R25).
         self._fetch_ended: float | None = None
+        self._fetch_ended_wall: float | None = None
         self._fetch_failed: float | None = None
+        self._fetch_failed_wall: float | None = None
+        self._fetch_hold_s: float = 0.0
+        self._idle_hold_s: float = STORE_IDLE_REFRESH_S
+        self._consecutive_failures: int = 0
+        self._idle_wake = asyncio.Event()
         # Whether the fetch running is the idle one (:meth:`run_idle_refresh`), which no
         # reader waits for until a request joins it.
         self._idle_fetch = False
@@ -1390,6 +1427,76 @@ class StoreSession:
         # Whether the fetch running is one no reader asked for, the idle one or a visible
         # page's once a window, which status reports as ``refresh_quiet``.
         self._quiet_fetch = False
+
+    def _coord(self) -> ConnectivityCoordinator | None:
+        return self._connectivity or current_connectivity()
+
+    def _wall_time(self) -> float:
+        coord = self._coord()
+        if coord is not None:
+            return coord.now_epoch()
+        return _now_utc().timestamp()
+
+    def _is_manual_offline(self) -> bool:
+        coord = self._coord()
+        if coord is not None:
+            return coord.manual_offline
+        return is_manual_offline()
+
+    def _origin_host(self) -> str | None:
+        raw = getattr(self.mirror, "canonical_origin", None) or self.mirror.display.origin
+        parsed = host_port_from_url(raw) if isinstance(raw, str) else None
+        return parsed[0] if parsed is not None else None
+
+    def _clear_failure_holds(self) -> None:
+        self._fetch_failed = None
+        self._fetch_failed_wall = None
+        self._fetch_hold_s = 0.0
+        self._idle_hold_s = STORE_IDLE_REFRESH_S
+        self._consecutive_failures = 0
+        self._probe_failed = None
+        self._probe_failed_wall = None
+
+    def _sync_connectivity(self) -> None:
+        coord = self._coord()
+        if coord is None:
+            return
+        epoch = coord.recovery_epoch
+        if epoch != self._seen_recovery_epoch:
+            self._seen_recovery_epoch = epoch
+            self._clear_failure_holds()
+            self._probe_fetched = None
+            self._fetch_ended = None
+            self._fetch_ended_wall = None
+            self._idle_not_before = None
+
+    def _record_failure_hold(self, at: float) -> None:
+        self._consecutive_failures += 1
+        self._fetch_failed = at
+        self._fetch_failed_wall = self._wall_time()
+        if self._consecutive_failures == 1:
+            self._fetch_hold_s = self._window_s
+            self._idle_hold_s = STORE_IDLE_REFRESH_S
+        else:
+            self._fetch_hold_s = jittered_backoff(
+                self._window_s,
+                self._consecutive_failures,
+                cap_s=STORE_FAILURE_BACKOFF_CAP_S,
+            )
+            self._idle_hold_s = jittered_backoff(
+                STORE_IDLE_REFRESH_S,
+                self._consecutive_failures,
+                cap_s=STORE_IDLE_BACKOFF_CAP_S,
+            )
+
+    def _should_defer_auto(self) -> bool:
+        if self._is_manual_offline():
+            return True
+        coord = self._coord()
+        host = self._origin_host()
+        if coord is not None and host is not None:
+            return coord.should_defer(host, retry=False) is not None
+        return False
 
     # ── What a served pin adds ──────────────────────────────────
 
@@ -1568,9 +1675,31 @@ class StoreSession:
     # ── A visible page's own asks ───────────────────────────────
 
     def _fetch_held(self, at: float) -> bool:
-        """Whether a fetch failed within a freshness window of *at*, so none is retried."""
+        """Whether a fetch failed inside the active backoff window of *at*, honoring wall-clock wake drift."""
 
-        return self._fetch_failed is not None and at - self._fetch_failed <= self._window_s
+        self._sync_connectivity()
+        if self._fetch_failed is None:
+            return False
+        mono_elapsed = max(0.0, at - self._fetch_failed)
+        wall_elapsed = (
+            max(0.0, self._wall_time() - self._fetch_failed_wall)
+            if self._fetch_failed_wall is not None
+            else 0.0
+        )
+        hold_s = self._fetch_hold_s if self._fetch_hold_s > 0 else self._window_s
+        return max(mono_elapsed, wall_elapsed) <= hold_s
+
+    def _probe_held(self, at: float) -> bool:
+        self._sync_connectivity()
+        if self._probe_failed is None:
+            return False
+        mono_elapsed = max(0.0, at - self._probe_failed)
+        wall_elapsed = (
+            max(0.0, self._wall_time() - self._probe_failed_wall)
+            if self._probe_failed_wall is not None
+            else 0.0
+        )
+        return max(mono_elapsed, wall_elapsed) <= self._window_s
 
     def _probe_running(self) -> bool:
         return self._probe_task is not None and not self._probe_task.done()
@@ -1591,9 +1720,11 @@ class StoreSession:
             return None
         if self.refreshing() or self._probe_running() or self._fetch_held(at):
             return None
-        if self._probe_failed is not None and at - self._probe_failed <= self._window_s:
+        if self._probe_held(at):
             return None
         if self._probe_attempt is not None and at - self._probe_attempt < STORE_PROBE_FLOOR_S:
+            return None
+        if self._should_defer_auto():
             return None
         return ref
 
@@ -1613,6 +1744,9 @@ class StoreSession:
         mirror starts is quiet (``refresh_quiet``).
         """
 
+        self._sync_connectivity()
+        if self._is_manual_offline():
+            return "not_due"
         at = _monotonic()
         if self.refreshing():
             if self._coordinator.running(self.mirror.key):
@@ -1620,6 +1754,8 @@ class StoreSession:
                 self._join_running(quiet=True)
             return "joined"
         if self._mirror_stale(_now_utc()) and not self._fetch_held(at):
+            if self._should_defer_auto():
+                return "not_due"
             # Nobody asked for this one, so status reports it as quiet.
             return self._refresh_mirror(companion_stale=False, quiet=True)
         ref = self._probe_ref(at)
@@ -1649,15 +1785,28 @@ class StoreSession:
         self._probe_attempt = at
         try:
             tip = await self.mirror.origin_tip(ref)
-        except Exception:
+        except Exception as exc:
             # Nothing waits on a probe but the page's freshness, so any failure only holds
             # the next one for a window.
             log.debug("could not probe %s at the origin", ref, exc_info=True)
             # From when it failed, not when it began: one that ran to its deadline would
             # otherwise use up half the hold before it was set.
             self._probe_failed = _monotonic()
+            self._probe_failed_wall = self._wall_time()
+            coord = self._coord()
+            host = self._origin_host()
+            if coord is not None and host is not None:
+                cause_exc = exc.__cause__
+                detail = str(getattr(cause_exc, "stderr_summary", "") or cause_exc or "")
+                cause = classify(detail) if detail else None
+                coord.record_failure(host, cause or "connect_failed")
             return "failed"
         self._probe_failed = None
+        self._probe_failed_wall = None
+        coord = self._coord()
+        host = self._origin_host()
+        if coord is not None and host is not None:
+            coord.record_success(host)
         held = self._observed_tip()
         if held is None or held[0] != ref:
             # The pin moved to another ref while the origin was asked.
@@ -1700,17 +1849,28 @@ class StoreSession:
 
         Due once the last fetch, this process's or another's as the store's record has it,
         is older than :data:`STORE_IDLE_REFRESH_S`, and no fetch of this process ended
-        within that long either, so one that failed is tried again only then. An idle
-        fetch a reader's job stopped is tried again a freshness window later.
+        within the active idle interval either (exponentially backed off with jitter on
+        repeated offline failures, R25, and cleared on sleep/wake drift or recovery, R7).
+        An idle fetch a reader's job stopped is tried again a freshness window later.
         """
 
+        self._sync_connectivity()
         waits = [0.0]
         fetched = self.last_fetch_at()
         moment = _parse_timestamp(fetched) if fetched is not None else None
         if moment is not None:
             waits.append(STORE_IDLE_REFRESH_S - (_now_utc() - moment).total_seconds())
         if self._fetch_ended is not None:
-            waits.append(STORE_IDLE_REFRESH_S - (at - self._fetch_ended))
+            mono_elapsed = max(0.0, at - self._fetch_ended)
+            wall_elapsed = (
+                max(0.0, self._wall_time() - self._fetch_ended_wall)
+                if self._fetch_ended_wall is not None
+                else 0.0
+            )
+            interval = (
+                self._idle_hold_s if self._consecutive_failures >= 2 else STORE_IDLE_REFRESH_S
+            )
+            waits.append(interval - max(mono_elapsed, wall_elapsed))
         if self._idle_not_before is not None:
             waits.append(self._idle_not_before - at)
         return max(waits)
@@ -1722,20 +1882,54 @@ class StoreSession:
         asks keep the mirror newer than this, so the timer finds nothing due while one is
         open. When the fetch is due, the store's record is read again first, so another
         process's fetch is followed, and the served branch with it, rather than repeated.
+        Under ``manual_offline``, sleeps quietly until manual offline is disabled; wakes
+        immediately when :class:`~metabrowser.connectivity.ConnectivityCoordinator` signals
+        recovery or host wake.
         """
 
-        while True:
-            await asyncio.sleep(max(self._idle_due_in(_monotonic()), IDLE_CHECK_FLOOR_S))
-            try:
-                if self.refreshing():
+        loop = asyncio.get_running_loop()
+        coord = self._coord()
+        unsubscribe: Callable[[], None] | None = None
+        if coord is not None:
+
+            def _on_connectivity(event: ConnectivityEvent) -> None:
+                if event.kind not in {"recovered", "wake", "manual_offline", "hint"}:
+                    return
+                if not loop.is_closed():
+                    with contextlib.suppress(RuntimeError):
+                        loop.call_soon_threadsafe(self._idle_wake.set)
+
+            unsubscribe = coord.subscribe(_on_connectivity)
+        try:
+            while True:
+                self._idle_wake.clear()
+                if self._is_manual_offline():
+                    await self._idle_wake.wait()
                     continue
-                await self.observe()
-                if self._idle_due_in(_monotonic()) <= 0 and not self.refreshing():
-                    self.request_idle_refresh()
-            except Exception:
-                log.warning("the idle refresh could not check the served mirror", exc_info=True)
-                # As after a fetch that failed: nothing again until the interval has passed.
-                self._fetch_ended = _monotonic()
+                wait = max(self._idle_due_in(_monotonic()), IDLE_CHECK_FLOOR_S)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._idle_wake.wait(), timeout=wait)
+                if self._is_manual_offline():
+                    continue
+                try:
+                    if self.refreshing():
+                        continue
+                    await self.observe()
+                    if (
+                        self._idle_due_in(_monotonic()) <= 0
+                        and not self.refreshing()
+                        and not self._should_defer_auto()
+                    ):
+                        self.request_idle_refresh()
+                except Exception:
+                    log.warning("the idle refresh could not check the served mirror", exc_info=True)
+                    # As after a fetch that failed: nothing again until the interval has passed.
+                    now_mono = _monotonic()
+                    self._fetch_ended = now_mono
+                    self._fetch_ended_wall = self._wall_time()
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
 
     def request_idle_refresh(self) -> StartedOrJoined:
         """Start the fetch no reader waits for, or join the one running.
@@ -1804,6 +1998,7 @@ class StoreSession:
                 self._idle_not_before = _monotonic() + self._window_s
             else:
                 self._fetch_ended = _monotonic()
+                self._fetch_ended_wall = self._wall_time()
                 self._set_result(cancelled)
             raise
         except Exception as exc:
@@ -1814,15 +2009,30 @@ class StoreSession:
         if result.outcome not in _UNHELD_OUTCOMES:
             span.note_failure(result.outcome)
         self._idle_fetch = False
-        self._fetch_ended = _monotonic()
-        self._fetch_failed = None if result.outcome in _UNHELD_OUTCOMES else self._fetch_ended
-        if result.outcome not in _FETCHED_OUTCOMES:
+        now_mono = _monotonic()
+        self._fetch_ended = now_mono
+        self._fetch_ended_wall = self._wall_time()
+        coord = self._coord()
+        host = self._origin_host()
+        if result.outcome in _FETCHED_OUTCOMES:
+            self._clear_failure_holds()
+            self._last_success_at = result.at
+            if coord is not None and host is not None:
+                coord.record_success(host)
+        elif result.outcome in _UNHELD_OUTCOMES:
+            self._fetch_failed = None
+            self._fetch_failed_wall = None
+            self._probe_fetched = None
+        else:
+            self._record_failure_hold(now_mono)
             # The fetch a probe started did not run, so it holds no probe of that tip.
             self._probe_fetched = None
+            if coord is not None and host is not None:
+                cause = _OUTCOME_CAUSE.get(result.outcome)
+                if cause is not None:
+                    coord.record_failure(host, cause)
         self._swept.update(result.swept)
         self._set_result(result)
-        if result.outcome in _FETCHED_OUTCOMES:
-            self._last_success_at = result.at
         # Another process's refresh is the fetch a waiting selection needs; follow it.
         following = result.outcome == "refreshing_elsewhere" and self._follow_elsewhere
         if not following:
@@ -1867,8 +2077,24 @@ class StoreSession:
         except Exception:
             log.warning("could not observe the mirror after another refresh", exc_info=True)
         outcome = followed_outcome(self._recorded, baseline=baseline, since=busy.at, ended=ended)
-        self._fetch_ended = _monotonic()
-        self._fetch_failed = None if outcome in _UNHELD_OUTCOMES else self._fetch_ended
+        now_mono = _monotonic()
+        self._fetch_ended = now_mono
+        self._fetch_ended_wall = self._wall_time()
+        coord = self._coord()
+        host = self._origin_host()
+        if outcome in _FETCHED_OUTCOMES:
+            self._clear_failure_holds()
+            if coord is not None and host is not None:
+                coord.record_success(host)
+        elif outcome in _UNHELD_OUTCOMES:
+            self._fetch_failed = None
+            self._fetch_failed_wall = None
+        else:
+            self._record_failure_hold(now_mono)
+            if coord is not None and host is not None:
+                cause = _OUTCOME_CAUSE.get(outcome)
+                if cause is not None:
+                    coord.record_failure(host, cause)
         await self._after_fetch(outcome)
         if ended and self._last_result is busy:
             self._last_result = None
@@ -1895,6 +2121,7 @@ class MirrorSession(StoreSession):
         pull_requests: PullRequestSet | None = None,
         store_turn: StoreTurn | None = None,
         owns: Callable[[GitRevisionSubject], bool] | None = None,
+        connectivity: ConnectivityCoordinator | None = None,
     ) -> None:
         super().__init__(
             mirror,
@@ -1902,6 +2129,7 @@ class MirrorSession(StoreSession):
             window_s=window_s,
             follow_elsewhere=follow_elsewhere,
             store_turn=store_turn,
+            connectivity=connectivity,
         )
         self._owns = owns
         self.pull_requests = pull_requests
@@ -2176,18 +2404,27 @@ class MirrorSession(StoreSession):
 
         A page asks for this by itself when it opens a commit's address, and a link in
         served content can send a reader to any address, so that request fetches only
-        what is older than :data:`FRESHNESS_WINDOW_S`: ``"fresh"`` says the mirror was
-        fetched inside the window and no fetch of it was started. *retry* is a reader's
-        own click, and always fetches, the pull request's record among it. The answer says
-        how the pull request's refresh was answered too, since a full queue can refuse it
-        while the mirror is fetched.
+        what is older than :data:`FRESHNESS_WINDOW_S` and honors failure holds and
+        :class:`~metabrowser.connectivity.ConnectivityCoordinator` deferral (R21):
+        ``"fresh"`` says no mirror fetch was started. *retry* is a reader's own click and
+        bypasses auto-detected holds (still honoring explicit ``manual_offline``). The
+        answer says how the pull request's refresh was answered too, since a full queue
+        can refuse it while the mirror is fetched.
         """
 
+        self._sync_connectivity()
+        if self._is_manual_offline():
+            return CommitFetchAnswer("fresh", None)
         now = _now_utc()
+        at = _monotonic()
+        running = self._coordinator.running(self.mirror.key)
+        deferred = False
+        if not retry and not running:
+            deferred = self._fetch_held(at) or self._should_defer_auto()
         pull_refresh: PullJobStart | None = None
-        if retry or self._companion_stale(now):
+        if retry or (not deferred and self._companion_stale(now)):
             pull_refresh = self.request_companion_refresh("record" if retry else "due")
-        if retry or self._mirror_stale(now) or self._coordinator.running(self.mirror.key):
+        if retry or running or (not deferred and self._mirror_stale(now)):
             return CommitFetchAnswer(self._refresh_mirror(companion_stale=False), pull_refresh)
         return CommitFetchAnswer("fresh", pull_refresh)
 
@@ -2670,6 +2907,7 @@ async def lifespan_refresh(app: Any) -> AsyncGenerator[None]:
     idle: asyncio.Task[None] | None = None
     try:
         if config is not None and _served_revision() is not None:
+            connectivity = connectivity_coordinator(app) or current_connectivity()
             session = MirrorSession(
                 config.mirror,
                 coordinator,
@@ -2677,6 +2915,7 @@ async def lifespan_refresh(app: Any) -> AsyncGenerator[None]:
                 pending_selection=config.pending_selection,
                 fetch_on_miss=config.serving,
                 pull_requests=config.pull_requests,
+                connectivity=connectivity,
             )
             if config.pull_request is not None:
                 await session.attend(config.pull_request)
@@ -2685,11 +2924,14 @@ async def lifespan_refresh(app: Any) -> AsyncGenerator[None]:
             except Exception:
                 log.warning("could not read the served mirror's freshness", exc_info=True)
             app.state.source_mirror = session
+            manual_offline = (
+                connectivity.manual_offline if connectivity is not None else is_manual_offline()
+            )
             # A one-shot command fetches for a waiting selection only when it asks for a
-            # refresh; a server fetches for it at once.
-            if config.pending_selection is not None and config.serving:
+            # refresh; a server fetches for it at once unless manual offline is active.
+            if config.pending_selection is not None and config.serving and not manual_offline:
                 session.start_pending_selection()
-            elif config.serving and session.is_stale():
+            elif config.serving and not manual_offline and session.is_stale():
                 session.request_refresh()
             if config.serving:
                 # A one-shot command fetches only what it asks for; a server keeps its
@@ -2724,6 +2966,8 @@ __all__ = [
     "MAX_CONCURRENT_REFRESHES",
     "MAX_FIRST_IN_A_ROW",
     "MAX_PULL_JOBS",
+    "STORE_FAILURE_BACKOFF_CAP_S",
+    "STORE_IDLE_BACKOFF_CAP_S",
     "STORE_IDLE_REFRESH_S",
     "STORE_PROBE_FLOOR_S",
     "STORE_PROBE_S",

@@ -1955,3 +1955,120 @@ def test_missing_commit_reports_fetch_failed_when_waited_companion_fails_offline
 
     assert asyncio.run(scenario("network_error")) == "fetch_failed:network_error"
     assert asyncio.run(scenario("succeeded")) == "not_found"
+
+
+def test_r21_r25_r7_commit_fetch_backoff_wake_drift_and_manual_offline(
+    origin: _Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R21: automatic request_commit_fetch honors _fetch_held and ConnectivityCoordinator;
+    R25: repeated StoreSession offline failures back off exponentially;
+    R7: DualClock.sleep_wake(3600) clears holds immediately;
+    --offline: lifespan_refresh skips startup fetch and refresh route stays idle."""
+
+    from metabrowser.connectivity import ConnectivityCoordinator
+    from tests.fault_injector import DualClock
+
+    clock = DualClock(start_wall=datetime(2026, 12, 25, 12, 0, tzinfo=UTC), start_monotonic=1000.0)
+    coord = ConnectivityCoordinator(
+        manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+    )
+
+    class _FailingMirror:
+        key = "store-r21"
+        canonical_origin = "https://github.com/octo/demo"
+        display = MirrorDisplay("demo", "https://github.com/octo/demo", "~/repos/demo")
+
+        def __init__(self) -> None:
+            self.refreshes = 0
+
+        async def open_selection(
+            self, *, ref: str | None, oid: str | None, keep_refs: tuple[str, ...] = ()
+        ) -> GitRevisionSubject:
+            raise AssertionError("unused")
+
+        async def open_exact_revision(
+            self, oid: str, *, ref: str | None = None
+        ) -> GitRevisionSubject:
+            raise AssertionError("unused")
+
+        async def refresh(self) -> RefreshResult:
+            self.refreshes += 1
+            return RefreshResult("network_unreachable", _FUTURE)
+
+        async def origin_tip(self, ref: str) -> str | None:
+            raise OriginProbeError("offline")
+
+        async def recorded_freshness(self) -> RecordedFreshness:
+            return RecordedFreshness(_STALE_AT, "acquire", "succeeded", _STALE_AT)
+
+        async def ref_tip(self, ref: str) -> str | None:
+            return None
+
+        async def ref_tips(self, refs: Sequence[str]) -> dict[str, str]:
+            return {}
+
+        async def default_ref(self) -> str | None:
+            return None
+
+        async def list_refs(
+            self, kind: RefKind, *, default_ref: str | None
+        ) -> tuple[MirrorRef, ...]:
+            return ()
+
+        async def refresh_running_elsewhere(self) -> bool:
+            return False
+
+        def repository_context(
+            self, *, revision: str, branch: str | None
+        ) -> RepositoryContext | None:
+            return None
+
+    async def scenario() -> None:
+        monkeypatch.setattr("metabrowser.mirror_refresh._monotonic", clock.monotonic)
+        monkeypatch.setattr("metabrowser.mirror_refresh._now_utc", clock.now)
+        rc = RefreshCoordinator()
+        mirror = _FailingMirror()
+        session = MirrorSession(mirror, rc, fetch_on_miss=True, connectivity=coord)
+        try:
+            await session.observe()
+            # First failure sets 1x window hold (60 s) and marks host offline.
+            assert session.request_commit_fetch(retry=False).refresh == "started"
+            await rc.drain(timeout_s=5)
+            assert mirror.refreshes == 1
+            assert session._fetch_held(clock.monotonic()) is True  # pyright: ignore[reportPrivateUsage]
+            # R21: automatic commit fetch honors _fetch_held -> "fresh" with zero spawns!
+            assert session.request_commit_fetch(retry=False).refresh == "fresh"
+            assert mirror.refreshes == 1
+
+            # Explicit retry=True bypasses auto-detected hold -> 2nd failure triggers exponential backoff.
+            assert session.request_commit_fetch(retry=True).refresh == "started"
+            await rc.drain(timeout_s=5)
+            assert mirror.refreshes == 2
+            assert session._fetch_hold_s > FRESHNESS_WINDOW_S  # pyright: ignore[reportPrivateUsage]
+
+            # R7: sleep_wake(3600) clears holds immediately despite frozen monotonic clock!
+            clock.sleep_wake(3600.0)
+            assert session._fetch_held(clock.monotonic()) is False  # pyright: ignore[reportPrivateUsage]
+            assert coord.recovery_epoch == 1
+
+            # manual_offline blocks even retry=True!
+            coord.set_manual_offline(True)
+            assert session.request_commit_fetch(retry=True).refresh == "fresh"
+            assert mirror.refreshes == 2
+        finally:
+            await rc.aclose()
+
+    asyncio.run(scenario())
+
+    # Serve a stale mirror under manual_offline: lifespan_refresh MUST NOT fetch on startup.
+    _backdate_last_fetch(origin.path.parent, origin)
+    result = _serve(origin.url)
+    assert result.exit_code == 0, result.output
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    with TestClient(server.app) as client:
+        status = client.get("/api/source/status").json()
+        assert status["refreshing"] is False
+        assert status["last_fetch_at"] == _STALE_AT
+        refresh_resp = _post(client, "/api/source/refresh")
+        assert refresh_resp.status_code == 200
+        assert refresh_resp.json()["refresh"] == "not_due"

@@ -73,6 +73,13 @@ from metabrowser.checkout_revisions import (
     checkout_revisions,
 )
 from metabrowser.checkout_store import CheckoutStore, OriginStore, checkout_store
+from metabrowser.connectivity import (
+    ConnectivityCoordinator,
+    ConnectivityHint,
+    connectivity_coordinator,
+    current_connectivity,
+    is_manual_offline,
+)
 from metabrowser.content_errors import ContentReadError, content_error_wire
 from metabrowser.git.process import GitError, GitLocation
 from metabrowser.git.ref_state import owned_ref_state, ref_state
@@ -1176,6 +1183,19 @@ async def api_source_refresh(request: Request) -> JSONResponse:
             {"refresh": started, **pulled, "status": dict(status)},
             status_code=202 if accepted else 200,
         )
+    coord = connectivity_coordinator(request.app) or current_connectivity()
+    manual_offline = coord.manual_offline if coord is not None else is_manual_offline()
+    if manual_offline:
+        if for_commit:
+            pulled["pull_refresh"] = None
+            return JSONResponse(
+                {"refresh": "fresh", **pulled, "status": dict(source_status(mirror))},
+                status_code=200,
+            )
+        return JSONResponse(
+            {"refresh": "not_due", "status": dict(source_status(mirror))},
+            status_code=200,
+        )
     if for_commit:
         fetch = mirror.request_commit_fetch(retry=retry)
         started: str = fetch.refresh
@@ -1846,12 +1866,87 @@ def _served_pin() -> str | None:
     return pin.commit_oid if pin is not None else ""
 
 
+# Bounded reason string length on ``POST /api/source/connectivity``.
+_CONNECTIVITY_MAX_REASON_CHARS: Final = 256
+
+
+class _ConnectivityHintBody(NamedTuple):
+    hint: ConnectivityHint | None
+    constrained: bool | None
+    manual_offline: bool | None
+    reason: str | None
+
+
+def _connectivity_request(body: dict[str, Any]) -> _ConnectivityHintBody:
+    """Validate the JSON body for ``POST /api/source/connectivity``."""
+
+    unknown = sorted(set(body) - {"hint", "constrained", "manual_offline", "reason"})
+    if unknown:
+        raise _BadRequestError(
+            'a connectivity request names only "hint", "constrained", "manual_offline", and "reason"'
+        )
+    raw_hint = body.get("hint")
+    if raw_hint is not None and raw_hint not in ("online", "offline"):
+        raise _BadRequestError('"hint" must be "online", "offline", or null')
+    raw_constrained = body.get("constrained")
+    if raw_constrained is not None and not isinstance(raw_constrained, bool):
+        raise _BadRequestError('"constrained" must be true, false, or null')
+    raw_manual = body.get("manual_offline")
+    if raw_manual is not None and not isinstance(raw_manual, bool):
+        raise _BadRequestError('"manual_offline" must be true, false, or null')
+    raw_reason = body.get("reason")
+    if raw_reason is not None and (
+        not isinstance(raw_reason, str) or len(raw_reason) > _CONNECTIVITY_MAX_REASON_CHARS
+    ):
+        raise _BadRequestError(
+            f'"reason" must be a string of at most {_CONNECTIVITY_MAX_REASON_CHARS} characters'
+        )
+    return _ConnectivityHintBody(
+        hint=raw_hint,
+        constrained=raw_constrained,
+        manual_offline=raw_manual,
+        reason=raw_reason,
+    )
+
+
+async def api_source_connectivity(request: Request) -> JSONResponse:
+    """``POST /api/source/connectivity`` — update or inspect upstream connectivity state.
+
+    Valid on every server mode (plain folder, repository checkout, and cloud mirror).
+    Accepts optional ``hint`` (``"online"`` | ``"offline"``), ``constrained`` (bool),
+    ``manual_offline`` (bool), and ``reason`` (short string), updates the app-scoped
+    :class:`~metabrowser.connectivity.ConnectivityCoordinator`, triggers single-canary
+    probes for previously failing hosts on ``"online"``, and returns ``200`` with the
+    updated snapshot. Invalid bodies return ``400`` (``invalid_request``).
+    """
+
+    try:
+        parsed = _connectivity_request(await _json_object(request))
+    except _BadRequestError as exc:
+        return _error(str(exc), "invalid_request", exc.status_code)
+    coord = connectivity_coordinator(request.app) or current_connectivity()
+    if coord is None:
+        coord = ConnectivityCoordinator()
+        request.app.state.connectivity = coord
+    previously_failing = coord.failing_hosts() if parsed.hint == "online" else ()
+    snapshot = coord.apply_hint(
+        hint=parsed.hint,
+        constrained=parsed.constrained,
+        manual_offline=parsed.manual_offline,
+        reason=parsed.reason,
+    )
+    if parsed.hint == "online" and not coord.manual_offline and previously_failing:
+        coord.schedule_canary_probes(previously_failing)
+    return JSONResponse(snapshot, status_code=200)
+
+
 SOURCE_ROUTES = [
     Route("/api/source/status", api_source_status),
     Route("/api/source/refs", api_source_refs),
     Route("/api/source/refresh", api_source_refresh, methods=["POST"]),
     Route("/api/source/pin", api_source_pin, methods=["POST"]),
     Route("/api/source/link", api_source_link, methods=["POST"]),
+    Route("/api/source/connectivity", api_source_connectivity, methods=["POST"]),
 ]
 
 
@@ -1869,6 +1964,7 @@ __all__ = [
     "SourceRefs",
     "SourceStatus",
     "WorkingTree",
+    "api_source_connectivity",
     "api_source_pin",
     "api_source_refresh",
     "api_source_refs",

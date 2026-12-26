@@ -980,9 +980,14 @@
         return true;
       }
       const view = deps.address();
-      const response = await deps.request("POST", PIN_ROUTE, {
-        body: view === null ? { ref } : { ref, view },
-      });
+      const response = await deps.operations.withRequestDeadline(
+        (signal) =>
+          deps.request("POST", PIN_ROUTE, {
+            body: view === null ? { ref } : { ref, view },
+            signal,
+          }),
+        { owner: lifetime.signal, timeoutMs: deps.timeoutMs },
+      );
       if (disposed) {
         return null;
       }
@@ -1598,7 +1603,10 @@
                 body?.status
               ) {
                 // The refresh is for the repository. Read its effect for this document's URL.
-                const scoped = await fetch(STATUS_ROUTE, { cache: "no-store" });
+                const scoped = await fetch(STATUS_ROUTE, {
+                  cache: "no-store",
+                  signal: options.signal,
+                });
                 body.status = scoped.ok ? await scoped.json() : null;
               }
             } catch {

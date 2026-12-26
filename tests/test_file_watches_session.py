@@ -113,16 +113,19 @@ def test_a_container_reads_its_children_once_a_window_one_read_at_a_time(
 
     steps = scenarios[CONTAINER]
     burst = _step(steps, "its file changes three times in a burst: one read is due")
-    assert (_children_reads(burst), burst["after"]["timers"]) == (0, ["10000 ms", "300 ms"])
+    assert (_children_reads(burst), burst["after"]["timers"]) == (
+        0,
+        ["10000 ms", "300 ms", "35000 ms"],
+    )
     read = _step(steps, "the window ends: the children read once and drawn again")
     assert _children_reads(read) == 1
     assert _drawn(read) == ["tree: app.db's children drawn: users | orders | items"]
     same = _step(steps, "a change that leaves the children as they were: read, not drawn")
     assert (_children_reads(same), _drawn(same)) == (1, [])
     slow = _step(steps, "a change while a slow read runs: it waits for that read")
-    assert (_children_reads(slow), slow["after"]["timers"]) == (1, ["10000 ms"])
+    assert (_children_reads(slow), slow["after"]["timers"]) == (1, ["10000 ms", "35000 ms"])
     answered = _step(steps, "the slow read answers and is drawn: one more read is due")
-    assert answered["after"]["timers"] == ["10000 ms", "300 ms"]
+    assert answered["after"]["timers"] == ["10000 ms", "35000 ms", "300 ms"]
     assert (
         _children_reads(
             _step(steps, "the next window ends: the children read again, unchanged since")

@@ -59,12 +59,15 @@ from metabrowser.builtin_plugins.github.gh import (
     GhError,
     GhTokenRefusedError,
     GhUnavailableError,
+    _gh_hosts_path,
     gh_active_account,
     gh_executable,
     gh_version,
     replace_token_step,
 )
 from metabrowser.cache.providers import ProviderStatus
+from metabrowser.connectivity import current_connectivity, is_manual_offline
+from metabrowser.network_cause import GITHUB_API_HOST
 from metabrowser.tool_install import Remedy, install_method
 
 # `gh auth status --active --hostname github.com --json hosts` asks GitHub about the
@@ -114,6 +117,8 @@ _REMEDY_TEXT: Final[dict[str, str]] = {
 # reused only while these and the gh found on PATH are the same. Only whether a token
 # variable is set is compared, never its value.
 _CONFIGURATION_ENV: Final = ("HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR")
+_HOSTS_FILE_MAX_BYTES: Final = 64 * 1024
+_LOGIN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
 
 type GithubStatusState = Literal[
     "ok",
@@ -308,12 +313,133 @@ def _refused(path: str | None, exc: GhError) -> GithubStatus:
     return GithubStatus("gh_failed", unexplained, REPORT_COMMAND, gh_path=path)
 
 
+def _unquote_yaml_scalar(value: str) -> str:
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {"'", '"'}:
+        return text[1:-1]
+    if " #" in text:
+        text = text.split(" #", 1)[0].rstrip()
+    return text
+
+
+def _saved_hosts_login() -> str | None:
+    """Read only the saved github.com login from ``gh``'s ``hosts.yml``; never read tokens."""
+
+    hosts_path = _gh_hosts_path()
+    if hosts_path is None:
+        return None
+    try:
+        fd = os.open(hosts_path, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if st.st_size > _HOSTS_FILE_MAX_BYTES:
+            return None
+        raw = os.read(fd, _HOSTS_FILE_MAX_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(raw) > _HOSTS_FILE_MAX_BYTES:
+        return None
+    in_host = False
+    host_indent = -1
+    in_users = False
+    users_indent = -1
+    user_entry_indent: int | None = None
+    users_found: list[str] = []
+    for raw_line in raw.decode("utf-8", errors="replace").splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if indent == 0:
+            key, sep, _ = stripped.partition(":")
+            in_host = bool(sep) and _unquote_yaml_scalar(key) == GH_HOSTNAME
+            host_indent = 0 if in_host else -1
+            in_users = False
+            users_indent = -1
+            user_entry_indent = None
+            continue
+        if not in_host or indent <= host_indent:
+            in_host = False
+            in_users = False
+            continue
+        if in_users:
+            if indent <= users_indent:
+                in_users = False
+            else:
+                if user_entry_indent is None:
+                    user_entry_indent = indent
+                if indent == user_entry_indent:
+                    key, sep, _ = stripped.partition(":")
+                    if sep:
+                        candidate = _unquote_yaml_scalar(key)
+                        if _LOGIN.match(candidate):
+                            users_found.append(candidate)
+                continue
+        key, sep, rest = stripped.partition(":")
+        if not sep:
+            continue
+        name = _unquote_yaml_scalar(key)
+        if name == "user":
+            candidate = _unquote_yaml_scalar(rest)
+            if _LOGIN.match(candidate):
+                return candidate
+        elif name == "users" and not _unquote_yaml_scalar(rest):
+            in_users = True
+            users_indent = indent
+            user_entry_indent = None
+    return users_found[0] if len(users_found) == 1 else None
+
+
+def _offline_status(path: str, *, manual: bool) -> GithubStatus:
+    """Build a local-only ``network_error`` status without spawning ``gh auth status``."""
+
+    login = _saved_hosts_login()
+    token_source = next((name for name in ENVIRONMENT_TOKENS if os.environ.get(name)), None)
+    if manual:
+        message = (
+            f"gh is signed in as {login}; offline mode skipped checking its token with {GH_HOSTNAME}."
+            if login is not None
+            else f"Offline mode skipped checking GitHub CLI authentication with {GH_HOSTNAME}."
+        )
+    else:
+        message = (
+            f"gh is signed in as {login} but could not check its token: GitHub could not be reached."
+            if login is not None
+            else "GitHub could not be reached to check GitHub CLI authentication."
+        )
+    return GithubStatus(
+        "network_error",
+        message,
+        None,
+        gh_path=path,
+        account=login,
+        token_source=token_source,
+    )
+
+
+def _offline_mode_state() -> tuple[bool, bool, int]:
+    manual = is_manual_offline()
+    coord = current_connectivity()
+    if coord is None:
+        return (manual, False, 0)
+    host = coord.host_state(GITHUB_API_HOST)
+    coord_offline = host.state in {"offline", "manual_offline"}
+    return (manual or coord.manual_offline, coord_offline, host.recovery_epoch)
+
+
 async def _check() -> GithubStatus:
-    """Run ``gh auth status`` once and type what it says."""
+    """Run ``gh auth status`` once and type what it says (local-only when offline)."""
 
     path = gh_executable()
     if path is None:
         return _refused(None, GhUnavailableError())
+    manual, coord_offline, _epoch = _offline_mode_state()
+    if manual or coord_offline:
+        return _offline_status(path, manual=manual)
     try:
         account = await gh_active_account(timeout_s=GH_STATUS_TIMEOUT_S)
     except GhError as exc:
@@ -321,7 +447,7 @@ async def _check() -> GithubStatus:
     return _signed_in(path, account)
 
 
-type _Key = tuple[str | None, ...]
+type _Key = tuple[object, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,7 +475,8 @@ def _key() -> _Key:
     path = gh_executable()
     configuration = tuple(os.environ.get(name) for name in _CONFIGURATION_ENV)
     tokens = tuple("set" if os.environ.get(name) else None for name in ENVIRONMENT_TOKENS)
-    return (path, *configuration, *tokens)
+    offline_state = _offline_mode_state()
+    return (path, *configuration, *tokens, *offline_state)
 
 
 def kept_github_status() -> GithubStatus | None:

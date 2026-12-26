@@ -399,6 +399,9 @@ const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
 // 13–21 ms in Node. Both routes can answer with the capped record. Allow transfer
 // time and the server's intentional CORE_WAIT_TIMEOUT_S and FULL_WAIT_TIMEOUT_S.
 const RECORD_RESPONSE_TIMEOUT_MS = 30_000;
+// Bounded wait for Markdown body/comment renders (`pull-markdown`) so two hung
+// renders can never permanently exhaust `MARKDOWN_CONCURRENCY`.
+export const MARKDOWN_REQUEST_TIMEOUT_MS = 15_000;
 // The repository's list of pull requests, whose scan says which records GitHub changed.
 const CATALOG_REFRESH_ROUTE = "/api/plugin/github/pulls-refresh";
 const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
@@ -480,15 +483,27 @@ export function warmGuide(envelope) {
     return;
   }
   warmingDescriptions.add(key);
-  void fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`)
-    .then(async (response) => {
-      if (response.ok) {
-        const body = await response.json();
-        if (body.record_revision === revision) {
-          rememberRendered(source, number, "body", description, body);
-        }
+  const runWarm = async (/** @type {AbortSignal | undefined} */ signal) => {
+    const response = await fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`, {
+      cache: "no-store",
+      signal,
+    });
+    if (response.ok) {
+      const body = await response.json();
+      if (body.record_revision === revision) {
+        rememberRendered(source, number, "body", description, body);
       }
-    })
+    }
+  };
+  const deadline = globalThis.window?.MetabrowserRequestErrors?.withRequestDeadline;
+  const canDeadline =
+    typeof deadline === "function" &&
+    typeof AbortSignal === "function" &&
+    typeof AbortSignal.timeout === "function" &&
+    typeof AbortSignal.any === "function";
+  void (
+    canDeadline ? deadline(runWarm, { timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS }) : runWarm(undefined)
+  )
     .catch(() => {})
     .finally(() => warmingDescriptions.delete(key));
 }
@@ -3445,7 +3460,12 @@ export function createPullController(deps, options) {
     void (async () => {
       let started = false;
       try {
-        const response = await deps.request("POST", LABELS_REFRESH_ROUTE, { body: {} });
+        const response = await deps.errors.waitForSignal(
+          requests.acknowledge((signal) =>
+            deps.request("POST", LABELS_REFRESH_ROUTE, { body: {}, signal }),
+          ),
+          owner.signal,
+        );
         started = response.status === 202;
       } catch {
         // The chips keep their neutral color; the page's next visit asks again.
@@ -3947,11 +3967,15 @@ export function createPullController(deps, options) {
       const { text, revision } = asked.get(part) ?? { text: null, revision: null };
       const source = envelope?.source ?? null;
       inFlight += 1;
-      void deps
-        .request(
-          "GET",
-          `${MARKDOWN_ROUTE}?number=${options.number}&part=${encodeURIComponent(part)}`,
-          {},
+      void deps.errors
+        .withRequestDeadline(
+          (signal) =>
+            deps.request(
+              "GET",
+              `${MARKDOWN_ROUTE}?number=${options.number}&part=${encodeURIComponent(part)}`,
+              { signal },
+            ),
+          { owner: owner.signal, timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS },
         )
         .then((response) => {
           const body = /** @type {Record<string, any> | null} */ (response.body);
@@ -10813,29 +10837,38 @@ export function mountPullPage(container, ctx, mb) {
         if (method === "POST") {
           headers["content-type"] = "application/json";
         }
-        const response = await fetch(route, {
-          method,
-          headers,
-          cache: "no-store",
-          body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: options.signal ?? listening.signal,
-        });
-        let decoded = null;
-        if (response.status !== 304) {
-          try {
-            decoded = await mb.perf.measureAsync("githubPull:decode", () => response.json(), {
-              route: route.split("?")[0],
-            });
-          } catch {
-            decoded = null;
+        const send = async (/** @type {AbortSignal} */ requestSignal) => {
+          const response = await fetch(route, {
+            method,
+            headers,
+            cache: "no-store",
+            body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+            signal: requestSignal,
+          });
+          let decoded = null;
+          if (response.status !== 304) {
+            try {
+              decoded = await mb.perf.measureAsync("githubPull:decode", () => response.json(), {
+                route: route.split("?")[0],
+              });
+            } catch {
+              decoded = null;
+            }
           }
-        }
-        return {
-          status: response.status,
-          etag: response.headers.get("etag"),
-          body: decoded,
-          verified: response.headers.get(VERIFIED_HEADER),
+          return {
+            status: response.status,
+            etag: response.headers.get("etag"),
+            body: decoded,
+            verified: response.headers.get(VERIFIED_HEADER),
+          };
         };
+        if (options.signal) {
+          return send(options.signal);
+        }
+        return mb.errors.withRequestDeadline(send, {
+          owner: listening.signal,
+          timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS,
+        });
       },
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),

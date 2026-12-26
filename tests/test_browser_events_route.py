@@ -326,7 +326,9 @@ def test_api_events_snapshot_supersedes_preconnect_ring_entries(tmp_path: Path) 
     records = asyncio.run(_run())
     snapshot, *later = records
     assert snapshot["event"] == "fs.snapshot"
-    assert all(record["event"] != "heartbeat" for record in later)
+    # Keepalive heartbeat events carry no id and an empty payload; none of the
+    # pre-snapshot ring buffer entries (ids 1..5 with ts_ns) may be replayed.
+    assert all(record["id"] == "" and json.loads(record["data"]) == {} for record in later)
 
 
 def test_event_bus_overflow_restarts_slow_connection(tmp_path: Path) -> None:
@@ -873,7 +875,8 @@ def test_parse_sse_frames_round_trips_comment_and_data() -> None:
 
 def test_api_events_heartbeat_arrives_when_producer_quiet(tmp_path: Path) -> None:
     """When no fs.change ops are produced for HEARTBEAT_INTERVAL_S,
-    a comment frame arrives so proxies don't cull the connection."""
+    a named ``heartbeat`` event arrives so proxies keep the connection
+    alive and browser EventSource silence watchdogs observe liveness."""
 
     _build_tree(tmp_path)
 
@@ -885,8 +888,9 @@ def test_api_events_heartbeat_arrives_when_producer_quiet(tmp_path: Path) -> Non
                 return await _drain_sse(stream, max_records=10)
 
     records = asyncio.run(_run())
-    events = [r["event"] for r in records]
-    assert "comment" in events, f"expected heartbeat comment; got {events}"
+    heartbeats = [r for r in records if r["event"] == "heartbeat"]
+    assert heartbeats, f"expected named heartbeat event; got {[r['event'] for r in records]}"
+    assert all(r["id"] == "" and json.loads(r["data"]) == {} for r in heartbeats)
 
 
 def test_heartbeat_interval_default_matches_spec() -> None:

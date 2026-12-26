@@ -93,6 +93,12 @@ from metabrowser.checkout_revisions import checkout_revisions, lifespan_checkout
 from metabrowser.checkout_store import lifespan_checkout_store
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
 from metabrowser.commit_ids import short_commit
+from metabrowser.connectivity import (
+    ConnectivityCoordinator,
+    bind_connectivity,
+    connectivity_coordinator,
+    lifespan_connectivity,
+)
 from metabrowser.content_errors import ContentReadError, SourceChangedError, content_error_wire
 from metabrowser.content_sniff import (
     MEDIA_SIGNATURE_BYTES,
@@ -259,6 +265,7 @@ from metabrowser.settings import (
     ROLLUP_MAX_NODES,
     ROLLUP_MAX_TOP,
     SLOW_OPERATION_LOG_SECONDS,
+    SSE_HEARTBEAT_INTERVAL_S,
     SYNTAX_HIGHLIGHT_MAX_BYTES,
     TEXT_PREVIEW_CHUNK_BYTES,
     TEXT_PREVIEW_REQUEST_MAX_BYTES,
@@ -1997,6 +2004,7 @@ async def index(
         ),
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
+        "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
@@ -6482,6 +6490,24 @@ class _CacheUseMiddleware:
             await self.app(scope, receive, send)
 
 
+class _ConnectivityMiddleware:
+    """Request tasks join the ConnectivityCoordinator owned by their application lifespan."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        coord = scope.get("state", {}).get("connectivity")
+        if not isinstance(coord, ConnectivityCoordinator):
+            app_obj = scope.get("app")
+            coord = connectivity_coordinator(app_obj) if app_obj is not None else None
+        if isinstance(coord, ConnectivityCoordinator):
+            with bind_connectivity(coord):
+                await self.app(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 # GZip every response above 1 KiB. This materially reduces tree and file
 # payloads over an SSH tunnel. The level and the floor are in
 # ``metabrowser.delivery``, which also decides who is sent gzip. A streamed
@@ -6494,6 +6520,7 @@ middleware = [
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
     Middleware(_CacheUseMiddleware),
+    Middleware(_ConnectivityMiddleware),
     Middleware(TreeSourceReads, route_path=_route_path),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
@@ -6531,10 +6558,12 @@ def _inventory_root_provider() -> object:
 
 
 @asynccontextmanager
-async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
+async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
     # A served pin attaches before the inventory opens, which reads the active
     # subject, and closes after it, so nothing still reads its Git processes. The
-    # refresh jobs start once the pin is attached and are cancelled before it closes.
+    # connectivity coordinator enters before refresh and checkout store lifespans so
+    # background tasks inherit it via ContextVar. The refresh jobs start once the pin is
+    # attached and are cancelled before it closes.
     # What a folder's server keeps for its checkout comes last, so it is left first: a
     # revision of the checkout still served at shutdown is closed while the rest is up.
     # The store a folder keeps of its checkout's origin needs the refresh jobs, and comes
@@ -6543,6 +6572,7 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
     event_log.watch_loop(asyncio.get_running_loop())
     async with (
         _runtime_cache_use() as cache_use,
+        lifespan_connectivity(app) as connectivity,
         lifespan_subject(),
         build_lifespan(app=app, root_provider=_inventory_root_provider),
         lifespan_refresh(app),
@@ -6569,7 +6599,7 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
                 # its first document, which would wait for it; a one-shot command starts
                 # nothing it may not use. Inside the try, so the close below reaps it.
                 start_for_pages()
-            yield {"cache_use": cache_use}
+            yield {"cache_use": cache_use, "connectivity": connectivity}
         finally:
             try:
                 prep_tasks = [

@@ -328,10 +328,11 @@ def test_a_server_keeps_an_answer_until_a_fresh_request(
 
 @pytest.mark.usefixtures("fixture_gh")
 def test_the_doctors_github_section_never_changes_its_exit_status(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FAKE_GH_STATUS", "signed-out")
     monkeypatch.setenv("METABROWSER_OPEN_IN", "browser")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
     doctor = run_metab(["doctor"])
     assert doctor.exit_code == 0, doctor.stderr
     assert doctor.stderr == ""

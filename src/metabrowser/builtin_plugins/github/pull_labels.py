@@ -334,15 +334,44 @@ def last_refresh(home: Path, source: str, cache: LabelCache | None) -> PullRefre
 
 
 def remaining_freshness(stamp: PullRefreshStamp | None) -> float:
+    if stamp is not None and gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return 0.0
     return snapshot_freshness(stamp, LABEL_FRESHNESS_S)
 
 
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
     # The set's own stamp comes from its stat-gated index, so a check during a refresh,
     # which holds the network slot, costs a stat and the catalog's small stamp file.
-    return rate_hold(
+    now = pull_list.utc_now()
+    candidates: list[PullRefreshStamp] = []
+    local = rate_hold(
         repository, last_refresh(repository.home, repository.source, _cached(repository))
     )
+    if local is not None:
+        candidates.append(local)
+    if (
+        persisted := gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now)
+    ) is not None:
+        candidates.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=persisted.reset_at,
+                at=persisted.observed_at,
+            )
+        )
+    if (in_proc := gh_budget.held_until(now)) is not None:
+        candidates.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=in_proc,
+                at=utc_stamp(now),
+            )
+        )
+    if not candidates:
+        return None
+    return max(candidates, key=lambda stamp: stamp.reset_at or "")
 
 
 def refresh_wanted(repository: ListedRepository, *, retry: bool = False) -> bool:
@@ -350,13 +379,14 @@ def refresh_wanted(repository: ListedRepository, *, retry: bool = False) -> bool
 
     Wanted when nothing is cached, once the set's last refresh is :data:`LABEL_FRESHNESS_S`
     old and the budget admits automatic work (:func:`.gh_budget.admission`), or when a
-    reader's own *retry* asks; never while GitHub's limit holds. Only
-    ``POST github/labels-refresh`` asks, which a page sends for a label named alone that
-    its envelope has no entry for, so the set is read again at most once in that age, and
-    only while something asks. A failure backs off for that age too.
+    reader's own *retry* asks; never while GitHub's limit holds or manual offline mode is
+    active. Automatic asks defer when :class:`~metabrowser.connectivity.ConnectivityCoordinator`
+    holds ``api.github.com`` offline.
     """
 
     if _rate_hold(repository) is not None:
+        return False
+    if gh_budget.connectivity_would_defer(retry=retry):
         return False
     if retry:
         return True
@@ -448,6 +478,8 @@ async def refresh_labels(
 
     if not await asyncio.to_thread(refresh_wanted, repository, retry=retry):
         return
+    if gh_budget.connectivity_defer(retry=retry):
+        return
     previous = await asyncio.to_thread(_cached, repository)
     reader: str | None = None
     try:
@@ -505,6 +537,16 @@ async def refresh_labels(
             subject="the repository's labels",
             unavailable="The repository's labels are unavailable",
         )
+        if stamp.outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
     await record_failure(
         partial(publish_labels, repository, previous, None, stamp), repository, stamp, _UNWRITTEN
     )

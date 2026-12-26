@@ -872,6 +872,8 @@ function createShell(pathname, network, options = {}) {
     },
     _cancelEsStableReset() {},
     _scheduleEsStableReset() {},
+    _noteEsActivity() {},
+    notifySseState() {},
     _scheduleInventoryReconnect() {},
     catalogFeedCanStart: false,
     inventoryEventSource: null,

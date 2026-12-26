@@ -710,6 +710,15 @@ def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
             is None
         )
 
+    from metabrowser.builtin_plugins.github import gh_budget
+    from metabrowser.cache.paths import source_pulls_directory
+
+    gh_budget.forget()
+    (
+        stand.published.home
+        / source_pulls_directory(stand.published.slug)
+        / gh_budget.RATE_HOLD_FILENAME
+    ).unlink(missing_ok=True)
     provider_error = None
     complete = client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json()
     assert complete == {

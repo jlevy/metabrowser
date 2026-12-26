@@ -371,10 +371,10 @@ def test_a_reachable_probe_names_what_failed_and_does_not_conclude() -> None:
 
 
 def test_a_name_that_does_not_resolve_is_dns(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def unresolvable(self: Any, *_: Any, **__: Any) -> Any:
+    def unresolvable(*_: Any, **__: Any) -> Any:
         raise socket.gaierror(socket.EAI_NONAME, "nodename nor servname provided")
 
-    monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", unresolvable)
+    monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
     env = {
         "METABROWSER_NETWORK_PROBE": "api.github.example:443",
         "METABROWSER_NETWORK_PROBE_CONTROL": "0",
@@ -384,6 +384,51 @@ def test_a_name_that_does_not_resolve_is_dns(monkeypatch: pytest.MonkeyPatch) ->
     assert found.headline() == (
         "GitHub could not be reached because api.github.example did not resolve (DNS)"
     )
+
+
+def test_probe_host_honors_all_proxy_for_git_and_ranks_verdicts_deterministically() -> None:
+    # Git / curl parity: ALL_PROXY and HTTP_PROXY honored when honor_all_proxy=True.
+    assert network_cause.probe_target_for(
+        "github.com",
+        443,
+        environ={"ALL_PROXY": "socks5://proxy.example:1080"},
+        honor_all_proxy=True,
+    ) == ("proxy.example", 1080, True)
+    assert network_cause.probe_target_for(
+        "github.com", 443, environ={"all_proxy": "http://proxy.example:3128"}, honor_all_proxy=True
+    ) == ("proxy.example", 3128, True)
+    assert network_cause.probe_target_for(
+        "example.org", 80, environ={"HTTP_PROXY": "http://proxy.example:8080"}, honor_all_proxy=True
+    ) == ("proxy.example", 8080, True)
+    assert network_cause.probe_target_for(
+        "github.com",
+        443,
+        environ={"ALL_PROXY": "socks5://proxy.example:1080", "NO_PROXY": "github.com"},
+        honor_all_proxy=True,
+    ) == ("github.com", 443, False)
+    # gh parity: honor_all_proxy=False still ignores ALL_PROXY.
+    assert network_cause.probe_target_for(
+        "api.github.com",
+        443,
+        environ={"ALL_PROXY": "socks5://proxy.example:1080"},
+        honor_all_proxy=False,
+    ) == ("api.github.com", 443, False)
+
+    # Deterministic verdict ranking across resolved addresses regardless of getaddrinfo order.
+    unreachable = network_cause.Attempt("2606:50c0:8000::154", "unreachable", 1.0)
+    refused = network_cause.Attempt("140.82.112.6", "refused", 4.0)
+    timed_out = network_cause.Attempt("140.82.112.7", "timeout", 2000.0)
+    failed = network_cause.Attempt("140.82.112.8", "failed", 2.0)
+    assert network_cause.rank_probe_verdict((unreachable, refused)) == "connect_refused"
+    assert network_cause.rank_probe_verdict((refused, unreachable)) == "connect_refused"
+    assert network_cause.rank_probe_verdict((unreachable, timed_out)) == "connect_timeout"
+    assert network_cause.rank_probe_verdict((timed_out, unreachable)) == "connect_timeout"
+    assert network_cause.rank_probe_verdict((failed, unreachable)) == "network_unreachable"
+    assert network_cause.rank_probe_verdict(()) == "dns_failed"
+
+    # Dedicated bounded DNS executor never grows past DNS_PROBE_MAX_WORKERS (2).
+    assert network_cause.DNS_PROBE_MAX_WORKERS == 2
+    assert network_cause._dns_executor()._max_workers == 2  # pyright: ignore[reportPrivateUsage]
 
 
 # ── gh, with a stand-in ────────────────────────────────────────────────────
@@ -514,7 +559,10 @@ def test_each_class_of_gh_failure_has_its_state_cause_and_words(
     assert message in str(failed.value)
     # gh's own text is never in the message; the log keeps it, redacted.
     assert "private" not in str(failed.value)
-    (gh_end,) = [r for r in _records(sink) if r["name"] == "gh api"]
+    gh_ends = [r for r in _records(sink) if r["name"] == "gh api"]
+    expected_attempts = 2 if "HTTP 502" in stderr else 1
+    assert len(gh_ends) == expected_attempts
+    gh_end = gh_ends[-1]
     assert gh_end["attrs"]["failure_message"] == stderr
     if cause is not None:
         assert gh_end["attrs"]["cause"] == cause

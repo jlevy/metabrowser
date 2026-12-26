@@ -1371,6 +1371,7 @@ async def stack_comparison_handler(request: Request) -> Response:
 
 async def stacks_refresh_handler(request: Request) -> Response:
     """Start or join optional stack work; core PR/catalog outcomes stay independent."""
+    from metabrowser.builtin_plugins.github import gh_lanes
     from metabrowser.builtin_plugins.github.pull_stacks import refresh_wanted
     from metabrowser.builtin_plugins.github.pull_stacks_route import (
         STACKS_ROUTE,
@@ -1393,7 +1394,8 @@ async def stacks_refresh_handler(request: Request) -> Response:
             status_code=409,
         )
     wanted = await asyncio.to_thread(refresh_wanted, view.repository, retry=retry)
-    with _whose(retry):
+    lane: gh_lanes.Lane = "visible" if retry else "background"
+    with gh_lanes.serving(lane), _whose(retry):
         started = start_refresh(view, retry=retry, wanted=wanted)
     envelope = await asyncio.to_thread(stack_envelope, stack_view(request.app))
     return JSONResponse(
@@ -1430,6 +1432,7 @@ async def labels_refresh_handler(request: Request) -> Response:
     ``202`` started or joined the job, ``200`` says it was ``not_due``.
     """
 
+    from metabrowser.builtin_plugins.github import gh_lanes
     from metabrowser.builtin_plugins.github.pull_labels import refresh_wanted
     from metabrowser.builtin_plugins.github.pull_labels_route import (
         LABELS_ROUTE,
@@ -1452,8 +1455,9 @@ async def labels_refresh_handler(request: Request) -> Response:
             status_code=409,
         )
     wanted = await asyncio.to_thread(refresh_wanted, view.repository, retry=retry)
-    # The set's periodic read colors chips nobody is waiting on: speculative work.
-    with _whose(retry, speculative=True):
+    # The set's periodic read colors chips nobody is waiting on: speculative background work.
+    lane: gh_lanes.Lane = "visible" if retry else "background"
+    with gh_lanes.serving(lane), _whose(retry, speculative=True):
         started = start_refresh(view, retry=retry, wanted=wanted)
     envelope = await asyncio.to_thread(label_envelope, label_view(request.app))
     return JSONResponse(

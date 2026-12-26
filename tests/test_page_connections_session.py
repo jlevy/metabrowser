@@ -87,9 +87,13 @@ def test_a_kept_page_cancels_the_stable_connection_timer(
     scenarios: dict[str, list[dict[str, Any]]],
 ) -> None:
     steps = scenarios[FOLDER]
-    assert _step(steps, "stream 1 opens and sends its snapshot")["after"]["timers"] == ["10000 ms"]
+    assert _step(steps, "stream 1 opens and sends its snapshot")["after"]["timers"] == [
+        "10000 ms",
+        "35000 ms",
+    ]
     kept = _step(steps, KEPT)
     assert "timer 1: cancelled" in kept["did"]
+    assert "timer 3: cancelled" in kept["did"]
     assert kept["after"]["timers"] == []
 
 
@@ -102,7 +106,7 @@ def test_a_kept_page_cancels_a_pending_reconnect(
     failed = _step(steps, "stream 1 fails five times")
     assert failed["after"] == {"streams": [], "timers": ["2000 ms"], "parked": 0}
     kept = _step(steps, KEPT)
-    assert kept["did"] == ["timer 2: cancelled"]
+    assert kept["did"] == ["timer 3: cancelled"]
     assert kept["after"] == {"streams": [], "timers": [], "parked": 1}
     restored = _step(steps, RESTORED)
     assert _opened(restored) == [EVENTS]
@@ -135,8 +139,12 @@ def test_a_restore_reconciles_once_as_a_reconnect_does(
         assert did.count("tree: snapshot of 1 entries applied") == expected, did
     # The restore itself asks for nothing; the stream it opened does.
     assert CATALOG not in _step(steps, RESTORED)["did"]
-    # And the restored stream is live.
-    assert _step(steps, "a file changes")["did"] == ["tree: 1 change applied"]
+    # And the restored stream is live (and resets its silence watchdog on incoming change).
+    change_did = _step(steps, "a file changes")["did"]
+    assert [line for line in change_did if not line.startswith("timer ")] == [
+        "tree: 1 change applied"
+    ]
+    assert any(line.endswith("set for 35000 ms") for line in change_did)
 
 
 def test_a_page_can_be_kept_and_restored_again(scenarios: dict[str, list[dict[str, Any]]]) -> None:
@@ -187,7 +195,11 @@ def test_an_unloaded_page_is_torn_down_and_closes_nothing(
     assert _step(steps, "pageshow, the first load")["did"] == []
     unloaded = _step(steps, "pagehide, not kept")
     assert unloaded["did"] == ["page: keyboard and Quick File torn down"]
-    assert unloaded["after"] == {"streams": [EVENTS], "timers": ["10000 ms"], "parked": 0}
+    assert unloaded["after"] == {
+        "streams": [EVENTS],
+        "timers": ["10000 ms", "35000 ms"],
+        "parked": 0,
+    }
 
 
 def test_a_restore_rebuilds_what_a_teardown_removed(
@@ -300,7 +312,9 @@ def test_a_change_is_told_once(scenarios: dict[str, list[dict[str, Any]]]) -> No
     changed = _step(
         scenarios[WATCHES], "the file changes: file.changed on stream 1 tells the table once"
     )
-    assert changed["did"] == ["table: people.csv is now g2"]
+    assert [line for line in changed["did"] if not line.startswith("timer ")] == [
+        "table: people.csv is now g2"
+    ]
 
 
 def test_a_new_connection_registers_again_with_the_generation_held(

@@ -58,7 +58,7 @@ from pydantic import (
 )
 
 from metabrowser import kpress_adapter
-from metabrowser.builtin_plugins.github import provider_format, pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import gh_budget, provider_format, pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
 from metabrowser.builtin_plugins.github.contributors import (
@@ -412,6 +412,7 @@ class ActivitySnapshot:
     issues_limited: bool = False
     issues_overflow_updated_at: str | None = None
     issue_rows: tuple[IssueListRow, ...] = ()
+    catalog_stamp: PullRefreshStamp | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1640,6 +1641,7 @@ def _read_snapshot_in_tx(
         issues_limited=issues_limited,
         issues_overflow_updated_at=issues_overflow_updated_at,
         issue_rows=tuple(issue_rows),
+        catalog_stamp=catalog_stamp,
     )
 
 
@@ -1732,7 +1734,25 @@ def effective_freshness_s(payload: RepoActivityPayload | None) -> float:
 def remaining_freshness(
     stamp: PullRefreshStamp | None, payload: RepoActivityPayload | None = None
 ) -> float:
+    if stamp is not None and gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return 0.0
     return snapshot_freshness(stamp, effective_freshness_s(payload))
+
+
+def _shared_hold_stamps(repository: ListedRepository, *, now: datetime) -> list[PullRefreshStamp]:
+    stamps: list[PullRefreshStamp] = []
+    if (
+        persisted := gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now)
+    ) is not None:
+        stamps.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=persisted.reset_at,
+                at=persisted.observed_at,
+            )
+        )
+    return stamps
 
 
 def _rate_hold_from_snapshot(
@@ -1747,10 +1767,13 @@ def _rate_hold_from_snapshot(
         candidates.append(unwritten)
     if snapshot.catalog_rate_hold is not None:
         candidates.append(snapshot.catalog_rate_hold)
+    candidates.extend(_shared_hold_stamps(repository, now=now))
     return _pick_longest_active_hold(candidates, now=now)
 
 
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
+    now = pull_list.utc_now()
+
     def query(
         db: sqlite3.Connection, version: int, _state: CatalogState | None
     ) -> PullRefreshStamp | None:
@@ -1760,14 +1783,22 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
             rows,
             home=repository.home,
             source=repository.source,
-            now=pull_list.utc_now(),
+            now=now,
             catalog_stamp=catalog_stamp,
         )
 
+    candidates: list[PullRefreshStamp] = []
     own = catalog_read_snapshot(repository.home, repository.slug, query, default=None)
     if own is not None:
-        return own
-    return rate_hold(repository, _UNWRITTEN.last_refresh(repository.home, repository.source, None))
+        candidates.append(own)
+    else:
+        fallback = rate_hold(
+            repository, _UNWRITTEN.last_refresh(repository.home, repository.source, None)
+        )
+        if fallback is not None:
+            candidates.append(fallback)
+    candidates.extend(_shared_hold_stamps(repository, now=now))
+    return _pick_longest_active_hold(candidates, now=now)
 
 
 def refresh_verdict_from_snapshot(
@@ -1993,6 +2024,8 @@ async def refresh_repo_activity(
         refresh_wanted, repository, retry=retry, speculative=speculative
     ):
         return
+    if gh_budget.connectivity_defer(retry=retry):
+        return
     reader: str | None = None
     try:
         refusal = await asyncio.to_thread(catalog_refusal, repository.home, repository.slug)
@@ -2149,6 +2182,16 @@ async def refresh_repo_activity(
             unavailable="The repository's activity is unavailable",
         )
         note_refresh_outcome(stamp)
+        if stamp.outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
     await record_failure(
         partial(
             publish_repo_activity,
@@ -2719,6 +2762,8 @@ def _freshness_at(stamp: PullRefreshStamp | None, freshness_s: float, *, now: da
     """Seconds remaining at *now* before *stamp* ages past *freshness_s*."""
     if stamp is None:
         return 0.0
+    if gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return 0.0
     age = (now - pull_list.parse_stamp(stamp.at)).total_seconds()
     return max(0.0, min(freshness_s, freshness_s - age))
 
@@ -3047,11 +3092,16 @@ def _read_catalog_cache_token(
     except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None
 
+    shared_holds = _shared_hold_stamps(repository, now=now_dt)
     if summary_or_absent is _ABSENT_CATALOG:
+        absent_candidates = [
+            *([unwritten_hold] if unwritten_hold is not None else []),
+            *shared_holds,
+        ]
         db_part: dict[str, Any] = {
             "absent": True,
             "fresh": unwritten_fresh,
-            "hold": _stamp_signature(unwritten_hold),
+            "hold": _stamp_signature(_pick_longest_active_hold(absent_candidates, now=now_dt)),
         }
     else:
         assert isinstance(summary_or_absent, _CatalogDbProbeSummary)
@@ -3090,6 +3140,7 @@ def _read_catalog_cache_token(
             hold_candidates.append(unwritten)
         if summary.catalog_stamp is not None:
             hold_candidates.append(summary.catalog_stamp)
+        hold_candidates.extend(shared_holds)
         combined_hold = _pick_longest_active_hold(hold_candidates, now=now_dt)
 
         stacks_sig: list[list[object]] | None = None
@@ -3565,6 +3616,14 @@ class PullRequestsUpdateSource:
                 memoizable=False,
             )
         if not snap.pulls_available or snap.checkpoint is None:
+            if snap.catalog_stamp is not None and snap.catalog_stamp.outcome != "succeeded":
+                reason = snap.catalog_stamp.outcome
+                return UpdateSourceResult(
+                    coverage=SourceCoverage(id=self.id, state="failed", reason=reason),
+                    token=f"failed:{reason}:{actor_token}",
+                    actor_map=snap.actor_map,
+                    actor_aliases=snap.actor_aliases,
+                )
             return UpdateSourceResult(
                 coverage=SourceCoverage(id=self.id, state="pending", reason="not_cached"),
                 token=f"pending:{actor_token}",
@@ -3673,9 +3732,17 @@ class PullRequestsUpdateSource:
             elif catalog_incomplete:
                 covers_since = snap.checkpoint.watermark
 
+        pr_state: SourceState = "ready"
+        pr_reason: str | None = None
+        if snap.catalog_stamp is not None and snap.catalog_stamp.outcome != "succeeded":
+            pr_state = "stale"
+            pr_reason = snap.catalog_stamp.outcome
+
         token = _short_token(
             "prs",
             {
+                "state": pr_state,
+                "reason": pr_reason,
                 "done_all": bool(snap.checkpoint.done["all"]),
                 "limited": snap.pulls_limited,
                 "watermark": snap.checkpoint.watermark,
@@ -3703,8 +3770,9 @@ class PullRequestsUpdateSource:
         return UpdateSourceResult(
             coverage=SourceCoverage(
                 id=self.id,
-                state="ready",
+                state=pr_state,
                 covers_since=covers_since,
+                reason=pr_reason,
             ),
             changes=tuple(changes),
             truncated=snap.pulls_limited or catalog_incomplete,

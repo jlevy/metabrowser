@@ -34,9 +34,14 @@ REQUIRED_PRODUCTION_MODULES: Final[frozenset[str]] = frozenset(
         "static/app.js",
         "static/refresh-plan.js",
         "static/source-freshness.js",
+        "static/source-ref-selector.js",
+        "static/file-watches.js",
+        "static/catalog-feed.js",
         "static/navigation.js",
         "static/plugin-sdk.js",
         "static/plugin-sdk-views.js",
+        "builtin_plugins/diff/index.js",
+        "builtin_plugins/github/guide-reads.js",
         "builtin_plugins/github/pull-page.js",
         "builtin_plugins/github/pulls-panel.js",
         "builtin_plugins/github/pulls-page.js",
@@ -58,6 +63,9 @@ EXPECTED_SCENARIOS: Final[tuple[str, ...]] = (
     "sdk_views_object_store_and_outcome_policies",
     "shell_offline_resilience_invariants",
     "github_offline_resilience_invariants",
+    "sse_watchdog_wake_and_stream_recovery",
+    "client_request_deadlines_and_watch_catalog_recovery",
+    "projection_store_connectivity_visibility_and_deadlines",
 )
 
 
@@ -185,6 +193,29 @@ def test_two_plane_metrics_and_eventsource_accounting(suite_run: SuiteRun) -> No
 
     github_invariants = by_name["github_offline_resilience_invariants"]["metrics"]
     assert github_invariants["invariantsVerified"] == 5
+
+    sse_watchdog = by_name["sse_watchdog_wake_and_stream_recovery"]["metrics"]
+    assert sse_watchdog["reconnects"] >= 4
+    assert sse_watchdog["indexProgressRecovered"] is True
+
+    deadlines = by_name["client_request_deadlines_and_watch_catalog_recovery"]["metrics"]
+    assert deadlines == {
+        "markdownRendered": 1,
+        "guideRetriesSucceeded": True,
+        "diffSignalPropagated": True,
+        "freshnessPinRecovered": True,
+        "refPinDeadlinesVerified": True,
+        "fileWatchRecovered": True,
+        "catalogFeedPausedHidden": True,
+    }
+
+    projections = by_name["projection_store_connectivity_visibility_and_deadlines"]["metrics"]
+    assert projections == {
+        "githubProjectionsRecovered": 4,
+        "localProjectionsWorkedOffline": 5,
+        "pollBackoffVerified": True,
+        "deadlineVerified": True,
+    }
 
 
 def test_harness_is_importable_as_commonjs_and_esm() -> None:

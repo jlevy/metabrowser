@@ -11,6 +11,7 @@
 (() => {
   const RETRY_BASE_MS = 2_000;
   const RETRY_MAX_MS = 60_000;
+  const CATALOG_REQUEST_TIMEOUT_MS = 30_000;
   // The 300k exact-release profile for mb-gp3m measures and gates this ceiling.
   // Keep the item bound beside its production scheduler; the durable artifact
   // records elapsed timing rather than pretending item count is time.
@@ -74,6 +75,8 @@
    * @param {(callback: () => void, delayMs: number) => number} [options.scheduleRetry]
    * @param {(handle: number) => void} [options.cancelRetry]
    * @param {() => Promise<void>} [options.yieldControl]
+   * @param {() => boolean} [options.isVisible]
+   * @param {number} [options.timeoutMs]
    */
   function create(options) {
     const catalog = options.catalog;
@@ -85,6 +88,10 @@
     const taskYielder = options.yieldControl ? null : createTaskYielder();
     const yieldControl =
       options.yieldControl || taskYielder?.yieldControl || (() => Promise.resolve());
+    const isVisible =
+      options.isVisible ||
+      (() => typeof document === "undefined" || document.visibilityState !== "hidden");
+    const timeoutMs = options.timeoutMs ?? CATALOG_REQUEST_TIMEOUT_MS;
 
     /** @type {PendingChange[]} */
     let pendingChanges = [];
@@ -96,6 +103,7 @@
     let retryAttempts = 0;
     /** @type {number | null} */
     let retryHandle = null;
+    let retryPaused = false;
     let disposed = false;
     let started = false;
     let held = false;
@@ -233,23 +241,22 @@
         return;
       }
       fetching = true;
+      retryPaused = false;
       clearRetry();
       fetchSerial += 1;
       const serial = fetchSerial;
       try {
         // Own the validator so a browser cache cannot turn a 304 into a
         // cached 200 body that we parse and apply again on every Back landing.
-        const response = await fetchImpl(endpoint, {
-          cache: "no-store",
-          headers: appliedEtag ? { "If-None-Match": appliedEtag } : {},
-        });
-        if (disposed || serial !== fetchSerial) {
-          return;
-        }
-        // 304 means the catalog is unchanged since the last applied
-        // payload; buffered deltas still replay below so nothing on
-        // the live path is lost.
-        if (response.status !== 304) {
+        const readResponse = async (/** @type {AbortSignal | undefined} */ signal) => {
+          const response = await fetchImpl(endpoint, {
+            cache: "no-store",
+            headers: appliedEtag ? { "If-None-Match": appliedEtag } : {},
+            ...(signal ? { signal } : {}),
+          });
+          if (response.status === 304) {
+            return { response, body: null };
+          }
           if (!response.ok) {
             throw new Error(`catalog fetch failed: ${response.status}`);
           }
@@ -262,8 +269,27 @@
             () => response.text(),
             responseMetadata,
           );
-          const payload = perf.measure("apiCatalog:parse", () => JSON.parse(body), {
-            characters: body.length,
+          return { response, body };
+        };
+        const deadline = window.MetabrowserRequestErrors?.withRequestDeadline;
+        const canDeadline =
+          typeof deadline === "function" &&
+          typeof AbortSignal === "function" &&
+          typeof AbortSignal.timeout === "function" &&
+          typeof AbortSignal.any === "function";
+        const { response, body } = canDeadline
+          ? await deadline(readResponse, { timeoutMs })
+          : await readResponse(undefined);
+        if (disposed || serial !== fetchSerial) {
+          return;
+        }
+        // 304 means the catalog is unchanged since the last applied
+        // payload; buffered deltas still replay below so nothing on
+        // the live path is lost.
+        if (response.status !== 304) {
+          const text = body ?? "";
+          const payload = perf.measure("apiCatalog:parse", () => JSON.parse(text), {
+            characters: text.length,
           });
           if (disposed || serial !== fetchSerial) {
             return;
@@ -331,10 +357,22 @@
         }
         // The stream keeps buffering deltas while we retry, so a
         // transient failure delays completeness without losing data.
+        // Do not retry in the background while the tab is hidden; resume on visible/online.
+        if (!isVisible()) {
+          retryPaused = true;
+          return;
+        }
         retryAttempts += 1;
         const delayMs = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (retryAttempts - 1));
         retryHandle = scheduleRetry(() => {
           retryHandle = null;
+          if (disposed) {
+            return;
+          }
+          if (!isVisible()) {
+            retryPaused = true;
+            return;
+          }
           void runFetch();
         }, delayMs);
       } finally {
@@ -526,9 +564,50 @@
       }
     }
 
+    function resumeRetryIfNeeded() {
+      if (disposed || !started || fetching || !isVisible()) {
+        return;
+      }
+      if (retryPaused || retryHandle !== null) {
+        retryPaused = false;
+        clearRetry();
+        retryAttempts = 0;
+        void runFetch();
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (disposed) {
+        return;
+      }
+      if (!isVisible()) {
+        if (retryHandle !== null) {
+          clearRetry();
+          retryPaused = true;
+        }
+        return;
+      }
+      resumeRetryIfNeeded();
+    }
+
+    const doc = typeof document === "undefined" ? null : document;
+    if (doc && typeof doc.addEventListener === "function") {
+      doc.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", resumeRetryIfNeeded);
+    }
+
     function dispose() {
       disposed = true;
+      retryPaused = false;
       clearRetry();
+      if (doc && typeof doc.removeEventListener === "function") {
+        doc.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("online", resumeRetryIfNeeded);
+      }
       pendingChanges = [];
       activeBulkApplication?.cancel();
       activeBulkApplication = null;
