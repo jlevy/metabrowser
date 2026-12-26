@@ -438,3 +438,23 @@ def test_a_filtered_read_that_fails_is_said_whatever_the_list_says(
     assert (retried["reads"], retried["asks"]) == (1, 1)
     assert retried["header"] == "150 matching pull requests"
     assert retried["status"].startswith("GitHub could not find this repository")
+
+
+@pytest.fixture(scope="module")
+def unasked(steps: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """What a page under a filter that none matches showed over a stale list not asked for."""
+    entries = steps["a filtered page over a stale list not asked for yet"]["entries"]
+    return {entry["when"]: entry for entry in entries}
+
+
+def test_a_stale_list_not_asked_for_yet_is_pending_until_it_is(
+    unasked: dict[str, dict[str, Any]],
+) -> None:
+    # Its ask may start a job that reads it again, so none matches only once it answers.
+    before = unasked["a stale list, before it is asked for"]
+    assert before["asks"] == 0
+    assert (before["header"], before["list"]) == ("Refreshing…", "skeleton")
+    after = unasked["it is asked for, and nothing is due"]
+    assert after["asks"] == 1
+    assert after["header"] == "0 matching pull requests"
+    assert after["list"].startswith("No pull requests match the current filters.")

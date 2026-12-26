@@ -12,11 +12,13 @@ strict normalizer validation, pure `describePullWideRow` projections (branches, 
 facets, ghost author, compact mode), in-place atomic facet updates preserving avatar
 `<img>` identity, filter tab switching, and disposal.
 
-Its last three steps open the page under a filter, the second over a route that fails
-for the filter alone, and the third over that route beside a list that says a failure of
-its own. They give, for each change of the list the rows come from, how often the page
-read them, its header, its list, its status, and its foot, and in the third how often
-the list’s refresh was asked for.
+Its last four steps open the page under a filter, the second over a route that fails for
+the filter alone, the third over that route beside a list that says a failure of its
+own, and the fourth over a stale list that its controller has not asked for yet, under a
+filter that none of it matches.
+They give, for each change of the list the rows come from, how often the page read them,
+its header, its list, its status, and its foot, and in the last two how often the list’s
+refresh was asked for.
 The rules it follows have a session of their own,
 `cli-ui-github-filtered-pulls.tryscript.md`.
 
@@ -437,6 +439,27 @@ $ node tests/dom/github-pulls-page-session.js
           "list": "18 rows, #150 v1 to #133 v1",
           "status": "GitHub could not find this repository or grant access to it. Showing the pull requests last loaded. [Retry]",
           "foot": "[Load more pull requests]",
+          "asks": 1
+        }
+      ]
+    },
+    {
+      "step": "a filtered page over a stale list not asked for yet",
+      "entries": [
+        {
+          "when": "a stale list, before it is asked for",
+          "reads": 1,
+          "header": "Refreshing…",
+          "list": "skeleton",
+          "status": "",
+          "asks": 0
+        },
+        {
+          "when": "it is asked for, and nothing is due",
+          "reads": 0,
+          "header": "0 matching pull requests",
+          "list": "No pull requests match the current filters. [Clear filters]",
+          "status": "",
           "asks": 1
         }
       ]

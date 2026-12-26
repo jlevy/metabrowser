@@ -1857,7 +1857,8 @@ async function main() {
   //     page, whose part is to give the window its controller's word on the list and each
   //     read a deadline, to draw what the window says, and to leave a list with no row alone
   //     while it is only checked. A second page has a route that fails for the filter alone,
-  //     and a third has that route fail beside a list that says a failure of its own.
+  //     a third has that route fail beside a list that says a failure of its own, and a
+  //     fourth opens over a stale list that its controller has not asked for yet.
   //     The page's clock and its requests' deadlines are in the step's hands. Each entry's
   //     `reads` are the filtered reads since the one before it, and `asks`, where given, the
   //     asks for the list's refresh.
@@ -1965,6 +1966,8 @@ async function main() {
     let down = false;
     /** The whole list's answer waits for this. */
     let listed = Promise.resolve();
+    /** And each page of it after the first, for this. */
+    let paged = Promise.resolve();
     /** @type {(() => void) | null} */
     let letAskThrough = null;
     let holdAsks = false;
@@ -1986,6 +1989,9 @@ async function main() {
           }
         } else {
           await listed;
+          if (searchParams.has("after")) {
+            await paged;
+          }
         }
         if (down) {
           throw new TypeError("Failed to fetch");
@@ -2207,6 +2213,27 @@ async function main() {
     locationObj.search = "";
     saved.last = undefined;
     steps.push({ step: "a filtered page whose read fails beside the list's", entries });
+
+    // A stale list not asked for yet, under a filter that none of it matches: the controller
+    // asks once the pages after its first are in, and until then none may not be said.
+    entries = [];
+    Object.assign(saved, { generation: 10, state: "stale", refreshing: false });
+    locationObj.search = "?milestone=v9";
+    const pages = Promise.withResolvers();
+    paged = pages.promise;
+    asks = 0;
+    const unasked = pageMod.mountPullsPage(host, {}, mb);
+    await settle(20);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    say("a stale list, before it is asked for", { asks });
+    asks = 0;
+    pages.resolve();
+    await settle(20);
+    say("it is asked for, and nothing is due", { asks });
+    unasked.dispose();
+    paged = Promise.resolve();
+    locationObj.search = "";
+    steps.push({ step: "a filtered page over a stale list not asked for yet", entries });
 
     Object.assign(sandbox, { setTimeout: pageTimeout, clearTimeout: pageClear, AbortSignal });
   }
