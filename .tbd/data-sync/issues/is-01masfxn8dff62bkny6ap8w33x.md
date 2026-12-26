@@ -1,0 +1,15 @@
+---
+type: is
+id: is-01masfxn8dff62bkny6ap8w33x
+title: A saved-data catalog with a damaged schema stays broken until Reset saved data is pressed
+kind: bug
+status: open
+priority: 2
+version: 1
+labels: []
+dependencies: []
+parent_id: is-01mappv7gc272shfyqtxyqdfy0
+created_at: 2026-12-26T15:36:14.861Z
+updated_at: 2026-12-26T15:36:14.861Z
+---
+Damaged rows or search index are replaced by the next refresh, but when the catalog's version cannot be read every refresh fails until Reset saved data. Seen on a real server with damaged copies while fixing mb-52ra, which stops the damage but does not repair a store damaged earlier. Possible fix: take user_version from the file header and treat the store as ordinary damage (about 15 lines); it changes a deliberate rule, so decide first.

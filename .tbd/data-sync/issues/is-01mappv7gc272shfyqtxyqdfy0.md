@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 67
+version: 70
 labels: []
 dependencies: []
 child_order_hints:
@@ -64,8 +64,10 @@ child_order_hints:
   - is-01masdwbt7nsryzz9pmf6gqyhe
   - is-01masdyy48n9sfsvgnm3f87rz5
   - is-01masf1hd06dvjcb47tpcsg85a
+  - is-01masfxn8dff62bkny6ap8w33x
+  - is-01masfxnqq7bhv6df0qkc594f6
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T15:27:21.079Z
+updated_at: 2026-12-26T15:36:20.515Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -90,7 +92,7 @@ My stack, on top of the offline work stack (both in GitHub stack 1245, whose low
 2. https://github.com/jlevy/metabrowser/pull/1254: what https://github.com/jlevy/metabrowser/pull/1239 did on main, on that stack's shared poller; mb-ybwq
 3. https://github.com/jlevy/metabrowser/pull/1255: mb-3llw, mb-bjsp, mb-c6vy, mb-q43d, mb-eq1c, mb-2ry6, mb-u5nu
 4. https://github.com/jlevy/metabrowser/pull/1256: mb-4esl, mb-x286, mb-9d6t
-5. claude/fixes-5-pool-close (not up yet): mb-52ra
+5. https://github.com/jlevy/metabrowser/pull/1257: mb-52ra
 
 ci-ok is red on all of them, and will be on 1241 to 1244 at their next push, because the offline work stack conflicts with main from https://github.com/jlevy/metabrowser/pull/1241 up (plugin-sdk-views.js, contributors-identity-stories.js). Owner asked, 2026-12-26: who brings it up to date. Its branches are not touched until then. Fault found in it: mb-wg79.
 
