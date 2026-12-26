@@ -9,13 +9,15 @@
 // Every story prints the requests the server is asked, each at the recorded time it was
 // asked, what `mb.refreshWork` says, and the revalidations the store has armed.
 // `tests/test_github_refresh_hold_lift_session.py` holds the record to its invariants.
-// `cli-ui-github-refresh-hold-lift.tryscript.md` pins the first two parts and
-// `cli-ui-github-refresh-failed-requests.tryscript.md` the third: no part outgrows one
-// console block, and no transcript the length a reviewer can read.
+// `cli-ui-github-refresh-hold-lift.tryscript.md` pins the first two parts,
+// `cli-ui-github-refresh-failed-requests.tryscript.md` the third, and
+// `cli-ui-github-refresh-reconnects.tryscript.md` the fourth: no part outgrows one console
+// block, and no transcript the length a reviewer can read.
 //
 //   node tests/dom/github-refresh-hold-lift-session.js                  the server holds the ask
 //   node tests/dom/github-refresh-hold-lift-session.js failed-jobs      a job starts and then fails
 //   node tests/dom/github-refresh-hold-lift-session.js failed-requests  a request gets no answer
+//   node tests/dom/github-refresh-hold-lift-session.js reconnects       the connection goes and comes back
 
 const {
   BACKOFF_MS,
@@ -58,6 +60,28 @@ async function holds() {
     });
     warmUp.release();
     opened.release();
+  }
+
+  // 1b. The releases the repository's metadata holds are its first ones only. Topping the
+  // list up is a warm-up's ask whoever wants it, so the page a reader returns to does not
+  // send it again.
+  {
+    const world = createWorld();
+    world.server.releasesPartial = true;
+    world.server.speculativeSpent = true;
+    const page = world.store.projection({ name: "github-releases" });
+    await settle();
+    const opened = world.look(page);
+    page.release();
+    const back = world.store.projection({ name: "github-releases" });
+    await settle();
+    stories.push({
+      story: "a partial list is topped up as a warm-up, once",
+      name: "github-releases",
+      opened,
+      returned: world.look(back),
+    });
+    back.release();
   }
 
   // 2. Each projection held at once asks again when its hold's time comes, not before.
@@ -336,6 +360,28 @@ async function holds() {
     handle.release();
   }
 
+  // 9b. The page shows another repository while a surface holds the projection: what was
+  // asked for the first says nothing of the other, whose own data is asked for as the next
+  // surface takes it, though neither names a hold.
+  for (const ref of REFS) {
+    const world = createWorld();
+    const first = world.store.projection(ref);
+    await settle();
+    const opened = world.look(first).asked;
+    world.openRepository("github.com/octo/other");
+    const next = world.store.projection(ref);
+    await settle();
+    stories.push({
+      story: "another repository's projections are asked for afresh",
+      name: ref.name,
+      login: ref.params?.login ?? null,
+      opened,
+      other: world.look(next).asked,
+    });
+    first.release();
+    next.release();
+  }
+
   return stories;
 }
 
@@ -491,6 +537,40 @@ async function failedJobs() {
     handle.release();
   }
 
+  // 13b. The page's clock runs ten minutes ahead of the server's, as it can where they are
+  // two machines (`metab remote`), so the time each hold gives has passed as the page hears
+  // of it. GitHub refuses every job for ten seconds, which leaves a rate limit and then a
+  // backoff. The server's clock decides: no job starts before the last one's backoff lifts
+  // there, a contributor's own page's among them, whose lookup would pass it. The five are
+  // played at once, each in a world of its own, since each takes a second of reads.
+  stories.push(
+    ...(await Promise.all(
+      REFS.map(async (ref) => {
+        const world = createWorld();
+        world.server.lagMs = 10 * 60_000;
+        world.server.jobsFail = true;
+        world.server.runningReads = 1;
+        world.server.retryAfterMs = 10_000;
+        const handle = world.store.projection(ref);
+        await settle();
+        await world.clock.moveTo(T0 + 20 * 60_000);
+        const { asked } = world.look(handle);
+        handle.release();
+        const answeredAt = (how) =>
+          asked.filter((line) => line.endsWith(` -> ${how}`)).map((line) => line.split(" ")[0]);
+        return {
+          story:
+            "a page whose clock runs ahead asks a failing GitHub again only as a backoff lifts",
+          name: ref.name,
+          login: ref.params?.login ?? null,
+          startedAt: answeredAt("started"),
+          refusedAt: answeredAt("not_due"),
+          reads: tally(asked).reads,
+        };
+      }),
+    )),
+  );
+
   // 14. A backoff that lifts while no surface holds the projection has no timer. The
   // surface that takes it next reads first, and asks as the page it is.
   {
@@ -533,13 +613,13 @@ async function failedRequests() {
   const stories = [];
 
   const told = (ref, how) => ({ name: ref.name, login: ref.params?.login ?? null, how });
+  const asksAmong = (lines) => lines.filter((line) => line.includes(" POST "));
 
   for (const ref of REFS) {
     for (const { how, status } of FAILURES) {
       // 15. The automatic ask's own request fails. It is not sent again by itself, however
-      // long the surfaces hold the projection, nor when they let it go and one takes it
-      // again, as a reader who leaves the page and comes back does: a reader's Retry is
-      // what asks next.
+      // long the surfaces hold the projection. A surface that takes it again once they have
+      // let it go, as for a reader who leaves the page and comes back, sends it once more.
       {
         const world = createWorld();
         world.server.fail = { method: "POST", status };
@@ -556,21 +636,22 @@ async function failedRequests() {
         await back.second.refresh();
         await settle();
         stories.push({
-          story: "an ask whose request fails is not sent again by itself",
+          story: "an ask whose request fails is sent again when a reader comes back",
           ...told(ref, how),
           opened: opened.asked,
           work: opened.work,
           hourLater: hourLater.asked,
           armed: hourLater.armed,
-          returned: returned.asked,
-          retried: world.look(back.first).asked,
+          returned: asksAmong(returned.asked),
+          retried: asksAmong(world.look(back.first).asked),
           shown: [...new Set([...surfaces.shown(), ...back.shown()])],
         });
         back.release();
       }
 
-      // 16. The read that follows a running job fails, or the server stops under the job:
-      // the wait for that job ends there, and nothing is asked or read again by itself.
+      // 16. The reads that follow a running job fail, or the server stops under the job.
+      // The job is read again at a widening interval and nothing is asked, so its end is
+      // seen once the server answers again.
       {
         const world = createWorld();
         world.server.runningReads = 3;
@@ -578,16 +659,20 @@ async function failedRequests() {
         const surfaces = twoSurfaces(world, ref);
         await settle();
         const opened = world.look(surfaces.first);
-        await world.clock.moveTo(T0 + 3_600_000);
-        const hourLater = world.look(surfaces.first);
+        await world.clock.moveTo(T0 + 120_000);
+        const failing = world.look(surfaces.first);
+        world.server.fail = null;
+        await world.clock.moveTo(T0 + 180_000);
+        const answers = world.look(surfaces.first);
         stories.push({
-          story: "a read that fails while a job runs ends the wait for it",
+          story: "a job whose reads fail is read at a widening interval to its end",
           ...told(ref, how),
-          opened: opened.asked,
+          afterTheFirstRead: opened.asked.slice(1),
           work: opened.work,
-          hourLater: hourLater.asked,
-          armed: hourLater.armed,
-          shown: surfaces.shown(),
+          failing: tally(failing.asked),
+          answersAgain: answers.work,
+          asksSince: tally(answers.asked).asks,
+          armed: answers.armed,
         });
         surfaces.release();
       }
@@ -659,7 +744,7 @@ async function failedRequests() {
         story: "a Retry pressed as a failure is shown is the only ask that follows it",
         ...told(ref, "no answer"),
         pressed: surfaces.pressed(),
-        asks: sent.asked.filter((line) => line.includes(" POST ")),
+        asks: asksAmong(sent.asked),
         reads: tally(sent.asked).reads,
         work: sent.work,
         armed: sent.armed,
@@ -671,14 +756,221 @@ async function failedRequests() {
   return stories;
 }
 
+/**
+ * What each projection asks when the browser loses its connection and has it back. The
+ * server is on another machine or on this one: a story says which by failing requests or not.
+ */
+async function reconnects() {
+  const stories = [];
+
+  for (const ref of REFS) {
+    const told = { name: ref.name, login: ref.params?.login ?? null };
+
+    // 20. The connection goes with the ask on its way. The ask is given up unjudged, and
+    // sent once when the connection comes back. A contributor's own page opens under a hold
+    // here: the lookup it lost is still its first, which the hold does not stop.
+    {
+      const world = createWorld();
+      if (told.login !== null) {
+        world.server.holdUntil = T0 + 2 * 3_600_000;
+      }
+      world.server.unanswered = ({ method }) => method === "POST";
+      const handle = world.store.projection(ref);
+      await settle();
+      const sent = world.look(handle).asked;
+      world.connection(false);
+      await settle();
+      const lost = world.look(handle).asked;
+      world.server.unanswered = null;
+      await world.clock.moveTo(T0 + 3_600_000);
+      const hourLater = world.look(handle).asked;
+      world.connection(true);
+      await settle();
+      const back = world.look(handle);
+      stories.push({
+        story: "an ask the connection took with it is sent once it is back",
+        ...told,
+        sent,
+        lost,
+        hourLater,
+        back: back.asked,
+        work: back.work,
+      });
+      handle.release();
+    }
+
+    // 21. So with a reader's press on its way, on data that is fresh. The projection tells
+    // whoever pressed that it was aborted, says no failure, and sends nothing in its place.
+    {
+      const world = createWorld();
+      const handle = world.store.projection(ref);
+      await settle();
+      world.look(handle);
+      world.server.unanswered = ({ method }) => method === "POST";
+      let ended = null;
+      void handle.refreshRun().then((run) => {
+        ended = run.ended;
+      });
+      await settle();
+      world.connection(false);
+      await settle();
+      const lost = world.look(handle);
+      world.server.unanswered = null;
+      world.connection(true);
+      await settle();
+      stories.push({
+        story: "a press the connection took with it is told aborted",
+        ...told,
+        lost: lost.asked,
+        ended,
+        work: lost.work,
+        back: world.look(handle).asked,
+      });
+      handle.release();
+    }
+
+    // 22. The ask gets no answer. Each time the connection comes back it is sent once.
+    {
+      const world = createWorld();
+      world.server.fail = { method: "POST", status: null };
+      const handle = world.store.projection(ref);
+      await settle();
+      const opened = world.look(handle).asked;
+      const returns = [];
+      for (const answers of [false, true]) {
+        await world.clock.moveTo(world.clock.now() + 60_000);
+        world.server.fail = answers ? null : world.server.fail;
+        world.connection(false);
+        await settle();
+        world.connection(true);
+        await settle();
+        returns.push(world.look(handle).asked);
+      }
+      stories.push({
+        story: "an ask that got no answer is sent once each time the connection is back",
+        ...told,
+        opened,
+        returns,
+        work: world.look(handle).work,
+      });
+      handle.release();
+    }
+
+    // 23. A failed job's backoff stands when the connection comes back: it is waited out,
+    // on a contributor's own page too, and asked at once it lifts.
+    {
+      const world = createWorld();
+      world.server.jobsFail = true;
+      const handle = world.store.projection(ref);
+      await settle();
+      const failed = world.look(handle);
+      world.server.jobsFail = false;
+      await world.clock.moveTo(T0 + BACKOFF_MS / 2);
+      world.connection(false);
+      await settle();
+      world.connection(true);
+      await settle();
+      const back = world.look(handle).asked;
+      await world.clock.moveTo(T0 + BACKOFF_MS);
+      const lifted = world.look(handle);
+      stories.push({
+        story: "a backoff that stands when the connection is back is waited out",
+        ...told,
+        failed: failed.asked,
+        said: failed.said,
+        back,
+        lifted: lifted.asked,
+        work: lifted.work,
+      });
+      handle.release();
+    }
+
+    // 24. The connection comes back in the instant a backoff lifts, while no answer has
+    // come yet to the read or the ask the first of the two sent. One ask is answered.
+    for (const first of ["the lift", "the connection"]) {
+      const world = createWorld();
+      world.server.jobsFail = true;
+      const reconnect = () => world.connection(true);
+      if (first === "the connection") {
+        world.clock.after(BACKOFF_MS, reconnect);
+      }
+      const handle = world.store.projection(ref);
+      await settle();
+      if (first === "the lift") {
+        world.clock.after(BACKOFF_MS, reconnect);
+      }
+      world.look(handle);
+      world.server.jobsFail = false;
+      await world.clock.moveTo(T0 + BACKOFF_MS - 1000);
+      world.connection(false);
+      world.server.answerAfterMs = 1000;
+      await world.clock.moveTo(T0 + BACKOFF_MS + 60_000);
+      const lifted = world.look(handle);
+      stories.push({
+        story: "a lift and a reconnect that coincide end in one ask answered",
+        ...told,
+        first,
+        asked: lifted.asked,
+        work: lifted.work,
+        armed: lifted.armed,
+      });
+      handle.release();
+    }
+
+    // 25. The connection to a server on another machine goes as that server starts the job,
+    // before any read finds it running, and comes back: the job is followed to its end, and
+    // nothing is asked.
+    {
+      const world = createWorld();
+      world.server.runningReads = 2;
+      world.server.answerAfterMs = 1000;
+      const handle = world.store.projection(ref);
+      await settle();
+      await world.clock.moveTo(T0 + 1000);
+      world.server.fail = { method: "GET", status: null };
+      await world.clock.moveTo(T0 + 3000);
+      world.server.answerAfterMs = 0;
+      const opened = world.look(handle).asked;
+      world.connection(false);
+      await world.clock.moveTo(T0 + 20_000);
+      const gone = tally(world.look(handle).asked);
+      world.server.fail = null;
+      world.connection(true);
+      await world.clock.moveTo(T0 + 60_000);
+      const back = world.look(handle);
+      stories.push({
+        story: "a job the connection was lost under is followed to its end",
+        ...told,
+        opened,
+        gone,
+        back: tally(back.asked),
+        work: back.work,
+        armed: back.armed,
+      });
+      handle.release();
+    }
+  }
+
+  return stories;
+}
+
 async function main() {
-  const parts = { holds, "failed-jobs": failedJobs, "failed-requests": failedRequests };
+  const parts = {
+    holds,
+    "failed-jobs": failedJobs,
+    "failed-requests": failedRequests,
+    reconnects,
+  };
   if (!Object.hasOwn(parts, PART)) {
     throw new Error(`no part ${PART}: one of ${Object.keys(parts).join(", ")}`);
   }
   const stories = await parts[PART]();
   // Only the first part's holds lift at LIFT; a failed job's backoff counts from its failure.
-  const record = PART === "holds" ? { lift: iso(LIFT), stories } : { stories };
+  const record = {
+    ...(PART === "holds" ? { lift: iso(LIFT) } : {}),
+    ...(PART === "failed-jobs" ? { backoffSeconds: BACKOFF_MS / 1000 } : {}),
+    stories,
+  };
   process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
 }
 

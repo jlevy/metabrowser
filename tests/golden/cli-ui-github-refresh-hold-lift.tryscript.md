@@ -12,6 +12,8 @@ was answered, what `mb.refreshWork` says, and the revalidation the store has arm
 
 A warm-up refused by its own speculative share is answered with the page’s own hold,
 none, so the page that opens next asks.
+The releases the repository’s metadata holds are its first ones only: topping that list
+up is a warm-up’s ask whoever wants it, and is sent once.
 A held projection asks nothing until its hold’s time, then reads and makes the automatic
 ask it held. So does one whose ask is answered with a hold that began while the ask was
 on its way. An answer that still names a time already due, as from a server whose clock
@@ -27,6 +29,8 @@ A contributor’s own page sends its first lookup whatever the hold, for the ser
 judge. A lift asks speculatively only when every surface holding the projection took it
 so, and a hold weeks ahead waits as long as the platform’s timer can count
 (`MAX_TIMER_DELAY_MS`), then reads once and waits again.
+When the page shows another repository, each projection is asked for afresh, whatever
+was asked for the first.
 
 ```console
 $ node tests/dom/github-refresh-hold-lift-session.js
@@ -72,6 +76,25 @@ $ node tests/dom/github-refresh-hold-lift-session.js
           "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
           "15:00:00 GET /api/plugin/github/releases"
         ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a partial list is topped up as a warm-up, once",
+      "name": "github-releases",
+      "opened": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/releases",
+          "15:00:00 POST /api/plugin/github/releases-refresh {\"speculative\":true} -> not_due"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      },
+      "returned": {
+        "asked": [],
         "work": "idle",
         "said": null,
         "armed": []
@@ -586,6 +609,81 @@ $ node tests/dom/github-refresh-hold-lift-session.js
           "2027-02-08T08:02:47.294Z"
         ]
       }
+    },
+    {
+      "story": "another repository's projections are asked for afresh",
+      "name": "repo-metadata",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/repo-metadata",
+        "15:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/repo-metadata"
+      ],
+      "other": [
+        "15:00:00 GET /api/plugin/github/repo-metadata",
+        "15:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/repo-metadata"
+      ]
+    },
+    {
+      "story": "another repository's projections are asked for afresh",
+      "name": "github-activity",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/activity",
+        "15:00:00 POST /api/plugin/github/activity-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/activity"
+      ],
+      "other": [
+        "15:00:00 GET /api/plugin/github/activity",
+        "15:00:00 POST /api/plugin/github/activity-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/activity"
+      ]
+    },
+    {
+      "story": "another repository's projections are asked for afresh",
+      "name": "github-releases",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/releases",
+        "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/releases"
+      ],
+      "other": [
+        "15:00:00 GET /api/plugin/github/releases",
+        "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/releases"
+      ]
+    },
+    {
+      "story": "another repository's projections are asked for afresh",
+      "name": "github-contributors",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+        "15:00:00 GET /api/plugin/github/contributors"
+      ],
+      "other": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+        "15:00:00 GET /api/plugin/github/contributors"
+      ]
+    },
+    {
+      "story": "another repository's projections are asked for afresh",
+      "name": "github-contributors",
+      "login": "octocat",
+      "opened": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+        "15:00:00 GET /api/plugin/github/contributors"
+      ],
+      "other": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+        "15:00:00 GET /api/plugin/github/contributors"
+      ]
     }
   ]
 }
@@ -616,12 +714,18 @@ projection asks when that lifts.
 A warm-up whose job failed asks again as a warm-up.
 A server whose clock is behind goes on naming the backoff at its time: the projection
 reads again after a wait and asks only once the server names none.
-A backoff that lifts while no surface holds the projection arms no timer, and the
-surface that takes it next reads and asks as itself.
+A page whose clock runs well ahead finds each hold’s time passed already as it hears of
+the hold.
+No job starts inside a backoff even so: the server refuses each ask made there,
+and a contributor’s own page, whose lookup it would let through, sends none while it
+names any hold.
+A backoff that lifts while no surface holds the projection arms no timer,
+and the surface that takes it next reads and asks as itself.
 
 ```console
 $ node tests/dom/github-refresh-hold-lift-session.js failed-jobs
 {
+  "backoffSeconds": 180,
   "stories": [
     {
       "story": "a job that fails is asked for again each time its backoff lifts",
@@ -1363,6 +1467,118 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-jobs
         "said": null,
         "armed": []
       }
+    },
+    {
+      "story": "a page whose clock runs ahead asks a failing GitHub again only as a backoff lifts",
+      "name": "repo-metadata",
+      "login": null,
+      "startedAt": [
+        "15:00:00",
+        "15:03:02",
+        "15:06:04",
+        "15:09:06",
+        "15:12:08",
+        "15:15:10",
+        "15:18:12"
+      ],
+      "refusedAt": [
+        "15:00:14",
+        "15:03:16",
+        "15:06:18",
+        "15:09:20",
+        "15:12:22",
+        "15:15:24",
+        "15:18:26"
+      ],
+      "reads": 62
+    },
+    {
+      "story": "a page whose clock runs ahead asks a failing GitHub again only as a backoff lifts",
+      "name": "github-activity",
+      "login": null,
+      "startedAt": [
+        "15:00:00",
+        "15:03:02",
+        "15:06:04",
+        "15:09:06",
+        "15:12:08",
+        "15:15:10",
+        "15:18:12"
+      ],
+      "refusedAt": [
+        "15:00:14",
+        "15:03:16",
+        "15:06:18",
+        "15:09:20",
+        "15:12:22",
+        "15:15:24",
+        "15:18:26"
+      ],
+      "reads": 62
+    },
+    {
+      "story": "a page whose clock runs ahead asks a failing GitHub again only as a backoff lifts",
+      "name": "github-releases",
+      "login": null,
+      "startedAt": [
+        "15:00:00",
+        "15:03:02",
+        "15:06:04",
+        "15:09:06",
+        "15:12:08",
+        "15:15:10",
+        "15:18:12"
+      ],
+      "refusedAt": [
+        "15:00:14",
+        "15:03:16",
+        "15:06:18",
+        "15:09:20",
+        "15:12:22",
+        "15:15:24",
+        "15:18:26"
+      ],
+      "reads": 62
+    },
+    {
+      "story": "a page whose clock runs ahead asks a failing GitHub again only as a backoff lifts",
+      "name": "github-contributors",
+      "login": null,
+      "startedAt": [
+        "15:00:00",
+        "15:03:02",
+        "15:06:04",
+        "15:09:06",
+        "15:12:08",
+        "15:15:10",
+        "15:18:12"
+      ],
+      "refusedAt": [
+        "15:00:14",
+        "15:03:16",
+        "15:06:18",
+        "15:09:20",
+        "15:12:22",
+        "15:15:24",
+        "15:18:26"
+      ],
+      "reads": 62
+    },
+    {
+      "story": "a page whose clock runs ahead asks a failing GitHub again only as a backoff lifts",
+      "name": "github-contributors",
+      "login": "octocat",
+      "startedAt": [
+        "15:00:00",
+        "15:03:02",
+        "15:06:04",
+        "15:09:06",
+        "15:12:08",
+        "15:15:10",
+        "15:18:12"
+      ],
+      "refusedAt": [],
+      "reads": 62
     },
     {
       "story": "a backoff that lifted with no surface holding it is asked at when one takes it",

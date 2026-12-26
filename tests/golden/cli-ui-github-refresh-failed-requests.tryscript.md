@@ -12,9 +12,11 @@ An ask is judged by its own request (`createStandingAsk` in
 `static/plugin-sdk-views.js`), so nothing is sent because a request failed.
 
 An automatic ask whose request fails is not sent again, however long the surfaces hold
-the projection and when they let it go and take it again; a reader’s Retry is the next
-ask. A read that fails while a job runs ends the wait for that job.
-A first read that fails is one request, and so is each Retry.
+the projection. Once they have let it go, the next surface to take it sends the ask once
+more, and a reader’s Retry sends one of the reader’s own.
+A job whose reads fail is read again after a wait that doubles to a bound
+(`PROJECTION_POLL_BACKOFF_CAP_MS`) and nothing is asked, so its end is seen once the
+server answers. A first read that fails is one request, and so is each Retry.
 While every request fails at a lift, the projection is read at the widening interval and
 asked nothing, and the first read the server answers is followed by the one ask the lift
 was due. A Retry pressed inside the notification of each failure adds that ask and no
@@ -25,7 +27,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
 {
   "stories": [
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "repo-metadata",
       "login": null,
       "how": "no answer",
@@ -36,10 +38,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/repo-metadata-refresh {\"retry\":true} -> started",
-        "16:00:00 GET /api/plugin/github/repo-metadata"
+        "16:00:00 POST /api/plugin/github/repo-metadata-refresh {\"retry\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -48,23 +51,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "repo-metadata",
       "login": null,
       "how": "no answer",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/repo-metadata",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
         "15:00:00 GET /api/plugin/github/repo-metadata -> running",
         "15:00:00 GET /api/plugin/github/repo-metadata -> no answer"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -123,7 +134,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "repo-metadata",
       "login": null,
       "how": "500",
@@ -134,10 +145,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/repo-metadata-refresh {\"retry\":true} -> started",
-        "16:00:00 GET /api/plugin/github/repo-metadata"
+        "16:00:00 POST /api/plugin/github/repo-metadata-refresh {\"retry\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -146,23 +158,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "repo-metadata",
       "login": null,
       "how": "500",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/repo-metadata",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
         "15:00:00 GET /api/plugin/github/repo-metadata -> running",
         "15:00:00 GET /api/plugin/github/repo-metadata -> 500"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -237,7 +257,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "armed": []
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-activity",
       "login": null,
       "how": "no answer",
@@ -248,10 +268,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/activity-refresh {} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/activity-refresh {\"retry\":true} -> started",
-        "16:00:00 GET /api/plugin/github/activity"
+        "16:00:00 POST /api/plugin/github/activity-refresh {\"retry\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -260,23 +281,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-activity",
       "login": null,
       "how": "no answer",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/activity",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/activity-refresh {} -> started",
         "15:00:00 GET /api/plugin/github/activity -> running",
         "15:00:00 GET /api/plugin/github/activity -> no answer"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -335,7 +364,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-activity",
       "login": null,
       "how": "500",
@@ -346,10 +375,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/activity-refresh {} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/activity-refresh {\"retry\":true} -> started",
-        "16:00:00 GET /api/plugin/github/activity"
+        "16:00:00 POST /api/plugin/github/activity-refresh {\"retry\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -358,23 +388,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-activity",
       "login": null,
       "how": "500",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/activity",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/activity-refresh {} -> started",
         "15:00:00 GET /api/plugin/github/activity -> running",
         "15:00:00 GET /api/plugin/github/activity -> 500"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -449,7 +487,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "armed": []
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-releases",
       "login": null,
       "how": "no answer",
@@ -460,10 +498,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/releases-refresh {} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/releases-refresh {\"retry\":true} -> started",
-        "16:00:00 GET /api/plugin/github/releases"
+        "16:00:00 POST /api/plugin/github/releases-refresh {\"retry\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -472,23 +511,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-releases",
       "login": null,
       "how": "no answer",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/releases",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
         "15:00:00 GET /api/plugin/github/releases -> running",
         "15:00:00 GET /api/plugin/github/releases -> no answer"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -547,7 +594,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-releases",
       "login": null,
       "how": "500",
@@ -558,10 +605,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/releases-refresh {} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/releases-refresh {\"retry\":true} -> started",
-        "16:00:00 GET /api/plugin/github/releases"
+        "16:00:00 POST /api/plugin/github/releases-refresh {\"retry\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -570,23 +618,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-releases",
       "login": null,
       "how": "500",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/releases",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
         "15:00:00 GET /api/plugin/github/releases -> running",
         "15:00:00 GET /api/plugin/github/releases -> 500"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -661,7 +717,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "armed": []
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-contributors",
       "login": null,
       "how": "no answer",
@@ -672,10 +728,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> started",
-        "16:00:00 GET /api/plugin/github/contributors"
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> started"
       ],
       "shown": [
         "in_flight",
@@ -684,23 +741,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-contributors",
       "login": null,
       "how": "no answer",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/contributors",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
         "15:00:00 GET /api/plugin/github/contributors -> running",
         "15:00:00 GET /api/plugin/github/contributors -> no answer"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -759,7 +824,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-contributors",
       "login": null,
       "how": "500",
@@ -770,10 +835,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> started",
-        "16:00:00 GET /api/plugin/github/contributors"
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> started"
       ],
       "shown": [
         "in_flight",
@@ -782,23 +848,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-contributors",
       "login": null,
       "how": "500",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/contributors",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
         "15:00:00 GET /api/plugin/github/contributors -> running",
         "15:00:00 GET /api/plugin/github/contributors -> 500"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -873,7 +947,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "armed": []
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-contributors",
       "login": "octocat",
       "how": "no answer",
@@ -884,10 +958,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true} -> started",
-        "16:00:00 GET /api/plugin/github/contributors"
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -896,24 +971,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-contributors",
       "login": "octocat",
       "how": "no answer",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/contributors",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
         "15:00:00 GET /api/plugin/github/contributors -> running",
         "15:00:00 GET /api/plugin/github/contributors -> no answer"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "idle",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
@@ -972,7 +1054,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "an ask whose request fails is not sent again by itself",
+      "story": "an ask whose request fails is sent again when a reader comes back",
       "name": "github-contributors",
       "login": "octocat",
       "how": "500",
@@ -983,10 +1065,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "work": "failed",
       "hourLater": [],
       "armed": [],
-      "returned": [],
+      "returned": [
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started"
+      ],
       "retried": [
-        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true} -> started",
-        "16:00:00 GET /api/plugin/github/contributors"
+        "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true} -> started"
       ],
       "shown": [
         "in_flight",
@@ -995,24 +1078,31 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ]
     },
     {
-      "story": "a read that fails while a job runs ends the wait for it",
+      "story": "a job whose reads fail is read at a widening interval to its end",
       "name": "github-contributors",
       "login": "octocat",
       "how": "500",
-      "opened": [
-        "15:00:00 GET /api/plugin/github/contributors",
+      "afterTheFirstRead": [
         "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
         "15:00:00 GET /api/plugin/github/contributors -> running",
         "15:00:00 GET /api/plugin/github/contributors -> 500"
       ],
       "work": "failed",
-      "hourLater": [],
-      "armed": [],
-      "shown": [
-        "in_flight",
-        "idle",
-        "failed"
-      ]
+      "failing": {
+        "reads": 7,
+        "asks": 0,
+        "gaps": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ]
+      },
+      "answersAgain": "idle",
+      "asksSince": 0,
+      "armed": []
     },
     {
       "story": "a first read that fails is not read again by itself",
