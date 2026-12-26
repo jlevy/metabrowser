@@ -177,6 +177,10 @@ SQLite catalog schema (`CATALOG_SCHEMA` in `builtin_plugins/github/pull_catalog.
   `mb.mountCounterpart`, the shared faceted toolbar (`github-list-chrome.js`), and
   `mb.objects.mountList` (`tests/dom/github-pulls-page-session.js`,
   `cli-ui-github-pulls-page.tryscript.md`, `tests/test_github_pulls_page_chrome.py`).
+  Under a filter or an order the rows are a window of the same saved list, put in the
+  store as the list’s own feed, and `filtered-pulls.js` decides when it is read and what
+  may be said of it (`tests/dom/github-filtered-pulls-session.js`,
+  `cli-ui-github-filtered-pulls.tryscript.md`).
 - **Wide-row `/issues` page and Issues sidebar:**
   `builtin_plugins/github/issues-page.js` and `issues-panel.js` register the `issue`
   type, `wide-row` renderer, and `issues` collection source backed by WAL

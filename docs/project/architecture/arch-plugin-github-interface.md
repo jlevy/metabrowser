@@ -1212,6 +1212,36 @@ for `changes` (`mb.changeLineNodes`) and `readiness` (`readinessIcon`) facets th
 in place without moving layout or replacing avatar DOM nodes
 ([Object Data Model](arch-object-model.md)).
 
+**Under a filter the page shows a window of the saved list, read beside the list.** With
+a search, a facet filter, or an order the reader chose, its rows are the server’s answer
+to that query (`GET /api/plugin/github/pulls`), while the shared controller goes on
+reading the list itself.
+One answer speaks only for the rows saved when it was read, so
+`builtin_plugins/github/filtered-pulls.js` holds two rules apart from the page:
+
+- **When the window is read** (`createFilteredPulls`). The reader’s query, **Load
+  more**, and **Retry** read it, and so does a change of the list it came from, which
+  `catalogKey` in `pulls-panel.js` names: rows added or changed, the list completed, or
+  every row read again for a field an earlier version’s rows lack.
+  One read runs at a time, under the deadline of the list’s own reads
+  (`operational-requests.js`), and what changed during one that is answered is read once
+  it ends. One that fails is followed by none at once: it waits for the reader, for the
+  list to move after that, or for a list that had stopped answering to answer again.
+  A route that raises has failed too, though its dispatcher answers with a 200
+  ([Data Hooks and Plugin Files](arch-plugin-system.md#data-hooks-and-plugin-files)).
+- **What is said of it** (`describeFilteredPulls`). “No pull requests match” and a count
+  of zero are said of a whole list only, and of a stale one only once nothing is
+  refreshing it. Until then a window without rows is pending, as a loading list is, and a
+  count of what has matched so far is a lower bound, “34+ matching pull requests”.
+  Once nothing is running that would bring the rest, a sentence says what is missing:
+  the pull requests not fetched yet, or the field that `unknown` names in the answer.
+  Under a failure, the list’s or the window’s own, what was last loaded stands, also
+  while the list is tried again and where only Cloud Status tells of the failure.
+
+`tests/dom/github-filtered-pulls-session.js` runs both over random walks of a list that
+grows, changes, fails, and comes back, and compares each count and sentence with what
+that list holds.
+
 ## Stacks
 
 **A native GitHub stack is named, placed, and listed one way wherever it appears:** the

@@ -23,6 +23,10 @@ branch pinning, avatar `<img>` preservation across `refresh()`, GitHub `/pulse`
 counterpart routing and restoration, listener cleanup on `dispose()`, and offline
 local-only Git repositories.
 
+Its last step gives the window’s pull request and issue counts from a whole list and
+from the part of one that is held: there each is a lower bound, “5+”, and a zero is left
+out.
+
 ```console
 $ node tests/dom/pulse-session.js
 {
@@ -423,6 +427,85 @@ $ node tests/dom/pulse-session.js
         {}
       ],
       "pulseStylesheetRetrySucceeded": true
+    },
+    {
+      "step": "counts from a whole list, and from the part of one that is held",
+      "whole": {
+        "pulls": [
+          "5 merged ·,  1,200 opened",
+          "1,198 open"
+        ],
+        "issues": [
+          "2 open",
+          "4 opened ·,  0 closed"
+        ],
+        "bars": [
+          {
+            "said": "5 merged ·,  1,200 opened",
+            "spoken": "Pull requests: 5 merged, 1,200 opened",
+            "tips": [
+              "Merged: 5",
+              "Opened: 1,200"
+            ]
+          },
+          {
+            "said": "4 opened ·,  0 closed",
+            "spoken": "Issues: 4 opened, 0 closed",
+            "tips": [
+              "Opened: 4"
+            ]
+          }
+        ]
+      },
+      "part": {
+        "pulls": [
+          "5+ merged ·,  1,200+ opened",
+          "1,198 open"
+        ],
+        "issues": [
+          "2 open",
+          "4+ opened"
+        ],
+        "bars": [
+          {
+            "said": "5+ merged ·,  1,200+ opened",
+            "spoken": "Pull requests: 5+ merged, 1,200+ opened",
+            "tips": [
+              "Merged: 5+",
+              "Opened: 1,200+"
+            ]
+          },
+          {
+            "said": "4+ opened",
+            "spoken": "Issues: 4+ opened",
+            "tips": [
+              "Opened: 4+"
+            ]
+          }
+        ]
+      },
+      "wholeNone": {
+        "pulls": [
+          "0 merged ·,  0 opened",
+          "1,198 open"
+        ],
+        "issues": [
+          "2 open",
+          null
+        ],
+        "bars": []
+      },
+      "partNone": {
+        "pulls": [
+          "1,198 open",
+          null
+        ],
+        "issues": [
+          "2 open",
+          null
+        ],
+        "bars": []
+      }
     }
   ]
 }
