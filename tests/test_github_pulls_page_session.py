@@ -306,3 +306,114 @@ const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert out == {"beforeCompact": False, "afterCompact": True, "afterDefault": False}
+
+
+@pytest.fixture(scope="module")
+def filtered(steps: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """What a page under a filter showed, by what had happened to its list (mb-uuta)."""
+    return {entry["when"]: entry for entry in steps["a filtered page follows its list"]["entries"]}
+
+
+def test_a_filtered_page_says_none_match_only_once_that_is_known(
+    filtered: dict[str, dict[str, Any]],
+) -> None:
+    waiting = filtered["an earlier version saved the list, which is being read again"]
+    assert (waiting["header"], waiting["list"]) == ("Refreshing…", "skeleton")
+    none = filtered["the milestone of the one that matched is changed"]
+    assert none["header"] == "0 matching pull requests"
+    assert none["list"].startswith("No pull requests match the current filters.")
+
+
+def test_a_filtered_page_is_read_once_for_each_change_of_its_list(
+    filtered: dict[str, dict[str, Any]],
+) -> None:
+    for moved in (
+        "it is read, and the row stored without its milestone has it",
+        "the list moves, and the read for it ends at its deadline",
+        "the milestone of the one that matched is changed",
+    ):
+        assert filtered[moved]["reads"] == 1, moved
+    for rested in (
+        "the list is checked, and has not moved",
+        "five minutes at rest",
+        "five minutes later",
+        "five more minutes at rest",
+    ):
+        assert filtered[rested]["reads"] == 0, rested
+
+
+def test_a_filtered_row_read_again_replaces_the_one_an_earlier_version_saved(
+    filtered: dict[str, dict[str, Any]],
+) -> None:
+    # GitHub's update time is the same on both, so only the feed's generation tells them apart.
+    read = filtered["it is read, and the row stored without its milestone has it"]
+    assert read["list"] == "#2 v1"
+
+
+def test_a_filtered_read_with_no_answer_ends_and_waits_for_its_reader(
+    filtered: dict[str, dict[str, Any]],
+) -> None:
+    ended = filtered["the list moves, and the read for it ends at its deadline"]
+    assert ended["waits"] is True
+    assert ended["status"].startswith("The server did not answer.")
+    assert "[Retry]" in ended["status"]
+    assert ended["list"] == "#2 v1"
+    assert filtered["Retry"]["reads"] == 1
+    assert filtered["Retry"]["status"] == ""
+
+
+@pytest.fixture(scope="module")
+def failing(steps: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """What a page under a filter showed whose route fails for the filter alone."""
+    return {entry["when"]: entry for entry in steps["a filtered page whose route fails"]["entries"]}
+
+
+def test_a_route_that_fails_is_not_taken_for_a_list_with_no_match(
+    failing: dict[str, dict[str, Any]],
+) -> None:
+    # Its dispatcher answers for it with a 200.
+    opened = failing["the list is answered"]
+    assert (opened["header"], opened["list"]) == ("", "")
+    assert opened["status"].startswith("The list could not be loaded.")
+    for failed, before in (
+        ("the list moves", "Retry, once the route answers"),
+        ("Load more", "it moves again, once the route answers"),
+    ):
+        shown, kept = failing[before], failing[failed]
+        assert shown["list"] != ""
+        assert all(kept[part] == shown[part] for part in ("header", "list", "foot")), failed
+        assert kept["status"].startswith("The list could not be loaded.")
+
+
+def test_a_filtered_read_that_fails_waits_for_its_reader_or_its_list(
+    failing: dict[str, dict[str, Any]],
+) -> None:
+    for asked in (
+        "it opens, and the list is not answered yet",
+        "Retry, once the route answers",
+        "the list moves",
+        "it moves again, once the route answers",
+        "Load more",
+        "Load more, once the server has stopped",
+        "it is back",
+    ):
+        assert failing[asked]["reads"] == 1, asked
+    for rested in (
+        "the list is answered",
+        "five minutes later",
+        "five minutes after that",
+        "five minutes after Load more",
+        "five minutes without it",
+    ):
+        assert failing[rested]["reads"] == 0, rested
+    assert failing["it is back"]["status"] == ""
+
+
+def test_a_list_with_no_row_stays_as_it_is_while_it_is_checked(
+    filtered: dict[str, dict[str, Any]],
+) -> None:
+    # The button would lose a reader's focus if it were made again.
+    assert filtered["five more minutes at rest"]["sameButton"] is True
+    asked = filtered["GitHub is asked again"]
+    assert asked["asked"] is True
+    assert asked["list"] == filtered["every one is closed"]["list"] == "No open pull requests."

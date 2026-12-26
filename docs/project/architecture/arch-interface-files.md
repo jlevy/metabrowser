@@ -558,6 +558,11 @@ request none of its scripts, styles, or pulse routes.
   showing branches (enriched with linked pull-request rows from `/api/source/refs` and
   `github/activity?branch=`) beside Git tags using inline `mb.refChip` menus (zero
   ad-hoc buttons).
+- **A count from a part of a list is a lower bound.** The pull-request and issue counts
+  of the window come from the saved lists.
+  While one of those is held only in part (`limited` in `pull_velocity`, `bounded` in
+  `issue_velocity`), Pulse writes what it holds as “200+ opened” and leaves out a zero,
+  which is not known to be none.
 - **Deep links and counterpart routing.** Overview’s compact commit timeline opens
   `Pulse` (`L`) (`/view/#pulse`), the root `.view-header` latest release chip and
   Overview release links open `/view/#pulse-releases` (expanding and scrolling to

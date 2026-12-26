@@ -271,6 +271,53 @@ function githubOriginSlug(repoCtx) {
   return `${repoCtx.owner}/${repoCtx.name}`;
 }
 
+/**
+ * A count as the reader is shown it: a lower bound, "5+", when only part of its list is held.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {number} count
+ * @param {boolean} partial
+ */
+function countFigure(mb, count, partial) {
+  return `${mb.formatInteger(count)}${partial ? "+" : ""}`;
+}
+
+/** @typedef {Readonly<{figure: string, word: string}>} WindowCount */
+
+/**
+ * What a list did in the window. A zero from a part of the list says nothing, so it is left
+ * out, and none may be left.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {ReadonlyArray<{count: number, word: string}>} counts
+ * @param {boolean} partial
+ * @returns {WindowCount[]}
+ */
+function windowCounts(mb, counts, partial) {
+  return counts
+    .filter(({ count }) => count > 0 || !partial)
+    .map(({ count, word }) => ({ figure: countFigure(mb, count, partial), word }));
+}
+
+/**
+ * *counts* as one line, "5 merged · 6 opened".
+ *
+ * @param {readonly WindowCount[]} counts
+ * @returns {MetabrowserCountParts}
+ */
+function countsLine(counts) {
+  return counts.flatMap(({ figure, word }, index) => [
+    ...(index > 0 ? [" ", { separator: "·", spoken: ", " }, " "] : []),
+    { number: figure },
+    ` ${word}`,
+  ]);
+}
+
+/** @param {readonly WindowCount[]} counts */
+function spokenCounts(counts) {
+  return counts.map(({ figure, word }) => `${figure} ${word}`).join(", ");
+}
+
 /** @param {MouseEvent} event @returns {boolean} */
 function isPlainPrimaryClick(event) {
   return (
@@ -1100,83 +1147,60 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     });
 
     // 3. Pull Requests KPI (GitHub)
+    const pullFlow = summary.pulls.available
+      ? windowCounts(
+          mb,
+          [
+            { count: summary.pulls.merged, word: "merged" },
+            { count: summary.pulls.opened, word: "opened" },
+            ...(summary.pulls.closed > 0 ? [{ count: summary.pulls.closed, word: "closed" }] : []),
+          ],
+          summary.pulls.limited,
+        )
+      : [];
     if (summary.pulls.show) {
-      /** @type {Array<MetabrowserCountParts[number]>} */
-      const prPrimary = summary.pulls.available
-        ? [
-            { number: mb.formatInteger(summary.pulls.merged) },
-            " merged ",
-            { separator: "·", spoken: ", " },
-            " ",
-            { number: mb.formatInteger(summary.pulls.opened) },
-            " opened",
-            ...(summary.pulls.closed > 0
-              ? [
-                  " ",
-                  { separator: "·", spoken: ", " },
-                  " ",
-                  { number: mb.formatInteger(summary.pulls.closed) },
-                  " closed",
-                ]
-              : []),
-          ]
-        : [{ number: mb.formatInteger(summary.pulls.openTotal ?? 0) }, " open"];
-      /** @type {Array<MetabrowserCountParts[number]>} */
-      const prSub = [];
-      if (summary.pulls.openTotal !== null && summary.pulls.available) {
-        prSub.push({ number: mb.formatInteger(summary.pulls.openTotal) }, " open");
-        if (summary.pulls.openReady > 0) {
-          prSub.push(
-            " ",
-            { separator: "·", spoken: ", " },
-            " ",
-            { number: mb.formatInteger(summary.pulls.openReady) },
-            " ready",
-          );
-        }
-        if (summary.pulls.openFailing > 0) {
-          prSub.push(
-            " ",
-            { separator: "·", spoken: ", " },
-            " ",
-            { number: mb.formatInteger(summary.pulls.openFailing) },
-            " failing",
-          );
-        }
-      }
+      const open = [{ figure: mb.formatInteger(summary.pulls.openTotal ?? 0), word: "open" }];
+      const health = [
+        { count: summary.pulls.openReady, word: "ready" },
+        { count: summary.pulls.openFailing, word: "failing" },
+      ]
+        .filter(({ count }) => count > 0)
+        .map(({ count, word }) => ({ figure: mb.formatInteger(count), word }));
+      const known = pullFlow.length > 0;
       addKpi({
         key: "pulls",
         label: "Pulls",
-        primaryNodes: mb.countPartsNodes(prPrimary),
-        secondaryNodes: prSub.length > 0 ? mb.countPartsNodes(prSub) : [],
+        primaryNodes: mb.countPartsNodes(countsLine(known ? pullFlow : open)),
+        secondaryNodes: mb.countPartsNodes(countsLine(known ? [...open, ...health] : health)),
         href: summary.pulls.href,
         onClick: () => openMainSurface(mb, "pulls", summary.pulls.href, doc),
       });
     }
 
     // 4. Issues KPI (GitHub)
+    const issueFlow =
+      summary.issues.opened > 0 || summary.issues.closed > 0
+        ? windowCounts(
+            mb,
+            [
+              { count: summary.issues.opened, word: "opened" },
+              { count: summary.issues.closed, word: "closed" },
+            ],
+            summary.issues.limited,
+          )
+        : [];
     if (summary.issues.show) {
-      const issuePrimary =
-        summary.issues.openTotal !== null
-          ? mb.countPartsNodes([{ number: mb.formatInteger(summary.issues.openTotal) }, " open"])
-          : mb.countPartsNodes([{ number: mb.formatInteger(summary.issues.opened) }, " opened"]);
-      /** @type {Array<MetabrowserCountParts[number]>} */
-      const issueSub = [];
-      if (summary.issues.opened > 0 || summary.issues.closed > 0) {
-        issueSub.push(
-          { number: mb.formatInteger(summary.issues.opened) },
-          " opened ",
-          { separator: "·", spoken: ", " },
-          " ",
-          { number: mb.formatInteger(summary.issues.closed) },
-          " closed",
-        );
-      }
       addKpi({
         key: "issues",
         label: "Issues",
-        primaryNodes: issuePrimary,
-        secondaryNodes: issueSub.length > 0 ? mb.countPartsNodes(issueSub) : [],
+        primaryNodes: mb.countPartsNodes(
+          countsLine(
+            summary.issues.openTotal !== null
+              ? [{ figure: mb.formatInteger(summary.issues.openTotal), word: "open" }]
+              : issueFlow.slice(0, 1),
+          ),
+        ),
+        secondaryNodes: mb.countPartsNodes(countsLine(issueFlow)),
         href: summary.issues.href,
         external: false,
         onClick: () => openMainSurface(mb, "issues", summary.issues.href, doc),
@@ -1311,10 +1335,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       const track = doc.createElement("div");
       track.className = "folder-pulse-velocity-track";
       track.setAttribute("role", "img");
-      track.setAttribute(
-        "aria-label",
-        `Pull requests: ${mb.formatInteger(summary.pulls.merged)} merged, ${mb.formatInteger(summary.pulls.opened)} opened, ${mb.formatInteger(summary.pulls.closed)} closed`,
-      );
+      track.setAttribute("aria-label", `Pull requests: ${spokenCounts(pullFlow)}`);
       const segs = [
         {
           cls: "merged",
@@ -1342,30 +1363,15 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
         const span = doc.createElement("span");
         span.className = `folder-pulse-velocity-seg folder-pulse-velocity-seg-${seg.cls}`;
         span.style.setProperty("--seg-width", `${Math.max(4, seg.pct)}%`);
-        span.setAttribute("data-tip-text", `${seg.name}: ${mb.formatInteger(seg.count)}`);
+        span.setAttribute(
+          "data-tip-text",
+          `${seg.name}: ${countFigure(mb, seg.count, summary.pulls.limited)}`,
+        );
         track.append(span);
       }
       const legend = doc.createElement("span");
       legend.className = "folder-pulse-velocity-legend";
-      legend.append(
-        ...mb.countPartsNodes([
-          { number: mb.formatInteger(summary.pulls.merged) },
-          " merged ",
-          { separator: "·", spoken: ", " },
-          " ",
-          { number: mb.formatInteger(summary.pulls.opened) },
-          " opened",
-          ...(summary.pulls.closed > 0
-            ? [
-                " ",
-                { separator: "·", spoken: ", " },
-                " ",
-                { number: mb.formatInteger(summary.pulls.closed) },
-                " closed",
-              ]
-            : []),
-        ]),
-      );
+      legend.append(...mb.countPartsNodes(countsLine(pullFlow)));
       row.append(label, track, legend);
       velRows.push(row);
     }
@@ -1379,34 +1385,32 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       const track = doc.createElement("div");
       track.className = "folder-pulse-velocity-track";
       track.setAttribute("role", "img");
-      track.setAttribute(
-        "aria-label",
-        `Issues: ${mb.formatInteger(summary.issues.opened)} opened, ${mb.formatInteger(summary.issues.closed)} closed`,
-      );
+      track.setAttribute("aria-label", `Issues: ${spokenCounts(issueFlow)}`);
       if (summary.issues.opened > 0) {
         const span = doc.createElement("span");
         span.className = "folder-pulse-velocity-seg folder-pulse-velocity-seg-opened";
         span.style.setProperty("--seg-width", `${Math.max(4, summary.issues.bars.openedPct)}%`);
-        span.setAttribute("data-tip-text", `Opened: ${mb.formatInteger(summary.issues.opened)}`);
+        span.setAttribute(
+          "data-tip-text",
+          `Opened: ${countFigure(mb, summary.issues.opened, summary.issues.limited)}`,
+        );
         track.append(span);
       }
       if (summary.issues.closed > 0) {
         const span = doc.createElement("span");
         span.className = "folder-pulse-velocity-seg folder-pulse-velocity-seg-merged";
         span.style.setProperty("--seg-width", `${Math.max(4, summary.issues.bars.closedPct)}%`);
-        span.setAttribute("data-tip-text", `Closed: ${mb.formatInteger(summary.issues.closed)}`);
+        span.setAttribute(
+          "data-tip-text",
+          `Closed: ${countFigure(mb, summary.issues.closed, summary.issues.limited)}`,
+        );
         track.append(span);
       }
       const legend = doc.createElement("span");
       legend.className = "folder-pulse-velocity-legend";
       legend.append(
         ...mb.countPartsNodes([
-          { number: mb.formatInteger(summary.issues.opened) },
-          " opened ",
-          { separator: "·", spoken: ", " },
-          " ",
-          { number: mb.formatInteger(summary.issues.closed) },
-          " closed",
+          ...countsLine(issueFlow),
           ...(summary.issues.coversSinceLabel
             ? [" ", { separator: "·", spoken: ", " }, ` since ${summary.issues.coversSinceLabel}`]
             : []),
