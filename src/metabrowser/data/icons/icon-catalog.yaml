@@ -2101,6 +2101,55 @@ icon_catalog:
       y: 3.0
       width: 18.0
       height: 18.0
+  - id: CLOUD_SVG
+    table: ui-chrome-and-actions
+    source: Shell
+    loading_tier: eager
+    meaning: 'Network and logs (online or degraded): the navigation’s cloud status
+      button, beside Refresh and before the Metabrowser menu’s gear on every page,
+      which opens the live network status and event-log popover; the server writes
+      it into the page with its button'
+    defined_in:
+    - shell_glyphs.py
+    ink: '`--muted` at rest, `--text` on hover; tinted amber while degraded'
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: cloud
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 5.0
+      width: 20.0
+      height: 14.0
+  - id: CLOUD_OFF_SVG
+    table: ui-chrome-and-actions
+    source: Shell
+    loading_tier: eager
+    meaning: 'Network and logs (offline or manual offline): the crossed-out cloud
+      shown on the navigation’s network status button while upstream hosts are
+      unreachable or manual offline mode is active'
+    defined_in:
+    - shell_glyphs.py
+    ink: '`--muted` at rest, `--text` on hover; tinted red while offline'
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: cloud-off
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
   - id: monitor
     table: ui-chrome-and-actions
     source: Registry

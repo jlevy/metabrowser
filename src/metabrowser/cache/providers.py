@@ -34,9 +34,33 @@ if TYPE_CHECKING:
         ProviderUrlReducer,
         RepositorySelection,
     )
+    from metabrowser.connectivity import ConnectivityCoordinator
     from metabrowser.mirror_refresh import PullRequestSet
     from metabrowser.repository_context import RepositoryContext
     from metabrowser.updates.registry import UpdateSource
+
+
+class SubsystemHealth(TypedDict):
+    """One subsystem row in ``GET /api/health``."""
+
+    id: str
+    level: Literal["online", "degraded", "offline"]
+    summary: str
+    last_ok_at: str | None
+    refreshing: bool
+    reset_at: str | None
+    consecutive_failures: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderHealthContext:
+    """Strictly in-memory context passed to :meth:`RepositoryProvider.health_summary`."""
+
+    app: Any
+    connectivity: ConnectivityCoordinator | None
+    mode: Literal["folder", "checkout", "mirror"]
+    repository_url: str | None = None
+
 
 type PullRequestFetch = Literal["if_missing", "always", "never"]
 """When opening a pull request may fetch: only without a usable record, always, or never (cache-only)."""
@@ -288,6 +312,13 @@ class RepositoryProvider(Protocol):
         """
         ...
 
+    def health_summary(self, context: ProviderHealthContext) -> SubsystemHealth | None:
+        """Return an in-memory :class:`SubsystemHealth` row for ``GET /api/health``, or ``None``.
+
+        Must read only in-memory state: zero subprocesses, zero network calls, zero disk scans.
+        """
+        ...
+
 
 @cache
 def installed_providers() -> tuple[RepositoryProvider, ...]:
@@ -489,8 +520,28 @@ async def update_sources_for(app: Any) -> tuple[UpdateSource, ...]:
     return tuple(collected)
 
 
+def provider_health_summaries(context: ProviderHealthContext) -> tuple[SubsystemHealth, ...]:
+    """In-memory health rows contributed by installed providers (zero I/O, zero subprocesses)."""
+
+    collected: list[SubsystemHealth] = []
+    for provider in installed_providers():
+        try:
+            summary = provider.health_summary(context)
+        except Exception as exc:
+            log.warning(
+                "repository provider %s health_summary failed: %s",
+                type(provider).__name__,
+                type(exc).__name__,
+            )
+            continue
+        if summary is not None:
+            collected.append(summary)
+    return tuple(collected)
+
+
 __all__ = [
     "CounterpartHost",
+    "ProviderHealthContext",
     "ProviderStatus",
     "PullRequestFetch",
     "PullRequestFile",
@@ -500,6 +551,7 @@ __all__ = [
     "RefPullState",
     "RefPulls",
     "RepositoryProvider",
+    "SubsystemHealth",
     "check_first_clone",
     "counterpart_host_for",
     "counterpart_hosts",
@@ -507,6 +559,7 @@ __all__ = [
     "open_pull_request",
     "provider_credential_hint",
     "provider_git_config",
+    "provider_health_summaries",
     "provider_statuses",
     "provider_store_format",
     "pull_request_file",

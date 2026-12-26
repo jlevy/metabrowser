@@ -677,7 +677,7 @@ $ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?kind=jobs' -C root
 api: /api/event-log?kind=jobs
 status: 400
 {
-  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe; not jobs",
+  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe, connectivity; not jobs",
   "code": "invalid_query"
 }
 Error: /api/event-log?kind=jobs returned HTTP 400

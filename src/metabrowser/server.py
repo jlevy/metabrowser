@@ -153,6 +153,7 @@ from metabrowser.gz_io import (
     ArtifactDecompressionLimitError,
     ArtifactPath,
 )
+from metabrowser.health_routes import HEALTH_ROUTES
 from metabrowser.http_caching import (
     BUILD_TAG,
     address_version,
@@ -273,7 +274,7 @@ from metabrowser.settings import (
     blocks_remote_images,
     client_settings_dict,
 )
-from metabrowser.shell_glyphs import REFRESH_SVG
+from metabrowser.shell_glyphs import CLOUD_SVG, REFRESH_SVG
 from metabrowser.source import (
     ContentRef,
     SourceSession,
@@ -1262,6 +1263,7 @@ def _end_request_span(
     query: str,
     record: server_timing.Record,
     failure: BaseException | None,
+    req_bytes: int = 0,
 ) -> None:
     """End a request's event-log span with what the request log line says.
 
@@ -1271,6 +1273,8 @@ def _end_request_span(
     """
 
     attrs: dict[str, Any] = {"status": status, "bytes": body_bytes}
+    if req_bytes > 0:
+        attrs["req_bytes"] = req_bytes
     if query:
         attrs["query"] = event_log.redact(query, limit=event_log.MAX_TEXT_CHARS)
     if start_ms is not None:
@@ -1349,22 +1353,34 @@ class _SlowRequestLogMiddleware:
         arrived = time.time()
         status: int | None = None
         body_bytes = 0
+        req_bytes = 0
         start_ms: float | None = None
         record, token = server_timing.begin()
         # The event log's record of the request (metabrowser.event_log): current while
         # the application runs, so a job the request starts names it as its parent, and
         # carries the page's ID for it, which a page's reports name too.
         method = scope.get("method", "")
-        # A request for something inside the events directory is not recorded, when this
-        # server's folder holds the directory (event_log.quiet_request says why).
+        query_str = (scope.get("query_string") or b"").decode("latin-1")
+        is_quiet = event_log.quiet_request(path, query_str)
+        # A request for something inside the events directory, or a health/live-log poll,
+        # is not recorded (event_log.quiet_request says why).
         request_span = (
             event_log.begin("request", f"{method} {path}", client=_request_client(scope))
-            if event_log.enabled()
-            and not event_log.quiet_request(
-                path, (scope.get("query_string") or b"").decode("latin-1")
-            )
+            if event_log.enabled() and not is_quiet
             else event_log.NULL_SPAN
         )
+        meter_token = (
+            event_log.enter_activity("local", f"{method} {path}")
+            if request_span is event_log.NULL_SPAN and not is_quiet
+            else None
+        )
+
+        async def receive_wrapper() -> dict[str, Any]:
+            nonlocal req_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                req_bytes += len(message.get("body") or b"")
+            return message
 
         async def send_wrapper(message: dict[str, Any]) -> None:
             nonlocal body_bytes, start_ms, status
@@ -1396,7 +1412,7 @@ class _SlowRequestLogMiddleware:
         failure: BaseException | None = None
         try:
             with event_log.within(request_span):
-                await self.app(scope, receive, send_wrapper)
+                await self.app(scope, receive_wrapper, send_wrapper)
         except BaseException as exc:
             failure = exc
             raise
@@ -1406,7 +1422,7 @@ class _SlowRequestLogMiddleware:
             duration_ms = (time.perf_counter() - started) * 1000
             first_byte = "-" if start_ms is None else f"{start_ms:.0f}"
             phases = server_timing.log_value(record)
-            query = (scope.get("query_string") or b"").decode("latin-1")
+            query = query_str
             full_path = f"{path}?{query}" if query else path
             if request_span is not event_log.NULL_SPAN:
                 _end_request_span(
@@ -1417,6 +1433,20 @@ class _SlowRequestLogMiddleware:
                     query=query,
                     record=record,
                     failure=failure,
+                    req_bytes=req_bytes,
+                )
+            elif meter_token is not None:
+                if failure is not None:
+                    req_outcome = (
+                        "cancelled" if isinstance(failure, asyncio.CancelledError) else "failed"
+                    )
+                else:
+                    req_outcome = "failed" if status is not None and status >= 500 else "ok"
+                event_log.leave_activity(
+                    meter_token,
+                    outcome=req_outcome,
+                    bytes_in=req_bytes,
+                    bytes_out=body_bytes,
                 )
             if self.verbose:
                 # Verbose mode: every request, with arrival + completion
@@ -2186,6 +2216,16 @@ async def index(
         '<span class="spinner spinner-sm nav-refresh-spinner" aria-hidden="true"></span>'
         "</button>"
     )
+    nav_network_bars = '<span class="nav-network-bar"></span>' * 12
+    nav_network = (
+        '\n        <button type="button" class="icon-btn nav-network-btn" id="nav-network-btn"'
+        ' data-health="online" aria-label="Network and logs (online)" aria-haspopup="true"'
+        ' aria-expanded="false" aria-controls="network-status-panel"'
+        ' data-tip-text="Network and logs">'
+        f'<span class="nav-network-icon" aria-hidden="true">{CLOUD_SVG}</span>'
+        f'<span class="nav-network-meter" aria-hidden="true">{nav_network_bars}</span>'
+        "</button>"
+    )
     pulls_container = ""
     if pulls_tab:
         pulls_container = (
@@ -2499,6 +2539,8 @@ async def index(
             {"src": git_history_window_url},
             {"src": git_panel_url},
             {"src": _static_asset_url("page-labels.js")},
+            # Network health status, activity meter, and live event-log popover.
+            {"src": _static_asset_url("health-status.js")},
             # The navigation's Refresh: mounts as it evaluates, on the button the server drew.
             {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
             # Only a shell that drew the Pulls or Issues tab loads its deferred host.
@@ -2878,7 +2920,7 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>{nav_refresh}
+        </div>{nav_refresh}{nav_network}
         <!-- The Metabrowser menu. The gear names the product rather than
              standing as an unlabelled settings control: the wordmark that
              used to sit on its own line above the path is this menu's title,
@@ -6469,6 +6511,8 @@ routes = [
     *IDENTITY_ROUTES,
     # Where the event log is, and its records (metabrowser.event_log).
     *EVENT_LOG_ROUTES,
+    # Strictly in-memory reachability, subsystem health, and rolling activity meter.
+    *HEALTH_ROUTES,
     # A page's github.com counterpart, which every View on GitHub control links to.
     *COUNTERPART_ROUTES,
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),
