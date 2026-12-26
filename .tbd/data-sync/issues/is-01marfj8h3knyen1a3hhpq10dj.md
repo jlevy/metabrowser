@@ -1,0 +1,15 @@
+---
+type: is
+id: is-01marfj8h3knyen1a3hhpq10dj
+title: Closing a pooled database beside its other users can corrupt it while another process writes
+kind: bug
+status: open
+priority: 1
+version: 1
+labels: []
+dependencies: []
+parent_id: is-01mappv7gc272shfyqtxyqdfy0
+created_at: 2026-12-26T06:10:46.946Z
+updated_at: 2026-12-26T06:10:46.946Z
+---
+Found 2026-12-26 while fixing mb-4esl; on main too. When LocalSqlitePool closes a database's connections while other threads use it, _slot_for replaces the slot at once, so a cold read, a file copy, or a writer's first open can meet connections of the old slot that are still open. Closing any descriptor of a file drops every POSIX lock the process holds on it, SQLite's own included. Evidence: a mixed stress at the pool level, with a plain SQLite process as the other writer, answered 'database disk image is malformed' to 14,201 of 19,528 actions in 20 s, on both main and work/cache-tidy; without the closes, or without the other process, nothing is damaged. Not yet reproduced with two servers. Closers: close_prefix in the pull record's clear (Reset saved data), the softschema indexer's stop, ensure_initialized, initialize_from, replace_database, shutdown. Candidate: put a writer's first open and the closing of a slot's connections under the per-key turn, and do not replace a slot until its connections are closed; a thread that uses the database inside its own use of the slot being closed must not deadlock.
