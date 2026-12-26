@@ -59,6 +59,7 @@ import {
   listedIssueState,
 } from "./issue-state.js";
 import { renderMetadataRail } from "./metadata-rail.js";
+import { routeStatus } from "./operational-requests.js";
 
 const ISSUE_ROUTE = "/api/plugin/github/issue";
 const ISSUE_REFRESH_ROUTE = "/api/plugin/github/issue-refresh";
@@ -1044,11 +1045,12 @@ export function issueRequest(mb, owner) {
           body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
           signal,
         });
+        const body = response.status === 304 ? null : await response.json().catch(() => null);
         return {
-          status: response.status,
+          status: routeStatus(response, body),
           etag: response.headers.get("etag"),
           verified: response.headers.get(VERIFIED_HEADER),
-          body: response.status === 304 ? null : await response.json().catch(() => null),
+          body,
         };
       },
       { owner: options.signal ?? owner, timeoutMs: RECORD_RESPONSE_TIMEOUT_MS },

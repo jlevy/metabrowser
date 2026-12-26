@@ -1587,16 +1587,26 @@ means is decided in their controllers.
   status with Retry, in the Pulls tab’s words, and the next request that is answered
   clears it. Retry reads again what was not read, and asks GitHub only as a first read’s
   answer does; after any other failure it is the reader’s own ask.
+  Load more that brought no answer (`readMore`) is such a read: the rows and the cursor
+  stay, and the window after them is what Retry, and then the list itself, reads again.
   The first ask is owed until a read is answered, so a first read that failed does not
   lose it. Rows stay under a failure while they answer the chosen filter: those of
   another, whose own read ended without an answer, are not shown under it.
   Clearing the saved data ends the list’s requests, which is no failure.
   The Commits tab (`mountPullCommitsView` in `pull-commits-view.js`) says whether its
   read or its ask failed, and its Retry makes that request again.
+- **A route that raised is a request with no answer.** The dispatcher answers such a
+  route, and one that refuses with a 5xx, with HTTP 200 and a `plugin_error` body
+  ([Data Hooks](arch-plugin-system.md#data-hooks-and-plugin-files)). `routeStatus` in
+  `operational-requests.js` makes it a 500 for the views that go by the status: the
+  lists and what else sends through `request` in `pulls-panel.js`, an issue’s page, and
+  the Commits tab. A guide’s read rejects on it (`isPluginError`), and a pull request’s
+  and a stack’s page take only an answer of the shape they asked for.
 - **An unanswered read is read again, ever less often.** Every read of the list ends by
   arming the next it waits for (`scheduleRead`), so a poll that failed does not end the
   polling, and a list whose job ended meanwhile is current soon after the server can say
-  so. Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS` (`nextReadMs` in
+  so. A read on its way holds the next one off, so no poll cuts off Load more.
+  Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS` (`nextReadMs` in
   `operational-requests.js`): a server that cannot answer is met no more often than an
   idle page meets one that can, and is asked nothing until a read is answered.
   An answer to anything, a reader’s Refresh included, starts the waits afresh, and Retry

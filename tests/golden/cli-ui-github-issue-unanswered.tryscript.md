@@ -138,6 +138,33 @@ $ node tests/dom/github-issue-unanswered-session.js
       }
     },
     {
+      "fault": "answered plugin_error",
+      "first": {
+        "asked": [
+          "  0 s read -> stale",
+          "0.5 s ask by itself -> answered plugin_error"
+        ],
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "The refresh could not be started.",
+        "can_refresh": true
+      },
+      "while_it_cannot": {
+        "reads": 9,
+        "asks_at_s": "61 121.5 182 242.5",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "can_refresh": true
+      },
+      "at_last": {
+        "reads": 5,
+        "asks_at_s": "303 364.5",
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      }
+    },
+    {
       "fault": "never answered",
       "first": {
         "asked": [
@@ -189,6 +216,24 @@ $ node tests/dom/github-issue-unanswered-session.js
     },
     {
       "fault": "answered 500",
+      "while_it_cannot": {
+        "reads": 10,
+        "asks_at_s": "0.5",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "This issue could not be loaded.",
+        "can_refresh": true
+      },
+      "at_last": {
+        "reads": 5,
+        "asks_at_s": "301 362.5",
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      }
+    },
+    {
+      "fault": "answered plugin_error",
       "while_it_cannot": {
         "reads": 10,
         "asks_at_s": "0.5",
@@ -410,6 +455,23 @@ $ node tests/dom/github-issue-unanswered-session.js
     },
     {
       "its_first_fetch": "is asked for, and the ask is answered 500",
+      "while_it_cannot": {
+        "reads": 11,
+        "asks_at_s": "0 60 120 180 240 300",
+        "state": "absent",
+        "says": "The refresh could not be started.",
+        "can_refresh": true
+      },
+      "once_it_can": {
+        "reads": 4,
+        "asks_at_s": "360",
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      }
+    },
+    {
+      "its_first_fetch": "is asked for, and the ask is answered plugin_error",
       "while_it_cannot": {
         "reads": 11,
         "asks_at_s": "0 60 120 180 240 300",

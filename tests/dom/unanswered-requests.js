@@ -2,8 +2,11 @@
 // the sessions that tell what a view of the GitHub plugin does then. Such a session makes
 // its server of `recordRequests`, so a story sets the server's `fault` and reads its `log`.
 
-/** The ways a server that cannot answer is met. */
-const FAULTS = ["refused", "answered 500", "never answered"];
+/**
+ * The ways a server that cannot answer is met. The third is what every route of a plugin
+ * that raised, or that refused with a 5xx, is answered with (`pluginError`).
+ */
+const FAULTS = ["refused", "answered 500", "answered plugin_error", "never answered"];
 /** The one more there is for what an answer carries: its body never ends. */
 const UNFINISHED = "never finished";
 
@@ -19,6 +22,23 @@ function response(status, body, headers = {}) {
       }
       return body;
     },
+  };
+}
+
+/**
+ * The body the dispatcher sends, with HTTP 200, in place of what *route* would have answered
+ * (`_plugin_error_response` in plugin_loader/static_assets.py).
+ */
+function pluginError(route) {
+  return {
+    type: "plugin_error",
+    plugin: "github",
+    route,
+    error: "Could not load this view's data.",
+    detail: "in use, try again in a moment",
+    warning:
+      "Metabrowser returned a degraded plugin warning instead of a server 500. " +
+      "Check the server log for the traceback.",
   };
 }
 
@@ -54,6 +74,9 @@ function recordRequests({ clock, bounded }) {
       if (fault === "answered 500") {
         return Promise.resolve(response(500, undefined));
       }
+      if (fault === "answered plugin_error") {
+        return Promise.resolve(response(200, pluginError(request.route)));
+      }
       const nothing = new Promise((_resolve, reject) => {
         signal?.addEventListener(
           "abort",
@@ -72,4 +95,4 @@ function recordRequests({ clock, bounded }) {
   return server;
 }
 
-module.exports = { FAULTS, recordRequests, response, UNFINISHED };
+module.exports = { FAULTS, pluginError, recordRequests, response, UNFINISHED };

@@ -28,6 +28,8 @@ Under `head`, a head GitHub reports past the record, with the record unchanged, 
 nothing the keep read before: the step is read again, and that answer is kept for the
 moved head. An answer that cites a pull request this copy has not read is never kept, so
 the step is read again, and kept once what it cites is read.
+A route that raised, answered with a `plugin_error` body, is a read that failed, not a
+guide for another revision.
 
 ```console
 $ node tests/dom/github-guided-review-session.js
@@ -176,6 +178,8 @@ $ node tests/dom/github-guided-review-session.js
       "1",
       "1",
       "1",
+      "1",
+      "1",
       "1"
     ],
     "states": [
@@ -189,7 +193,11 @@ $ node tests/dom/github-guided-review-session.js
       "citing #9 overview: ready step 1, citing not_cached (read 1 1 1)",
       "#9 opened overview: loading (read 1 1 1)",
       "#9 opened overview: ready step 1, citing ready (read 1 1 1 1)",
-      "back again overview: ready step 1, citing ready (read 1 1 1 1)"
+      "back again overview: ready step 1, citing ready (read 1 1 1 1)",
+      "its route raised overview: loading (read 1 1 1 1)",
+      "its route raised overview: error (read 1 1 1 1 1)",
+      "opened again overview: loading (read 1 1 1 1 1)",
+      "opened again overview: ready step 1 (read 1 1 1 1 1 1)"
     ]
   }
 }

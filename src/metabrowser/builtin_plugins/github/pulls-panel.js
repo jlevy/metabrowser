@@ -61,6 +61,7 @@ import {
   browserRequests,
   VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
   createOperationalRequests,
+  routeStatus,
 } from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
@@ -5149,7 +5150,7 @@ async function request(perf, method, route, options) {
     }
   }
   return {
-    status: response.status,
+    status: routeStatus(response, decoded),
     etag: response.headers.get("etag"),
     body: decoded,
     // A record read for a selection is the opening page's first read, catalog verdict and all.

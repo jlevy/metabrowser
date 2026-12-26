@@ -6,6 +6,8 @@ sandbox: false
 
 What the `/issues` page and the Issues panel say when a request of their own is refused,
 answered with an error, or never answered.
+A route of a plugin that raised, or that refused with a 5xx, is answered with HTTP 200
+and a `plugin_error` body, which is an error too.
 Both run the production controller (`createIssuesController` in
 `builtin_plugins/github/issues-panel.js`) against one recorded server on a recorded
 clock, which is also the clock of each request’s deadline.
@@ -88,6 +90,52 @@ $ node tests/dom/github-issues-unanswered-session.js
       "pressed": {
         "asked": [
           " 11 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed_again": {
+        "asked": [],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "counts": "Refreshing…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> answered plugin_error"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [
+          "  3 s GET issues open -> answered plugin_error",
+          "  9 s GET issues open -> answered plugin_error"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> answered plugin_error"
         ],
         "notice": "The list could not be loaded.",
         "retry": "ready"
@@ -253,6 +301,52 @@ $ node tests/dom/github-issues-unanswered-session.js
     },
     {
       "view": "panel",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> answered plugin_error"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [
+          "  3 s GET issues open -> answered plugin_error",
+          "  9 s GET issues open -> answered plugin_error"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open -> answered plugin_error"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "failed_again": {
+        "asked": [],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "answered": {
+        "asked": [
+          " 22 s GET issues open -> absent",
+          " 22 s POST issues-refresh by itself -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "at_last": {
+        "asked": [
+          "23.5 s GET issues open -> pending",
+          " 25 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
       "fault": "never answered",
       "opened": {
         "asked": [
@@ -305,8 +399,10 @@ $ node tests/dom/github-issues-unanswered-session.js
 ## What Is Held When a Later Request Fails
 
 A refresh that could not start leaves the rows and their counts, and says so.
-The rows of one filter are not shown under another whose own read failed, and are back
-as soon as their filter is.
+So does Load more, and the window it asked for is read again, by Retry or by the list
+itself.
+The rows of one filter are not shown under another whose own read failed, and are
+back as soon as their filter is.
 A saved list that holds none of the closed issues GitHub counts says they are not saved
 yet, and only a count of none is said as none.
 Clearing the saved data ends a read on its way, which is no failure, and a list cleared
@@ -346,6 +442,29 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> absent",
           "  0 s POST issues-refresh by itself -> answered 500"
+        ],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "Refreshing…"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> answered plugin_error"
         ],
         "notice": "The refresh could not be started.",
         "retry": "ready"
@@ -416,6 +535,29 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> absent",
           "  0 s POST issues-refresh by itself -> answered 500"
+        ],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "failed": {
+        "asked": [],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s POST issues-refresh by the reader -> started"
+        ],
+        "in_place_of_rows": "Fetching issues…"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> absent",
+          "  0 s POST issues-refresh by itself -> answered plugin_error"
         ],
         "notice": "The refresh could not be started.",
         "retry": "ready"
@@ -543,6 +685,26 @@ $ node tests/dom/github-issues-unanswered-session.js held
     },
     {
       "view": "page",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> answered plugin_error"
+        ],
+        "counts": "2 issues",
+        "notice": "The refresh could not be started. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
       "fault": "never answered",
       "opened": {
         "asked": [
@@ -604,6 +766,26 @@ $ node tests/dom/github-issues-unanswered-session.js held
     },
     {
       "view": "panel",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> answered plugin_error"
+        ],
+        "counts": "3 issues · ,2 open",
+        "notice": "The refresh could not be started. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
       "fault": "never answered",
       "opened": {
         "asked": [
@@ -621,6 +803,356 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "notice": "The refresh request failed. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "#12 #11"
+      }
+    }
+  ],
+  "Load more brings no answer": [
+    {
+      "view": "page",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> refused"
+        ],
+        "counts": "250 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "pressed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed_again": {
+        "asked": [
+          "  0 s GET issues open after #61 -> refused"
+        ],
+        "counts": "250 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "at_last": {
+        "asked": [
+          "  3 s GET issues open after #61 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> answered 500"
+        ],
+        "counts": "250 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "pressed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed_again": {
+        "asked": [
+          "  0 s GET issues open after #61 -> answered 500"
+        ],
+        "counts": "250 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "at_last": {
+        "asked": [
+          "  3 s GET issues open after #61 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> answered plugin_error"
+        ],
+        "counts": "250 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "pressed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed_again": {
+        "asked": [
+          "  0 s GET issues open after #61 -> answered plugin_error"
+        ],
+        "counts": "250 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "at_last": {
+        "asked": [
+          "  3 s GET issues open after #61 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> never answered",
+          " 10 s given up: GET issues open after #161"
+        ],
+        "counts": "250 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open after #161 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      },
+      "failed_again": {
+        "asked": [
+          " 11 s GET issues open after #61 -> never answered",
+          " 21 s given up: GET issues open after #61"
+        ],
+        "counts": "250 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "at_last": {
+        "asked": [
+          " 24 s GET issues open after #61 -> current"
+        ],
+        "counts": "250 issues",
+        "rows": "18, #260 to #243"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "refused",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "100, #260 to #161"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> refused"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #260 to #161"
+      },
+      "pressed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "200, #260 to #61"
+      },
+      "failed_again": {
+        "asked": [
+          "  0 s GET issues open after #61 -> refused"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "200, #260 to #61"
+      },
+      "at_last": {
+        "asked": [
+          "  3 s GET issues open after #61 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "250, #260 to #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered 500",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "100, #260 to #161"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> answered 500"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #260 to #161"
+      },
+      "pressed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "200, #260 to #61"
+      },
+      "failed_again": {
+        "asked": [
+          "  0 s GET issues open after #61 -> answered 500"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "200, #260 to #61"
+      },
+      "at_last": {
+        "asked": [
+          "  3 s GET issues open after #61 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "250, #260 to #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "100, #260 to #161"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> answered plugin_error"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #260 to #161"
+      },
+      "pressed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "200, #260 to #61"
+      },
+      "failed_again": {
+        "asked": [
+          "  0 s GET issues open after #61 -> answered plugin_error"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "200, #260 to #61"
+      },
+      "at_last": {
+        "asked": [
+          "  3 s GET issues open after #61 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "250, #260 to #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "never answered",
+      "opened": {
+        "asked": [
+          "  0 s GET issues open -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "100, #260 to #161"
+      },
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> never answered",
+          " 10 s given up: GET issues open after #161"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #260 to #161"
+      },
+      "pressed": {
+        "asked": [
+          " 11 s GET issues open after #161 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "200, #260 to #61"
+      },
+      "failed_again": {
+        "asked": [
+          " 11 s GET issues open after #61 -> never answered",
+          " 21 s given up: GET issues open after #61"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "200, #260 to #61"
+      },
+      "at_last": {
+        "asked": [
+          " 24 s GET issues open after #61 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "250, #260 to #11"
       }
     }
   ],
@@ -667,6 +1199,26 @@ $ node tests/dom/github-issues-unanswered-session.js held
     },
     {
       "view": "page",
+      "fault": "answered plugin_error",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered plugin_error",
+          "  3 s GET issues closed -> answered plugin_error",
+          "  9 s GET issues closed -> answered plugin_error"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
       "fault": "never answered",
       "closed": {
         "asked": [
@@ -728,6 +1280,27 @@ $ node tests/dom/github-issues-unanswered-session.js held
     },
     {
       "view": "panel",
+      "fault": "answered plugin_error",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered plugin_error",
+          "  3 s GET issues closed -> answered plugin_error",
+          "  9 s GET issues closed -> answered plugin_error"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "open_again": {
+        "asked": [
+          " 11 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
       "fault": "never answered",
       "closed": {
         "asked": [
@@ -744,6 +1317,32 @@ $ node tests/dom/github-issues-unanswered-session.js held
         ],
         "counts": "3 issues · ,2 open",
         "rows": "#12 #11"
+      }
+    }
+  ],
+  "another filter is chosen while Load more is on its way": [
+    {
+      "view": "page",
+      "chosen": {
+        "asked": [
+          "  0 s GET issues open after #61 -> never answered",
+          "  0 s given up: GET issues open after #61",
+          "  0 s GET issues closed -> never answered"
+        ],
+        "counts": "150 issues",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "panel",
+      "chosen": {
+        "asked": [
+          "  0 s GET issues open after #61 -> never answered",
+          "  0 s given up: GET issues open after #61",
+          "  0 s GET issues closed -> never answered"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "100, #160 to #61"
       }
     }
   ],
@@ -866,8 +1465,9 @@ A read that brings no answer is followed by another, so one failed poll does not
 polling and the list is current soon after the server can say so.
 Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS`
 (`builtin_plugins/github/operational-requests.js`), and GitHub is asked nothing
-meanwhile. A hidden page and a panel behind another tab read nothing, and read at once
-when they are looked at again; a list with nothing to wait for is not read at all.
+meanwhile. A poll waits for Load more to end rather than cut it off.
+A hidden page and a panel behind another tab read nothing, and read at once when they
+are looked at again; a list with nothing to wait for is not read at all.
 
 ```console
 $ node tests/dom/github-issues-unanswered-session.js polls
@@ -898,6 +1498,25 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "failed": {
         "asked": [
           "1.5 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "4.5 s GET issues open -> pending",
+          "  6 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered plugin_error",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> answered plugin_error"
         ],
         "notice": "The list could not be loaded.",
         "retry": "ready"
@@ -956,6 +1575,25 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "failed": {
         "asked": [
           "1.5 s GET issues open -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "4.5 s GET issues open -> pending",
+          "  6 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered plugin_error",
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open -> answered plugin_error"
         ],
         "notice": "The list could not be loaded.",
         "retry": "ready"
@@ -1031,6 +1669,25 @@ $ node tests/dom/github-issues-unanswered-session.js polls
     },
     {
       "view": "page",
+      "fault": "answered plugin_error",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30 30 30 30",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "316.5 s GET issues open -> pending",
+          "318 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
       "fault": "never answered",
       "while_it_cannot": {
         "reads": 10,
@@ -1070,6 +1727,25 @@ $ node tests/dom/github-issues-unanswered-session.js polls
     {
       "view": "panel",
       "fault": "answered 500",
+      "while_it_cannot": {
+        "reads": 13,
+        "asks": 0,
+        "seconds_between_them": "3 6 12 24 30 30 30 30 30 30 30 30",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "at_last": {
+        "asked": [
+          "316.5 s GET issues open -> pending",
+          "318 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered plugin_error",
       "while_it_cannot": {
         "reads": 13,
         "asks": 0,
@@ -1135,6 +1811,19 @@ $ node tests/dom/github-issues-unanswered-session.js polls
     },
     {
       "view": "page",
+      "fault": "answered plugin_error",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "2 issues",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "page",
       "fault": "never answered",
       "at_last": {
         "asked": [
@@ -1174,6 +1863,19 @@ $ node tests/dom/github-issues-unanswered-session.js polls
     },
     {
       "view": "panel",
+      "fault": "answered plugin_error",
+      "at_last": {
+        "asked": [
+          "300 s POST issues-refresh by the reader -> joined",
+          "301.5 s GET issues open -> pending",
+          "303 s GET issues open -> current"
+        ],
+        "counts": "3 issues · ,2 open",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
       "fault": "never answered",
       "at_last": {
         "asked": [
@@ -1193,7 +1895,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "grown": {
         "asked": [
           "  0 s GET issues open -> current",
-          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "150 issues·Refreshing…",
@@ -1201,7 +1903,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "failed": {
         "asked": [
-          "1.5 s GET issues open -> refused"
+          "1.5 s GET issues open, the first 150 -> refused"
         ],
         "counts": "150 issues",
         "notice": "The server did not answer. Showing the issues last loaded.",
@@ -1210,7 +1912,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "pressed": {
         "asked": [
-          "  2 s GET issues open -> current"
+          "  2 s GET issues open, the first 150 -> current"
         ],
         "counts": "150 issues·Refreshing…",
         "rows": "18, #160 to #143"
@@ -1222,7 +1924,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "grown": {
         "asked": [
           "  0 s GET issues open -> current",
-          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "150 issues·Refreshing…",
@@ -1230,7 +1932,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "failed": {
         "asked": [
-          "1.5 s GET issues open -> answered 500"
+          "1.5 s GET issues open, the first 150 -> answered 500"
         ],
         "counts": "150 issues",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
@@ -1239,7 +1941,36 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "pressed": {
         "asked": [
-          "  2 s GET issues open -> current"
+          "  2 s GET issues open, the first 150 -> current"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "page",
+      "fault": "answered plugin_error",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open, the first 150 -> answered plugin_error"
+        ],
+        "counts": "150 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #160 to #143"
+      },
+      "pressed": {
+        "asked": [
+          "  2 s GET issues open, the first 150 -> current"
         ],
         "counts": "150 issues·Refreshing…",
         "rows": "18, #160 to #143"
@@ -1251,7 +1982,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "grown": {
         "asked": [
           "  0 s GET issues open -> current",
-          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "150 issues·Refreshing…",
@@ -1259,8 +1990,8 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "failed": {
         "asked": [
-          "1.5 s GET issues open -> never answered",
-          "11.5 s given up: GET issues open"
+          "1.5 s GET issues open, the first 150 -> never answered",
+          "11.5 s given up: GET issues open, the first 150"
         ],
         "counts": "150 issues",
         "notice": "The server did not answer. Showing the issues last loaded.",
@@ -1269,7 +2000,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "pressed": {
         "asked": [
-          " 13 s GET issues open -> current"
+          " 13 s GET issues open, the first 150 -> current"
         ],
         "counts": "150 issues·Refreshing…",
         "rows": "18, #160 to #143"
@@ -1281,7 +2012,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "grown": {
         "asked": [
           "  0 s GET issues open -> current",
-          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "151 issues · ,150 open",
@@ -1289,7 +2020,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "failed": {
         "asked": [
-          "1.5 s GET issues open -> refused"
+          "1.5 s GET issues open, the first 150 -> refused"
         ],
         "counts": "151 issues · ,150 open",
         "notice": "The server did not answer. Showing the issues last loaded.",
@@ -1298,7 +2029,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "pressed": {
         "asked": [
-          "  2 s GET issues open -> current"
+          "  2 s GET issues open, the first 150 -> current"
         ],
         "counts": "151 issues · ,150 open",
         "rows": "150, #160 to #11"
@@ -1310,7 +2041,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "grown": {
         "asked": [
           "  0 s GET issues open -> current",
-          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "151 issues · ,150 open",
@@ -1318,7 +2049,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "failed": {
         "asked": [
-          "1.5 s GET issues open -> answered 500"
+          "1.5 s GET issues open, the first 150 -> answered 500"
         ],
         "counts": "151 issues · ,150 open",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
@@ -1327,7 +2058,36 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "pressed": {
         "asked": [
-          "  2 s GET issues open -> current"
+          "  2 s GET issues open, the first 150 -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      }
+    },
+    {
+      "view": "panel",
+      "fault": "answered plugin_error",
+      "grown": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      },
+      "failed": {
+        "asked": [
+          "1.5 s GET issues open, the first 150 -> answered plugin_error"
+        ],
+        "counts": "151 issues · ,150 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "150, #160 to #11"
+      },
+      "pressed": {
+        "asked": [
+          "  2 s GET issues open, the first 150 -> current"
         ],
         "counts": "151 issues · ,150 open",
         "rows": "150, #160 to #11"
@@ -1339,7 +2099,7 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "grown": {
         "asked": [
           "  0 s GET issues open -> current",
-          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "151 issues · ,150 open",
@@ -1347,8 +2107,8 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "failed": {
         "asked": [
-          "1.5 s GET issues open -> never answered",
-          "11.5 s given up: GET issues open"
+          "1.5 s GET issues open, the first 150 -> never answered",
+          "11.5 s given up: GET issues open, the first 150"
         ],
         "counts": "151 issues · ,150 open",
         "notice": "The server did not answer. Showing the issues last loaded.",
@@ -1357,7 +2117,222 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       },
       "pressed": {
         "asked": [
-          " 13 s GET issues open -> current"
+          " 13 s GET issues open, the first 150 -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      }
+    }
+  ],
+  "Load more is not answered while a job runs": [
+    {
+      "view": "page",
+      "meanwhile": "the next poll comes due",
+      "waited_for": {
+        "asked": [
+          "  0 s GET issues open after #61 -> never answered"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: GET issues open after #61"
+        ],
+        "counts": "150 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #160 to #143"
+      },
+      "at_last": {
+        "asked": [
+          " 13 s GET issues open after #61 -> current",
+          "14.5 s GET issues open, the first 150 -> current",
+          " 16 s GET issues open, the first 150 -> 304",
+          "17.5 s GET issues open, the first 150 -> current"
+        ],
+        "counts": "150 issues",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "panel",
+      "meanwhile": "the next poll comes due",
+      "waited_for": {
+        "asked": [
+          "  0 s GET issues open after #61 -> never answered"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "100, #160 to #61"
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: GET issues open after #61"
+        ],
+        "counts": "151 issues · ,150 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #160 to #61"
+      },
+      "at_last": {
+        "asked": [
+          " 13 s GET issues open after #61 -> current",
+          "14.5 s GET issues open, the first 150 -> current",
+          " 16 s GET issues open, the first 150 -> 304",
+          "17.5 s GET issues open, the first 150 -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      }
+    },
+    {
+      "view": "page",
+      "meanwhile": "Refresh is pressed",
+      "waited_for": {
+        "asked": [
+          "  0 s GET issues open after #61 -> never answered",
+          "  0 s POST issues-refresh by the reader -> joined"
+        ],
+        "counts": "150 issues·Refreshing…",
+        "rows": "18, #160 to #143"
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: GET issues open after #61"
+        ],
+        "counts": "150 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #160 to #143"
+      },
+      "at_last": {
+        "asked": [
+          " 13 s GET issues open after #61 -> current",
+          "14.5 s GET issues open, the first 150 -> current",
+          " 16 s GET issues open, the first 150 -> 304",
+          "17.5 s GET issues open, the first 150 -> current"
+        ],
+        "counts": "150 issues",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "panel",
+      "meanwhile": "the page is hidden, and shown again",
+      "waited_for": {
+        "asked": [
+          "  0 s GET issues open after #61 -> never answered"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "100, #160 to #61"
+      },
+      "failed": {
+        "asked": [
+          " 10 s given up: GET issues open after #61"
+        ],
+        "counts": "151 issues · ,150 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #160 to #61"
+      },
+      "at_last": {
+        "asked": [
+          " 13 s GET issues open after #61 -> current",
+          "14.5 s GET issues open, the first 150 -> current",
+          " 16 s GET issues open, the first 150 -> 304",
+          "17.5 s GET issues open, the first 150 -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "150, #160 to #11"
+      }
+    }
+  ],
+  "Retry is pressed while the list reads again by itself": [
+    {
+      "view": "page",
+      "failed": "the first read",
+      "reading": {
+        "asked": [
+          "  0 s GET issues open -> never answered",
+          " 10 s given up: GET issues open",
+          " 13 s GET issues open -> never answered"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 14 s given up: GET issues open",
+          " 14 s GET issues open -> current"
+        ],
+        "counts": "150 issues",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "page",
+      "failed": "Load more",
+      "reading": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> never answered",
+          " 10 s given up: GET issues open after #61",
+          " 13 s GET issues open after #61 -> never answered"
+        ],
+        "counts": "150 issues",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #160 to #143"
+      },
+      "pressed": {
+        "asked": [
+          " 14 s given up: GET issues open after #61",
+          " 14 s GET issues open after #61 -> current"
+        ],
+        "counts": "150 issues",
+        "rows": "18, #160 to #143"
+      }
+    },
+    {
+      "view": "panel",
+      "failed": "the first read",
+      "reading": {
+        "asked": [
+          "  0 s GET issues open -> never answered",
+          " 10 s given up: GET issues open",
+          " 13 s GET issues open -> never answered"
+        ],
+        "notice": "The server did not answer.",
+        "retry": "ready"
+      },
+      "pressed": {
+        "asked": [
+          " 14 s given up: GET issues open",
+          " 14 s GET issues open -> current"
+        ],
+        "counts": "151 issues · ,150 open",
+        "rows": "100, #160 to #61"
+      }
+    },
+    {
+      "view": "panel",
+      "failed": "Load more",
+      "reading": {
+        "asked": [
+          "  0 s GET issues open -> current",
+          "  0 s GET issues open after #61 -> never answered",
+          " 10 s given up: GET issues open after #61",
+          " 13 s GET issues open after #61 -> never answered"
+        ],
+        "counts": "151 issues · ,150 open",
+        "notice": "The server did not answer. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #160 to #61"
+      },
+      "pressed": {
+        "asked": [
+          " 14 s given up: GET issues open after #61",
+          " 14 s GET issues open after #61 -> current"
         ],
         "counts": "151 issues · ,150 open",
         "rows": "150, #160 to #11"

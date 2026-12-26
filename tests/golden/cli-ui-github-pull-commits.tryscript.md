@@ -121,6 +121,28 @@ $ node tests/dom/github-pull-commits-session.js unanswered
       }
     },
     {
+      "fault": "answered plugin_error",
+      "opened": {
+        "asked": [
+          "  0 s read -> answered plugin_error",
+          "0.7 s read -> answered plugin_error"
+        ],
+        "says": "Could not load pull request commits.",
+        "button": "Retry"
+      },
+      "while_it_cannot": {
+        "reads_at_s": "3.5 14.7 44.7 74.7 104.7 134.7 164.7 194.7 224.7 254.7 284.7",
+        "asks_at_s": "",
+        "says": "Could not load pull request commits.",
+        "button": "Retry"
+      },
+      "at_last": {
+        "reads_at_s": "314.7",
+        "asks_at_s": "",
+        "rows": 3
+      }
+    },
+    {
       "fault": "never answered",
       "opened": {
         "asked": [
@@ -275,6 +297,37 @@ $ node tests/dom/github-pull-commits-session.js unanswered
       }
     },
     {
+      "fault": "answered plugin_error",
+      "asking": {
+        "asked": [
+          "  0 s read -> absent",
+          "  0 s ask by itself -> answered plugin_error"
+        ],
+        "says": "Could not start refreshing commits; try again.",
+        "button": "Retry"
+      },
+      "failed": {
+        "asked": [],
+        "says": "Could not start refreshing commits; try again.",
+        "button": "Retry"
+      },
+      "five_minutes": {
+        "reads_at_s": "",
+        "asks_at_s": "",
+        "says": "Could not start refreshing commits; try again.",
+        "button": "Retry"
+      },
+      "pressed": {
+        "asked": [
+          "301 s ask, as the reader -> started",
+          "301.35 s read -> pending",
+          "302.05 s read -> 304",
+          "303.45 s read -> current"
+        ],
+        "rows": 3
+      }
+    },
+    {
       "fault": "never answered",
       "asking": {
         "asked": [
@@ -367,6 +420,20 @@ $ node tests/dom/github-pull-commits-session.js unanswered
     },
     {
       "fault": "answered 500",
+      "while_it_cannot": {
+        "reads_at_s": "0 0.35 1.75 7.35 23.35 53.35 83.35 113.35 143.35 173.35 203.35 233.35 263.35 293.35",
+        "asks_at_s": "0",
+        "says": "Could not load pull request commits.",
+        "button": "Retry"
+      },
+      "at_last": {
+        "reads_at_s": "323.35",
+        "asks_at_s": "",
+        "rows": 3
+      }
+    },
+    {
+      "fault": "answered plugin_error",
       "while_it_cannot": {
         "reads_at_s": "0 0.35 1.75 7.35 23.35 53.35 83.35 113.35 143.35 173.35 203.35 233.35 263.35 293.35",
         "asks_at_s": "0",

@@ -19,7 +19,7 @@ import {
   isPlainClick,
   pullAge,
 } from "./github-ui.js";
-import { nextReadMs, UNANSWERED_READ_MAX_MS } from "./operational-requests.js";
+import { nextReadMs, routeStatus, UNANSWERED_READ_MAX_MS } from "./operational-requests.js";
 
 export const PULL_COMMITS_ROUTE = "/api/plugin/github/pull-commits";
 export const PULL_COMMITS_REFRESH_ROUTE = "/api/plugin/github/pull-commits-refresh";
@@ -1346,10 +1346,11 @@ export function mountPullCommitsView(host, options) {
       .withRequestDeadline(
         async (signal) => {
           const response = await fetch(route, { ...init, cache: "no-store", signal });
+          const body = response.ok ? await response.json() : null;
           return {
-            status: response.status,
+            status: routeStatus(response, body),
             etag: response.headers.get("etag") ?? "",
-            body: response.ok ? await response.json() : null,
+            body,
           };
         },
         { owner: own.end.signal, timeoutMs: COMMITS_RESPONSE_TIMEOUT_MS },

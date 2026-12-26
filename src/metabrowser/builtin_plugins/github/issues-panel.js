@@ -144,7 +144,6 @@ export function createIssuesController(deps, initial = {}) {
   let reason = null;
   let hasIssuesEnabled = true;
   let refreshing = false;
-  let loadingMore = false;
   let backfillCapped = false;
   let complete = false;
   // How many issues the query matches in a saved list. Null until the server has a list:
@@ -162,9 +161,10 @@ export function createIssuesController(deps, initial = {}) {
   let resetError = null;
   // The list's last request to the server, when it brought no answer to use: an ask that
   // could not start, or a read, with the query it was for, that was refused, answered with
-  // an error, or never answered. The words are the Pulls tab's for the same failures. The
+  // an error, or never answered. `more` tells a read of the window after the rows held from
+  // one of the list as it stands. The words are the Pulls tab's for the same failures. The
   // next request answered clears it.
-  /** @type {{text: string, unread: string | null} | null} */
+  /** @type {{text: string, unread: string | null, more: boolean} | null} */
   let error = null;
   // The query the answer held was read for, as the server was sent it; null before any.
   /** @type {string | null} */
@@ -301,7 +301,7 @@ export function createIssuesController(deps, initial = {}) {
    */
   function scheduleRead() {
     clearPoll();
-    if (disposed || !awaitsRead() || !deps.isVisible() || (surfaces === 0 && !shown)) {
+    if (disposed || reading() || !awaitsRead() || !deps.isVisible() || (surfaces === 0 && !shown)) {
       return;
     }
     pollTimer = deps.schedule(
@@ -313,14 +313,23 @@ export function createIssuesController(deps, initial = {}) {
     );
   }
 
-  /** Read the list as it stands: the rows loaded so far, and only if they have changed. */
+  /**
+   * Read what the list waits for: the window the reader asked for, when that is what
+   * brought no answer, and otherwise the list as it stands, which is the rows loaded so far
+   * and only if they have changed.
+   */
   function readAgain() {
-    return readWindow({ keepEtag: true, fromPoll: true });
+    return error?.more ? readMore() : readWindow({ keepEtag: true, fromPoll: true });
+  }
+
+  /** Whether a read of the list is on its way. Its end plans the next. */
+  function reading() {
+    return activeReadAbort !== null || activeMoreAbort !== null;
   }
 
   /** Somebody looks at the list again: what it waited to read is read now. */
   function resume() {
-    if (started && !disposed && activeReadAbort === null && awaitsRead()) {
+    if (started && !disposed && !reading() && awaitsRead()) {
       void readAgain();
     }
   }
@@ -438,10 +447,10 @@ export function createIssuesController(deps, initial = {}) {
     notify();
   }
 
-  /** @param {string} text */
-  function readUnanswered(text) {
+  /** @param {string} text @param {boolean} [more] */
+  function readUnanswered(text, more = false) {
     unansweredReads += 1;
-    error = { text, unread: serverQuery() };
+    error = { text, unread: serverQuery(), more };
     notify();
   }
 
@@ -455,9 +464,6 @@ export function createIssuesController(deps, initial = {}) {
     activeReadAbort?.abort();
     activeMoreAbort?.abort();
     activeMoreAbort = null;
-    if (loadingMore) {
-      loadingMore = false;
-    }
     const controller = new AbortController();
     activeReadAbort = controller;
     const limit = opts.fromPoll
@@ -539,11 +545,11 @@ export function createIssuesController(deps, initial = {}) {
         }
       } else {
         const code = typeof res.body?.code === "string" ? res.body.code : null;
-        error = { text: refreshRefusedText("The refresh", code), unread: null };
+        error = { text: refreshRefusedText("The refresh", code), unread: null, more: false };
       }
     } catch {
       if (!disposed && mine === askGeneration) {
-        error = { text: "The refresh request failed.", unread: null };
+        error = { text: "The refresh request failed.", unread: null, more: false };
       }
     } finally {
       asking -= 1;
@@ -602,7 +608,6 @@ export function createIssuesController(deps, initial = {}) {
     repositoryTotal = null;
     listState = "pending";
     refreshing = false;
-    loadingMore = false;
     if (shown || surfaces > 0) {
       void requestRefresh({ retry: true, background: false });
     } else {
@@ -650,55 +655,61 @@ export function createIssuesController(deps, initial = {}) {
     }
   }
 
-  /** @param {{staleRetried?: boolean}} [opts] */
-  async function reachedEnd(opts = {}) {
-    if (disposed || loadingMore || nextAfter === null) {
+  /**
+   * Read the window that follows the rows held, in place of a read of it already on its
+   * way. One that brings no answer leaves the rows and the cursor as they are, so the same
+   * window is what is read again.
+   */
+  async function readMore() {
+    if (disposed || nextAfter === null) {
       return;
     }
-    const mine = readGeneration;
+    clearPoll();
     activeMoreAbort?.abort();
-    const moreAbort = new AbortController();
-    activeMoreAbort = moreAbort;
-    loadingMore = true;
+    const mine = new AbortController();
+    activeMoreAbort = mine;
     notify();
     const params = formatListQueryParams("issue", query, {
       limit: WINDOW_ROWS,
       after: nextAfter,
     });
     const route = `${ISSUES_API_ROUTE}?${params.toString()}`;
-    let reloadStale = false;
+    let moved = false;
     try {
-      const res = await deps.request("GET", route, { signal: moreAbort.signal });
-      if (disposed || mine !== readGeneration) {
+      const res = await deps.request("GET", route, { signal: mine.signal });
+      if (activeMoreAbort !== mine) {
         return;
       }
-      if (
-        res.status === 409 &&
-        res.body &&
-        typeof res.body === "object" &&
-        res.body.code === "catalog_stale"
-      ) {
+      if (res.status === 409 && res.body?.code === "catalog_stale") {
         nextAfter = null;
         etag = null;
-        reloadStale = opts.staleRetried !== true;
+        moved = true;
       } else if (res.status === 200 && res.body && typeof res.body === "object") {
         applyEnvelope(res.body, { append: true });
+      } else {
+        readUnanswered(unavailableText("The list"), true);
       }
     } catch {
-      // Leave nextAfter intact so clicking Load more retries cleanly.
-    } finally {
-      if (activeMoreAbort === moreAbort) {
-        activeMoreAbort = null;
+      if (activeMoreAbort === mine) {
+        readUnanswered("The server did not answer.", true);
       }
-      if (!disposed && mine === readGeneration) {
-        loadingMore = false;
+    } finally {
+      if (activeMoreAbort === mine) {
+        activeMoreAbort = null;
         notify();
-        if (reloadStale) {
+        if (moved) {
           void readWindow({ keepEtag: false });
         } else {
           scheduleRead();
         }
       }
+    }
+  }
+
+  /** The reader wants the rows after the last one, which one read on its way brings. */
+  async function reachedEnd() {
+    if (activeMoreAbort === null) {
+      await readMore();
     }
   }
 
@@ -861,8 +872,8 @@ export function createIssuesController(deps, initial = {}) {
       source,
       hasIssuesEnabled,
       refreshing: working,
-      loadingMore,
-      canLoadMore: nextAfter !== null && !loadingMore,
+      loadingMore: activeMoreAbort !== null,
+      canLoadMore: nextAfter !== null && activeMoreAbort === null,
       backfillCapped,
       complete,
       matched: another ? null : matched,

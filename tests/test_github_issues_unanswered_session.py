@@ -7,10 +7,11 @@ record to what must be true however its details change: a list no answer has giv
 neither counted nor said to be empty; a request with no answer, whichever it was and
 however it got none, is said with a Retry; Retry leads to the list once the server
 answers; nothing is asked of GitHub before a read is answered; every request has a
-deadline; rows read for one filter are never shown under another whose read failed;
-clearing the saved data is no failure; and a read that brought no answer is followed by
-another, each wait longer than the last up to the bound ``operational-requests.js`` names,
-while somebody looks, and by no ask of GitHub.
+deadline; rows read for one filter are never shown under another whose read failed; Load
+more that failed keeps the rows and is made again; clearing the saved data is no failure;
+and a read that brought no answer is followed by another, each wait longer than the last up
+to the bound ``operational-requests.js`` names, while somebody looks, and by no ask of
+GitHub.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from tests.golden_harness import run_session
 SESSION: Final = "github-issues-unanswered-session.js"
 PLUGIN: Final = Path(__file__).parents[1] / "src/metabrowser/builtin_plugins/github"
 VIEWS: Final = ("page", "panel")
-FAULTS: Final = ("refused", "answered 500", "never answered")
+FAULTS: Final = ("refused", "answered 500", "answered plugin_error", "never answered")
 #: How a view says that the list it shows has nothing in it.
 _CALLED_EMPTY: Final = re.compile(r"^No (?:open |closed )?issues(?: in this repository)?\.$")
 _SENT: Final = re.compile(r"^ *([\d.]+) s (GET|POST) (\S+) (.+?)(?: \(no deadline\))? -> (.+)$")
@@ -89,7 +90,7 @@ def test_the_stories_cover_both_views_and_every_fault(
     met = {(view, fault) for view in VIEWS for fault in FAULTS}
     told = [*first.values(), *(story for story in held.values() if isinstance(story, list))]
     by_fault = [story for story in told if "fault" in story[0]]
-    assert len(by_fault) == 4
+    assert len(by_fault) == 5
     for story in by_fault:
         assert {(entry["view"], entry["fault"]) for entry in story} == met
 
@@ -122,6 +123,7 @@ def test_a_request_with_no_answer_is_said_with_a_retry(
         "the ask for a list that is not saved brings no answer",
         "the job for a list that is not saved cannot reach GitHub",
         "a reader's Refresh brings no answer",
+        "Load more brings no answer",
     ):
         for entry in held[story]:
             assert _says_a_failure(entry["failed"]), entry
@@ -170,12 +172,31 @@ def test_a_failed_refresh_keeps_the_rows_and_says_so(held: dict[str, Any]) -> No
         assert entry["failed"]["notice"].endswith("Showing the issues last loaded."), entry
 
 
+def test_load_more_that_failed_keeps_the_rows_and_is_made_again(held: dict[str, Any]) -> None:
+    """By the reader's Retry, and by the list itself once the server can answer."""
+    for entry in held["Load more brings no answer"]:
+        assert entry["failed"]["rows"] == entry["opened"]["rows"], entry
+        assert entry["failed_again"]["rows"] == entry["pressed"]["rows"], entry
+        for failed, mended in (("failed", "pressed"), ("failed_again", "at_last")):
+            [missed] = _sent(entry[failed])
+            assert " after #" in missed[4], entry
+            assert [match[4] for match in _sent(entry[mended])] == [missed[4]], entry
+            assert entry[failed]["counts"] == entry[mended]["counts"], entry
+            assert not entry[mended].get("notice"), entry
+
+
 def test_no_filter_shows_the_rows_of_another(held: dict[str, Any]) -> None:
     for entry in held["a filter's read brings no answer"]:
         assert "rows" not in entry["closed"], entry
         assert "last loaded" not in entry["closed"]["notice"], entry
         assert entry["open_again"]["rows"], entry
         assert not entry["open_again"].get("notice"), entry
+
+
+def test_a_read_the_reader_replaced_is_no_failure(held: dict[str, Any]) -> None:
+    for entry in held["another filter is chosen while Load more is on its way"]:
+        assert any("given up" in line for line in entry["chosen"]["asked"]), entry
+        assert not entry["chosen"].get("notice"), entry
 
 
 def test_clearing_the_saved_data_is_no_failure(held: dict[str, Any]) -> None:
@@ -231,6 +252,26 @@ def test_a_failed_poll_and_its_retry_keep_the_rows_loaded(polls: dict[str, Any])
         assert _says_a_failure(entry["failed"]), entry
         assert not entry["pressed"].get("notice"), entry
         assert entry["grown"]["rows"] == entry["failed"]["rows"] == entry["pressed"]["rows"], entry
+
+
+def test_retry_takes_the_place_of_the_lists_own_read(polls: dict[str, Any]) -> None:
+    for entry in polls["Retry is pressed while the list reads again by itself"]:
+        *_, waiting = _sent(entry["reading"])
+        [pressed] = _sent(entry["pressed"])
+        assert (waiting[5], pressed[4]) == ("never answered", waiting[4]), entry
+        assert not entry["pressed"].get("notice"), entry
+
+
+def test_no_poll_cuts_off_load_more(polls: dict[str, Any]) -> None:
+    for entry in polls["Load more is not answered while a job runs"]:
+        [more] = [match for match in _sent(entry["waited_for"]) if match[2] == "GET"]
+        assert " after #" in more[4], entry
+        assert not [line for line in entry["waited_for"]["asked"] if "given up" in line], entry
+        assert _says_a_failure(entry["failed"]), entry
+        again, *polled = _sent(entry["at_last"])
+        assert again[4] == more[4], entry
+        assert polled, entry
+        assert not entry["at_last"].get("notice"), entry
 
 
 def test_nothing_is_read_while_nobody_looks(polls: dict[str, Any]) -> None:

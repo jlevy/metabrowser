@@ -22,7 +22,13 @@ from tests.golden_harness import run_session
 
 GITHUB_DIR = Path(__file__).resolve().parent.parent / "src/metabrowser/builtin_plugins/github"
 SESSION: Final = "github-pull-commits-session.js"
-FAULTS: Final = ("refused", "answered 500", "never answered", "never finished")
+FAULTS: Final = (
+    "refused",
+    "answered 500",
+    "answered plugin_error",
+    "never answered",
+    "never finished",
+)
 
 type Scene = dict[str, Any]
 
