@@ -56,6 +56,7 @@ from tests.provider_store_support import (
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
     left_in_the_middle_of_a_write,
     owned_by_another_process,
+    require_no_fchown_by_sqlite,
     snapshot,
 )
 
@@ -991,6 +992,8 @@ def test_copy_database_keeps_what_the_owner_committed_and_writes_nothing_of_its(
     """
 
     home, relative, target = theirs
+    if how.startswith("open"):
+        require_no_fchown_by_sqlite()  # the copy reads the owner's log through a connection
     monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
     with _left(home, relative, how) as rows:
         before = snapshot(home / "theirs")
@@ -1048,6 +1051,7 @@ def test_a_log_nobody_owns_is_read_where_it_stands_with_nothing_written_or_copie
     request's private copy, set here below the database, is not this read's.
     """
 
+    require_no_fchown_by_sqlite()
     home, relative, _target = theirs
     database = home / relative
     shm = Path(f"{database}-shm")
@@ -1215,6 +1219,8 @@ def test_copy_database_says_a_failure_to_write_the_copy_is_not_the_sources(
     """A copy that cannot be written is the caller's disk, whatever state the source is in."""
 
     home, relative, target = theirs
+    if how.startswith("open"):
+        require_no_fchown_by_sqlite()  # the copy reads the owner's log through a connection
     Path(f"{home / target}-wal").mkdir()  # nothing can be cleared or written under this name
     with _left(home, relative, how):
         before = snapshot(home / "theirs")

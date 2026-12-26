@@ -64,7 +64,10 @@ the catalog, as the catalog's next opener would: no saved data changes, and the
 catalog file is untouched (measured 2026-12-25 on SQLite 3.55.0: a read-only open of a
 catalog in WAL mode with no log leaves a 0-byte ``-wal`` and a 32,768-byte ``-shm``; one
 that may not write the index, as a read where the store stands is opened, leaves the
-empty ``-wal`` alone).
+empty ``-wal`` alone). A third is root's alone: run as root, SQLite sets the owner of
+every ``-wal`` and ``-shm`` it opens to the catalog's, a connection that only reads
+among them, which changes no byte and moves their status times (seen 2026-12-26 on
+SQLite 3.55.0 with ``strace``: ``fchown`` on both).
 
 **What a failure leaves.** The copy is built under a name of its own beside the catalog
 and renamed into place without replacing
@@ -85,11 +88,13 @@ into when the reason has passed, and the write that asked fails with that reason
   and a directory this build has to put right are never held against what an earlier
   version saved. No candidate is ever given up on for it.
 - A candidate that cannot be read as its files stand (:class:`CandidateBusyError`): its
-  owner is writing it or holds it locked, or reading it fails. An owner at work changes
-  its files. A candidate that is the same files after :data:`SEED_ATTEMPTS` such
-  failures has none, so it is given up on as it stands and the next best is carried:
-  waiting longer would fail every write to this build's store, after the refresh that
-  made it had already asked GitHub, for as long as those files lay there.
+  owner is writing it or holds it locked, or reading it fails. An owner that gets on
+  with its write changes its files. A candidate that is the same files after
+  :data:`SEED_ATTEMPTS` such failures has no owner, or one that is stalled, as a
+  process stopped inside a transaction is: the two look the same from outside. Either
+  way it is given up on as it stands and the next best is carried: waiting longer
+  would fail every write to this build's store, after the refresh that made it had
+  already asked GitHub, for as long as those files lay there.
 
 Until the store is born, **a read answers from the best earlier store where it stands**
 (:func:`stand_in`): the version before showed what it had saved from that same catalog,
@@ -251,11 +256,11 @@ class CarryDeferredError(OSError):
 class CandidateBusyError(CarryDeferredError):
     """A candidate cannot be read as its files stand, in a failure that touched no other file.
 
-    Its owner is writing it or holds it locked, or reading it fails. An owner at work
-    changes its files, so a candidate whose files are the same after
-    :data:`SEED_ATTEMPTS` such failures has none, and is given up on as it stands
-    (:func:`_of_candidate`): waiting longer would keep every write from this build's
-    store for as long as those files stay.
+    Its owner is writing it or holds it locked, or reading it fails. An owner that gets
+    on with its write changes its files, so a candidate whose files are the same after
+    :data:`SEED_ATTEMPTS` such failures has no owner or a stalled one, and is given up
+    on as it stands either way (:func:`_of_candidate`): waiting longer would keep every
+    write from this build's store for as long as those files stay.
     """
 
 
@@ -489,9 +494,11 @@ def _of_candidate[T](
     tried again: at once by a write, which settles the birth (*settle*), and by the next
     call for a read. Each try has already waited out SQLite's busy timeout or the read's
     retries. When its files are the same after :data:`SEED_ATTEMPTS` failures, nobody
-    is writing them and the condition is not one that passes, so the candidate is
-    refused as it stands, to be looked at again only when its files change. Until then
-    the failure is raised, for the caller to defer on.
+    is getting on with a write of them: it has no owner, or one that is stalled, and a
+    server frozen inside a transaction was given up on so in review. This build cannot
+    tell the two apart and waits for neither, so the candidate is refused as it stands,
+    to be looked at again only when its files change. Until then the failure is raised,
+    for the caller to defer on.
     """
 
     busy: CandidateBusyError | None = None

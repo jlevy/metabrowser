@@ -19,7 +19,7 @@ import sys
 import uuid
 from collections.abc import Callable, Generator, Iterator, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -260,3 +260,29 @@ def snapshot(directory: Path) -> Snapshot:
             content,
         )
     return entries
+
+
+SQLITE_FCHOWN_SKIP: Final = (
+    "SQLite as root sets the owner of every log and index it opens, which moves their status times"
+)
+
+
+def require_no_fchown_by_sqlite() -> None:
+    """Skip the calling test where SQLite itself moves the status time of a log it opens.
+
+    Run as root, SQLite gives every ``-wal`` and ``-shm`` it opens the owner of the
+    database, a connection that only reads among them, so that the database's owner can
+    still open what root created. The owner is usually the one they have, and the call
+    moves their status times all the same, which :func:`snapshot` compares: seen
+    2026-12-26 on SQLite 3.55.0, where ``strace`` shows the ``fchown`` and a read-only
+    connection moved the status time of a log whose bytes and modification time stood.
+    So a test that has this process open a database beside its log, and then holds the
+    directory to an equal snapshot, fails as root on a change that is SQLite's and says
+    nothing about the product. It asks here first, as a test that stages a refusal asks
+    ``tests/mode_denials.py``. CI runs as an ordinary user and runs them, so strict mode
+    fails the skip there (``docs/dev-e2e-testing.md``, "Skips").
+    """
+
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is not None and geteuid() == 0:
+        pytest.skip(SQLITE_FCHOWN_SKIP)

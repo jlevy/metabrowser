@@ -121,7 +121,7 @@ from tests.github_pull_fixture import (
     repo_metadata_data,
     seed_catalog,
 )
-from tests.mode_denials import modes_deny
+from tests.mode_denials import modes_deny, require_mode_denials
 from tests.provider_store_support import (
     ANOTHER_FORMAT,
     built_apart,
@@ -129,6 +129,7 @@ from tests.provider_store_support import (
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
     left_in_the_middle_of_a_write,
     owned_by_another_process,
+    require_no_fchown_by_sqlite,
     snapshot,
     store_of_format,
 )
@@ -384,6 +385,8 @@ def test_a_store_left_with_its_log_is_carried_with_what_the_log_holds(
     log is read in place, which leaves SQLite's reader mark in the index and no more.
     """
 
+    if left == "open in a live owner":
+        require_no_fchown_by_sqlite()  # the carry reads the owner's log through a connection
     earlier = built_apart(repository, OWNERS[owner], _filled([1, 2]))
     monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
     with owned_by_another_process(earlier / "catalog.sqlite3", [_ONE_MORE_ROW]):
@@ -431,6 +434,42 @@ def test_a_store_left_in_the_middle_of_a_write_is_carried_as_it_was_last_committ
     with contextlib.closing(sqlite3.connect(own / "catalog.sqlite3")) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert not [name for name in _entries(own) if "staged" in name or "journal" in name]
+    assert changed(theirs, snapshot(earlier)) == []
+
+
+@pytest.mark.parametrize("left", ["with its log", "in the middle of a write"])
+def test_a_store_whose_files_may_only_be_read_is_carried(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """A carry opens nothing of an earlier store for writing: files it may only read do.
+
+    Every file of the earlier store refuses a write here: its catalog, the log or the
+    journal beside it, and its payloads. A store left so is copied as its files, and a
+    file opened for writing is refused by its mode even if it is then only read. The
+    list and the payload arrive all the same, and the earlier store is as it was, its
+    modes among the rest.
+    """
+
+    require_mode_denials()
+    earlier = built_apart(repository, LEGACY, _filled([1, 2]))
+    catalog = earlier / "catalog.sqlite3"
+    if left == "with its log":
+        with owned_by_another_process(catalog, [_ONE_MORE_ROW]):
+            pass
+        kept = [1, 2, 99]
+    else:
+        monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 0.0)
+        with left_in_the_middle_of_a_write(catalog, [("DELETE FROM pulls", [])]):
+            pass
+        kept = [1, 2]
+    for path in earlier.rglob("*"):
+        if path.is_file():
+            path.chmod(0o400)
+    theirs = snapshot(earlier)
+
+    assert _numbers(repository) == kept
+    assert _read_payload(repository, 1) == ("ok", _payload(1))
+    LOCAL_SQLITE_POOL.close_all()
     assert changed(theirs, snapshot(earlier)) == []
 
 
@@ -1105,15 +1144,16 @@ def test_a_store_that_cannot_be_read_and_never_changes_is_given_up_on(
     caplog: pytest.LogCaptureFixture,
     asked: str,
 ) -> None:
-    """A wait for a store's owner ends when it has none: its files stay as they are.
+    """A wait for a store's owner ends when nothing comes of it: its files stay as they are.
 
-    An owner at work changes the files it works on. A store that cannot be read, and is
-    the same files after as many tries as the bound allows, is not being worked on, and
-    waiting longer would keep every write out of this build's store for as long as
-    those files lie there: each refresh would ask GitHub and then fail to save. So it
-    is given up on as it stands, and the next best is carried, or the store begins
-    empty. A write settles that in its one call; reads try once each, a while apart,
-    and answer from the best store they can read meanwhile.
+    An owner that gets on with its write changes the files it works on. A store that
+    cannot be read, and is the same files after as many tries as the bound allows, has
+    no owner or a stalled one, which look the same from here, and waiting longer would
+    keep every write out of this build's store for as long as those files lie there:
+    each refresh would ask GitHub and then fail to save. So it is given up on as it
+    stands, and the next best is carried, or the store begins empty. A write settles
+    that in its one call; reads try once each, a while apart, and answer from the best
+    store they can read meanwhile.
     """
 
     best = built_apart(repository, LEGACY, _filled([1, 2], fetched_at=LATER))
@@ -1419,6 +1459,7 @@ def test_a_store_left_with_its_log_stands_in_where_no_copy_of_it_can_be_made(
     byte of the earlier store is written.
     """
 
+    require_no_fchown_by_sqlite()
     earlier = built_apart(repository, OWNERS[owner], _filled([1, 2]))
     with owned_by_another_process(earlier / "catalog.sqlite3", [_ONE_MORE_ROW]):
         pass
