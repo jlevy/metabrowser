@@ -29,6 +29,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from metabrowser import paths_safe
+from metabrowser.builtin_plugins.github import pull_list_route, repo_metadata
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.git import repo as git_repo
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS  # pyright: ignore[reportPrivateUsage]
@@ -136,6 +137,8 @@ def test_recording_link_preview_answers_real_routes(
     source = FixtureSource("https", CANONICAL)
     _stage_and_publish_source(home, source, opened=False)  # pyright: ignore[reportPrivateUsage]
     repository = ListedRepository(home, source.slug, "octo", "demo")
+    # Imported above, so that it does not keep the stand-in for the tests after this one.
+    assert repo_metadata.served_repository is pull_list_route.served_repository
     monkeypatch.setattr(
         "metabrowser.builtin_plugins.github.pull_list_route.served_repository",
         lambda _app: repository,  # pyright: ignore[reportUnknownLambdaType]

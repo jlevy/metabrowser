@@ -33,7 +33,9 @@ from metabrowser.cache.lender import (
 from metabrowser.cache.records import StoreLender
 from metabrowser.cache.update import RefreshOutcome, update_store
 from metabrowser.git import process as git_process
+from metabrowser.git import shallow
 from metabrowser.repository_context import discover_repository_context, read_bounded_text
+from metabrowser.updates import sources
 from tests.checkout_overlay_support import (
     FIFO_SECONDS,
     PULL,
@@ -80,6 +82,8 @@ def test_without_the_certainty_check_the_replica_answers_the_wrong_merge_base(
 ) -> None:
     """The fixture holds the bug the check is for: with the boundary unread, A1 is served."""
 
+    # Imported above, so that it does not keep the stand-in for the tests after this one.
+    assert sources.read_boundary is shallow.read_boundary
     monkeypatch.setattr("metabrowser.git.shallow.read_boundary", lambda _git_dir: frozenset())
     checkout = clone_checkout(
         merge_heavy.replica, merge_heavy.tmp_path / "checkout", "--depth", "3", "--no-single-branch"
