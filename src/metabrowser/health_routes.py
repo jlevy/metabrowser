@@ -138,10 +138,19 @@ def _connectivity_block(coord: ConnectivityCoordinator | None) -> dict[str, Any]
     }
 
 
-def _mirror_subsystem(mirror: MirrorSession, *, manual_offline: bool) -> SubsystemHealth:
+def _mirror_subsystem(
+    mirror: MirrorSession,
+    *,
+    manual_offline: bool,
+    recovered_at: str | None = None,
+) -> SubsystemHealth:
+    sync = getattr(mirror, "_sync_connectivity", None)
+    if callable(sync):
+        sync()
     fields = mirror.store_fields()
     last_outcome = fields["last_outcome"]
     outcome = last_outcome["outcome"] if last_outcome is not None else None
+    outcome_at = last_outcome.get("at") if isinstance(last_outcome, dict) else None
     last_ok_at = fields["last_fetch_at"]
     if (
         mirror.last_probe_outcome == "ok"
@@ -150,14 +159,22 @@ def _mirror_subsystem(mirror: MirrorSession, *, manual_offline: bool) -> Subsyst
     ):
         last_ok_at = mirror.last_probe_at
 
+    effective_ok_at = (
+        max(ts for ts in (last_ok_at, recovered_at) if ts is not None)
+        if (last_ok_at is not None or recovered_at is not None)
+        else None
+    )
     consecutive = mirror.consecutive_failures
     probe_failed = (
         mirror.last_probe_outcome == "failed"
         and mirror.last_probe_at is not None
-        and (last_ok_at is None or mirror.last_probe_at >= last_ok_at)
+        and (effective_ok_at is None or mirror.last_probe_at > effective_ok_at)
     )
     if probe_failed and consecutive == 0:
         consecutive = 1
+    offline_outcome_active = outcome in _OFFLINE_REFRESH_OUTCOMES and not (
+        recovered_at is not None and isinstance(outcome_at, str) and outcome_at <= recovered_at
+    )
 
     level: Literal["online", "degraded", "offline"]
     summary: str
@@ -171,7 +188,7 @@ def _mirror_subsystem(mirror: MirrorSession, *, manual_offline: bool) -> Subsyst
         else:
             level = "degraded"
             summary = "Repository updates are having trouble. Showing the saved mirror."
-    elif outcome in _OFFLINE_REFRESH_OUTCOMES:
+    elif offline_outcome_active:
         level = "offline"
         summary = "Could not reach the repository origin. Showing the saved mirror."
         consecutive = max(consecutive, 1)
@@ -195,7 +212,10 @@ def _mirror_subsystem(mirror: MirrorSession, *, manual_offline: bool) -> Subsyst
 
 
 def _checkout_store_subsystem(
-    store: CheckoutStore, *, manual_offline: bool
+    store: CheckoutStore,
+    *,
+    manual_offline: bool,
+    recovered_at: str | None = None,
 ) -> SubsystemHealth | None:
     snap = store.health_snapshot()
     if snap is None:
@@ -213,18 +233,27 @@ def _checkout_store_subsystem(
     ):
         last_ok_at = snap["last_probe_at"]
 
+    effective_ok_at = (
+        max(ts for ts in (last_ok_at, recovered_at) if ts is not None)
+        if (last_ok_at is not None or recovered_at is not None)
+        else None
+    )
     level: Literal["online", "degraded", "offline"]
     summary: str
     if state == "ready":
         last_outcome = snap["last_outcome"]
         outcome = last_outcome["outcome"] if isinstance(last_outcome, dict) else None
+        outcome_at = last_outcome.get("at") if isinstance(last_outcome, dict) else None
         probe_failed = (
             snap["last_probe_outcome"] == "failed"
             and isinstance(snap["last_probe_at"], str)
-            and (last_ok_at is None or snap["last_probe_at"] >= last_ok_at)
+            and (effective_ok_at is None or snap["last_probe_at"] > effective_ok_at)
         )
         if probe_failed and consecutive == 0:
             consecutive = 1
+        offline_outcome_active = outcome in _OFFLINE_REFRESH_OUTCOMES and not (
+            recovered_at is not None and isinstance(outcome_at, str) and outcome_at <= recovered_at
+        )
         if manual_offline:
             level = "offline"
             summary = "Offline mode is on. Origin branch updates are paused."
@@ -235,7 +264,7 @@ def _checkout_store_subsystem(
             else:
                 level = "degraded"
                 summary = "Origin branch updates are having trouble. Showing saved origin branches."
-        elif outcome in _OFFLINE_REFRESH_OUTCOMES:
+        elif offline_outcome_active:
             level = "offline"
             summary = "Could not reach the repository origin. Showing saved origin branches."
             consecutive = max(consecutive, 1)
@@ -382,23 +411,32 @@ def _overall_level(connectivity_state: str, subsystems: list[SubsystemHealth]) -
     return "online"
 
 
-async def health_payload(app: Any) -> dict[str, Any]:
-    """Assemble the strictly in-memory ``GET /api/health`` envelope for *app*."""
+async def _health_payload_with_clock(app: Any) -> tuple[dict[str, Any], int, int]:
+    """Assemble ``GET /api/health`` plus its ``(head_slot, slot_offset_ms)`` server clock."""
 
     coord = connectivity_coordinator(app) or current_connectivity()
     connectivity = _connectivity_block(coord)
     manual_offline = bool(connectivity["manual_offline"])
+    recovered_at = (
+        coord.recovered_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if coord is not None and coord.recovered_at is not None
+        else None
+    )
     mode = _server_mode(app)
 
     subsystems: list[SubsystemHealth] = []
     mirror = mirror_session(app)
     if mirror is not None:
-        subsystems.append(_mirror_subsystem(mirror, manual_offline=manual_offline))
+        subsystems.append(
+            _mirror_subsystem(mirror, manual_offline=manual_offline, recovered_at=recovered_at)
+        )
 
     if mode == "checkout":
         store = checkout_store(app)
         if store is not None:
-            store_row = _checkout_store_subsystem(store, manual_offline=manual_offline)
+            store_row = _checkout_store_subsystem(
+                store, manual_offline=manual_offline, recovered_at=recovered_at
+            )
             if store_row is not None:
                 subsystems.append(store_row)
 
@@ -437,9 +475,9 @@ async def health_payload(app: Any) -> dict[str, Any]:
     subsystems.append(event_log_row)
 
     level = _overall_level(str(connectivity["state"]), subsystems)
-    activity = event_log.activity_snapshot()
+    activity, head_slot, slot_offset_ms = event_log.activity_snapshot_with_clock()
 
-    return {
+    payload = {
         "level": level,
         "mode": mode,
         "connectivity": connectivity,
@@ -447,6 +485,14 @@ async def health_payload(app: Any) -> dict[str, Any]:
         "activity": activity,
         "event_log": event_log_block,
     }
+    return payload, head_slot, slot_offset_ms
+
+
+async def health_payload(app: Any) -> dict[str, Any]:
+    """Assemble the strictly in-memory ``GET /api/health`` envelope for *app*."""
+
+    payload, _head_slot, _slot_offset_ms = await _health_payload_with_clock(app)
+    return payload
 
 
 def _health_etag(payload: dict[str, Any]) -> str:
@@ -457,9 +503,13 @@ def _health_etag(payload: dict[str, Any]) -> str:
 async def api_health(request: Request) -> Response:
     """``GET /api/health`` — unified in-memory reachability, subsystem health, and activity."""
 
-    payload = await health_payload(request.app)
+    payload, head_slot, slot_offset_ms = await _health_payload_with_clock(request.app)
     etag = _health_etag(payload)
-    headers = etag_headers(etag)
+    headers = {
+        **etag_headers(etag),
+        "X-Activity-Slot": str(head_slot),
+        "X-Activity-Slot-Offset-Ms": str(slot_offset_ms),
+    }
     if matches_if_none_match(request, etag):
         return Response(status_code=304, headers=headers)
     return JSONResponse(payload, headers=headers)

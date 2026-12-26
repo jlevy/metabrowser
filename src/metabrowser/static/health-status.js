@@ -10,7 +10,8 @@
 // Plain local folder invariant: on `mode === "folder"` with no remote providers,
 // `navigator.onLine === false` keeps the level "online" as long as Plane A is healthy.
 //
-// Pure functions (`describeHealth`, `scaleActivityBars`, `renderHealthTooltipHtml`,
+// Pure functions (`describeHealth`, `scaleActivityBars`, `createActivityConveyor`,
+// `formatActivitySummary`, `formatActivityBarTooltip`, `renderHealthTooltipHtml`,
 // `createHealthMonitor`, `mountNetworkStatusControl`) are exposed on
 // `window.MetabrowserHealthStatus` and exercised browserlessly in
 // `tests/dom/health-status-session.js`.
@@ -21,11 +22,16 @@
   const FAILURES_ROUTE = "/api/event-log/failures";
   const GH_REQUESTS_ROUTE = "/api/plugin/github/gh-requests";
 
-  const LIVE_POLL_MS = 1000;
+  const LIVE_POLL_MS = 250;
+  const GLIDE_POLL_MS = 500;
   const IDLE_POLL_MS = 10000;
   const FOLDER_POLL_MS = 30000;
   const HEADER_BAR_COUNT = 12;
   const POPOVER_BAR_COUNT = 24;
+  const DEFAULT_BUCKET_S = 2;
+  const DEFAULT_BUCKET_MS = DEFAULT_BUCKET_S * 1000;
+  const DEFAULT_WINDOW_S = 60;
+  const CONVEYOR_MAX_SLOTS = 64;
   const PENDING_PROVIDERS_KEY = Symbol.for("metabrowser.pendingHealthProviders");
 
   /**
@@ -95,16 +101,84 @@
    *   eventLog: Readonly<{ state: string, summary: string }>,
    * }} DescribedHealth
    * @typedef {{
+   *   local: number,
+   *   upstream: number,
+   *   error: number,
+   * }} ActivityBarShares
+   * @typedef {{
    *   height: number,
    *   kind: ActivityBarKind,
    *   upstreamOk: number,
    *   upstreamErr: number,
    *   localReq: number,
    *   bytes: number,
+   *   bytesIn: number,
+   *   bytesOut: number,
+   *   shares: Readonly<ActivityBarShares>,
    * }} ScaledActivityBar
+   * @typedef {{
+   *   headSlot: number | null,
+   *   slotOffsetMs: number | null,
+   *   receivedAtMs: number,
+   * }} ActivityClock
+   * @typedef {{
+   *   buckets: ReadonlyArray<ReadonlyArray<number>>,
+   *   bucketS?: number,
+   *   headSlot?: number | null,
+   *   slotOffsetMs?: number | null,
+   *   receivedAtMs?: number,
+   *   inFlight?: { upstream?: number, local?: number },
+   *   refreshing?: boolean,
+   * }} ActivityConveyorIngest
+   * @typedef {{
+   *   history: ReadonlyArray<ScaledActivityBar>,
+   *   live: ScaledActivityBar,
+   *   historyCount: number,
+   *   hasActive: boolean,
+   * }} ActivityConveyorWindow
+   * @typedef {{
+   *   currentSlot: number,
+   *   phase: number,
+   *   rawPhase: number,
+   *   bucketMs: number,
+   *   active: boolean,
+   *   reducedMotion: boolean,
+   *   dataVersion: number,
+   *   live: ScaledActivityBar,
+   *   window(barCount: number): ActivityConveyorWindow,
+   *   tape(visibleCount: number): ReadonlyArray<ScaledActivityBar>,
+   * }} ActivityConveyorFrame
+   * @typedef {{
+   *   now?: () => number,
+   *   requestAnimationFrame?: (cb: (timestamp: number) => void) => number,
+   *   cancelAnimationFrame?: (id: number) => void,
+   *   prefersReducedMotion?: () => boolean,
+   *   isHidden?: () => boolean,
+   *   bucketMs?: number,
+   *   maxSlots?: number,
+   *   initialWindowCount?: number,
+   *   includeLive?: boolean,
+   *   onFrame?: (frame: ActivityConveyorFrame) => void,
+   * }} ActivityConveyorDeps
+   * @typedef {{
+   *   totalLocal: number,
+   *   totalApi: number,
+   *   totalErr: number,
+   *   totalBytesIn: number,
+   *   totalBytesOut: number,
+   *   totalBytes: number,
+   *   windowSeconds: number,
+   *   idle: boolean,
+   *   offline: boolean,
+   *   text: string,
+   *   bytesInLabel: string,
+   *   bytesOutLabel: string,
+   *   bandwidthTip: string,
+   * }} ActivitySummaryModel
    * @typedef {DescribedHealth & {
    *   serverHealth: ServerHealthSnapshot | null,
    *   buckets: ReadonlyArray<ReadonlyArray<number>>,
+   *   activityClock: Readonly<ActivityClock> | null,
    *   refreshing: boolean,
    *   popoverOpen: boolean,
    * }} HealthMonitorSnapshot
@@ -124,6 +198,7 @@
    *     onHealthUpdate?: (payload: ServerHealthSnapshot) => void,
    *   }) => () => void) | null,
    *   idlePollMs?: number,
+   *   glidePollMs?: number,
    *   livePollMs?: number,
    *   folderPollMs?: number,
    * }} HealthMonitorDeps
@@ -185,6 +260,81 @@
   function nonNegative(value) {
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
   }
+
+  /** @param {unknown} raw @returns {number | null} */
+  function parseHeaderInt(raw) {
+    if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) {
+      return null;
+    }
+    const parsed = Number.parseInt(raw.trim(), 10);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+
+  /** @returns {number} */
+  function defaultNowMs() {
+    if (typeof performance !== "undefined" && typeof performance.now === "function") {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  /** @param {number} bytes @returns {string} */
+  function defaultFormatBytes(bytes) {
+    const value = nonNegative(bytes);
+    if (value < 1024) {
+      return `${Math.round(value)} B`;
+    }
+    const kb = value / 1024;
+    if (kb < 1024) {
+      return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+    }
+    const mb = kb / 1024;
+    if (mb < 1024) {
+      return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+    }
+    const gb = mb / 1024;
+    return `${gb.toFixed(1)} GB`;
+  }
+
+  /**
+   * Whether any of the trailing *count* buckets contain non-idle activity.
+   *
+   * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
+   * @param {number} count
+   * @returns {boolean}
+   */
+  function hasRecentBucketActivity(buckets, count) {
+    if (!Array.isArray(buckets) || buckets.length === 0 || count <= 0) {
+      return false;
+    }
+    const recent = buckets.slice(-count);
+    for (const bucket of recent) {
+      if (!Array.isArray(bucket)) {
+        continue;
+      }
+      for (let index = 0; index < 5; index += 1) {
+        if (nonNegative(bucket[index]) > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** @type {Readonly<ActivityBarShares>} */
+  const IDLE_SHARES = Object.freeze({ local: 0, upstream: 0, error: 0 });
+  /** @type {Readonly<ScaledActivityBar>} */
+  const IDLE_BAR = Object.freeze({
+    height: 0,
+    kind: /** @type {ActivityBarKind} */ ("idle"),
+    upstreamOk: 0,
+    upstreamErr: 0,
+    localReq: 0,
+    bytes: 0,
+    bytesIn: 0,
+    bytesOut: 0,
+    shares: IDLE_SHARES,
+  });
 
   /** @param {unknown} value @returns {SourceMode} */
   function normalizeMode(value) {
@@ -410,7 +560,7 @@
   }
 
   /**
-   * Scale recent activity buckets into normalized MenuMeters bars.
+   * Scale recent activity buckets into normalized MenuMeters stacked bars.
    *
    * Each bucket is `[up_ok, up_err, local_req, bytes_in, bytes_out]`. Returns exactly
    * `barCount` entries, left-padded with idle zeros when fewer buckets are present.
@@ -430,16 +580,7 @@
     /** @type {ScaledActivityBar[]} */
     const result = [];
     for (let index = 0; index < padCount; index += 1) {
-      result.push(
-        Object.freeze({
-          height: 0,
-          kind: "idle",
-          upstreamOk: 0,
-          upstreamErr: 0,
-          localReq: 0,
-          bytes: 0,
-        }),
-      );
+      result.push(IDLE_BAR);
     }
     for (const bucket of source) {
       const tuple = Array.isArray(bucket) ? bucket : [];
@@ -451,16 +592,7 @@
       const totalOps = upstreamOk + upstreamErr + localReq;
       const totalBytes = bytesIn + bytesOut;
       if (totalOps === 0 && totalBytes === 0) {
-        result.push(
-          Object.freeze({
-            height: 0,
-            kind: "idle",
-            upstreamOk: 0,
-            upstreamErr: 0,
-            localReq: 0,
-            bytes: 0,
-          }),
-        );
+        result.push(IDLE_BAR);
         continue;
       }
       /** @type {ActivityBarKind} */
@@ -468,6 +600,15 @@
       const opsScore = Math.log1p(totalOps) / Math.log1p(20);
       const bytesScore = totalBytes > 0 ? Math.log1p(totalBytes / 1024) / Math.log1p(1024) : 0;
       const height = Math.min(1, Math.max(0.15, Number(Math.max(opsScore, bytesScore).toFixed(3))));
+      /** @type {Readonly<ActivityBarShares>} */
+      const shares =
+        totalOps > 0
+          ? Object.freeze({
+              local: Number((localReq / totalOps).toFixed(4)),
+              upstream: Number((upstreamOk / totalOps).toFixed(4)),
+              error: Number((upstreamErr / totalOps).toFixed(4)),
+            })
+          : Object.freeze({ local: 1, upstream: 0, error: 0 });
       result.push(
         Object.freeze({
           height,
@@ -476,10 +617,559 @@
           upstreamErr,
           localReq,
           bytes: totalBytes,
+          bytesIn,
+          bytesOut,
+          shares,
         }),
       );
     }
     return result;
+  }
+
+  /**
+   * Summarize 30 s activity buckets into explicit 30 s total request counts and separate
+   * received (`↓`) / sent (`↑`) volume totals (with per-second averages in `bandwidthTip`).
+   *
+   * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
+   * @param {{ offline?: boolean, windowSeconds?: number, formatSize?: (bytes: number) => string }} [options]
+   * @returns {ActivitySummaryModel}
+   */
+  function formatActivitySummary(buckets, options = {}) {
+    const offline = options.offline === true;
+    const formatSize = options.formatSize ?? defaultFormatBytes;
+    const windowSeconds =
+      typeof options.windowSeconds === "number" &&
+      Number.isFinite(options.windowSeconds) &&
+      options.windowSeconds > 0
+        ? Math.round(options.windowSeconds)
+        : DEFAULT_WINDOW_S;
+    let totalApi = 0;
+    let totalErr = 0;
+    let totalLocal = 0;
+    let totalBytesIn = 0;
+    let totalBytesOut = 0;
+    if (Array.isArray(buckets)) {
+      for (const bucket of buckets) {
+        if (!Array.isArray(bucket)) {
+          continue;
+        }
+        totalApi += nonNegative(bucket[0]);
+        totalErr += nonNegative(bucket[1]);
+        totalLocal += nonNegative(bucket[2]);
+        totalBytesIn += nonNegative(bucket[3]);
+        totalBytesOut += nonNegative(bucket[4]);
+      }
+    }
+    const totalBytes = totalBytesIn + totalBytesOut;
+    const idle = totalLocal === 0 && totalApi === 0 && totalErr === 0 && totalBytes === 0;
+    const bytesInLabel = `↓ ${formatSize(totalBytesIn)}`;
+    const bytesOutLabel = `↑ ${formatSize(totalBytesOut)}`;
+    const avgIn = formatSize(totalBytesIn / windowSeconds);
+    const avgOut = formatSize(totalBytesOut / windowSeconds);
+    const bandwidthTip =
+      `Last ${windowSeconds}s total: ${formatSize(totalBytesIn)} received (${avgIn}/s avg) · ` +
+      `${formatSize(totalBytesOut)} sent (${avgOut}/s avg)`;
+    /** @type {string[]} */
+    const parts = [];
+    if (totalLocal > 0) {
+      parts.push(`${totalLocal} local`);
+    }
+    if (totalApi > 0) {
+      parts.push(`${totalApi} API`);
+    }
+    if (totalErr > 0) {
+      parts.push(`${totalErr} ${totalErr === 1 ? "error" : "errors"}`);
+    }
+    const body =
+      idle || parts.length === 0
+        ? `${windowSeconds}s total: Idle`
+        : `${windowSeconds}s total: ${parts.join(" · ")}`;
+    const text = offline ? `Local only · ${body}` : body;
+    return Object.freeze({
+      totalLocal,
+      totalApi,
+      totalErr,
+      totalBytesIn,
+      totalBytesOut,
+      totalBytes,
+      windowSeconds,
+      idle,
+      offline,
+      text,
+      bytesInLabel,
+      bytesOutLabel,
+      bandwidthTip,
+    });
+  }
+
+  /**
+   * Build concise hover tooltip copy for one wide popover bar, separating received (`↓`)
+   * and sent (`↑`) bytes inside that bucket.
+   *
+   * @param {ScaledActivityBar} entry
+   * @param {{
+   *   isLive?: boolean,
+   *   ageSeconds?: number,
+   *   bucketSeconds?: number,
+   *   formatSize?: (bytes: number) => string,
+   * }} [options]
+   * @returns {string}
+   */
+  function formatActivityBarTooltip(entry, options = {}) {
+    const formatSize = options.formatSize ?? defaultFormatBytes;
+    const bucketSeconds =
+      typeof options.bucketSeconds === "number" &&
+      Number.isFinite(options.bucketSeconds) &&
+      options.bucketSeconds > 0
+        ? Math.round(options.bucketSeconds)
+        : DEFAULT_BUCKET_S;
+    const prefix = options.isLive
+      ? `Now (live ${bucketSeconds}s)`
+      : `${Math.max(1, options.ageSeconds ?? bucketSeconds)}s ago`;
+    if (entry.kind === "idle") {
+      return `${prefix}: Idle`;
+    }
+    /** @type {string[]} */
+    const parts = [];
+    if (entry.localReq > 0) {
+      parts.push(`${entry.localReq} local`);
+    }
+    if (entry.upstreamOk > 0) {
+      parts.push(`${entry.upstreamOk} API`);
+    }
+    if (entry.upstreamErr > 0) {
+      parts.push(`${entry.upstreamErr} ${entry.upstreamErr === 1 ? "error" : "errors"}`);
+    }
+    if (entry.bytesIn > 0) {
+      parts.push(`↓ ${formatSize(entry.bytesIn)}`);
+    }
+    if (entry.bytesOut > 0) {
+      parts.push(`↑ ${formatSize(entry.bytesOut)}`);
+    }
+    return `${prefix}: ${parts.join(" · ")}`;
+  }
+
+  /**
+   * Pure, injectable conveyor controller that phase-locks to `X-Activity-Slot` /
+   * `X-Activity-Slot-Offset-Ms` headers, keeps a bounded `Map<slot, ScaledActivityBar>`,
+   * drives constant-velocity leftward `phase` (0 -> 1 across `bucket_s`), and pauses
+   * `requestAnimationFrame` automatically (0% idle CPU) when all visible bars are idle,
+   * the document is hidden, or `prefers-reduced-motion: reduce` is active.
+   *
+   * @param {ActivityConveyorDeps} [deps]
+   */
+  function createActivityConveyor(deps = {}) {
+    const nowFn = deps.now ?? defaultNowMs;
+    const rafImpl =
+      deps.requestAnimationFrame ??
+      (typeof globalThis.requestAnimationFrame === "function"
+        ? globalThis.requestAnimationFrame.bind(globalThis)
+        : null);
+    const cafImpl =
+      deps.cancelAnimationFrame ??
+      (typeof globalThis.cancelAnimationFrame === "function"
+        ? globalThis.cancelAnimationFrame.bind(globalThis)
+        : null);
+    const prefersReducedMotion =
+      deps.prefersReducedMotion ??
+      (() => {
+        try {
+          return (
+            typeof window !== "undefined" &&
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches === true
+          );
+        } catch {
+          return false;
+        }
+      });
+    const isHiddenFn =
+      deps.isHidden ?? (() => (typeof document !== "undefined" ? document.hidden === true : false));
+    const maxSlots =
+      typeof deps.maxSlots === "number" && Number.isFinite(deps.maxSlots) && deps.maxSlots >= 24
+        ? Math.floor(deps.maxSlots)
+        : CONVEYOR_MAX_SLOTS;
+    const onFrame = deps.onFrame ?? null;
+
+    /** @type {Map<number, ScaledActivityBar>} */
+    const slotMap = new Map();
+    let bucketMs =
+      typeof deps.bucketMs === "number" && Number.isFinite(deps.bucketMs) && deps.bucketMs > 0
+        ? deps.bucketMs
+        : DEFAULT_BUCKET_MS;
+    /** @type {number | null} */
+    let anchorSlot = null;
+    let anchorOffsetMs = 0;
+    let anchorTimeMs = 0;
+    /** @type {number | null} */
+    let lastPosMs = null;
+    let inFlightActive = false;
+    let refreshingActive = false;
+    let activeWindowCount =
+      typeof deps.initialWindowCount === "number" && deps.initialWindowCount > 0
+        ? Math.floor(deps.initialWindowCount)
+        : HEADER_BAR_COUNT;
+    let includeLive = deps.includeLive !== false;
+    let hidden = isHiddenFn();
+    let dataVersion = 0;
+    /** @type {number | null} */
+    let rafId = null;
+    let disposed = false;
+
+    /** @param {number} atMs */
+    function estimatedPosMs(atMs) {
+      if (anchorSlot === null) {
+        return 0;
+      }
+      return anchorSlot * bucketMs + anchorOffsetMs + Math.max(0, atMs - anchorTimeMs);
+    }
+
+    /** @param {number} latestSlot */
+    function pruneSlots(latestSlot) {
+      if (slotMap.size <= maxSlots) {
+        return;
+      }
+      const cutoff = latestSlot - maxSlots + 1;
+      for (const slot of slotMap.keys()) {
+        if (slot < cutoff) {
+          slotMap.delete(slot);
+        }
+      }
+    }
+
+    /**
+     * @param {number} currentSlot
+     * @param {number} barCount
+     * @param {boolean} withLive
+     * @returns {boolean}
+     */
+    function hasActiveInWindow(currentSlot, barCount, withLive) {
+      const count = Math.max(1, Math.floor(barCount));
+      const startSlot = withLive ? currentSlot - count : currentSlot - (count + 1);
+      const endSlot = withLive ? currentSlot : currentSlot - 1;
+      for (let slot = startSlot; slot <= endSlot; slot += 1) {
+        const entry = slotMap.get(slot);
+        if (entry && entry.kind !== "idle") {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * @param {number} [atMs]
+     * @returns {ActivityConveyorFrame}
+     */
+    function sample(atMs = nowFn()) {
+      const reducedMotion = prefersReducedMotion();
+      let currentSlot = 0;
+      let rawPhase = 0;
+      if (anchorSlot !== null) {
+        const rawPos = estimatedPosMs(atMs);
+        const pos = lastPosMs === null ? rawPos : Math.max(lastPosMs, rawPos);
+        lastPosMs = pos;
+        currentSlot = Math.floor(pos / bucketMs);
+        rawPhase = Math.max(0, Math.min(0.999999, (pos - currentSlot * bucketMs) / bucketMs));
+      }
+      const active =
+        (includeLive && (inFlightActive || refreshingActive)) ||
+        hasActiveInWindow(currentSlot, activeWindowCount, includeLive);
+      const phase = !active || reducedMotion ? 0 : rawPhase;
+      const liveEntry = slotMap.get(currentSlot) ?? IDLE_BAR;
+
+      /** @param {number} barCount @returns {ActivityConveyorWindow} */
+      const readWindow = (barCount) => {
+        const total = Math.max(2, Math.floor(barCount));
+        const historyCount = total - 1;
+        /** @type {ScaledActivityBar[]} */
+        const history = [];
+        let windowActive = false;
+        for (let index = 0; index < historyCount; index += 1) {
+          const slot = currentSlot - historyCount + index;
+          const entry = slotMap.get(slot) ?? IDLE_BAR;
+          if (entry.kind !== "idle") {
+            windowActive = true;
+          }
+          history.push(entry);
+        }
+        if (liveEntry.kind !== "idle") {
+          windowActive = true;
+        }
+        return Object.freeze({
+          history: Object.freeze(history),
+          live: liveEntry,
+          historyCount,
+          hasActive: windowActive,
+        });
+      };
+
+      /**
+       * Return `visibleCount + 1` completed history bars for the seamless overflow-clipped
+       * conveyor tape. When gliding (`!reducedMotion`), bar `0` is `currentSlot - (visibleCount + 1)`
+       * exiting left and bar `visibleCount` is `currentSlot - 1` gliding smoothly in from
+       * the right edge with zero pop-in. Under reduced motion (`phase === 0`), bars
+       * `0..visibleCount - 1` hold `[currentSlot - visibleCount .. currentSlot - 1]` so the
+       * newest completed bar stays fully visible.
+       *
+       * @param {number} visibleCount
+       * @returns {ReadonlyArray<ScaledActivityBar>}
+       */
+      const readTape = (visibleCount) => {
+        const visible = Math.max(1, Math.floor(visibleCount));
+        const count = visible + 1;
+        /** @type {ScaledActivityBar[]} */
+        const bars = [];
+        if (reducedMotion) {
+          for (let index = 0; index < visible; index += 1) {
+            const slot = currentSlot - visible + index;
+            bars.push(slotMap.get(slot) ?? IDLE_BAR);
+          }
+          bars.push(IDLE_BAR);
+        } else {
+          for (let index = 0; index < count; index += 1) {
+            const slot = currentSlot - count + index;
+            bars.push(slotMap.get(slot) ?? IDLE_BAR);
+          }
+        }
+        return Object.freeze(bars);
+      };
+
+      return Object.freeze({
+        currentSlot,
+        phase,
+        rawPhase,
+        bucketMs,
+        active,
+        reducedMotion,
+        dataVersion,
+        live: liveEntry,
+        window: readWindow,
+        tape: readTape,
+      });
+    }
+
+    function cancelLoop() {
+      if (rafId !== null) {
+        cafImpl?.(rafId);
+        rafId = null;
+      }
+    }
+
+    /** @param {ActivityConveyorFrame} frame */
+    function shouldAnimate(frame) {
+      return !disposed && !hidden && !isHiddenFn() && !frame.reducedMotion && frame.active;
+    }
+
+    function scheduleTick() {
+      if (rafId !== null || disposed || !rafImpl) {
+        return;
+      }
+      rafId = rafImpl(() => {
+        rafId = null;
+        if (disposed) {
+          return;
+        }
+        const frame = sample(nowFn());
+        onFrame?.(frame);
+        if (shouldAnimate(frame)) {
+          scheduleTick();
+        }
+      });
+    }
+
+    /** @param {number} [atMs] */
+    function syncLoop(atMs = nowFn()) {
+      if (disposed) {
+        cancelLoop();
+        return;
+      }
+      const frame = sample(atMs);
+      if (shouldAnimate(frame)) {
+        scheduleTick();
+      } else {
+        cancelLoop();
+      }
+    }
+
+    /** @param {ActivityConveyorIngest} input */
+    function ingest(input) {
+      if (disposed) {
+        return sample();
+      }
+      const atMs =
+        typeof input.receivedAtMs === "number" && Number.isFinite(input.receivedAtMs)
+          ? input.receivedAtMs
+          : nowFn();
+      if (
+        typeof input.bucketS === "number" &&
+        Number.isFinite(input.bucketS) &&
+        input.bucketS > 0
+      ) {
+        bucketMs = input.bucketS * 1000;
+      }
+      const rawInFlight = input.inFlight;
+      inFlightActive = nonNegative(rawInFlight?.upstream) + nonNegative(rawInFlight?.local) > 0;
+      refreshingActive = input.refreshing === true;
+
+      const hasServerSlot = typeof input.headSlot === "number" && Number.isInteger(input.headSlot);
+      let headSlot = 0;
+
+      if (hasServerSlot) {
+        headSlot = /** @type {number} */ (input.headSlot);
+        const offset = Math.max(
+          0,
+          Math.min(
+            bucketMs - 1,
+            typeof input.slotOffsetMs === "number" && Number.isFinite(input.slotOffsetMs)
+              ? Math.floor(input.slotOffsetMs)
+              : 0,
+          ),
+        );
+        const targetPosMs = headSlot * bucketMs + offset;
+        if (anchorSlot === null) {
+          anchorSlot = headSlot;
+          anchorOffsetMs = offset;
+          anchorTimeMs = atMs;
+          lastPosMs = targetPosMs;
+        } else {
+          const currentEst = estimatedPosMs(atMs);
+          const driftMs = targetPosMs - currentEst;
+          if (Math.abs(driftMs) >= bucketMs * 0.5) {
+            anchorSlot = headSlot;
+            anchorOffsetMs = offset;
+            anchorTimeMs = atMs;
+            lastPosMs = targetPosMs;
+          } else {
+            // Smoothly converge small network latency jitter without reversing phase.
+            const adjustedPos = currentEst + driftMs * 0.35;
+            const adjustedSlot = Math.floor(adjustedPos / bucketMs);
+            anchorSlot = adjustedSlot;
+            anchorOffsetMs = adjustedPos - adjustedSlot * bucketMs;
+            anchorTimeMs = atMs;
+          }
+        }
+      } else if (anchorSlot !== null) {
+        headSlot = Math.floor(estimatedPosMs(atMs) / bucketMs);
+      } else {
+        headSlot = Math.floor(atMs / bucketMs);
+        anchorSlot = headSlot;
+        anchorOffsetMs = Math.max(0, atMs - headSlot * bucketMs);
+        anchorTimeMs = atMs;
+        lastPosMs = atMs;
+      }
+
+      const rawBuckets = Array.isArray(input.buckets) ? input.buckets : [];
+      if (rawBuckets.length > 0) {
+        const scaled = scaleActivityBars(rawBuckets, rawBuckets.length);
+        for (let index = 0; index < scaled.length; index += 1) {
+          const slot = headSlot - (scaled.length - 1 - index);
+          slotMap.set(slot, scaled[index]);
+        }
+        pruneSlots(headSlot);
+      }
+
+      dataVersion += 1;
+      const frame = sample(atMs);
+      onFrame?.(frame);
+      if (shouldAnimate(frame)) {
+        scheduleTick();
+      } else {
+        cancelLoop();
+      }
+      return frame;
+    }
+
+    /** @param {number} count */
+    function setWindowCount(count) {
+      if (disposed || !Number.isFinite(count) || count < 2) {
+        return;
+      }
+      const next = Math.floor(count);
+      if (next === activeWindowCount) {
+        return;
+      }
+      activeWindowCount = next;
+      const frame = sample(nowFn());
+      onFrame?.(frame);
+      if (shouldAnimate(frame)) {
+        scheduleTick();
+      } else {
+        cancelLoop();
+      }
+    }
+
+    /** @param {boolean} nextIncludeLive */
+    function setIncludeLive(nextIncludeLive) {
+      if (disposed) {
+        return;
+      }
+      const next = Boolean(nextIncludeLive);
+      if (next === includeLive) {
+        return;
+      }
+      includeLive = next;
+      const frame = sample(nowFn());
+      onFrame?.(frame);
+      if (shouldAnimate(frame)) {
+        scheduleTick();
+      } else {
+        cancelLoop();
+      }
+    }
+
+    /** @param {boolean} nextHidden */
+    function setHidden(nextHidden) {
+      if (disposed) {
+        return;
+      }
+      hidden = Boolean(nextHidden);
+      if (hidden) {
+        cancelLoop();
+        return;
+      }
+      const frame = sample(nowFn());
+      onFrame?.(frame);
+      if (shouldAnimate(frame)) {
+        scheduleTick();
+      }
+    }
+
+    /** @param {number} [atMs] */
+    function step(atMs = nowFn()) {
+      if (disposed) {
+        return sample(atMs);
+      }
+      const frame = sample(atMs);
+      onFrame?.(frame);
+      if (shouldAnimate(frame)) {
+        scheduleTick();
+      } else {
+        cancelLoop();
+      }
+      return frame;
+    }
+
+    function dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      cancelLoop();
+      slotMap.clear();
+    }
+
+    return Object.freeze({
+      ingest,
+      sample,
+      step,
+      setWindowCount,
+      setIncludeLive,
+      setHidden,
+      syncLoop,
+      isRunning: () => rafId !== null,
+      slotCount: () => slotMap.size,
+      dispose,
+    });
   }
 
   /**
@@ -514,7 +1204,9 @@
     const isNavigatorOnline =
       deps.isNavigatorOnline ??
       (() => (typeof navigator !== "undefined" ? navigator.onLine !== false : true));
+    const nowFn = deps.now ?? defaultNowMs;
     const idlePollMs = deps.idlePollMs ?? IDLE_POLL_MS;
+    const glidePollMs = deps.glidePollMs ?? GLIDE_POLL_MS;
     const livePollMs = deps.livePollMs ?? LIVE_POLL_MS;
     const folderPollMs = deps.folderPollMs ?? FOLDER_POLL_MS;
 
@@ -527,6 +1219,8 @@
     let localServerReachable = true;
     /** @type {ServerHealthSnapshot | null} */
     let serverHealth = null;
+    /** @type {Readonly<ActivityClock> | null} */
+    let activityClock = null;
     /** @type {string | null} */
     let lastEtag = null;
     let popoverOpen = false;
@@ -580,6 +1274,7 @@
         ...described,
         serverHealth,
         buckets,
+        activityClock,
         refreshing,
         popoverOpen,
       });
@@ -587,9 +1282,37 @@
 
     /** @type {HealthMonitorSnapshot} */
     let current = computeSnapshot();
+    let broadcastManualOffline = false;
+
+    function syncManualOfflineSignal(/** @type {boolean} */ nextManualOffline) {
+      if (nextManualOffline === broadcastManualOffline) {
+        return;
+      }
+      broadcastManualOffline = nextManualOffline;
+      if (typeof window === "undefined") {
+        return;
+      }
+      hostBag().__mbManualOffline = nextManualOffline;
+      if (typeof window.dispatchEvent === "function") {
+        const detail = {
+          manualOffline: nextManualOffline,
+          online: isNavigatorOnline() && !nextManualOffline,
+        };
+        const evt =
+          typeof CustomEvent === "function"
+            ? new CustomEvent("metabrowser:connectivity", { detail })
+            : { type: "metabrowser:connectivity", detail };
+        try {
+          window.dispatchEvent(/** @type {Event} */ (evt));
+        } catch {
+          // Minimal test realms may expose a stub dispatchEvent that rejects non-native events.
+        }
+      }
+    }
 
     function emit() {
       current = computeSnapshot();
+      syncManualOfflineSignal(current.manualOffline);
       for (const listener of [...listeners]) {
         try {
           listener(current);
@@ -607,11 +1330,29 @@
     }
 
     function nextDelayMs() {
-      const upstreamActive = nonNegative(serverHealth?.activity?.in_flight?.upstream) > 0;
-      if (popoverOpen || upstreamActive || refreshing) {
+      const inFlight = serverHealth?.activity?.in_flight;
+      const activeInFlight = nonNegative(inFlight?.upstream) + nonNegative(inFlight?.local) > 0;
+      if (popoverOpen || activeInFlight || refreshing) {
         return livePollMs;
       }
+      if (hasRecentBucketActivity(serverHealth?.activity?.buckets, HEADER_BAR_COUNT)) {
+        return glidePollMs;
+      }
       return normalizeMode(serverHealth?.mode) === "folder" ? folderPollMs : idlePollMs;
+    }
+
+    /** @param {Response} response @returns {Readonly<ActivityClock> | null} */
+    function readActivityClock(response) {
+      const headSlot = parseHeaderInt(response.headers?.get?.("x-activity-slot"));
+      if (headSlot === null) {
+        return null;
+      }
+      const slotOffsetMs = parseHeaderInt(response.headers?.get?.("x-activity-slot-offset-ms"));
+      return Object.freeze({
+        headSlot,
+        slotOffsetMs,
+        receivedAtMs: nowFn(),
+      });
     }
 
     function scheduleNextPoll() {
@@ -646,6 +1387,7 @@
         if (disposed) {
           return current;
         }
+        const clock = readActivityClock(response);
         if (response.status === 304) {
           const etag = response.headers?.get?.("etag");
           if (etag) {
@@ -653,7 +1395,10 @@
           }
           const wasUnreachable = !localServerReachable;
           localServerReachable = true;
-          if (wasUnreachable) {
+          if (clock) {
+            activityClock = clock;
+          }
+          if (wasUnreachable || clock) {
             emit();
           }
         } else if (response.ok) {
@@ -664,6 +1409,7 @@
           const payload = /** @type {ServerHealthSnapshot} */ (await response.json());
           if (!disposed) {
             serverHealth = payload;
+            activityClock = clock;
             localServerReachable = true;
             emit();
           }
@@ -1103,21 +1849,160 @@
   }
 
   /**
-   * Apply MenuMeters scaled bars to a list of `.nav-network-bar` elements.
+   * Build one stacked `.nav-network-bar` with Local, Remote API, and Error segments.
    *
-   * @param {ReadonlyArray<HTMLElement>} barElements
-   * @param {ReadonlyArray<ScaledActivityBar>} scaled
+   * @param {Document} doc
+   * @param {string} [extraClass]
    */
-  function paintBars(barElements, scaled) {
-    for (let index = 0; index < barElements.length; index += 1) {
-      const bar = barElements[index];
-      const entry = scaled[index];
-      if (!bar || !entry) {
-        continue;
-      }
-      bar.dataset.kind = entry.kind;
-      bar.style.setProperty("--nav-network-bar-level", String(entry.height));
+  function makeStackedBar(doc, extraClass = "") {
+    const segLocal = makeEl(doc, "span", "nav-network-seg nav-network-seg-local");
+    const segUpstream = makeEl(doc, "span", "nav-network-seg nav-network-seg-upstream");
+    const segError = makeEl(doc, "span", "nav-network-seg nav-network-seg-error");
+    const bar = makeEl(
+      doc,
+      "span",
+      extraClass ? `nav-network-bar ${extraClass}` : "nav-network-bar",
+      [segLocal, segUpstream, segError],
+    );
+    bar.dataset.kind = "idle";
+    bar.style.setProperty("--nav-network-bar-level", "0");
+    return { bar, segLocal, segUpstream, segError };
+  }
+
+  /**
+   * @typedef {{
+   *   bar: HTMLElement,
+   *   segLocal: HTMLElement,
+   *   segUpstream: HTMLElement,
+   *   segError: HTMLElement,
+   * }} StackedBarView
+   * @typedef {{
+   *   container: HTMLElement,
+   *   viewport: HTMLElement,
+   *   tape: HTMLElement,
+   *   historyBars: StackedBarView[],
+   *   liveSlot: HTMLElement | null,
+   *   liveBar: StackedBarView | null,
+   *   visibleHistoryCount: number,
+   *   showLiveSlot: boolean,
+   *   gapPx: number,
+   *   fallbackPitchPx: number,
+   *   withTips: boolean,
+   *   lastPaintedSlot: number | null,
+   *   lastDataVersion: number,
+   *   lastLiveHeight: number,
+   *   rolloverRafId: number | null,
+   * }} MeterConveyorView
+   */
+
+  /**
+   * Upgrade or construct a seamless conveyor meter inside *container*:
+   * - Compact header thumbnail (`showLiveSlot: false`): `visibleHistoryCount` visible bars
+   *   (`visibleHistoryCount + 1` in `.nav-network-tape` for zero-pop-in entry) with NO
+   *   live bar, NO divider, and NO pulsing chrome.
+   * - Wide popover chart (`showLiveSlot: true`): `visibleHistoryCount` visible history bars
+   *   plus an unboxed regular live accumulating bar separated by a clean CSS gap.
+   *
+   * @param {Document} doc
+   * @param {HTMLElement} container
+   * @param {number} visibleHistoryCount
+   * @param {{ gapPx: number, fallbackPitchPx: number, withTips: boolean, showLiveSlot: boolean }} config
+   * @returns {MeterConveyorView}
+   */
+  function buildMeterConveyorView(doc, container, visibleHistoryCount, config) {
+    const visible = Math.max(1, Math.floor(visibleHistoryCount));
+    const tapeCount = visible + 1;
+    const viewport = makeEl(doc, "span", "nav-network-tape-viewport");
+    const tape = makeEl(doc, "span", "nav-network-tape");
+    /** @type {StackedBarView[]} */
+    const historyBars = [];
+    for (let index = 0; index < tapeCount; index += 1) {
+      const view = makeStackedBar(doc);
+      tape.append(view.bar);
+      historyBars.push(view);
     }
+    viewport.append(tape);
+
+    /** @type {HTMLElement | null} */
+    let liveSlot = null;
+    /** @type {StackedBarView | null} */
+    let liveBar = null;
+    container.dataset.conveyor = "true";
+    if (config.showLiveSlot) {
+      liveBar = makeStackedBar(doc, "nav-network-bar-live");
+      liveSlot = makeEl(doc, "span", "nav-network-bar-live-slot", [liveBar.bar]);
+      container.replaceChildren(viewport, liveSlot);
+    } else {
+      container.replaceChildren(viewport);
+    }
+
+    return {
+      container,
+      viewport,
+      tape,
+      historyBars,
+      liveSlot,
+      liveBar,
+      visibleHistoryCount: visible,
+      showLiveSlot: config.showLiveSlot,
+      gapPx: config.gapPx,
+      fallbackPitchPx: config.fallbackPitchPx,
+      withTips: config.withTips,
+      lastPaintedSlot: null,
+      lastDataVersion: -1,
+      lastLiveHeight: 0,
+      rolloverRafId: null,
+    };
+  }
+
+  /**
+   * Paint one stacked bar and its Local / Remote API / Error segments.
+   *
+   * @param {StackedBarView} view
+   * @param {ScaledActivityBar} entry
+   * @param {string | null} tipText
+   */
+  function paintStackedBar(view, entry, tipText) {
+    view.bar.dataset.kind = entry.kind;
+    view.bar.style.setProperty("--nav-network-bar-level", String(entry.height));
+    const shares = entry.shares ?? IDLE_SHARES;
+
+    view.segLocal.dataset.active = shares.local > 0 ? "true" : "false";
+    view.segLocal.style.setProperty("--nav-network-seg-share", String(shares.local));
+
+    view.segUpstream.dataset.active = shares.upstream > 0 ? "true" : "false";
+    view.segUpstream.style.setProperty("--nav-network-seg-share", String(shares.upstream));
+
+    view.segError.dataset.active = shares.error > 0 ? "true" : "false";
+    view.segError.style.setProperty("--nav-network-seg-share", String(shares.error));
+
+    if (tipText !== null) {
+      view.bar.dataset.tipText = tipText;
+    }
+  }
+
+  /**
+   * Measure one bar pitch (`(viewportWidth + gap) / visibleHistoryCount`) with a
+   * deterministic fallback for browserless DOM tests where layout width is zero.
+   *
+   * @param {MeterConveyorView} meter
+   * @returns {number}
+   */
+  function measureMeterPitch(meter) {
+    const clientWidth =
+      typeof meter.viewport.clientWidth === "number" && meter.viewport.clientWidth > 0
+        ? meter.viewport.clientWidth
+        : 0;
+    const width =
+      clientWidth > 0
+        ? clientWidth
+        : typeof meter.viewport.getBoundingClientRect === "function"
+          ? meter.viewport.getBoundingClientRect().width
+          : 0;
+    if (width > 0) {
+      return (width + meter.gapPx) / meter.visibleHistoryCount;
+    }
+    return meter.fallbackPitchPx;
   }
 
   /**
@@ -1146,6 +2031,10 @@
 
     const mb = win.metabrowser;
     const tooltip = win.MetabrowserTooltip;
+    const formatSize =
+      typeof mb?.formatSize === "function"
+        ? (/** @type {number} */ bytes) => mb.formatSize(bytes)
+        : defaultFormatBytes;
     const fetchImpl =
       deps.fetch ??
       (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
@@ -1153,30 +2042,28 @@
       deps.monitor ?? createHealthMonitor(deps.monitorDeps ?? { fetch: fetchImpl ?? undefined });
     const ownedMonitor = deps.monitor === undefined;
 
-    // Ensure non-color status shape indicator and 12 micro-bars exist inside #nav-network-btn.
-    let stateDot = /** @type {HTMLElement | null} */ (
-      button.querySelector(".nav-network-state-dot")
-    );
-    if (!stateDot) {
-      stateDot = makeEl(doc, "span", "nav-network-state-dot");
-      stateDot.setAttribute("aria-hidden", "true");
-      button.append(stateDot);
-    }
+    // Upgrade the calm 12-bar history thumbnail (completed buckets only — no live bar,
+    // divider, or pulsing chrome) on the LEFT and keep the sculpted status-colored Cloud
+    // icon on the RIGHT inside #nav-network-btn.
     let headerMeter = /** @type {HTMLElement | null} */ (
       button.querySelector(".nav-network-meter")
     );
     if (!headerMeter) {
       headerMeter = makeEl(doc, "span", "nav-network-meter");
       headerMeter.setAttribute("aria-hidden", "true");
-      button.append(headerMeter);
+      const existingIcon = button.querySelector(".nav-network-icon");
+      if (existingIcon) {
+        button.insertBefore(headerMeter, existingIcon);
+      } else {
+        button.append(headerMeter);
+      }
     }
-    /** @type {HTMLElement[]} */
-    const headerBars = Array.from(headerMeter.querySelectorAll(".nav-network-bar"));
-    while (headerBars.length < HEADER_BAR_COUNT) {
-      const bar = makeEl(doc, "span", "nav-network-bar");
-      headerMeter.append(bar);
-      headerBars.push(bar);
-    }
+    const headerMeterView = buildMeterConveyorView(doc, headerMeter, HEADER_BAR_COUNT, {
+      gapPx: 1,
+      fallbackPitchPx: 3,
+      withTips: false,
+      showLiveSlot: false,
+    });
 
     // Build body-portaled popover `#network-status-panel`.
     const panel = doc.createElement("div");
@@ -1189,41 +2076,84 @@
     // ── Sticky Header ────────────────────────────────────────────────────────────
     const header = makeEl(doc, "div", "network-status-header");
     const headerTop = makeEl(doc, "div", "network-status-header-top");
-    const badgeDot = makeEl(doc, "span", "nav-network-state-dot");
-    badgeDot.setAttribute("aria-hidden", "true");
+    const badgeIcon = makeEl(doc, "span", "nav-network-icon");
+    badgeIcon.setAttribute("aria-hidden", "true");
+    const headerCloudSvg = button.querySelector(".nav-network-icon > svg");
+    if (headerCloudSvg && typeof headerCloudSvg.cloneNode === "function") {
+      badgeIcon.append(headerCloudSvg.cloneNode(true));
+    }
     const badgeText = makeEl(doc, "span", "network-status-badge-text", ["Online"]);
     const badge = makeEl(doc, "span", "file-header-badge network-status-badge", [
-      badgeDot,
+      badgeIcon,
       badgeText,
     ]);
     const summaryEl = makeEl(doc, "p", "network-status-summary");
 
+    const offlineToggleHost = makeEl(doc, "span", "network-status-offline-host");
+    const statusGroup = makeEl(doc, "div", "network-status-status-group", [
+      badge,
+      offlineToggleHost,
+    ]);
     const actions = makeEl(doc, "div", "network-status-actions");
     const checkBtn = /** @type {HTMLButtonElement} */ (
       makeEl(doc, "button", "btn network-status-check", ["Check now"])
     );
     checkBtn.type = "button";
-    const offlineToggleHost = makeEl(doc, "span", "network-status-offline-host");
-    actions.append(checkBtn, offlineToggleHost);
-    headerTop.append(badge, actions);
+    actions.append(checkBtn);
+    headerTop.append(statusGroup, actions);
 
     const meterRow = makeEl(doc, "div", "network-status-meter-row");
     const wideMeter = makeEl(doc, "span", "network-status-meter-wide");
-    wideMeter.setAttribute("aria-hidden", "true");
-    /** @type {HTMLElement[]} */
-    const wideBars = [];
-    for (let index = 0; index < POPOVER_BAR_COUNT; index += 1) {
-      const bar = makeEl(doc, "span", "nav-network-bar");
-      wideMeter.append(bar);
-      wideBars.push(bar);
-    }
+    wideMeter.setAttribute("role", "img");
+    wideMeter.setAttribute("aria-label", "Recent 48-second activity meter");
+    const wideMeterView = buildMeterConveyorView(doc, wideMeter, POPOVER_BAR_COUNT - 1, {
+      gapPx: 2,
+      fallbackPitchPx: 10,
+      withTips: true,
+      showLiveSlot: true,
+    });
+    meterRow.append(wideMeter);
+
+    // Legend (3 clear bar categories) + fixed-width active/idle pill below the bar row.
+    const legendEl = makeEl(doc, "div", "network-status-meter-legend");
+    const legendItems = makeEl(doc, "div", "network-status-legend-items");
+    /**
+     * @param {string} key
+     * @param {string} swatchClass
+     * @param {string} labelText
+     */
+    const makeLegendItem = (key, swatchClass, labelText) => {
+      const swatch = makeEl(doc, "span", `network-status-swatch ${swatchClass}`);
+      swatch.setAttribute("aria-hidden", "true");
+      const label = makeEl(doc, "span", "network-status-legend-label", [labelText]);
+      const item = makeEl(doc, "span", "network-status-legend-item", [swatch, label]);
+      item.dataset.legend = key;
+      return { item, swatch, label };
+    };
+    const localLegend = makeLegendItem("local", "network-status-swatch-local", "Local");
+    const apiLegend = makeLegendItem("upstream", "network-status-swatch-upstream", "Remote API");
+    const errorLegend = makeLegendItem("error", "network-status-swatch-error", "Error");
+    legendItems.append(localLegend.item, apiLegend.item, errorLegend.item);
     const inflightChip = makeEl(doc, "span", "network-status-inflight", ["Idle"]);
-    meterRow.append(wideMeter, inflightChip);
+    inflightChip.dataset.active = "false";
+    legendEl.append(legendItems, inflightChip);
+
+    // Explicit 60 s totals + color-coded received (↓) / sent (↑) bandwidth readout.
+    const totalsEl = makeEl(doc, "div", "network-status-meter-totals");
+    const legendSummaryEl = makeEl(doc, "span", "network-status-legend-summary", [
+      `${DEFAULT_WINDOW_S}s total: Idle`,
+    ]);
+    const bwDownEl = makeEl(doc, "span", "network-status-bw-down", ["↓ 0 B"]);
+    bwDownEl.dataset.zero = "true";
+    const bwUpEl = makeEl(doc, "span", "network-status-bw-up", ["↑ 0 B"]);
+    bwUpEl.dataset.zero = "true";
+    const bandwidthEl = makeEl(doc, "span", "network-status-bandwidth", [bwDownEl, bwUpEl]);
+    totalsEl.append(legendSummaryEl, bandwidthEl);
 
     const subsystemsEl = makeEl(doc, "div", "network-status-subsystems");
     subsystemsEl.hidden = true;
 
-    header.append(headerTop, summaryEl, meterRow, subsystemsEl);
+    header.append(headerTop, summaryEl, meterRow, legendEl, totalsEl, subsystemsEl);
 
     // ── Sticky Sub-Tab Bar ───────────────────────────────────────────────────────
     const githubActive =
@@ -1530,24 +2460,215 @@
       const preferredLeft = rect.right - width;
       const left = Math.min(Math.max(margin, preferredLeft), Math.max(margin, vw - width - margin));
       const maxHeight = Math.max(200, vh - top - 12);
+      const height = Math.min(maxHeight, 640);
       panel.style.top = `${Math.round(top)}px`;
       panel.style.left = `${Math.round(left)}px`;
       panel.style.width = `${Math.round(width)}px`;
+      panel.style.height = `${Math.round(height)}px`;
       panel.style.maxHeight = `${Math.round(maxHeight)}px`;
     }
 
-    /** Paint button, meters, and popover header/footer from *snap*. */
+    const rafFn =
+      typeof win.requestAnimationFrame === "function"
+        ? win.requestAnimationFrame.bind(win)
+        : typeof globalThis.requestAnimationFrame === "function"
+          ? globalThis.requestAnimationFrame.bind(globalThis)
+          : null;
+    const cafFn =
+      typeof win.cancelAnimationFrame === "function"
+        ? win.cancelAnimationFrame.bind(win)
+        : typeof globalThis.cancelAnimationFrame === "function"
+          ? globalThis.cancelAnimationFrame.bind(globalThis)
+          : null;
+
+    /**
+     * Render one conveyor frame onto *meter*, updating only GPU `translate3d` on pure
+     * sub-second phase ticks and repainting bar shapes only when the slot or data changes.
+     *
+     * @param {MeterConveyorView} meter
+     * @param {ActivityConveyorFrame} frame
+     * @param {boolean} forceBars
+     */
+    function renderConveyorMeter(meter, frame, forceBars = false) {
+      const pitch = measureMeterPitch(meter);
+      const offsetPx = frame.phase * pitch;
+      meter.tape.style.transform =
+        offsetPx > 0 ? `translate3d(-${offsetPx.toFixed(3)}px, 0, 0)` : "translate3d(0px, 0, 0)";
+
+      const slotChanged = meter.lastPaintedSlot !== frame.currentSlot;
+      const dataChanged = meter.lastDataVersion !== frame.dataVersion;
+      if (!forceBars && !slotChanged && !dataChanged) {
+        return;
+      }
+
+      const tapeEntries = frame.tape(meter.visibleHistoryCount);
+      const tapeCount = meter.historyBars.length;
+      const bucketSeconds = Math.max(1, Math.round(frame.bucketMs / 1000));
+      for (let index = 0; index < tapeCount; index += 1) {
+        const entry = tapeEntries[index] ?? IDLE_BAR;
+        const slotsAgo = frame.reducedMotion
+          ? Math.max(1, meter.visibleHistoryCount - index)
+          : Math.max(1, tapeCount - index);
+        const tip = meter.withTips
+          ? formatActivityBarTooltip(entry, {
+              isLive: false,
+              ageSeconds: slotsAgo * bucketSeconds,
+              bucketSeconds,
+              formatSize,
+            })
+          : null;
+        paintStackedBar(meter.historyBars[index], entry, tip);
+      }
+
+      if (meter.showLiveSlot && meter.liveBar) {
+        const liveEntry = frame.live;
+        if (slotChanged && liveEntry.height < meter.lastLiveHeight) {
+          meter.liveBar.bar.dataset.rollover = "true";
+          if (meter.rolloverRafId !== null) {
+            cafFn?.(meter.rolloverRafId);
+            meter.rolloverRafId = null;
+          }
+          if (rafFn) {
+            const targetBar = meter.liveBar.bar;
+            meter.rolloverRafId = rafFn(() => {
+              meter.rolloverRafId = null;
+              delete targetBar.dataset.rollover;
+            });
+          } else {
+            delete meter.liveBar.bar.dataset.rollover;
+          }
+        } else if (!slotChanged) {
+          delete meter.liveBar.bar.dataset.rollover;
+        }
+
+        const liveTip = meter.withTips
+          ? formatActivityBarTooltip(liveEntry, {
+              isLive: true,
+              bucketSeconds,
+              formatSize,
+            })
+          : null;
+        paintStackedBar(meter.liveBar, liveEntry, liveTip);
+        meter.lastLiveHeight = liveEntry.height;
+      }
+
+      meter.lastPaintedSlot = frame.currentSlot;
+      meter.lastDataVersion = frame.dataVersion;
+    }
+
+    const conveyor = createActivityConveyor({
+      requestAnimationFrame: rafFn ?? undefined,
+      cancelAnimationFrame: cafFn ?? undefined,
+      isHidden: () => doc.hidden === true,
+      initialWindowCount: HEADER_BAR_COUNT,
+      includeLive: false,
+      onFrame(frame) {
+        renderConveyorMeter(headerMeterView, frame, false);
+        if (!panel.hidden) {
+          renderConveyorMeter(wideMeterView, frame, false);
+        }
+      },
+    });
+
+    /**
+     * Render the popover's explicit 30 s totals and color-coded received/sent bandwidth.
+     *
+     * @param {ActivitySummaryModel} model
+     */
+    function paintLegendSummary(model) {
+      /** @type {Array<Node | string>} */
+      const nodes = [];
+      if (model.offline) {
+        nodes.push(makeEl(doc, "span", "network-status-summary-offline", ["Local only"]), " · ");
+      }
+      const hasCounts = model.totalLocal > 0 || model.totalApi > 0 || model.totalErr > 0;
+      if (model.idle || !hasCounts) {
+        nodes.push(`${model.windowSeconds}s total: Idle`);
+      } else {
+        nodes.push(`${model.windowSeconds}s total: `);
+        let needSep = false;
+        const appendPart = (/** @type {Node | string} */ part) => {
+          if (needSep) {
+            nodes.push(" · ");
+          }
+          nodes.push(part);
+          needSep = true;
+        };
+        if (model.totalLocal > 0) {
+          appendPart(`${model.totalLocal} local`);
+        }
+        if (model.totalApi > 0) {
+          appendPart(`${model.totalApi} API`);
+        }
+        if (model.totalErr > 0) {
+          const errLabel = `${model.totalErr} ${model.totalErr === 1 ? "error" : "errors"}`;
+          appendPart(makeEl(doc, "span", "network-status-summary-error", [errLabel]));
+        }
+      }
+      legendSummaryEl.replaceChildren(...nodes);
+
+      bwDownEl.textContent = model.bytesInLabel;
+      bwDownEl.dataset.zero = model.totalBytesIn > 0 ? "false" : "true";
+      bwUpEl.textContent = model.bytesOutLabel;
+      bwUpEl.dataset.zero = model.totalBytesOut > 0 ? "false" : "true";
+      bandwidthEl.dataset.tipText = model.bandwidthTip;
+      bandwidthEl.setAttribute("aria-label", model.bandwidthTip);
+    }
+
+    /** Paint button, meters, legend, and popover header/footer from *snap*. */
     function paint(/** @type {HealthMonitorSnapshot} */ snap) {
+      const isOffline =
+        snap.manualOffline || snap.level === "offline" || snap.level === "disconnected";
+      const offlineFlag = isOffline ? "true" : "false";
+      const manualFlag = snap.manualOffline ? "true" : "false";
+
       button.dataset.health = snap.level;
+      button.dataset.manualOffline = manualFlag;
       button.setAttribute("aria-label", snap.ariaLabel);
-      paintBars(headerBars, scaleActivityBars(snap.buckets, HEADER_BAR_COUNT));
+
+      headerMeterView.container.dataset.offline = offlineFlag;
+      headerMeterView.container.dataset.manualOffline = manualFlag;
+      wideMeter.dataset.offline = offlineFlag;
+      wideMeter.dataset.manualOffline = manualFlag;
+      legendEl.dataset.offline = offlineFlag;
+      legendEl.dataset.manualOffline = manualFlag;
+
+      const bucketS = snap.serverHealth?.activity?.bucket_s ?? DEFAULT_BUCKET_S;
+      const windowS = snap.serverHealth?.activity?.window_s ?? DEFAULT_WINDOW_S;
+      wideMeter.setAttribute(
+        "aria-label",
+        `Recent ${POPOVER_BAR_COUNT * bucketS}-second activity meter`,
+      );
+
+      conveyor.ingest({
+        buckets: snap.buckets,
+        bucketS,
+        headSlot: snap.activityClock?.headSlot ?? null,
+        slotOffsetMs: snap.activityClock?.slotOffsetMs ?? null,
+        receivedAtMs: snap.activityClock?.receivedAtMs,
+        inFlight: snap.inFlight,
+        refreshing: snap.refreshing,
+      });
+      if (!panel.hidden) {
+        renderConveyorMeter(wideMeterView, conveyor.sample(), true);
+      }
+
+      apiLegend.item.dataset.paused = offlineFlag;
+      apiLegend.label.textContent = isOffline ? "Remote API (paused)" : "Remote API";
+      paintLegendSummary(
+        formatActivitySummary(snap.buckets, {
+          offline: isOffline,
+          windowSeconds: windowS,
+          formatSize,
+        }),
+      );
 
       badge.dataset.health = snap.level;
+      badge.dataset.manualOffline = manualFlag;
       badgeText.textContent = snap.label;
       summaryEl.textContent = snap.summary;
       paintOfflineToggle(snap.manualOffline);
 
-      paintBars(wideBars, scaleActivityBars(snap.buckets, POPOVER_BAR_COUNT));
       const totalActive = snap.inFlight.upstream + snap.inFlight.local;
       if (totalActive > 0) {
         const parts = [];
@@ -1557,14 +2678,21 @@
         if (snap.inFlight.local > 0) {
           parts.push(`${snap.inFlight.local} local`);
         }
-        inflightChip.textContent = `${parts.join(" · ")} active`;
+        const detail = `${parts.join(" · ")} active`;
+        inflightChip.textContent = `${totalActive} active`;
         inflightChip.dataset.active = "true";
+        inflightChip.dataset.tipText = detail;
+        inflightChip.setAttribute("aria-label", detail);
       } else if (snap.refreshing) {
         inflightChip.textContent = "Refreshing";
         inflightChip.dataset.active = "true";
+        inflightChip.dataset.tipText = "Refreshing view";
+        inflightChip.setAttribute("aria-label", "Refreshing view");
       } else {
         inflightChip.textContent = "Idle";
         inflightChip.dataset.active = "false";
+        inflightChip.dataset.tipText = "No active tasks";
+        inflightChip.setAttribute("aria-label", "No active tasks");
       }
 
       const noteworthy = snap.subsystems.filter((item) => item.level !== "online" && item.summary);
@@ -1596,6 +2724,8 @@
       button.setAttribute("aria-expanded", "false");
       githubAbort?.abort();
       githubAbort = null;
+      conveyor.setIncludeLive(false);
+      conveyor.setWindowCount(HEADER_BAR_COUNT);
       monitor.setPopoverOpen(false);
       dismissal?.closed();
     }
@@ -1611,6 +2741,9 @@
         panel.hidden = false;
         button.setAttribute("aria-expanded", "true");
         positionPanel();
+        conveyor.setIncludeLive(true);
+        conveyor.setWindowCount(POPOVER_BAR_COUNT);
+        renderConveyorMeter(wideMeterView, conveyor.sample(), true);
         monitor.setPopoverOpen(true);
         dismissal?.opened();
       }
@@ -1847,6 +2980,12 @@
     };
     const onResize = () => {
       positionPanel();
+      if (!panel.hidden) {
+        renderConveyorMeter(wideMeterView, conveyor.sample(), false);
+      }
+    };
+    const onVisibilityChange = () => {
+      conveyor.setHidden(doc.hidden === true);
     };
 
     for (const [id, tabBtn] of tabButtons.entries()) {
@@ -1859,6 +2998,7 @@
     checkBtn.addEventListener("click", () => void onCheckClick());
     openFullBtn.addEventListener("click", onOpenFullClick);
     win.addEventListener?.("resize", onResize);
+    doc.addEventListener?.("visibilitychange", onVisibilityChange);
 
     const unsubscribe = monitor.subscribe(paint);
     paint(monitor.snapshot());
@@ -1874,6 +3014,15 @@
       closePanel();
       activeOverlayClose?.();
       activeOverlayClose = null;
+      if (headerMeterView.rolloverRafId !== null) {
+        cafFn?.(headerMeterView.rolloverRafId);
+        headerMeterView.rolloverRafId = null;
+      }
+      if (wideMeterView.rolloverRafId !== null) {
+        cafFn?.(wideMeterView.rolloverRafId);
+        wideMeterView.rolloverRafId = null;
+      }
+      conveyor.dispose();
       unsubscribe();
       unbindOfflineToggle?.();
       dismissal?.dispose();
@@ -1884,6 +3033,7 @@
       button.removeEventListener("click", onButtonClick);
       tabBar.removeEventListener("keydown", onTabBarKeydown);
       win.removeEventListener?.("resize", onResize);
+      doc.removeEventListener?.("visibilitychange", onVisibilityChange);
       panel.remove();
       if (ownedMonitor) {
         monitor.dispose();
@@ -1895,6 +3045,7 @@
       close: closePanel,
       checkNow: () => monitor.checkNow(),
       monitor,
+      conveyor,
       panel,
       dispose,
     });
@@ -1905,6 +3056,9 @@
   hostBag().MetabrowserHealthStatus = Object.freeze({
     describeHealth,
     scaleActivityBars,
+    createActivityConveyor,
+    formatActivitySummary,
+    formatActivityBarTooltip,
     renderHealthTooltipHtml,
     createHealthMonitor,
     mountNetworkStatusControl,

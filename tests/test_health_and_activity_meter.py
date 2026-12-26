@@ -44,7 +44,7 @@ from metabrowser.mirror_refresh import (
     RefreshCoordinator,
     RefreshResult,
 )
-from metabrowser.shell_glyphs import CLOUD_OFF_SVG, CLOUD_SVG
+from metabrowser.shell_glyphs import CLOUD_SVG
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EVENT_LOG_SCHEMA = (
@@ -156,14 +156,30 @@ def test_activity_meter_rolling_buckets_and_in_flight() -> None:
     idle = meter.snapshot()
     assert idle["buckets"] == [[0, 0, 0, 0, 0]] * 30
 
+    # snapshot_with_clock returns (snapshot, head_slot, slot_offset_ms) under one lock.
+    now[0] = 135.375
+    snap_clock, head_slot, offset_ms = meter.snapshot_with_clock()
+    assert snap_clock == idle
+    assert head_slot == 135
+    assert offset_ms == 375
+
+    now[0] = 136.9999
+    _snap_edge, head_slot_edge, offset_edge = meter.snapshot_with_clock()
+    assert head_slot_edge == 136
+    assert 0 <= offset_edge <= 999
+
 
 def test_activity_meter_active_even_when_event_log_disabled() -> None:
     assert not event_log.enabled()
-    now = [200.0]
+    now = [200.42]
     event_log.reset_activity_meter(clock=lambda: now[0])
 
     with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
-        during = event_log.activity_snapshot()
+        during, head_slot, offset_ms = event_log.activity_snapshot_with_clock()
+        assert during["bucket_s"] == event_log.ACTIVITY_BUCKET_S == 2
+        assert during["window_s"] == event_log.ACTIVITY_WINDOW_S == 60
+        assert head_slot == 100
+        assert offset_ms == 420
         assert during["in_flight"]["upstream"] == 1
         assert "gh api" in during["in_flight"]["names"]
         sp.set(response_body_bytes=320, request_bytes=40)
@@ -192,7 +208,7 @@ def test_api_health_etag_304_and_no_self_observation_loop(
     monkeypatch.setenv("METABROWSER_STATE_DIR", str(state))
     server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
 
-    now = [500.0]
+    now = [500.25]
     event_log.reset_activity_meter(clock=lambda: now[0])
     sink = event_log.EventLog(directory, state)
     try:
@@ -200,22 +216,33 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             first = client.get("/api/health")
             assert first.status_code == 200
             etag = first.headers["etag"]
+            assert first.headers["x-activity-slot"] == "250"
+            assert first.headers["x-activity-slot-offset-ms"] == "250"
             body = first.json()
             assert body["level"] == "online"
             assert body["mode"] == "folder"
             assert body["event_log"]["state"] == "recording"
+            assert body["activity"]["bucket_s"] == 2
+            assert body["activity"]["window_s"] == 60
             assert len(body["activity"]["buckets"]) == 30
             assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0]] * 30
 
-            # Polling /api/health again returns 304 Not Modified and records zero activity!
+            # Polling /api/health again returns 304 Not Modified, carries fresh server clock
+            # headers, and records zero activity!
+            now[0] = 500.75
             second = client.get("/api/health", headers={"If-None-Match": etag})
             assert second.status_code == 304
+            assert second.headers["x-activity-slot"] == "250"
+            assert second.headers["x-activity-slot-offset-ms"] == "750"
 
             # Opening /api/event-log/view/* also records zero activity and no request span.
             view_resp = client.get("/api/event-log/view/timeline?filter=all")
             assert view_resp.status_code == 200
+            now[0] = 502.10
             third = client.get("/api/health", headers={"If-None-Match": etag})
             assert third.status_code == 304
+            assert third.headers["x-activity-slot"] == "251"
+            assert third.headers["x-activity-slot-offset-ms"] == "100"
 
             # Verify neither /api/health nor /api/event-log/view/* wrote a request span.
             assert sink.path is not None
@@ -642,13 +669,13 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
     with TestClient(server.app) as client:
         html = client.get("/view/").text
 
-    # Exact ordering inside .app-header: #nav-refresh -> #nav-network-btn -> #settings-control
-    idx_refresh = html.index('id="nav-refresh"')
+    # Exact ordering inside .app-header: #nav-network-btn -> #nav-refresh -> #settings-control
     idx_network = html.index('id="nav-network-btn"')
+    idx_refresh = html.index('id="nav-refresh"')
     idx_settings = html.index('id="settings-control"')
-    assert idx_refresh < idx_network < idx_settings
+    assert idx_network < idx_refresh < idx_settings
 
-    # Exact SSR attributes, CLOUD_SVG, and 12 meter bar spans
+    # Exact SSR attributes, meter on the left + mirrored CLOUD_SVG on the right, 12 meter spans
     btn_match = re.search(r'<button[^>]*id="nav-network-btn"[^>]*>.*?</button>', html, re.DOTALL)
     assert btn_match is not None
     btn_html = btn_match.group(0)
@@ -660,8 +687,10 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
     assert 'aria-controls="network-status-panel"' in btn_html
     assert 'data-tip-text="Network and logs"' in btn_html
     assert CLOUD_SVG in btn_html
+    assert 'class="nav-network-cloud-body"' in CLOUD_SVG
+    assert 'class="nav-network-cloud-slash"' in CLOUD_SVG
+    assert btn_html.index('class="nav-network-meter"') < btn_html.index('class="nav-network-icon"')
     assert btn_html.count('<span class="nav-network-bar"></span>') == 12
-    assert CLOUD_OFF_SVG.startswith("<svg ") and CLOUD_OFF_SVG.endswith("</svg>")
 
     # health-status.js is placed directly before refresh-plan.js in shell-tools (on-demand)
     bundles_match = re.search(

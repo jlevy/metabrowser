@@ -5172,6 +5172,18 @@ def test_every_border_radius_is_a_radius_token() -> None:
     assert not problems, "\n".join(problems)
 
 
+def test_buttons_share_the_button_radius_token() -> None:
+    """`.btn` takes `--radius-button` defined on `:root`, decoupled from static chrome."""
+
+    root = _root_rule(STATIC / "styles.css")
+    assert "--radius-button" in root, "--radius-button must be defined on :root"
+    assert root["--radius-button"] != "var(--radius-chrome)", (
+        "--radius-button must stay decoupled from square static chrome"
+    )
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    assert shell[".btn"]["border-radius"] == "var(--radius-button)"
+
+
 _FIELD_CONSUMERS = (".menu-select", ".menu-number", ".source-ref-selector-filter")
 _FIELD_OWNED = ("border", "background", "outline", "outline-offset", "border-radius")
 

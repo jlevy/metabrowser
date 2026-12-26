@@ -16,9 +16,15 @@ tracks upstream connectivity (`GET /api/health`, `navigator.onLine`, and registe
 health providers). On a plain local folder with no remote providers, losing browser
 internet access keeps the status online as long as Plane A is healthy.
 
-The 12-bar header meter and 24-bar popover meter scale recent activity buckets
-logarithmically and collapse idle buckets to hairlines.
-Hover tooltips are pointer-only and never update while open.
+The calm 12-bar completed-history header thumbnail (left of the sculpted 3-puff cumulus
+status-colored Cloud icon, with no live bar or divider) and full-width 24-bar popover
+meter (default 2 s buckets: 23 gliding history bars plus 1 unboxed regular live bar
+separated by a clean gap) drive a phase-locked leftward conveyor
+(`createActivityConveyor`) with stacked Local, Remote API, and Error bars, a 3-swatch
+legend paired with a fixed-width active/idle pill below the bars, explicit 60 s totals
+with color-coded received (`↓`) and sent (`↑`) bandwidth, an offline palette shift,
+constant height across tab switches, and 0% idle CPU. Hover tooltips are pointer-only
+and never update while open.
 Clicking the button lazily loads the `event-log` plugin’s live minibrowser
 (`GET /api/event-log/view/{errors|timeline|kinds|slowest}`), wires menu dismissal
 through `metabrowser.menus.dismissible`, supports the `GitHub API` tab and full-viewport
@@ -121,31 +127,130 @@ $ node tests/dom/health-status-session.js
       ]
     },
     {
-      "step": "scaleActivityBars pads to barCount and scales idle, local, upstream, and error buckets",
+      "step": "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
       "headerCount": 12,
       "wideCount": 24,
       "trailingFive": [
         {
           "kind": "idle",
-          "height": 0
+          "height": 0,
+          "bytesIn": 0,
+          "bytesOut": 0,
+          "shares": {
+            "local": 0,
+            "upstream": 0,
+            "error": 0
+          }
         },
         {
           "kind": "local",
-          "height": 0.455
+          "height": 0.455,
+          "bytesIn": 2048,
+          "bytesOut": 0,
+          "shares": {
+            "local": 1,
+            "upstream": 0,
+            "error": 0
+          }
         },
         {
           "kind": "upstream",
-          "height": 0.611
+          "height": 0.611,
+          "bytesIn": 65536,
+          "bytesOut": 4096,
+          "shares": {
+            "local": 0.3333,
+            "upstream": 0.6667,
+            "error": 0
+          }
         },
         {
           "kind": "error",
-          "height": 0.455
+          "height": 0.455,
+          "bytesIn": 0,
+          "bytesOut": 0,
+          "shares": {
+            "local": 0,
+            "upstream": 0.3333,
+            "error": 0.6667
+          }
         },
         {
           "kind": "upstream",
-          "height": 1
+          "height": 1,
+          "bytesIn": 4000000,
+          "bytesOut": 0,
+          "shares": {
+            "local": 0,
+            "upstream": 1,
+            "error": 0
+          }
         }
-      ]
+      ],
+      "onlineSummary": {
+        "totalLocal": 4,
+        "totalApi": 53,
+        "totalErr": 2,
+        "totalBytesIn": 4067584,
+        "totalBytesOut": 4096,
+        "totalBytes": 4071680,
+        "windowSeconds": 60,
+        "idle": false,
+        "offline": false,
+        "text": "60s total: 4 local · 53 API · 2 errors",
+        "bytesInLabel": "↓ 3.9 MB",
+        "bytesOutLabel": "↑ 4.0 KB",
+        "bandwidthTip": "Last 60s total: 3.9 MB received (66 KB/s avg) · 4.0 KB sent (68 B/s avg)"
+      },
+      "offlineSummary": {
+        "totalLocal": 4,
+        "totalApi": 0,
+        "totalErr": 0,
+        "totalBytesIn": 0,
+        "totalBytesOut": 12288,
+        "totalBytes": 12288,
+        "windowSeconds": 60,
+        "idle": false,
+        "offline": true,
+        "text": "Local only · 60s total: 4 local",
+        "bytesInLabel": "↓ 0 B",
+        "bytesOutLabel": "↑ 12 KB",
+        "bandwidthTip": "Last 60s total: 0 B received (0 B/s avg) · 12 KB sent (205 B/s avg)"
+      },
+      "liveTip": "Now (live 2s): 1 local · 2 API · ↓ 64 KB · ↑ 4.0 KB",
+      "historyTip": "6s ago: 3 local · ↓ 2.0 KB"
+    },
+    {
+      "step": "createActivityConveyor phase-locks to server slots, hands off live bar seamlessly, respects reduced motion, and pauses rAF when idle or hidden",
+      "initial": {
+        "slot": 100,
+        "phase": 0.25,
+        "liveKind": "upstream",
+        "lastHistoryKind": "local",
+        "running": true
+      },
+      "midBucket": {
+        "slot": 100,
+        "phase": 0.75
+      },
+      "afterWrap": {
+        "slot": 101,
+        "phase": 0,
+        "liveKind": "idle",
+        "lastHistoryKind": "upstream",
+        "secondLastHistoryKind": "local"
+      },
+      "reducedMotion": {
+        "phase": 0,
+        "running": false
+      },
+      "runningWhileHidden": false,
+      "afterIdle": {
+        "active": false,
+        "phase": 0,
+        "running": false
+      },
+      "boundedSlotCount": 32
     },
     {
       "step": "renderHealthTooltipHtml emits escaped .tip-name and .tip-detail copy",
@@ -169,19 +274,25 @@ $ node tests/dom/health-status-session.js
       ]
     },
     {
-      "step": "createHealthMonitor polls with ETag 304, switches 10s/1s cadence, pauses when hidden, and tracks Plane A/B actions",
+      "step": "createHealthMonitor polls with ETag 304, parses activity clock headers, switches 10s/500ms/250ms cadence, pauses when hidden, and tracks Plane A/B actions",
       "afterInitial": {
         "level": "degraded",
         "drainedProviders": true,
-        "idleDelayMs": 10000
+        "idleDelayMs": 10000,
+        "activitySlot": 100
       },
       "afterProviderRelease": "online",
       "after304": {
         "level": "online",
-        "delayMs": 10000
+        "delayMs": 10000,
+        "activitySlot": 110,
+        "slotOffsetMs": 340
+      },
+      "afterGlide": {
+        "delayMs": 500
       },
       "afterOpen": {
-        "delayMs": 1000,
+        "delayMs": 250,
         "inFlightUpstream": 1
       },
       "timersWhileHidden": 0,
@@ -219,6 +330,12 @@ $ node tests/dom/health-status-session.js
           "method": "GET",
           "url": "/api/health",
           "ifNoneMatch": "\"h-2\"",
+          "body": null
+        },
+        {
+          "method": "GET",
+          "url": "/api/health",
+          "ifNoneMatch": "\"h-3\"",
           "body": null
         },
         {
@@ -285,11 +402,17 @@ $ node tests/dom/health-status-session.js
       "beforeOpen": {
         "dataTipRemoved": true,
         "healthAttr": "degraded",
+        "manualOfflineAttr": "false",
         "ariaLabel": "Network and logs (degraded)",
         "pluginLoadsBeforeOpen": 0,
-        "trailingBarKinds": [
-          "local",
-          "error"
+        "hasStateDot": false,
+        "meterBeforeIcon": true,
+        "headerHistoryCount": 13,
+        "headerLiveCount": 0,
+        "headerDividerCount": 0,
+        "headerTrailingBarKinds": [
+          "idle",
+          "local"
         ]
       },
       "tooltipEvents": [
@@ -331,6 +454,7 @@ $ node tests/dom/health-status-session.js
         "top": "34px",
         "left": "8px",
         "width": "540px",
+        "height": "640px",
         "maxHeight": "722px"
       },
       "tabLabels": [
@@ -360,6 +484,52 @@ $ node tests/dom/health-status-session.js
           "selected": "false"
         }
       ],
+      "headerGrouping": {
+        "headerTopChildren": [
+          "network-status-status-group",
+          "network-status-actions"
+        ],
+        "statusGroupChildren": [
+          "file-header-badge network-status-badge",
+          "network-status-offline-host"
+        ]
+      },
+      "legendOnline": {
+        "offlineAttr": "false",
+        "legendKeys": [
+          "local",
+          "upstream",
+          "error"
+        ],
+        "apiLabel": "Remote API",
+        "inflightInLegend": true,
+        "inflightInMeterRow": false,
+        "inflightText": "3 active",
+        "inflightTip": "1 remote · 2 local active",
+        "summary": "60s total: 2 local · 1 API · 2 errors",
+        "bwDown": "↓ 4.5 KB",
+        "bwUp": "↑ 1.0 KB",
+        "bwTip": "Last 60s total: 4.5 KB received (77 B/s avg) · 1.0 KB sent (17 B/s avg)",
+        "wideDividerCount": 0,
+        "wideLiveTip": "Now (live 2s): 1 local · 1 API · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
+        "wideLiveSegments": {
+          "local": "true",
+          "upstream": "true",
+          "error": "true"
+        },
+        "badgeHasClonedCloud": true
+      },
+      "legendOffline": {
+        "headerMeterOffline": "true",
+        "buttonManualOffline": "true",
+        "badgeManualOffline": "true",
+        "legendOfflineAttr": "true",
+        "apiPaused": "true",
+        "apiLabel": "Remote API (paused)",
+        "summary": "Local only · 60s total: 2 local",
+        "bwDown": "↓ 0 B",
+        "bwUp": "↑ 4.0 KB"
+      },
       "githubHasTotals": true,
       "minibrowserEvents": [
         {

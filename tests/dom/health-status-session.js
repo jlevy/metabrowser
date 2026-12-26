@@ -50,6 +50,9 @@ class TestText {
   remove() {
     this.parentNode?.removeChild(this);
   }
+  cloneNode() {
+    return new TestText(this.data);
+  }
 }
 
 class TestElement {
@@ -169,6 +172,23 @@ class TestElement {
   remove() {
     this.parentNode?.removeChild(this);
   }
+  cloneNode(deep = false) {
+    const copy = new TestElement(this.localName, this.ownerDocument);
+    copy.id = this.id;
+    copy.type = this.type;
+    copy.hidden = this.hidden;
+    copy.disabled = this.disabled;
+    copy.classes = new Set(this.classes);
+    copy.attributes = new Map(this.attributes);
+    copy.dataset = { ...this.dataset };
+    copy._innerHTML = this._innerHTML;
+    if (deep) {
+      for (const child of this.childNodes) {
+        copy.append(child.cloneNode(true));
+      }
+    }
+    return copy;
+  }
   replaceChildren(...nodes) {
     for (const child of [...this.childNodes]) {
       this.removeChild(child);
@@ -252,6 +272,31 @@ class TestElement {
     return { top: 4, bottom: 28, left: 220, right: 290, width: 70, height: 24 };
   }
   matchesSelector(selector) {
+    if (selector.includes(" ")) {
+      const parts = selector.split(/\s*>\s*|\s+/).filter(Boolean);
+      const direct = selector.includes(">");
+      if (!this.matchesSelector(parts[parts.length - 1])) {
+        return false;
+      }
+      let cursor = this.parentNode;
+      for (let i = parts.length - 2; i >= 0; i -= 1) {
+        if (direct) {
+          if (cursor?.nodeType !== 1 || !cursor.matchesSelector(parts[i])) {
+            return false;
+          }
+          cursor = cursor.parentNode;
+        } else {
+          while (cursor && (cursor.nodeType !== 1 || !cursor.matchesSelector(parts[i]))) {
+            cursor = cursor.parentNode;
+          }
+          if (!cursor) {
+            return false;
+          }
+          cursor = cursor.parentNode;
+        }
+      }
+      return true;
+    }
     if (selector.startsWith("#")) {
       return this.id === selector.slice(1);
     }
@@ -493,13 +538,139 @@ function stepScaleActivityBars(api) {
   assert.equal(headerBars[0].height, 0);
   assert.equal(headerBars[0].kind, "idle");
   return {
-    step: "scaleActivityBars pads to barCount and scales idle, local, upstream, and error buckets",
+    step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
     headerCount: headerBars.length,
     wideCount: wideBars.length,
     trailingFive: headerBars.slice(-5).map((bar) => ({
       kind: bar.kind,
       height: bar.height,
+      bytesIn: bar.bytesIn,
+      bytesOut: bar.bytesOut,
+      shares: { ...bar.shares },
     })),
+    onlineSummary: api.formatActivitySummary(sample, { offline: false }),
+    offlineSummary: api.formatActivitySummary([[0, 0, 4, 0, 12288]], { offline: true }),
+    liveTip: api.formatActivityBarTooltip(headerBars.at(-3), { isLive: true }),
+    historyTip: api.formatActivityBarTooltip(headerBars.at(-4), { isLive: false, ageSeconds: 6 }),
+  };
+}
+
+function stepActivityConveyor(api) {
+  let clockMs = 10_000;
+  let reducedMotion = false;
+  let hidden = false;
+  const rafQueue = [];
+  let nextRafId = 1;
+  const frames = [];
+
+  const conveyor = api.createActivityConveyor({
+    now: () => clockMs,
+    requestAnimationFrame: (cb) => {
+      const id = nextRafId++;
+      rafQueue.push({ id, cb, cancelled: false });
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      const entry = rafQueue.find((item) => item.id === id);
+      if (entry) {
+        entry.cancelled = true;
+      }
+    },
+    prefersReducedMotion: () => reducedMotion,
+    isHidden: () => hidden,
+    maxSlots: 32,
+    onFrame: (frame) => {
+      frames.push({ slot: frame.currentSlot, phase: Number(frame.phase.toFixed(3)) });
+    },
+  });
+
+  // Ingest server clock slot=100, offset=250ms with 2 active buckets (slot 99 local, slot 100 API).
+  const f0 = conveyor.ingest({
+    buckets: [
+      [0, 0, 2, 0, 1024],
+      [1, 0, 1, 4096, 512],
+    ],
+    bucketS: 1,
+    headSlot: 100,
+    slotOffsetMs: 250,
+    receivedAtMs: clockMs,
+  });
+  const win0 = f0.window(12);
+  const runningAfterIngest = conveyor.isRunning();
+
+  // Advance 500 ms -> still slot 100, phase advances smoothly 0.25 -> 0.75.
+  clockMs += 500;
+  const fMid = conveyor.step(clockMs);
+
+  // Advance another 250 ms -> exact boundary into slot 101!
+  // Finished live bar (slot 100, "upstream") moves cleanly into history[10] while phase wraps -> 0.
+  clockMs += 250;
+  const fWrap = conveyor.step(clockMs);
+  const winWrap = fWrap.window(12);
+
+  // Reduced motion disables horizontal glide (phase === 0) and pauses rAF.
+  reducedMotion = true;
+  clockMs += 400;
+  const fReduced = conveyor.step(clockMs);
+  const runningWhileReduced = conveyor.isRunning();
+
+  // Restore motion, then hide document -> pauses rAF.
+  reducedMotion = false;
+  conveyor.setHidden(true);
+  hidden = true;
+  const runningWhileHidden = conveyor.isRunning();
+
+  // Show document and advance 15 s past all active bars -> all 12 header bars idle -> rAF pauses (0% CPU).
+  hidden = false;
+  conveyor.setHidden(false);
+  clockMs += 15_000;
+  const fIdle = conveyor.step(clockMs);
+  const runningWhenIdle = conveyor.isRunning();
+
+  // Verify bounded Map<slot, ScaledActivityBar> caps at maxSlots (32).
+  for (let slot = 120; slot < 170; slot += 1) {
+    conveyor.ingest({
+      buckets: [[0, 0, 1, 0, 64]],
+      bucketS: 1,
+      headSlot: slot,
+      slotOffsetMs: 0,
+      receivedAtMs: clockMs + (slot - 120) * 1000,
+    });
+  }
+  const boundedSlotCount = conveyor.slotCount();
+  conveyor.dispose();
+
+  return {
+    step: "createActivityConveyor phase-locks to server slots, hands off live bar seamlessly, respects reduced motion, and pauses rAF when idle or hidden",
+    initial: {
+      slot: f0.currentSlot,
+      phase: Number(f0.phase.toFixed(3)),
+      liveKind: win0.live.kind,
+      lastHistoryKind: win0.history.at(-1).kind,
+      running: runningAfterIngest,
+    },
+    midBucket: {
+      slot: fMid.currentSlot,
+      phase: Number(fMid.phase.toFixed(3)),
+    },
+    afterWrap: {
+      slot: fWrap.currentSlot,
+      phase: Number(fWrap.phase.toFixed(3)),
+      liveKind: winWrap.live.kind,
+      lastHistoryKind: winWrap.history.at(-1).kind,
+      secondLastHistoryKind: winWrap.history.at(-2).kind,
+    },
+    reducedMotion: {
+      phase: Number(fReduced.phase.toFixed(3)),
+      running: runningWhileReduced,
+    },
+    runningWhileHidden,
+    afterIdle: {
+      active: fIdle.active,
+      phase: Number(fIdle.phase.toFixed(3)),
+      running: runningWhenIdle,
+    },
+    boundedSlotCount,
   };
 }
 
@@ -562,7 +733,30 @@ async function stepHealthMonitor(ctx) {
   const requests = [];
   const timers = [];
   let nextTimerId = 1;
+  let nowClock = 5000;
   const healthResponses = [
+    makeFakeResponse(
+      200,
+      {
+        level: "online",
+        mode: "mirror",
+        connectivity: { state: "online", manual_offline: false, recovery_epoch: 1 },
+        subsystems: [],
+        activity: {
+          bucket_s: 1,
+          window_s: 30,
+          in_flight: { upstream: 0, local: 0, names: [] },
+          buckets: [[0, 0, 0, 0, 0]],
+        },
+        event_log: { state: "ready", summary: "Recording activity events." },
+      },
+      { etag: '"h-1"', "x-activity-slot": "100", "x-activity-slot-offset-ms": "120" },
+    ),
+    makeFakeResponse(304, null, {
+      etag: '"h-1"',
+      "x-activity-slot": "110",
+      "x-activity-slot-offset-ms": "340",
+    }),
     makeFakeResponse(
       200,
       {
@@ -578,9 +772,8 @@ async function stepHealthMonitor(ctx) {
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
-      { etag: '"h-1"' },
+      { etag: '"h-2"', "x-activity-slot": "111", "x-activity-slot-offset-ms": "50" },
     ),
-    makeFakeResponse(304, null, { etag: '"h-1"' }),
     makeFakeResponse(
       200,
       {
@@ -596,7 +789,7 @@ async function stepHealthMonitor(ctx) {
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
-      { etag: '"h-2"' },
+      { etag: '"h-3"', "x-activity-slot": "112", "x-activity-slot-offset-ms": "250" },
     ),
     makeFakeResponse(
       200,
@@ -613,7 +806,7 @@ async function stepHealthMonitor(ctx) {
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
-      { etag: '"h-3"' },
+      { etag: '"h-4"' },
     ),
     makeFakeResponse(
       200,
@@ -630,7 +823,7 @@ async function stepHealthMonitor(ctx) {
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
-      { etag: '"h-3"' },
+      { etag: '"h-4"' },
     ),
     makeFakeResponse(
       200,
@@ -647,7 +840,7 @@ async function stepHealthMonitor(ctx) {
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
-      { etag: '"h-4"' },
+      { etag: '"h-5"' },
     ),
     makeFakeResponse(
       200,
@@ -664,11 +857,12 @@ async function stepHealthMonitor(ctx) {
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
-      { etag: '"h-5"' },
+      { etag: '"h-6"' },
     ),
   ];
 
   const monitor = api.createHealthMonitor({
+    now: () => nowClock,
     fetch: async (url, init = {}) => {
       const method = init.method ?? "GET";
       requests.push({
@@ -717,13 +911,15 @@ async function stepHealthMonitor(ctx) {
     level: monitor.snapshot().level,
     drainedProviders: pending.size === 0 && typeof providerEntry.release === "function",
     idleDelayMs: activeTimers().at(-1)?.delay ?? null,
+    activitySlot: monitor.snapshot().activityClock?.headSlot ?? null,
   };
 
   // Release degraded pre-mount provider -> returns to online.
   providerEntry.release();
   const afterProviderRelease = monitor.snapshot().level;
 
-  // Trigger scheduled idle poll -> sends If-None-Match and receives 304.
+  // Trigger scheduled idle poll -> sends If-None-Match and receives 304 with updated clock headers.
+  nowClock += 10_000;
   const idleTimer = activeTimers().at(-1);
   idleTimer.cancelled = true;
   idleTimer.fn();
@@ -731,9 +927,21 @@ async function stepHealthMonitor(ctx) {
   const after304 = {
     level: monitor.snapshot().level,
     delayMs: activeTimers().at(-1)?.delay ?? null,
+    activitySlot: monitor.snapshot().activityClock?.headSlot ?? null,
+    slotOffsetMs: monitor.snapshot().activityClock?.slotOffsetMs ?? null,
   };
 
-  // Open popover -> polls immediately, receives upstream in_flight=1, schedules 1000ms live tick.
+  // Trigger next poll with non-idle header buckets while popover is closed -> 500 ms glide cadence.
+  nowClock += 1000;
+  const glideTimer = activeTimers().at(-1);
+  glideTimer.cancelled = true;
+  glideTimer.fn();
+  await settle();
+  const afterGlide = {
+    delayMs: activeTimers().at(-1)?.delay ?? null,
+  };
+
+  // Open popover -> polls immediately, receives upstream in_flight=1, schedules 250ms live tick.
   monitor.setPopoverOpen(true);
   await settle();
   const afterOpen = {
@@ -779,10 +987,11 @@ async function stepHealthMonitor(ctx) {
 
   monitor.dispose();
   return {
-    step: "createHealthMonitor polls with ETag 304, switches 10s/1s cadence, pauses when hidden, and tracks Plane A/B actions",
+    step: "createHealthMonitor polls with ETag 304, parses activity clock headers, switches 10s/500ms/250ms cadence, pauses when hidden, and tracks Plane A/B actions",
     afterInitial,
     afterProviderRelease,
     after304,
+    afterGlide,
     afterOpen,
     timersWhileHidden,
     afterManualOffline,
@@ -812,7 +1021,16 @@ async function stepMountedControl() {
     bar.className = "nav-network-bar";
     meter.append(bar);
   }
-  button.append(meter);
+  const cloudIcon = doc.createElement("span");
+  cloudIcon.className = "nav-network-icon";
+  const cloudSvg = doc.createElement("svg");
+  const cloudBody = doc.createElement("path");
+  cloudBody.className = "nav-network-cloud-body";
+  const cloudSlash = doc.createElement("path");
+  cloudSlash.className = "nav-network-cloud-slash";
+  cloudSvg.append(cloudBody, cloudSlash);
+  cloudIcon.append(cloudSvg);
+  button.append(meter, cloudIcon);
   doc.body.append(button);
 
   const tooltipEvents = [];
@@ -900,27 +1118,55 @@ async function stepMountedControl() {
   // Re-add data-tip-text to verify mount strips it.
   button.setAttribute("data-tip-text", "Network and logs");
 
+  let manualOfflineState = false;
   const monitor = ctx.MetabrowserHealthStatus.createHealthMonitor({
     fetch: async (_url, init = {}) => {
       if (init.method === "POST") {
+        const body = init.body ? JSON.parse(init.body) : {};
+        if (typeof body.manual_offline === "boolean") {
+          manualOfflineState = body.manual_offline;
+        }
         return makeFakeResponse(200, { ok: true });
       }
-      return makeFakeResponse(200, {
-        level: "degraded",
-        mode: "mirror",
-        connectivity: { state: "degraded", manual_offline: false, recovery_epoch: 1 },
-        subsystems: [{ id: "mirror", level: "degraded", summary: "Origin fetch timed out." }],
-        activity: {
-          bucket_s: 1,
-          window_s: 30,
-          in_flight: { upstream: 1, local: 2, names: ["fetch"] },
-          buckets: [
-            [0, 0, 1, 512, 0],
-            [0, 2, 0, 0, 0],
-          ],
+      if (manualOfflineState) {
+        return makeFakeResponse(
+          200,
+          {
+            level: "manual_offline",
+            mode: "mirror",
+            connectivity: { state: "offline", manual_offline: true, recovery_epoch: 2 },
+            subsystems: [],
+            activity: {
+              bucket_s: 2,
+              window_s: 60,
+              in_flight: { upstream: 0, local: 0, names: [] },
+              buckets: [[0, 0, 2, 0, 4096]],
+            },
+            event_log: { state: "ready", summary: "Recording activity events." },
+          },
+          { "x-activity-slot": "201", "x-activity-slot-offset-ms": "100" },
+        );
+      }
+      return makeFakeResponse(
+        200,
+        {
+          level: "degraded",
+          mode: "mirror",
+          connectivity: { state: "degraded", manual_offline: false, recovery_epoch: 1 },
+          subsystems: [{ id: "mirror", level: "degraded", summary: "Origin fetch timed out." }],
+          activity: {
+            bucket_s: 2,
+            window_s: 60,
+            in_flight: { upstream: 1, local: 2, names: ["fetch"] },
+            buckets: [
+              [0, 0, 1, 512, 0],
+              [1, 2, 1, 4096, 1024],
+            ],
+          },
+          event_log: { state: "ready", summary: "Recording activity events." },
         },
-        event_log: { state: "ready", summary: "Recording activity events." },
-      });
+        { "x-activity-slot": "200", "x-activity-slot-offset-ms": "100" },
+      );
     },
     setTimeout: () => 1,
     clearTimeout() {},
@@ -997,10 +1243,18 @@ async function stepMountedControl() {
   const beforeOpen = {
     dataTipRemoved: !button.hasAttribute("data-tip-text"),
     healthAttr: button.dataset.health,
+    manualOfflineAttr: button.dataset.manualOffline,
     ariaLabel: button.getAttribute("aria-label"),
     pluginLoadsBeforeOpen: pluginLoads,
-    trailingBarKinds: button
-      .querySelectorAll(".nav-network-bar")
+    hasStateDot: button.querySelector(".nav-network-state-dot") !== null,
+    meterBeforeIcon:
+      button.children.indexOf(button.querySelector(".nav-network-meter")) <
+      button.children.indexOf(button.querySelector(".nav-network-icon")),
+    headerHistoryCount: button.querySelectorAll(".nav-network-tape .nav-network-bar").length,
+    headerLiveCount: button.querySelectorAll(".nav-network-bar-live").length,
+    headerDividerCount: button.querySelectorAll(".nav-network-meter-divider").length,
+    headerTrailingBarKinds: button
+      .querySelectorAll(".nav-network-tape .nav-network-bar")
       .slice(-2)
       .map((b) => b.dataset.kind),
   };
@@ -1022,6 +1276,48 @@ async function stepMountedControl() {
     selected: b.getAttribute("aria-selected"),
   }));
 
+  // Capture online popover header grouping + legend + wide bar tip before toggling offline.
+  const statusGroup = panel.querySelector(".network-status-status-group");
+  const headerTopChildren = panel
+    .querySelector(".network-status-header-top")
+    .children.map((el) => el.className);
+  const statusGroupChildren = statusGroup ? statusGroup.children.map((el) => el.className) : [];
+  const legendOnline = {
+    offlineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
+    legendKeys: panel
+      .querySelectorAll(".network-status-legend-item")
+      .map((el) => el.dataset.legend),
+    apiLabel: panel.querySelector('[data-legend="upstream"]')?.textContent,
+    inflightInLegend:
+      panel.querySelector(".network-status-meter-legend .network-status-inflight") !== null,
+    inflightInMeterRow:
+      panel.querySelector(".network-status-meter-row .network-status-inflight") !== null,
+    inflightText: panel.querySelector(".network-status-inflight")?.textContent,
+    inflightTip: panel.querySelector(".network-status-inflight")?.dataset.tipText,
+    summary: panel.querySelector(".network-status-legend-summary")?.textContent,
+    bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
+    bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
+    bwTip: panel.querySelector(".network-status-bandwidth")?.dataset.tipText,
+    wideDividerCount: panel.querySelectorAll(
+      ".network-status-meter-wide .nav-network-meter-divider",
+    ).length,
+    wideLiveTip: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")?.dataset
+      .tipText,
+    wideLiveSegments: {
+      local: panel.querySelector(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local",
+      )?.dataset.active,
+      upstream: panel.querySelector(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-upstream",
+      )?.dataset.active,
+      error: panel.querySelector(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error",
+      )?.dataset.active,
+    },
+    badgeHasClonedCloud:
+      panel.querySelector(".network-status-badge .nav-network-icon svg") !== null,
+  };
+
   // Switch to GitHub API tab and verify summary rendered.
   const ghTab = panel.querySelectorAll(".tab-btn").find((b) => b.dataset.healthTab === "github");
   ghTab.click();
@@ -1035,9 +1331,20 @@ async function stepMountedControl() {
   timelineTab.click();
   await settle();
 
-  // Toggle Work offline via filterControls handler.
+  // Toggle Work offline via filterControls handler and inspect offline visual shift.
   boundFilterHandlers.onToggle("work-offline", true);
   await settle();
+  const legendOffline = {
+    headerMeterOffline: button.querySelector(".nav-network-meter")?.dataset.offline,
+    buttonManualOffline: button.dataset.manualOffline,
+    badgeManualOffline: panel.querySelector(".network-status-badge")?.dataset.manualOffline,
+    legendOfflineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
+    apiPaused: panel.querySelector('[data-legend="upstream"]')?.dataset.paused,
+    apiLabel: panel.querySelector('[data-legend="upstream"]')?.textContent,
+    summary: panel.querySelector(".network-status-legend-summary")?.textContent,
+    bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
+    bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
+  };
 
   // Open full logs overlay, verify modal appended to body, then close via Escape.
   const fullBtn = panel.querySelector(".network-status-full-btn");
@@ -1061,9 +1368,16 @@ async function stepMountedControl() {
       top: panel.style.top,
       left: panel.style.left,
       width: panel.style.width,
+      height: panel.style.height,
       maxHeight: panel.style.maxHeight,
     },
     tabLabels,
+    headerGrouping: {
+      headerTopChildren,
+      statusGroupChildren,
+    },
+    legendOnline,
+    legendOffline,
     githubHasTotals:
       githubSummaryText.includes("Requests12") &&
       githubSummaryText.includes("REST calls8") &&
@@ -1276,6 +1590,7 @@ async function main() {
   const steps = [
     stepDescribeHealth(api),
     stepScaleActivityBars(api),
+    stepActivityConveyor(api),
     stepTooltipHtml(api),
     await stepHealthMonitor(ctx),
     await stepMountedControl(),

@@ -234,9 +234,11 @@ def stderr_tail(data: bytes) -> str:
 
 
 # Rolling window for the in-memory activity meter served by ``GET /api/health``:
-# 30 one-second buckets, zero disk I/O, always active even when the JSONL log is off.
-ACTIVITY_BUCKET_S: Final[int] = 1
-ACTIVITY_WINDOW_S: Final[int] = 30
+# 30 two-second buckets (60 s rolling window), zero disk I/O, always active even when the
+# JSONL log is off. Two-second quantization keeps the header thumbnail calm and doubles
+# the visible history span without expanding the payload.
+ACTIVITY_BUCKET_S: Final[int] = 2
+ACTIVITY_WINDOW_S: Final[int] = 60
 ACTIVITY_IN_FLIGHT_NAMES_LIMIT: Final[int] = 8
 # Git subprocess names that perform upstream network I/O rather than local repository reads.
 _UPSTREAM_GIT_NAMES: Final[frozenset[str]] = frozenset(
@@ -405,17 +407,20 @@ class ActivityMeter:
                 bytes_out=max(0, bytes_out),
             )
 
-    def snapshot(self) -> dict[str, Any]:
-        """Return the JSON-serializable activity ring snapshot, oldest bucket first."""
+    def snapshot_with_clock(self) -> tuple[dict[str, Any], int, int]:
+        """Return ``(snapshot, head_slot, slot_offset_ms)`` under one lock acquisition."""
 
         with self._lock:
-            slot = int(self._clock() // self._bucket_s)
+            now = self._clock()
+            slot = int(now // self._bucket_s)
+            offset_ms = round((now - slot * self._bucket_s) * 1000)
+            offset_ms = max(0, min(self._bucket_s * 1000 - 1, offset_ms))
             self._advance_locked(slot)
             buckets = [list(bucket) for bucket in self._buckets]
             upstream_names = [name for cat, name in self._in_flight.values() if cat == "upstream"]
             local_names = [name for cat, name in self._in_flight.values() if cat == "local"]
             names = [*upstream_names, *local_names][:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]
-            return {
+            snap = {
                 "bucket_s": self._bucket_s,
                 "window_s": self._window_s,
                 "in_flight": {
@@ -425,6 +430,12 @@ class ActivityMeter:
                 },
                 "buckets": buckets,
             }
+            return snap, slot, offset_ms
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return the JSON-serializable activity ring snapshot, oldest bucket first."""
+
+        return self.snapshot_with_clock()[0]
 
     def reset(self, *, clock: Callable[[], float] | None = None) -> None:
         """Reset all buckets and in-flight state (for tests)."""
@@ -444,6 +455,12 @@ def activity_snapshot() -> dict[str, Any]:
     """Current 30 s rolling activity snapshot from the process-wide :class:`ActivityMeter`."""
 
     return _activity_meter.snapshot()
+
+
+def activity_snapshot_with_clock() -> tuple[dict[str, Any], int, int]:
+    """Current 30 s rolling activity snapshot plus ``(head_slot, slot_offset_ms)``."""
+
+    return _activity_meter.snapshot_with_clock()
 
 
 def enter_activity(category: ActivityCategory, name: str) -> int:
@@ -1840,6 +1857,7 @@ __all__ = [
     "Span",
     "WriterState",
     "activity_snapshot",
+    "activity_snapshot_with_clock",
     "begin",
     "client_id",
     "close_log",

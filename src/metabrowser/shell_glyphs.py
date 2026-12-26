@@ -28,14 +28,11 @@ REFRESH_SVG: Final = (
     '<path d="M21 3v5h-5"/></svg>'
 )
 
-# The navigation's network status trigger when online or degraded (server.py, `nav_network`): Lucide `cloud`.
+# The navigation's Cloud Status mark (server.py, `nav_network`): sculpted 3-puff cumulus
+# silhouette derived from Lucide `cloud`.
 CLOUD_SVG: Final = (
-    f'{LUCIDE_SVG_OPEN}<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>'
-)
-
-# The navigation's network status trigger when offline or in manual offline mode: Lucide `cloud-off`.
-CLOUD_OFF_SVG: Final = (
-    f'{LUCIDE_SVG_OPEN}<path d="m2 2 20 20"/>'
-    '<path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/>'
-    '<path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></svg>'
+    f"{LUCIDE_SVG_OPEN}"
+    '<path class="nav-network-cloud-body"'
+    ' d="M5.6 18.5A3.6 3.6 0 1 1 6.43 11.4A4.8 4.8 0 1 1 15.75 11.49A3.9 3.9 0 1 1 18.1 18.5Z"/>'
+    '<path class="nav-network-cloud-slash" d="m3 3 18 18"/></svg>'
 )

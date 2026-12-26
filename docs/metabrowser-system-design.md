@@ -156,9 +156,10 @@ assets live on disk.
 Never let an upstream outage wipe mounted views, wedge interactive controls, or block
 local reads, search, and diffs.
 Surface connectivity health and live server activity through the header’s unified
-**Cloud Status** control (`#nav-network-btn`, beside **Refresh**): a status glyph
-(online, degraded, offline, or server disconnected) paired with a MenuMeters-style
-network activity meter backed by memory-only `GET /api/health`. Clicking Cloud Status
+**Cloud Status** control (`#nav-network-btn`, placed left of **Refresh** and the menu
+gear): a smooth MenuMeters-style stacked activity meter paired with a horizontally
+mirrored status-colored cloud glyph (online, degraded, passive offline, manual offline,
+or server disconnected) backed by memory-only `GET /api/health`. Clicking Cloud Status
 opens a scrollable popover (`#network-status-panel`) with **Check now**, **Work
 offline**, per-subsystem health summaries, and an embedded live JSONL event-log
 minibrowser (Errors, Timeline, By kind, Latency, and GitHub API) so transport

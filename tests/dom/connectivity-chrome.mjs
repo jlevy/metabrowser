@@ -1,9 +1,14 @@
 // Headless Chrome E2E matrix for connectivity, MenuMeters, and Cloud Status popover:
-//   Scenario 1: Header Cloud Status control geometry & ordering (#nav-refresh ->
-//               #nav-network-btn -> #settings-control), 12 MenuMeters micro-bars,
-//               pointer-only tooltip stability (mouseenter vs keyboard focus), and
-//               Light/Dark computed contrast & non-color shapes for .nav-network-state-dot.
+//   Scenario 1: Header Cloud Status control geometry & ordering (#nav-network-btn ->
+//               #nav-refresh -> #settings-control), smooth 12-bar conveyor meter (11
+//               history bars gliding left + 1 pinned live bar) placed left of the
+//               mirrored status-colored Cloud icon, stacked OKLCH segments, pointer-only
+//               tooltip stability (mouseenter vs keyboard focus), and Light/Dark computed
+//               WCAG contrast & distinct shapes for all 5 Cloud icon states and --meter-*
+//               tokens.
 //   Scenario 2: Narrow sidebar clamping (210 px), body-portaled #network-status-panel,
+//               status badge + Work offline grouped on left beside pill Check now on
+//               right, meter legend + 30 s volume summary + warm-amber offline shift,
 //               internal body scrolling without clipping, lazy-loaded embedded event-log
 //               minibrowser switching Timeline / Errors / By kind / Latency against live
 //               /api/event-log/view/* routes, Work offline toggle round-trip, and Escape
@@ -180,11 +185,19 @@ try {
   await frames();
   step("scenario-1-loaded");
 
-  // Trigger one real local API fetch + poll so the MenuMeters activity ring has non-idle data.
+  // Trigger one real local API fetch + poll and wait for a completed 2 s bucket to enter
+  // the calm header history tape so MenuMeters glides smoothly leftward.
   await evaluate(`(async () => {
     await fetch("/api/identity", { headers: { accept: "application/json" } });
     await window.MetabrowserNetworkStatus.monitor.pollNow();
   })()`);
+  await waitFor(
+    `(() => {
+    const bars = [...document.querySelectorAll("#nav-network-btn .nav-network-tape .nav-network-bar")];
+    return bars.some((bar) => (bar.dataset.kind || "idle") !== "idle");
+  })()`,
+    5000,
+  );
   await frames();
 
   const headerLayout = await evaluate(`(() => {
@@ -201,33 +214,58 @@ try {
       return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
     };
     const meter = network.querySelector(".nav-network-meter");
-    const bars = meter ? [...meter.querySelectorAll(".nav-network-bar")] : [];
+    const icon = network.querySelector(".nav-network-icon");
+    const viewport = meter?.querySelector(".nav-network-tape-viewport") ?? null;
+    const tape = meter?.querySelector(".nav-network-tape") ?? null;
+    const divider = meter?.querySelector(".nav-network-meter-divider") ?? null;
+    const liveSlot = meter?.querySelector(".nav-network-bar-live-slot") ?? null;
+    const historyBars = tape ? [...tape.querySelectorAll(".nav-network-bar")] : [];
+    const liveBar = meter?.querySelector(".nav-network-bar-live") ?? null;
     const meterBox = meter ? box(meter) : null;
+    const historyTrans = historyBars[0] ? getComputedStyle(historyBars[0]).transitionDuration : "";
     return {
       domOrder: {
-        refresh: order.indexOf("nav-refresh"),
         network: order.indexOf("nav-network-btn"),
+        refresh: order.indexOf("nav-refresh"),
         settings: order.indexOf("settings-control"),
       },
+      hasStateDot: network.querySelector(".nav-network-state-dot") !== null,
       header: box(header),
       refresh: box(refresh),
       network: box(network),
       settings: box(settings),
       meter: meterBox,
-      bars: bars.map((bar) => ({
+      icon: icon ? box(icon) : null,
+      viewport: viewport ? box(viewport) : null,
+      viewportOverflow: viewport ? getComputedStyle(viewport).overflow : "",
+      hasDivider: divider !== null,
+      hasLiveSlot: liveSlot !== null,
+      hasLiveBar: liveBar !== null,
+      historyCount: historyBars.length,
+      historyTransitionDuration: historyTrans,
+      tapeTransformBefore: tape ? getComputedStyle(tape).transform : "",
+      bars: historyBars.map((bar) => ({
         box: box(bar),
         kind: bar.dataset.kind || "idle",
         level: parseFloat(bar.style.getPropertyValue("--nav-network-bar-level")) || 0,
+        segCount: bar.querySelectorAll(".nav-network-seg").length,
       })),
     };
   })()`);
 
+  // Sample tape transform again after 180 ms to verify smooth GPU leftward glide while active.
+  await pause(180);
+  const tapeTransformAfter = await evaluate(
+    `getComputedStyle(document.querySelector("#nav-network-btn .nav-network-tape")).transform`,
+  );
+
   check(
-    "header: #nav-network-btn sits between #nav-refresh and #settings-control in DOM order",
+    "header: #nav-network-btn sits left of #nav-refresh and #settings-control in DOM order",
     headerLayout !== null &&
-      headerLayout.domOrder.refresh >= 0 &&
-      headerLayout.domOrder.refresh < headerLayout.domOrder.network &&
-      headerLayout.domOrder.network < headerLayout.domOrder.settings,
+      headerLayout.domOrder.network >= 0 &&
+      headerLayout.domOrder.network < headerLayout.domOrder.refresh &&
+      headerLayout.domOrder.refresh < headerLayout.domOrder.settings &&
+      headerLayout.hasStateDot === false,
     headerLayout?.domOrder,
   );
   check(
@@ -242,44 +280,59 @@ try {
     headerLayout,
   );
   check(
-    "header: #nav-refresh, #nav-network-btn, #settings-control are strictly ordered with zero overlap",
+    "header: #nav-network-btn, #nav-refresh, #settings-control are strictly ordered with zero overlap",
     headerLayout !== null &&
-      headerLayout.refresh.right <= headerLayout.network.left + TOLERANCE_PX &&
-      headerLayout.network.right <= headerLayout.settings.left + TOLERANCE_PX &&
+      headerLayout.network.right <= headerLayout.refresh.left + TOLERANCE_PX &&
+      headerLayout.refresh.right <= headerLayout.settings.left + TOLERANCE_PX &&
       headerLayout.network.top >= headerLayout.header.top - TOLERANCE_PX &&
       headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX,
     {
-      refresh: headerLayout?.refresh,
       network: headerLayout?.network,
+      refresh: headerLayout?.refresh,
       settings: headerLayout?.settings,
     },
   );
   check(
-    "MenuMeters: 12 .nav-network-bar micro-bars render inside .nav-network-meter",
+    "MenuMeters header thumbnail: calm completed-history tape left of Cloud icon (no live slot, no divider, zero height transitions)",
     headerLayout !== null &&
       headerLayout.meter !== null &&
-      headerLayout.meter.width > 0 &&
-      headerLayout.meter.height > 0 &&
-      headerLayout.bars.length === 12 &&
+      headerLayout.icon !== null &&
+      headerLayout.viewport !== null &&
+      headerLayout.hasDivider === false &&
+      headerLayout.hasLiveSlot === false &&
+      headerLayout.hasLiveBar === false &&
+      headerLayout.meter.right <= headerLayout.icon.left + TOLERANCE_PX &&
+      headerLayout.viewportOverflow === "hidden" &&
+      headerLayout.historyCount === 13 &&
+      headerLayout.historyTransitionDuration === "0s" &&
       headerLayout.bars.every(
         (bar) =>
           bar.box.width > 0 &&
           bar.box.height >= 1 - TOLERANCE_PX &&
-          bar.box.left >= headerLayout.meter.left - TOLERANCE_PX &&
-          bar.box.right <= headerLayout.meter.right + TOLERANCE_PX &&
+          bar.segCount === 3 &&
           bar.box.top >= headerLayout.meter.top - TOLERANCE_PX &&
           bar.box.bottom <= headerLayout.meter.bottom + TOLERANCE_PX,
       ),
     {
       meter: headerLayout?.meter,
-      barCount: headerLayout?.bars?.length,
-      sampleBar: headerLayout?.bars?.at(-1),
+      icon: headerLayout?.icon,
+      viewport: headerLayout?.viewport,
+      hasDivider: headerLayout?.hasDivider,
+      hasLiveSlot: headerLayout?.hasLiveSlot,
+      historyCount: headerLayout?.historyCount,
+      historyTransitionDuration: headerLayout?.historyTransitionDuration,
     },
   );
   check(
-    "MenuMeters: live local traffic activates at least one trailing bar",
-    Boolean(headerLayout?.bars.some((bar) => bar.kind !== "idle" && bar.level > 0)),
-    headerLayout?.bars?.slice(-4),
+    "MenuMeters: live local traffic activates at least one bar and glides tape smoothly via GPU transform",
+    Boolean(headerLayout?.bars.some((bar) => bar.kind !== "idle" && bar.level > 0)) &&
+      headerLayout.tapeTransformBefore !== tapeTransformAfter &&
+      tapeTransformAfter.startsWith("matrix("),
+    {
+      before: headerLayout?.tapeTransformBefore,
+      after: tapeTransformAfter,
+      trailing: headerLayout?.bars?.slice(-4),
+    },
   );
 
   // Pointer-only hover tooltip: never opens on keyboard focus.
@@ -353,14 +406,22 @@ try {
   })()`);
   step("scenario-1-tooltip");
 
-  // Light and Dark theme computed contrast & non-color shapes for .nav-network-state-dot.
-  const dotMatrix = await evaluate(`(async () => {
+  // Light and Dark theme computed contrast & distinct shapes for all 5 mirrored Cloud icon
+  // states AND all --meter-* OKLCH telemetry tokens (bars, live slot, offline shift, text).
+  const contrastMatrix = await evaluate(`(async () => {
     const { paint, ground, contrast } = ${PAINT_HELPER};
     const root = document.documentElement;
     const btn = document.getElementById("nav-network-btn");
-    const dot = btn.querySelector(".nav-network-state-dot");
+    const icon = btn.querySelector(".nav-network-icon");
+    const body = btn.querySelector(".nav-network-cloud-body");
+    const slash = btn.querySelector(".nav-network-cloud-slash");
     const origTheme = root.dataset.theme ?? "";
     const origHealth = btn.dataset.health ?? "online";
+    const origManual = btn.dataset.manualOffline ?? "false";
+    // Pause live 500 ms glide polling while sampling synthetic health states so an
+    // incoming poll never overwrites btn.dataset.health mid-matrix.
+    const monitor = window.MetabrowserNetworkStatus?.monitor;
+    monitor?.stop();
     const raf = () => new Promise((r) => requestAnimationFrame(r));
     const settleTransitions = async () => {
       await raf();
@@ -373,35 +434,62 @@ try {
       }
       await raf();
     };
+    const states = [
+      ["online", "online", "false"],
+      ["degraded", "degraded", "false"],
+      ["offline_passive", "offline", "false"],
+      ["offline_manual", "offline", "true"],
+      ["disconnected", "disconnected", "false"],
+    ];
     const results = {};
     for (const theme of ["light", "dark"]) {
       root.dataset.theme = theme;
       await settleTransitions();
-      results[theme] = {};
-      for (const state of ["online", "degraded", "offline", "disconnected"]) {
-        btn.dataset.health = state;
+      const rootCs = getComputedStyle(root);
+      const tokenVal = (name) => rootCs.getPropertyValue(name).trim();
+      const surface = ground(icon);
+      const raisedBg = tokenVal("--viz-surface-raised");
+      const hoverBg = tokenVal("--hover-bg");
+      const cloud = {};
+      for (const [key, health, manual] of states) {
+        btn.dataset.health = health;
+        btn.dataset.manualOffline = manual;
         await settleTransitions();
-        const cs = getComputedStyle(dot);
-        const rect = dot.getBoundingClientRect();
-        const bgRgba = paint([[cs.backgroundColor, 1]]);
-        const borderRgba = paint([[cs.borderTopColor, 1]]);
-        const surface = ground(dot);
-        const isHollow = state === "offline" || state === "disconnected";
-        const inkColor = isHollow ? cs.borderTopColor : cs.backgroundColor;
-        results[theme][state] = {
-          visible: cs.visibility === "visible" && parseFloat(cs.opacity) > 0,
+        const bodyCs = getComputedStyle(body);
+        const slashCs = getComputedStyle(slash);
+        const rect = icon.getBoundingClientRect();
+        const fillNone = bodyCs.fill === "none";
+        const inkColor = fillNone ? bodyCs.stroke : bodyCs.fill;
+        cloud[key] = {
           width: Math.round(rect.width * 100) / 100,
           height: Math.round(rect.height * 100) / 100,
           surface,
-          bgAlpha: bgRgba[3],
-          borderAlpha: borderRgba[3],
-          borderWidth: parseFloat(cs.borderTopWidth) || 0,
-          borderStyle: cs.borderTopStyle,
-          borderRadius: cs.borderRadius,
-          transform: cs.transform,
+          fill: bodyCs.fill,
+          stroke: bodyCs.stroke,
+          fillNone,
+          dasharray: bodyCs.strokeDasharray,
+          slashDisplay: slashCs.display,
           contrast: contrast(inkColor, surface),
         };
       }
+      const meter = {
+        localOnHeader: contrast(tokenVal("--meter-local"), surface),
+        localOnRaised: contrast(tokenVal("--meter-local"), raisedBg),
+        localOnHover: contrast(tokenVal("--meter-local"), hoverBg),
+        apiOnHeader: contrast(tokenVal("--meter-api"), surface),
+        apiOnRaised: contrast(tokenVal("--meter-api"), raisedBg),
+        errorOnHeader: contrast(tokenVal("--meter-error"), surface),
+        errorOnRaised: contrast(tokenVal("--meter-error"), raisedBg),
+        offlineLocalOnHeader: contrast(tokenVal("--meter-offline-local"), surface),
+        offlineLocalOnRaised: contrast(tokenVal("--meter-offline-local"), raisedBg),
+        offlineTextOnRaised: contrast(tokenVal("--meter-offline-text"), raisedBg),
+        bwDownOnRaised: contrast(tokenVal("--meter-bw-down-text"), raisedBg),
+        bwUpOnRaised: contrast(tokenVal("--meter-bw-up-text"), raisedBg),
+        errorTextOnRaised: contrast(tokenVal("--status-error-text"), raisedBg),
+        onlineLocalRgb: paint([[tokenVal("--meter-local"), 1]]).slice(0, 3).join(","),
+        offlineLocalRgb: paint([[tokenVal("--meter-offline-local"), 1]]).slice(0, 3).join(","),
+      };
+      results[theme] = { cloud, meter };
     }
     if (origTheme) {
       root.dataset.theme = origTheme;
@@ -409,44 +497,71 @@ try {
       delete root.dataset.theme;
     }
     btn.dataset.health = origHealth;
+    btn.dataset.manualOffline = origManual;
+    monitor?.start();
     await settleTransitions();
     return results;
   })()`);
 
   check(
-    "themes: light and dark surfaces paint distinct backgrounds behind .nav-network-state-dot",
-    dotMatrix.light.online.surface !== dotMatrix.dark.online.surface,
-    { light: dotMatrix.light.online.surface, dark: dotMatrix.dark.online.surface },
+    "themes: light and dark surfaces paint distinct backgrounds behind mirrored Cloud icon",
+    contrastMatrix.light.cloud.online.surface !== contrastMatrix.dark.cloud.online.surface,
+    {
+      light: contrastMatrix.light.cloud.online.surface,
+      dark: contrastMatrix.dark.cloud.online.surface,
+    },
   );
   for (const theme of ["light", "dark"]) {
-    for (const state of ["online", "degraded", "offline", "disconnected"]) {
-      const cell = dotMatrix[theme][state];
-      const isHollow = state === "offline" || state === "disconnected";
+    const cloud = contrastMatrix[theme].cloud;
+    for (const [key, expected] of [
+      ["online", { filled: true, slash: false, dashed: false }],
+      ["degraded", { filled: true, slash: false, dashed: false }],
+      ["offline_passive", { filled: false, slash: false, dashed: false }],
+      ["offline_manual", { filled: false, slash: true, dashed: false }],
+      ["disconnected", { filled: false, slash: false, dashed: true }],
+    ]) {
+      const cell = cloud[key];
+      const dashed = cell.dasharray !== "none" && cell.dasharray !== "";
       const shapeOk =
-        state === "online"
-          ? cell.bgAlpha === 255 && cell.borderRadius !== "0px" && cell.transform === "none"
-          : state === "degraded"
-            ? cell.bgAlpha === 255 && cell.borderRadius === "0px" && cell.transform !== "none"
-            : state === "offline"
-              ? cell.bgAlpha === 0 &&
-                cell.borderWidth >= 1 &&
-                cell.borderStyle === "solid" &&
-                cell.borderRadius !== "0px"
-              : cell.bgAlpha === 0 &&
-                cell.borderWidth >= 1 &&
-                cell.borderStyle === "solid" &&
-                cell.borderRadius === "0px";
+        cell.fillNone === !expected.filled &&
+        (cell.slashDisplay !== "none") === expected.slash &&
+        dashed === expected.dashed;
       check(
-        `contrast (${theme}, ${state}): .nav-network-state-dot visible, distinct shape, >= ${MIN_GRAPHIC_CONTRAST}:1`,
-        cell.visible &&
-          cell.width >= 5 &&
-          cell.height >= 5 &&
-          shapeOk &&
-          cell.contrast >= MIN_GRAPHIC_CONTRAST &&
-          (isHollow ? cell.borderAlpha === 255 : cell.bgAlpha === 255),
+        `cloud contrast (${theme}, ${key}): distinct fill/slash/dash and >= ${MIN_GRAPHIC_CONTRAST}:1`,
+        cell.width >= 12 && cell.height >= 12 && shapeOk && cell.contrast >= MIN_GRAPHIC_CONTRAST,
         cell,
       );
     }
+    check(
+      `cloud hues (${theme}): online green, degraded amber, offline red are distinct`,
+      cloud.online.fill !== cloud.degraded.fill &&
+        cloud.degraded.fill !== cloud.offline_passive.stroke &&
+        cloud.online.fill !== cloud.offline_passive.stroke,
+      {
+        online: cloud.online.fill,
+        degraded: cloud.degraded.fill,
+        offline: cloud.offline_passive.stroke,
+      },
+    );
+    const m = contrastMatrix[theme].meter;
+    check(
+      `meter OKLCH contrast (${theme}): graphic bars >= 3.0:1, legend & bandwidth inks >= 4.5:1, offline shifts palette`,
+      m.localOnHeader >= MIN_GRAPHIC_CONTRAST &&
+        m.localOnRaised >= MIN_GRAPHIC_CONTRAST &&
+        m.localOnHover >= MIN_GRAPHIC_CONTRAST &&
+        m.apiOnHeader >= MIN_GRAPHIC_CONTRAST &&
+        m.apiOnRaised >= MIN_GRAPHIC_CONTRAST &&
+        m.errorOnHeader >= MIN_GRAPHIC_CONTRAST &&
+        m.errorOnRaised >= MIN_GRAPHIC_CONTRAST &&
+        m.offlineLocalOnHeader >= MIN_GRAPHIC_CONTRAST &&
+        m.offlineLocalOnRaised >= MIN_GRAPHIC_CONTRAST &&
+        m.offlineTextOnRaised >= 4.5 &&
+        m.bwDownOnRaised >= 4.5 &&
+        m.bwUpOnRaised >= 4.5 &&
+        m.errorTextOnRaised >= 4.5 &&
+        m.onlineLocalRgb !== m.offlineLocalRgb,
+      m,
+    );
   }
   step("scenario-1-contrast");
 
@@ -537,6 +652,95 @@ try {
     popoverGeometry.panel.overflow === "hidden" &&
       (popoverGeometry.bodyOverflowY === "auto" || popoverGeometry.bodyOverflowY === "scroll"),
     { panelOverflow: popoverGeometry.panel.overflow, bodyOverflowY: popoverGeometry.bodyOverflowY },
+  );
+
+  const popoverHeaderVisuals = await evaluate(`(() => {
+    const panel = document.getElementById("network-status-panel");
+    const badge = panel.querySelector(".network-status-badge");
+    const offlineBtn = panel.querySelector(".network-status-offline-host button");
+    const checkBtn = panel.querySelector(".network-status-check");
+    const fullBtn = panel.querySelector(".network-status-full-btn");
+    const meterRow = panel.querySelector(".network-status-meter-row");
+    const wideMeter = panel.querySelector(".network-status-meter-wide");
+    const wideViewport = wideMeter.querySelector(".nav-network-tape-viewport");
+    const wideHistoryBar = wideMeter.querySelector(".nav-network-tape .nav-network-bar");
+    const wideLiveSlot = wideMeter.querySelector(".nav-network-bar-live-slot");
+    const wideLiveBar = wideMeter.querySelector(".nav-network-bar-live");
+    const legend = panel.querySelector(".network-status-meter-legend");
+    const inflight = panel.querySelector(".network-status-inflight");
+    const totals = panel.querySelector(".network-status-meter-totals");
+    const localSwatch = legend?.querySelector(".network-status-swatch-local");
+    const bRect = badge.getBoundingClientRect();
+    const oRect = offlineBtn.getBoundingClientRect();
+    const cRect = checkBtn.getBoundingClientRect();
+    const mRect = meterRow.getBoundingClientRect();
+    const wmRect = wideMeter.getBoundingClientRect();
+    const wvRect = wideViewport.getBoundingClientRect();
+    const wlRect = wideLiveSlot.getBoundingClientRect();
+    const iRect = inflight.getBoundingClientRect();
+    const liveSlotCs = getComputedStyle(wideLiveSlot);
+
+    // Measure fixed width across Idle, Refreshing, and N active labels (0 px shift).
+    const origInflightText = inflight.textContent;
+    const widths = {};
+    for (const sample of ["Idle", "Refreshing", "3 active"]) {
+      inflight.textContent = sample;
+      widths[sample] = Math.round(inflight.getBoundingClientRect().width * 10) / 10;
+    }
+    inflight.textContent = origInflightText;
+
+    return {
+      badgeHasCloud: badge.querySelector(".nav-network-icon svg") !== null,
+      badgeHasDot: badge.querySelector(".nav-network-state-dot") !== null,
+      offlineBesideBadge: oRect.left >= bRect.right - 1 && oRect.right <= cRect.left + 1,
+      checkBtnRadius: parseFloat(getComputedStyle(checkBtn).borderTopLeftRadius) || 0,
+      fullBtnRadius: parseFloat(getComputedStyle(fullBtn).borderTopLeftRadius) || 0,
+      wideSpansFullRow: Math.abs(wmRect.width - mRect.width) <= 1,
+      wideHasDivider: wideMeter.querySelector(".nav-network-meter-divider") !== null,
+      liveSlotUnboxed:
+        liveSlotCs.borderTopWidth === "0px" &&
+        (liveSlotCs.backgroundColor === "rgba(0, 0, 0, 0)" ||
+          liveSlotCs.backgroundColor === "transparent"),
+      liveGapPx: Math.round((wlRect.left - wvRect.right) * 10) / 10,
+      historyBarWidth: Math.round(wideHistoryBar.getBoundingClientRect().width * 10) / 10,
+      liveBarWidth: Math.round(wideLiveBar.getBoundingClientRect().width * 10) / 10,
+      inflightBelowMeterRow: iRect.top >= mRect.bottom - 1,
+      inflightWidths: widths,
+      legendVisible: Boolean(legend && legend.getBoundingClientRect().height > 0),
+      legendSwatchCount: legend?.querySelectorAll(".network-status-legend-item").length ?? 0,
+      legendSummary: totals?.querySelector(".network-status-legend-summary")?.textContent?.trim() ?? "",
+      bwDown: totals?.querySelector(".network-status-bw-down")?.textContent?.trim() ?? "",
+      bwUp: totals?.querySelector(".network-status-bw-up")?.textContent?.trim() ?? "",
+      onlineSwatchColor: localSwatch ? getComputedStyle(localSwatch).backgroundColor : "",
+      wideLiveTip: wideLiveBar?.dataset.tipText ?? "",
+    };
+  })()`);
+  check(
+    "popover header: grouped left controls, full-width wide meter with unboxed separated regular live bar, fixed-width activity pill below bars, 60s total + ↓/↑ bandwidth",
+    popoverHeaderVisuals.badgeHasCloud &&
+      !popoverHeaderVisuals.badgeHasDot &&
+      popoverHeaderVisuals.offlineBesideBadge &&
+      popoverHeaderVisuals.checkBtnRadius >= 99 &&
+      popoverHeaderVisuals.fullBtnRadius >= 99 &&
+      popoverHeaderVisuals.wideSpansFullRow &&
+      !popoverHeaderVisuals.wideHasDivider &&
+      popoverHeaderVisuals.liveSlotUnboxed &&
+      popoverHeaderVisuals.liveGapPx >= 5 &&
+      Math.abs(popoverHeaderVisuals.historyBarWidth - popoverHeaderVisuals.liveBarWidth) <= 1.2 &&
+      popoverHeaderVisuals.inflightBelowMeterRow &&
+      Math.abs(
+        popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths.Refreshing,
+      ) <= 0.5 &&
+      Math.abs(
+        popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths["3 active"],
+      ) <= 0.5 &&
+      popoverHeaderVisuals.legendVisible &&
+      popoverHeaderVisuals.legendSwatchCount === 3 &&
+      popoverHeaderVisuals.legendSummary.startsWith("60s total:") &&
+      popoverHeaderVisuals.bwDown.startsWith("↓ ") &&
+      popoverHeaderVisuals.bwUp.startsWith("↑ ") &&
+      popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 2s):"),
+    popoverHeaderVisuals,
   );
 
   // Switch live scope to "All activity" so Timeline renders recorded local request spans,
@@ -631,7 +835,10 @@ try {
       ]);
       const alerts = slot.querySelectorAll('[role="alert"]').length;
       const bodyChildren = slot.querySelector(".event-log-body")?.childElementCount ?? 0;
-      return { stats, alerts, bodyChildren };
+      const panelHeight =
+        Math.round(document.getElementById("network-status-panel").getBoundingClientRect().height * 10) /
+        10;
+      return { stats, alerts, bodyChildren, panelHeight };
     })()`);
     const afterCount = networkLog.filter(
       (entry) => entry.url.includes(routeSuffix) && entry.status === 200,
@@ -648,6 +855,16 @@ try {
       tabResults[tabId],
     );
   }
+  const tabHeights = Object.values(tabResults).map((entry) => entry.panelHeight);
+  check(
+    "popover: panel height stays identical across every tab switch (zero vertical jump)",
+    tabHeights.length === 4 && tabHeights.every((h) => h > 0 && Math.abs(h - tabHeights[0]) <= 0.5),
+    {
+      heightsByTab: Object.fromEntries(
+        Object.entries(tabResults).map(([k, v]) => [k, v.panelHeight]),
+      ),
+    },
+  );
   step("scenario-2-minibrowser-tabs");
 
   // Toggle "Work offline" inside the popover on the Git repo -> POST /api/source/connectivity,
@@ -681,6 +898,53 @@ try {
       healthManualOffline.connectivity?.manual_offline === true &&
       healthManualOffline.mode === "checkout",
     { lastPost: connPostsOffline.at(-1), health: healthManualOffline },
+  );
+
+  const offlineVisualShift = await evaluate(`(() => {
+    const { paint } = ${PAINT_HELPER};
+    const rgb = (c) => paint([[c, 1]]).slice(0, 3).join(",");
+    const panel = document.getElementById("network-status-panel");
+    const btn = document.getElementById("nav-network-btn");
+    const legend = panel.querySelector(".network-status-meter-legend");
+    const totals = panel.querySelector(".network-status-meter-totals");
+    const localSwatch = legend.querySelector(".network-status-swatch-local");
+    const apiItem = legend.querySelector('[data-legend="upstream"]');
+    const slash = btn.querySelector(".nav-network-cloud-slash");
+    const toggle = panel.querySelector(".network-status-offline-host button");
+    const toggleCs = toggle ? getComputedStyle(toggle) : null;
+    const rootCs = getComputedStyle(document.documentElement);
+    return {
+      buttonManualOffline: btn.dataset.manualOffline,
+      slashVisible: getComputedStyle(slash).display !== "none",
+      headerMeterOffline: btn.querySelector(".nav-network-meter")?.dataset.offline,
+      wideMeterOffline: panel.querySelector(".network-status-meter-wide")?.dataset.offline,
+      legendOffline: legend.dataset.offline,
+      apiPaused: apiItem?.dataset.paused,
+      apiLabel: apiItem?.textContent?.trim(),
+      summary: totals.querySelector(".network-status-legend-summary")?.textContent?.trim(),
+      offlineSwatchColor: getComputedStyle(localSwatch).backgroundColor,
+      togglePressed: toggle?.getAttribute("aria-pressed"),
+      toggleColorRgb: toggleCs ? rgb(toggleCs.color) : "",
+      linkRgb: rgb(rootCs.getPropertyValue("--link").trim()),
+      toggleBgRgb: toggleCs ? rgb(toggleCs.backgroundColor) : "",
+      highlightRgb: rgb(rootCs.getPropertyValue("--highlight-bg").trim()),
+    };
+  })()`);
+  check(
+    "Work offline toggle ON: shifts meter & legend to warm amber offline palette, shows Local only + Remote API (paused) + slashed Cloud icon + blue active chip",
+    offlineVisualShift.buttonManualOffline === "true" &&
+      offlineVisualShift.slashVisible &&
+      offlineVisualShift.headerMeterOffline === "true" &&
+      offlineVisualShift.wideMeterOffline === "true" &&
+      offlineVisualShift.legendOffline === "true" &&
+      offlineVisualShift.apiPaused === "true" &&
+      offlineVisualShift.apiLabel === "Remote API (paused)" &&
+      offlineVisualShift.summary.startsWith("Local only · 60s total:") &&
+      offlineVisualShift.offlineSwatchColor !== popoverHeaderVisuals.onlineSwatchColor &&
+      offlineVisualShift.togglePressed === "true" &&
+      offlineVisualShift.toggleColorRgb === offlineVisualShift.linkRgb &&
+      offlineVisualShift.toggleBgRgb === offlineVisualShift.highlightRgb,
+    { onlineSwatch: popoverHeaderVisuals.onlineSwatchColor, offlineVisualShift },
   );
 
   // Toggle "Work offline" back OFF -> recovers cleanly to online.

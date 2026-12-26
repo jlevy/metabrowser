@@ -5,18 +5,25 @@ Serves two isolated live ``metab`` instances in parallel — a local Git checkou
 ``METABROWSER_EVENT_LOG=1`` writing into private per-test state directories — and drives
 one headless Chrome page via ``tests/dom/connectivity-chrome.mjs`` across three scenarios:
 
-1. Header Cloud Status control geometry & ordering (``#nav-refresh`` ->
-   ``#nav-network-btn`` -> ``#settings-control``), 12 ``.nav-network-bar`` micro-bars,
-   pointer-only hover tooltip (``MetabrowserTooltip.show``) holding steady across 250 ms
-   and never opening on keyboard ``focus``, plus Light and Dark theme computed contrast
-   and non-color shapes for ``.nav-network-state-dot`` across ``online``, ``degraded``,
-   ``offline``, and ``disconnected``.
+1. Header Cloud Status control geometry & ordering (``#nav-network-btn`` ->
+   ``#nav-refresh`` -> ``#settings-control``), calm 12-bar completed-history header
+   thumbnail (no live bar, no divider, zero height transitions) placed left of the
+   sculpted 3-puff cumulus status-colored Cloud icon (zero ``.nav-network-state-dot``),
+   stacked OKLCH segments, pointer-only hover tooltip (``MetabrowserTooltip.show``)
+   holding steady across 250 ms and never opening on keyboard ``focus``, plus Light and
+   Dark theme computed WCAG contrast for all 5 Cloud icon states and all ``--meter-*``
+   bar and bandwidth tokens.
 2. Body-portaled Cloud Status popover (``#network-status-panel``) with narrow sidebar
-   clamping (210 px), internal body scrolling without clipping, lazy-loaded embedded
-   ``event-log`` minibrowser switching ``Timeline``, ``Errors``, ``By kind``, and
-   ``Latency`` against live ``/api/event-log/view/*`` routes with zero console/page
-   errors, ``Work offline`` toggle round-tripping ``POST /api/source/connectivity`` and
-   ``GET /api/health``, and Escape key dismissal returning focus to ``#nav-network-btn``.
+   clamping (210 px), status badge + ``Work offline`` grouped left beside pill
+   ``Check now`` on the right, full-width 24-bar meter (2 s default buckets: 23 gliding
+   history bars + 1 unboxed regular live bar separated by a clean gap), 3-swatch legend
+   with a fixed-width active/idle pill below the bars, explicit ``60s total`` + colored
+   ``↓``/``↑`` bandwidth readout, warm-amber offline color shift, internal body scrolling
+   without clipping, lazy-loaded embedded ``event-log`` minibrowser switching ``Timeline``,
+   ``Errors``, ``By kind``, and ``Latency`` against live ``/api/event-log/view/*`` routes
+   with zero console/page errors, ``Work offline`` toggle round-tripping
+   ``POST /api/source/connectivity`` and ``GET /api/health``, and Escape key dismissal
+   returning focus to ``#nav-network-btn``.
 3. Two-plane resilience across Plane B (server offline via ``POST /api/source/connectivity``
    on the Git checkout, plus plain-folder staying ``online`` when ``navigator.onLine`` is
    false while Plane A is healthy) and Plane A (CDP ``Network.emulateNetworkConditions``

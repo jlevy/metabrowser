@@ -77,16 +77,55 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps[
-        "scaleActivityBars pads to barCount and scales idle, local, upstream, and error buckets"
+        "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown"
     ]
     assert step["headerCount"] == 12
     assert step["wideCount"] == 24
     trailing = step["trailingFive"]
     assert [bar["kind"] for bar in trailing] == ["idle", "local", "upstream", "error", "upstream"]
     assert trailing[0]["height"] == 0
+    assert trailing[0]["shares"] == {"local": 0, "upstream": 0, "error": 0}
     for bar in trailing[1:]:
         assert 0.15 <= bar["height"] <= 1.0
+        assert abs(sum(bar["shares"].values()) - 1.0) <= 0.002
     assert trailing[-1]["height"] == 1
+    assert trailing[2]["shares"]["local"] > 0 and trailing[2]["shares"]["upstream"] > 0
+    assert trailing[2]["bytesIn"] == 65536 and trailing[2]["bytesOut"] == 4096
+    assert step["onlineSummary"]["text"].startswith("60s total:")
+    assert step["onlineSummary"]["bytesInLabel"].startswith("↓ ")
+    assert step["onlineSummary"]["bytesOutLabel"].startswith("↑ ")
+    assert "/s avg" in step["onlineSummary"]["bandwidthTip"]
+    assert step["offlineSummary"]["text"].startswith("Local only · 60s total:")
+    assert step["liveTip"].startswith("Now (live 2s):")
+    assert "↓ " in step["liveTip"] and "↑ " in step["liveTip"]
+
+
+def test_activity_conveyor_phase_locks_wraps_cleanly_and_pauses_when_idle(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "createActivityConveyor phase-locks to server slots, hands off live bar seamlessly, "
+        "respects reduced motion, and pauses rAF when idle or hidden"
+    ]
+    assert step["initial"] == {
+        "slot": 100,
+        "phase": 0.25,
+        "liveKind": "upstream",
+        "lastHistoryKind": "local",
+        "running": True,
+    }
+    assert step["midBucket"] == {"slot": 100, "phase": 0.75}
+    assert step["afterWrap"] == {
+        "slot": 101,
+        "phase": 0,
+        "liveKind": "idle",
+        "lastHistoryKind": "upstream",
+        "secondLastHistoryKind": "local",
+    }
+    assert step["reducedMotion"] == {"phase": 0, "running": False}
+    assert step["runningWhileHidden"] is False
+    assert step["afterIdle"] == {"active": False, "phase": 0, "running": False}
+    assert step["boundedSlotCount"] <= 32
 
 
 def test_render_health_tooltip_escapes_html_and_avoids_internal_jargon(
@@ -108,16 +147,24 @@ def test_health_monitor_etag_cadence_visibility_pause_and_plane_a_hooks(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps[
-        "createHealthMonitor polls with ETag 304, switches 10s/1s cadence, pauses when hidden, and tracks Plane A/B actions"
+        "createHealthMonitor polls with ETag 304, parses activity clock headers, switches "
+        "10s/500ms/250ms cadence, pauses when hidden, and tracks Plane A/B actions"
     ]
     assert step["afterInitial"] == {
         "level": "degraded",
         "drainedProviders": True,
         "idleDelayMs": 10000,
+        "activitySlot": 100,
     }
     assert step["afterProviderRelease"] == "online"
-    assert step["after304"] == {"level": "online", "delayMs": 10000}
-    assert step["afterOpen"] == {"delayMs": 1000, "inFlightUpstream": 1}
+    assert step["after304"] == {
+        "level": "online",
+        "delayMs": 10000,
+        "activitySlot": 110,
+        "slotOffsetMs": 340,
+    }
+    assert step["afterGlide"] == {"delayMs": 500}
+    assert step["afterOpen"] == {"delayMs": 250, "inFlightUpstream": 1}
     assert step["timersWhileHidden"] == 0
     assert step["afterManualOffline"] == {"level": "offline", "manualOffline": True}
     assert step["planeA"] == {
@@ -148,8 +195,52 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     before = step["beforeOpen"]
     assert before["dataTipRemoved"] is True
     assert before["healthAttr"] == "degraded"
+    assert before["manualOfflineAttr"] == "false"
     assert before["pluginLoadsBeforeOpen"] == 0
-    assert before["trailingBarKinds"] == ["local", "error"]
+    assert before["hasStateDot"] is False
+    assert before["meterBeforeIcon"] is True
+    # Header thumbnail shows 12 visible completed history bars (+1 seamless entry bar in tape),
+    # with ZERO live bar and ZERO divider so the toolbar stays calm.
+    assert before["headerHistoryCount"] == 13
+    assert before["headerLiveCount"] == 0
+    assert before["headerDividerCount"] == 0
+    assert before["headerTrailingBarKinds"] == ["idle", "local"]
+
+    # Popover header groups status badge + Work offline on the left, Check now on the right.
+    assert step["headerGrouping"] == {
+        "headerTopChildren": ["network-status-status-group", "network-status-actions"],
+        "statusGroupChildren": [
+            "file-header-badge network-status-badge",
+            "network-status-offline-host",
+        ],
+    }
+    assert step["legendOnline"]["offlineAttr"] == "false"
+    assert step["legendOnline"]["legendKeys"] == ["local", "upstream", "error"]
+    assert step["legendOnline"]["apiLabel"] == "Remote API"
+    assert step["legendOnline"]["inflightInLegend"] is True
+    assert step["legendOnline"]["inflightInMeterRow"] is False
+    assert step["legendOnline"]["inflightText"] == "3 active"
+    assert step["legendOnline"]["inflightTip"] == "1 remote · 2 local active"
+    assert step["legendOnline"]["summary"].startswith("60s total:")
+    assert step["legendOnline"]["bwDown"].startswith("↓ ")
+    assert step["legendOnline"]["bwUp"].startswith("↑ ")
+    assert "/s avg" in step["legendOnline"]["bwTip"]
+    assert step["legendOnline"]["wideDividerCount"] == 0
+    assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 2s):")
+    assert step["legendOnline"]["wideLiveSegments"] == {
+        "local": "true",
+        "upstream": "true",
+        "error": "true",
+    }
+    assert step["legendOnline"]["badgeHasClonedCloud"] is True
+
+    assert step["legendOffline"]["headerMeterOffline"] == "true"
+    assert step["legendOffline"]["buttonManualOffline"] == "true"
+    assert step["legendOffline"]["badgeManualOffline"] == "true"
+    assert step["legendOffline"]["legendOfflineAttr"] == "true"
+    assert step["legendOffline"]["apiPaused"] == "true"
+    assert step["legendOffline"]["apiLabel"] == "Remote API (paused)"
+    assert step["legendOffline"]["summary"].startswith("Local only · 60s total:")
 
     # Pointer-only tooltip: exactly one show on mouseenter (not re-fired on focus or update).
     assert [ev["type"] for ev in step["tooltipEvents"]] == ["show", "hide", "hide"]

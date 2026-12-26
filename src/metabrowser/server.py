@@ -2222,8 +2222,8 @@ async def index(
         ' data-health="online" aria-label="Network and logs (online)" aria-haspopup="true"'
         ' aria-expanded="false" aria-controls="network-status-panel"'
         ' data-tip-text="Network and logs">'
-        f'<span class="nav-network-icon" aria-hidden="true">{CLOUD_SVG}</span>'
         f'<span class="nav-network-meter" aria-hidden="true">{nav_network_bars}</span>'
+        f'<span class="nav-network-icon" aria-hidden="true">{CLOUD_SVG}</span>'
         "</button>"
     )
     pulls_container = ""
@@ -2920,7 +2920,7 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>{nav_refresh}{nav_network}
+        </div>{nav_network}{nav_refresh}
         <!-- The Metabrowser menu. The gear names the product rather than
              standing as an unlabelled settings control: the wordmark that
              used to sit on its own line above the path is this menu's title,

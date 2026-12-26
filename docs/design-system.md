@@ -1488,7 +1488,7 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands before the **Cloud Status** control
+  header, where the navigation’s Refresh stands between the **Cloud Status** control
   (`#nav-network-btn`) and the Metabrowser menu’s gear on every page, as a circular
   arrow named Refresh.
   The server writes it into the page, glyph and all, so nothing in the header appears or
@@ -1794,10 +1794,12 @@ is static by having no rule.
 
 - **Semantic corner radius.** Static status badges, non-clickable pull-request labels,
   `Required`, repository topics, and ref-chooser tags stay square (`--radius-chrome`).
-  Clickable button-like badges (such as the pull-request Checks readiness link), the
-  pull-request stack trigger, clickable table refs, image fallback chips, filter pills,
-  and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are an
-  explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
+  Labelled text buttons (`.btn`) take `--radius-button` (pointing to `--radius-pill` on
+  `:root` so button rounding stays decoupled from static chrome and tunable in one
+  place). Clickable button-like badges (such as the pull-request Checks readiness link),
+  the pull-request stack trigger, clickable table refs, image fallback chips, filter
+  pills, and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are
+  an explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
 - **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
   darkens a chip’s fill and its ink together in the light theme and lightens both in the
   dark. So it works over any fill, a status tint, a label’s color, every ref chip’s solid
@@ -2367,21 +2369,33 @@ place, announces state changes politely, and restores focus cleanly when its act
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
 **Cloud Status control and popover.** The shell header places `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) between `#nav-refresh`
-and `#settings-control`. It combines Lucide `cloud` and `cloud-off` icons
-(`shell_glyphs.py`), a non-color `.nav-network-state-dot` using the WCAG-verified OKLCH
-status inks (`--status-success-text`, `--status-warning-text`, `--status-error-text`,
-and `--muted`, with `forced-colors: active` rules), and a MenuMeters-style activity
-meter (`HEADER_BAR_COUNT` micro-bars in the header and `POPOVER_BAR_COUNT` wide bars in
-the popover, `static/health-status.js`) driven by memory-only `GET /api/health` and
-`ActivityMeter` (`event_log.py`). Hovering shows a pointer-only summary tooltip via
-`MetabrowserTooltip.show`. Clicking opens the body-portaled, dismissible, scrollable
-`#network-status-panel` popover with **Check now**, **Work offline**, active subsystem
-summaries, an embedded live event-log minibrowser (`mountLiveMinibrowser` in
-`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*`), a GitHub API
-summary tab, and an **Open full logs** overlay.
-Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
-rather than inline **Details** disclosures injected into content headers or footers.
+(`static/health-status.js`, loaded on demand in `shell-tools`) before `#nav-refresh` and
+`#settings-control`. Inside `#nav-network-btn`, a calm MenuMeters-style
+completed-history thumbnail (`HEADER_BAR_COUNT` visible stacked micro-bars with no live
+slot or pulsing chrome, `static/health-status.js`) sits immediately to the left of a
+sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in `shell_glyphs.py`).
+The Cloud glyph encodes connectivity by both color and shape/fill using the
+WCAG-verified OKLCH status inks: solid green (`--status-success-text`) when online,
+solid amber (`--status-warning-text`) when degraded, hollow red (`--status-error-text`)
+when passively offline, hollow red with a diagonal slash when **Work offline** is
+active, and dashed hollow red when the local server is disconnected, with
+`forced-colors: active` rules.
+Activity bars stack Local (`--meter-local`), Remote API (`--meter-api`), and Error
+(`--meter-error`) segments, and shift to warm amber-ochre (`--meter-offline-*`) while
+offline. Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`.
+Clicking opens the body-portaled, dismissible, scrollable `#network-status-panel`
+popover, grouping the status badge and **Work offline** toggle on the left beside
+**Check now** on the right, a full-width 24-bar activity meter (`POPOVER_BAR_COUNT`,
+default `ACTIVITY_BUCKET_S` = 2 s per bar: 23 gliding history bars plus 1 unboxed
+regular live bar separated by a clean gap), a 3-swatch legend paired with a fixed-width
+active/idle pill below the bars, an explicit `60s total` (`ACTIVITY_WINDOW_S`) row with
+color-coded received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`)
+volume readouts, active subsystem summaries, an embedded live event-log minibrowser
+(`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
+`GET /api/event-log/view/*`), a GitHub API summary tab, and an **Open full logs**
+overlay. Diagnostics, transport causes, late waits, and logs live in
+`#network-status-panel` rather than inline **Details** disclosures injected into content
+headers or footers.
 
 ### Continuing Partial Content
 
@@ -3269,18 +3283,21 @@ compete with the selected-state mark instead of helping anyone scan the list.
 
 ### Selection Kind Is Visible Before the Click
 
-A group declares its kind in `data-select`, and the two kinds look different:
+A group declares its kind in `data-select`, and shape/layout communicates single- versus
+multi-select before a click, while every active, selected, or pressed chip shares one
+consistent selected vocabulary (`--highlight-bg` fill with `--link` border and ink) so
+`--hover-bg` stays strictly hover:
 
-| Kind | ARIA | Selected fill |
+| Kind | Layout & ARIA | Active / selected fill |
 | --- | --- | --- |
-| `data-select="one"`: exclusive | `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
-| `data-select="many"`: additive | `role="group"`, `aria-pressed` | `--hover-bg` / `--text` |
+| `data-select="one"`: exclusive | Joined segmented control (`data-layout="joined"`), `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
+| `data-select="many"`: additive | Independent pill cluster (`data-layout="wrap"`), `role="group"`, `aria-pressed` | `--highlight-bg` / `--link` |
+| `.chip-toggle`: standalone boolean | Independent pill, `aria-pressed` | `--highlight-bg` / `--link` |
+| `.chip-menu-trigger[data-active="true"]` / `.chip[data-active="true"]` | Independent pill | `--highlight-bg` / `--link` |
 
-The accent fill for exclusive choices is the same treatment `.menu-seg[aria-checked]`
-uses for the theme and font pickers, so “accent means one of these” already means that
-elsewhere in the app.
-A user should never have to click a group to learn whether picking a second value
-replaces the first or adds to it.
+Using `--highlight-bg` and `--link` across every active chip variant matches
+`.menu-seg[aria-checked="true"]` and avoids subtle gray active pills that blend into
+hover or resting surfaces.
 
 Because the stylesheet keys off those ARIA attributes, correct ARIA and correct
 appearance are the same thing here: a group with the wrong role renders wrong, not just
