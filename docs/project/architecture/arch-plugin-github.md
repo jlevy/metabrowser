@@ -1941,6 +1941,8 @@ command to paste (`cache_clear_command` in `gh_lists.py`), and so does the remed
 
 A clear waits for this process’s own uses of the store’s databases and for the store’s
 `DirLock`, both by one time, `DIR_LOCK_TIMEOUT_S` after it began.
+Each wait for those uses also ends at `SLOT_WAIT_S`, after which a use is stuck, since
+every other use of the store waits for the clear meanwhile.
 One that could not wait them out has removed nothing and answers `409 cache_busy`, and
 the same request is the remedy.
 One the storage refused, or that stopped halfway, answers `409 cache_unwritable` with

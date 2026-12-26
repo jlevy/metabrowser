@@ -930,8 +930,10 @@ def clear_pulls(home: Path, slug: str) -> int:
     Every wait it makes ends by one time, ``DIR_LOCK_TIMEOUT_S`` after it began: for this
     process's own uses of the store's databases to end, before the lock and under it
     (:class:`~metabrowser.cache.local_sqlite.PoolCloseTimeoutError`), and for the lock
-    (:class:`~metabrowser.cache.local_sqlite.DirLockTimeoutError`). A clear that could
-    not wait them out removed nothing.
+    (:class:`~metabrowser.cache.local_sqlite.DirLockTimeoutError`). Each wait for those
+    uses is no longer than ``SLOT_WAIT_S`` as well: a use that has not ended by then is
+    stuck, and every other use of the store waits for the clear meanwhile. A clear that
+    could not wait them out removed nothing.
     """
 
     try:
@@ -943,11 +945,18 @@ def clear_pulls(home: Path, slug: str) -> int:
         DIR_LOCK_TIMEOUT_S,
         LOCAL_SQLITE_POOL,
         MAINTENANCE_LOCK_NAME,
+        SLOT_WAIT_S,
         DirLock,
     )
 
     until = time.monotonic() + DIR_LOCK_TIMEOUT_S
-    LOCAL_SQLITE_POOL.close_prefix(home, relative, until=until)
+
+    def close() -> None:
+        LOCAL_SQLITE_POOL.close_prefix(
+            home, relative, until=min(until, time.monotonic() + SLOT_WAIT_S)
+        )
+
+    close()
     try:
         os.lstat(home / relative)
     except FileNotFoundError:
@@ -958,7 +967,7 @@ def clear_pulls(home: Path, slug: str) -> int:
     catalog = Path(source_pulls_catalog(slug)).name
     kept = {MAINTENANCE_LOCK_NAME, Path(source_pulls_birth(slug)).name}
     with DirLock(directory, MAINTENANCE_LOCK_NAME, timeout_s=max(0.0, until - time.monotonic())):
-        LOCAL_SQLITE_POOL.close_prefix(home, relative, until=until)
+        close()
         provider_seed.record_reset(home, slug)
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:

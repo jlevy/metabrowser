@@ -40,6 +40,7 @@ from metabrowser.cache import local_sqlite
 from metabrowser.cache.local_sqlite import (
     DIR_LOCK_TIMEOUT_S,
     LOCAL_SQLITE_POOL,
+    SLOT_WAIT_S,
     DirLock,
     PoolCloseTimeoutError,
 )
@@ -99,12 +100,14 @@ class _Clock:
 def test_the_page_outwaits_everything_a_clear_waits_for(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every wait of a clear ends at one time, which comes before the page gives up.
+    """Every wait of a clear ends by one time, which comes before the page gives up.
 
     The clear reads the clock when it begins, and each wait it then makes is given what
-    is left until the lock's wait after that: the closes of the store's databases as
-    the time itself, the lock as the seconds until it. So a clear that waited for one
-    has that much less for the next, and they never add up past the page's deadline.
+    is left until the lock's wait after that: the lock as the seconds until it, and the
+    closes of the store's databases as the time itself, or ``SLOT_WAIT_S`` after they
+    are asked where that comes first. So a clear that waited for one has that much less
+    for the next, they never add up past the page's deadline, and a close behind a stuck
+    use answers well before the page does.
     """
 
     clock = _Clock()
@@ -120,10 +123,15 @@ def test_the_page_outwaits_everything_a_clear_waits_for(
             locks.append(clock.now + bound.arguments["timeout_s"])
             super().__init__(*args, **kwargs)
 
+        def acquire(self) -> DirLock:
+            clock.now = locks[-1] - 1.0  # as if it had waited for the lock almost that long
+            return super().acquire()
+
     close_prefix = LOCAL_SQLITE_POOL.close_prefix
 
     def watched_close(home: Path, prefix: str, *, until: float | None = None) -> None:
         assert until is not None, "a close of a clear waits the pool's own bound"
+        assert until <= clock.now + SLOT_WAIT_S, "a close waits longer than a stuck use"
         ends.append(until)
         clock.now += 5.0  # as if it had waited that long for a use to end
         # The time is this test's clock's and means nothing by the real one: nothing is
@@ -135,21 +143,26 @@ def test_the_page_outwaits_everything_a_clear_waits_for(
     began = clock.now + 2.0
     assert clear_pulls(repository.home, repository.slug) > 0
 
-    assert len(locks) == 1, "a clear takes one lock"
-    assert ends, "a clear closes the store's databases before it removes them"
-    assert {*ends, *locks} == {began + DIR_LOCK_TIMEOUT_S}
+    assert locks == [began + DIR_LOCK_TIMEOUT_S], "a clear takes one lock, by its one time"
+    assert len(ends) == 2, "a clear closes the store's databases, before the lock and under it"
+    assert ends[0] < began + DIR_LOCK_TIMEOUT_S
+    assert ends[1] == began + DIR_LOCK_TIMEOUT_S, "the close under the lock has what is left"
     assert _page_deadline_ms() > DIR_LOCK_TIMEOUT_S * 1000
 
 
+@pytest.mark.parametrize("bound", ["DIR_LOCK_TIMEOUT_S", "SLOT_WAIT_S"])
 @pytest.mark.usefixtures("leases_released")
 def test_a_clear_that_this_process_keeps_from_its_databases_removes_nothing(
-    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, bound: str
 ) -> None:
-    """A clear gives up at its one time on a catalog still in use, and says so.
+    """A clear gives up on a catalog still in use, by its one time or sooner, and says so.
 
-    The use it waited for goes on as it was and the catalog is whole. Once the use is
-    done the same clear removes it. Before 2026-12-26 the clear waited for the use
-    without end, past the page's deadline, and then cleared all the same.
+    It waits for the use no longer than its one time, nor than the pool's bound for a
+    use, since every other use of the store waits for the clear meanwhile; here each in
+    turn is the shorter. The use it waited for goes on as it was and the catalog is
+    whole. Once the use is done the same clear removes it. Before 2026-12-26 the clear
+    waited for the use without end, past the page's deadline, and then cleared all the
+    same.
     """
 
     home, slug = repository.home, repository.slug
@@ -166,10 +179,11 @@ def test_a_clear_that_this_process_keeps_from_its_databases_removes_nothing(
         target=bound_cache_worker(lambda: LOCAL_SQLITE_POOL.read(home, relative, held)),
         daemon=True,
     )
+    original = getattr(local_sqlite, bound)
     reader.start()
     try:
         assert reading.wait(10)
-        monkeypatch.setattr(local_sqlite, "DIR_LOCK_TIMEOUT_S", 0.3)
+        monkeypatch.setattr(local_sqlite, bound, 0.3)
         began = time.monotonic()
         with pytest.raises(PoolCloseTimeoutError):
             clear_pulls(home, slug)
@@ -178,7 +192,7 @@ def test_a_clear_that_this_process_keeps_from_its_databases_removes_nothing(
         done.set()
         reader.join(10)
     assert not reader.is_alive() and counted == [1]
-    monkeypatch.setattr(local_sqlite, "DIR_LOCK_TIMEOUT_S", DIR_LOCK_TIMEOUT_S)
+    monkeypatch.setattr(local_sqlite, bound, original)
     assert clear_pulls(home, slug) > 0
     assert not (home / relative).exists()
 
