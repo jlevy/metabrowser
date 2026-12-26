@@ -286,7 +286,17 @@ $ node tests/dom/repository-links-session.js localized
       {
         "label": "a comment on it",
         "url": "https://github.com/example/docs/pull/12#issuecomment-7",
-        "result": null
+        "result": {
+          "kind": "route",
+          "href": "/pull/12#issuecomment-7",
+          "localization": "pull",
+          "pull": {
+            "number": 12,
+            "tab": "",
+            "file": "",
+            "stack": false
+          }
+        }
       },
       {
         "label": "its Changes with a query",
@@ -346,7 +356,75 @@ $ node tests/dom/repository-links-session.js localized
       {
         "label": "an issue",
         "url": "https://github.com/example/docs/issues/3",
+        "result": {
+          "kind": "route",
+          "href": "/issue/3",
+          "localization": "issue",
+          "pull": null,
+          "issue": {
+            "number": 3,
+            "fragment": ""
+          }
+        }
+      },
+      {
+        "label": "an issue comment",
+        "url": "https://github.com/example/docs/issues/3#issuecomment-42",
+        "result": {
+          "kind": "route",
+          "href": "/issue/3#issuecomment-42",
+          "localization": "issue",
+          "pull": null,
+          "issue": {
+            "number": 3,
+            "fragment": "issuecomment-42"
+          }
+        }
+      },
+      {
+        "label": "the issues list",
+        "url": "https://github.com/example/docs/issues",
+        "result": {
+          "kind": "route",
+          "href": "/issues",
+          "localization": "issues",
+          "pull": null
+        }
+      },
+      {
+        "label": "a search of issues",
+        "url": "https://github.com/example/docs/issues?q=is%3Aopen",
         "result": null
+      },
+      {
+        "label": "a review comment on it",
+        "url": "https://github.com/example/docs/pull/12#discussion_r99",
+        "result": {
+          "kind": "route",
+          "href": "/pull/12#discussion_r99",
+          "localization": "pull",
+          "pull": {
+            "number": 12,
+            "tab": "",
+            "file": "",
+            "stack": false
+          }
+        }
+      },
+      {
+        "label": "a native stack",
+        "url": "https://github.com/example/docs/stack/5",
+        "result": {
+          "kind": "route",
+          "href": "/stack/5",
+          "localization": "pull",
+          "pull": {
+            "number": 5,
+            "tab": "",
+            "file": "",
+            "stack": true
+          }
+        }
       },
       {
         "label": "a comparison",

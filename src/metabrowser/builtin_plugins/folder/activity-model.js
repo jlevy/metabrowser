@@ -426,6 +426,31 @@ function buildRefPill(raw, defaultKind = "local") {
 }
 
 /**
+ * Normalize a served repository descriptor (`{ owner, name }` or `"owner/name"`) to lowercase
+ * `"owner/name"`, rejecting malformed or traversal segments.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function normalizeRepoSlug(value) {
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    const match = /^([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9._-]{1,100})$/.exec(trimmed);
+    if (!match || match[2] === "." || match[2] === "..") {
+      return null;
+    }
+    return trimmed;
+  }
+  if (value && typeof value === "object") {
+    const rec = /** @type {{owner?: unknown, name?: unknown}} */ (value);
+    if (typeof rec.owner === "string" && typeof rec.name === "string") {
+      return normalizeRepoSlug(`${rec.owner}/${rec.name}`);
+    }
+  }
+  return null;
+}
+
+/**
  * Pure row description for `mb.objects.mountList` views of `"event"` and `"update"` objects.
  *
  * @param {MetabrowserObjectRecord} object
@@ -433,6 +458,7 @@ function buildRefPill(raw, defaultKind = "local") {
  *   formatInteger?: (n: number) => string,
  *   shortCommit?: (oid: string) => string,
  *   githubContributorsSnapshot?: unknown,
+ *   repository?: { owner?: string | null, name?: string | null } | string | null,
  * }} [options]
  * @returns {ActivityFeedRowDescription}
  */
@@ -492,10 +518,28 @@ export function describeFeedRow(object, options = {}) {
 
   const rawHref = typeof rec.href === "string" ? rec.href : "";
   const relHref = safeRelativeHref(rawHref);
-  const resolvedRelHref =
+  let resolvedRelHref =
     rowType === "event" && kind === "release" && relHref === "/view/"
       ? "/view/#pulse-releases"
       : relHref;
+  if (!resolvedRelHref && subject?.type === "issue" && typeof subject.id === "string") {
+    const issueNum = /^[1-9][0-9]{0,9}$/.test(subject.id) ? subject.id : null;
+    const servedRepo = normalizeRepoSlug(options.repository);
+    const match =
+      issueNum !== null && servedRepo !== null
+        ? /^https?:\/\/(?:www\.)?github\.com\/([^/]+)\/([^/]+)\/issues\/([1-9][0-9]{0,9})(#issuecomment-[1-9][0-9]{0,19})?$/i.exec(
+            rawHref,
+          )
+        : null;
+    if (
+      match !== null &&
+      match[3] === issueNum &&
+      `${match[1]}/${match[2]}`.toLowerCase() === servedRepo
+    ) {
+      const anchor = match[4] ? match[4].toLowerCase() : "";
+      resolvedRelHref = `/issue/${issueNum}${anchor}`;
+    }
+  }
   const extHref = resolvedRelHref ? null : safeHttpUrl(rawHref);
   const href = resolvedRelHref ?? extHref ?? "#";
   const external = extHref !== null;
@@ -592,6 +636,8 @@ function sourceDisplayLabel(id) {
       return "Branches and tags";
     case "pull-requests":
       return "Pull requests";
+    case "issues":
+      return "Issues";
     case "github-activity":
       return "GitHub activity";
     default:

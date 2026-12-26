@@ -82,6 +82,14 @@ function refreshOutcomeSdk() {
  * }>} ContributorPullStats
  *
  * @typedef {Readonly<{
+ *   open: number,
+ *   completed: number,
+ *   notPlanned: number,
+ *   closed: number,
+ *   total: number,
+ * }>} ContributorIssueStats
+ *
+ * @typedef {Readonly<{
  *   login: string,
  *   name: string | null,
  *   avatarUrl: string | null,
@@ -139,6 +147,7 @@ function refreshOutcomeSdk() {
  *   sampleCommitOids: readonly string[],
  *   profile: GitHubProfileRecord | null,
  *   pulls: ContributorPullStats | null,
+ *   issues: ContributorIssueStats | null,
  *   sparklineCounts: readonly number[],
  *   sparkline: readonly SparklineBucketView[],
  *   href: string,
@@ -252,6 +261,7 @@ function refreshOutcomeSdk() {
  *     lastCommitLabel: string | null,
  *     lastActiveEpoch: number | null,
  *     pulls: ContributorPullStats | null,
+ *     issues: ContributorIssueStats | null,
  *   }>,
  *   areas: Readonly<{
  *     loading: boolean,
@@ -282,6 +292,18 @@ function refreshOutcomeSdk() {
  *     updatedEpoch: number | null,
  *     mergedAt: string | null,
  *     readiness: Readonly<{verdict: string, tone: string, label: string}> | null,
+ *   }>[],
+ *   recentIssues: readonly Readonly<{
+ *     number: number,
+ *     title: string,
+ *     state: string,
+ *     stateReason: string | null,
+ *     displayState: "open" | "completed" | "not_planned",
+ *     href: string,
+ *     updatedAt: string | null,
+ *     updatedEpoch: number | null,
+ *     closedAt: string | null,
+ *     commentsCount: number,
  *   }>[],
  * }>} ContributorProfileDescription
  */
@@ -473,6 +495,8 @@ function parseGitHubSnapshot(ghSnapshot) {
   const profilesByLower = new Map();
   /** @type {Map<string, ContributorPullStats>} */
   const pullsByLower = new Map();
+  /** @type {Map<string, ContributorIssueStats>} */
+  const issuesByLower = new Map();
   /** @type {Record<string, unknown> | null} */
   const env =
     ghSnapshot && typeof ghSnapshot === "object"
@@ -480,7 +504,14 @@ function parseGitHubSnapshot(ghSnapshot) {
       : null;
 
   if (!env) {
-    return { env: null, attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower };
+    return {
+      env: null,
+      attributionsByOid,
+      attributionsByGitId,
+      profilesByLower,
+      pullsByLower,
+      issuesByLower,
+    };
   }
 
   if (env.attributions_by_oid && typeof env.attributions_by_oid === "object") {
@@ -576,7 +607,37 @@ function parseGitHubSnapshot(ghSnapshot) {
     }
   }
 
-  return { env, attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower };
+  if (env.issues_by_login && typeof env.issues_by_login === "object") {
+    for (const [key, raw] of Object.entries(
+      /** @type {Record<string, unknown>} */ (env.issues_by_login),
+    )) {
+      if (!raw || typeof raw !== "object") {
+        continue;
+      }
+      const stats = /** @type {Record<string, unknown>} */ (raw);
+      const open = Math.max(0, Math.trunc(Number(stats.open) || 0));
+      const completed = Math.max(0, Math.trunc(Number(stats.completed) || 0));
+      const notPlanned = Math.max(0, Math.trunc(Number(stats.not_planned) || 0));
+      const closed = Math.max(
+        completed + notPlanned,
+        Math.trunc(Number(stats.closed) || completed + notPlanned),
+      );
+      const total = Math.max(open + closed, Math.trunc(Number(stats.total) || open + closed));
+      issuesByLower.set(
+        key.trim().toLowerCase(),
+        Object.freeze({ open, completed, notPlanned, closed, total }),
+      );
+    }
+  }
+
+  return {
+    env,
+    attributionsByOid,
+    attributionsByGitId,
+    profilesByLower,
+    pullsByLower,
+    issuesByLower,
+  };
 }
 
 /**
@@ -806,7 +867,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
   const bucketCount = Math.max(0, options.bucketCount ?? timelineBuckets.length);
   const axisUnit = normalizeBucketUnit(options.axisUnit, "week");
   const bucketStep = inferBucketStep(axisUnit, timelineBuckets, options.bucketStep);
-  const { attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower } =
+  const { attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower, issuesByLower } =
     parseGitHubSnapshot(ghSnapshot);
 
   /**
@@ -962,6 +1023,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
     const lowerLogin = login ? login.toLowerCase() : null;
     const profile = lowerLogin ? (profilesByLower.get(lowerLogin) ?? null) : null;
     const pulls = lowerLogin ? (pullsByLower.get(lowerLogin) ?? null) : null;
+    const issues = lowerLogin ? (issuesByLower.get(lowerLogin) ?? null) : null;
     const isBot = group.isBot || Boolean(profile?.isBot);
     if (!includeBots && isBot) {
       continue;
@@ -1046,6 +1108,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
         sampleCommitOids: Object.freeze(group.sampleCommitOids),
         profile,
         pulls,
+        issues,
         sparklineCounts: Object.freeze(sparkCounts),
         sparkline: Object.freeze(sparkline),
         href: `/view/#${formatContributorFragment(id)}`,
@@ -1713,6 +1776,7 @@ export function describeContributorProfile(
     lastCommitLabel: null,
     lastActiveEpoch: null,
     pulls: null,
+    issues: null,
   });
   const emptyAreas = Object.freeze({
     loading: false,
@@ -1742,6 +1806,7 @@ export function describeContributorProfile(
       areas: emptyAreas,
       recentCommits: Object.freeze([]),
       recentPulls: Object.freeze([]),
+      recentIssues: Object.freeze([]),
     });
   }
 
@@ -1759,12 +1824,14 @@ export function describeContributorProfile(
       : null;
   const detailIndexing = detailProgress?.state === "indexing";
 
-  const { profilesByLower, pullsByLower } = parseGitHubSnapshot(ghProfileSnapshot);
+  const { profilesByLower, pullsByLower, issuesByLower } = parseGitHubSnapshot(ghProfileSnapshot);
   const lowerLogin = selectedRow.login ? selectedRow.login.toLowerCase() : null;
   const ghProfile =
     (lowerLogin !== null ? profilesByLower.get(lowerLogin) : undefined) ?? selectedRow.profile;
   const ghPulls =
     (lowerLogin !== null ? pullsByLower.get(lowerLogin) : undefined) ?? selectedRow.pulls;
+  const ghIssues =
+    (lowerLogin !== null ? issuesByLower.get(lowerLogin) : undefined) ?? selectedRow.issues ?? null;
 
   const login = ghProfile?.login ?? selectedRow.login;
   const name = ghProfile?.name || selectedRow.name;
@@ -1865,6 +1932,7 @@ export function describeContributorProfile(
     lastCommitLabel: lastEpoch !== null ? formatUtcDay(lastEpoch) : null,
     lastActiveEpoch: lastEpoch,
     pulls: ghPulls,
+    issues: ghIssues,
   });
 
   // Top touched areas.
@@ -1988,6 +2056,51 @@ export function describeContributorProfile(
     );
   }
 
+  // Recent issues from targeted `GET /api/plugin/github/contributors?login=...`.
+  const rawIssues = Array.isArray(ghObj?.recent_issues) ? ghObj.recent_issues : [];
+  /** @type {ContributorProfileDescription["recentIssues"][number][]} */
+  const recentIssues = [];
+  for (const raw of rawIssues) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const number = Math.trunc(Number(rec.number) || 0);
+    const href = safeRelativeHref(rec.href) ?? (number > 0 ? `/issue/${number}` : null);
+    if (number <= 0 || !href) {
+      continue;
+    }
+    const title =
+      typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : `Issue #${number}`;
+    const state = rec.state === "closed" ? "closed" : "open";
+    const stateReason =
+      typeof rec.state_reason === "string" && rec.state_reason ? rec.state_reason : null;
+    /** @type {"open" | "completed" | "not_planned"} */
+    const displayState =
+      state === "open"
+        ? "open"
+        : stateReason === "not_planned" || stateReason === "duplicate"
+          ? "not_planned"
+          : "completed";
+    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    const closedAt = typeof rec.closed_at === "string" ? rec.closed_at : null;
+    const commentsCount = Math.max(0, Math.trunc(Number(rec.comments_count) || 0));
+    recentIssues.push(
+      Object.freeze({
+        number,
+        title,
+        state,
+        stateReason,
+        displayState,
+        href,
+        updatedAt,
+        updatedEpoch: parseUtcEpochSeconds(updatedAt),
+        closedAt,
+        commentsCount,
+      }),
+    );
+  }
+
   let status = /** @type {ContributorProfileDescription["status"]} */ ("ready");
   /** @type {string | null} */
   let errorMessage = null;
@@ -2019,5 +2132,6 @@ export function describeContributorProfile(
     areas,
     recentCommits: Object.freeze(recentCommits),
     recentPulls: Object.freeze(recentPulls),
+    recentIssues: Object.freeze(recentIssues),
   });
 }

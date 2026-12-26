@@ -1048,6 +1048,7 @@ type MetabrowserIssueRouteRuntime = Readonly<{
   onPageChange(listener: () => void): () => void;
   createIssuePageHost<
     Handle extends {
+      activate?(): void;
       flush?(): void;
       ready?: Promise<void>;
       cancelPending?(): void;
@@ -1815,6 +1816,11 @@ type GithubExports = {
    * technology unless `named` is false. */
   pullStateIcon: (
     state: "open" | "draft" | "merged" | "closed",
+    options?: { named?: boolean },
+  ) => HTMLElement;
+  /** An issue's 3-way state as the Issues tab draws it: open, completed, or not_planned. */
+  issueStateIcon?: (
+    state: "open" | "completed" | "not_planned",
     options?: { named?: boolean },
   ) => HTMLElement;
 };
@@ -4924,13 +4930,18 @@ declare global {
     | Readonly<{
         kind: "route";
         href: string;
-        localization: "pull" | "commit" | "pulls";
+        localization: "pull" | "commit" | "pulls" | "issue" | "issues";
         /** The pull request or stack a `pull` route opens, for a page that opens it in place. */
         pull: Readonly<{
           number: number;
           tab: "" | "files" | "checks" | "changes";
           file: string;
           stack: boolean;
+        }> | null;
+        /** The issue an `issue` route opens, for a page or link card that names it. */
+        issue?: Readonly<{
+          number: number;
+          fragment: string;
         }> | null;
       }>
     | Readonly<{ kind: "external"; url: string }>;
@@ -5036,14 +5047,16 @@ declare global {
         target: MetabrowserNavigationTarget;
       }>
     | Readonly<{ kind: "pulls" }>
+    | Readonly<{ kind: "issue"; number: number }>
+    | Readonly<{ kind: "issues" }>
     /** A page on another site: its `http` or `https` address, and the host it goes to. */
     | Readonly<{ kind: "external"; url: string; host: string }>;
 
   /** A provider's answer for a subject: text and measurements, never markup. */
   type MetabrowserLinkPreview = Readonly<{
     title?: string;
-    /** A pull request's state, which only its metadata can say. */
-    state?: "open" | "closed" | "merged" | "draft";
+    /** A pull request's or issue's state, which only its metadata can say. */
+    state?: "open" | "closed" | "merged" | "draft" | "completed" | "not_planned";
     detail?: string;
     bytes?: number;
     /** Last modification or commit time, in epoch seconds. */
@@ -6337,6 +6350,7 @@ declare global {
   type MetabrowserPluginAssets = PluginAssets;
   type MetabrowserAgentLogRenderers = AgentLogRenderers;
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
+  type MetabrowserGithubIssueStateIcon = NonNullable<GithubExports["issueStateIcon"]>;
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
   type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;

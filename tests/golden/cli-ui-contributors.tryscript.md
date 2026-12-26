@@ -172,6 +172,10 @@ $ node tests/dom/contributors-session.js
           "#42:open:Ready to merge",
           "#41:merged:none"
         ],
+        "recentIssues": [
+          "#101:open:/issue/101"
+        ],
+        "issueMetricTotal": 2,
         "unsafeWebsiteRejected": true
       },
       "overviewTopMerged": {

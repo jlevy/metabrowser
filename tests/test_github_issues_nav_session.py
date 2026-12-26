@@ -59,6 +59,36 @@ def test_issues_nav_and_state_browserless_session() -> None:
     assert "onDisabled" in payload["navLog"]
 
 
+def test_issue_route_same_page_hash_navigation_activates_without_remounting() -> None:
+    script = (
+        "const fs = require('node:fs');\n"
+        "const vm = require('node:vm');\n"
+        "const ctx = { window: {} };\n"
+        "ctx.window = ctx;\n"
+        f"vm.runInNewContext(fs.readFileSync({json.dumps(str(REPO_ROOT / 'src/metabrowser/static/issue-route.js'))}, 'utf8'), ctx);\n"
+        "(async () => {\n"
+        "  let claims = 0, mounts = 0, activates = 0, disposes = 0, path = '/issue/101';\n"
+        "  const host = ctx.MetabrowserIssueRoute.createIssuePageHost({\n"
+        "    claim: () => ++claims,\n"
+        "    isCurrent: (c) => c === claims,\n"
+        "    mount: async () => { mounts++; return { activate: () => activates++, dispose: () => disposes++ }; },\n"
+        "    mountList: async () => ({}),\n"
+        "    pathname: () => path,\n"
+        "    pushHref: (h) => { path = h; },\n"
+        "    replaceHref: (h) => { path = h; },\n"
+        "  });\n"
+        "  await host.show({ number: 101 });\n"
+        "  await host.show({ number: 101 });\n"
+        "  await host.open({ number: 101 });\n"
+        "  host.onHistory('/issue/101', false);\n"
+        "  process.stdout.write(JSON.stringify({ mounts, activates, disposes }));\n"
+        "})();\n"
+    )
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"mounts": 1, "activates": 3, "disposes": 0}
+
+
 def test_plain_folder_shell_omits_issues_tab_and_script(tmp_path: Path) -> None:
     folder = tmp_path / "plain"
     folder.mkdir()

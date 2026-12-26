@@ -302,7 +302,7 @@ status: 200
   "fetched_at": "[TIMESTAMP]",
   "record_revision": "b997413071c652fd12ab7515d41df0da6bc3e3c05b422cdb6ff3e77e2a6e5d12",
   "part": "body",
-  "html": "\n<div><div><p>Add a read-only <strong>Issues</strong> tab alongside Pulls.</p>\n<p>Tracks #99 and pull request #7.</p></div></div>",
+  "html": "\n<div><div><p>Add a read-only <strong>Issues</strong> tab alongside Pulls.</p>\n<p>Tracks <a href=\"https://github.com/octo/demo/issues/99\" target=\"_blank\" rel=\"noopener noreferrer\">#99</a> and pull request <a href=\"https://github.com/octo/demo/issues/7\" target=\"_blank\" rel=\"noopener noreferrer\">#7</a>.</p></div></div>",
   "assets": {
     "schema_version": "kpress-asset-manifest-v2",
     "assets": [

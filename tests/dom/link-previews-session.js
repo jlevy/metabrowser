@@ -291,6 +291,9 @@ function createPage(options = {}) {
     pullStateIcon: (state, { named }) => ({
       outerHTML: `<span class="github-pull-state-icon" data-state="${state}"${named === false ? ' aria-hidden="true"' : ""}><svg data-glyph="${state}"></svg></span>`,
     }),
+    issueStateIcon: (state, { named }) => ({
+      outerHTML: `<span class="github-issue-state-icon" data-state="${state}"${named === false ? ' aria-hidden="true"' : ""}><svg data-glyph="${state}"></svg></span>`,
+    }),
   };
   const mb = {
     repository: {
@@ -313,9 +316,11 @@ function createPage(options = {}) {
     // neutral pull request glyph.
     decorateExternalLink(anchor, decoration = {}) {
       const node = new FakeElement("span");
+      const href = anchor.getAttribute("href") ?? "";
+      const fallbackGlyph = href.includes("/issues/") ? "issue" : "pull";
       node.innerHTML = decoration.icon
         ? decoration.icon.outerHTML
-        : '<svg data-glyph="pull"></svg>';
+        : `<svg data-glyph="${fallbackGlyph}"></svg>`;
       anchor.append(node);
       return anchor;
     },
@@ -539,6 +544,8 @@ function subjects() {
   }
   read("a commit", local(`/commit/${COMMIT}`, checkout, folder), "filesystem");
   read("the pull request list", local("/pulls", checkout, folder), "filesystem");
+  read("an issue", local("/issues/3", checkout, folder), "filesystem");
+  read("the issues list", local("/issues", checkout, folder), "filesystem");
   read("a file on the served branch", local("/blob/main/docs/guide.md", checkout, folder));
   read("a file at the served commit", local(`/blob/${SERVED}/docs/guide.md`, checkout, folder));
   read("a folder on the served branch", local("/tree/main/docs", checkout, folder));
@@ -827,7 +834,20 @@ function cards(page) {
     );
     rows.push({ label: name, ...options, text: lines(html) });
   }
-  const invalid = previews.card({ kind: "issue", number: 1 }, null, {});
+  const issue = { kind: "issue", number: 101 };
+  const issueHtml = previews.card(
+    issue,
+    { title: "Track issue views", state: "open" },
+    { linkText: "#101" },
+  );
+  rows.push({
+    label: "an issue",
+    linkText: "#101",
+    preview: { title: "Track issue views", state: "open" },
+    html: issueHtml,
+    text: lines(issueHtml),
+  });
+  const invalid = previews.card({ kind: "discussion", number: 1 }, null, {});
   assert(invalid === "", "a card was drawn for something that is not a subject");
   rows.push({ label: "not a subject", html: invalid });
   return rows;

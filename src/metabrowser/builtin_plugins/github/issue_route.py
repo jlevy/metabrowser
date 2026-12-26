@@ -26,7 +26,7 @@ from typing import Any, Final, Literal, NotRequired, TypedDict
 from weakref import WeakKeyDictionary
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, issues
+from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, issues, pull_list_route
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.issue_catalog import issue_catalog_member
 from metabrowser.builtin_plugins.github.issue_freshness import (
@@ -50,7 +50,6 @@ from metabrowser.builtin_plugins.github.pull_freshness import VerifiedBy
 from metabrowser.builtin_plugins.github.pull_labels import LabelEntry, labels_for, labels_job_key
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository, rate_limit_holds
 from metabrowser.builtin_plugins.github.pull_list_probe import list_probe
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, RecordAbsence
 from metabrowser.builtin_plugins.github.pull_route import VERIFIED_HEADER
 from metabrowser.builtin_plugins.github.refresh_metrics import RefreshTiming
@@ -302,7 +301,7 @@ class IssueView:
 def issue_view(app: Any, number: int) -> IssueView:
     """Inspect in-memory state for issue *number* on the event loop."""
 
-    repository = served_repository(app)
+    repository = pull_list_route.served_repository(app)
     coordinator = refresh_coordinator(app)
     if repository is None:
         return IssueView(number=number, repository=None, coordinator=coordinator, refreshing=False)

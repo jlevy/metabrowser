@@ -3979,7 +3979,7 @@ class GithubActivityUpdateSource:
                             at=at_s,
                             kind=issue_kind,
                             title=ev.title or f"Issue #{ev.number}",
-                            href=ev.url or "/view/",
+                            href=f"/issue/{ev.number}",
                             actor=ev.actor,
                             clumping=False,
                             detail={
@@ -4010,6 +4010,11 @@ class GithubActivityUpdateSource:
                         subj = Reference(type="pull-request", id=str(ev.number))
                         c_kind = "comment"
                         c_href = f"/pull/{ev.number}"
+                        m_href = (
+                            f"/pull/{ev.number}#issuecomment-{ev.comment_id}"
+                            if ev.comment_id
+                            else c_href
+                        )
                         c_title = ev.title or f"Pull request #{ev.number}"
                         u_title = (
                             f"Comments on #{ev.number}: {ev.title}"
@@ -4019,7 +4024,12 @@ class GithubActivityUpdateSource:
                     else:
                         subj = Reference(type="issue", id=str(ev.number))
                         c_kind = "issue-comment"
-                        c_href = ev.url or "/view/"
+                        c_href = f"/issue/{ev.number}"
+                        m_href = (
+                            f"/issue/{ev.number}#issuecomment-{ev.comment_id}"
+                            if ev.comment_id
+                            else c_href
+                        )
                         c_title = ev.title or f"Issue #{ev.number}"
                         u_title = (
                             f"Comments on issue #{ev.number}: {ev.title}"
@@ -4044,7 +4054,7 @@ class GithubActivityUpdateSource:
                             member_summary=ObjectHeader(
                                 type="event",
                                 id=comment_ref_id,
-                                href=ev.url or c_href,
+                                href=m_href,
                                 title=f"Comment by {actor_label}",
                                 updated_at=ev.timestamp,
                                 actor=ev.actor,
