@@ -1580,6 +1580,7 @@ null when nothing names it.
   attempt behind that failed.
   While `ConnectivityCoordinator` holds `api.github.com` offline, an automatic ask waits
   for its next probe and a reader’s own goes through.
+  The issue prefetch lane drops its queue in both (`deferred:offline`).
 
 ## Unanswered Requests
 

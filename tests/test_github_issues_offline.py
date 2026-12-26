@@ -79,6 +79,21 @@ class Stand:
             found[name] = (body["state"], body["last_refresh"])
         return found
 
+    def prefetch(self, *numbers: int) -> tuple[list[tuple[int, str]], int]:
+        """What came of fetching *numbers* ahead of their reader, and the hour's count."""
+        route = "/api/plugin/github/issues-prefetch"
+        answer = self.client.post(route, json={"records": numbers}, headers=_JSON).json()
+        assert answer["prefetch"] == "started", answer
+        known, deadline = len(answer["lane"]["recent"]), time.monotonic() + 15
+        # Between taking an issue and starting its job the lane reads as idle.
+        while (lane := self.client.get(route).json())["state"] == "running" or len(
+            lane["recent"]
+        ) == known:
+            assert time.monotonic() < deadline, "the prefetch did not end"
+            time.sleep(0.02)
+        came = [(each["number"], each["outcome"]) for each in lane["recent"][known:]]
+        return came, lane["caps"]["records_used_hour"]
+
 
 @pytest.fixture
 def stand(pull_origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Stand]:
@@ -134,6 +149,16 @@ def test_work_offline_what_is_saved_keeps_its_last_refresh(stand: Stand) -> None
     stand.work_offline(False)
     assert stand.ask("issues-refresh") == "started"
     assert stand.ask("issue-refresh", number=_ISSUE) == "started"
+
+
+def test_work_offline_no_visible_issue_is_fetched_ahead(stand: Stand) -> None:
+    stand.work_offline(True)
+    assert stand.prefetch(_ISSUE, 102) == ([(_ISSUE, "deferred:offline")], 0)
+    assert stand.says()["issue"] == ("absent", None)
+
+    stand.work_offline(False)
+    assert stand.prefetch(_ISSUE) == ([(_ISSUE, "refreshed:started")], 1)
+    assert stand.says()["issue"][1]["outcome"] == "succeeded"
 
 
 def test_an_outage_holds_automatic_asks_and_not_the_readers(stand: Stand) -> None:
