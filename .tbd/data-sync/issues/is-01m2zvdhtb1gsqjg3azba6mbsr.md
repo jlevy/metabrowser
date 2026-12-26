@@ -5,8 +5,12 @@ title: Optional cleanup of local PR-sizing shortcut copies
 kind: task
 status: in_progress
 priority: 4
-version: 8
+version: 9
 spec_path: null
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1248
+    at: 2026-12-26T13:39:19.047Z
 delegate: antigravity-fe959989@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +18,7 @@ parent_id: is-01m03tqjzm7j6qkxjeath5qe0d
 hold: null
 hold_until: null
 created_at: 2026-09-20T16:47:01.961Z
-updated_at: 2026-12-26T13:25:20.023Z
+updated_at: 2026-12-26T13:39:19.049Z
 started_at: 2026-09-23T00:38:14.508Z
 ---
 Optional maintenance. PR #219 (merged 2026-10-26) added local PR-sizing shortcut guidance as doc forks under .tbd/doc-forks/base/shortcut/ and docs/tbd/shortcuts/. tbd v0.10.0 (2026-10-02) and v0.11.0 (2026-11-09) were released after upstream tbd PR #316 merged (2026-09-20): compare the shipped shortcuts with the local copies and remove duplicates where the text is equivalent. Not a prerequisite for any feature work, testing, landing, or release.
