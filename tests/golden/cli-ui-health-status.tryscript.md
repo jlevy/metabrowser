@@ -164,7 +164,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "local",
-          "height": 0.333,
+          "height": 0.25,
           "bytesIn": 2048,
           "bytesOut": 0,
           "shares": {
@@ -176,7 +176,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "git_sync",
-          "height": 0.333,
+          "height": 0.25,
           "bytesIn": 16384,
           "bytesOut": 512,
           "shares": {
@@ -188,7 +188,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "api",
-          "height": 0.444,
+          "height": 0.333,
           "bytesIn": 65536,
           "bytesOut": 4096,
           "shares": {
@@ -200,7 +200,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "error",
-          "height": 0.333,
+          "height": 0.25,
           "bytesIn": 0,
           "bytesOut": 0,
           "shares": {
@@ -371,12 +371,12 @@ $ node tests/dom/health-status-session.js
             "mode": "discrete",
             "sliceMode": "fixed",
             "totalOps": 12,
-            "bricks": 9,
-            "overflow": true,
-            "heightPx": 43,
-            "local": 2,
-            "gitSync": 2,
-            "api": 3,
+            "bricks": 12,
+            "overflow": false,
+            "heightPx": 58,
+            "local": 3,
+            "gitSync": 3,
+            "api": 4,
             "error": 2
           }
         },
@@ -397,12 +397,12 @@ $ node tests/dom/health-status-session.js
             "mode": "discrete",
             "sliceMode": "fixed",
             "totalOps": 25,
-            "bricks": 9,
+            "bricks": 12,
             "overflow": true,
-            "heightPx": 43,
+            "heightPx": 58,
             "local": 2,
-            "gitSync": 2,
-            "api": 5,
+            "gitSync": 3,
+            "api": 7,
             "error": 0
           }
         },
@@ -423,10 +423,10 @@ $ node tests/dom/health-status-session.js
             "mode": "discrete",
             "sliceMode": "fixed",
             "totalOps": 30,
-            "bricks": 9,
+            "bricks": 12,
             "overflow": true,
-            "heightPx": 43,
-            "local": 6,
+            "heightPx": 58,
+            "local": 9,
             "gitSync": 1,
             "api": 1,
             "error": 1
@@ -497,10 +497,47 @@ $ node tests/dom/health-status-session.js
           "api",
           "error",
           "local",
+          "local",
           "git_sync",
+          "api",
+          "api",
           "api"
         ],
         []
+      ],
+      "popoverCapacitySteps": [
+        {
+          "peak": 4,
+          "cap": 12
+        },
+        {
+          "peak": 12,
+          "cap": 12
+        },
+        {
+          "peak": 13,
+          "cap": 16
+        },
+        {
+          "peak": 8,
+          "cap": 16
+        },
+        {
+          "peak": 17,
+          "cap": 20
+        },
+        {
+          "peak": 22,
+          "cap": 24
+        },
+        {
+          "peak": 5,
+          "cap": 24
+        },
+        {
+          "peak": 60,
+          "cap": 24
+        }
       ],
       "onlineSummary": {
         "totalLocal": 5,

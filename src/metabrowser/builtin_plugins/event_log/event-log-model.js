@@ -419,13 +419,23 @@ export function flatten(state) {
 }
 
 /**
+ * Whether *row* is still actively running: an unfinished span or an open browser report.
+ *
+ * @param {EventRow} row
+ * @returns {boolean}
+ */
+export function isRowRunning(row) {
+  return row.state === "unfinished" || (row.type === "report" && row.event === "open");
+}
+
+/**
  * The paint of an outcome: the word a row's mark is named by.
  *
  * @param {EventRow} row
  * @returns {"ok" | "failed" | "quiet" | "unfinished" | "none"}
  */
 export function outcomeTone(row) {
-  if (row.state === "unfinished") {
+  if (isRowRunning(row)) {
     return "unfinished";
   }
   switch (row.outcome) {
@@ -645,7 +655,7 @@ export function statusFilterLabel(outcome) {
  * @returns {string}
  */
 export function compactOutcomeLabel(row) {
-  if (row.state === "unfinished" || (row.type === "report" && row.event === "open")) {
+  if (isRowRunning(row)) {
     return "running";
   }
   if (row.outcome === null || row.outcome === "ok") {

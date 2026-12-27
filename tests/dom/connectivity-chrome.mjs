@@ -1295,9 +1295,10 @@ try {
     },
   );
 
-  // Verify additive fixed-height 2 px request bricks (1, 3, 7, 12, and 30-request bars,
-  // plus byte-only bucket and live bar) with exact 1 px gaps, zero unsubdivided solid bars,
-  // data-overflow="true" on saturated bursts, and exact integer widths across all 24 columns.
+  // Verify uniform fixed-height 3 px request bricks with 2 px gaps, zero thin 1 px top
+  // overflow slivers, monotonic high-water-mark max stack size (starting at 12 bricks = 58 px,
+  // stepping up cleanly 12 -> 16 -> 24 and holding steady when traffic subsides, capping
+  // safely at 24 bricks = 118 px for extreme bursts), and exact integer widths across all 24 columns.
   const tickVerification = await evaluate(`(async () => {
     const net = window.MetabrowserNetworkStatus;
     const monitor = net.monitor;
@@ -1308,38 +1309,6 @@ try {
     const raf = () => new Promise((r) => requestAnimationFrame(r));
     const headSlot = 50000;
     const nowMs = performance.now();
-    // Trailing 6 history buckets: byte-only, 1 req, 3 req (2 API + 1 Local),
-    // 7 req (3 API + 2 Git Sync + 2 Local), 12 req (all 4 cats),
-    // 30 req skewed burst (1 API + 1 Git Sync + 1 Error + 27 Local),
-    // plus live bucket: 5 req (3 API + 2 Local).
-    conveyor.ingest({
-      buckets: [
-        [0, 0, 0, 0, 4096, 0],
-        [1, 0, 0, 0, 512, 0],
-        [2, 0, 0, 1, 4096, 512],
-        [3, 2, 0, 2, 8192, 1024],
-        [4, 3, 2, 3, 16384, 2048],
-        [1, 1, 1, 27, 65536, 4096],
-        [3, 0, 0, 2, 8192, 1024],
-      ],
-      bucketS: 5,
-      headSlot,
-      slotOffsetMs: 0,
-      receivedAtMs: nowMs,
-      inFlight: { api: 0, git_sync: 0, local: 0 },
-      refreshing: false,
-    });
-    await raf();
-    await raf();
-    // Wait for any live-bar height transition (140 ms) to finish cleanly.
-    for (
-      let tick = 0;
-      tick < 40 && document.getAnimations().some((a) => a instanceof CSSTransition);
-      tick += 1
-    ) {
-      await raf();
-    }
-    await raf();
 
     const inspectBar = (bar) => {
       const barRect = bar.getBoundingClientRect();
@@ -1362,6 +1331,7 @@ try {
         mode: bar.dataset.ticks || "",
         overflow: bar.dataset.overflow || "",
         kind: bar.dataset.kind || "",
+        boxShadow: getComputedStyle(bar).boxShadow,
         barWidth: Math.round(barRect.width * 100) / 100,
         barHeight: Math.round(barRect.height * 100) / 100,
         tickCount: ticks.length,
@@ -1372,50 +1342,173 @@ try {
       };
     };
 
+    // Part A: Live popover & header meter bricks across 1/3/7/12/30-req bursts (while net.panel is open).
+    const wideMeter = panel.querySelector(".network-status-meter-wide");
     const wideHistory = [...panel.querySelectorAll(".network-status-meter-wide .nav-network-tape .nav-network-bar")];
     const wideLive = panel.querySelector(".network-status-meter-wide .nav-network-bar-live");
     const headerHistory = [...btn.querySelectorAll(".nav-network-meter .nav-network-tape .nav-network-bar")];
     const wideViewport = panel.querySelector(".network-status-meter-wide .nav-network-tape-viewport");
     const headerViewport = btn.querySelector(".nav-network-meter .nav-network-tape-viewport");
     const headerVpCs = getComputedStyle(headerViewport);
+
+    conveyor.ingest({
+      buckets: [
+        [0, 0, 0, 0, 4096, 0],
+        [1, 0, 0, 0, 512, 0],
+        [2, 0, 0, 1, 4096, 512],
+        [3, 2, 0, 2, 8192, 1024],
+        [4, 3, 2, 3, 16384, 2048],
+        [1, 1, 1, 27, 65536, 4096],
+        [3, 0, 0, 2, 8192, 1024],
+      ],
+      bucketS: 5,
+      headSlot,
+      slotOffsetMs: 0,
+      receivedAtMs: nowMs,
+      inFlight: { api: 0, git_sync: 0, local: 0 },
+      refreshing: false,
+    });
+    await raf();
+    await raf();
+
     const wideWidths = [...wideHistory, wideLive].map(
       (bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100,
     );
     const wideViewportRect = wideViewport.getBoundingClientRect();
+    const liveWideMaxTicks = Number(wideMeter.dataset.maxTicks || "0");
+    const liveWideTrackHeightPx = Math.round(wideViewportRect.height * 10) / 10;
+    const liveHeaderTrackHeightPx =
+      Math.round(
+        (headerViewport.getBoundingClientRect().height -
+          parseFloat(headerVpCs.paddingTop) -
+          parseFloat(headerVpCs.paddingBottom)) *
+          10,
+      ) / 10;
+    const livePopover = {
+      bytesOnly: inspectBar(wideHistory.at(-6)),
+      req1: inspectBar(wideHistory.at(-5)),
+      req3: inspectBar(wideHistory.at(-4)),
+      req7: inspectBar(wideHistory.at(-3)),
+      req12: inspectBar(wideHistory.at(-2)),
+      req30: inspectBar(wideHistory.at(-1)),
+      live5: inspectBar(wideLive),
+    };
+    const liveHeader = {
+      bytesOnly: inspectBar(headerHistory.at(-6)),
+      req1: inspectBar(headerHistory.at(-5)),
+      req3: inspectBar(headerHistory.at(-4)),
+      req7: inspectBar(headerHistory.at(-3)),
+      req12: inspectBar(headerHistory.at(-2)),
+      req30: inspectBar(headerHistory.at(-1)),
+    };
+
+    // Part B: Fresh isolated popover instance in real Chrome CSS/DOM verifies monotonic
+    // capacity stepping from clean 12-brick default (58 px) -> 16 (78 px) -> held 16 -> 24 (118 px).
+    const freshBtn = document.createElement("button");
+    freshBtn.type = "button";
+    freshBtn.className = "icon-btn nav-network-btn";
+    freshBtn.innerHTML = '<span class="nav-network-meter"></span><span class="nav-network-icon"></span>';
+    freshBtn.style.cssText = "position:fixed;top:0;right:0;opacity:0;pointer-events:none";
+    document.body.append(freshBtn);
+    const savedController = window.MetabrowserNetworkStatus;
+    const fresh = window.MetabrowserHealthStatus.mountNetworkStatusControl({
+      doc: document,
+      win: window,
+      button: freshBtn,
+      fetch: async () => new Response(JSON.stringify({ ok: true, status: "ok", activity: { buckets: [], bucket_s: 5, head_slot: 100, slot_offset_ms: 0 } }), { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    window.MetabrowserNetworkStatus = savedController;
+    fresh.monitor.stop();
+    fresh.open();
+    await raf();
+    await raf();
+    const freshWide = fresh.panel.querySelector(".network-status-meter-wide");
+    const freshVp = freshWide.querySelector(".nav-network-tape-viewport");
+    const freshBars = [...freshWide.querySelectorAll(".nav-network-tape .nav-network-bar")];
+    const readFresh = () => ({
+      maxTicks: Number(freshWide.dataset.maxTicks || "0"),
+      trackPx: Math.round(freshVp.getBoundingClientRect().height * 10) / 10,
+      originTopPx: Math.round(freshVp.getBoundingClientRect().top * 100) / 100,
+      originBottomPx: Math.round(freshVp.getBoundingClientRect().bottom * 100) / 100,
+      lastBar: inspectBar(freshBars.at(-1)),
+    });
+    const freshNow = performance.now();
+    fresh.conveyor.ingest({
+      buckets: [[4, 3, 2, 3, 16384, 2048], [0, 0, 0, 0, 0, 0]],
+      bucketS: 5,
+      headSlot: 1000,
+      slotOffsetMs: 0,
+      receivedAtMs: freshNow,
+    });
+    await raf();
+    await raf();
+    const freshAt12 = readFresh();
+    fresh.conveyor.ingest({
+      buckets: [[5, 4, 2, 4, 16384, 2048], [0, 0, 0, 0, 0, 0]],
+      bucketS: 5,
+      headSlot: 1001,
+      slotOffsetMs: 0,
+      receivedAtMs: freshNow + 100,
+    });
+    await raf();
+    await raf();
+    const freshAt15 = readFresh();
+    fresh.conveyor.ingest({
+      buckets: [[1, 0, 0, 2, 1024, 256], [0, 0, 0, 0, 0, 0]],
+      bucketS: 5,
+      headSlot: 1002,
+      slotOffsetMs: 0,
+      receivedAtMs: freshNow + 200,
+    });
+    await raf();
+    await raf();
+    const freshHeldAt16 = readFresh();
+    fresh.conveyor.ingest({
+      buckets: [[6, 5, 2, 9, 32768, 4096], [0, 0, 0, 0, 0, 0]],
+      bucketS: 5,
+      headSlot: 1003,
+      slotOffsetMs: 0,
+      receivedAtMs: freshNow + 300,
+    });
+    await raf();
+    await raf();
+    const freshAt22 = readFresh();
+    fresh.conveyor.ingest({
+      buckets: [[2, 2, 1, 45, 90000, 4096], [0, 0, 0, 0, 0, 0]],
+      bucketS: 5,
+      headSlot: 1004,
+      slotOffsetMs: 0,
+      receivedAtMs: freshNow + 400,
+    });
+    await raf();
+    await raf();
+    const freshAt50 = readFresh();
+    fresh.dispose();
+    freshBtn.remove();
+    window.MetabrowserNetworkStatus = savedController;
+
+    // Reopen the main popover cleanly for subsequent live-order and polish checks.
+    net.open();
+    await raf();
+    await raf();
+
     const result = {
-      wideTrackHeightPx: Math.round(wideViewportRect.height * 10) / 10,
-      wideOriginTopPx: Math.round(wideViewportRect.top * 100) / 100,
-      wideOriginBottomPx: Math.round(wideViewportRect.bottom * 100) / 100,
-      headerTrackHeightPx:
-        Math.round(
-          (headerViewport.getBoundingClientRect().height -
-            parseFloat(headerVpCs.paddingTop) -
-            parseFloat(headerVpCs.paddingBottom)) *
-            10,
-        ) / 10,
+      freshAt12,
+      freshAt15,
+      freshHeldAt16,
+      freshAt22,
+      freshAt50,
+      wideMaxTicks: liveWideMaxTicks,
+      wideTrackHeightPx: liveWideTrackHeightPx,
+      headerTrackHeightPx: liveHeaderTrackHeightPx,
       wideColumnWidths: {
         count: wideWidths.length,
         minW: Math.min(...wideWidths),
         maxW: Math.max(...wideWidths),
         allIntegers: wideWidths.every((w) => Math.abs(w - Math.round(w)) <= 0.01),
       },
-      popover: {
-        bytesOnly: inspectBar(wideHistory.at(-6)),
-        req1: inspectBar(wideHistory.at(-5)),
-        req3: inspectBar(wideHistory.at(-4)),
-        req7: inspectBar(wideHistory.at(-3)),
-        req12: inspectBar(wideHistory.at(-2)),
-        req30: inspectBar(wideHistory.at(-1)),
-        live5: inspectBar(wideLive),
-      },
-      header: {
-        bytesOnly: inspectBar(headerHistory.at(-6)),
-        req1: inspectBar(headerHistory.at(-5)),
-        req3: inspectBar(headerHistory.at(-4)),
-        req7: inspectBar(headerHistory.at(-3)),
-        req12: inspectBar(headerHistory.at(-2)),
-        req30: inspectBar(headerHistory.at(-1)),
-      },
+      popover: livePopover,
+      header: liveHeader,
     };
     monitor.start();
     await monitor.pollNow();
@@ -1438,6 +1531,7 @@ try {
     return (
       bar.mode === "discrete" &&
       bar.overflow === (expectedOverflow ? "true" : "false") &&
+      bar.boxShadow === "none" &&
       bar.tickCount === expectedCount &&
       Math.abs(bar.barHeight - expectedHeight) <= BRICK_TOL_PX &&
       Math.abs(bar.minTickHeight - expectedBrick) <= BRICK_TOL_PX &&
@@ -1447,13 +1541,31 @@ try {
     );
   };
   check(
-    "MenuMeters fixed bricks (popover): 46 px integer-aligned track; 1/3/7/12/30-req, live-5, and byte-only bars all render exact 3.0 px bricks with 2.0 px gaps, zero solid slabs, data-overflow on 12/30-req (9 bricks across all 4 categories), and exact integer widths across all 24 columns",
-    Math.abs(tickVerification.wideTrackHeightPx - 46) <= TOLERANCE_PX &&
-      Math.abs(tickVerification.wideOriginTopPx - Math.round(tickVerification.wideOriginTopPx)) <=
-        0.01 &&
+    "MenuMeters fixed bricks (popover): 12-brick (58 px) default track steps up monotonically 12 -> 16 (78 px) -> held 16 -> 24 (118 px) without truncating slices, caps safely at 24 (118 px) for 30/50-req bursts, paints zero 1 px overflow slivers, and keeps exact integer widths across all 24 columns",
+    tickVerification.freshAt12.maxTicks === 12 &&
+      Math.abs(tickVerification.freshAt12.trackPx - 58) <= TOLERANCE_PX &&
       Math.abs(
-        tickVerification.wideOriginBottomPx - Math.round(tickVerification.wideOriginBottomPx),
+        tickVerification.freshAt12.originTopPx - Math.round(tickVerification.freshAt12.originTopPx),
       ) <= 0.01 &&
+      Math.abs(
+        tickVerification.freshAt12.originBottomPx -
+          Math.round(tickVerification.freshAt12.originBottomPx),
+      ) <= 0.01 &&
+      fixedBricks(tickVerification.freshAt12.lastBar, 12, false, 4, 3, 2) &&
+      tickVerification.freshAt15.maxTicks === 16 &&
+      Math.abs(tickVerification.freshAt15.trackPx - 78) <= TOLERANCE_PX &&
+      fixedBricks(tickVerification.freshAt15.lastBar, 15, false, 4, 3, 2) &&
+      tickVerification.freshHeldAt16.maxTicks === 16 &&
+      Math.abs(tickVerification.freshHeldAt16.trackPx - 78) <= TOLERANCE_PX &&
+      fixedBricks(tickVerification.freshHeldAt16.lastBar, 3, false, 2, 3, 2) &&
+      tickVerification.freshAt22.maxTicks === 24 &&
+      Math.abs(tickVerification.freshAt22.trackPx - 118) <= TOLERANCE_PX &&
+      fixedBricks(tickVerification.freshAt22.lastBar, 22, false, 4, 3, 2) &&
+      tickVerification.freshAt50.maxTicks === 24 &&
+      Math.abs(tickVerification.freshAt50.trackPx - 118) <= TOLERANCE_PX &&
+      fixedBricks(tickVerification.freshAt50.lastBar, 24, true, 4, 3, 2) &&
+      tickVerification.wideMaxTicks === 24 &&
+      Math.abs(tickVerification.wideTrackHeightPx - 118) <= TOLERANCE_PX &&
       tickVerification.wideColumnWidths.count === 24 &&
       tickVerification.wideColumnWidths.allIntegers &&
       tickVerification.wideColumnWidths.maxW - tickVerification.wideColumnWidths.minW === 0 &&
@@ -1461,13 +1573,13 @@ try {
       fixedBricks(tickVerification.popover.req1, 1, false, 1, 3, 2) &&
       fixedBricks(tickVerification.popover.req3, 3, false, 2, 3, 2) &&
       fixedBricks(tickVerification.popover.req7, 7, false, 3, 3, 2) &&
-      fixedBricks(tickVerification.popover.req12, 9, true, 4, 3, 2) &&
-      fixedBricks(tickVerification.popover.req30, 9, true, 4, 3, 2) &&
+      fixedBricks(tickVerification.popover.req12, 12, false, 4, 3, 2) &&
+      fixedBricks(tickVerification.popover.req30, 24, true, 4, 3, 2) &&
       fixedBricks(tickVerification.popover.live5, 5, false, 2, 3, 2),
     tickVerification,
   );
   check(
-    "MenuMeters contiguous bars (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars render pure contiguous 2.0 px slices with 0.0 px vertical gaps and cap at 7 slices (data-overflow on 12/30-req)",
+    "MenuMeters contiguous bars (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars render pure contiguous 2.0 px slices with 0.0 px vertical gaps, cap at 7 slices, and paint zero 1 px overflow slivers",
     Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
       fixedBricks(tickVerification.header.bytesOnly, 1, false, 1, 2, 0) &&
       fixedBricks(tickVerification.header.req1, 1, false, 1, 2, 0) &&
@@ -1619,10 +1731,16 @@ try {
       },
     });
     const ghStatValues = [...ghSlot.querySelectorAll(".network-status-gh-value")];
-    const ghMedianFast = ghStatValues.some((el) => el.classList.contains("latency-fast"));
-    const ghP95Slow = ghStatValues.some((el) => el.classList.contains("latency-slow"));
+    const ghMedianFast = ghStatValues.some(
+      (el) => el.classList.contains("latency-fast") && Number(getComputedStyle(el).fontWeight) === 400,
+    );
+    const ghP95Slow = ghStatValues.some(
+      (el) => el.classList.contains("latency-slow") && Number(getComputedStyle(el).fontWeight) >= 700,
+    );
     const ghLaneCells = [...ghSlot.querySelectorAll("tbody tr td:last-child")];
-    const ghLaneFast = ghLaneCells.some((el) => el.classList.contains("latency-fast"));
+    const ghLaneFast = ghLaneCells.some(
+      (el) => el.classList.contains("latency-fast") && Number(getComputedStyle(el).fontWeight) === 400,
+    );
     const ghLaneSlow = ghLaneCells.some(
       (el) => el.classList.contains("latency-slow") && Number(getComputedStyle(el).fontWeight) >= 700,
     );
@@ -2369,8 +2487,8 @@ try {
     { onlineSwatch: popoverHeaderVisuals.onlineSwatchColor, offlineVisualShift },
   );
 
-  // A5: Verify offline saturated overflow & normal discrete local bricks and offline local
-  // swatch stay visible in forced-colors: active (never overridden back to Canvas white-on-white).
+  // A5: Verify offline full-size discrete local bricks (both normal and hard-capped bursts) and
+  // offline local swatch stay visible in forced-colors: active with zero 1 px overflow sliver.
   await send("Emulation.setEmulatedMedia", {
     features: [{ name: "forced-colors", value: "active" }],
   });
@@ -2378,8 +2496,9 @@ try {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const { conveyor } = window.MetabrowserNetworkStatus;
     const buckets = Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]);
-    buckets[21] = [0, 0, 0, 20, 0, 0]; // saturated local burst (9 fixed 3 px bricks + overflow)
-    buckets[22] = [0, 0, 0, 3, 0, 0]; // unsaturated discrete local bar (3 fixed bricks)
+    buckets[20] = [0, 0, 0, 40, 0, 0]; // hard-capped burst (24 full 3 px bricks, no 1 px sliver)
+    buckets[21] = [0, 0, 0, 20, 0, 0]; // 20 full 3 px bricks without truncation
+    buckets[22] = [0, 0, 0, 3, 0, 0]; // 3 full 3 px bricks
     conveyor.ingest({ buckets, bucketS: 5, headSlot: 900, slotOffsetMs: 100 });
     await raf();
     const panel = document.getElementById("network-status-panel");
@@ -2387,7 +2506,8 @@ try {
     const headerMeter = document.querySelector("#nav-network-btn .nav-network-meter");
     const bars = wideMeter.querySelectorAll(".nav-network-tape .nav-network-bar");
     const headerOverflowBar = headerMeter?.querySelector('.nav-network-bar[data-overflow="true"]');
-    const overflowTicks = bars[21]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
+    const capTicks = bars[20]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
+    const twentyTicks = bars[21]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
     const discreteTick = bars[22]?.querySelector(".nav-network-seg-local .nav-network-tick");
     const offlineSwatch = panel.querySelector(".network-status-swatch-local");
     const bodyBg = getComputedStyle(document.body).backgroundColor;
@@ -2395,38 +2515,36 @@ try {
     return {
       forcedColorsMatches: window.matchMedia("(forced-colors: active)").matches,
       wideOffline: wideMeter.dataset.offline,
-      overflowMode: bars[21]?.dataset.ticks ?? null,
-      overflowFlag: bars[21]?.dataset.overflow ?? null,
-      overflowTickCount: overflowTicks.length,
-      overflowBoxShadow: bars[21] ? getComputedStyle(bars[21]).boxShadow : null,
+      capMode: bars[20]?.dataset.ticks ?? null,
+      capOverflowFlag: bars[20]?.dataset.overflow ?? null,
+      capTickCount: capTicks.length,
+      capBoxShadow: bars[20] ? getComputedStyle(bars[20]).boxShadow : null,
+      twentyTickCount: twentyTicks.length,
       headerOverflowBoxShadow: headerOverflowBar
         ? getComputedStyle(headerOverflowBar).boxShadow
         : null,
       discreteMode: bars[22]?.dataset.ticks ?? null,
       bodyBg,
       bodyText,
-      overflowTickBg: overflowTicks[0] ? getComputedStyle(overflowTicks[0]).backgroundColor : null,
+      capTickBg: capTicks[0] ? getComputedStyle(capTicks[0]).backgroundColor : null,
       discreteTickBg: discreteTick ? getComputedStyle(discreteTick).backgroundColor : null,
       offlineSwatchBg: offlineSwatch ? getComputedStyle(offlineSwatch).backgroundColor : null,
     };
   })()`);
   await send("Emulation.setEmulatedMedia", { features: [] });
   check(
-    "forced-colors offline: saturated overflow bricks, top overflow box-shadow cue, unsaturated discrete bricks, and offline local swatch all render in CanvasText (visible against Canvas)",
+    "forced-colors offline: hard-capped and normal discrete local bricks and offline local swatch render in CanvasText with zero 1 px overflow box-shadow slivers",
     forcedColorsOffline.forcedColorsMatches &&
       forcedColorsOffline.wideOffline === "true" &&
-      forcedColorsOffline.overflowMode === "discrete" &&
-      forcedColorsOffline.overflowFlag === "true" &&
-      forcedColorsOffline.overflowTickCount === 9 &&
-      forcedColorsOffline.overflowBoxShadow !== null &&
-      forcedColorsOffline.overflowBoxShadow !== "none" &&
-      forcedColorsOffline.overflowBoxShadow.includes(forcedColorsOffline.bodyText) &&
-      forcedColorsOffline.headerOverflowBoxShadow !== null &&
-      forcedColorsOffline.headerOverflowBoxShadow !== "none" &&
-      forcedColorsOffline.headerOverflowBoxShadow.includes(forcedColorsOffline.bodyText) &&
+      forcedColorsOffline.capMode === "discrete" &&
+      forcedColorsOffline.capOverflowFlag === "true" &&
+      forcedColorsOffline.capTickCount === 24 &&
+      forcedColorsOffline.capBoxShadow === "none" &&
+      forcedColorsOffline.twentyTickCount === 20 &&
+      forcedColorsOffline.headerOverflowBoxShadow === "none" &&
       forcedColorsOffline.discreteMode === "discrete" &&
-      forcedColorsOffline.overflowTickBg === forcedColorsOffline.bodyText &&
-      forcedColorsOffline.overflowTickBg !== forcedColorsOffline.bodyBg &&
+      forcedColorsOffline.capTickBg === forcedColorsOffline.bodyText &&
+      forcedColorsOffline.capTickBg !== forcedColorsOffline.bodyBg &&
       forcedColorsOffline.discreteTickBg === forcedColorsOffline.bodyText &&
       forcedColorsOffline.offlineSwatchBg === forcedColorsOffline.bodyText,
     forcedColorsOffline,

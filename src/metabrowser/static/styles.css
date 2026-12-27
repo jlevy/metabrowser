@@ -612,8 +612,6 @@
      13px, Source Sans 3's name ink centered about 0.55px above the file glyph.
      An additional half-pixel lift brings the two together (Chrome, 2026-12-03). */
   --nav-icon-lift: -0.5px;
-  /* Center heading glyphs on the capital band, above the full line-box center. */
-  --heading-icon-offset-y: var(--text-icon-offset-y);
   /* From a category's icon to its name in the heading (.category-icon): a tree row's
      gap from its file icon to its name, so the mark sits off the word as it does in a
      row, and a Group by heading's name lines up with its rows' names. */
@@ -1359,21 +1357,21 @@
   --meter-idle: oklch(86% 0.008 252);
   --meter-local: oklch(57% 0.024 205);
   --meter-git-sync: oklch(47% 0.205 305);
-  --meter-api: oklch(53% 0.175 255);
+  --meter-api: oklch(53% 0.172 255);
   --meter-error: oklch(55% 0.2 27.2);
   --meter-local-bg: oklch(94.5% 0.008 205);
   --meter-local-text: oklch(42% 0.022 205);
   --meter-git-sync-bg: oklch(94% 0.03 305);
   --meter-git-sync-text: oklch(45% 0.185 305);
   --meter-api-bg: oklch(93.8% 0.03 255);
-  --meter-api-text: oklch(45% 0.155 255);
-  --meter-bw-down-text: oklch(45% 0.13 220);
+  --meter-api-text: oklch(45% 0.146 255);
+  --meter-bw-down-text: oklch(45% 0.08 220);
   --meter-bw-up-text: oklch(46% 0.18 296);
   --meter-offline-local: oklch(53% 0.115 68);
-  --meter-offline-text: oklch(47% 0.12 68);
+  --meter-offline-text: oklch(47% 0.102 68);
   /* Running / in-progress status — warm orange-ish yellow (hue 82, 54.8° away from
      --status-error at hue 27.2 so active work never reads as an error). */
-  --status-running: oklch(62% 0.145 82);
+  --status-running: oklch(62% 0.125 82);
   /* Merged state (merged pull requests, merge commits): defined in the host stylesheet
      at GitHub's merged purple hue (296) so folder/core views and stacked commit timelines
      (`--chart-series-merge`) never depend on the lazy GitHub plugin stylesheet. */
@@ -1385,19 +1383,18 @@
      of these, themed and held to 4.5:1 on --bg by tests/test_design_vocabulary.py. */
   --status-success-text: oklch(51% 0.15 149.18);
   --status-warning-text: oklch(54% 0.17 50);
-  --status-running-text: oklch(50% 0.125 82);
   --status-error-text: oklch(55% 0.2 27.2);
 
   /* Latency spectrum — shared duration color coding (.latency-fast through .latency-slow,
      applied via metabrowser.latencyClass() in plugin-sdk-views.js). Fast work (< 50 ms)
      reads lighter and greener; slower tiers move through yellow-green and warm yellow to
      bold darker golden yellow (>= 1 s), never red (red is reserved for errors). Every stop
-     clears >= 4.5:1 on --bg, --sidebar-bg, --hover-bg, and --viz-surface-raised in both
-     themes (held by tests/test_design_vocabulary.py). */
+     stays inside sRGB gamut and clears >= 4.5:1 on --bg, --sidebar-bg, --hover-bg, and
+     --viz-surface-raised in both themes (held by tests/test_design_vocabulary.py). */
   --latency-fast: oklch(52% 0.115 152);
   --latency-normal: oklch(50% 0.11 124);
-  --latency-moderate: oklch(49% 0.11 94);
-  --latency-slow: oklch(44% 0.115 80);
+  --latency-moderate: oklch(49% 0.098 94);
+  --latency-slow: oklch(44% 0.09 80);
   /* The tint behind an added or removed line, in a diff or beside one. */
   --diff-add-row-bg: color-mix(in srgb, var(--status-success) 9%, transparent);
   --diff-del-row-bg: color-mix(in srgb, var(--status-error) 9%, transparent);
@@ -1822,7 +1819,6 @@
   --status-merged-text: oklch(76% 0.155 296);
   --status-success-text: oklch(72% 0.16 149.18);
   --status-warning-text: oklch(78% 0.15 50);
-  --status-running-text: oklch(83% 0.15 82);
   --status-error-text: oklch(72% 0.18 27.2);
   --latency-fast: oklch(75% 0.13 152);
   --latency-normal: oklch(78% 0.135 124);
@@ -1833,15 +1829,15 @@
   --meter-local: oklch(68% 0.024 205);
   --meter-git-sync: oklch(74% 0.165 305);
   --meter-api: oklch(72% 0.145 255);
-  --meter-error: oklch(72% 0.18 27.2);
+  --meter-error: oklch(72% 0.172 27.2);
   --meter-local-bg: oklch(31% 0.014 205);
   --meter-local-text: oklch(81% 0.022 205);
   --meter-git-sync-bg: oklch(31% 0.072 305);
-  --meter-git-sync-text: oklch(82% 0.145 305);
+  --meter-git-sync-text: oklch(82% 0.11 305);
   --meter-api-bg: oklch(32% 0.068 255);
-  --meter-api-text: oklch(80% 0.125 255);
+  --meter-api-text: oklch(80% 0.1 255);
   --meter-bw-down-text: oklch(76% 0.12 220);
-  --meter-bw-up-text: oklch(78% 0.15 296);
+  --meter-bw-up-text: oklch(78% 0.124 296);
   --meter-offline-local: oklch(76% 0.115 68);
   --meter-offline-text: oklch(78% 0.12 68);
   --badge-failed-bg: oklch(31% 0.07 12.1);
@@ -10081,12 +10077,15 @@ pre.metabrowser-source-lines.source-excerpt > code {
   --meter-history-count: 23;
   --meter-gap: 2px;
   --meter-bar-width: 19px;
+  /* Default initial track height holds 12 full 3 px bricks + 2 px gaps (58 px), raised
+     monotonically in integer steps by `health-status.js` whenever a larger burst arrives. */
+  --meter-track-height: 58px;
   position: relative;
   display: flex;
   align-items: stretch;
   justify-content: space-between;
   gap: 8px;
-  height: 50px;
+  height: calc(var(--meter-track-height) + 4px);
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -10191,17 +10190,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   background: transparent;
   gap: var(--meter-tick-gap);
 }
-/* Crisp 1 px top hairline cue when a bucket exceeds the track's fixed-brick cap — painted
-   outside the bar box so it never alters brick heights or causes layout shift. On the wide
-   popover chart, keep a clean 2 px gap above the top brick so the cap never fuses onto it. */
-.nav-network-bar[data-overflow="true"] {
-  box-shadow: 0 -1px 0 0 var(--muted);
-}
-.network-status-meter-wide .nav-network-bar[data-overflow="true"] {
-  box-shadow:
-    0 -2px 0 0 var(--viz-surface-raised),
-    0 -3px 0 0 var(--muted);
-}
 .network-status-meter-wide .nav-network-tape > .nav-network-bar {
   flex: none;
   width: var(--meter-bar-width);
@@ -10211,18 +10199,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
   width: var(--meter-bar-width);
   flex: none;
 }
-/* ONLY the popover's separated live accumulating bar animates height upward within the
-   current ACTIVITY_BUCKET_S bucket; rollover frames snap cleanly so no ghost bar lingers. */
-.nav-network-bar-live {
-  transition: height 140ms ease-out;
-}
-.nav-network-bar-live[data-rollover="true"] {
-  transition: none;
-}
 
 /* Stacked telemetry segments inside each bar (bottom -> top: Local -> Git Sync -> API -> Errors).
-   Each active category segment stacks fixed-height request bricks (`--meter-brick-height`)
-   separated by transparent `1 px` surface gaps (`--meter-tick-gap`). */
+   Each active category segment stacks uniform fixed-height request bricks (`--meter-brick-height`)
+   separated by transparent surface gaps (`--meter-tick-gap`), with no partial top sliver. */
 .nav-network-seg {
   display: none;
   width: 100%;
@@ -10653,6 +10633,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Preserve the shared latency weight contract on GitHub API summary stats so fast/normal/
+   moderate (< 1 s) latencies stay regular weight and only slow (>= 1 s) latencies bold. */
+.network-status-gh-value:is(.latency-fast, .latency-normal, .latency-moderate) {
+  font-weight: var(--weight-normal);
+}
 .network-status-gh-table {
   width: 100%;
   table-layout: fixed;
@@ -10755,18 +10740,6 @@ th.network-status-gh-cell:nth-child(5) {
   .network-status-meter-wide[data-offline="true"] .nav-network-tick-local {
     --meter-seg-fill: CanvasText;
   }
-  /* W3C Forced Colors Mode strips `box-shadow` to `none` unless `forced-color-adjust: none`
-     is opted in; child `.nav-network-tick` elements keep explicit `CanvasText` fills and
-     transparent gaps while restoring the 1 px top overflow cue. */
-  .nav-network-bar[data-overflow="true"] {
-    forced-color-adjust: none;
-    box-shadow: 0 -1px 0 0 CanvasText;
-  }
-  .network-status-meter-wide .nav-network-bar[data-overflow="true"] {
-    box-shadow:
-      0 -2px 0 0 Canvas,
-      0 -3px 0 0 CanvasText;
-  }
   .nav-network-tick,
   .network-status-swatch-local,
   .network-status-swatch-git-sync,
@@ -10782,10 +10755,6 @@ th.network-status-gh-cell:nth-child(5) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nav-network-bar,
-  .nav-network-bar-live {
-    transition: none;
-  }
   .nav-network-tape {
     will-change: auto;
   }

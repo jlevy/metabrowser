@@ -224,8 +224,8 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "error": 0,
     }
     assert plans["5-req-high-bytes"]["header"] == plans["5-req-low-bytes"]["header"]
-    # 12 requests saturate both the 7-slice header (14 px, overflow=True) and the 9-brick
-    # popover (43 px, overflow=True) while guaranteeing >= 1 brick per present category.
+    # 12 requests saturate the 7-slice header (14 px, overflow=True) and fit 1:1 in the
+    # 12-brick default popover track (58 px, overflow=False).
     assert plans["12-req-all-cats"]["header"] == {
         "mode": "discrete",
         "sliceMode": "fixed",
@@ -242,12 +242,12 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 12,
-        "bricks": 9,
-        "overflow": True,
-        "heightPx": 43,
-        "local": 2,
-        "gitSync": 2,
-        "api": 3,
+        "bricks": 12,
+        "overflow": False,
+        "heightPx": 58,
+        "local": 3,
+        "gitSync": 3,
+        "api": 4,
         "error": 2,
     }
     # 25-req burst: largest-remainder tie-breaks gitSync over local.
@@ -267,12 +267,12 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 25,
-        "bricks": 9,
+        "bricks": 12,
         "overflow": True,
-        "heightPx": 43,
+        "heightPx": 58,
         "local": 2,
-        "gitSync": 2,
-        "api": 5,
+        "gitSync": 3,
+        "api": 7,
         "error": 0,
     }
     # 30-req skewed burst (1 error, 1 API, 1 gitSync, 27 local): >= 1 brick guaranteed for every
@@ -293,10 +293,10 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 30,
-        "bricks": 9,
+        "bricks": 12,
         "overflow": True,
-        "heightPx": 43,
-        "local": 6,
+        "heightPx": 58,
+        "local": 9,
         "gitSync": 1,
         "api": 1,
         "error": 1,
@@ -334,8 +334,20 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert seq[2] == ["api", "local", "local", "git_sync"]
     assert seq[3] == ["api", "local", "local", "git_sync", "api"]
     assert seq[4] == ["api", "local", "local", "git_sync", "api", "error"]
-    assert len(seq[5]) == 9 and seq[5][:6] == seq[4]
+    assert len(seq[5]) == 12 and seq[5][:6] == seq[4]
     assert seq[6] == []
+    # Popover max stack size starts at 12, steps up monotonically in 4-slice increments,
+    # never shrinks back down on quieter traffic, and respects the 24-slice safety ceiling.
+    assert step["popoverCapacitySteps"] == [
+        {"peak": 4, "cap": 12},
+        {"peak": 12, "cap": 12},
+        {"peak": 13, "cap": 16},
+        {"peak": 8, "cap": 16},
+        {"peak": 17, "cap": 20},
+        {"peak": 22, "cap": 24},
+        {"peak": 5, "cap": 24},
+        {"peak": 60, "cap": 24},
+    ]
 
 
 def test_activity_conveyor_phase_locks_wraps_cleanly_and_pauses_when_idle(

@@ -234,8 +234,8 @@ inline progress spinner (`.spinner.spinner-sm`, stopped under
 (`--event-log-unfinished: var(--muted)`, `--weight-normal`) so active status matches the
 neutral spinner and never competes with bold slow-latency readouts beside it; the
 waterfall timeline bar uses warm orange-ish yellow (`--status-running`, well separated
-from `--status-error`). `tests/test_design_vocabulary.py` holds WCAG AA contrast for
-every `--latency-*` and `--status-running*` token in both themes.
+from `--status-error`). `tests/test_design_vocabulary.py` holds WCAG AA contrast and
+sRGB gamut bounds for every `--latency-*` and `--status-running` token in both themes.
 
 ## Typography
 
@@ -2417,26 +2417,33 @@ Cloud glyph `--status-success-text`, shifting to warm amber-ochre
 vivid cobalt blue API (`--meter-api`), and top-stacked red Errors (`--meter-error`),
 with connectivity probes (`link`) contributing only to Errors when failed rather than
 adding a fifth bar color.
-Within each bucket, individual requests stack additively as fixed-height bricks
+Within each bucket, individual requests stack additively as uniform fixed-height bricks
 (`--meter-brick-height`, configurable via `ACTIVITY_METER_CONFIG.barSliceMode`
-defaulting to `"fixed"`) up to each meter’s track capacity (`HEADER_MAX_DISCRETE_TICKS`
-in the header thumbnail and `POPOVER_MAX_DISCRETE_TICKS` in the popover chart,
-`planActivityBarTicks` in `static/health-status.js`), so earlier bricks never shrink or
-squeeze as more requests accumulate.
-The taller popover chart uses integer vertical header rhythm, integer-pixel-snapped
-horizontal glide, larger fixed bricks (`ACTIVITY_METER_CONFIG.brickHeightPx`), generous
-transparent surface gaps (`--meter-tick-gap` / `ACTIVITY_METER_CONFIG.tickGapPx`), and a
-separated top overflow hairline so bricks and white-space gaps never alias on scaled
-displays; the compact header thumbnail drops vertical slice gaps
+defaulting to `"fixed"`) with no partial `1 px` top overflow slivers, so earlier bricks
+never shrink or squeeze as more requests accumulate.
+The taller popover chart starts at a consistent default stack capacity
+(`POPOVER_MAX_DISCRETE_TICKS`, `ACTIVITY_METER_CONFIG.popoverTrackHeightPx`), uses
+integer vertical header rhythm, integer-pixel-snapped horizontal glide, uniform fixed
+bricks (`ACTIVITY_METER_CONFIG.brickHeightPx`), and generous transparent surface gaps
+(`--meter-tick-gap` / `ACTIVITY_METER_CONFIG.tickGapPx`) so bricks and white-space gaps
+never alias on scaled displays.
+Whenever a larger burst arrives, `computePopoverStackCapacity` in
+`static/health-status.js` monotonically raises the popover’s max stack size in clean
+whole-brick increments (`ACTIVITY_METER_CONFIG.popoverMaxStackStep`, up to the viewport
+safety ceiling `ACTIVITY_METER_CONFIG.popoverHardMaxDiscreteTicks`) and holds that
+higher scale going forward so stacks are not cut off and the meter never bounces back
+and forth. The compact header thumbnail drops vertical slice gaps
 (`ACTIVITY_METER_CONFIG.headerTickGapPx` / `.nav-network-meter .nav-network-bar`) so its
-narrow micro-bars paint as pure contiguous stacked bars and snaps horizontal glide to
-physical device pixels (`window.devicePixelRatio`). Saturated bursts never collapse into
-unsubdivided solid slabs: they fill all capacity bricks proportionally across every
-present category via largest-remainder with a guaranteed minimum of one brick per
-present category (`error -> api -> gitSync -> local` tie-break priority) and mark
-`data-overflow="true"` with a crisp top hairline cue while hover tooltips retain exact
-full counts. Every wide popover column shares an exact integer pixel width
-(`--meter-bar-width`) so the conveyor glides with zero horizontal width wobble.
+narrow micro-bars paint as pure contiguous stacked bars up to
+`HEADER_MAX_DISCRETE_TICKS`, snapping horizontal glide to physical device pixels
+(`window.devicePixelRatio`). If a bucket exceeds the compact header’s fixed height or
+the popover’s hard safety ceiling, `planActivityBarTicks` fills all capacity bricks
+proportionally across every present category via largest-remainder with a guaranteed
+minimum of one full-size brick per present category (`error -> api -> gitSync -> local`
+tie-break priority) and marks `data-overflow="true"` for hover tooltips and semantics
+without painting a thin top sliver.
+Every wide popover column shares an exact integer pixel width (`--meter-bar-width`) so
+the conveyor glides with zero horizontal width wobble.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
 opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
 nearly full viewport height consistently across all tabs, pairing a square, fixed-width
@@ -3110,12 +3117,13 @@ shipped fonts, including ordinary navigation beside KPress prose, enlarged text,
 and PR titles, and PR rows.
 The test checks inline position against the text baseline and the effect of moving
 centered glyphs without repositioning slots or labels.
-In the sidebar header (`.app-header`), the source mark’s ink, the Info button, Cloud
-Status, Refresh, and the Settings gear all share the header’s single flex centerline.
+In the sidebar header (`.app-header`), the source mark’s ink, the Info button, the
+Settings gear (grouped on the left beside Info), Refresh, and Cloud Status (grouped on
+the right) all share the header’s single flex centerline.
 The folder and Git source-kind glyphs carry small SVG-only ink offsets inside their
 shared 24-unit boxes (`.header-root-kind[data-root-kind="folder"] > svg` and
-`[data-root-kind="git"] > svg`) so their ink aligns with Info and the right-hand utility
-icons without displacing any button or its hit target.
+`[data-root-kind="git"] > svg`) so their ink aligns with Info, the Settings gear, and
+the right-hand utility icons without displacing any button or its hit target.
 
 A tree row’s leading slot is the glyph’s own width, `--tree-icon-slot`, which is
 `--icon-glyph`: a folder’s or a container’s chevron, a file’s type icon, a change

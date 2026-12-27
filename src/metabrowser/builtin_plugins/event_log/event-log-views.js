@@ -24,6 +24,7 @@ import {
   formatDuration,
   formatOffset,
   holds,
+  isRowRunning,
   lengthShare,
   minimumChoices,
   normalizeTrafficCategories,
@@ -502,15 +503,6 @@ export function chosen(filters, key, value) {
 }
 
 // ── Rows ────────────────────────────────────────────────────────────────────────────
-
-/**
- * Whether *row* is still actively running (no end recorded yet).
- *
- * @param {EventRow} row
- */
-function isRowRunning(row) {
-  return row.state === "unfinished" || (row.type === "report" && row.event === "open");
-}
 
 /**
  * The detail a row opens to: what the log says of it, then its attributes as written.

@@ -155,13 +155,20 @@
   gap: 8px;
   width: 100%;
   min-height: var(--ui-row-height);
-  padding: 4px 4px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
   text-align: start;
   cursor: pointer;
+}
+
+/* Give compact Cloud Status popover rows clean vertical breathing room so row divider
+   lines never touch colored `.event-log-kind` chips, while wide full-page Event Log
+   rows remain pinned to `--ui-row-height`. */
+.network-status-event-log .event-log-row-head {
+  padding: 4px 4px;
 }
 
 .event-log-row-head:hover {

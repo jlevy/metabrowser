@@ -25,8 +25,10 @@
   // live speed window, rolling totals window, and additive brick capacities stay in one
   // place. Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px with
   // 0 px slice gaps -> 7 contiguous 2 px bricks = 14 px; `.network-status-meter-wide`
-  // 50 px - 4 px padding = 46 px with 3 px bricks + 2 px gaps -> 9 bricks = 43 px + 2 px
-  // gap + 1 px top overflow cue).
+  // starts at 58 px track + 4 px padding = 62 px with 3 px bricks + 2 px gaps -> 12 full
+  // bricks = 58 px, stepping up monotonically in 4-brick increments up to 24 bricks
+  // (118 px track) when larger bursts arrive so slices are never cut off and short
+  // viewports still hold the sticky header and footer cleanly with zero thin top slivers).
   const ACTIVITY_METER_CONFIG = Object.freeze({
     bucketSeconds: 5,
     rateWindowSeconds: 10,
@@ -35,9 +37,11 @@
     headerBarCount: 12,
     popoverBarCount: 24,
     headerMaxDiscreteTicks: 7,
-    popoverMaxDiscreteTicks: 9,
+    popoverMaxDiscreteTicks: 12,
+    popoverMaxStackStep: 4,
+    popoverHardMaxDiscreteTicks: 24,
     headerTrackHeightPx: 14,
-    popoverTrackHeightPx: 46,
+    popoverTrackHeightPx: 58,
     headerBrickHeightPx: 2,
     brickHeightPx: 3,
     headerTickGapPx: 0,
@@ -67,6 +71,8 @@
   const POPOVER_BAR_COUNT = ACTIVITY_METER_CONFIG.popoverBarCount;
   const HEADER_MAX_DISCRETE_TICKS = ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks;
   const POPOVER_MAX_DISCRETE_TICKS = ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks;
+  const POPOVER_MAX_STACK_STEP = ACTIVITY_METER_CONFIG.popoverMaxStackStep;
+  const POPOVER_HARD_MAX_DISCRETE_TICKS = ACTIVITY_METER_CONFIG.popoverHardMaxDiscreteTicks;
   const HEADER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.headerTrackHeightPx;
   const POPOVER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.popoverTrackHeightPx;
   const HEADER_BRICK_HEIGHT_PX = ACTIVITY_METER_CONFIG.headerBrickHeightPx;
@@ -790,7 +796,7 @@
    * Each bucket is `[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]`.
    * Returns exactly `barCount` entries, left-padded with idle zeros when fewer buckets are
    * present. Completely idle buckets produce height `0` (rendered as a 1 px hairline).
-   * Height grows linearly in fixed request bricks up to `POPOVER_MAX_DISCRETE_TICKS` (12)
+   * Height grows linearly in fixed request bricks up to `POPOVER_MAX_DISCRETE_TICKS`
    * and byte-only buckets occupy 1 fixed `local` brick.
    *
    * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
@@ -1019,6 +1025,27 @@
       api: alloc.api,
       error: alloc.error,
     });
+  }
+
+  /**
+   * Compute the popover activity meter's monotonic high-water-mark max stack size:
+   * starts at `POPOVER_MAX_DISCRETE_TICKS`, stays steady whenever `peakOps` fits, and
+   * steps up in whole `POPOVER_MAX_STACK_STEP` increments (capped at
+   * `POPOVER_HARD_MAX_DISCRETE_TICKS`) when a larger burst arrives so stacks are never
+   * silently truncated and the scale remains consistent going forward.
+   *
+   * @param {number} currentMaxTicks
+   * @param {number} peakOps
+   * @returns {number}
+   */
+  function computePopoverStackCapacity(currentMaxTicks, peakOps) {
+    const base = Math.max(POPOVER_MAX_DISCRETE_TICKS, Math.floor(nonNegative(currentMaxTicks)));
+    const peak = Math.ceil(nonNegative(peakOps));
+    if (peak <= base) {
+      return Math.min(POPOVER_HARD_MAX_DISCRETE_TICKS, base);
+    }
+    const stepped = Math.ceil(peak / POPOVER_MAX_STACK_STEP) * POPOVER_MAX_STACK_STEP;
+    return Math.min(POPOVER_HARD_MAX_DISCRETE_TICKS, Math.max(base, stepped));
   }
 
   /**
@@ -2357,8 +2384,9 @@
    * @param {Document} doc
    * @param {HTMLElement} host
    * @param {Record<string, unknown>} payload
+   * @param {{ latencyClass?: ((ms: number | null | undefined) => string) | null }} [options]
    */
-  function renderGithubSummary(doc, host, payload) {
+  function renderGithubSummary(doc, host, payload, options = {}) {
     const totals = asRecord(payload.requests);
     const totalCount = nonNegative(totals.requests);
     const coreCost = nonNegative(totals.core);
@@ -2378,10 +2406,13 @@
       return;
     }
 
+    const viewWin = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
     const latencyClass =
-      typeof window !== "undefined" && typeof window.metabrowser?.latencyClass === "function"
-        ? window.metabrowser.latencyClass
-        : null;
+      typeof options.latencyClass === "function"
+        ? options.latencyClass
+        : typeof viewWin?.metabrowser?.latencyClass === "function"
+          ? viewWin.metabrowser.latencyClass
+          : null;
     const strip = makeEl(doc, "div", "network-status-gh-strip");
     /**
      * @param {string} label
@@ -2570,10 +2601,19 @@
    * @param {string | null} tipText
    * @param {Readonly<ActivityBarTickConfig>} tickConfig
    * @param {ReadonlyArray<ActivityBrickCategory>} previousOrder
+   * @param {Readonly<ActivityBarTickPlan> | null} [precomputedPlan]
    * @returns {{ plan: Readonly<ActivityBarTickPlan>, order: ActivityBrickCategory[] }}
    */
-  function paintLiveChronologicalBar(doc, bar, entry, tipText, tickConfig, previousOrder) {
-    const plan = planActivityBarTicks(entry, tickConfig);
+  function paintLiveChronologicalBar(
+    doc,
+    bar,
+    entry,
+    tipText,
+    tickConfig,
+    previousOrder,
+    precomputedPlan = null,
+  ) {
+    const plan = precomputedPlan ?? planActivityBarTicks(entry, tickConfig);
     const order = reconcileLiveBrickOrder(previousOrder, plan);
     bar.dataset.kind = entry.kind;
     bar.dataset.ticks = plan.mode;
@@ -2637,11 +2677,11 @@
    *   lastContainerWidth: number,
    *   fallbackPitchPx: number,
    *   withTips: boolean,
+   *   adaptiveMaxTicks: boolean,
    *   tickConfig: Readonly<ActivityBarTickConfig>,
+   *   lastTransform: string,
    *   lastPaintedSlot: number | null,
    *   lastDataVersion: number,
-   *   lastLiveHeightPx: number,
-   *   rolloverRafId: number | null,
    * }} MeterConveyorView
    */
 
@@ -2665,6 +2705,7 @@
    *   fallbackPitchPx: number,
    *   withTips: boolean,
    *   showLiveSlot: boolean,
+   *   adaptiveMaxTicks?: boolean,
    *   maxDiscreteTicks: number,
    *   trackHeightPx: number,
    *   sliceMode?: ActivityBarSliceMode,
@@ -2702,6 +2743,12 @@
       container.replaceChildren(viewport);
     }
 
+    const adaptiveMaxTicks = config.adaptiveMaxTicks === true;
+    if (adaptiveMaxTicks) {
+      container.dataset.maxTicks = String(config.maxDiscreteTicks);
+      container.style.setProperty("--meter-track-height", `${config.trackHeightPx}px`);
+    }
+
     return {
       doc,
       container,
@@ -2722,6 +2769,7 @@
       lastContainerWidth: 0,
       fallbackPitchPx: config.fallbackPitchPx,
       withTips: config.withTips,
+      adaptiveMaxTicks,
       tickConfig: Object.freeze({
         maxDiscreteTicks: config.maxDiscreteTicks,
         trackHeightPx: config.trackHeightPx,
@@ -2729,10 +2777,9 @@
         gapPx: config.tickGapPx ?? METER_TICK_GAP_PX,
         sliceMode: config.sliceMode ?? ACTIVITY_METER_CONFIG.barSliceMode,
       }),
+      lastTransform: "",
       lastPaintedSlot: null,
       lastDataVersion: -1,
-      lastLiveHeightPx: 0,
-      rolloverRafId: null,
     };
   }
 
@@ -2995,6 +3042,7 @@
       fallbackPitchPx: 10,
       withTips: true,
       showLiveSlot: true,
+      adaptiveMaxTicks: true,
       maxDiscreteTicks: POPOVER_MAX_DISCRETE_TICKS,
       trackHeightPx: POPOVER_TRACK_HEIGHT_PX,
     });
@@ -3452,7 +3500,9 @@
         if (signal.aborted || disposed) {
           return;
         }
-        renderGithubSummary(doc, githubSlot, payload);
+        renderGithubSummary(doc, githubSlot, payload, {
+          latencyClass: win.metabrowser?.latencyClass ?? null,
+        });
       } catch (error) {
         if (signal.aborted || disposed || silent) {
           return;
@@ -3546,8 +3596,12 @@
             : 0;
         offsetPx = dpr > 0 ? Math.round(rawOffsetPx * dpr) / dpr : rawOffsetPx;
       }
-      meter.tape.style.transform =
+      const nextTransform =
         offsetPx > 0 ? `translate3d(-${offsetPx.toFixed(3)}px, 0, 0)` : "translate3d(0px, 0, 0)";
+      if (nextTransform !== meter.lastTransform) {
+        meter.tape.style.transform = nextTransform;
+        meter.lastTransform = nextTransform;
+      }
 
       const prevSlot = meter.lastPaintedSlot;
       const slotChanged = prevSlot !== frame.currentSlot;
@@ -3557,6 +3611,42 @@
       }
 
       const historyEntries = frame.history(meter.visibleHistoryCount);
+      if (meter.adaptiveMaxTicks) {
+        let peakOps = 0;
+        const consider = (/** @type {ScaledActivityBar | undefined} */ item) => {
+          if (!item) {
+            return;
+          }
+          const ops =
+            Math.round(nonNegative(item.localCount)) +
+            Math.round(nonNegative(item.gitSyncOk)) +
+            Math.round(nonNegative(item.apiOk)) +
+            Math.round(nonNegative(item.errorCount));
+          if (ops > peakOps) {
+            peakOps = ops;
+          }
+        };
+        for (const entry of historyEntries) {
+          consider(entry);
+        }
+        if (meter.showLiveSlot) {
+          consider(frame.live);
+        }
+        const currentCap = meter.tickConfig.maxDiscreteTicks ?? POPOVER_MAX_DISCRETE_TICKS;
+        const nextCap = computePopoverStackCapacity(currentCap, peakOps);
+        if (nextCap > currentCap) {
+          const brickPx = meter.tickConfig.brickHeightPx ?? METER_BRICK_HEIGHT_PX;
+          const tickGap = meter.tickConfig.gapPx ?? METER_TICK_GAP_PX;
+          const nextTrackPx = nextCap * brickPx + (nextCap - 1) * tickGap;
+          meter.tickConfig = Object.freeze({
+            ...meter.tickConfig,
+            maxDiscreteTicks: nextCap,
+            trackHeightPx: nextTrackPx,
+          });
+          meter.container.dataset.maxTicks = String(nextCap);
+          meter.container.style.setProperty("--meter-track-height", `${nextTrackPx}px`);
+        }
+      }
       const barCount = meter.historyBars.length;
       const bucketSeconds = Math.max(1, Math.round(frame.bucketMs / 1000));
       for (let index = 0; index < barCount; index += 1) {
@@ -3644,24 +3734,6 @@
         if (slotChanged) {
           meter.liveBrickOrder = [];
         }
-        if (slotChanged && nextLivePlan.heightPx < meter.lastLiveHeightPx) {
-          meter.liveBar.dataset.rollover = "true";
-          if (meter.rolloverRafId !== null) {
-            cafFn?.(meter.rolloverRafId);
-            meter.rolloverRafId = null;
-          }
-          if (rafFn) {
-            const targetBar = meter.liveBar;
-            meter.rolloverRafId = rafFn(() => {
-              meter.rolloverRafId = null;
-              delete targetBar.dataset.rollover;
-            });
-          } else {
-            delete meter.liveBar.dataset.rollover;
-          }
-        } else if (!slotChanged) {
-          delete meter.liveBar.dataset.rollover;
-        }
 
         const liveTip = meter.withTips
           ? formatActivityBarTooltip(liveEntry, {
@@ -3677,9 +3749,9 @@
           liveTip,
           meter.tickConfig,
           meter.liveBrickOrder,
+          nextLivePlan,
         );
         meter.liveBrickOrder = painted.order;
-        meter.lastLiveHeightPx = painted.plan.heightPx;
       }
 
       meter.lastPaintedSlot = frame.currentSlot;
@@ -4296,14 +4368,6 @@
       closePanel();
       activeOverlayClose?.();
       activeOverlayClose = null;
-      if (headerMeterView.rolloverRafId !== null) {
-        cafFn?.(headerMeterView.rolloverRafId);
-        headerMeterView.rolloverRafId = null;
-      }
-      if (wideMeterView.rolloverRafId !== null) {
-        cafFn?.(wideMeterView.rolloverRafId);
-        wideMeterView.rolloverRafId = null;
-      }
       resetMeterHandoff(headerMeterView);
       resetMeterHandoff(wideMeterView);
       conveyor.dispose();
@@ -4346,6 +4410,7 @@
     describeHealth,
     scaleActivityBars,
     planActivityBarTicks,
+    computePopoverStackCapacity,
     reconcileLiveBrickOrder,
     createActivityConveyor,
     formatActivitySummary,

@@ -838,6 +838,10 @@ Useful helpers include:
   and `style` and `now` are `formatAge`’s; an unknown time is an empty span, or “” as
   markup. `retellAge(element, epochSeconds, options)` tells a drawn age again as time
   passes and returns its label ([Age](design-system.md#age));
+- `latencyClass(ms)` for an operation duration’s semantic CSS class (`"latency-fast"`,
+  `"latency-normal"`, `"latency-moderate"`, `"latency-slow"`, or `""` for unknown /
+  invalid values), mapping durations onto the shared OKLCH latency spectrum and tabular
+  numerals ([Latency](design-system.md#latency));
 - `titleNodes(title)` for a commit’s or a pull request’s title, as the nodes its element
   holds: a conventional-commit prefix such as `feat(ledger):` in a `span.title-prefix`,
   which the host draws at regular weight, then the rest, which keeps the element’s

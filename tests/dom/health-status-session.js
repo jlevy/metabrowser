@@ -589,7 +589,8 @@ function stepScaleActivityBars(api) {
     ]),
   );
   // Chronological arrival stacking in the live bar (bottom -> top) with exact count
-  // preservation across arrival steps and saturation compression.
+  // preservation across arrival steps and saturation compression, plus monotonic
+  // high-water-mark popover capacity stepping.
   const arrivalSeq = [];
   let liveOrder = [];
   for (const bucket of [
@@ -598,13 +599,19 @@ function stepScaleActivityBars(api) {
     [1, 1, 0, 2, 0, 0], // +1 git_sync on top
     [2, 1, 0, 2, 0, 0], // +1 api on top
     [2, 1, 1, 2, 0, 0], // +1 error on top
-    [8, 4, 2, 6, 0, 0], // saturated burst -> 9 bricks preserving earliest arrivals
+    [8, 4, 2, 6, 0, 0], // saturated burst -> 12 bricks preserving earliest arrivals
     [0, 0, 0, 0, 0, 0], // idle reset
   ]) {
     const bar = api.scaleActivityBars([bucket], 1)[0];
     const plan = api.planActivityBarTicks(bar, popoverTickCfg);
     liveOrder = api.reconcileLiveBrickOrder(liveOrder, plan);
     arrivalSeq.push([...liveOrder]);
+  }
+  const capacitySteps = [];
+  let capNow = api.ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks;
+  for (const peak of [4, 12, 13, 8, 17, 22, 5, 60]) {
+    capNow = api.computePopoverStackCapacity(capNow, peak);
+    capacitySteps.push({ peak, cap: capNow });
   }
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
@@ -626,6 +633,7 @@ function stepScaleActivityBars(api) {
     })),
     tickPlans,
     liveArrivalSequence: arrivalSeq,
+    popoverCapacitySteps: capacitySteps,
     onlineSummary: api.formatActivitySummary(sample, { offline: false }),
     offlineSummary: api.formatActivitySummary([[0, 0, 0, 4, 0, 12288]], { offline: true }),
     liveTip: api.formatActivityBarTooltip(headerBars.at(-3), { isLive: true }),
