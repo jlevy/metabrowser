@@ -8,7 +8,11 @@ from typing import Any
 import typer
 
 from metabrowser.cli.core.help import MetabCommand
-from metabrowser.cli.core.options import attach_global_options, prepare_command_context
+from metabrowser.cli.core.options import (
+    attach_global_options,
+    offline_option,
+    prepare_command_context,
+)
 from metabrowser.cli.core.output import OutputManager
 
 
@@ -21,9 +25,10 @@ def _doctor_action(
         help="Extra plugin directory to include in validation (repeatable).",
         show_default=False,
     ),
+    offline: bool = offline_option(),
 ) -> None:
     """Diagnose runtime, Git, gh, storage, app handoff, and plugins."""
-    context = prepare_command_context(ctx)
+    context = prepare_command_context(ctx, offline=offline)
     from metabrowser.cli.plugins import doctor_plugins
 
     doctor_plugins(plugins_dir, output=OutputManager(context))

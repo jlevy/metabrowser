@@ -8,10 +8,11 @@ four, :data:`LANES` in that order, most urgent first:
 ``visible``
     A page the reader is looking at shows the answer, or the reader's own action asked for
     it: a pull request page's probe and the read a change, a due full read, or a Refresh
-    starts, its files list, timeline, label set, and stacks; the Pulls tab's list probe, the
-    catalog's pages of its filter as far as the reader has scrolled, a delta scan a change
-    or a Refresh asks for, and the cores of the rows on screen; a prefetched record a page
-    then asks for; a one-shot command's reads, and the GitHub status check.
+    starts, its files list, timeline, and reader-retried label/stack refreshes; the Pulls
+    tab's list probe, the catalog's pages of its filter as far as the reader has scrolled,
+    a delta scan a change or a Refresh asks for, and the cores of the rows on screen; a
+    prefetched record a page then asks for; a one-shot command's reads, and the GitHub
+    status check.
 ``attended``
     The session reads it for what the reader is looking at, and no page shows it: the
     attended pull request read with its mirror (only ``"due"`` asks it,
@@ -24,9 +25,10 @@ four, :data:`LANES` in that order, most urgent first:
 ``background``
     What the server reads on its own clock, or to finish what it holds: the catalog's delta
     scan when it is due by age, and its backfill past every reader's prefix
-    (:func:`.pull_list_refresh.refresh_pull_list`); the scan of every open pull request's
-    status, but for a reader's Refresh (:mod:`.pull_status_scan`); and the cores walk past
-    the rows on screen (:mod:`.pull_cores`).
+    (:func:`.pull_list_refresh.refresh_pull_list`); automatic stack and label snapshot
+    refreshes; the scan of every open pull request's status, but for a reader's Refresh
+    (:mod:`.pull_status_scan`); and the cores walk past the rows on screen
+    (:mod:`.pull_cores`).
 
 The lane is a context variable set where the work starts (:func:`serving`), so a job a
 refresh coordinator starts copies it with the rest of its context, as it copies the budget

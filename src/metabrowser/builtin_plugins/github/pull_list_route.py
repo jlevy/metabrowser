@@ -569,6 +569,9 @@ async def _run_refresh(repository: ListedRepository, coordinator: RefreshCoordin
     span.set(action="refresh", scope="github.pulls")
     try:
         demand = _DEMANDS[key]
+        if gh_budget.connectivity_defer(retry=demand.retry):
+            span.set(refresh_outcome="deferred")
+            return
         await refresh_pull_list(
             repository,
             demand.name,
@@ -635,19 +638,27 @@ def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     repository = view.repository
     if repository is None:
         return True
+    if gh_budget.connectivity_would_defer(retry=ask.retry):
+        return False
     now = pull_list.utc_now()
     stamp = read_list_refresh(repository.home, repository.slug, "all")
-    if rate_limit_holds(stamp, now=now) or (
-        stamp is not None
-        and stamp.outcome == "rate_limited"
-        and stamp.reset_at is None
-        and not refresh_is_due(stamp, now=now)
+    if (
+        rate_limit_holds(stamp, now=now)
+        or gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now) is not None
+        or (
+            stamp is not None
+            and stamp.outcome == "rate_limited"
+            and stamp.reset_at is None
+            and not refresh_is_due(stamp, now=now)
+        )
     ):
         return False
     if ask.retry:
         return True
     if stamp is not None and stamp.outcome != "succeeded":
-        if refresh_is_due(stamp, now=now):
+        if refresh_is_due(stamp, now=now) or gh_budget.network_error_recovered(
+            stamp.outcome, stamp.at
+        ):
             return True
         return "reconnect" if ask.reconnect and stamp.outcome == "network_error" else False
     listed = read_catalog(repository.home, repository.slug)

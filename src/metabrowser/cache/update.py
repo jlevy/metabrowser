@@ -92,6 +92,12 @@ from metabrowser.cache.records import (
 )
 from metabrowser.cache.repository_store import require_store_lease
 from metabrowser.cache.resolve import folded_refs, mirror_refs, ref_tip, store_ignores_case
+from metabrowser.connectivity import (
+    current_connectivity,
+    explicit_refresh_retry,
+    host_port_from_url,
+    is_manual_offline,
+)
 from metabrowser.git.process import (
     ACQUISITION_POLICY,
     GitCommandError,
@@ -106,6 +112,7 @@ from metabrowser.git.process import (
     run_git,
 )
 from metabrowser.home import PrivateStorageError
+from metabrowser.network_cause import NetworkCause
 
 log = logging.getLogger(__name__)
 
@@ -210,6 +217,23 @@ class StoreUpdate:
     # above all, which no refspec of a refresh brings back: a served one is then
     # unobserved, never reported as removed by the origin.
     swept: tuple[str, ...] = ()
+    connectivity_recorded: bool = False
+
+
+def _outcome_for_cause(cause: NetworkCause | None) -> RefreshOutcome:
+    if cause in {"connect_timeout", "stalled", "no_answer"}:
+        return RefreshOutcome.timed_out
+    if cause == "connection_reset":
+        return RefreshOutcome.connection_interrupted
+    if cause == "tls_failed":
+        return RefreshOutcome.tls_failed
+    if cause == "proxy_auth_required":
+        return RefreshOutcome.proxy_auth_required
+    if cause == "server_error":
+        return RefreshOutcome.server_error
+    if cause == "rate_limited":
+        return RefreshOutcome.rate_limited
+    return RefreshOutcome.network_unreachable
 
 
 def remove_interrupted_fetch_leftovers(git_dir: Path) -> tuple[str, ...]:
@@ -635,7 +659,9 @@ async def _overlay_preparation(
     )
 
 
-async def update_store(home: Path, store_key: str, *, remote_url: str) -> StoreUpdate:
+async def update_store(
+    home: Path, store_key: str, *, remote_url: str, retry: bool | None = None
+) -> StoreUpdate:
     """Refresh the published store *store_key* under *home* from *remote_url*.
 
     *remote_url* is where the store's source is fetched from: its normalized URL, as
@@ -690,35 +716,68 @@ async def update_store(home: Path, store_key: str, *, remote_url: str) -> StoreU
                 if problem is not None:
                     raise LenderGoneError(problem)
             probe_timeout_s = REMOTE_PROBE_TIMEOUT_S if remote_url.startswith("https://") else None
-            try:
-                observed = await run_git(
-                    ls_remote_head_args(remote_url),
-                    target=target,
-                    policy=ACQUISITION_POLICY,
-                    timeout_s=probe_timeout_s,
-                )
-                head_ref, _advertised = parse_symref_head(observed)
-            except GitError as exc:
-                log.debug("refresh could not read the origin: %s", _detail(exc))
-                outcome = _named(exc, remote_url, RefreshOutcome.origin_unavailable)
-                update = StoreUpdate(outcome, canonical_now())
-            except OriginHeadError as exc:
-                log.debug("refresh could not read the origin: %s", _detail(exc))
-                update = StoreUpdate(RefreshOutcome.origin_unavailable, canonical_now())
+            coord = current_connectivity()
+            host_port = (
+                host_port_from_url(remote_url) if remote_url.startswith("https://") else None
+            )
+            gate_update: StoreUpdate | None = None
+            if remote_url.startswith("https://"):
+                if is_manual_offline():
+                    gate_update = StoreUpdate(
+                        RefreshOutcome.network_unreachable,
+                        canonical_now(),
+                        connectivity_recorded=True,
+                    )
+                elif coord is not None and host_port is not None:
+                    effective_retry = explicit_refresh_retry() if retry is None else retry
+                    status = await coord.ensure_reachable(
+                        host_port[0],
+                        host_port[1],
+                        retry=effective_retry,
+                        honor_all_proxy=True,
+                    )
+                    if status.state in {"offline", "manual_offline"}:
+                        gate_update = StoreUpdate(
+                            _outcome_for_cause(status.cause),
+                            canonical_now(),
+                            connectivity_recorded=True,
+                        )
+            if gate_update is not None:
+                update = gate_update
             else:
-                prepared = await _overlay_preparation(
-                    home, store_key, target, fetch_lock.descriptor, previous_ref
-                )
-                update = await _fetch(
-                    target,
-                    remote_url,
-                    head_ref=head_ref,
-                    lock_fd=fetch_lock.descriptor,
-                    previous_ref=previous_ref,
-                    overlay=prepared,
-                )
-                if prepared.swept:
-                    update = replace(update, swept=prepared.swept)
+                try:
+                    observed = await run_git(
+                        ls_remote_head_args(remote_url),
+                        target=target,
+                        policy=ACQUISITION_POLICY,
+                        timeout_s=probe_timeout_s,
+                    )
+                    head_ref, _advertised = parse_symref_head(observed)
+                except GitError as exc:
+                    log.debug("refresh could not read the origin: %s", _detail(exc))
+                    outcome = _named(exc, remote_url, RefreshOutcome.origin_unavailable)
+                    update = StoreUpdate(outcome, canonical_now())
+                except OriginHeadError as exc:
+                    log.debug("refresh could not read the origin: %s", _detail(exc))
+                    update = StoreUpdate(RefreshOutcome.origin_unavailable, canonical_now())
+                else:
+                    if coord is not None and host_port is not None:
+                        coord.record_success(host_port[0])
+                    prepared = await _overlay_preparation(
+                        home, store_key, target, fetch_lock.descriptor, previous_ref
+                    )
+                    update = await _fetch(
+                        target,
+                        remote_url,
+                        head_ref=head_ref,
+                        lock_fd=fetch_lock.descriptor,
+                        previous_ref=previous_ref,
+                        overlay=prepared,
+                    )
+                    if prepared.swept:
+                        update = replace(update, swept=prepared.swept)
+                    if update.outcome in _FETCHED and coord is not None and host_port is not None:
+                        coord.record_success(host_port[0])
         except LenderGoneError as exc:
             log.info("refresh skipped: %s", exc)
             update = StoreUpdate(RefreshOutcome.lender_missing, canonical_now())

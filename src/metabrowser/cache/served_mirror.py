@@ -50,6 +50,11 @@ from metabrowser.cache.resolve import (
 )
 from metabrowser.cache.update import update_store
 from metabrowser.cache.urls import GitSource, RepositorySelection
+from metabrowser.connectivity import (
+    current_connectivity,
+    host_port_from_url,
+    is_manual_offline,
+)
 from metabrowser.git.process import (
     ACQUISITION_POLICY,
     GitError,
@@ -263,9 +268,16 @@ class StoreMirror:
 
     async def refresh(self) -> RefreshResult:
         update = await update_store(
-            self.home, self.store_key, remote_url=acquire.remote_url_for(self.source)
+            self.home,
+            self.store_key,
+            remote_url=acquire.remote_url_for(self.source),
         )
-        return RefreshResult(outcome=update.outcome.value, at=update.at, swept=update.swept)
+        return RefreshResult(
+            outcome=update.outcome.value,
+            at=update.at,
+            swept=update.swept,
+            connectivity_recorded=update.connectivity_recorded,
+        )
 
     async def origin_tip(self, ref: str) -> str | None:
         """The commit the origin's branch behind *ref* names now, asked of the origin.
@@ -279,6 +291,17 @@ class StoreMirror:
             raise OriginProbeError(f"{ref} is not a branch of the origin")
         branch = ref.removeprefix(PROBED_REF_PREFIX)
         remote_url = acquire.remote_url_for(self.source)
+        coord = current_connectivity()
+        host_port = host_port_from_url(remote_url) if remote_url.startswith("https://") else None
+        if remote_url.startswith("https://"):
+            if is_manual_offline():
+                raise OriginProbeError("offline mode is active", connectivity_recorded=True)
+            if coord is not None and host_port is not None:
+                status = await coord.ensure_reachable(
+                    host_port[0], host_port[1], honor_all_proxy=True
+                )
+                if status.state in {"offline", "manual_offline"}:
+                    raise OriginProbeError("the origin is unreachable", connectivity_recorded=True)
         try:
             printed = await run_git(
                 ls_remote_branch_args(remote_url, branch),
@@ -288,6 +311,8 @@ class StoreMirror:
             )
         except GitError as exc:
             raise OriginProbeError("the origin did not answer the probe") from exc
+        if coord is not None and host_port is not None:
+            coord.record_success(host_port[0])
         return parse_branch_tip(printed, branch)
 
     def _default_ref(self) -> str | None:

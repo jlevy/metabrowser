@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from metabrowser.cache.pull_refs import PullRefError, fetch_objects
+from metabrowser.cache.pull_refs import PullRefError, SlotFactory, fetch_objects
 from metabrowser.git.object_failures import FailedObject, observed_object_failures
 from metabrowser.git.process import GitError, repository_store_target
 from metabrowser.git.tree_source import (
@@ -33,7 +33,10 @@ RECOVERY_TIMEOUT_S = 60.0
 
 
 async def recover_comparison_objects(
-    published: PublishedSource, commits: tuple[str, ...]
+    published: PublishedSource,
+    commits: tuple[str, ...],
+    *,
+    slot_factory: SlotFactory | None = None,
 ) -> tuple[FailedObject, ...]:
     """Restore missing displayed IDs; return only observations successfully authenticated.
 
@@ -65,7 +68,12 @@ async def recover_comparison_objects(
                 except GitObjectUnavailableError:
                     missing.append(oid)
             if missing:
-                await fetch_objects(published, tuple(missing), timeout_s=RECOVERY_TIMEOUT_S)
+                await fetch_objects(
+                    published,
+                    tuple(missing),
+                    timeout_s=RECOVERY_TIMEOUT_S,
+                    slot_factory=slot_factory,
+                )
                 for oid in missing:
                     await verify(oid)
             await recycle_store_readers(target)

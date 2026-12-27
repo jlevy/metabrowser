@@ -486,6 +486,14 @@ def test_rest_refresh_handles_gh_errors_rate_limit_holds_and_cooldown(
     assert wanted_auto is False
     assert wanted_retry is False
 
+    # Shared rate-hold.json was also persisted across sibling GitHub surfaces; remove it
+    # before exercising the independent HTTP 503 failure case on pull request 56.
+    from metabrowser.builtin_plugins.github import gh_budget
+    from metabrowser.cache.paths import source_pulls_directory
+
+    assert gh_budget.read_persisted_rate_hold(home, repo.slug, now=datetime.now(UTC)) is not None
+    (home / source_pulls_directory(repo.slug) / gh_budget.RATE_HOLD_FILENAME).unlink()
+
     # Server 503 error records github_unavailable and backs off automatic refreshes even when absent.
     async def raise_503(_path: str, *, etag: str | None = None) -> gh.GhResponse:
         raise gh.GhServerError(503)

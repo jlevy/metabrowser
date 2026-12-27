@@ -2683,13 +2683,20 @@
             }
             return { status: response.status, etag: null, body: parsed };
           };
-          return (method === "POST" && route === REFRESH_ROUTE) ||
-            route.startsWith(`${REFS_ROUTE}?`)
-            ? window.MetabrowserRequestErrors.withRequestDeadline(send, {
+          const deadline = window.MetabrowserRequestErrors?.withRequestDeadline;
+          const canDeadline =
+            typeof deadline === "function" &&
+            typeof AbortSignal === "function" &&
+            typeof AbortSignal.timeout === "function" &&
+            typeof AbortSignal.any === "function";
+          const timeoutMs =
+            Number(window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS) || 10_000;
+          return ((method === "POST" && (route === REFRESH_ROUTE || route === PIN_ROUTE)) ||
+            route.startsWith(`${REFS_ROUTE}?`)) &&
+            canDeadline
+            ? deadline(send, {
                 owner: signal,
-                timeoutMs: /** @type {number} */ (
-                  window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS
-                ),
+                timeoutMs,
               })
             : send(signal);
         },

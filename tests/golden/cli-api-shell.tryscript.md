@@ -1270,6 +1270,13 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/source/connectivity",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/source/link",
       "methods": [
         "POST"
@@ -1472,7 +1479,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 135
+  "count": 136
 }
 ? 0
 ```

@@ -44,7 +44,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
@@ -446,6 +446,7 @@ async def refresh_pull_files(
     slot: Slot,
     known_head: Callable[[], KnownHead] | None = None,
     fallback: Callable[[], Awaitable[bool]] | None = None,
+    retry: bool = False,
 ) -> PullFileList:
     """List pull request *number*'s changed files and cache them; see the module.
 
@@ -460,6 +461,7 @@ async def refresh_pull_files(
 
     reader: str | None = None
     held: PullRefreshStamp | None = None
+    persisted_hold: gh_budget.PersistedRateHold | None = None
     source_claimed = False
     try:
         # Publish and bind a checkout before using its canonical cache paths.
@@ -468,21 +470,34 @@ async def refresh_pull_files(
         # One identity for the whole refresh, including every progressive page or fallback.
         generation = uuid4().hex
         listed = await _from_comparison(repository, number, local, generation) if local else None
+        now_check = pull_list.utc_now()
         stamp = await asyncio.to_thread(
             read_files_refresh, repository.home, repository.slug, number
         )
-        held = stamp if rate_limit_holds(stamp, now=pull_list.utc_now()) else None
+        held = stamp if rate_limit_holds(stamp, now=now_check) else None
+        persisted_hold = await asyncio.to_thread(
+            gh_budget.read_persisted_rate_hold,
+            repository.home,
+            repository.slug,
+            now=now_check,
+        )
         # A named comparison can still fail or be truncated. The saved network hold
         # applies after that local attempt, and is retained unchanged below.
-        if listed is None and held is not None:
-            raise PullDataError(
-                "rate_limited",
-                held.message or "GitHub's rate limit holds; retry after the reset time",
-                reset_at=held.reset_at,
+        if listed is None and (held is not None or persisted_hold is not None):
+            reset_at = (
+                held.reset_at
+                if held is not None
+                else (persisted_hold.reset_at if persisted_hold is not None else None)
             )
+            message = (
+                held.message if held is not None else None
+            ) or "GitHub's rate limit holds; retry after the reset time"
+            raise PullDataError("rate_limited", message, reset_at=reset_at)
         if listed is not None:
             await _write(repository, listed)
-        elif fallback is not None and not await fallback():
+        elif (fallback is not None and not await fallback()) or gh_budget.connectivity_defer(
+            retry=retry
+        ):
             raise FallbackRefused
         else:
             async with slot():
@@ -493,7 +508,7 @@ async def refresh_pull_files(
         outcome = refresh_outcome_for_error(exc)
         # The job that runs this records the failure as its own (metabrowser.event_log).
         event_log.current().note_failure(outcome, str(exc))
-        if held is not None and exc.state == "rate_limited":
+        if (held is not None or persisted_hold is not None) and exc.state == "rate_limited":
             # This attempt stopped at the already saved hold, before any provider request.
             raise
         stamp = PullRefreshStamp(
@@ -503,6 +518,16 @@ async def refresh_pull_files(
             at=utc_stamp(pull_list.utc_now()),
             reader=reader,
         )
+        if outcome == "rate_limited" and source_claimed:
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=exc.reset_at is None,
+            )
         await asyncio.to_thread(
             write_files_refresh,
             repository.home,

@@ -376,7 +376,7 @@ def test_initial_inventory_upserts_do_not_flash_until_completion() -> None:
     assert "applyCellPatch(op.entry, inventoryChangeHighlightingActive)" in change_block
 
     source_start = js.index("function _createInventoryEventSource()")
-    source_block = js[source_start : source_start + 5000]
+    source_block = js[source_start : js.index("function startInventoryEventStream()", source_start)]
     snapshot_listener = source_block[
         source_block.index('addEventListener("fs.snapshot"') : source_block.index(
             'addEventListener("fs.change"'

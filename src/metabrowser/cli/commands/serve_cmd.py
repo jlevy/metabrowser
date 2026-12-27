@@ -12,6 +12,7 @@ from metabrowser.cli.core.options import (
     DEFAULT_BIND_HOST,
     DEFAULT_SERVE_PORT,
     attach_global_options,
+    offline_option,
     prepare_command_context,
 )
 from metabrowser.cli.core.target import (
@@ -104,9 +105,12 @@ def _serve_action(
         "--allow-edits",
         help="Publish the mutations capability as enabled.",
     ),
+    offline: bool = offline_option(),
 ) -> None:
     """Serve a target on a local HTTP server until stopped."""
-    context = prepare_command_context(ctx, allow_format=False, use_cache_lease=True)
+    context = prepare_command_context(
+        ctx, allow_format=False, use_cache_lease=True, offline=offline
+    )
     resolved_target, log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="serve"
     )

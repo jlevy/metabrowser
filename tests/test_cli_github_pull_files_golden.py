@@ -29,6 +29,7 @@ import pytest
 
 from metabrowser.builtin_plugins.github import (
     gh,
+    gh_budget,
     pull_files_refresh,
     pull_files_route,
     pull_list,
@@ -417,10 +418,12 @@ def test_golden_pull_files_failures(
     held = session.post({"number": halted, "retry": True})
     assert _first(held)["refresh"] == "not_due"
 
-    # The cache will not take the list: the command still says why.
+    # The cache will not take the list: the command still says why. Clear the earlier
+    # repository-wide rate-hold file first so this independent cache-unwritable case runs.
     session.answer(online)
     slug = origin_identity(CANONICAL).slug
     pulls_directory = session.home / source_pulls_directory(slug)
+    (pulls_directory / gh_budget.RATE_HOLD_FILENAME).unlink(missing_ok=True)
     pulls_directory.chmod(0o500)
     try:
         unwritable = session.post({"number": CAPPED_PULL, "retry": True})

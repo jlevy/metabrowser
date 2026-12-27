@@ -64,7 +64,12 @@ os.environ["METABROWSER_ORIGIN_STORE"] = "0"
 os.environ["METABROWSER_STATE_DIR"] = os.path.join(
     tempfile.gettempdir(), f"metabrowser-test-state-{os.getpid()}"
 )
-for _capability_env in ("METAB_UNTRUSTED", "METAB_ACTIVE_CONTENT", "METAB_ALLOW_EDITS"):
+for _capability_env in (
+    "METAB_UNTRUSTED",
+    "METAB_ACTIVE_CONTENT",
+    "METAB_ALLOW_EDITS",
+    "METABROWSER_OFFLINE",
+):
     os.environ.pop(_capability_env, None)
 # Where `--present` opens a target is the operator's preference; a test that reads one
 # sets it.

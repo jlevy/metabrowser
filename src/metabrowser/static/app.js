@@ -4313,6 +4313,7 @@ var indexProgressLastRendered = null;
 var indexProgressCompletionRefreshInFlight = false;
 /** @type {string | null} */
 var indexProgressEtag = null;
+var indexProgressErrored = false;
 var pendingTallyDiagnosticSequence = 0;
 
 function compactTallyEntry(entry) {
@@ -4626,10 +4627,12 @@ async function refreshIndexProgress(force) {
     if (!resp.ok) {
       console.warn(`index progress: HTTP ${resp.status}`);
       indexProgressEtag = null;
+      indexProgressErrored = true;
       renderIndexProgress(null);
       stopIndexProgressPolling();
       return;
     }
+    indexProgressErrored = false;
     indexProgressEtag = resp.headers?.get?.("etag") ?? null;
     var wasScanning = indexScanActive;
     indexScanActive = indexProgressIsActive(meta);
@@ -4653,6 +4656,7 @@ async function refreshIndexProgress(force) {
   } catch (error) {
     // A missing sample hides stale progress. The next poll can still confirm completion.
     indexProgressEtag = null;
+    indexProgressErrored = true;
     renderIndexProgress(null);
     if (!(error instanceof DOMException && error.name === "TimeoutError")) {
       stopIndexProgressPolling();
@@ -7539,15 +7543,15 @@ function openLiveStream(path, startCursor) {
       return;
     }
     closeLiveStream();
-    flagRunEndedBadge();
+    flagRunEndedBadge(true);
   });
 
   es.onerror = () => {
-    // A deleted file returns HTTP 404 on restore, which permanently closes
-    // EventSource. Transient failures remain under browser reconnect control.
+    // A deleted file or server error permanently closes EventSource without a
+    // clean `closed` event; mark failed rather than claiming the run ended cleanly.
     if (currentLiveStream === es && es.readyState === 2) {
       closeLiveStream();
-      flagRunEndedBadge();
+      flagRunEndedBadge(false);
     }
   };
 }
@@ -7611,11 +7615,16 @@ function appendLiveEvents(path, batch) {
   );
 }
 
-function flagRunEndedBadge() {
+function flagRunEndedBadge(clean) {
   var badge = document.querySelector(".file-header-badge.badge-live");
   if (badge) {
-    badge.className = "file-header-badge badge-completed";
-    badge.textContent = "Run ended";
+    if (clean === false) {
+      badge.className = "file-header-badge badge-failed";
+      badge.textContent = "Failed";
+    } else {
+      badge.className = "file-header-badge badge-completed";
+      badge.textContent = "Run ended";
+    }
   }
 }
 
@@ -8712,9 +8721,46 @@ var _esConsecutiveErrors = 0;
 var _esBackoffMs = 2000;
 var _esReconnectTimer = null;
 var _esStableResetTimer = null;
+var _esSilenceTimer = null;
+var _esLastActivityAt = 0;
+var _esLifecycleBound = false;
 var _ES_MAX_CONSECUTIVE_ERRORS = 5;
 var _ES_BACKOFF_CAP_MS = 60000;
 var _ES_STABLE_CONNECTION_MS = 10000;
+var _ES_SLEEP_JUMP_MS = 30000;
+var _sseStateListeners = new Set();
+
+/** @param {"ok" | "reconnecting" | "unreachable"} state */
+function notifySseState(state) {
+  if (typeof window === "undefined" || window.__mbSseState === state) {
+    return;
+  }
+  window.__mbSseState = state;
+  for (var listener of [..._sseStateListeners]) {
+    try {
+      listener(state);
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.__mbSubscribeSseState = (listener) => {
+    _sseStateListeners.add(listener);
+    return () => _sseStateListeners.delete(listener);
+  };
+}
+
+function _esSilenceTimeoutMs() {
+  var s = typeof window !== "undefined" ? window.METABROWSER_SETTINGS : undefined;
+  return 2 * (Number(s?.SSE_HEARTBEAT_INTERVAL_MS) || 15000) + 5000;
+}
+
+function _cancelEsSilenceWatchdog() {
+  clearTimeout(_esSilenceTimer);
+  _esSilenceTimer = null;
+}
 
 function _resetEsCircuitBreaker() {
   _esConsecutiveErrors = 0;
@@ -8738,12 +8784,76 @@ function _scheduleEsStableReset() {
   }, _ES_STABLE_CONNECTION_MS);
 }
 
+function _reconnectInventoryNow() {
+  _cancelEsStableReset();
+  _cancelEsSilenceWatchdog();
+  clearTimeout(_esReconnectTimer);
+  _esReconnectTimer = null;
+  inventoryEventSource?.close();
+  inventoryEventSource = null;
+  catalogFeedCanStart = false;
+  _resetEsCircuitBreaker();
+  notifySseState("reconnecting");
+  _createInventoryEventSource();
+}
+
+function _noteEsActivity() {
+  _esLastActivityAt = Date.now();
+  _cancelEsSilenceWatchdog();
+  if (!inventoryEventSource) {
+    return;
+  }
+  var active = inventoryEventSource;
+  _esSilenceTimer = setTimeout(() => {
+    _esSilenceTimer = null;
+    if (inventoryEventSource === active) {
+      _reconnectInventoryNow();
+    }
+  }, _esSilenceTimeoutMs());
+}
+
+function _wakeInventoryEventStream() {
+  if (isGitRevisionSource() || typeof EventSource === "undefined" || pageConnections?.suspended()) {
+    return;
+  }
+  if (_esReconnectTimer !== null) {
+    _reconnectInventoryNow();
+    return;
+  }
+  if (
+    inventoryEventSource &&
+    _esLastActivityAt > 0 &&
+    Date.now() - _esLastActivityAt > _ES_SLEEP_JUMP_MS
+  ) {
+    _reconnectInventoryNow();
+  }
+}
+
+function _bindEsLifecycleListeners() {
+  if (_esLifecycleBound) {
+    return;
+  }
+  _esLifecycleBound = true;
+  if (typeof window !== "undefined") {
+    window.addEventListener?.("online", _wakeInventoryEventStream);
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener?.("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        _wakeInventoryEventStream();
+      }
+    });
+  }
+}
+
 function _scheduleInventoryReconnect() {
   _cancelEsStableReset();
-  if (inventoryEventSource) {
-    inventoryEventSource.close();
-    inventoryEventSource = null;
-  }
+  _cancelEsSilenceWatchdog();
+  notifySseState(
+    _esConsecutiveErrors >= _ES_MAX_CONSECUTIVE_ERRORS ? "unreachable" : "reconnecting",
+  );
+  inventoryEventSource?.close();
+  inventoryEventSource = null;
   catalogFeedCanStart = false;
   if (_esReconnectTimer !== null) {
     return;
@@ -8768,12 +8878,14 @@ function parkInventoryEventStream() {
     return null;
   }
   _cancelEsStableReset();
+  _cancelEsSilenceWatchdog();
   clearTimeout(_esReconnectTimer);
   _esReconnectTimer = null;
   inventoryEventSource?.close();
   inventoryEventSource = null;
   catalogFeedCanStart = false;
   _esConsecutiveErrors = 0;
+  _esLastActivityAt = 0;
   return _createInventoryEventSource;
 }
 
@@ -8790,10 +8902,13 @@ function _createInventoryEventSource() {
     inventoryEventSource = scopedEventSource("/api/events?scope=root-depth-2");
   } catch (_e) {
     inventoryEventSource = null;
+    _esConsecutiveErrors = _ES_MAX_CONSECUTIVE_ERRORS;
     _scheduleInventoryReconnect();
     return;
   }
+  inventoryEventSource.addEventListener("heartbeat", _noteEsActivity);
   inventoryEventSource.addEventListener("fs.snapshot", (e) => {
+    _noteEsActivity();
     try {
       // The connection leads the frame; file watches register on it (file-watches.js).
       var named = /^\{"connection":(?:"([^"]*)"|null),/.exec(e.data);
@@ -8835,6 +8950,7 @@ function _createInventoryEventSource() {
     }
   });
   inventoryEventSource.addEventListener("fs.change", (e) => {
+    _noteEsActivity();
     lastInventorySnapshot = null;
     try {
       var data = JSON.parse(e.data);
@@ -8845,6 +8961,7 @@ function _createInventoryEventSource() {
     }
   });
   inventoryEventSource.addEventListener("file.changed", (e) => {
+    _noteEsActivity();
     try {
       window.MetabrowserFileWatches?.changed(JSON.parse(e.data));
     } catch (_e) {
@@ -8852,6 +8969,7 @@ function _createInventoryEventSource() {
     }
   });
   inventoryEventSource.addEventListener("catalog.change", (e) => {
+    _noteEsActivity();
     try {
       var data = JSON.parse(e.data);
       quickFileCatalogFeed?.onCatalogChange(data);
@@ -8887,6 +9005,7 @@ function _createInventoryEventSource() {
     }
   });
   inventoryEventSource.addEventListener("capability.update", (e) => {
+    _noteEsActivity();
     try {
       var data = JSON.parse(e.data);
       // Every terminal walk can repair membership lost across a reconnect.
@@ -8913,19 +9032,27 @@ function _createInventoryEventSource() {
   });
   inventoryEventSource.onopen = () => {
     catalogFeedCanStart = true;
+    notifySseState("ok");
     // The backoff resets only once the connection has lasted ("Recovery").
     _scheduleEsStableReset();
+    _noteEsActivity();
     // The first open starts the bulk catalog fetch after subscription;
     // later opens refetch to cover deltas lost while disconnected.
     quickFileCatalogFeed?.start();
     retryUnreachablePreview();
     quickFilePalette?.reconnected();
+    if (typeof indexProgressErrored !== "undefined" && (indexProgressErrored || indexScanActive)) {
+      indexProgressErrored = false;
+      startIndexProgressPolling();
+    }
   };
   inventoryEventSource.onerror = () => {
     _cancelEsStableReset();
     _esConsecutiveErrors += 1;
     if (_esConsecutiveErrors >= _ES_MAX_CONSECUTIVE_ERRORS) {
       _scheduleInventoryReconnect();
+    } else {
+      notifySseState("reconnecting");
     }
   };
 }
@@ -8938,6 +9065,7 @@ function startInventoryEventStream() {
     quickFileCatalogFeed?.start();
     return;
   }
+  _bindEsLifecycleListeners();
   if (inventoryEventSource) {
     return;
   }

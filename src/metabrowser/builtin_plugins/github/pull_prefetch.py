@@ -196,7 +196,9 @@ _FIELDS: Final = frozenset({"records", "files", "changed", "local"})
 
 type ItemKind = Literal["record", "files"]
 type PrefetchStart = Literal["started", "joined", "not_due", "deferred"]
-type DeferReason = Literal["below_floor", "rate_hold", "self_ceiling", "hourly_cap", "scan_cap"]
+type DeferReason = Literal[
+    "below_floor", "rate_hold", "self_ceiling", "hourly_cap", "scan_cap", "offline"
+]
 # An item's end: refreshed or failed, or why it started nothing, or why the lane stopped.
 type ItemOutcome = str
 
@@ -321,6 +323,7 @@ class Lane:
     # not repeat it at once; while held for a network failure, only locally held lists run.
     heads_held_until: datetime | None = None
     heads_held_offline: bool = False
+    heads_held_at: str | None = None
     # When a page last asked for the lane, refused or not (:func:`request_prefetch`).
     asked_at: datetime | None = None
 
@@ -424,18 +427,31 @@ def _items(lane: Lane, ask: PrefetchRequest) -> list[Item]:
     return [item for pair in zip_longest(records, files) for item in pair if item is not None]
 
 
+@dataclass(frozen=True, slots=True)
+class _GovernorVerdict:
+    admitted: bool
+    reason: DeferReason | None = None
+
+
 def _repository_hold(served: ServedPulls, now: datetime) -> bool:
-    """Whether the catalog's persisted stamp, which any process may have written, holds."""
+    """Whether the catalog's persisted stamp or shared rate-hold file holds."""
 
-    return rate_limit_holds(read_list_refresh(served.home, served.slug, "all"), now=now)
+    return (
+        rate_limit_holds(read_list_refresh(served.home, served.slug, "all"), now=now)
+        or gh_budget.read_persisted_rate_hold(served.home, served.slug, now=now) is not None
+    )
 
 
-async def _governor(served: ServedPulls) -> gh_budget.Admission:
+async def _governor(served: ServedPulls) -> _GovernorVerdict:
+    if gh_budget.connectivity_would_defer(retry=False):
+        return _GovernorVerdict(False, "offline")
     now = pulls.utc_now()
     verdict = gh_budget.admission(("core",), now=now, speculative=True)
-    if verdict.admitted and await asyncio.to_thread(_repository_hold, served, now):
-        return gh_budget.Admission(False, "rate_hold")
-    return verdict
+    if not verdict.admitted:
+        return _GovernorVerdict(False, verdict.reason)
+    if await asyncio.to_thread(_repository_hold, served, now):
+        return _GovernorVerdict(False, "rate_hold")
+    return _GovernorVerdict(True)
 
 
 async def request_prefetch(
@@ -507,6 +523,7 @@ _STOPS: Final = frozenset(
         "deferred:below_floor",
         "deferred:rate_hold",
         "deferred:self_ceiling",
+        "deferred:offline",
         *_UPSTREAM_STOPS,
         "failed:unexpected",
         "preempted",
@@ -931,6 +948,15 @@ async def _fetch_and_prepare(
     if published is None or isinstance(published, ListedRepository):
         return
     now = pulls.utc_now()
+    if (
+        lane.heads_held_until is not None
+        and lane.heads_held_offline
+        and lane.heads_held_at is not None
+        and gh_budget.network_error_recovered("network_error", lane.heads_held_at)
+    ):
+        lane.heads_held_until = None
+        lane.heads_held_offline = False
+        lane.heads_held_at = None
     if lane.heads_held_until is not None and now < lane.heads_held_until:
         if lane.heads_held_offline:
             held = await commits_present(published, shas(rest))
@@ -940,6 +966,8 @@ async def _fetch_and_prepare(
     held = await commits_present(published, shas(rest))
     missing = [number for number, (head, _, _) in rest.items() if head not in held]
     try:
+        # Prefetch is background work and intentionally takes no Tier 3 network slot
+        # (``slot_factory=None``); ``store_turn(me.cancel)`` preempts it immediately.
         await fetch_pull_heads(
             published, missing, base_branches=sorted({base for _, base, _ in rest.values()})
         )
@@ -949,12 +977,14 @@ async def _fetch_and_prepare(
             isinstance(exc, PullRefError) and exc.state == "network_error"
         ) or isinstance(exc, GitTimeoutError)
         lane.heads_held_offline = is_network_error
+        lane.heads_held_at = utc_stamp(now) if is_network_error else None
         log.debug("the prefetch could not fetch %d heads: %r", len(rest), exc)
         if is_network_error:
             await _prepare_held_offline(published, lane, rest, held, prepare)
         return
     lane.heads_held_until = None
     lane.heads_held_offline = False
+    lane.heads_held_at = None
     log.debug(
         "the prefetch fetched %d heads and their base branches in %.0f ms",
         len(missing),
@@ -1188,13 +1218,17 @@ async def prefetch_envelope(host: PullHost | None) -> PrefetchEnvelope:
     Only the catalog's persisted rate hold is read from disk, off the loop, first.
     """
 
-    verdict = gh_budget.Admission(True)
+    verdict = _GovernorVerdict(True)
     if host is not None:
         verdict = await _governor(host.pulls)
     now = pulls.utc_now()
     lane = lane_of(host.pulls) if host is not None else Lane()
     if host is None:
-        verdict = gh_budget.admission(("core",), now=now, speculative=True)
+        if gh_budget.connectivity_would_defer(retry=False):
+            verdict = _GovernorVerdict(False, "offline")
+        else:
+            budget = gh_budget.admission(("core",), now=now, speculative=True)
+            verdict = _GovernorVerdict(budget.admitted, budget.reason)
     return PrefetchEnvelope(
         source=host.pulls.source if host is not None else None,
         running=_wire(lane.running) if lane.running is not None else None,

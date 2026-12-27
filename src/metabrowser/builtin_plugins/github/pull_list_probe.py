@@ -246,6 +246,7 @@ class ListProbe:
     _scanned_for: tuple[FirstRow] | None = field(default=None, repr=False)
     _attempt: datetime | None = field(default=None, repr=False)
     _failed: datetime | None = field(default=None, repr=False)
+    _failed_is_network: bool = field(default=False, repr=False)
     _task: asyncio.Future[None] | None = field(default=None, repr=False)
     _attended: float | None = field(default=None, repr=False)
 
@@ -279,6 +280,15 @@ class ListProbe:
             self.issue_checked_at
         ) <= timedelta(seconds=FRESHNESS_WINDOW_S)
 
+    def _failed_holds(self, now: datetime) -> bool:
+        if self._failed is None:
+            return False
+        if self._failed_is_network and gh_budget.network_error_recovered(
+            "network_error", utc_stamp(self._failed)
+        ):
+            return False
+        return now - self._failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
+
     def issue_due(self, now: datetime) -> bool:
         """Whether the shared probe may start for an Issues ask at *now*."""
 
@@ -286,11 +296,9 @@ class ListProbe:
         return not (
             self.probing
             or self.issue_saw is not None
+            or gh_budget.connectivity_would_defer(retry=False)
             or gh_budget.held_until(now) is not None
-            or (
-                self._failed is not None
-                and now - self._failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
-            )
+            or self._failed_holds(now)
             or (self._attempt is not None and now - self._attempt < timedelta(seconds=gap))
         )
 
@@ -317,11 +325,9 @@ class ListProbe:
         return not (
             self.probing
             or self.saw is not None
+            or gh_budget.connectivity_would_defer(retry=False)
             or gh_budget.held_until(now) is not None
-            or (
-                self._failed is not None
-                and now - self._failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
-            )
+            or self._failed_holds(now)
             or (self._attempt is not None and now - self._attempt < timedelta(seconds=gap))
         )
 
@@ -374,6 +380,18 @@ class ListProbe:
 
     async def _run(self, repository: ListedRepository) -> None:
         now = pull_list.utc_now()
+        if gh_budget.connectivity_defer(retry=False):
+            return
+        if (
+            await asyncio.to_thread(
+                gh_budget.read_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                now=now,
+            )
+            is not None
+        ):
+            return
         self._attempt = now
         try:
             outcome = await self._ask(repository, now)
@@ -381,12 +399,16 @@ class ListProbe:
             # Nothing waits on a probe but the catalog's freshness: any failure leaves the
             # scan to its window cadence for a window, as a failed record probe does.
             self._failed = now
+            self._failed_is_network = (
+                isinstance(exc, PullDataError) and exc.state == "network_error"
+            )
             if isinstance(exc, PullDataError):
                 log.debug("probing the pull requests of %s failed: %s", repository.source, exc)
             else:
                 log.exception("probing the pull requests of %s failed", repository.source)
             return
         self._failed = None
+        self._failed_is_network = False
         if outcome == "unchanged":
             # When the probe asked, not when it ended: GitHub may change while it runs.
             # Less the lists' lag while the pulls page may still hide a change.

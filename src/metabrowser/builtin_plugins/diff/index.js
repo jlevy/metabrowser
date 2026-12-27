@@ -151,14 +151,35 @@ function markdownLayer(comparison) {
           asked[name] = value;
         }
       }
-      const fetch = () =>
-        mb.fetchPluginData(plugin, hook, ahead ? { ...asked, prefetch: "1" } : asked);
+      const paramsWithAhead = ahead ? { ...asked, prefetch: "1" } : asked;
+      const deadline =
+        mb.errors?.withRequestDeadline ?? window.MetabrowserRequestErrors?.withRequestDeadline;
+      const canDeadline =
+        typeof deadline === "function" &&
+        typeof AbortSignal === "function" &&
+        typeof AbortSignal.timeout === "function" &&
+        typeof AbortSignal.any === "function";
+      const runFetch = (/** @type {AbortSignal | undefined} */ requestSignal) =>
+        mb.fetchPluginData(
+          plugin,
+          hook,
+          paramsWithAhead,
+          requestSignal ? { signal: requestSignal } : undefined,
+        );
+      // Bounded deadline so a hung rendered-diff fetch releases `documentRendered`'s
+      // shared pending slot instead of wedging future asks forever.
+      const fetch = (/** @type {AbortSignal | undefined} */ owner) =>
+        canDeadline ? deadline(runFetch, { owner, timeoutMs: 15_000 }) : runFetch(owner);
       // The keep is the Markdown layer's, an on-demand module a folder's diff never loads.
       const views = await module;
       if (views === null) {
-        return fetch();
+        return fetch(signal);
       }
-      return views.documentRendered.read(views.renderedKey(plugin, hook, asked), fetch, signal);
+      return views.documentRendered.read(
+        views.renderedKey(plugin, hook, asked),
+        () => fetch(undefined),
+        signal,
+      );
     },
   };
 }

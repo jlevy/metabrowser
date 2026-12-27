@@ -6869,6 +6869,7 @@ declare global {
       GIT_AGES_WATCH_GIVE_UP_MS?: number;
       GIT_LOG_LIMIT?: number;
       STATUS_REQUEST_TIMEOUT_MS?: number;
+      SSE_HEARTBEAT_INTERVAL_MS?: number;
       INDEX_PROGRESS_POLL_MS?: number;
       INDEX_PROGRESS_UPDATE_FILES?: number;
       PENDING_TALLY_DIAGNOSTIC_DELAY_MS?: number;
@@ -6897,6 +6898,10 @@ declare global {
       mountLogEventRaw?: (rawEl: HTMLElement) => void;
     };
     toggleKindFilter?: (kind: string) => void;
+    __mbSseState?: "ok" | "reconnecting" | "unreachable";
+    __mbSubscribeSseState?: (
+      listener: (state: "ok" | "reconnecting" | "unreachable") => void,
+    ) => () => void;
   }
 }
 
