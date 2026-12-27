@@ -2192,9 +2192,6 @@ async def cache_clear_handler(request: Request) -> JSONResponse:
             status_code=409,
             headers=_NO_STORE,
         )
-    from metabrowser.builtin_plugins.github import pull_timeline
-
-    pull_timeline.clear_states(str(repository.home), repository.slug)
     return JSONResponse({"cleared": cleared, "source": repository.source}, headers=_NO_STORE)
 
 

@@ -288,11 +288,12 @@ class ReadTurnError(ReadRaceError):
 class WriteTurnError(sqlite3.OperationalError):
     """A writer waited its bound for this process's own use of the database.
 
-    The bound is :data:`SLOT_WAIT_S`, or the time its caller gave. It waited for the reads
-    this process has open with no pooled connection, which a writer's first open waits
-    out, or for a close of the pooled connections. The write was not begun. As for
-    :class:`ReadTurnError`, it says nothing about the database's owner, nor about what
-    the database holds.
+    The bound is :data:`SLOT_WAIT_S`, or the time its caller gave (*turn_until* of
+    :meth:`LocalSqlitePool.write_connection`). It waited for the reads this process has
+    open with no pooled connection, which a writer's first open waits out, for a close of
+    the pooled connections, or—when its caller gave *turn_until*—for another thread's
+    write of the database. The write was not begun. As for :class:`ReadTurnError`, it
+    says nothing about the database's owner, nor about what the database holds.
     """
 
 
@@ -526,7 +527,7 @@ class DirLock:
                     continue
                 if time.monotonic() >= deadline:
                     raise DirLockTimeoutError(
-                        f"timed out acquiring maintenance lock {self._name}"
+                        errno.EBUSY, f"timed out acquiring maintenance lock {self._name}"
                     ) from None
                 _sleep_cancelable(min(delay, max(0.0, deadline - time.monotonic())))
                 delay = min(delay * 2, _DIR_LOCK_RETRY_MAX_S)
@@ -1165,7 +1166,7 @@ def _copy_with_journal(
         raise _RetryableReadError("the database changed while its files were copied")
 
 
-def _is_busy_error(exc: sqlite3.Error) -> bool:
+def is_busy_error(exc: sqlite3.Error) -> bool:
     code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
     if code == sqlite3.SQLITE_BUSY:
         return True
@@ -1192,17 +1193,25 @@ def _is_notadb_error(exc: sqlite3.Error) -> bool:
 
 
 def _busy_wait_s(until: float | None) -> float:
-    """How long a read's connection waits for another process's lock, set as it opens.
+    """How long a connection waits for another process's lock, set as it opens.
 
     What is left until *until*, a time of the monotonic clock, and
-    :data:`BUSY_TIMEOUT_MS` at most or with none given. A cold read is given the time it
-    waits for its turn (*turn_until* of :meth:`LocalSqlitePool.read_connection`), so a
-    try begun inside its caller's wait ends with that wait, whoever holds the lock. A
-    connection opened once *until* has passed waits for no lock, and reads only what it
-    can read at once.
+    :data:`BUSY_TIMEOUT_MS` at most or with none given. A cold read or a bounded write is
+    given the time it waits for its turn (*turn_until* of
+    :meth:`LocalSqlitePool.read_connection` and
+    :meth:`LocalSqlitePool.write_connection`), so a try begun inside its caller's wait
+    ends with that wait, whoever holds the lock. A connection opened or used once *until*
+    has passed waits for no lock, and runs only what it can run at once.
     """
     most = BUSY_TIMEOUT_MS / 1000.0
     return most if until is None else max(0.0, min(most, until - time.monotonic()))
+
+
+def _busy_timeout_ms(until: float | None) -> int:
+    """Whole-millisecond form of :func:`_busy_wait_s` for ``PRAGMA busy_timeout``."""
+    if until is None:
+        return BUSY_TIMEOUT_MS
+    return max(0, min(BUSY_TIMEOUT_MS, int((until - time.monotonic()) * 1000)))
 
 
 def _configure_read_connection(
@@ -1225,9 +1234,10 @@ def _configure_write_connection(
     *,
     value_max_bytes: int,
     cache_kib: int,
+    busy_timeout_ms: int = BUSY_TIMEOUT_MS,
 ) -> bool:
     """Apply the hardened WAL PRAGMA profile; return whether autocheckpoint is enabled."""
-    connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
     sqlite_access.apply_settings(connection, value_max_bytes=value_max_bytes, cache_kib=cache_kib)
     connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA synchronous = NORMAL")
@@ -1942,6 +1952,12 @@ class LocalSqlitePool:
                 finally:
                     os.close(fd)
                 self.close_database(home, relative_path)
+                try:
+                    os.lstat(target)
+                except FileNotFoundError:
+                    pass
+                else:
+                    return False
                 self._remove_sidecars(target)
                 try:
                     rename_without_replacing(staged, target)
@@ -2120,7 +2136,7 @@ class LocalSqlitePool:
                     conn.execute("VACUUM")
                     break
                 except sqlite3.OperationalError as exc:
-                    if not _is_busy_error(exc) or time.monotonic() >= deadline:
+                    if not is_busy_error(exc) or time.monotonic() >= deadline:
                         raise
                     jitter = random.uniform(WRITE_RETRY_MIN_S, min(backoff, WRITE_RETRY_MAX_S))
                     _sleep_cancelable(min(jitter, max(0.0, deadline - time.monotonic())))
@@ -2137,7 +2153,7 @@ class LocalSqlitePool:
                         self._execute_immediate_tx(conn, on_vacuumed)
                         break
                     except sqlite3.OperationalError as exc:
-                        if not _is_busy_error(exc) or time.monotonic() >= record_deadline:
+                        if not is_busy_error(exc) or time.monotonic() >= record_deadline:
                             raise
                         jitter = random.uniform(
                             WRITE_RETRY_MIN_S, min(record_backoff, WRITE_RETRY_MAX_S)
@@ -2586,7 +2602,7 @@ class LocalSqlitePool:
                     if _is_readonly_permission_error(exc):
                         # Fall through to Case 4 private copy below.
                         pass
-                    elif isinstance(exc, sqlite3.Error) and _is_busy_error(exc):
+                    elif isinstance(exc, sqlite3.Error) and is_busy_error(exc):
                         raise _RetryableReadError("live WAL busy") from exc
                     else:
                         raise
@@ -3027,7 +3043,9 @@ class LocalSqlitePool:
         is given, as for a read (:meth:`read_connection`), and at its bound says so
         (:class:`WriteTurnError`). Its wait for another thread's write of the database
         ends then too; given no *turn_until*, a write waits for that one however long
-        it takes, as a ``VACUUM`` may. It is never begun inside another use of the
+        it takes, as a ``VACUUM`` may. When *turn_until* is given, SQLite's wait for
+        another process's lock is also cut to what is left until *turn_until*
+        (:func:`_busy_wait_s`). It is never begun inside another use of the
         database on the calling thread (:class:`NestedUseError`), and neither
         *inspect_header* nor *admit_write* may use the database through the pool.
         """
@@ -3103,6 +3121,8 @@ class LocalSqlitePool:
                         if value_max_bytes != slot.value_max_bytes:
                             writer.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, value_max_bytes)
                             slot.value_max_bytes = value_max_bytes
+                        if turn_until is not None:
+                            writer.execute(f"PRAGMA busy_timeout = {_busy_timeout_ms(turn_until)}")
                         yield writer
                     except sqlite3.DatabaseError as exc:
                         if _is_notadb_error(exc):
@@ -3112,6 +3132,9 @@ class LocalSqlitePool:
                         with contextlib.suppress(sqlite3.Error):
                             if writer.in_transaction:
                                 writer.execute("ROLLBACK")
+                        if turn_until is not None:
+                            with contextlib.suppress(sqlite3.Error):
+                                writer.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
                         with slot.cond:
                             slot.active_users -= 1
                             slot.cond.notify_all()
@@ -3166,12 +3189,13 @@ class LocalSqlitePool:
                                         admit_write,
                                         value_max_bytes=value_max_bytes,
                                         cache_kib=cache_kib,
+                                        until=turn_until,
                                     )
 
                         writer = sqlite3.connect(
                             slot.db_path.as_uri() + "?mode=rw",
                             uri=True,
-                            timeout=BUSY_TIMEOUT_MS / 1000.0,
+                            timeout=_busy_wait_s(turn_until),
                             isolation_level=None,
                             check_same_thread=False,
                             cached_statements=_CACHED_STATEMENTS,
@@ -3182,6 +3206,7 @@ class LocalSqlitePool:
                                     writer,
                                     value_max_bytes=value_max_bytes,
                                     cache_kib=cache_kib,
+                                    busy_timeout_ms=_busy_timeout_ms(turn_until),
                                 )
                         except BaseException:
                             # As it closes, SQLite does not ask whose the name is for a
@@ -3220,6 +3245,9 @@ class LocalSqlitePool:
                     with contextlib.suppress(sqlite3.Error):
                         if writer.in_transaction:
                             writer.execute("ROLLBACK")
+                    if turn_until is not None:
+                        with contextlib.suppress(sqlite3.Error):
+                            writer.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
                     with slot.cond:
                         slot.active_users -= 1
                         slot.cond.notify_all()
@@ -3239,9 +3267,12 @@ class LocalSqlitePool:
         *,
         value_max_bytes: int,
         cache_kib: int,
+        until: float | None = None,
     ) -> None:
         """Run *admit_write* strictly read-only on *obs* (with zero disk mutations)."""
         deadline = time.monotonic() + _READ_RETRY_BUDGET_S
+        if until is not None:
+            deadline = min(deadline, until)
         wait = sqlite_access.RETRY_FIRST_SECONDS
         current_obs = obs
         while True:
@@ -3263,7 +3294,7 @@ class LocalSqlitePool:
                     conn = sqlite3.connect(
                         current_obs.path.as_uri() + "?mode=ro",
                         uri=True,
-                        timeout=BUSY_TIMEOUT_MS / 1000.0,
+                        timeout=_busy_wait_s(until),
                         isolation_level=None,
                         cached_statements=_CACHED_STATEMENTS,
                     )
@@ -3284,7 +3315,7 @@ class LocalSqlitePool:
                     except (sqlite3.Error, OSError) as exc:
                         if _is_readonly_permission_error(exc):
                             pass
-                        elif isinstance(exc, sqlite3.Error) and _is_busy_error(exc):
+                        elif isinstance(exc, sqlite3.Error) and is_busy_error(exc):
                             raise _RetryableReadError("live WAL busy") from exc
                         else:
                             raise
@@ -3331,11 +3362,13 @@ class LocalSqlitePool:
         After commit, publishes the WAL read mark via a trivial read so subsequent ``GET``
         requests leave ``-shm`` byte-for-byte unchanged, and triggers a DirLock-serialized
         PASSIVE checkpoint when running on SQLite ``< 3.51.3`` past the WAL size threshold.
-        *turn_until* is how long it waits for this process's own uses of the database
-        (:meth:`write_connection`), another thread's write among them, and not for another
-        process's lock.
+        *turn_until* bounds both the wait for this process's own uses of the database
+        (:meth:`write_connection`, another thread's write among them) and the wait and
+        ``SQLITE_BUSY`` retries for another process's lock (:func:`_busy_wait_s`).
         """
         deadline = time.monotonic() + WRITE_RETRY_BUDGET_S
+        if turn_until is not None:
+            deadline = min(deadline, turn_until)
         backoff = WRITE_RETRY_MIN_S
         attempt = 0
         while True:
@@ -3351,12 +3384,14 @@ class LocalSqlitePool:
                     admit_write=admit_write,
                     turn_until=turn_until,
                 ) as conn:
-                    result = self._execute_immediate_tx(conn, fn)
+                    result = self._execute_immediate_tx(
+                        conn, fn, until=deadline if turn_until is not None else None
+                    )
                     needs_fallback_checkpoint = (
                         sqlite_access.library_version() < AUTOCHECKPOINT_MIN_LIBRARY
                     )
             except sqlite3.OperationalError as exc:
-                if not _is_busy_error(exc) or time.monotonic() >= deadline:
+                if not is_busy_error(exc) or time.monotonic() >= deadline:
                     raise
                 jitter = random.uniform(WRITE_RETRY_MIN_S, min(backoff, WRITE_RETRY_MAX_S))
                 _sleep_cancelable(min(jitter, max(0.0, deadline - time.monotonic())))
@@ -3385,17 +3420,22 @@ class LocalSqlitePool:
 
     @staticmethod
     def _execute_immediate_tx[T](
-        conn: sqlite3.Connection, fn: Callable[[sqlite3.Connection], T]
+        conn: sqlite3.Connection,
+        fn: Callable[[sqlite3.Connection], T],
+        *,
+        until: float | None = None,
     ) -> T:
         abandon = _current_abandon()
-        if abandon is not None:
-            conn.execute(f"PRAGMA busy_timeout = {_CANCELABLE_BUSY_SLICE_MS}")
+        timeout_ms = _busy_timeout_ms(until)
+        begin_ms = min(_CANCELABLE_BUSY_SLICE_MS, timeout_ms) if abandon is not None else timeout_ms
+        if abandon is not None or until is not None:
+            conn.execute(f"PRAGMA busy_timeout = {begin_ms}")
         try:
             conn.execute("BEGIN IMMEDIATE")
         finally:
-            if abandon is not None:
+            if abandon is not None or until is not None:
                 with contextlib.suppress(sqlite3.Error):
-                    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+                    conn.execute(f"PRAGMA busy_timeout = {_busy_timeout_ms(until)}")
         try:
             _check_abandoned()
             result = fn(conn)
@@ -3479,5 +3519,6 @@ __all__ = [
     "ReadTurnError",
     "UnownedLogError",
     "WriteTurnError",
+    "is_busy_error",
     "run_retried_read",
 ]

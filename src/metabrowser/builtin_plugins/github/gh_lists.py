@@ -41,6 +41,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     RefreshOutcome,
 )
 from metabrowser.cache.local_sqlite import (
+    DirLockTimeoutError,
     PoolCloseTimeoutError,
     ReadRaceError,
     WriteTurnError,
@@ -103,9 +104,15 @@ def _run_clear(source: str, *, checkout: bool) -> str:
     return f"run `{cache_clear_command(source, checkout=checkout)}`{where}"
 
 
-# What the pool raises for a use of the saved data that a read, a write or a close waited
-# out: another process's or this one's own. The use ends by itself.
-_IN_USE: Final = (PoolCloseTimeoutError, ReadRaceError, WriteTurnError)
+# What the pool raises for a use of the saved data that a read, a write, a close, or a
+# maintenance lock waited out: another process's or this one's own. The use ends by
+# itself.
+_IN_USE: Final = (
+    DirLockTimeoutError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
+)
 
 
 def cache_failure_reason(exc: BaseException) -> str:

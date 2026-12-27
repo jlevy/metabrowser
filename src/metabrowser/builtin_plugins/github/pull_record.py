@@ -872,6 +872,7 @@ def _clear_process_caches(home: Path, slug: str) -> None:
         ("metabrowser.builtin_plugins.github.pull_snapshot", "_clear_admitted_for_source"),
         ("metabrowser.builtin_plugins.github.pull_stack", "_clear_snapshots_for_source"),
         ("metabrowser.builtin_plugins.github.pull_stack_retained", "_clear_last_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_timeline", "clear_states"),
     ):
         module = sys.modules.get(module_name)
         if module is not None:

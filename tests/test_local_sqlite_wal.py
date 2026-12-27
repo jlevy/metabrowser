@@ -31,6 +31,7 @@ from metabrowser.builtin_plugins.github.pull_list_refresh import (  # pyright: i
 from metabrowser.builtin_plugins.softschema import indexer
 from metabrowser.cache import local_sqlite
 from metabrowser.cache.local_sqlite import (
+    BUSY_TIMEOUT_MS,
     LOCAL_SQLITE_POOL,
     CopyTargetError,
     CopyTooLargeError,
@@ -44,6 +45,7 @@ from metabrowser.cache.local_sqlite import (
     ReadTurnError,
     UnownedLogError,
     WriteTurnError,
+    is_busy_error,
 )
 from metabrowser.home import PrivateStorageError, ensure_private_directory, open_private_file
 from metabrowser.storage_lease import bound_cache_worker, cache_use_scope
@@ -1314,6 +1316,112 @@ def test_what_is_published_in_place_of_a_file_has_no_log_made_beside_that_file(
         other.communicate("close\n", timeout=10)
     assert _whole_rows(database) == found
     assert LOCAL_SQLITE_POOL.read(home, relative, _made_in) == found
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_initialize_from_leaves_the_log_of_a_database_created_during_build_whole(
+    made: tuple[Path, str, Path],
+) -> None:
+    """Sidecars at target are never unlinked once another process creates target during build."""
+
+    home, relative, directory = made
+    target = home / relative
+    created: list[tuple[str, list[object]]] = [
+        ("CREATE TABLE made (n INTEGER PRIMARY KEY)", []),
+        ("INSERT INTO made VALUES (?)", [42]),
+    ]
+    with contextlib.ExitStack() as stack:
+
+        def build(staged: str) -> bool:
+            _writes(home, rows=9)(staged)
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            stack.enter_context(owned_by_another_process(target, created))
+            return True
+
+        assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is False
+        assert Path(f"{target}-wal").exists() and Path(f"{target}-shm").exists()
+        assert _whole_rows(target) == [42]
+    assert _whole_rows(target) == [42]
+    assert LOCAL_SQLITE_POOL.read(home, relative, _made_in) == [42]
+    assert _staged(directory) == ["made.sqlite3-shm", "made.sqlite3-wal"]
+
+
+_HOLDS_WAL_WRITE_LOCK = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("BEGIN IMMEDIATE")
+print("ready", flush=True)
+sys.stdin.readline()
+db.execute("ROLLBACK")
+db.close()
+"""
+
+
+@pytest.mark.parametrize("state", ["cold", "hot"])
+@pytest.mark.usefixtures("leases_released")
+def test_a_bounded_write_gives_up_on_another_processs_lock_at_turn_until(
+    theirs: tuple[Path, str, str], state: str
+) -> None:
+    """A write given turn_until bounds SQLite's lock wait and restores BUSY_TIMEOUT_MS after."""
+
+    home, relative, _target = theirs
+    database = home / relative
+    if state == "hot":
+        LOCAL_SQLITE_POOL.write_transaction(
+            home, relative, lambda db: db.execute("INSERT INTO made VALUES (50)")
+        )
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _HOLDS_WAL_WRITE_LOCK, str(database)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert holder.stdout is not None and holder.stdin is not None
+            assert holder.stdout.readline().strip() == "ready", holder.communicate(timeout=10)
+            began = time.monotonic()
+            with pytest.raises(sqlite3.OperationalError) as refused:
+                LOCAL_SQLITE_POOL.write_transaction(
+                    home,
+                    relative,
+                    lambda db: db.execute("INSERT INTO made VALUES (99)"),
+                    turn_until=began + 0.3,
+                )
+            took = time.monotonic() - began
+        finally:
+            holder.communicate("\n", timeout=10)
+    else:
+        with owned_by_another_process(database, _ONE_MORE, reads_held_off=True):
+            began = time.monotonic()
+            with pytest.raises(sqlite3.OperationalError) as refused:
+                LOCAL_SQLITE_POOL.write_transaction(
+                    home,
+                    relative,
+                    lambda db: db.execute("INSERT INTO made VALUES (99)"),
+                    turn_until=began + 0.3,
+                )
+            took = time.monotonic() - began
+    assert is_busy_error(refused.value)
+    assert took < 2.5
+
+    def read_busy_timeout(db: sqlite3.Connection) -> int:
+        row = db.execute("PRAGMA busy_timeout").fetchone()
+        assert row is not None
+        return int(row[0])
+
+    # After the lock clears, an unbounded write succeeds and the pooled writer keeps BUSY_TIMEOUT_MS.
+    assert LOCAL_SQLITE_POOL.write_transaction(home, relative, read_busy_timeout) == BUSY_TIMEOUT_MS
+    # A bounded write that succeeds on a pooled connection also restores BUSY_TIMEOUT_MS on exit.
+    LOCAL_SQLITE_POOL.write_transaction(
+        home,
+        relative,
+        lambda db: db.execute("INSERT INTO made VALUES (99)"),
+        turn_until=time.monotonic() + 0.3,
+    )
+    assert LOCAL_SQLITE_POOL.write_transaction(home, relative, read_busy_timeout) == BUSY_TIMEOUT_MS
+    expected = [0, 1, 2, 50, 99] if state == "hot" else [0, 1, 2, 99, 100]
+    assert LOCAL_SQLITE_POOL.read(home, relative, _made_in) == expected
 
 
 def _whole_rows(database: Path) -> list[int]:

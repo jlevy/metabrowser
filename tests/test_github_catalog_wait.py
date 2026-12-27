@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Coroutine, Generator
@@ -401,6 +403,76 @@ def test_a_list_whose_catalog_could_not_be_upgraded_in_time_is_in_use_and_not_em
         2,
         1,
     ]
+
+
+_HOLDS_WRITE_LOCK = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("BEGIN IMMEDIATE")
+print("ready", flush=True)
+sys.stdin.readline()
+db.execute("ROLLBACK")
+db.close()
+"""
+
+
+@pytest.mark.parametrize("how", ["write lock from the start", "owner arrives at upgrade write"])
+def test_a_list_whose_upgrade_meets_another_processs_lock_is_in_use_and_not_empty(
+    repository: ListedRepository,
+    routes: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    """An upgrade blocked by another process's SQLite lock respects ANSWER_WAIT_S and returns 503.
+
+    Without bounding SQLite's busy timeout and translating external SQLITE_BUSY to
+    CatalogBusyError, a filtered read on a v8 catalog waits past ANSWER_WAIT_S and
+    returns empty ("nothing saved") instead of 503 cache_busy.
+    """
+
+    make_v8_catalog(repository)
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 0.5)
+
+    if how == "write lock from the start":
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _HOLDS_WRITE_LOCK, str(catalog)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert holder.stdout is not None and holder.stdin is not None
+            assert holder.stdout.readline().strip() == "ready", holder.communicate(timeout=10)
+            asked = time.monotonic()
+            answer = routes.get(f"{PULLS}?author=contributor")
+            took = time.monotonic() - asked
+        finally:
+            holder.communicate("\n", timeout=10)
+        expected_all = [2, 1]
+    else:
+        pool = local_sqlite.LocalSqlitePool
+        write = pool.write_transaction
+
+        def while_another_owns(*args: Any, **kwargs: Any) -> Any:
+            with owned_by_another_process(catalog, [_ONE_MORE_ROW], reads_held_off=True):
+                return write(*args, **kwargs)
+
+        with monkeypatch.context() as now:
+            now.setattr(pool, "write_transaction", while_another_owns)
+            asked = time.monotonic()
+            answer = routes.get(f"{PULLS}?author=contributor")
+            took = time.monotonic() - asked
+        expected_all = [99, 2, 1]
+
+    _says_in_use(answer)
+    assert took < 3.0
+    assert [row["number"] for row in routes.get(f"{PULLS}?author=contributor").json()["rows"]] == [
+        2,
+        1,
+    ]
+    assert [row["number"] for row in routes.get(PULLS).json()["rows"]] == expected_all
 
 
 def test_no_scan_of_the_statuses_starts_while_when_the_last_one_ran_cannot_be_read(

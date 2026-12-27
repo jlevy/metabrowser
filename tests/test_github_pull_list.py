@@ -76,8 +76,12 @@ from metabrowser.builtin_plugins.github.pull_record import (
     clear_pulls,
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
+from metabrowser.cache import local_sqlite
 from metabrowser.cache.local_sqlite import (
     LOCAL_SQLITE_POOL,
+    MAINTENANCE_LOCK_NAME,
+    DirLock,
+    DirLockTimeoutError,
     NameTakenError,
     PoolCloseTimeoutError,
     ReadTurnError,
@@ -1748,6 +1752,9 @@ _IN_USE: dict[str, Exception] = {
     "a read of it": ReadTurnError("another read of the database is still open in this process"),
     "its writer's first open": WriteTurnError("this process has reads of the database open"),
     "a close of it": PoolCloseTimeoutError(errno.EBUSY, "the database is still in use"),
+    "its maintenance lock": DirLockTimeoutError(
+        errno.EBUSY, "timed out acquiring maintenance lock .maintenance.lock"
+    ),
 }
 
 
@@ -1775,6 +1782,41 @@ def test_a_write_that_waited_for_a_use_of_the_catalog_says_to_retry_and_names_no
     assert caught.value.state == "cache_unwritable"
     message = str(caught.value)
     assert message == (
+        "the pull-request list could not be written to the cache: the saved data stayed in "
+        "use. Retry in a moment"
+    )
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
+
+
+def test_a_refresh_blocked_by_a_held_maintenance_lock_says_to_retry_and_names_no_clear(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another holder of ``.maintenance.lock`` is a transient wait, not cache damage."""
+
+    store_dir = ensure_private_directory(repository.home, source_pulls_directory(repository.slug))
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+    monkeypatch.setattr(local_sqlite, "DIR_LOCK_TIMEOUT_S", 0.05)
+
+    def acquire_bounded(
+        self: DirLock,
+        parent: Path,
+        name: str = MAINTENANCE_LOCK_NAME,
+        *,
+        timeout_s: float = 0.05,
+        **kwargs: Any,
+    ) -> None:
+        real_init(self, parent, name, timeout_s=min(timeout_s, 0.05), **kwargs)
+
+    real_init = DirLock.__init__
+    with DirLock(store_dir, MAINTENANCE_LOCK_NAME), monkeypatch.context() as bounded:
+        bounded.setattr(DirLock, "__init__", acquire_bounded)
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    assert isinstance(caught.value.__cause__, DirLockTimeoutError)
+    assert caught.value.__cause__.errno == errno.EBUSY
+    assert caught.value.__cause__.strerror
+    assert str(caught.value) == (
         "the pull-request list could not be written to the cache: the saved data stayed in "
         "use. Retry in a moment"
     )

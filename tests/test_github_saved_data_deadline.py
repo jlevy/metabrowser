@@ -33,7 +33,13 @@ from typing import Any
 import pytest
 
 import metabrowser
-from metabrowser.builtin_plugins.github import activity, pull_catalog, pull_list, pull_record
+from metabrowser.builtin_plugins.github import (
+    activity,
+    pull_catalog,
+    pull_list,
+    pull_record,
+    pull_timeline,
+)
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, clear_pulls
 from metabrowser.cache import local_sqlite
@@ -280,6 +286,20 @@ def test_a_clear_that_stops_halfway_leaves_no_catalog_whose_log_is_gone(
     activity._UNWRITTEN.remember(  # pyright: ignore[reportPrivateUsage]
         repository, PullRefreshStamp(outcome="network_error", at="2026-10-01T12:00:00Z")
     )
+    pull_timeline._set_state(  # pyright: ignore[reportPrivateUsage]
+        home,
+        slug,
+        1,
+        pull_timeline._RefreshState(  # pyright: ignore[reportPrivateUsage]
+            discussion_revision="rev-1",
+            outcome="network_error",
+            at="2026-10-01T12:00:00Z",
+            retryable=True,
+            consecutive_failures=1,
+            backoff_until="2099-01-01T00:00:00Z",
+        ),
+    )
+    pull_timeline._ACTIVE_REVISIONS[(str(home), slug, repository.source, 1)] = "rev-1"  # pyright: ignore[reportPrivateUsage]
     real_scandir, real_rmtree = os.scandir, shutil.rmtree
 
     @contextlib.contextmanager
@@ -304,6 +324,8 @@ def test_a_clear_that_stops_halfway_leaves_no_catalog_whose_log_is_gone(
         assert "blobs" in left, "the clear did not stop where this test stops it"
         assert catalog.name not in left or beside <= left
         assert activity.last_refresh(home, repository.source) is None
+        assert pull_timeline._get_state(home, slug, 1, "rev-1") is None  # pyright: ignore[reportPrivateUsage]
+        assert (str(home), slug, repository.source, 1) not in pull_timeline._ACTIVE_REVISIONS  # pyright: ignore[reportPrivateUsage]
 
         # The owner and this process write on, and what is fetched next is whole.
         seed_catalog(repository, [generated_item(2)])
@@ -312,4 +334,27 @@ def test_a_clear_that_stops_halfway_leaves_no_catalog_whose_log_is_gone(
     with contextlib.closing(sqlite3.connect(catalog)) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("SELECT number, title FROM pulls").fetchall() == [(2, "Work item 2")]
-    assert clear_pulls(home, slug) > 0, "a clear that stopped halfway can be made again"
+    pull_timeline._set_state(  # pyright: ignore[reportPrivateUsage]
+        home,
+        slug,
+        2,
+        pull_timeline._RefreshState(  # pyright: ignore[reportPrivateUsage]
+            discussion_revision="rev-2",
+            outcome="network_error",
+            at="2026-10-01T12:00:00Z",
+            retryable=True,
+            consecutive_failures=1,
+            backoff_until="2099-01-01T00:00:00Z",
+        ),
+    )
+    active_key = (str(home), slug, repository.source, 2)
+    other_key = (str(home), "other-slug", repository.source, 2)
+    pull_timeline._ACTIVE_REVISIONS[active_key] = "rev-2"  # pyright: ignore[reportPrivateUsage]
+    pull_timeline._ACTIVE_REVISIONS[other_key] = "rev-other"  # pyright: ignore[reportPrivateUsage]
+    try:
+        assert clear_pulls(home, slug) > 0, "a clear that stopped halfway can be made again"
+        assert pull_timeline._get_state(home, slug, 2, "rev-2") is None  # pyright: ignore[reportPrivateUsage]
+        assert active_key not in pull_timeline._ACTIVE_REVISIONS  # pyright: ignore[reportPrivateUsage]
+        assert pull_timeline._ACTIVE_REVISIONS.get(other_key) == "rev-other"  # pyright: ignore[reportPrivateUsage]
+    finally:
+        pull_timeline.forget()

@@ -111,6 +111,7 @@ from metabrowser.cache.local_sqlite import (
     ReadTurnError,
     UnownedLogError,
     WriteTurnError,
+    is_busy_error,
     run_retried_read,
 )
 from metabrowser.cache.paths import (
@@ -1630,7 +1631,9 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
         )
     except (FileNotFoundError, CatalogUnusableError):
         return False
-    except WriteTurnError as exc:
+    except sqlite3.OperationalError as exc:
+        if not isinstance(exc, WriteTurnError) and not is_busy_error(exc):
+            raise
         log.info("the catalog of %s is in use and was not upgraded: %s", repository.slug, exc)
         if ends_at() is None:
             raise
