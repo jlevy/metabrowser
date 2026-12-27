@@ -1181,6 +1181,7 @@ export function createPullsController(deps, options = {}) {
   // The lane's report is followed while it works, for the lists it makes and its holds.
   /** @type {unknown} */
   let prefetchTimer = null;
+  let prefetchWatching = false;
   /** The lane's files outcomes already passed on, to the stack lines and the rows' change
    * lines, by number and time. @type {Set<string>} */
   const listedSeen = new Set();
@@ -3140,7 +3141,6 @@ export function createPullsController(deps, options = {}) {
     const list = held();
     if (
       deps.warmComparisons === undefined ||
-      !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
       list.rows.length === 0
@@ -3149,8 +3149,8 @@ export function createPullsController(deps, options = {}) {
     }
     if (!live()) {
       // Hidden, the tab warms what a switch to it opens first: its landing (`topPull`), and
-      // a pull request picked in Quick Search. Only while it reads ahead (`coreLive`).
-      if (coreLive()) {
+      // a pull request picked in Quick Search. Local comparison warming stays active offline.
+      if (!disposed && visible() && warming) {
         const landing = topPull();
         deps.warmComparisons([
           ...new Set([
@@ -3426,7 +3426,7 @@ export function createPullsController(deps, options = {}) {
   }
 
   /**
-   * A panel that is hidden, parked, or offline warms nothing more: its queue is emptied, and
+   * A panel that is hidden or parked warms nothing more: its queue is emptied, and
    * only the warm being read goes on.
    */
   function stopWarming() {
@@ -3517,6 +3517,7 @@ export function createPullsController(deps, options = {}) {
         // them on its change line.
         if (response.status === 202) {
           filesHeldUntil = null;
+          prefetchWatching = true;
           deps.listingFiles?.(files);
           watchPrefetch();
         } else if (
@@ -3619,8 +3620,15 @@ export function createPullsController(deps, options = {}) {
       holdFiles();
     }
     const busy = running !== null || (Array.isArray(report?.queued) && report.queued.length > 0);
-    // Idle, every row still waiting for the lane reads its line again.
-    if (report !== null && (listed.length > 0 || !busy)) {
+    // Idle or failed report: every row still waiting for the lane reads its line again so
+    // placeholders never stay stuck when the watch ends.
+    if (report === null) {
+      prefetchWatching = false;
+      deps.listedFiles?.([], true);
+    } else if (listed.length > 0 || !busy) {
+      if (!busy) {
+        prefetchWatching = false;
+      }
       deps.listedFiles?.(listed, !busy);
     }
     if (busy) {
@@ -3640,6 +3648,12 @@ export function createPullsController(deps, options = {}) {
     }
     // The rows in view are measured again when the panel next paints them.
     viewRows = [];
+    if (prefetchWatching) {
+      prefetchWatching = false;
+      if (!disposed) {
+        deps.listedFiles?.([], true);
+      }
+    }
   }
 
   /** The server admits no background work, or no more lists this hour: files asks wait. */
@@ -4636,7 +4650,6 @@ export function createPullsController(deps, options = {}) {
     },
     onOffline() {
       cancelWarmTimer();
-      stopWarming();
       cancelCoreRetry();
       stopPrefetchWatch();
       warmRead?.abort();
@@ -7325,8 +7338,6 @@ export function mountPullsPanel(container, ctx, mb) {
   );
 
   window.addEventListener("focus", controller.onFocus, { signal });
-  window.addEventListener("online", controller.onOnline, { signal });
-  window.addEventListener("offline", controller.onOffline, { signal });
   window.addEventListener(
     "pagehide",
     () => {
@@ -7503,6 +7514,26 @@ export function mountPullsPanel(container, ctx, mb) {
       startPanelWork(panelShown);
     }, HIDDEN_PREFETCH_CEILING_MS);
   }
+  window.addEventListener(
+    "online",
+    () => {
+      controller.onOnline();
+      for (const tree of trees.values()) {
+        tree.controller.onConnectivityChange?.();
+      }
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "offline",
+    () => {
+      controller.onOffline();
+      for (const tree of trees.values()) {
+        tree.controller.onConnectivityChange?.();
+      }
+    },
+    { signal },
+  );
   showFileOwner(nav.current, nav.file ?? null);
   const unwatchPage = tab.onPageChange(followCurrentFile);
   followCurrentFile();

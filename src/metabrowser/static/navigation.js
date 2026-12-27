@@ -1222,11 +1222,17 @@
    * Classify one file-selection failure and run mutations only for the
    * selection that still owns the pane.
    *
+   * When a cached payload exists and the server is unreachable, an optional
+   * `keepCached` handler preserves or renders that cached copy instead of
+   * wiping the pane with an error screen while still settling the pane phase
+   * to `"unreachable"` so reconnect retries revalidation.
+   *
    * @param {{
    *   cached: boolean,
    *   claim: number,
    *   error: unknown,
    *   isCurrent: () => boolean,
+   *   keepCached?: (failure: PreviewFailure) => void,
    *   markForRevalidation: () => void,
    *   pane: ReturnType<typeof createPreviewPaneLifecycle>,
    *   path: string,
@@ -1244,7 +1250,15 @@
     }
     const failure = describePreviewFailure(options.error);
     options.pane.settle(options.claim, failure.kind);
-    options.showError(failure);
+    if (
+      options.cached &&
+      failure.kind === "unreachable" &&
+      typeof options.keepCached === "function"
+    ) {
+      options.keepCached(failure);
+    } else {
+      options.showError(failure);
+    }
     if (failure.kind === "unreachable") {
       return { ...openFailureOutcome(options.error) };
     }

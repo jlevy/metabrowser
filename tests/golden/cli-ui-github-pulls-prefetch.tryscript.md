@@ -423,9 +423,7 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
     "parked": [
       []
     ],
-    "offline": [
-      []
-    ]
+    "offline": []
   },
   "warmHidden": {
     "landing": 106,

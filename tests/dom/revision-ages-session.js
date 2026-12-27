@@ -224,7 +224,16 @@ var _RECENT_WINDOW_SECONDS = { live: 90 };
 var filterOpenMenu = null;
 var _recencyTally = [];
 var subtreeCache = { clear() { __events.push("subtreeCache.clear"); } };
-var fileCache = { clear() { __events.push("fileCache.clear"); } };
+var fileCache = {
+  keys() {
+    return ["docs/guide.md"];
+  },
+};
+var fileNeedsRevalidate = {
+  add(path) {
+    __events.push("fileNeedsRevalidate.add " + path);
+  },
+};
 function renderNavFilterBar() { __events.push("renderNavFilterBar"); }
 function patchOpenRecencyTallyCounts() { __events.push("patchOpenRecencyTallyCounts"); }
 function loadTree(options) { __events.push("loadTree " + JSON.stringify(options)); }
@@ -235,6 +244,7 @@ function selectFile(path, viewId) { __events.push("selectFile " + path + " in " 
 var previewPane = { snapshot() { return __held; } };
 ${liftVar("fileAgesState")}
 ${[
+  "isGitRevisionSource",
   "refreshFilterTallies",
   "observeFileAges",
   "rereadFiles",

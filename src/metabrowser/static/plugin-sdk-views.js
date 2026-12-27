@@ -4834,6 +4834,10 @@
    *   prefetchListModule?: () => void,
    *   getScope?: () => {revision?: string | null, repository?: string | null},
    *   provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void,
+   *   provideRefreshTooltip?: (
+   *     tab: string,
+   *     detail: () => string | MetabrowserRefreshTooltipTiming | null,
+   *   ) => () => void,
    *   maxIdleProjections?: number,
    *   now?: () => number,
    *   setTimeout?: typeof setTimeout,
@@ -6207,8 +6211,35 @@
     }
 
     /**
+     * Queue a refresh-plan part or tooltip before `shell-tools` mounts `MetabrowserRefreshPlan`.
+     *
+     * @param {Record<string, unknown> & {release: (() => void) | null, cancelled: boolean}} entry
+     * @returns {() => void}
+     */
+    function queuePendingRefreshEntry(entry) {
+      const queueKey = Symbol.for("metabrowser.pendingRefreshParts");
+      const bag = /** @type {Record<symbol, Set<any> | undefined>} */ (
+        /** @type {unknown} */ (global)
+      );
+      let queue = bag[queueKey];
+      if (!queue) {
+        queue = new Set();
+        bag[queueKey] = queue;
+      }
+      queue.add(entry);
+      return () => {
+        entry.cancelled = true;
+        queue.delete(entry);
+        entry.release?.();
+        entry.release = null;
+      };
+    }
+
+    /**
      * Register a refreshable projection or collection with the shell's single navigation
      * Refresh (`static/refresh-plan.js`), avoiding duplicate per-page Refresh controls.
+     * Registrations that arrive before `shell-tools` mounts `MetabrowserRefreshPlan` are
+     * queued on the global realm and drained as soon as `mount()` runs.
      *
      * @param {MetabrowserRefreshPart} partId
      * @param {() => unknown} refreshFn
@@ -6222,7 +6253,39 @@
       if (plan && typeof plan.provide === "function") {
         return plan.provide(partId, refreshFn);
       }
-      return () => {};
+      return queuePendingRefreshEntry({
+        kind: "part",
+        partId,
+        refreshFn,
+        release: null,
+        cancelled: false,
+      });
+    }
+
+    /**
+     * Register a refresh-button tooltip provider with the shell's single navigation
+     * Refresh (`static/refresh-plan.js`). Registrations that arrive before `shell-tools`
+     * mounts `MetabrowserRefreshPlan` share the same pre-mount queue as `registerRefreshPart`.
+     *
+     * @param {string} tab
+     * @param {() => string | MetabrowserRefreshTooltipTiming | null} detail
+     * @returns {() => void}
+     */
+    function registerRefreshTooltip(tab, detail) {
+      if (typeof deps.provideRefreshTooltip === "function") {
+        return deps.provideRefreshTooltip(tab, detail);
+      }
+      const plan = global.MetabrowserRefreshPlan?.plan();
+      if (plan && typeof plan.provideTooltip === "function") {
+        return plan.provideTooltip(tab, detail);
+      }
+      return queuePendingRefreshEntry({
+        kind: "tooltip",
+        tab,
+        detail,
+        release: null,
+        cancelled: false,
+      });
     }
 
     function loadListModule() {
@@ -6287,6 +6350,7 @@
       restartProjections,
       scope: () => Object.freeze({ revision: revisionScope, repository: repositoryScope }),
       registerRefreshPart,
+      registerRefreshTooltip,
       mountList,
       prefetchList,
     });

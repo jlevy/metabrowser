@@ -263,6 +263,10 @@ if args[:1] == ["api"]:
                 entry = {{"status": 200, "headers": headers, "body": body}}
         else:
             entry = pick(path, scenario["api"].get(path, missing))
+    if "stderr" in entry and "status" not in entry:
+        answered(path or "", None)
+        sys.stderr.write(entry["stderr"])
+        sys.exit(entry.get("exit", 1))
     if isinstance(entry.get("body"), dict) and ("_commit_map" in entry["body"] or "_user_map" in entry["body"]):
         raw_body = entry["body"]
         data = json.loads(json.dumps(raw_body["data"]))
@@ -3858,7 +3862,11 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
         (CAPPED_PULL, with_files, True),
         (halted, others, False),
         (halted - 1, {**others, "auth": account(ANOTHER_READER)}, True),
-        (halted - 1, {**others, "api_failure": offline}, False),
+        (
+            halted - 1,
+            {**others, "api": {**others["api"], files_page(halted - 1, 1): offline}},
+            False,
+        ),
     ]
     request = directory / "files-request.json"
     refresh = "/api/plugin/github/pull-files-refresh"

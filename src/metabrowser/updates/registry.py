@@ -94,6 +94,13 @@ class UpdateSourceResult:
     actor_map: Mapping[str, Actor] = field(default_factory=dict)
     actor_aliases: Mapping[str, frozenset[str]] = field(default_factory=dict)
     supersedes_kinds: frozenset[tuple[str, str]] = field(default_factory=frozenset)
+    memoizable: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.memoizable is None:
+            object.__setattr__(
+                self, "memoizable", getattr(self.coverage, "state", None) != "failed"
+            )
 
 
 class UpdateSource(Protocol):

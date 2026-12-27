@@ -245,10 +245,10 @@ def test_golden_pull_files_listed_refreshed_and_refused(
     # Another account. A refresh that fails under it leaves the list labelled with the reader
     # who read it, and stale.
     session.answer(
-        _with(
-            online,
-            auth=account(ANOTHER_READER),
-            api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1},
+        _api(
+            _with(online, auth=account(ANOTHER_READER)),
+            first_page,
+            {"status": 503, "body": {"message": "Service Unavailable"}},
         )
     )
     assert session.post({"number": TREE_PULL, "retry": True}).exit_code == 1

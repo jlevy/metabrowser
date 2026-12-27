@@ -228,10 +228,10 @@ route = "/api/source/link"
 literal = "api/source/link"
 data = "{body}"
 source = "Sources/ShellCore/Folders/SourceLink.swift"
-json = ["href", "code"]
-values = { code = ["selection_pending"] }
+json = ["href", "code", "outcome"]
+values = { code = ["selection_pending", "selection_fetch_failed"] }
 values_in = "cli-api-source-link.txt"
-note = "Opens a link into the repository a mirror's server serves, its only one: the page its window goes to (`href`), switching the pin first where the link names another revision. A ref the mirror lacks needs a refresh against an origin, which cli-api-source-link.txt records with each kind of link; any other code is not found or a refusal, which leaves the window where it was."
+note = "Opens a link into the repository a mirror's server serves, its only one: the page its window goes to (`href`), switching the pin first where the link names another revision. A ref the mirror lacks needs a refresh against an origin, which cli-api-source-link.txt records with each kind of link, including `selection_fetch_failed` and `outcome` when that refresh could not reach the origin; any other code is not found or a refusal, which leaves the window where it was."
 
 # ── Lines ───────────────────────────────────────────────────────────────────────────────
 #

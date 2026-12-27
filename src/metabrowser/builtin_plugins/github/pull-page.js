@@ -1760,10 +1760,11 @@ export function comparisonHeld(envelope, nowMs) {
  * that will settle on Changes owns it for display, since its address follows. Pure.
  *
  * @param {PullEnvelope | null} envelope
- * @param {{tab: string, nowMs: number, ownsChanges?: boolean, comparisonAttempted?: boolean}} page
+ * @param {{tab: string, nowMs: number, ownsChanges?: boolean, comparisonAttempted?: boolean, online?: boolean}} page
  */
 export function comparisonQueued(envelope, page) {
   return (
+    page.online !== false &&
     diffTab(page.tab) &&
     page.ownsChanges !== false &&
     page.comparisonAttempted !== true &&
@@ -2182,8 +2183,8 @@ export function describePull(envelope, page) {
     const queued = comparisonQueued(envelope, page);
     const failed = page.comparisonAttempted === true || comparisonHeld(envelope, page.nowMs);
     model.changesPending = model.refreshing || (queued && !page.error);
-    model.canRetryComparison = !model.changesPending && failed;
-    model.canFetchComparison = !model.changesPending && !failed && !queued;
+    model.canRetryComparison = !offline && !model.changesPending && failed;
+    model.canFetchComparison = !offline && !model.changesPending && !failed && !queued;
     model.canRefresh = false;
     if (model.changesPending) {
       model.filesUnavailable = "Fetching changes…";
@@ -2560,6 +2561,7 @@ export function createPullController(deps, options) {
   let readAgain = false;
   let hasPolled = false;
   let failedRead = 0;
+  let consecutiveReadErrors = 0;
   let inFlightRefreshes = 0;
   let disposed = false;
 
@@ -2741,7 +2743,7 @@ export function createPullController(deps, options) {
 
   /** The selected fetch `fetchForReader` has still to ask for, once the page can. */
   function fetchQueued() {
-    if (selectedFetchRequested || envelope === null) {
+    if (!online() || selectedFetchRequested || envelope === null) {
       return false;
     }
     if (promotablePrefetch()) {
@@ -2850,6 +2852,10 @@ export function createPullController(deps, options) {
     autoAskStale = forStale;
     askAfter(async () => {
       autoAsk = "none";
+      if (!online()) {
+        render();
+        return;
+      }
       if (!forStale) {
         // A probe ask recurs, and what it waited for may have changed meanwhile: a refresh
         // started, the page fetched, or a limit took hold. Then it asks again when that is
@@ -2952,7 +2958,7 @@ export function createPullController(deps, options) {
   function model() {
     const next = describePull(envelope, pageState());
     if (failedRead) {
-      next.canRefresh = !polling;
+      next.canRefresh = !polling && online();
       next.retryRead = true;
       next.revalidating = polling;
     }
@@ -3068,7 +3074,11 @@ export function createPullController(deps, options) {
     if (disposed || !deps.isVisible()) {
       return;
     }
-    const delay = pollsFast() ? fastDelay : SLOW_POLL_MS;
+    const baseDelay = pollsFast() ? fastDelay : SLOW_POLL_MS;
+    const delay =
+      consecutiveReadErrors > 0
+        ? Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveReadErrors))
+        : baseDelay;
     const lifts = untilHoldLifts();
     const next = lifts === null ? delay : Math.min(delay, lifts);
     timerDue = deps.now() + next;
@@ -3263,6 +3273,7 @@ export function createPullController(deps, options) {
     } catch {
       if (!disposed && request >= shownRequest) {
         failedRead = request;
+        consecutiveReadErrors += 1;
         catalogScanning = false;
         error = "The server did not answer.";
         errorFromComparison = false;
@@ -3306,6 +3317,7 @@ export function createPullController(deps, options) {
         etag = response.etag;
         catalogScanning = / scanning$/u.test(response.verified ?? "");
       }
+      consecutiveReadErrors = 0;
       error = null;
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3314,11 +3326,13 @@ export function createPullController(deps, options) {
         adoptVerified(response.verified);
         catalogScanning = / scanning$/u.test(response.verified ?? "");
       }
+      consecutiveReadErrors = 0;
       error = null;
       errorFromComparison = false;
       errorFromRefresh = false;
     } else {
       failedRead = request;
+      consecutiveReadErrors += 1;
       error = unavailableText("The pull request");
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3448,6 +3462,7 @@ export function createPullController(deps, options) {
   function fetchForReader() {
     const promoting = promotablePrefetch();
     if (
+      !online() ||
       selectedFetchRequested ||
       (readerAsked && !promoting) ||
       envelope === null ||
@@ -3466,6 +3481,7 @@ export function createPullController(deps, options) {
     askAfter(() => {
       fetching = false;
       if (
+        !online() ||
         (reader === null && !directColdMiss()) ||
         (promoting &&
           (!deps.isVisible() || (!promotablePrefetch() && envelope?.state !== "absent")))
@@ -3540,6 +3556,7 @@ export function createPullController(deps, options) {
       ) {
         if (accept(pull, request)) {
           failedRead = 0;
+          consecutiveReadErrors = 0;
           readerRefresh = readerRefresh || (ask.retry === true && pull.refreshing);
           waitForFull =
             response.status === 202 &&
@@ -3716,6 +3733,7 @@ export function createPullController(deps, options) {
     envelope = null;
     etag = null;
     failedRead = 0;
+    consecutiveReadErrors = 0;
     comparisonAttempted = false;
     comparisonRefusal = null;
     catalogBacked = false;
@@ -3757,6 +3775,7 @@ export function createPullController(deps, options) {
    */
   function comparisonDue() {
     return (
+      online() &&
       error === null &&
       envelope !== null &&
       (envelope.preparing_comparison === true || !envelope.refreshing) &&
@@ -3785,6 +3804,7 @@ export function createPullController(deps, options) {
       disposed ||
       shownTab() !== "" ||
       !deps.isVisible() ||
+      !online() ||
       deps.ownsConversation?.() !== true ||
       !hasPolled ||
       polling ||
@@ -3828,6 +3848,7 @@ export function createPullController(deps, options) {
   async function requestComparison() {
     if (
       !disposed &&
+      online() &&
       diffTab(shownTab()) &&
       deps.isVisible() &&
       inFlightRefreshes === 0 &&
@@ -4127,16 +4148,33 @@ export function createPullController(deps, options) {
     return poll();
   }
 
-  /** The browser's network came or went: online, read and ask if due; offline, say so. */
+  /** The browser's network came or went: online resets latches and polls; offline cancels asks and idle work. */
   function onConnectivityChange() {
     if (disposed) {
       return;
     }
     if (online()) {
-      void poll();
-    } else {
-      render();
+      staleAskedAt = null;
+      catalogAskedAt = null;
+      labelsAsked = false;
+      selectedFetchRequested = false;
+      readerAsked = false;
+      comparisonAttempted = false;
+      comparisonRefusal = null;
+      idleAttemptedRevision = null;
+      consecutiveReadErrors = 0;
+      pollNow();
+      return;
     }
+    cancelAsk();
+    cancelIdleComparison();
+    if (fetching) {
+      fetching = false;
+      readerAsked = false;
+      selectedFetchRequested = false;
+    }
+    render();
+    deps.timelineStateChanged?.();
   }
 
   function dispose() {
@@ -4170,6 +4208,7 @@ export function createPullController(deps, options) {
     },
     poll: () => poll(),
     timelineAllowed: () =>
+      online() &&
       hasPolled &&
       !refreshAskWaiting() &&
       inFlightRefreshes === 0 &&
@@ -10566,7 +10605,8 @@ export function mountPullPage(container, ctx, mb) {
       cancelTimeline();
       return;
     }
-    const providerAllowed = controller.timelineAllowed();
+    const isBrowserOnline = globalThis.navigator?.onLine !== false;
+    const providerAllowed = isBrowserOnline && controller.timelineAllowed();
     if (held.read && (held.read.cachedOnly || providerAllowed)) {
       return;
     }
@@ -10577,10 +10617,13 @@ export function mountPullPage(container, ctx, mb) {
     if (held.settled || (retrying && !providerAllowed)) {
       return;
     }
-    // A held projection can paint during a stale metadata refresh. A cache miss waits
-    // for settlement before it asks the provider.
+    // A held projection can paint during a stale metadata refresh or while offline.
+    // A cache miss waits for settlement and connectivity before it asks the provider.
     const cachedOnly = !providerAllowed;
-    if (cachedOnly && (held.cacheMiss || (shown?.status !== "stale" && !shown?.refreshing))) {
+    if (
+      cachedOnly &&
+      (held.cacheMiss || (isBrowserOnline && shown?.status !== "stale" && !shown?.refreshing))
+    ) {
       return;
     }
     const read = { cachedOnly, abort: new AbortController() };
@@ -10804,7 +10847,7 @@ export function mountPullPage(container, ctx, mb) {
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => navigator.onLine !== false,
+      isOnline: () => globalThis.navigator?.onLine !== false,
       ownsChanges: () => onDiffRoute(),
       ownsConversation: () => active && mb.sourceKind() === "filesystem" && addressShows(""),
       scheduleComparison(callback) {
@@ -10912,9 +10955,32 @@ export function mountPullPage(container, ctx, mb) {
   );
   // The browserless sessions' window has no event target; a browser's always does.
   for (const type of ["online", "offline"]) {
-    window.addEventListener?.(type, () => controller.onConnectivityChange(), {
-      signal: listening.signal,
-    });
+    window.addEventListener?.(
+      type,
+      () => {
+        if (listening.signal.aborted) {
+          return;
+        }
+        if (type === "offline") {
+          cancelTimeline();
+          controller.onConnectivityChange();
+          return;
+        }
+        if (docsChanged === null) {
+          docsFor = "";
+        }
+        if (commitTimeline !== null && commitTimeline.projection === null) {
+          commitTimeline.settled = false;
+          commitTimeline.cacheMiss = false;
+        }
+        controller.onConnectivityChange();
+        if (shown !== null) {
+          askDocs(shown);
+        }
+        followTimeline();
+      },
+      { signal: listening.signal },
+    );
   }
   window.addEventListener?.(
     "hashchange",

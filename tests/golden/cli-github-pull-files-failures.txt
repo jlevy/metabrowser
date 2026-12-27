@@ -390,8 +390,6 @@ Error: the refresh ended with network_error
 {"number": 106, "retry": true}
 --- gh ---
 gh api user
-gh auth status
-gh api repos/octo/demo/pulls/106/files?per_page=100&page=1 (If-None-Match)
 # metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---

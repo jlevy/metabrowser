@@ -6,6 +6,7 @@ status: 200
 {
   "href": "/pull/7",
   "code": null,
+  "outcome": null,
   "kind": "pull-request",
   "changed": false,
   "refresh": null,
@@ -48,6 +49,7 @@ status: 200
 {
   "href": "/pull/7/files",
   "code": null,
+  "outcome": null,
   "kind": "pull-request",
   "changed": false,
   "refresh": null,
@@ -90,6 +92,7 @@ status: 200
 {
   "href": "/commit/523f476bbcbde731f18dec9d6875df8fe8db13f3",
   "code": null,
+  "outcome": null,
   "kind": "commit",
   "changed": false,
   "refresh": null,
@@ -132,6 +135,7 @@ status: 200
 {
   "href": "/view/g1-ZG9jcw/",
   "code": null,
+  "outcome": null,
   "kind": "folder",
   "changed": true,
   "refresh": null,
@@ -174,6 +178,7 @@ status: 200
 {
   "href": "/view/g1-UkVBRE1FLm1k#L3-L4",
   "code": null,
+  "outcome": null,
   "kind": "file",
   "changed": false,
   "refresh": null,
@@ -216,6 +221,7 @@ status: 200
 {
   "href": "/view/",
   "code": null,
+  "outcome": null,
   "kind": "folder",
   "changed": false,
   "refresh": null,
@@ -258,7 +264,8 @@ status: 404
 {
   "error": "the mirror has no branch, tag, or commit that this link names",
   "href": null,
-  "code": "ref_not_found"
+  "code": "ref_not_found",
+  "outcome": null
 }
 --- stderr ---
 Error: /api/source/link returned HTTP 404
@@ -271,6 +278,7 @@ status: 202
   "error": "the mirror is fetching from its origin; ask again when it finishes",
   "href": null,
   "code": "selection_pending",
+  "outcome": null,
   "kind": "folder",
   "refresh": "started",
   "status": {
@@ -312,6 +320,7 @@ status: 200
 {
   "href": "/view/g1-ZG9jcw/",
   "code": null,
+  "outcome": null,
   "kind": "folder",
   "changed": true,
   "refresh": null,
@@ -354,7 +363,8 @@ status: 409
 {
   "error": "the link is into another repository than the one this server serves",
   "href": null,
-  "code": "other_repository"
+  "code": "other_repository",
+  "outcome": null
 }
 --- stderr ---
 Error: /api/source/link returned HTTP 409
@@ -366,7 +376,64 @@ status: 400
 {
   "error": "the link is not a URL of a repository this server can read",
   "href": null,
-  "code": "invalid_link"
+  "code": "invalid_link",
+  "outcome": null
 }
 --- stderr ---
 Error: /api/source/link returned HTTP 400
+# metab api /api/source/link -C https://github.com/octo/demo --data link-offline.json
+exit: 0
+--- stdout ---
+api: /api/source/link
+status: 202
+{
+  "error": "the mirror is fetching from its origin; ask again when it finishes",
+  "href": null,
+  "code": "selection_pending",
+  "outcome": null,
+  "kind": "folder",
+  "refresh": "started",
+  "status": {
+    "subject": "git_revision",
+    "generation": 1,
+    "pin": "523f476bbcbde731f18dec9d6875df8fe8db13f3",
+    "ref": "refs/remotes/origin/topic",
+    "ref_name": "topic",
+    "name": "demo",
+    "origin": "https://github.com/octo/demo",
+    "location": "<HOME>/repos/github-com-octo-demo-e7qjzskw2rq/repository.git",
+    "borrows": null,
+    "shallow": false,
+    "refreshable": true,
+    "follows": true,
+    "latest": "523f476bbcbde731f18dec9d6875df8fe8db13f3",
+    "ref_on_origin": true,
+    "last_fetch_at": "2026-09-17T12:01:20Z",
+    "last_outcome": {
+      "operation": "refresh",
+      "outcome": "succeeded",
+      "at": "2026-09-17T12:01:20Z"
+    },
+    "refreshing": true,
+    "refresh_quiet": false,
+    "stale": false,
+    "probe_every_s": 5.0,
+    "pull_request": null,
+    "selection_state": null,
+    "selection_href": null
+  }
+}
+--- stderr ---
+# metab api /api/source/link -C https://github.com/octo/demo --data link-offline-again.json
+exit: 1
+--- stdout ---
+api: /api/source/link
+status: 502
+{
+  "error": "the mirror could not fetch from its origin; ask again when the origin is reachable",
+  "href": null,
+  "code": "selection_fetch_failed",
+  "outcome": "origin_unavailable"
+}
+--- stderr ---
+Error: /api/source/link returned HTTP 502

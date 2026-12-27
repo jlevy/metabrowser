@@ -624,9 +624,22 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
     { filter: VALID_FILTERS.has(initialFilter) ? initialFilter : "open" },
   );
 
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", controller.onVisibilityChange, { signal });
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("focus", controller.onFocus, { signal });
+    window.addEventListener("online", controller.onOnline, { signal });
+    window.addEventListener("offline", controller.onOffline, { signal });
+    window.addEventListener("pagehide", controller.pause, { signal });
+    window.addEventListener("pageshow", controller.resume, { signal });
+  }
+
   const releaseRefresh = objects
-    ? objects.registerRefreshPart("pulls", () => controller.refresh())
+    ? objects.registerRefreshPart("page", () => controller.refresh())
     : () => {};
+  const releaseTooltip =
+    objects?.registerRefreshTooltip?.("page", () => controller.refreshDetail()) ?? (() => {});
 
   void controller.start({ shown: true });
 
@@ -637,6 +650,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
         return;
       }
       disposed = true;
+      releaseTooltip();
       releaseRefresh();
       listening.abort();
       controller.dispose();

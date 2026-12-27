@@ -380,7 +380,8 @@ nonisolated enum ContractGolden {
     }
 
     /// A link into the repository a mirror serves opens at the page the server names; one
-    /// into another repository is refused, which leaves the window where it was.
+    /// into another repository is refused, and a failed offline refresh reports
+    /// `selection_fetch_failed`, leaving the window where it was.
     @Test func aLinkOpensInTheMirrorOfItsRepository() throws {
         let opened = try block("source-link/repository")
         #expect(Array(opened.words.prefix(2)) == ["api", "/" + SourceLink.route])
@@ -392,6 +393,8 @@ nonisolated enum ContractGolden {
             Issue.record("a link into another repository was not refused")
             return
         }
+        let fetchFailed = Data(#"{"href":null,"code":"selection_fetch_failed","outcome":"origin_unavailable"}"#.utf8)
+        #expect(SourceLink.read(status: 502, body: fetchFailed) == .fetchFailed(outcome: "origin_unavailable"))
     }
 
     // MARK: - Links

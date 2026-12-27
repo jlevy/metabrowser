@@ -77,9 +77,9 @@ final class FolderSession: ManagedServer {
     /// A restart or a resumed start of a restored background folder was refused by its
     /// root check: it now waits for one of its windows to be brought forward (`FolderWindows`).
     var onRootRefused: ((FolderSession) -> Void)?
-    /// A repository's mirror has nothing a link into it names, even after a refresh: the
-    /// window stays where it was (`SourceLink`).
-    var onLinkNotFound: ((FolderSession, URL, SourceLink.Outcome) -> Void)?
+    /// A link into this repository could not be opened in its mirror (not found, refresh
+    /// failed offline, or an unreadable answer): the window stays where it was (`SourceLink`).
+    var onLinkFailure: ((FolderSession, URL, SourceLink.Outcome) -> Void)?
 
     /// `accepted` is the runtime a server may start from at the moment it would start,
     /// which every start, Retry, and Restart Server ask, not `setup`.
@@ -361,9 +361,14 @@ final class FolderSession: ManagedServer {
                 self.frontPage?.show(address)
             case .notFound(let code):
                 AppLog.app.info("\(name, privacy: .public): the mirror has nothing a link names (\(code, privacy: .public))")
-                self.onLinkNotFound?(self, link, outcome)
+                self.onLinkFailure?(self, link, outcome)
+            case .fetchFailed(let fetchOutcome):
+                let detail = fetchOutcome ?? "unknown"
+                AppLog.app.info("\(name, privacy: .public): refreshing for a link failed (\(detail, privacy: .public))")
+                self.onLinkFailure?(self, link, outcome)
             case .unknown(let reason):
                 AppLog.app.error("\(name, privacy: .public): a link was not opened: \(reason, privacy: .public)")
+                self.onLinkFailure?(self, link, outcome)
             }
         }
     }

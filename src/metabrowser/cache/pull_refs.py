@@ -37,8 +37,8 @@ from metabrowser.cache import acquire
 from metabrowser.cache.atomic import RecordError
 from metabrowser.cache.lender import (
     LenderGoneError,
-    OverlayFetch,
-    overlay_fetch_arguments,
+    apply_overlay_fetch_plan,
+    inspect_overlay_fetch,
     own_boundary,
 )
 from metabrowser.cache.locks import (
@@ -52,8 +52,10 @@ from metabrowser.cache.locks import (
 )
 from metabrowser.cache.origin import (
     BRANCH_MIRROR_PREFIX,
+    REMOTE_PROBE_TIMEOUT_S,
     classify_remote_failure,
     fetched_refs,
+    ls_remote_head_args,
     origin_git_args,
 )
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
@@ -270,8 +272,35 @@ async def fetch_into_store(
         if removed:
             log.debug("removed files an interrupted fetch left in a store: %s", removed)
         target = _target(published)
-        overlay = await _overlay_preparation(published, target, lock)
-        if deepen is not None:
+        # Inspect the lender and overlay read-only first so online fetches with no pending
+        # mutation pay zero extra ls-remote round-trips, while offline fetches never sweep
+        # dangling refs, drop a stale boundary, or sever a shallow symlink before failing.
+        default = published.default_remote_ref.removeprefix(BRANCH_MIRROR_PREFIX)
+        plan = await inspect_overlay_fetch(
+            published.home, published.store_key, target, preferred=default
+        )
+        will_own_boundary = deepen is not None and await asyncio.to_thread(
+            (published.git_dir / "shallow").is_symlink
+        )
+        if plan.needs_mutation or will_own_boundary:
+            if remote_url.startswith("https://"):
+                probe_timeout_s = (
+                    min(timeout_s, REMOTE_PROBE_TIMEOUT_S)
+                    if timeout_s is not None
+                    else REMOTE_PROBE_TIMEOUT_S
+                )
+            else:
+                probe_timeout_s = timeout_s
+            await run_git(
+                ls_remote_head_args(remote_url),
+                target=target,
+                policy=ACQUISITION_POLICY,
+                timeout_s=probe_timeout_s,
+            )
+        overlay = await finish_despite_cancel(
+            apply_overlay_fetch_plan(plan, target, lock.descriptor)
+        )
+        if will_own_boundary:
             await finish_despite_cancel(asyncio.to_thread(own_boundary, published.git_dir))
         # On a case-insensitive filesystem the base branch can fold into a branch whose
         # name differs only in case; the mirror update's check and restore apply.
@@ -302,22 +331,6 @@ async def fetch_into_store(
         return await ref_commit(published, exact.ref) if exact is not None and exact.ref else None
     finally:
         lock.release()
-
-
-async def _overlay_preparation(
-    published: PublishedSource, target: RepositoryStoreTarget, lock: CacheLock
-) -> OverlayFetch:
-    """An overlay's sweep and what its fetch passes, under the fetch lock; nothing for a full store.
-
-    The sweep runs to the end even when cancelled.
-    """
-
-    default = published.default_remote_ref.removeprefix(BRANCH_MIRROR_PREFIX)
-    return await finish_despite_cancel(
-        overlay_fetch_arguments(
-            published.home, published.store_key, target, lock.descriptor, preferred=default
-        )
-    )
 
 
 async def _undo_a_fold(

@@ -568,8 +568,6 @@ Error: the refresh ended with network_error
 {"retry": true}
 --- gh ---
 gh api user
-gh auth status
-gh api graphql catalog state=updated cursor=start
 gh api graphql statuses cursor=start
 # metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
@@ -1920,7 +1918,6 @@ Error: the refresh ended with network_error
 {"retry": true}
 --- gh ---
 gh api user
-gh auth status
 gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50

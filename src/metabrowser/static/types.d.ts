@@ -761,6 +761,7 @@ type MetabrowserNavigationRouteRuntime = Readonly<{
     claim: MetabrowserPreviewClaim;
     error: unknown;
     isCurrent(): boolean;
+    keepCached?(failure: MetabrowserPreviewFailure): void;
     markForRevalidation(): void;
     pane: MetabrowserPreviewPaneLifecycle;
     path: string;
@@ -4736,6 +4737,10 @@ declare global {
     restartProjections(names: readonly string[]): Promise<void>;
     scope(): Readonly<{ revision: string | null; repository: string | null }>;
     registerRefreshPart(partId: MetabrowserRefreshPart, refreshFn: () => unknown): () => void;
+    registerRefreshTooltip(
+      tab: string,
+      detail: () => string | MetabrowserRefreshTooltipTiming | null,
+    ): () => void;
     mountList(
       container: HTMLElement,
       options: MetabrowserObjectListOptions,
@@ -6730,6 +6735,10 @@ declare global {
         prefetchListModule?: () => void;
         getScope?: () => { revision?: string | null; repository?: string | null };
         provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void;
+        provideRefreshTooltip?: (
+          tab: string,
+          detail: () => string | MetabrowserRefreshTooltipTiming | null,
+        ) => () => void;
         maxIdleProjections?: number;
         now?: () => number;
         setTimeout?: typeof setTimeout;
