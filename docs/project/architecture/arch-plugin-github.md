@@ -96,33 +96,37 @@ The observations belong to the account the last account check named, and another
 forgets them; since `remaining` is the account’s, several servers on one account stop
 together.
 
-The same module keeps a ceiling on the process’s own automatic work,
-`AUTOMATIC_CORE_PER_HOUR`, counted from what the process spends itself: one for each
-REST answer that is not `304` and each GraphQL query’s reported `rateLimit.cost`, over
-the last hour.
-The account’s `x-ratelimit-used` cannot count it, since every other client
-moves it. A reader’s own action is not counted: its route starts the job inside
+The same module keeps separate rolling-hour ceilings on the process’s own automatic work
+for GitHub’s two API pools — `AUTOMATIC_CORE_PER_HOUR` for REST `core` (one point per
+non-`304` REST answer) and `AUTOMATIC_GRAPHQL_PER_HOUR` for `graphql` (each query’s
+reported `rateLimit.cost`) — so REST prefetch/backfill and GraphQL scans/warming do not
+starve each other. The account’s `x-ratelimit-used` cannot count it, since every other
+client moves it. A reader’s own action is not counted: its route starts the job inside
 `readers_own`, and the job’s task inherits that.
-Past the ceiling background work is not admitted (`self_ceiling`), probes slow to
-`FULL_REFRESH_S`, and the full reads of what is visible to `CEILING_FULL_READ_S`, until
-the hour rolls. Speculative work, which nobody is looking at, has its own share of that
-ceiling, `SPECULATIVE_CORE_PER_HOUR`: the prefetch, the backfill past every reader’s
-prefix, the cores walk past the rows on screen, and the label set’s periodic read run
-inside `gh_budget.speculative`, which counts what they spend toward the share too, and
-are refused with `self_ceiling` once it is spent.
-Inside the share the backfill and the prefetch go before the cores walk, whose cost
+Past a resource’s ceiling, background work on that resource is not admitted
+(`self_ceiling`), probes slow to `FULL_REFRESH_S`, and the full reads of what is visible
+slow to `CEILING_FULL_READ_S` (`gh_budget.full_read_interval`), until the hour rolls.
+Speculative work, which nobody is looking at, has its own per-resource share of each
+ceiling (`SPECULATIVE_CORE_PER_HOUR` for REST `core` and `SPECULATIVE_GRAPHQL_PER_HOUR`
+for `graphql`): the prefetch, online warming, the backfill past every reader’s prefix,
+the cores walk past the rows on screen, and the label set’s periodic read run inside
+`gh_budget.speculative`, which counts what they spend toward the matching resource’s
+share too, and are refused with `self_ceiling` once it is spent.
+Inside each share the backfill and the prefetch go before the cores walk, whose cost
 grows with the catalog.
-The walk asks with part of the share reserved (`pull_prefetch.reserved`): what the
-prefetch’s caps can still spend this hour while a lane has work queued or running, a
-scan’s records while a page has asked for the lane within `ASKED_WITHIN_S`, and nothing
-for a lane no page asks for, so it cannot take that part between a page’s asks.
+The walk asks with part of the matching resource’s share reserved
+(`pull_prefetch.reserved`, split by `resource="core"` vs.
+`resource="graphql"`): what the prefetch’s caps can still spend this hour while a lane
+has work queued or running, a scan’s records (or one ask’s status warming on `graphql`)
+while a page has asked for the lane within `ASKED_WITHIN_S`, and nothing for a lane no
+page asks for, so it cannot take that part between a page’s asks.
 It also waits while the backfill has pages the budget admits
 (`pull_cores._backfill_first`). The backfill past every reader’s prefix reserves
 nothing, since Quick Search across every state and the ref chooser’s pull requests by
 branch are complete only once it is, and it costs a point a page once per catalog epoch.
 What is on screen is never refused for the share, so it keeps the rest of the ceiling.
-`GET pulls-prefetch` reports the ceiling and the share and what the hour has used of
-each under `governor.ceiling`, beside the governor’s other state.
+`GET pulls-prefetch` reports the REST `core` ceiling and share alongside the cores
+walk’s GraphQL hour spend under `governor.ceiling`, beside the governor’s other state.
 
 ### The GitHub Status Check
 
@@ -187,9 +191,12 @@ The lane is set where the work starts (`gh_lanes.serving`) and copied into every
 started inside it, as the budget is, so no call site passes it; work nothing marks is
 `visible`, since a page or a command asked for it.
 A pull request’s job serves the most urgent of the asks it has, the catalog’s job serves
-its asker on the reader’s pages and the background on the rest, and the lanes are
-recorded but not yet scheduled by: what runs at once is bounded by the network slots and
-the probes’ cap whatever the lane.
+its asker on the reader’s pages and the background on the rest, and `gh_lanes.serving`
+also propagates the lane’s priority into `mirror_refresh.NetworkSlots`
+(`selected > interactive > attended > prefetch > background`, with bounded
+anti-starvation via `MAX_FIRST_IN_A_ROW`) while isolating slow Git transfers
+(`MAX_CONCURRENT_GIT_TRANSFERS`, `git_slot` / `selected_git_slot`) from API slots
+(`MAX_CONCURRENT_REFRESHES`).
 
 A job, or a request, that waits for one of the refresh coordinator’s network slots
 records the wait as `queued_ms`, summed over every slot it takes

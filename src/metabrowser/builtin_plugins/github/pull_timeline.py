@@ -268,18 +268,19 @@ class _ProjectOutcome:
     persist: bool = False
 
 
-# Tier 5 leaf lock protecting in-memory per-PR timeline refresh state and backoff.
-# Never held across I/O or await.
+# Tier 5 leaf lock protecting in-memory per-PR timeline refresh state, active revision
+# tracking, and backoff. Never held across I/O or await.
 _STATES_LOCK: Final = threading.Lock()
 _STATES: OrderedDict[tuple[str, str, int], _RefreshState] = OrderedDict()
+_ACTIVE_REVISIONS: dict[tuple[str, str, str, int], str] = {}
 
 PULL_TIMELINE_BLOB_KIND: Final = "pull_timeline"
 
 
-def timeline_job_key(source: str, number: int) -> str:
-    """Coordinator job key for one pull request's timeline refresh."""
+def timeline_job_key(source: str, number: int, record_revision: str) -> str:
+    """Coordinator job key for one pull request revision's timeline refresh."""
 
-    return f"{source}:pull:{number}:timeline"
+    return f"{source}:pull:{number}:timeline:{record_revision}"
 
 
 def status_route(number: int, record_revision: str | None = None) -> str:
@@ -295,6 +296,7 @@ def forget() -> None:
 
     with _STATES_LOCK:
         _STATES.clear()
+        _ACTIVE_REVISIONS.clear()
 
 
 def clear_states(home: str, slug: str) -> None:
@@ -303,6 +305,8 @@ def clear_states(home: str, slug: str) -> None:
     with _STATES_LOCK:
         for key in [k for k in _STATES if k[0] == home and k[1] == slug]:
             _STATES.pop(key, None)
+        for active_key in [k for k in _ACTIVE_REVISIONS if k[0] == home and k[1] == slug]:
+            _ACTIVE_REVISIONS.pop(active_key, None)
 
 
 def _get_state(home: Path, slug: str, number: int, disc_rev: str) -> _RefreshState | None:
@@ -815,15 +819,6 @@ def timeline_envelope(
     Never invokes ``gh``, never writes to disk, and never blocks on the network.
     """
 
-    is_refreshing = (
-        refreshing
-        if refreshing is not None
-        else bool(
-            served is not None
-            and coordinator is not None
-            and coordinator.running(timeline_job_key(served.source, number))
-        )
-    )
     if served is None:
         return {
             "record_revision": record_revision,
@@ -836,6 +831,15 @@ def timeline_envelope(
     home, slug, source = served.home, served.slug, served.source
     record, resolved_rev, cached = _snapshot(home, slug, source, number, record_revision)
     if record is None or resolved_rev is None:
+        is_refreshing = (
+            refreshing
+            if refreshing is not None
+            else bool(
+                coordinator is not None
+                and record_revision is not None
+                and coordinator.running(timeline_job_key(source, number, record_revision))
+            )
+        )
         return {
             "record_revision": record_revision,
             "state": "unavailable",
@@ -844,6 +848,14 @@ def timeline_envelope(
             "hold": None,
             "last_refresh": None,
         }
+    is_refreshing = (
+        refreshing
+        if refreshing is not None
+        else bool(
+            coordinator is not None
+            and coordinator.running(timeline_job_key(source, number, resolved_rev))
+        )
+    )
     disc_rev = _discussion_revision(record)
     last_state = _get_state(home, slug, number, disc_rev)
     last_refresh = _last_refresh_wire(last_state)
@@ -864,9 +876,18 @@ def timeline_envelope(
     if cached is not None:
         # Persisted retryable partial prefix from disk.
         dumped = cached.model_dump(mode="json")
-        dumped["retryable"] = True
-        if hold is not None:
-            dumped["retry_after_s"] = hold["retry_after_s"]
+        non_retryable_terminal = (
+            last_state is not None
+            and last_state.outcome != "succeeded"
+            and not last_state.retryable
+        )
+        if non_retryable_terminal:
+            dumped.pop("retryable", None)
+            dumped.pop("retry_after_s", None)
+        else:
+            dumped["retryable"] = True
+            if hold is not None:
+                dumped["retry_after_s"] = hold["retry_after_s"]
         return {
             **dumped,
             "refreshing": is_refreshing,
@@ -939,18 +960,27 @@ def start_timeline_refresh(
     *,
     wanted: RefreshWanted,
 ) -> RefreshStart:
-    """Start or join the single-flight coordinator job for one PR's timeline."""
+    """Start or join the single-flight coordinator job for one PR revision's timeline."""
 
-    key = timeline_job_key(served.source, ask.number)
+    key = timeline_job_key(served.source, ask.number, ask.record_revision)
     if coordinator.running(key):
         return "joined"
     if wanted != "due":
         return wanted
-    return coordinator.start(
+    active_key = (str(served.home), served.slug, served.source, ask.number)
+    with _STATES_LOCK:
+        previous_rev = _ACTIVE_REVISIONS.get(active_key)
+    if previous_rev is not None and previous_rev != ask.record_revision:
+        coordinator.cancel(timeline_job_key(served.source, ask.number, previous_rev))
+    started = coordinator.start(
         key,
         partial(refresh_timeline, served, ask, slot=coordinator.slot()),
         network=False,
     )
+    if started == "started":
+        with _STATES_LOCK:
+            _ACTIVE_REVISIONS[active_key] = ask.record_revision
+    return started
 
 
 async def refresh_timeline(
@@ -968,6 +998,25 @@ async def refresh_timeline(
 
     publication = served.published
     home, slug, source = served.home, served.slug, served.source
+    active_key = (str(home), slug, source, ask.number)
+    try:
+        await _run_timeline_refresh(served, publication, home, slug, source, ask, slot=slot)
+    finally:
+        with _STATES_LOCK:
+            if _ACTIVE_REVISIONS.get(active_key) == ask.record_revision:
+                _ACTIVE_REVISIONS.pop(active_key, None)
+
+
+async def _run_timeline_refresh(
+    served: ServedPulls,
+    publication: Any,
+    home: Path,
+    slug: str,
+    source: str,
+    ask: TimelineRequest,
+    *,
+    slot: NetworkSlots | None = None,
+) -> None:
     record, _resolved, cached = await asyncio.to_thread(
         _snapshot, home, slug, source, ask.number, ask.record_revision
     )

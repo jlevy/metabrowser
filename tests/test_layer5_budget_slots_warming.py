@@ -929,7 +929,9 @@ def test_online_warming_populates_statuses_stacks_members_and_labels_and_skips_w
         *,
         reader: str | None = None,
         now: Callable[[], datetime] = pulls.utc_now,
+        slot: Any = None,
     ) -> object:
+        assert slot is host.coordinator.slot()
         warmed_statuses.append(number)
         gh_budget.spent(1, now=now(), resource="graphql")
         return SimpleNamespace(number=number)
@@ -1053,3 +1055,457 @@ def test_online_warming_populates_statuses_stacks_members_and_labels_and_skips_w
                 await task
 
     asyncio.run(cancel_warming())
+
+
+# ── 7. Review A regressions (A1, A2, A5, A6, A8, A14) ────────────────────────
+
+
+def test_a1_prefetch_items_queued_during_warming_are_drained_not_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Items arriving via request_prefetch while warm_offline_caches runs must execute."""
+
+    home = tmp_path / "home"
+    build_empty_home(home)
+    source = FixtureSource("https", CANONICAL)
+    _stage_and_publish_source(home, source, opened=False)
+    repository = ListedRepository(home, source.slug, "octo", "demo")
+    write_pull_record(home, source.slug, _make_record(10))
+
+    host = _MiniHost(home, record_cost={10: 0, 42: 1})
+    host.pulls.slug = source.slug
+    host.pulls.published = repository
+    monkeypatch.setattr(pulls, "utc_now", lambda: NOW)
+    monkeypatch.setattr(pull_prefetch, "_repository_hold", lambda *_: False)
+    monkeypatch.setattr(pull_prefetch, "_should_auto_warm", lambda _app, _ask: True)
+    monkeypatch.setattr(
+        pull_prefetch,
+        "read_catalog",
+        lambda *_: SimpleNamespace(epoch="e", revision=1, fetched_at=_stamp(NOW)),
+    )
+    monkeypatch.setattr(
+        pull_route,
+        "record_and_freshness",
+        lambda _served, n: (
+            (None, None)
+            if n == 42
+            else (
+                SimpleNamespace(fetched_at=_stamp(NOW), unavailable={}),
+                RecordFreshness("current", _stamp(NOW), "catalog", False, False),
+            )
+        ),
+    )
+
+    in_warming = asyncio.Event()
+    release_warming = asyncio.Event()
+
+    async def gated_keep_pull_status(*_args: Any, **_kwargs: Any) -> object:
+        in_warming.set()
+        await release_warming.wait()
+        return SimpleNamespace(number=10)
+
+    monkeypatch.setattr(pull_status_read, "keep_pull_status", gated_keep_pull_status)
+    monkeypatch.setattr(pull_stacks, "refresh_wanted", lambda _r, retry=False: False)
+    monkeypatch.setattr(pull_stacks, "read_stacks", lambda _repo: None)
+    monkeypatch.setattr(pull_labels, "refresh_wanted", lambda _r, retry=False: False)
+
+    host_any: Any = host
+    app_stub = object()
+
+    async def scenario() -> str:
+        with bind_connectivity(ConnectivityCoordinator()):
+            started, _reason, _queued = await request_prefetch(
+                app_stub, host_any, PrefetchRequest(records=(10,))
+            )
+            assert started == "started"
+            await asyncio.wait_for(in_warming.wait(), timeout=5.0)
+
+            # New ask arrives while warm_offline_caches is actively running and joins the lane.
+            joined, _reason2, queued2 = await request_prefetch(
+                app_stub, host_any, PrefetchRequest(records=(42,))
+            )
+            assert joined == "joined"
+            assert queued2 == 1
+
+            release_warming.set()
+            await host.coordinator.drain(timeout_s=5.0)
+            return joined
+
+    assert asyncio.run(scenario()) == "joined"
+    assert 42 in host.started_records
+    assert lane_of(host.pulls).queue == [] or len(lane_of(host.pulls).queue) == 0  # pyright: ignore[reportArgumentType]
+
+
+def test_a2_network_slots_multi_tier_anti_starvation_never_inverts_or_starves_middle_tiers() -> (
+    None
+):
+    """3-tier and 5-tier bursts preserve priority order across middle tiers without starvation."""
+
+    async def run_batch(
+        items: Sequence[tuple[str, gh_lanes.Lane | None, bool]],
+    ) -> list[str]:
+        slots = NetworkSlots(1)
+        order: list[str] = []
+        await slots.acquire()
+
+        async def waiter(
+            label: str, *, lane: gh_lanes.Lane | None = None, selected: bool = False
+        ) -> None:
+            if lane is not None:
+                with gh_lanes.serving(lane):
+                    await slots.acquire(selected=selected)
+            else:
+                await slots.acquire(selected=selected)
+            try:
+                order.append(label)
+            finally:
+                slots.release()
+
+        tasks = [
+            asyncio.create_task(waiter(label, lane=lane, selected=selected))
+            for label, lane, selected in items
+        ]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        slots.release()
+        await asyncio.gather(*tasks)
+        return order
+
+    # 3-tier burst: attended MUST run before background (no priority inversion via active[-1]).
+    three_tier = asyncio.run(
+        run_batch(
+            [
+                *((f"sel-{i}", None, True) for i in range(6)),
+                *((f"att-{i}", "attended", False) for i in range(2)),
+                *((f"bg-{i}", "background", False) for i in range(2)),
+            ]
+        )
+    )
+    assert three_tier == [
+        "sel-0",
+        "sel-1",
+        "att-0",
+        "sel-2",
+        "sel-3",
+        "bg-0",
+        "sel-4",
+        "sel-5",
+        "att-1",
+        "bg-1",
+    ]
+
+    # 5-tier single waiter per tier: strict priority order with no middle-tier inversion.
+    five_single = asyncio.run(
+        run_batch(
+            [
+                ("bg", "background", False),
+                ("pref", "prefetch", False),
+                ("att", "attended", False),
+                ("int", "visible", False),
+                ("sel", None, True),
+            ]
+        )
+    )
+    assert five_single == ["sel", "int", "att", "pref", "bg"]
+
+    # 5-tier burst: anti-starvation advances through all lower tiers in priority order
+    # (interactive -> attended -> prefetch -> background) without starving any tier.
+    five_burst = asyncio.run(
+        run_batch(
+            [
+                *((f"sel-{i}", None, True) for i in range(10)),
+                ("int-0", "visible", False),
+                ("int-1", "visible", False),
+                ("att-0", "attended", False),
+                ("pref-0", "prefetch", False),
+                ("bg-0", "background", False),
+            ]
+        )
+    )
+    lower_only = [name for name in five_burst if not name.startswith("sel-")]
+    assert lower_only == ["int-0", "att-0", "pref-0", "bg-0", "int-1"]
+    assert five_burst.index("int-0") == MAX_FIRST_IN_A_ROW
+
+
+def test_a5_graphql_periodic_scan_schedulers_use_graphql_ceiling() -> None:
+    """pull_status_scan, pull_list_route, and issue_list_route throttle on graphql, not core."""
+
+    from metabrowser.builtin_plugins.github import (
+        issue_list_route,
+        pull_list_route,
+        pull_status_scan,
+    )
+    from metabrowser.builtin_plugins.github.pull_status_scan import ScanStamp
+
+    past_window = _stamp(NOW - timedelta(seconds=120))
+    status_stamp = ScanStamp(
+        outcome="succeeded",
+        at=past_window,
+        started_at=past_window,
+        trigger="periodic",
+        pages=1,
+        rows=1,
+        cost=1,
+        unknown=0,
+        walked_at=past_window,
+        next_at=past_window,
+    )
+    list_stamp = PullRefreshStamp(outcome="succeeded", at=past_window)
+
+    # Exhausting REST core MUST NOT throttle GraphQL periodic scans.
+    gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=NOW, resource="core")
+    assert pull_status_scan.scan_due(status_stamp, now=NOW) == "periodic"
+    assert pull_list_route.scan_is_due(list_stamp, None, now=NOW) is True
+    assert issue_list_route.scan_is_due(list_stamp, None, now=NOW) is True
+
+    # Exhausting GraphQL MUST throttle all three periodic scans.
+    gh_budget.forget()
+    gh_budget.spent(gh_budget.AUTOMATIC_GRAPHQL_PER_HOUR, now=NOW, resource="graphql")
+    assert pull_status_scan.scan_due(status_stamp, now=NOW) is None
+    assert pull_list_route.scan_is_due(list_stamp, None, now=NOW) is False
+    assert issue_list_route.scan_is_due(list_stamp, None, now=NOW) is False
+
+
+def test_a6_checkout_git_transfers_use_git_slots_and_wire_max_concurrent_git_transfers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RefreshCoordinator defaults git_limit to MAX_CONCURRENT_GIT_TRANSFERS, and checkout
+    Git transfers hold git slots without locking API slots."""
+
+    from metabrowser import checkout_store
+    from metabrowser.builtin_plugins.github import checkout as gh_checkout
+
+    # RefreshCoordinator wires MAX_CONCURRENT_GIT_TRANSFERS independently of API limit.
+    coord_asym = RefreshCoordinator(limit=1)
+    assert coord_asym.slot().available(kind="api") == 1
+    assert coord_asym.slot().available(kind="git") == MAX_CONCURRENT_GIT_TRANSFERS
+
+    # CheckoutStore._acquire uses git_slot() so API slots remain completely free.
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator(limit=1, git_limit=1)
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        observed_api_locked: list[bool] = []
+        observed_git_locked: list[bool] = []
+
+        async def fake_acquire(*_args: Any, **_kwargs: Any) -> Any:
+            observed_api_locked.append(coordinator.slot().locked(kind="api"))
+            observed_git_locked.append(coordinator.slot().locked(kind="git"))
+            entered.set()
+            await release.wait()
+            raise checkout_store.CheckoutStoreError("fetch_failed", "stopped")
+
+        monkeypatch.setattr(checkout_store, "acquire_checkout_store", fake_acquire)
+        store = checkout_store.CheckoutStore(
+            tmp_path, coordinator, serving=True, connectivity=ConnectivityCoordinator()
+        )
+        source = SimpleNamespace(normalized="https://github.com/octo/demo")
+        task = asyncio.create_task(store._acquire(source, tmp_path / "home"))  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+        await asyncio.wait_for(entered.wait(), timeout=5.0)
+        assert not coordinator.slot().locked(kind="api")
+        assert coordinator.slot().locked(kind="git")
+        release.set()
+        await task
+        assert observed_api_locked == [False]
+        assert observed_git_locked == [True]
+
+        # Checkout _prepare_foreground passes selected_git_slot as slot_factory so local
+        # comparison work stays slot-free and network fetches acquire git slots without API slots.
+        prep_entered = asyncio.Event()
+        prep_release = asyncio.Event()
+        prep_pre_git_locked: list[bool] = []
+        prep_api_locked: list[bool] = []
+        prep_git_locked: list[bool] = []
+
+        async def fake_prepare(*_args: Any, slot_factory: Any = None, **_kwargs: Any) -> Any:
+            assert slot_factory is not None
+            prep_pre_git_locked.append(coordinator.slot().locked(kind="git"))
+            async with slot_factory():
+                prep_api_locked.append(coordinator.slot().locked(kind="api"))
+                prep_git_locked.append(coordinator.slot().locked(kind="git"))
+                prep_entered.set()
+                await prep_release.wait()
+            return None
+
+        monkeypatch.setattr(pulls, "prepare_pull_comparison", fake_prepare)
+        from metabrowser.builtin_plugins.github import served_pull
+
+        fake_record = SimpleNamespace(comparison=None)
+        monkeypatch.setattr(served_pull, "cached_comparison_record", lambda *_a: fake_record)
+        fake_published = SimpleNamespace(home=tmp_path, slug="demo")
+        fake_state = SimpleNamespace(
+            pulls=SimpleNamespace(published=fake_published, observed_reader="gh:octo")
+        )
+        fake_companion = SimpleNamespace(number=7)
+        prep_task = asyncio.create_task(
+            gh_checkout._prepare_foreground(  # pyright: ignore[reportPrivateUsage]
+                coordinator,
+                fake_state,  # pyright: ignore[reportArgumentType]
+                SimpleNamespace(),  # pyright: ignore[reportArgumentType]
+                fake_companion,  # pyright: ignore[reportArgumentType]
+            )
+        )
+        await asyncio.wait_for(prep_entered.wait(), timeout=5.0)
+        assert not coordinator.slot().locked(kind="api")
+        assert coordinator.slot().locked(kind="git")
+        prep_release.set()
+        await prep_task
+        assert prep_pre_git_locked == [False]
+        assert prep_api_locked == [False]
+        assert prep_git_locked == [True]
+        await coordinator.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_a8_empty_prefetch_ask_starts_warming_when_due_and_does_not_spin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty prefetch ask on a resident server still warms due statuses/stacks/labels once."""
+
+    home = tmp_path / "home"
+    build_empty_home(home)
+    source = FixtureSource("https", CANONICAL)
+    _stage_and_publish_source(home, source, opened=False)
+    repository = ListedRepository(home, source.slug, "octo", "demo")
+    write_pull_record(home, source.slug, _make_record(10))
+
+    host = _MiniHost(home, record_cost={})
+    host.pulls.slug = source.slug
+    host.pulls.published = repository
+    lane = lane_of(host.pulls)  # pyright: ignore[reportArgumentType]
+    lane.warm_candidates = (10,)
+
+    now = NOW
+    monkeypatch.setattr(pulls, "utc_now", lambda: now)
+    monkeypatch.setattr(pull_prefetch, "_repository_hold", lambda *_: False)
+    monkeypatch.setattr(pull_prefetch, "_should_auto_warm", lambda _app, _ask: True)
+
+    warmed_statuses: list[int] = []
+    stacks_calls: list[int] = []
+    labels_calls: list[int] = []
+    stacks_due = True
+    labels_due = True
+
+    async def fake_keep_pull_status(*_args: Any, **_kwargs: Any) -> object:
+        warmed_statuses.append(_args[3])
+        return SimpleNamespace(number=_args[3])
+
+    async def fake_refresh_stacks(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal stacks_due
+        stacks_calls.append(1)
+        stacks_due = False
+
+    async def fake_refresh_labels(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal labels_due
+        labels_calls.append(1)
+        labels_due = False
+
+    monkeypatch.setattr(pull_status_read, "keep_pull_status", fake_keep_pull_status)
+    monkeypatch.setattr(pull_stacks, "refresh_wanted", lambda _r, retry=False: stacks_due)
+    monkeypatch.setattr(pull_stacks, "refresh_stacks", fake_refresh_stacks)
+    monkeypatch.setattr(pull_stacks, "read_stacks", lambda _repo: None)
+    monkeypatch.setattr(pull_labels, "refresh_wanted", lambda _r, retry=False: labels_due)
+    monkeypatch.setattr(pull_labels, "refresh_labels", fake_refresh_labels)
+
+    host_any: Any = host
+    app_stub = object()
+
+    async def scenario() -> tuple[str, str]:
+        with bind_connectivity(ConnectivityCoordinator()):
+            first, reason1, queued1 = await request_prefetch(app_stub, host_any, PrefetchRequest())
+            assert (reason1, queued1) == (None, 0)
+            await host.coordinator.drain(timeout_s=5.0)
+            # Immediate repeat empty ask within FRESHNESS_WINDOW_S must NOT spin.
+            second, reason2, queued2 = await request_prefetch(app_stub, host_any, PrefetchRequest())
+            assert (reason2, queued2) == (None, 0)
+            return first, second
+
+    first_start, second_start = asyncio.run(scenario())
+    assert first_start == "started"
+    assert second_start == "not_due"
+    assert warmed_statuses == [10]
+    assert stacks_calls == [1]
+    assert labels_calls == [1]
+
+
+def test_a14_keep_pull_status_holds_api_slot_only_around_graphql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """keep_pull_status(..., slot=...) never holds the API slot across SQLite reads/writes."""
+
+    home = tmp_path / "home"
+    build_empty_home(home)
+    source = FixtureSource("https", CANONICAL)
+    _stage_and_publish_source(home, source, opened=False)
+    repository = ListedRepository(home, source.slug, "octo", "demo")
+
+    slots = NetworkSlots(1)
+    slot_states: dict[str, bool] = {}
+
+    from metabrowser.builtin_plugins.github import pull_status_store
+
+    orig_known = pull_status_read.known_repository_id
+    orig_keep = pull_status_read._keep  # pyright: ignore[reportPrivateUsage]
+    orig_write_outcome = pull_status_store.write_status_outcome
+
+    def spy_known(repo: ListedRepository) -> str | None:
+        slot_states["known_repository_id"] = slots.locked(kind="api")
+        return orig_known(repo)
+
+    def spy_keep(repo: ListedRepository, read: Any) -> bool:
+        slot_states["keep"] = slots.locked(kind="api")
+        return orig_keep(repo, read)
+
+    def spy_outcome(*args: Any, **kwargs: Any) -> Any:
+        slot_states["outcome"] = slots.locked(kind="api")
+        return orig_write_outcome(*args, **kwargs)
+
+    async def fake_ask(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        slot_states["graphql"] = slots.locked(kind="api")
+        return {
+            "viewer": {"login": "octo-reader"},
+            "repository": {
+                "id": "R_1",
+                "nameWithOwner": "octo/demo",
+                "pull": {
+                    "number": 10,
+                    "headRefOid": "a" * 40,
+                    "baseRefName": "main",
+                    "baseRefOid": "b" * 40,
+                    "isDraft": False,
+                    "mergeable": "MERGEABLE",
+                    "mergeStateStatus": "CLEAN",
+                    "reviewDecision": None,
+                    "isInMergeQueue": False,
+                    "mergeQueueEntry": None,
+                    "autoMergeRequest": None,
+                    "statusCheckRollup": None,
+                },
+            },
+        }
+
+    monkeypatch.setattr(pull_status_read, "known_repository_id", spy_known)
+    monkeypatch.setattr(pull_status_read, "_keep", spy_keep)
+    monkeypatch.setattr(pull_status_read, "write_status_outcome", spy_outcome)
+    monkeypatch.setattr(pull_status_read, "_ask", fake_ask)
+
+    result = asyncio.run(
+        pull_status_read.keep_pull_status(
+            repository,
+            "octo",
+            "demo",
+            10,
+            reader="gh:octo-reader",
+            now=lambda: NOW,
+            slot=slots,
+        )
+    )
+    assert result is not None
+    assert slot_states == {
+        "known_repository_id": False,
+        "graphql": True,
+        "keep": False,
+        "outcome": False,
+    }
+    assert not slots.locked(kind="api")

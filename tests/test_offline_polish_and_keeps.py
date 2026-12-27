@@ -64,6 +64,7 @@ def test_offline_polish_and_keeps_session() -> None:
     # R31: offline / BLOCK_REMOTE_IMAGES / broken-image `personGlyph()` avatar fallback.
     avatars = scenarios["offline_avatars"]
     assert avatars["offlineImagesCreated"] == 0
+    assert avatars["offlineHtmlBlocked"] is True
     assert avatars["onlineErrorSwappedToGlyph"] is True
 
     # R31: offline remote-image and broken `<img>` inert HTML fallbacks.
@@ -77,10 +78,12 @@ def test_offline_polish_and_keeps_session() -> None:
     assert "prefer-full" in stack["markdownPrefetchCalls"]
     assert stack["keptKeys"] >= 2
 
-    # R28: `pull-size` keep + `pulls-panel.js` scroll-storm hold protection.
+    # R28: `pull-size` keep + `pull-page.js` shared keep integration + scroll-storm hold protection.
     sizes = scenarios["pull_size_keep_and_scroll_hold"]
     assert sizes["sizeFetches"] >= 1
     assert sizes["warmedSizeCalls"] == 1
+    assert sizes["pullPageWarmedFetches"] == 0
+    assert sizes["pullPageUnwarmedFetches"] == 1
     assert sizes["corePreparesDuringHold"] == 1
     assert sizes["corePreparesAfterRecovery"] >= 2
 

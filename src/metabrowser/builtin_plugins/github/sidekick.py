@@ -256,6 +256,12 @@ async def pull_handler(request: Request) -> Response:
     return JSONResponse(dict(envelope), headers=headers)
 
 
+def _private_etag_headers(etag: str) -> dict[str, str]:
+    """Revalidating private cache headers for GitHub PR content responses."""
+
+    return {**etag_headers(etag), "Cache-Control": "private, no-cache"}
+
+
 def _etag_json_response(
     request: Request,
     route_key: str,
@@ -263,14 +269,14 @@ def _etag_json_response(
     *,
     status_code: int = 200,
 ) -> Response:
-    """Return a revalidating ETag JSON response (``304`` on match) for 200 answers."""
+    """Return a revalidating private ETag JSON response (``304`` on match) for 200 answers."""
 
     if status_code != 200:
         return JSONResponse(dict(body), status_code=status_code, headers=_NO_STORE)
     encoded = bytes(JSONResponse(dict(body)).body)
     digest = hashlib.sha256(encoded).hexdigest()[:32]
     etag = build_scoped_etag(f"{route_key}\0{request.url.query}\0{digest}")
-    headers = etag_headers(etag)
+    headers = _private_etag_headers(etag)
     if matches_if_none_match(request, etag, wildcard=False):
         return Response(status_code=304, headers=headers)
     return Response(content=encoded, media_type="application/json", headers=headers)
@@ -283,7 +289,7 @@ def _etag_existing_response(
     *,
     preserve_headers: tuple[str, ...] = (),
 ) -> Response:
-    """Attach trust-profile-safe ``etag_headers`` + ``304`` to an admitted 200 response."""
+    """Attach trust-profile-safe private ETag headers + ``304`` to an admitted 200 response."""
 
     if response.status_code != 200:
         return response
@@ -291,7 +297,7 @@ def _etag_existing_response(
     digest = hashlib.sha256(body).hexdigest()[:32]
     media_type = response.media_type or response.headers.get("content-type", "")
     etag = build_scoped_etag(f"{route_key}\0{request.url.query}\0{media_type}\0{digest}")
-    headers = etag_headers(etag)
+    headers = _private_etag_headers(etag)
     preserved = {
         name: value
         for name in preserve_headers

@@ -958,6 +958,44 @@ async function run() {
     "review/15": "maintainer reviewed (pending)",
   });
   states.handle.dispose();
+
+  // A4 defense-in-depth: if initial GET sees refreshing=true (without this tab having sent
+  // POST pull-timeline-refresh) and the subsequent poll settles unavailable without retryable,
+  // the client transitions once to POST pull-timeline-refresh instead of stranding.
+  {
+    const fallback = mount(mountPullPage, fixture());
+    await fallback.handle.ready;
+    await settle();
+    fallback.handle.activate();
+    fallback.frame();
+    fallback.frame();
+    assert.equal(fallback.timelines.length, 1);
+    fallback.timelines[0].answer("unavailable", [], firstRevision, false, null, {
+      refreshing: true,
+      etag: '"fb-1"',
+    });
+    await settle();
+    assert.equal(fallback.refreshes.length, 0, "enters polling while server reports refreshing");
+    fallback.timer(1000);
+    await settle();
+    assert.equal(fallback.timelines.length, 2);
+    fallback.timelines[1].answer("unavailable", [], firstRevision, false, null, {
+      refreshing: false,
+      etag: '"fb-2"',
+    });
+    await settle();
+    fallback.frame();
+    fallback.frame();
+    assert.equal(
+      fallback.refreshes.length,
+      1,
+      "poll settling unavailable with !refreshRequested triggers one POST refresh",
+    );
+    fallback.refreshes[0].answer("not_due", "unavailable", [], firstRevision, false);
+    await settle();
+    fallback.handle.dispose();
+  }
+
   Date.now = realNow;
   return {
     interleaved: interleaved.slice(0, 8),

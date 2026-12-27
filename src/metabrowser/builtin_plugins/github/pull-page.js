@@ -45,6 +45,8 @@ import {
   createComparisonPrefetch,
   diffComparisonLoader,
   documentComparisons,
+  documentPullSizes,
+  pullSizeLoader,
 } from "./comparison-prefetch.js";
 import {
   extractSuggestionBlocks,
@@ -310,28 +312,6 @@ const CHANGES_KEY = "pullChanges";
 // How long an idle browser may take before Files changed is fetched anyway. A page rendering
 // its conversation is not idle, and the comparison should not wait for all of it.
 export const PREFETCH_IDLE_TIMEOUT_MS = 300;
-// Pull requests' sizes, by their size route, kept for the document: a route names two
-// immutable commits, so its size never changes. Bounded as a Pulls window's rows are; each
-// entry is two numbers.
-const KEPT_PULL_SIZES_LIMIT = 256;
-/** @type {Map<string, {pushed_bytes: number | null, diff_bytes: number | null}>} */
-const KEPT_PULL_SIZES = new Map();
-
-/**
- * @param {string} route
- * @param {{pushed_bytes: number | null, diff_bytes: number | null}} size
- */
-function keepPullSize(route, size) {
-  KEPT_PULL_SIZES.delete(route);
-  KEPT_PULL_SIZES.set(route, size);
-  while (KEPT_PULL_SIZES.size > KEPT_PULL_SIZES_LIMIT) {
-    const oldest = KEPT_PULL_SIZES.keys().next();
-    if (oldest.done) {
-      break;
-    }
-    KEPT_PULL_SIZES.delete(oldest.value);
-  }
-}
 
 /**
  * A comparison's file count, from the manifest of what was read of it, or null.
@@ -8701,8 +8681,7 @@ export function mountPullPage(container, ctx, mb) {
    * read of it starts again (mb-pb35, mb-onr2).
    */
   let summaryFailed = "";
-  /** The size routes asked for and not yet answered. */
-  const sizeAsked = new Set();
+  const loadPullSize = pullSizeLoader();
   /** The file count of the Diff summary drawn, by its comparison, for the size line. */
   let summaryFiles = { key: "", files: /** @type {number | null} */ (null) };
   /**
@@ -8990,36 +8969,29 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   /**
-   * The size *route* answered, kept for the document, or null while it is on its way or
-   * failed; a request is sent once, and an answer repaints the size line for the page shown.
+   * The size *route* answered, kept across the document in `documentPullSizes` (shared with
+   * Pulls panel warming), or null while it is on its way or failed; concurrent callers join
+   * one fetch and a measured answer repaints the size line for the page shown.
    *
    * @param {string} route
    * @param {PullModel | null} model
    * @returns {{pushed_bytes: number | null, diff_bytes: number | null} | null}
    */
   function pullSize(route, model) {
-    const kept = KEPT_PULL_SIZES.get(route);
+    const kept = documentPullSizes.held(route);
     if (kept !== undefined) {
       return kept;
     }
-    if (!sizeAsked.has(route)) {
-      sizeAsked.add(route);
-      void (async () => {
-        try {
-          const response = await fetch(route, { signal: listening.signal });
-          const body = await response.json().catch(() => null);
-          const size = response.ok ? body?.size : null;
-          if (size?.state === "measured") {
-            keepPullSize(route, { pushed_bytes: size.pushed_bytes, diff_bytes: size.diff_bytes });
-            paintSize(shown ?? model);
-          }
-        } catch {
-          // The line says its counts without a size; the next page asks again.
-        } finally {
-          sizeAsked.delete(route);
+    void documentPullSizes
+      .read(route, (signal) => loadPullSize(route, signal), listening.signal)
+      .then((size) => {
+        if (size !== null && !listening.signal.aborted) {
+          paintSize(shown ?? model);
         }
-      })();
-    }
+      })
+      .catch(() => {
+        // The line says its counts without a size; the next page asks again.
+      });
     return null;
   }
 
@@ -10825,6 +10797,13 @@ export function mountPullPage(container, ctx, mb) {
           held.retryPending = true;
           held.heldUntil = null;
           held.heldMs = 0;
+          followTimeline();
+          return;
+        }
+        if (projection.state === "unavailable" && !held.refreshRequested) {
+          // If an earlier in-flight job ended without publishing for this revision (e.g.
+          // cancelled or superseded), issue one refresh request for this revision before
+          // settling.
           followTimeline();
           return;
         }

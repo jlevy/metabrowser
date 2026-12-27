@@ -436,24 +436,28 @@ def spent(cost: int, *, now: datetime, resource: str = "core") -> None:
     as the walk's (:func:`speculative`).
     """
 
-    for counter in _SPEND_COUNTERS.get():
-        counter.answers += 1
-        if cost > 0:
-            if resource == "graphql":
-                counter.graphql += cost
-            else:
-                counter.core += cost
+    counters = _SPEND_COUNTERS.get()
     budget = current_budget()
-    if cost <= 0 or budget == "reader":
+    counts: tuple[dict[int, int], ...] = ()
+    minute = 0
+    if cost > 0 and budget != "reader":
+        minute = _minute(now)
+        auto_bucket, spec_bucket = _buckets_for(resource)
+        counts = {
+            "automatic": (auto_bucket,),
+            "speculative": (auto_bucket, spec_bucket),
+            "walk": (auto_bucket, spec_bucket, _WALK_SPENT),
+        }[budget]
+    if not counters and not counts:
         return
-    minute = _minute(now)
-    auto_bucket, spec_bucket = _buckets_for(resource)
-    counts: tuple[dict[int, int], ...] = {
-        "automatic": (auto_bucket,),
-        "speculative": (auto_bucket, spec_bucket),
-        "walk": (auto_bucket, spec_bucket, _WALK_SPENT),
-    }[budget]
     with _SPENT_LOCK:
+        for counter in counters:
+            counter.answers += 1
+            if cost > 0:
+                if resource == "graphql":
+                    counter.graphql += cost
+                else:
+                    counter.core += cost
         for count in counts:
             for old in [each for each in count if each <= minute - _SPEND_BUCKETS]:
                 del count[old]

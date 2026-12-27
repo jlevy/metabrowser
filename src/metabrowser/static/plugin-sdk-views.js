@@ -1626,7 +1626,8 @@
    * @returns {string}
    */
   function actorIdentityHtml(name, options = {}) {
-    const avatar = safeAvatarUrl(options.avatar);
+    const validAvatar = safeAvatarUrl(options.avatar);
+    const avatar = validAvatar !== null && !blocksRemoteAvatars() ? validAvatar : null;
     const avatarSize =
       typeof options.avatarSize === "number" &&
       Number.isFinite(options.avatarSize) &&
@@ -3574,7 +3575,7 @@
     if (registry !== null) {
       return registry.register(root, anchor, target, mb, options);
     }
-    if (linkCardsInCooldown() || !namesLinkCard(target)) {
+    if (!namesLinkCard(target)) {
       forgetPreview(anchor);
       return false;
     }
@@ -3586,8 +3587,12 @@
       }
     }
     pendingRootOf.set(anchor, root);
-    listenBeforeCards(root).links.set(anchor, { target, options });
-    return true;
+    const inCooldown = linkCardsInCooldown();
+    listenBeforeCards(root).links.set(
+      anchor,
+      inCooldown ? { target, options, titlesReturned: true } : { target, options },
+    );
+    return !inCooldown;
   }
 
   /** *anchor* has no card any more. @param {Element} anchor */

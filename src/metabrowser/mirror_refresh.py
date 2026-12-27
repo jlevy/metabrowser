@@ -160,6 +160,9 @@ _SLOT_TIERS: Final[tuple[_SlotTier, ...]] = (
     "prefetch",
     "background",
 )
+_SLOT_TIER_RANK: Final[dict[_SlotTier, int]] = {
+    tier: index for index, tier in enumerate(_SLOT_TIERS)
+}
 # Current task's scheduling priority for :class:`NetworkSlots`. ``None`` means an unmarked
 # ordinary caller (scheduled at ``"attended"`` so explicit ``selected=True`` and
 # ``"interactive"`` user work jump ahead while ``"prefetch"`` and ``"background"`` yield).
@@ -1124,6 +1127,10 @@ class _SlotPool:
             tier: deque() for tier in _SLOT_TIERS
         }
         self._preferred_ahead = 0
+        # Per-tier count of strictly higher-priority handoffs granted while this tier had
+        # queued waiters, so multi-tier anti-starvation advances the most-starved tier
+        # (breaking ties by priority) without inverting order or starving middle tiers.
+        self._bypasses: dict[_SlotTier, int] = dict.fromkeys(_SLOT_TIERS, 0)
 
     def locked(self) -> bool:
         return self._value == 0
@@ -1151,9 +1158,11 @@ class _SlotPool:
             raise
 
     def release(self) -> None:
-        for waiting in self._waiters.values():
+        for tier, waiting in self._waiters.items():
             while waiting and waiting[0].cancelled():
                 waiting.popleft()
+            if not waiting:
+                self._bypasses[tier] = 0
         active: list[_SlotTier] = [tier for tier in _SLOT_TIERS if self._waiters[tier]]
         if not active:
             self._preferred_ahead = 0
@@ -1168,10 +1177,25 @@ class _SlotPool:
             self._preferred_ahead += 1
         else:
             # Anti-starvation: after MAX_FIRST_IN_A_ROW high-priority handoffs ahead of
-            # waiting lower-priority work, grant one lower-priority waiter.
-            chosen = active[-1]
-            self._preferred_ahead = 0
-        self._waiters[chosen].popleft().set_result(None)
+            # waiting lower-priority work, grant the most-bypassed active tier (breaking
+            # ties by priority) so middle tiers are never starved or bypassed by background.
+            chosen = max(
+                active,
+                key=lambda tier: (self._bypasses[tier], -_SLOT_TIER_RANK[tier]),
+            )
+            if chosen == active[0] and self._bypasses[chosen] == 0:
+                self._preferred_ahead = 1
+            else:
+                self._preferred_ahead = 0
+        chosen_rank = _SLOT_TIER_RANK[chosen]
+        self._bypasses[chosen] = 0
+        for tier in active:
+            if _SLOT_TIER_RANK[tier] > chosen_rank:
+                self._bypasses[tier] += 1
+        waiter = self._waiters[chosen].popleft()
+        if not self._waiters[chosen]:
+            self._bypasses[chosen] = 0
+        waiter.set_result(None)
 
 
 def _effective_tier(*, selected: bool, priority: SlotPriority | None) -> _SlotTier:
@@ -1315,10 +1339,10 @@ class RefreshCoordinator:
         self,
         *,
         limit: int = MAX_CONCURRENT_REFRESHES,
-        git_limit: int | None = None,
+        git_limit: int = MAX_CONCURRENT_GIT_TRANSFERS,
         pulse_limit: int = MAX_CONCURRENT_PULSE_REFRESHES,
     ) -> None:
-        self._semaphore = NetworkSlots(limit, git_value=limit if git_limit is None else git_limit)
+        self._semaphore = NetworkSlots(limit, git_value=git_limit)
         self._pulse_semaphore = NetworkSlots(pulse_limit)
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._closed = False

@@ -620,8 +620,8 @@ def scan_is_due(stamp: PullRefreshStamp | None, probe: ListProbe | None, *, now:
     if stamp is None:
         return True
     window = FULL_REFRESH_S if probe is not None and probe.vouches(now) else FRESHNESS_WINDOW_S
-    # Over the process's own ceiling a full read waits five minutes.
-    window = gh_budget.full_read_interval(window, now=now)
+    # Over the process's own GraphQL ceiling a full read waits five minutes.
+    window = gh_budget.full_read_interval(window, now=now, resource="graphql")
     return not rate_limit_holds(stamp, now=now) and now - pull_list.parse_stamp(
         stamp.at
     ) > timedelta(seconds=window)

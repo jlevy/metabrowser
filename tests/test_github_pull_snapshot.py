@@ -333,7 +333,7 @@ def test_renamed_and_deleted_documents_keep_each_images_path_and_exact_revision(
             served = client.get(images.sources[alt])
             assert served.status_code == 200, served.text
             assert served.content == content
-            assert served.headers["cache-control"] == "no-cache"
+            assert served.headers["cache-control"] == "private, no-cache"
             assert "etag" in served.headers
             assert (
                 client.get(

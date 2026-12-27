@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
+from metabrowser.builtin_plugins.github import pull_stacks
 from metabrowser.builtin_plugins.github.pull_catalog import MAX_WINDOW, catalog_rows
 from metabrowser.builtin_plugins.github.pull_list import (
     ListedRepository,
@@ -15,12 +16,6 @@ from metabrowser.builtin_plugins.github.pull_list import (
     project_pull_list_row,
 )
 from metabrowser.builtin_plugins.github.pull_list_route import served_repository
-from metabrowser.builtin_plugins.github.pull_stacks import (
-    last_refresh,
-    read_stacks,
-    refresh_stacks,
-    remaining_freshness,
-)
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
 
@@ -135,13 +130,13 @@ def stack_envelope(view: StackView) -> StackEnvelope:
     )
     if repository is None:
         return result
-    cache = read_stacks(repository)
-    stamp = last_refresh(repository, cache)
+    cache = pull_stacks.read_stacks(repository)
+    stamp = pull_stacks.last_refresh(repository, cache)
     result.update(source=repository.source, reason=stamp.outcome if stamp else "not_cached")
     if stamp is not None:
         result.update(
             last_refresh=stamp.model_dump(exclude={"reader"}),
-            fresh_for_s=remaining_freshness(stamp),
+            fresh_for_s=pull_stacks.remaining_freshness(stamp),
         )
     snapshot = cache.snapshot if cache else None
     if snapshot is None:
@@ -245,6 +240,6 @@ def start_refresh(
         return "not_due"
     return coordinator.start(
         key,
-        partial(refresh_stacks, repository, slot=coordinator.slot(), retry=retry),
+        partial(pull_stacks.refresh_stacks, repository, slot=coordinator.slot(), retry=retry),
         network=False,
     )

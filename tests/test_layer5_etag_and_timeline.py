@@ -375,7 +375,7 @@ def test_github_routes_emit_etags_and_preserve_polled_no_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
     """pull-markdown, pull-rendered-diff, guided-review, pull-size, and admitted pull-image
-    return ETag + no-cache + 304; JS-polled GitHub JSON routes preserve no-store + ETag."""
+    return ETag + private, no-cache + 304; JS-polled GitHub JSON routes preserve no-store + ETag."""
 
     with _serve_layer5_pull(tmp_path, monkeypatch, pull_origin) as (stand, client):
         _assert_github_routes_etags(stand, client)
@@ -449,7 +449,7 @@ def _assert_github_routes_etags(stand: _Stand, client: TestClient) -> None:
         if (entry.get("new") or entry.get("old"))["path"] == "docs.md"
     )
 
-    # All five content/projection routes return ETag + no-cache + 304 on exact match.
+    # All five content/projection routes return ETag + private, no-cache + 304 on exact match.
     cached_routes = [
         "/api/plugin/github/pull-markdown?number=7&part=body",
         "/api/plugin/github/guided-review?number=7&step=1",
@@ -460,13 +460,13 @@ def _assert_github_routes_etags(stand: _Stand, client: TestClient) -> None:
     for route in cached_routes:
         first = client.get(route)
         assert first.status_code == 200, (route, first.text)
-        assert first.headers["cache-control"] == "no-cache", route
+        assert first.headers["cache-control"] == "private, no-cache", route
         etag = first.headers["etag"]
         assert etag.startswith('"')
         second = client.get(route, headers={"if-none-match": etag})
         assert second.status_code == 304, route
         assert second.headers["etag"] == etag
-        assert second.headers["cache-control"] == "no-cache"
+        assert second.headers["cache-control"] == "private, no-cache"
         # Wildcard * must NOT match.
         assert client.get(route, headers={"if-none-match": "*"}).status_code == 200, route
         if "pull-image" in route:
@@ -612,3 +612,162 @@ def _assert_pull_timeline_split(
         assert done.status_code == 200
         assert done.json()["refresh"] == "not_due"
         assert len(calls) == before_calls
+
+
+def test_timeline_refresh_midflight_revision_advance_never_strands_new_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """Advancing record_revision while rev1's timeline refresh runs starts rev2 cleanly
+    (never joining rev1 or stranding rev2 in unavailable) and cancels superseded rev1."""
+
+    with _serve_layer5_pull(tmp_path, monkeypatch, pull_origin) as (stand, client):
+        home, slug = stand.published.home, stand.published.slug
+        record1 = read_pull_record(home, slug, 7)
+        assert isinstance(record1, PullRecord)
+        rev1 = _read(client, 7).json()["record_revision"]
+        clock = DualClock(
+            start_wall=datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=1)
+        )
+        monkeypatch.setattr(pulls, "utc_now", clock.now)
+        pull_timeline.forget()
+        gh_budget.forget()
+
+        rev1_entered = asyncio.Event()
+        rev1_cancelled = False
+        rev1_release = asyncio.Event()
+        record2_ref: list[PullRecord] = []
+
+        async def graph(_query: str, variables: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+            nonlocal rev1_cancelled
+            if not record2_ref:
+                rev1_entered.set()
+                try:
+                    await rev1_release.wait()
+                except asyncio.CancelledError:
+                    rev1_cancelled = True
+                    raise
+                return _timeline_page(
+                    record1, [{"__typename": "IssueComment", "fullDatabaseId": "7"}], None
+                )
+            return _timeline_page(
+                record2_ref[0], [{"__typename": "IssueComment", "fullDatabaseId": "99"}], None
+            )
+
+        monkeypatch.setattr(pull_timeline, "gh_graphql", graph)
+        coord = connectivity_coordinator(server.app)
+        assert coord is not None and client.portal is not None
+
+        with bind_connectivity(coord):
+            first = client.post(
+                _TIMELINE_REFRESH_ROUTE,
+                json={"number": 7, "record_revision": rev1},
+                headers=_JSON,
+            )
+            assert first.status_code == 202 and first.json()["refresh"] == "started"
+            client.portal.call(rev1_entered.wait)
+
+            # Advance the PR record to rev2 while rev1's timeline refresh is still in flight.
+            updated = record1.model_copy(
+                update={
+                    "pull": record1.pull.model_copy(
+                        update={
+                            "title": f"{record1.pull.title} (revised)",
+                            "updated_at": (clock.now() + timedelta(seconds=10)).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                        }
+                    )
+                }
+            )
+            write_pull_record(home, slug, updated, store_id=stand.published.store_id)
+            record2_ref.append(updated)
+            rev2 = _read(client, 7).json()["record_revision"]
+            assert rev2 != rev1
+
+            # GET for rev2 MUST NOT report rev1's in-flight job as refreshing rev2.
+            before_rev2 = client.get(
+                _TIMELINE_ROUTE, params={"number": 7, "record_revision": rev2}
+            ).json()
+            assert before_rev2["state"] == "unavailable"
+            assert before_rev2["refreshing"] is False
+
+            # POST for rev2 starts a fresh job for rev2 (never joins rev1) and cancels rev1.
+            second = client.post(
+                _TIMELINE_REFRESH_ROUTE,
+                json={"number": 7, "record_revision": rev2},
+                headers=_JSON,
+            )
+            assert second.status_code == 202 and second.json()["refresh"] == "started"
+            client.portal.call(_drain)
+
+            assert rev1_cancelled is True
+            after_rev2 = client.get(
+                _TIMELINE_ROUTE, params={"number": 7, "record_revision": rev2}
+            ).json()
+            assert after_rev2["state"] == "complete"
+            assert after_rev2["refreshing"] is False
+            assert after_rev2["events"] == [{"kind": "comment", "id": "99"}]
+
+
+def test_persisted_partial_timeline_omits_retryable_after_non_retryable_terminal_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """When a persisted partial prefix hits a non-retryable terminal error on retry,
+    GET pull-timeline keeps the partial events but stops advertising retryable=True."""
+
+    with _serve_layer5_pull(tmp_path, monkeypatch, pull_origin) as (stand, client):
+        home, slug = stand.published.home, stand.published.slug
+        record = read_pull_record(home, slug, 7)
+        assert isinstance(record, PullRecord)
+        revision = _read(client, 7).json()["record_revision"]
+        ask = {"number": 7, "record_revision": revision}
+        clock = DualClock(
+            start_wall=datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=1)
+        )
+        monkeypatch.setattr(pulls, "utc_now", clock.now)
+        pull_timeline.forget()
+        gh_budget.forget()
+
+        mode = "transient_page2"
+
+        async def graph(_query: str, variables: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+            if mode == "terminal":
+                raise GhError("not authenticated", state="not_logged_in")
+            if variables["cursor"] is None:
+                return _timeline_page(
+                    record, [{"__typename": "IssueComment", "fullDatabaseId": "7"}], "page-two"
+                )
+            raise GhError("connection reset", state="network_error")
+
+        monkeypatch.setattr(pull_timeline, "gh_graphql", graph)
+        coord = connectivity_coordinator(server.app)
+        assert coord is not None and client.portal is not None
+
+        with bind_connectivity(coord):
+            # 1. Persist retryable partial prefix (page 1 succeeded, page 2 network_error).
+            first = client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON)
+            assert first.status_code == 202
+            client.portal.call(_drain)
+            partial = client.get(_TIMELINE_ROUTE, params=ask).json()
+            assert partial["state"] == "partial"
+            assert partial["retryable"] is True
+            assert partial["events"] == [{"kind": "comment", "id": "7"}]
+
+            # 2. Explicit retry hits non-retryable terminal error (not_logged_in).
+            mode = "terminal"
+            second = client.post(
+                _TIMELINE_REFRESH_ROUTE, json={**ask, "retry": True}, headers=_JSON
+            )
+            assert second.status_code == 202
+            client.portal.call(_drain)
+
+            after_terminal = client.get(_TIMELINE_ROUTE, params=ask).json()
+            assert after_terminal["state"] == "partial"
+            assert after_terminal["events"] == [{"kind": "comment", "id": "7"}]
+            assert after_terminal["last_refresh"]["outcome"] == "not_logged_in"
+            assert "retryable" not in after_terminal
+
+            # Automatic retry is not due after a terminal non-retryable error.
+            auto = client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON)
+            assert auto.status_code == 200
+            assert auto.json()["refresh"] == "not_due"

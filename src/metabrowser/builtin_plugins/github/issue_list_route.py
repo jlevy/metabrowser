@@ -432,7 +432,7 @@ def scan_is_due(stamp: PullRefreshStamp | None, probe: ListProbe | None, *, now:
     window = (
         FULL_REFRESH_S if probe is not None and probe.issue_vouches(now) else FRESHNESS_WINDOW_S
     )
-    window = gh_budget.full_read_interval(window, now=now)
+    window = gh_budget.full_read_interval(window, now=now, resource="graphql")
     return not rate_limit_holds(stamp, now=now) and now - pull_list.parse_stamp(
         stamp.at
     ) > timedelta(seconds=window)

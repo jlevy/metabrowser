@@ -284,9 +284,10 @@ function isPositiveEntityNumber(value) {
 }
 
 /**
- * Parse a `POST /api/plugin/github/pull-timeline` or `issue-timeline` answer into a
- * typed projection preserving all expanded GitHub timeline events, review threads,
- * closing issues, and comment edit/minimized metadata.
+ * Parse a `GET /api/plugin/github/pull-timeline`, `POST /api/plugin/github/pull-timeline-refresh`,
+ * or `POST /api/plugin/github/issue-timeline` answer into a typed projection preserving all
+ * expanded GitHub timeline events, review threads, closing issues, and comment edit/minimized
+ * metadata.
  *
  * @param {unknown} value
  * @param {string} revision

@@ -638,7 +638,9 @@ def test_timeline_coordinator_cancel_stops_a_held_second_page(
     assert client.get(_TIMELINE_ROUTE, params=ask).json()["refreshing"] is True
     coordinator = refresh_coordinator(app)
     assert coordinator is not None
-    job = coordinator.job(pull_timeline.timeline_job_key(stand.published.source.normalized, 7))
+    job = coordinator.job(
+        pull_timeline.timeline_job_key(stand.published.source.normalized, 7, revision)
+    )
     assert job is not None
 
     async def cancel_job() -> None:

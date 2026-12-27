@@ -36,7 +36,13 @@ const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
 const { withOperationalRequests } = require("./operational-requests-fixture.js");
 const { createSdkSandbox, linkCardRegistration } = require("./sdk-sandbox.js");
-const { Element, root: repoRoot, settle } = require("./github-pull-page-mount-behavior.js");
+const {
+  Element,
+  recorded,
+  root: repoRoot,
+  settle,
+} = require("./github-pull-page-mount-behavior.js");
+const { agesFrom, refHelpers } = require("./sdk-ref-fixture.js");
 
 const staticRoot = path.join(repoRoot, "src/metabrowser/static");
 const githubRoot = path.join(repoRoot, "src/metabrowser/builtin_plugins/github");
@@ -459,6 +465,36 @@ async function testLinkCardsAndStateGlyphCooldownRetries() {
     await settle();
     assert.equal(loadAttempts, 1, "loadLinkCards did not spam inside cooldown");
 
+    // A11: Links rendered DURING the 30s cooldown are still queued in `pendingRoots`
+    // (returning `false` so their native author titles stay intact during the outage)
+    // and recover cleanly once cooldown expires or `"online"` fires.
+    const lateLinkEl = new MiniEl("a", {
+      href: "/view/docs/late.md",
+      title: "Late guide",
+    });
+    lateLinkEl.append("Late");
+    rootEl.append(lateLinkEl);
+    const lateTarget = {
+      kind: "view",
+      target: { path: "docs/late.md" },
+      localization: "revision",
+    };
+    assert.equal(
+      sandbox.metabrowser.previewLink(rootEl, lateLinkEl, lateTarget, {
+        authorTitle: "Late guide",
+      }),
+      false,
+      "previewLink during cooldown returns false so caller preserves native title",
+    );
+    assert.equal(
+      lateLinkEl.getAttribute("title"),
+      "Late guide",
+      "late link kept native author title intact during cooldown",
+    );
+    rootEl.dispatch("pointerover", { pointerType: "mouse", target: lateLinkEl });
+    await settle();
+    assert.equal(loadAttempts, 1, "hovering late link during cooldown did not spam");
+
     // Recovery: either advance past 30s cooldown or fire `"online"`.
     shouldFail = false;
     if (triggerOnline) {
@@ -469,11 +505,20 @@ async function testLinkCardsAndStateGlyphCooldownRetries() {
     } else {
       now = 31_000;
     }
-    rootEl.dispatch("pointerover", { pointerType: "mouse", target: linkEl });
+    rootEl.dispatch("pointerover", { pointerType: "mouse", target: lateLinkEl });
     await settle();
     assert.equal(loadAttempts, 2, "loadLinkCards retried after recovery");
-    assert.equal(registeredInBundle.length, 1, "existing link handed over cleanly");
+    assert.equal(
+      registeredInBundle.length,
+      2,
+      "both pre-outage and mid-cooldown links handed over cleanly",
+    );
     assert.equal(linkEl.getAttribute("title"), null, "author title re-taken after recovery");
+    assert.equal(
+      lateLinkEl.getAttribute("title"),
+      null,
+      "mid-cooldown link author title taken cleanly upon handover",
+    );
     return loadAttempts;
   }
 
@@ -770,9 +815,12 @@ function testOfflineAvatars() {
     avatar,
     placeholder: false,
   });
+  const offlineHtml = sandbox.metabrowser.actorIdentityHtml("octo", { avatar });
   assert.equal(createdImages.length, 0, "offline emitted zero external avatar <img> nodes");
   assert.match(offlineDefault.children[0].innerHTML, PERSON_GLYPH_PATTERN);
   assert.match(offlineDenseRow.children[0].innerHTML, PERSON_GLYPH_PATTERN);
+  assert.equal(offlineHtml.includes("<img"), false, "actorIdentityHtml offline emits zero <img>");
+  assert.ok(offlineHtml.includes("M17.925 20.056"), "actorIdentityHtml offline uses personGlyph");
 
   // Avatarless dense row still renders no box.
   const avatarlessDense = sandbox.metabrowser.actorIdentity("ghost", {
@@ -781,25 +829,44 @@ function testOfflineAvatars() {
   });
   assert.equal(avatarlessDense.children.length, 1);
 
-  // Online with BLOCK_REMOTE_IMAGES=true: also emits zero `<img>` nodes.
+  // Online with BLOCK_REMOTE_IMAGES=true: also emits zero `<img>` nodes (DOM and HTML forms).
   sandbox.navigator.onLine = true;
   sandbox.METABROWSER_SETTINGS.BLOCK_REMOTE_IMAGES = true;
   const blocked = sandbox.metabrowser.actorIdentity("octo", { avatar });
+  const blockedHtml = sandbox.metabrowser.actorIdentityHtml("octo", { avatar });
   assert.equal(createdImages.length, 0, "BLOCK_REMOTE_IMAGES emitted zero avatar <img> nodes");
   assert.match(blocked.children[0].innerHTML, PERSON_GLYPH_PATTERN);
+  assert.equal(
+    blockedHtml.includes("<img"),
+    false,
+    "actorIdentityHtml under BLOCK_REMOTE_IMAGES emits zero <img>",
+  );
+  assert.ok(
+    blockedHtml.includes("M17.925 20.056"),
+    "actorIdentityHtml under BLOCK_REMOTE_IMAGES uses personGlyph",
+  );
 
   // Online with remote images allowed: emits `<img>`, and `"error"` swaps cleanly to personGlyph.
   sandbox.METABROWSER_SETTINGS.BLOCK_REMOTE_IMAGES = false;
   const online = sandbox.metabrowser.actorIdentity("octo", { avatar });
+  const onlineHtml = sandbox.metabrowser.actorIdentityHtml("octo", { avatar });
   assert.equal(createdImages.length, 1);
   const img = createdImages[0];
   assert.equal(img.getAttribute("src"), avatar);
+  assert.ok(
+    onlineHtml.includes(`<img class="actor-avatar-image"`) && onlineHtml.includes(avatar),
+    "actorIdentityHtml online emits avatar <img>",
+  );
   const box = online.children[0];
   img.events.get("error")();
   assert.equal(box.children.length, 0);
   assert.match(box.innerHTML, PERSON_GLYPH_PATTERN);
 
-  return { offlineImagesCreated: 0, onlineErrorSwappedToGlyph: true };
+  return {
+    offlineImagesCreated: 0,
+    offlineHtmlBlocked: true,
+    onlineErrorSwappedToGlyph: true,
+  };
 }
 
 /**
@@ -1247,6 +1314,207 @@ async function testPullSizeKeepAndScrollHold() {
   assert.deepEqual(warmSizeKeep.held(routeA), { pushed_bytes: 512, diff_bytes: 2048 });
   warmer.dispose();
 
+  // A3: `pull-page.js` reads and populates the shared `documentPullSizes` keep (so a size
+  // warmed by `pulls-panel.js` renders on `mountPullPage` with ZERO fetches offline, and an
+  // unwarmed size fetched by `mountPullPage` becomes visible in `documentPullSizes`).
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const prevParser = globalThis.DOMParser;
+  let pullPageWarmedFetches = 0;
+  let pullPageUnwarmedFetches = 0;
+  try {
+    const pullPageMod = await import(
+      pathToFileURL(path.join(githubRoot, "pull-page.js")).href
+    ).then(withOperationalRequests);
+
+    const makeSizeEnv = (sizeRoute, left, right) => {
+      const env = structuredClone(recorded.current.body);
+      env.comparison_route = `/api/plugin/github/pull-comparison?number=7&left=${left}&right=${right}`;
+      env.size_route = sizeRoute;
+      env.record.comparison = {
+        base: left,
+        head: right,
+        base_sha: left,
+        certain: true,
+        fetched_at: env.fetched_at,
+      };
+      return env;
+    };
+
+    const leftWarmed = "1".repeat(40);
+    const rightWarmed = "2".repeat(40);
+    const warmedRoute = `/api/plugin/github/pull-size?number=7&left=${leftWarmed}&right=${rightWarmed}`;
+    const leftCold = "3".repeat(40);
+    const rightCold = "4".repeat(40);
+    const coldRoute = `/api/plugin/github/pull-size?number=7&left=${leftCold}&right=${rightCold}`;
+
+    compPrefetch.documentPullSizes.clear();
+    compPrefetch.documentComparisons.clear();
+    compPrefetch.documentPullSizes.put(warmedRoute, { pushed_bytes: 1234, diff_bytes: 5678 });
+
+    const runPullPageMount = async (env, { allowSizeFetch }) => {
+      const frames = [];
+      const idles = [];
+      const doc = {
+        visibilityState: "visible",
+        activeElement: null,
+        addEventListener() {},
+        removeEventListener() {},
+        createElement: (tag) => new Element(tag),
+        importNode: () => new Element("svg"),
+      };
+      globalThis.document = doc;
+      globalThis.window = {
+        location: { pathname: "/pull/7" },
+        addEventListener() {},
+        removeEventListener() {},
+        setTimeout: () => 1,
+        clearTimeout() {},
+        requestAnimationFrame(cb) {
+          frames.push(cb);
+          return frames.length;
+        },
+        cancelAnimationFrame() {},
+        MetabrowserInertHtml: {
+          sanitizeHtml: (html) => html,
+          kpressProse: (html) => {
+            const p = doc.createElement("p");
+            p.textContent = html;
+            return p;
+          },
+        },
+      };
+      globalThis.DOMParser = class {
+        parseFromString() {
+          return { body: { firstElementChild: null } };
+        }
+      };
+      globalThis.fetch = async (url) => {
+        const str = String(url);
+        if (str === warmedRoute) {
+          pullPageWarmedFetches += 1;
+          throw new TypeError("offline: warmed pull-size must not fetch");
+        }
+        if (str === coldRoute) {
+          pullPageUnwarmedFetches += 1;
+          if (!allowSizeFetch) {
+            throw new TypeError("offline");
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({
+              size: { state: "measured", pushed_bytes: 2048, diff_bytes: 8192 },
+            }),
+          };
+        }
+        if (str.startsWith("/api/plugin/github/pull-markdown?")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({ record_revision: env.record_revision, html: "body", assets: {} }),
+          };
+        }
+        return {
+          ok: false,
+          status: 404,
+          headers: { get: () => null },
+          json: async () => ({}),
+        };
+      };
+      const container = new Element("main");
+      const mb = {
+        perf: {
+          measure: (_l, work) => work(),
+          measureAsync: (_l, work) => work(),
+        },
+        whenIdle: (cb) => {
+          idles.push(cb);
+          return () => {};
+        },
+        ensureAsset: async () => {},
+        ensureKindAssets: async () => {},
+        loadChangedFilesTree: async () => {},
+        loadKpressAssets: async () => {},
+        getRegisteredView: (kind, name) =>
+          kind === "diff" && name === "diff"
+            ? {
+                prefetch: async () => ({ manifest: { totals: { files: 3 } } }),
+                summary: async () => ({ dispose() {} }),
+              }
+            : null,
+        changeSizeLine: (counts) => ({
+          text: `${counts.files} files · ${counts.pushedBytes ?? "?"}/${counts.diffBytes ?? "?"}`,
+          counts,
+        }),
+        changeSizeLineNodes: (line) => {
+          const span = doc.createElement("span");
+          span.textContent = line.text;
+          return [span];
+        },
+        ...refHelpers(doc),
+        ...agesFrom(doc, () => ({ label: "1d ago", className: "age" })),
+        formatTimestamp: () => "Sep 16, 2026",
+        navigation: { href: () => "/view/" },
+        sourceKind: () => "filesystem",
+        icons: { toggle: "" },
+      };
+      const handle = pullPageMod.mountPullPage(
+        container,
+        { number: 7, tab: "", reader: { initial: { body: env }, fetchAfterMs: 0 } },
+        mb,
+      );
+      await handle.ready;
+      handle.activate();
+      await settle();
+      for (let round = 0; round < 5 && (frames.length > 0 || idles.length > 0); round += 1) {
+        while (frames.length > 0) {
+          frames.shift()();
+          await settle();
+        }
+        while (idles.length > 0) {
+          idles.shift()();
+          await settle();
+        }
+      }
+      const sizeRow = container.querySelector(".github-pull-size");
+      const sizeKey = sizeRow?.dataset?.sizeKey ?? "";
+      handle.dispose();
+      return sizeKey;
+    };
+
+    const warmedKey = await runPullPageMount(makeSizeEnv(warmedRoute, leftWarmed, rightWarmed), {
+      allowSizeFetch: false,
+    });
+    assert.equal(pullPageWarmedFetches, 0, "warmed pull-size rendered offline with zero fetches");
+    assert.ok(
+      warmedKey.includes("1234") && warmedKey.includes("5678"),
+      `warmed size rendered in .github-pull-size (got ${warmedKey})`,
+    );
+
+    const coldKey = await runPullPageMount(makeSizeEnv(coldRoute, leftCold, rightCold), {
+      allowSizeFetch: true,
+    });
+    assert.equal(pullPageUnwarmedFetches, 1, "unwarmed pull-size fetched once");
+    assert.ok(
+      coldKey.includes("2048") && coldKey.includes("8192"),
+      `fetched size rendered in .github-pull-size (got ${coldKey})`,
+    );
+    assert.deepEqual(
+      compPrefetch.documentPullSizes.held(coldRoute),
+      { pushed_bytes: 2048, diff_bytes: 8192 },
+      "pull-page populated shared documentPullSizes keep",
+    );
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+    globalThis.DOMParser = prevParser;
+  }
+
   // `pulls-panel.js`: scrolling (`prepareVisible`) respects outage / rate-limit holds.
   const panelMod = await import(pathToFileURL(path.join(githubRoot, "pulls-panel.js")).href).then(
     withOperationalRequests,
@@ -1350,6 +1618,8 @@ async function testPullSizeKeepAndScrollHold() {
   return {
     sizeFetches,
     warmedSizeCalls,
+    pullPageWarmedFetches,
+    pullPageUnwarmedFetches,
     corePreparesDuringHold: 1,
     corePreparesAfterRecovery: corePrepares,
   };
