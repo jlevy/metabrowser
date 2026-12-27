@@ -1516,22 +1516,28 @@ try {
 
     const orig = {
       inflight: inflightEl.textContent,
+      inflightActive: inflightEl.dataset.active ?? null,
       summary: summaryEl.innerHTML,
       totalDown: totalDownEl.textContent,
       totalUp: totalUpEl.textContent,
       down: downEl.textContent,
+      downZero: downEl.dataset.zero ?? null,
       up: upEl.textContent,
+      upZero: upEl.dataset.zero ?? null,
       stats: statValues.map((el) => [el.textContent, el.dataset.zero ?? null]),
       rowDur: rowDurEl?.textContent ?? "",
       rowOutcome: rowOutcomeEl?.textContent ?? "",
     };
 
     inflightEl.textContent = "12 active";
+    inflightEl.dataset.active = orig.inflightActive === "true" ? "false" : "true";
     summaryEl.textContent = "2m: 53 API · 12 git sync · 128 local · 4 errors";
     totalDownEl.textContent = "↓ 12.4 MB";
     totalUpEl.textContent = "↑ 980.5 KB";
     downEl.textContent = "↓ 999.9 KB/s";
+    downEl.dataset.zero = orig.downZero === "true" ? "false" : "true";
     upEl.textContent = "↑ 482.3 KB/s";
+    upEl.dataset.zero = orig.upZero === "true" ? "false" : "true";
     const bigStats = ["123,456", "45,678", "99", "14 min 32 s"];
     statValues.forEach((el, idx) => {
       el.textContent = bigStats[idx] ?? "999";
@@ -1545,11 +1551,17 @@ try {
 
     // Restore mutated Timeline / header values.
     inflightEl.textContent = orig.inflight;
+    if (orig.inflightActive === null) delete inflightEl.dataset.active;
+    else inflightEl.dataset.active = orig.inflightActive;
     summaryEl.innerHTML = orig.summary;
     totalDownEl.textContent = orig.totalDown;
     totalUpEl.textContent = orig.totalUp;
     downEl.textContent = orig.down;
+    if (orig.downZero === null) delete downEl.dataset.zero;
+    else downEl.dataset.zero = orig.downZero;
     upEl.textContent = orig.up;
+    if (orig.upZero === null) delete upEl.dataset.zero;
+    else upEl.dataset.zero = orig.upZero;
     statValues.forEach((el, idx) => {
       el.textContent = orig.stats[idx][0];
       if (orig.stats[idx][1] === null) delete el.dataset.zero;

@@ -10319,13 +10319,15 @@ pre.metabrowser-source-lines.source-excerpt > code {
   text-decoration: line-through;
 }
 /* Fixed-width square static activity badge sits below the bar row so transitions between
-   Idle, Refreshing, and N active never shift either the bars or neighboring text. */
+   Idle, Refreshing, and N active never shift either the bars or neighboring text. Use
+   `em` (font-size only) rather than `ch` so flipping `font-weight` on `[data-active="true"]`
+   never changes the box width on variable-font renderers. */
 .network-status-inflight {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 12ch;
+  inline-size: 6.75em;
   box-sizing: border-box;
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -10387,13 +10389,15 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-bw-totals-window {
   display: inline-block;
-  inline-size: 4.5ch;
+  inline-size: 2.6em;
   text-align: start;
 }
+/* Use `em` rather than `ch` on rate cells so toggling `font-weight` via `[data-zero="true"]`
+   never alters `inline-size` across Linux/macOS variable-font renderers. */
 .network-status-bw-down,
 .network-status-bw-up {
   display: inline-block;
-  inline-size: 11.5ch;
+  inline-size: 6.5em;
   text-align: end;
   font-weight: var(--weight-medium);
   overflow: hidden;
@@ -10420,7 +10424,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-bw-total-down,
 .network-status-bw-total-up {
   display: inline-block;
-  inline-size: 9.5ch;
+  inline-size: 5.4em;
   text-align: end;
   overflow: hidden;
   text-overflow: ellipsis;

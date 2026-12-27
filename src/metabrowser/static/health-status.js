@@ -1745,6 +1745,7 @@
     let disposed = false;
     let pollInFlight = false;
     let pendingPoll = false;
+    let stopEpoch = 0;
     /** @type {ReturnType<typeof setTimeout> | null} */
     let pollTimer = null;
 
@@ -1896,6 +1897,7 @@
         return current;
       }
       pollInFlight = true;
+      const epoch = stopEpoch;
       cancelTimer();
       try {
         /** @type {Record<string, string>} */
@@ -1904,7 +1906,7 @@
           headers["if-none-match"] = lastEtag;
         }
         const response = await fetchImpl(HEALTH_ROUTE, { headers });
-        if (disposed) {
+        if (disposed || epoch !== stopEpoch) {
           return current;
         }
         const clock = readActivityClock(response);
@@ -1935,7 +1937,7 @@
             lastEtag = etag;
           }
           const payload = /** @type {ServerHealthSnapshot} */ (await response.json());
-          if (!disposed) {
+          if (!disposed && epoch === stopEpoch) {
             serverHealth = payload;
             activityClock = clock;
             localServerReachable = true;
@@ -1946,14 +1948,14 @@
           emit();
         }
       } catch (error) {
-        if (!disposed) {
+        if (!disposed && epoch === stopEpoch) {
           console.error("Health status poll failed", error);
           localServerReachable = false;
           emit();
         }
       } finally {
         pollInFlight = false;
-        if (!disposed) {
+        if (!disposed && epoch === stopEpoch) {
           if (pendingPoll) {
             pendingPoll = false;
             void pollNow();
@@ -2155,6 +2157,8 @@
 
     function stop() {
       started = false;
+      stopEpoch += 1;
+      pendingPoll = false;
       cancelTimer();
     }
 
@@ -2164,6 +2168,8 @@
       }
       disposed = true;
       started = false;
+      stopEpoch += 1;
+      pendingPoll = false;
       cancelTimer();
       for (const teardown of teardowns.splice(0, teardowns.length)) {
         teardown();
