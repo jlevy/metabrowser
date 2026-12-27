@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 85
+version: 86
 labels: []
 dependencies: []
 child_order_hints:
@@ -76,7 +76,7 @@ child_order_hints:
   - is-01masqm10wwrpgxkx3hrmezd8q
   - is-01masrchx59db2sbhss5gxpz5m
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-27T12:11:55.932Z
+updated_at: 2026-12-27T13:13:20.433Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -108,4 +108,4 @@ The offline work stack was brought up to date with main (8737b7963) by its own s
 Record of the work before the stack: https://github.com/jlevy/metabrowser/pull/1246 (closed 2026-12-26, all of it is in layer 1) and local work/* branches. mb-xums and mb-ejjm are paused (local work/refresh-3).
 Reviews through the tbd workflow (mb-vsbi), done 2026-12-26: a senior review of every layer, a correctness review of all but layer 2, one assessment of the whole stack, and a follow-up of layers 4 and 5. No Blocker or High. Every finding is fixed or has a bead; the dispositions are on the pull requests. All five are marked ready for review.
 
-Heads pushed 2026-12-27 12:1x UTC: 1 511fc61d6, 2 f27b6f31d, 3 20b39d405, 4 da4d156f7, 5 0d85cb7f0, on fb78abda6 (that stack's review fixes). At this base that stack's own CI is red from pull request 1241 up (test_github_pull_list_budget, test_refresh_hold_notices, test_github_browsing_benchmark, cli-github-pull-files, cli_github_stack_golden); the same tests fail here with and without my layers. The last heads with all CI green are local backup/l1-round4 to l5-round4, top a609ca36d. Filed from the reviews: mb-jta3, mb-81el (P2); mb-6b47, mb-hy87, mb-84kk, mb-6lld, mb-4u4z. The two CI failures of the head before were a test fault of the offline work stack's, fixed in layer 1 (mb-gy3u); the check that would catch the next one is mb-2dc1.
+STATE 2026-12-27 13:20 UTC: the offline work stack is merged into main (0da69c9df), and this stack sits directly on main. Another session moved the five branches there at 12:53 UTC; heads 1 2c2cbee55, 2 dd1d0d534, 3 663ea7afc, 4 ca01002d3, 5 7c6ce34c1, the same files as my own rebase. CI is green on pull requests 1251, 1254, 1255, 1256; 1257 failed only on the known flake mb-lokp (status_scan_at in cli-github-pulls) and needs a new push to run again. A second review round is on 1251 (C1-C3), 1254 (B1-B6) and 1255 (C1-C7), none of it fixed or claimed yet. The three High findings on 1254 were read against main: main has the same code paths, so this stack did not bring them. Open question to the owner: which session fixes the findings, so that two do not push to the same branches. The descriptions still name the offline work stack as their base (1251 C3).
