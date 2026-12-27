@@ -3,9 +3,9 @@ type: is
 id: is-01mapqpyjn1xp81c4wkverxnzc
 title: "Handoff: online/offline graceful handling design review, strictly additive plan spec, fault-injection harness, and Phases 0-4"
 kind: task
-status: open
+status: closed
 priority: 1
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
@@ -19,8 +19,13 @@ labels:
   - handoff
 dependencies: []
 parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
+review: null
 created_at: 2026-12-25T13:54:40.340Z
-updated_at: 2026-12-26T10:40:09.822Z
+updated_at: 2026-12-27T12:45:08.666Z
+closed_at: 2026-12-27T12:45:08.666Z
+close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"
+resolution: null
+duplicate_of: null
 ---
 # Handoff: Online Performance & Offline Graceful Handling (Review, Plan Spec, Fault-Injection Harness, and Strictly Additive Implementation Stack)
 
