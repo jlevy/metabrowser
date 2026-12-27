@@ -31,22 +31,28 @@ import stat
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Coroutine, Generator
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 
 from metabrowser import sqlite_access, storage_lease
 from metabrowser.builtin_plugins.github import (
+    catalog_wait,
+    issue_list_refresh,
+    issue_list_route,
     provider_format,
     provider_seed,
     pull_catalog,
     pull_list,
     pull_list_refresh,
+    pull_list_route,
 )
+from metabrowser.builtin_plugins.github.catalog_query import CatalogFilterQuery
 from metabrowser.builtin_plugins.github.contributors import (
     CommitAttributionWrite,
     compute_profile_revision,
@@ -55,7 +61,11 @@ from metabrowser.builtin_plugins.github.contributors import (
     publish_contributors,
 )
 from metabrowser.builtin_plugins.github.gh import GhError
-from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
+from metabrowser.builtin_plugins.github.gh_lists import (
+    PullDataError,
+    cache_unwritable,
+    utc_stamp,
+)
 from metabrowser.builtin_plugins.github.pull_catalog import (
     catalog_blob_store,
     catalog_window,
@@ -92,8 +102,10 @@ from metabrowser.cache.local_sqlite import (
     DirLock,
     DirLockTimeoutError,
     ReadRaceError,
+    ReadTurnError,
 )
 from metabrowser.cache.paths import (
+    PullListName,
     legacy_pulls_catalog,
     legacy_pulls_directory,
     source_provider_stores,
@@ -114,14 +126,16 @@ from tests.github_pull_fixture import (
     FETCHED_AT,
     READER,
     contributor_user_node,
+    default_issue_items,
     generated_item,
     make_released_catalog,
     make_v5_catalog,
     put_raw_blob,
     repo_metadata_data,
     seed_catalog,
+    seed_issue_catalog,
 )
-from tests.mode_denials import modes_deny
+from tests.mode_denials import modes_deny, require_mode_denials
 from tests.provider_store_support import (
     ANOTHER_FORMAT,
     built_apart,
@@ -129,6 +143,7 @@ from tests.provider_store_support import (
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
     left_in_the_middle_of_a_write,
     owned_by_another_process,
+    require_no_fchown_by_sqlite,
     snapshot,
     store_of_format,
 )
@@ -229,6 +244,20 @@ def _read_payload(repository: ListedRepository, number: int) -> tuple[str, bytes
 def _envelope(repository: ListedRepository) -> dict[str, Any]:
     answered = pull_list_envelope(ListView(repository, None, False), ListWindow("all", limit=50))
     return dict(answered)
+
+
+def _pulls_wanted(repository: ListedRepository, *, retry: bool = False) -> object:
+    """What a page's ask for the list of pull requests is to start."""
+
+    view = ListView(repository, None, False)
+    return pull_list_route.refresh_wanted(view, pull_list_route.RefreshRequest("all", retry=retry))
+
+
+def _issues_wanted(repository: ListedRepository, *, retry: bool = False) -> object:
+    """What a page's ask for the list of issues is to start."""
+
+    view = issue_list_route.IssueListView(repository, None, False)
+    return issue_list_route.refresh_wanted(view, pull_list_route.RefreshRequest("all", retry=retry))
 
 
 def _own(repository: ListedRepository) -> Path:
@@ -384,6 +413,8 @@ def test_a_store_left_with_its_log_is_carried_with_what_the_log_holds(
     log is read in place, which leaves SQLite's reader mark in the index and no more.
     """
 
+    if left == "open in a live owner":
+        require_no_fchown_by_sqlite()  # the carry reads the owner's log through a connection
     earlier = built_apart(repository, OWNERS[owner], _filled([1, 2]))
     monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
     with owned_by_another_process(earlier / "catalog.sqlite3", [_ONE_MORE_ROW]):
@@ -434,6 +465,42 @@ def test_a_store_left_in_the_middle_of_a_write_is_carried_as_it_was_last_committ
     assert changed(theirs, snapshot(earlier)) == []
 
 
+@pytest.mark.parametrize("left", ["with its log", "in the middle of a write"])
+def test_a_store_whose_files_may_only_be_read_is_carried(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """A carry opens nothing of an earlier store for writing: files it may only read do.
+
+    Every file of the earlier store refuses a write here: its catalog, the log or the
+    journal beside it, and its payloads. A store left so is copied as its files, and a
+    file opened for writing is refused by its mode even if it is then only read. The
+    list and the payload arrive all the same, and the earlier store is as it was, its
+    modes among the rest.
+    """
+
+    require_mode_denials()
+    earlier = built_apart(repository, LEGACY, _filled([1, 2]))
+    catalog = earlier / "catalog.sqlite3"
+    if left == "with its log":
+        with owned_by_another_process(catalog, [_ONE_MORE_ROW]):
+            pass
+        kept = [1, 2, 99]
+    else:
+        monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 0.0)
+        with left_in_the_middle_of_a_write(catalog, [("DELETE FROM pulls", [])]):
+            pass
+        kept = [1, 2]
+    for path in earlier.rglob("*"):
+        if path.is_file():
+            path.chmod(0o400)
+    theirs = snapshot(earlier)
+
+    assert _numbers(repository) == kept
+    assert _read_payload(repository, 1) == ("ok", _payload(1))
+    LOCAL_SQLITE_POOL.close_all()
+    assert changed(theirs, snapshot(earlier)) == []
+
+
 def test_of_a_store_left_with_its_log_and_one_closed_the_list_fetched_last_is_carried(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -449,10 +516,10 @@ def test_of_a_store_left_with_its_log_and_one_closed_the_list_fetched_last_is_ca
     stage = pull_catalog._stage_candidate  # pyright: ignore[reportPrivateUsage]
 
     def counted(
-        home: Path, candidate: provider_seed.Candidate, target: str
+        home: Path, candidate: provider_seed.Candidate, target: str, until: float
     ) -> provider_seed.Carriable | None:
         staged.append("legacy" if candidate.legacy else "a")
-        return stage(home, candidate, target)
+        return stage(home, candidate, target, until)
 
     monkeypatch.setattr(pull_catalog, "_stage_candidate", counted)
     for newest, carried in (("legacy", [1, 2, 99]), ("a", [8, 9])):
@@ -735,10 +802,10 @@ def test_a_store_this_build_cannot_use_is_copied_once_until_it_changes(
     stage = pull_catalog._stage_candidate  # pyright: ignore[reportPrivateUsage]
 
     def counted(
-        home: Path, candidate: provider_seed.Candidate, staged: str
+        home: Path, candidate: provider_seed.Candidate, staged: str, until: float
     ) -> provider_seed.Carriable | None:
         copied.append(candidate.catalog)
-        return stage(home, candidate, staged)
+        return stage(home, candidate, staged, until)
 
     monkeypatch.setattr(pull_catalog, "_stage_candidate", counted)
     for _ in range(3):
@@ -917,36 +984,54 @@ def _written_meanwhile(error: BaseException) -> Callable[..., Any]:
 
 
 # What stops a carry for now and says nothing against the store it would carry: where to
-# make it fail and how, what a write then hears, and whether the earlier store can still
-# be read where it stands.
-_NOT_NOW: dict[str, tuple[object, str, Callable[..., Any], type[BaseException], bool]] = {
+# make it fail and how, what a write then hears, and what a read of the list answers
+# meanwhile: the earlier store's rows where it stands, that the store is in use, or
+# nothing, as for a repository never fetched. A store whose owner holds it locked reads
+# as nothing and not as in use: its owner may be stalled for good, and it is a write
+# that gives up on such a store, which a page asks for only where it was told nothing
+# is saved.
+_NOT_NOW: dict[str, tuple[object, str, Callable[..., Any], type[BaseException], str]] = {
     "the earlier store's owner is writing it": (
         pull_catalog,
         "_read_at",
         _written_meanwhile(ReadRaceError("database changed during read")),
         provider_seed.CandidateBusyError,
-        False,
+        "in use",
     ),
     "the earlier store's owner holds it locked between writes": (
         pull_catalog,
         "_read_at",
         _written_meanwhile(_sqlite_error(sqlite3.SQLITE_BUSY, "database is locked")),
         provider_seed.CandidateBusyError,
-        False,
+        "nothing",
+    ),
+    "another thread of this process is at the earlier store when it is looked at": (
+        pull_catalog,
+        "_read_at",
+        _raising(ReadTurnError("another read of the database is still open in this process")),
+        provider_seed.CarryWaitsError,
+        "in use",
+    ),
+    "another thread of this process is at the earlier store when it is copied": (
+        local_sqlite.LocalSqlitePool,
+        "copy_database",
+        _raising(ReadTurnError("another read of the database is still open in this process")),
+        provider_seed.CarryWaitsError,
+        "its rows",
     ),
     "no room for the copy": (
         local_sqlite.LocalSqlitePool,
         "copy_database",
         _raising(CopyTargetError(errno.ENOSPC, "No space left on device")),
         provider_seed.CarryDeferredError,
-        True,
+        "its rows",
     ),
     "no room for the catalog": (
         pull_catalog,
         "_prepare_carried",
         _raising(_sqlite_error(sqlite3.SQLITE_FULL, "database or disk is full")),
         provider_seed.CarryDeferredError,
-        True,
+        "its rows",
     ),
     "no room for the payloads": (
         pull_catalog,
@@ -955,28 +1040,28 @@ _NOT_NOW: dict[str, tuple[object, str, Callable[..., Any], type[BaseException], 
             OSError(errno.ENOSPC, "No space left on device", "/a/cache/sources/a-private-slug/blob")
         ),
         provider_seed.CarryDeferredError,
-        True,
+        "its rows",
     ),
     "the copy cannot be written, for no reason this build names": (
         local_sqlite.LocalSqlitePool,
         "copy_database",
         _raising(CopyTargetError(errno.EIO, "the copy could not be written")),
         CopyTargetError,
-        True,
+        "its rows",
     ),
     "a failure nobody expects, from SQLite": (
         pull_catalog,
         "_prepare_carried",
         _raising(sqlite3.OperationalError("near FROM: syntax error")),
         sqlite3.OperationalError,
-        True,
+        "its rows",
     ),
     "a failure nobody expects, from the disk": (
         pull_catalog,
         "carry_blobs",
         _raising(OSError(errno.EIO, "Input/output error")),
         OSError,
-        True,
+        "its rows",
     ),
 }
 
@@ -987,29 +1072,41 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
 ) -> None:
     """Neither an empty store nor a lesser one takes the place of the one to carry.
 
-    A read answers from the earlier store where that can be read, and as for a
-    repository never visited where it cannot. A write fails with the reason, however
-    often it is made: none of these is a fault of the store to carry, so it is never
-    given up on. A refresh ends as one whose cache cannot be written, before it asks
-    GitHub for a page it could not keep, and no catalog stands in this build's store
-    when the reason has passed: the carry is then made, of the store that was the best
-    all along.
+    A read answers from the earlier store where that can be read. Where it cannot
+    because the store is in use, the list says so, and so does the ask for a refresh,
+    which starts none. It is not the list of a repository never visited, which is what
+    a reader with nothing to say it otherwise is given, and which a page has fetched. A
+    write fails with the reason, however often it is made: none of these is a fault of
+    the store to carry, so it is never given up on. A refresh ends as one whose cache
+    cannot be written, before it asks GitHub for a page it could not keep, and no
+    catalog stands in this build's store when the reason has passed: the carry is then
+    made, of the store that was the best all along.
 
     What the refresh tells its reader is a sentence about the carry and holds none of
-    the failure's own text, which can name a file below the home.
+    the failure's own text, which can name a file below the home. It names the command
+    that clears the cache only where waiting would not do: a store in use is done
+    with by itself.
     """
 
     best = built_apart(repository, LEGACY, _filled([1, 2], fetched_at=LATER))
     lesser = built_apart(repository, _STORES["a"], _filled([8, 9], fetched_at=EARLIER))
     kept = {store: snapshot(store) for store in (best, lesser)}
-    where, function, failing, heard, readable = _NOT_NOW[reason]
+    where, function, failing, heard, answered = _NOT_NOW[reason]
+    readable = answered == "its rows"
     catalog = repository.home / source_pulls_catalog(SLUG)
     asked = _provider(monkeypatch, [generated_item(number) for number in (1, 2, 3)])
 
     with monkeypatch.context() as stopped:
         stopped.setattr(where, function, failing)
         assert _numbers(repository) == ([1, 2] if readable else None)
-        assert (_envelope(repository)["state"] == "absent") is not readable
+        if answered == "in use":
+            for ask in (_envelope, _pulls_wanted, _issues_wanted):
+                with pytest.raises(catalog_wait.CatalogBusyError):
+                    ask(repository)
+        else:
+            assert (_envelope(repository)["state"] == "absent") is not readable
+            if not readable:
+                assert _pulls_wanted(repository) is True and _issues_wanted(repository) is True
         heard_each_time: list[BaseException] = []
         for _ in range(provider_seed.SEED_ATTEMPTS + 1):
             with pytest.raises(heard) as failed:
@@ -1025,6 +1122,8 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
             told = str(refused.value)
             assert why.strerror and why.strerror in told
             assert str(why.__cause__) not in told and "a-private-slug" not in told
+            waits = isinstance(why, provider_seed.CarryWaitsError)
+            assert ("cache-clear" in told) is not waits
         assert not catalog.exists()
         assert not [name for name in _entries(_own(repository)) if "staged" in name]
     if readable:  # nothing wrote the earlier stores but the owner the test plays
@@ -1053,11 +1152,11 @@ def test_reads_leave_a_store_alone_for_a_while_after_a_carry_was_put_off(
     tried: list[str] = []
     look = pull_catalog._look_at_candidate  # pyright: ignore[reportPrivateUsage]
 
-    def busy_once(home: Path, relative: str) -> Any:
+    def busy_once(home: Path, relative: str, until: float) -> Any:
         tried.append(relative)
         if len(tried) == 1:
             raise provider_seed.CandidateBusyError(errno.EAGAIN, "in use")
-        return look(home, relative)
+        return look(home, relative, until)
 
     stood: list[str] = []
     stands = pull_catalog._look_where_it_stands  # pyright: ignore[reportPrivateUsage]
@@ -1105,15 +1204,16 @@ def test_a_store_that_cannot_be_read_and_never_changes_is_given_up_on(
     caplog: pytest.LogCaptureFixture,
     asked: str,
 ) -> None:
-    """A wait for a store's owner ends when it has none: its files stay as they are.
+    """A wait for a store's owner ends when nothing comes of it: its files stay as they are.
 
-    An owner at work changes the files it works on. A store that cannot be read, and is
-    the same files after as many tries as the bound allows, is not being worked on, and
-    waiting longer would keep every write out of this build's store for as long as
-    those files lie there: each refresh would ask GitHub and then fail to save. So it
-    is given up on as it stands, and the next best is carried, or the store begins
-    empty. A write settles that in its one call; reads try once each, a while apart,
-    and answer from the best store they can read meanwhile.
+    An owner that gets on with its write changes the files it works on. A store that
+    cannot be read, and is the same files after as many tries as the bound allows, has
+    no owner or a stalled one, which look the same from here, and waiting longer would
+    keep every write out of this build's store for as long as those files lie there:
+    each refresh would ask GitHub and then fail to save. So it is given up on as it
+    stands, and the next best is carried, or the store begins empty. A write settles
+    that in its one call; reads try once each, a while apart, and answer from the best
+    store they can read meanwhile.
     """
 
     best = built_apart(repository, LEGACY, _filled([1, 2], fetched_at=LATER))
@@ -1128,9 +1228,9 @@ def test_a_store_that_cannot_be_read_and_never_changes_is_given_up_on(
             raise _sqlite_error(sqlite3.SQLITE_IOERR, "disk I/O error")
         return read_at(home, relative, *args, **kwargs)
 
-    def counted(home: Path, relative: str) -> Any:
+    def counted(home: Path, relative: str, until: float) -> Any:
         looked.append(relative)
-        return look(home, relative)
+        return look(home, relative, until)
 
     monkeypatch.setattr(pull_catalog, "_read_at", unreadable)
     monkeypatch.setattr(pull_catalog, "_look_at_candidate", counted)
@@ -1154,6 +1254,70 @@ def test_a_store_that_cannot_be_read_and_never_changes_is_given_up_on(
     LOCAL_SQLITE_POOL.close_all()
     for store, before in kept.items():
         assert changed(before, snapshot(store)) == []
+
+
+# How a store's owner that holds reads off is met: with less time left in an answer
+# than SQLite waits for its lock, at once or once another thread had the turn at the
+# store for most of the answer's wait, or by reads made alone, which have more.
+_MET_WITH: dict[str, tuple[float | None, float]] = {
+    "late in answers": (0.1, 0.0),
+    "behind another thread, in answers": (1.0, 0.8),
+    "by reads made alone": (None, 0.0),
+}
+
+
+@pytest.mark.parametrize("at", ["looking at it", "copying it"])
+@pytest.mark.parametrize("asked", _MET_WITH)
+def test_only_a_try_that_had_its_whole_wait_counts_against_an_earlier_store(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, at: str, asked: str
+) -> None:
+    """A try that its answer's wait cut short says nothing of the store it was at.
+
+    The earlier store's owner holds off every read another process makes. A try with
+    less time left in its answer than SQLite waits for that lock stops waiting when the
+    answer's time is over, and the owner may let go a moment later. However often that
+    happens, the store is in use and not given up on, and once its owner is gone its
+    list is carried. A read made alone waits SQLite's whole time on each try, and a
+    store whose files stay the same through as many such tries as the bound allows is
+    given up on.
+    """
+
+    answer_s, behind_s = _MET_WITH[asked]
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    if at == "copying it":
+        # As for a store left with its log, which is copied and never read in place.
+        monkeypatch.setattr(pull_catalog, "_look_at_candidate", lambda *_args: provider_seed.UNREAD)
+    # SQLite's wait for the lock, the pool's retries and the time between looks, cut so
+    # that the test is short.
+    monkeypatch.setattr(local_sqlite, "BUSY_TIMEOUT_MS", 300)
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.5)
+    monkeypatch.setattr(provider_seed, "SEED_RETRY_AFTER_S", 0.0)
+    enter = local_sqlite.LocalSqlitePool._enter_ephemeral_read  # pyright: ignore[reportPrivateUsage]
+
+    def behind_another_thread(
+        pool: local_sqlite.LocalSqlitePool, home: Path, relative: str, until: float | None = None
+    ) -> Any:
+        # The other thread is done with the store that long into the answer's wait.
+        if relative == legacy_pulls_catalog(SLUG) and catalog_wait.ends_at() is not None:
+            time.sleep(max(0.0, min(behind_s, (until or 0.0) - time.monotonic())))
+        return enter(pool, home, relative, until)
+
+    late = answer_s is not None
+    if answer_s is not None:
+        monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", answer_s)
+    if behind_s:
+        monkeypatch.setattr(
+            local_sqlite.LocalSqlitePool, "_enter_ephemeral_read", behind_another_thread
+        )
+    catalog = repository.home / legacy_pulls_catalog(SLUG)
+    with owned_by_another_process(catalog, [_ONE_MORE_ROW], reads_held_off=True):
+        for _ in range(provider_seed.SEED_ATTEMPTS + 1):
+            if late:
+                with pytest.raises(catalog_wait.CatalogBusyError):
+                    _envelope(repository)
+            else:
+                assert _numbers(repository) is None
+    assert _numbers(repository) == ([1, 2, 99] if late else None)
 
 
 def test_a_store_the_carry_gave_up_on_no_longer_answers_reads(
@@ -1226,10 +1390,10 @@ _READS_OF_AN_EARLIER_STORE: dict[
     str, Callable[[ListedRepository, provider_seed.Candidate], Any]
 ] = {
     "the look before a carry": lambda repository, candidate: pull_catalog._look_at_candidate(  # pyright: ignore[reportPrivateUsage]
-        repository.home, candidate.catalog
+        repository.home, candidate.catalog, time.monotonic() + 20.0
     ),
     "the copy of a carry": lambda repository, candidate: pull_catalog._stage_candidate(  # pyright: ignore[reportPrivateUsage]
-        repository.home, candidate, _a_file_for_a_copy(repository)
+        repository.home, candidate, _a_file_for_a_copy(repository), time.monotonic() + 20.0
     ),
     "the look before a read answers from it": lambda repository, candidate: (
         pull_catalog._look_where_it_stands(  # pyright: ignore[reportPrivateUsage]
@@ -1299,6 +1463,611 @@ def test_no_thread_looks_at_an_earlier_store_while_another_reads_it(
     assert set(order[2:]) == {"second looks at its files"}
 
 
+def test_a_wait_for_this_process_own_read_is_not_held_against_an_earlier_store(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier store another thread of this process is reading is as good as it was.
+
+    The wait for a turn at it ends when a write's wait for the store's lock would, and
+    not when the pool's own does. A write that met the end fails as one that cannot
+    carry yet, for a reason that passes by itself. However often that happens, with the
+    store's files the same each time, the store is not given up on: nothing was learnt
+    about it or its owner. It is carried once the other thread is done.
+    """
+
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    (candidate,) = provider_seed.candidates(repository.home, SLUG)
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 40.0)
+    monkeypatch.setattr(pull_catalog, "DIR_LOCK_TIMEOUT_S", 0.2)
+    reading, done = threading.Event(), threading.Event()
+    failed: list[BaseException] = []
+
+    def held(_db: sqlite3.Connection) -> None:
+        reading.set()
+        done.wait(30)
+
+    def read() -> None:
+        try:
+            pull_catalog._read_at(repository.home, candidate.catalog, held)  # pyright: ignore[reportPrivateUsage]
+        except BaseException as exc:
+            failed.append(exc)
+
+    first = threading.Thread(target=read, name="first")
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    first.start()
+    try:
+        assert reading.wait(20)
+        for _ in range(provider_seed.SEED_ATTEMPTS + 1):
+            with pytest.raises(provider_seed.CarryWaitsError) as deferred:
+                write_pull_status(repository, _status(1))
+            assert not isinstance(deferred.value, provider_seed.CandidateBusyError)
+            assert not catalog.exists()
+    finally:
+        done.set()
+        first.join(20)
+    assert failed == [] and not first.is_alive()
+    assert write_pull_status(repository, _status(1))
+    assert _numbers(repository) == [1, 2]
+
+
+def test_a_carrys_copy_waits_as_long_as_its_write_does_however_long_the_lock_took(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write waits for the store's lock and then for its turn at the store it carries.
+
+    Each wait is a whole one. Were the copy's counted from the look before the lock, a
+    write that had waited for another process would have no time left for a thread of its
+    own, and would fail with nothing wrong but the hour.
+    """
+
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    now = [1000.0]
+    monkeypatch.setattr(provider_seed, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    pool = local_sqlite.LocalSqlitePool
+    locked = pool.initialize_from
+    stage = pull_catalog._stage_candidate  # pyright: ignore[reportPrivateUsage]
+    waits: list[float] = []
+
+    def once_another_process_let_go(*args: Any, **kwargs: Any) -> Any:
+        now[0] += kwargs["timeout_s"] - 1
+        return locked(*args, **kwargs)
+
+    def staged(
+        home: Path, candidate: provider_seed.Candidate, to: str, until: float
+    ) -> provider_seed.Carriable | None:
+        waits.append(until - now[0])
+        return stage(home, candidate, to, until)
+
+    monkeypatch.setattr(pool, "initialize_from", once_another_process_let_go)
+    monkeypatch.setattr(pull_catalog, "_stage_candidate", staged)
+    assert write_pull_status(repository, _status(1))
+    assert waits == [local_sqlite.DIR_LOCK_TIMEOUT_S]
+
+
+class _AnotherThread:
+    """Another thread of this process, with a read of one catalog open from come to leave."""
+
+    def __init__(self, repository: ListedRepository, catalog: str) -> None:
+        self._reading, self._done = threading.Event(), threading.Event()
+        self._failed: list[BaseException] = []
+        self._thread = threading.Thread(
+            target=self._read, args=(repository.home, catalog), name="another"
+        )
+
+    def _read(self, home: Path, catalog: str) -> None:
+        def held(_db: sqlite3.Connection) -> None:
+            self._reading.set()
+            self._done.wait(40)
+
+        try:
+            pull_catalog._read_at(home, catalog, held)  # pyright: ignore[reportPrivateUsage]
+        except BaseException as exc:
+            self._failed.append(exc)
+
+    @property
+    def here(self) -> bool:
+        return self._reading.is_set()
+
+    def come(self) -> None:
+        self._thread.start()
+        assert self._reading.wait(20), self._failed
+
+    def leave(self) -> None:
+        self._done.set()
+        if self._thread.ident is not None:
+            self._thread.join(20)
+        assert self._failed == [] and not self._thread.is_alive()
+
+
+@contextlib.contextmanager
+def _another_thread_at(repository: ListedRepository, catalog: str) -> Generator[None]:
+    """Another thread of this process reading the catalog at *catalog* until the block ends."""
+
+    another = _AnotherThread(repository, catalog)
+    try:
+        another.come()
+        yield
+    finally:
+        another.leave()
+
+
+@pytest.mark.parametrize("meets", ["as it looks at the store", "as it copies the store"])
+def test_a_write_waits_for_its_turn_at_an_earlier_store_as_for_the_stores_lock(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, meets: str
+) -> None:
+    """A write that finds another thread at the earlier store waits as it would for a lock.
+
+    The pool's own wait for a turn suits a read with a reader behind it, and is nothing
+    here; a write's is the time it waits for the store's lock. So the write is in line
+    while the other thread reads, at the look before the carry or at its copy, and
+    carries the store when that thread is done. It does not fail, with advice to clear
+    a cache that was only in use.
+    """
+
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    (candidate,) = provider_seed.candidates(repository.home, SLUG)
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.0)
+    another = _AnotherThread(repository, candidate.catalog)
+    met = threading.Event()
+    take_turn = local_sqlite.LocalSqlitePool._take_turn  # pyright: ignore[reportPrivateUsage]
+    stage = pull_catalog._stage_candidate  # pyright: ignore[reportPrivateUsage]
+
+    def taken(*args: Any, **kwargs: Any) -> None:
+        if threading.current_thread().name == "the write" and another.here:
+            met.set()
+        take_turn(*args, **kwargs)
+
+    def staged_once_another_came(
+        home: Path, candidate: provider_seed.Candidate, staged: str, until: float
+    ) -> provider_seed.Carriable | None:
+        another.come()
+        return stage(home, candidate, staged, until)
+
+    monkeypatch.setattr(local_sqlite.LocalSqlitePool, "_take_turn", staticmethod(taken))
+    if meets == "as it copies the store":
+        monkeypatch.setattr(pull_catalog, "_stage_candidate", staged_once_another_came)
+    else:
+        another.come()
+    answers: list[object] = []
+
+    def write() -> None:
+        try:
+            answers.append(write_pull_status(repository, _status(1)))
+        except BaseException as exc:
+            answers.append(exc)
+
+    writing = threading.Thread(target=storage_lease.bound_cache_worker(write), name="the write")
+    writing.start()
+    try:
+        assert met.wait(20), answers
+        writing.join(0.2)  # long enough to have failed, were it not waiting for its turn
+        waited = writing.is_alive()
+    finally:
+        another.leave()
+        writing.join(20)
+    assert waited and not writing.is_alive()
+    assert answers == [True]
+    assert _numbers(repository) == [1, 2]
+
+
+# Where the rows are that a read must not deny: this build's own store, which this
+# process has yet to write, or the store of an earlier version. The store's directory
+# and its catalog.
+_SAVED_IN: dict[str, tuple[str, str]] = {
+    "this build's store": (source_pulls_directory(SLUG), source_pulls_catalog(SLUG)),
+    "an earlier version's store": (LEGACY, legacy_pulls_catalog(SLUG)),
+}
+
+
+def _issues_window(repository: ListedRepository) -> object:
+    window = CatalogFilterQuery(entity="issue", state="all", sort="created", limit=0)
+    view = issue_list_route.IssueListView(repository, None, False)
+    return issue_list_route.read_issue_catalog_window(view, window)
+
+
+# What the routes of the two lists read before they answer, or start a job. Each is asked
+# as its route asks it.
+_READS_OF_A_LIST: dict[str, Callable[[ListedRepository], object]] = {
+    "the window of pull requests": lambda repository: _envelope(repository),
+    "what a refresh of pull requests is due to start": _pulls_wanted,
+    "what a page of one keeps their list current with": lambda repository: (
+        pull_list_route._attended_wanted(  # pyright: ignore[reportPrivateUsage]
+            ListView(repository, None, False), pull_list_route.RefreshRequest("all")
+        )
+    ),
+    "the window of issues": _issues_window,
+    "what a refresh of issues is due to start": _issues_wanted,
+}
+
+
+@pytest.mark.parametrize("kept", _SAVED_IN)
+def test_a_read_that_cannot_have_its_turn_says_the_catalog_is_in_use(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kept: str,
+) -> None:
+    """A catalog another thread is at past a read's wait is in use, and not one never fetched.
+
+    A read that answered "nothing is saved" would send its page to GitHub for a list
+    the cache holds. So each read a list's routes make says the catalog is in use,
+    which the route answers as one to ask again, and the ask a visible page sends for
+    the list behind it starts nothing and reports no failure. The reads that answer as
+    for no catalog still do, and leave a line in the log that says why, with no path in
+    it. Once the other thread is done the rows are read.
+    """
+
+    directory, catalog = _SAVED_IN[kept]
+    built_apart(repository, directory, _filled([1, 2]))
+    # How long a read made alone waits, and how long an answer does with all of its reads.
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.05)
+    monkeypatch.setattr(provider_seed, "SEED_READ_WAIT_S", 0.05)
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 0.05)
+    with _another_thread_at(repository, catalog):
+        with caplog.at_level(logging.INFO, logger=pull_catalog.__name__):
+            assert read_catalog(repository.home, SLUG) is None
+        said = [record for record in caplog.records if record.name == pull_catalog.__name__]
+        assert [record.levelno for record in said] == [logging.INFO]
+        assert str(repository.home) not in said[0].getMessage()
+        for read in _READS_OF_A_LIST.values():
+            with pytest.raises(catalog_wait.CatalogBusyError):
+                read(repository)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=pull_list_route.__name__):
+            asyncio.run(pull_list_route._attend(ListView(repository, None, False)))  # pyright: ignore[reportPrivateUsage]
+        assert [
+            record for record in caplog.records if record.name == pull_list_route.__name__
+        ] == []
+    assert _numbers(repository) == [1, 2]
+    assert _envelope(repository)["state"] != "absent"
+    for read in _READS_OF_A_LIST.values():
+        read(repository)
+
+
+@pytest.mark.parametrize("kept", _SAVED_IN)
+def test_a_list_its_owner_writes_on_every_try_is_in_use_once_the_answers_time_is_over(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, kept: str
+) -> None:
+    """Another process that keeps writing the catalog has it in use, as another thread here does.
+
+    A read made alone tries again for a time of its own. One of an answer's tries until
+    the answer's time is over, for this build's store and for one that stands in.
+    """
+
+    directory, _catalog = _SAVED_IN[kept]
+    built_apart(repository, directory, _filled([1, 2]))
+    if directory == LEGACY:
+        monkeypatch.setattr(provider_seed, "private_directory_is_writable", lambda *_args: False)
+    assert _numbers(repository) == [1, 2]
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 20.0)
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 0.05)
+    with monkeypatch.context() as writing:
+        # Every look at the files after a read finds them changed under it.
+        writing.setattr(local_sqlite, "_reobserve_fast", lambda _path: None)
+        asked = time.monotonic()
+        for read in _READS_OF_A_LIST.values():
+            with pytest.raises(catalog_wait.CatalogBusyError):
+                read(repository)
+        assert time.monotonic() - asked < 10
+    assert _numbers(repository) == [1, 2]
+
+
+@pytest.mark.parametrize("asked", _READS_OF_A_LIST)
+@pytest.mark.parametrize("kept", _SAVED_IN)
+def test_every_wait_of_one_answer_ends_when_its_first_does(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, kept: str, asked: str
+) -> None:
+    """However many reads an answer makes, and steps they take, it waits as long as one.
+
+    An answer reads how the last refresh ended and the list, and where an earlier
+    version's store is still to be carried its first read may wait to look at that store,
+    for this build's store's lock, and to copy it. The page gives all of it one deadline.
+    """
+
+    directory, _catalog = _SAVED_IN[kept]
+    built_apart(repository, directory, _filled([1, 2]))
+    pool = local_sqlite.LocalSqlitePool
+    ends: list[float | None] = []
+
+    def until(wait: str, of: Callable[..., Any]) -> Callable[..., Any]:
+        def waits(*args: Any, **kwargs: Any) -> Any:
+            given = kwargs[wait]
+            ends.append(time.monotonic() + given if wait == "timeout_s" else given)
+            return of(*args, **kwargs)
+
+        return waits
+
+    for step, wait in (
+        ("read_connection", "turn_until"),
+        ("copy_database", "turn_until"),
+        ("initialize_from", "timeout_s"),
+    ):
+        monkeypatch.setattr(pool, step, until(wait, getattr(pool, step)))
+    _READS_OF_A_LIST[asked](repository)
+    first = ends[0]
+    assert first is not None and len(ends) > 1
+    # Half a second for a test held up between a time taken and the step it is given to.
+    assert all(end is not None and end < first + 0.5 for end in ends), [
+        end - first if end is not None else None for end in ends
+    ]
+
+
+# Each list's refresh as its job runs it: its module, how that module keeps the way a
+# refresh ended, and the refresh.
+_REFRESHES: dict[
+    str, tuple[ModuleType, str, Callable[[ListedRepository], Coroutine[Any, Any, object]]]
+] = {
+    "pull requests": (
+        pull_list_refresh,
+        "write_list_refresh",
+        lambda repository: refresh_pull_list(repository, "all", retry=True),
+    ),
+    "issues": (
+        issue_list_refresh,
+        "write_issue_list_refresh",
+        lambda repository: issue_list_refresh.refresh_issue_list(repository, "all", retry=True),
+    ),
+}
+
+
+@pytest.mark.parametrize("of", _REFRESHES)
+def test_a_refresh_that_waited_for_this_builds_own_store_names_no_command(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, of: str
+) -> None:
+    """A store in use for longer than a write waits is no reason to clear it.
+
+    Another thread of this process is at this build's own store, so the refresh cannot
+    tell what is saved there. It ends before it asks GitHub, and tells its reader to try
+    again: that read ends by itself, and the command that clears the cache, which other
+    refusals name, would throw away what is saved for nothing.
+    """
+
+    module, kept, refresh = _REFRESHES[of]
+    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2]))
+    monkeypatch.setattr(catalog_wait, "DIR_LOCK_TIMEOUT_S", 0.05)
+    asked = AssertionError("GitHub was asked for a page that could not be kept")
+    monkeypatch.setattr(module, "active_account", _raising(asked))
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    keep = getattr(module, kept)
+
+    def keep_once_it_left(*args: Any, **kwargs: Any) -> None:
+        # What is kept of the failure is a write, which waits for every read to end.
+        another.leave()
+        keep(*args, **kwargs)
+
+    monkeypatch.setattr(module, kept, keep_once_it_left)
+    try:
+        another.come()
+        with pytest.raises(PullDataError) as refused:
+            asyncio.run(refresh(repository))
+    finally:
+        another.leave()
+    assert refused.value.state == "cache_unwritable"
+    told = str(refused.value)
+    assert told.endswith(". Retry in a moment") and "cache-clear" not in told
+    assert _numbers(repository) == [1, 2]
+
+
+def test_a_write_held_up_by_the_catalogs_owner_tells_its_reader_plainly_and_logs_why(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """What stopped a read that a write made alone is for the log, and not for its reader.
+
+    The catalog's owner holds off every read another process makes, and the read gives
+    up. What stopped its last try is the pool's own wording, which tells a reader
+    nothing: the reader is told to retry, in a sentence of its own, and the line logged
+    for the read names what stopped it.
+    """
+
+    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2]))
+    # SQLite's wait for the owner's lock, cut so that the test is short.
+    monkeypatch.setattr(local_sqlite, "BUSY_TIMEOUT_MS", 100)
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    with (
+        owned_by_another_process(catalog, [_ONE_MORE_ROW], reads_held_off=True),
+        caplog.at_level(logging.INFO, logger=pull_catalog.__name__),
+        pytest.raises(ReadRaceError) as held,
+    ):
+        pull_catalog._read(repository.home, SLUG, pull_catalog._state)  # pyright: ignore[reportPrivateUsage]
+    why = str(held.value.__cause__)
+    told = str(
+        cache_unwritable(
+            "the changed files of pull request #7",
+            held.value,
+            source=repository.source,
+            checkout=repository.checkout,
+        )
+    )
+    assert why and why not in told and told.endswith(". Retry in a moment")
+    assert why in caplog.text
+
+
+def _both_lists(
+    repository: ListedRepository, then: Callable[[ListedRepository], None] = lambda _apart: None
+) -> None:
+    """This build's own store, whole and fresh, as an earlier process of this build left it."""
+
+    def issues(apart: ListedRepository) -> None:
+        seed_issue_catalog(apart, default_issue_items())
+        then(apart)
+
+    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2], then=issues))
+
+
+@pytest.mark.parametrize("meets", ["as it begins", "once it knows the account"])
+@pytest.mark.parametrize("of", _REFRESHES)
+def test_a_refresh_waits_for_this_builds_own_store_and_goes_on_from_what_it_holds(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, of: str, meets: str
+) -> None:
+    """A read that another thread holds up is waited for, as the refresh's writes would be.
+
+    The list is whole and fresh, so GitHub has nothing to be asked for. Read as one never
+    fetched, it would be asked for the first page, and the page would then be refused, as
+    the store holds the list it began from. The pool's own wait for a turn suits a read
+    with a reader behind it, and is nothing here.
+    """
+
+    module, _kept, _retry = _REFRESHES[of]
+    refresh = {
+        "pull requests": lambda: refresh_pull_list(repository, "all"),
+        "issues": lambda: issue_list_refresh.refresh_issue_list(repository, "all"),
+    }[of]
+    _both_lists(repository)
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    soon = threading.Timer(0.3, another.leave)
+
+    def comes() -> None:
+        another.come()
+        soon.start()
+
+    async def account() -> str:
+        if meets == "once it knows the account":
+            comes()
+        return READER
+
+    monkeypatch.setattr(module, "active_account", account)
+    monkeypatch.setattr(module, "_read_page", _raising(AssertionError("GitHub was asked")))
+    try:
+        if meets == "as it begins":
+            comes()
+        state = asyncio.run(refresh())
+    finally:
+        soon.join(20)
+        another.leave()
+    assert state.cached["all"] == {"pull requests": 2, "issues": len(default_issue_items())}[of]
+
+
+@pytest.mark.parametrize("of", _REFRESHES)
+def test_a_refresh_is_held_by_a_limit_it_had_to_wait_to_read(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, of: str
+) -> None:
+    """GitHub's limit is read again before every page, and one that is in use holds as well."""
+
+    module, kept, _retry = _REFRESHES[of]
+
+    def limited(apart: ListedRepository) -> None:
+        stamp = PullRefreshStamp(
+            outcome="rate_limited",
+            at=utc_stamp(FETCHED_AT),
+            reset_at=utc_stamp(FETCHED_AT + timedelta(hours=1)),
+        )
+        getattr(module, kept)(apart.home, apart.slug, "all", stamp)
+
+    _both_lists(repository, limited)
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    soon = threading.Timer(0.3, another.leave)
+
+    def as_a_page_is_due() -> tuple[PullListName, int]:
+        another.come()
+        soon.start()
+        return "all", 500
+
+    async def account() -> str:
+        return READER
+
+    monkeypatch.setattr(module, "active_account", account)
+    monkeypatch.setattr(module, "_read_page", _raising(AssertionError("GitHub was asked")))
+    refresh = {
+        "pull requests": refresh_pull_list,
+        "issues": issue_list_refresh.refresh_issue_list,
+    }[of]
+    try:
+        with pytest.raises(PullDataError) as held:
+            asyncio.run(refresh(repository, "all", demand=as_a_page_is_due, retry=True))
+    finally:
+        soon.join(20)
+        another.leave()
+    assert held.value.state == "rate_limited"
+
+
+def _killed_in_a_write(repository: ListedRepository, catalog: str) -> None:
+    """Whoever wrote the catalog at *catalog* was killed inside a transaction, journal and all."""
+
+    with left_in_the_middle_of_a_write(repository.home / catalog, [("DELETE FROM pulls", [])]):
+        pass
+
+
+def test_this_builds_store_is_whole_again_when_its_list_is_next_read_after_a_crash(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer killed inside a transaction leaves this build's store to be rolled back.
+
+    Only an open that may write rolls it back, and the list's read makes one, as it does
+    to bring an older catalog to this build's schema. So the rows are there again with
+    no refresh, and GitHub is asked for nothing: the store is neither in use for as long
+    as the journal lies there nor a repository never fetched.
+    """
+
+    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2]))
+    _killed_in_a_write(repository, source_pulls_catalog(SLUG))
+    assert read_catalog(repository.home, SLUG) is None  # a read alone rolls nothing back
+    answered = _envelope(repository)
+    assert answered["state"] != "absent"
+    assert sorted(row["number"] for row in answered["rows"]) == [1, 2]
+
+
+@pytest.mark.parametrize("of", _REFRESHES)
+def test_a_refresh_finds_what_this_builds_store_held_when_its_writer_was_killed(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, of: str
+) -> None:
+    """A reader's Retry is not refused there, and the store is whole before GitHub is asked.
+
+    The refresh is due, since no read tells what is saved. Its job opens the store for
+    writing first, which rolls the dead writer's transaction back, and then goes on from
+    the list the store held, however GitHub answers.
+    """
+
+    module, _kept, refresh = _REFRESHES[of]
+    _both_lists(repository)
+    _killed_in_a_write(repository, source_pulls_catalog(SLUG))
+    wanted = {"pull requests": _pulls_wanted, "issues": _issues_wanted}[of]
+    assert wanted(repository, retry=True) is True
+    saved: list[object] = []
+
+    async def offline() -> str:
+        saved.append(_numbers(repository))
+        raise PullDataError("network_error", "GitHub did not answer")
+
+    monkeypatch.setattr(module, "active_account", offline)
+    with pytest.raises(PullDataError) as failed:
+        asyncio.run(refresh(repository))
+    assert failed.value.state == "network_error"
+    assert saved == [[1, 2]]
+
+
+def test_an_earlier_store_left_in_a_write_shows_why_this_build_cannot_carry_it(
+    repository: ListedRepository,
+) -> None:
+    """Where the cache cannot be written, that is what the reader is told.
+
+    The earlier store's journal is rolled back in the copy a carry makes, and here no
+    copy can be made. Nothing uses that store, so the list does not say it is in use,
+    which would refuse every refresh: the refresh starts, and ends with the reason that
+    this build's store cannot be written.
+    """
+
+    require_mode_denials()
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    _killed_in_a_write(repository, legacy_pulls_catalog(SLUG))
+    source = _source(repository)
+    source.chmod(0o500)
+    try:
+        for _ in range(2):
+            assert _envelope(repository)["state"] == "absent"
+        assert _pulls_wanted(repository, retry=True) is True
+        with pytest.raises(PullDataError) as refused:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    finally:
+        source.chmod(0o700)
+    assert refused.value.state == "cache_unwritable"
+    assert "Retry in a moment" not in str(refused.value)
+    assert _envelope(repository)["state"] == "absent"
+
+
 def test_a_directory_others_can_read_above_the_stores_is_not_held_against_them(
     repository: ListedRepository,
 ) -> None:
@@ -1365,9 +2134,9 @@ def test_a_store_that_cannot_be_written_shows_what_the_earlier_version_kept(
     judged: list[str] = []
     look = pull_catalog._look_at_candidate  # pyright: ignore[reportPrivateUsage]
 
-    def counted(home: Path, relative: str) -> Any:
+    def counted(home: Path, relative: str, until: float) -> Any:
         judged.append(relative)
-        return look(home, relative)
+        return look(home, relative, until)
 
     monkeypatch.setattr(pull_catalog, "_look_at_candidate", counted)
     catalog = repository.home / source_pulls_catalog(SLUG)
@@ -1419,6 +2188,7 @@ def test_a_store_left_with_its_log_stands_in_where_no_copy_of_it_can_be_made(
     byte of the earlier store is written.
     """
 
+    require_no_fchown_by_sqlite()
     earlier = built_apart(repository, OWNERS[owner], _filled([1, 2]))
     with owned_by_another_process(earlier / "catalog.sqlite3", [_ONE_MORE_ROW]):
         pass
@@ -1544,9 +2314,9 @@ def test_of_more_stores_than_are_opened_the_one_written_last_is_carried(
     looked: list[str] = []
     look = pull_catalog._look_at_candidate  # pyright: ignore[reportPrivateUsage]
 
-    def counted(home: Path, relative: str) -> Any:
+    def counted(home: Path, relative: str, until: float) -> Any:
         looked.append(relative)
-        return look(home, relative)
+        return look(home, relative, until)
 
     monkeypatch.setattr(pull_catalog, "_look_at_candidate", counted)
     monkeypatch.setattr(provider_seed, "SEED_STORES_MAX", _STORES_OPENED)

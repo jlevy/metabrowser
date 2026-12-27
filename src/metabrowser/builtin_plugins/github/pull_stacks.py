@@ -16,6 +16,7 @@ from typing import Annotated, Final, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
 from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import GhResponse, gh_api, gh_stack_available
 from metabrowser.builtin_plugins.github.gh_lists import (
@@ -327,7 +328,7 @@ async def refresh_stacks(
     retry: bool = False,
 ) -> None:
     """Refresh independently, yielding the network slot after each bounded page."""
-    if not await asyncio.to_thread(refresh_wanted, repository, retry=retry):
+    if not await decide_again(partial(refresh_wanted, repository, retry=retry)):
         return
     if gh_budget.connectivity_defer(retry=retry):
         return

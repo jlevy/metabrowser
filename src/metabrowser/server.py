@@ -1780,19 +1780,34 @@ def _source_ref_revision_html(pin: GitRevisionSubject, *, checkout: bool) -> str
     )
 
 
+# How long a page's HTML waits to learn from the cache that its repository has no Issues.
+# A page that has not learned it by then draws the tab, and takes it away once it does
+# (static/issues-nav.js). Only a look that something holds up meets this: one takes 1 ms,
+# and the first in a process, which imports the modules that read the cache and finds a
+# checkout's repository, took 319 to 470 ms on a four-core machine with a load of 12.
+ISSUES_TAB_WAIT_S: Final = 2.0
+
+
 def _cached_issues_enabled_for(home: Path, slug: str, source: str) -> bool:
     from metabrowser.cache.paths import source_pulls_catalog
 
     catalog_path = home / source_pulls_catalog(slug)
     if not catalog_path.is_file():
         return True
+    from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
     from metabrowser.builtin_plugins.github.issue_catalog import read_issue_catalog
     from metabrowser.builtin_plugins.github.repo_metadata import cached_has_issues_enabled
 
-    issue_state = read_issue_catalog(home, slug)
-    if issue_state is not None and issue_state.source == source:
-        return issue_state.has_issues_enabled
-    return cached_has_issues_enabled(home, slug, source) is not False
+    # Only what can be read at once: a catalog in use is not waited for, and one that was
+    # not read says nothing against the tab.
+    try:
+        with one_wait(time.monotonic()):
+            issue_state = read_issue_catalog(home, slug)
+            if issue_state is not None and issue_state.source == source:
+                return issue_state.has_issues_enabled
+            return cached_has_issues_enabled(home, slug, source) is not False
+    except CatalogBusyError:
+        return True
 
 
 def _cached_issues_tab_enabled(target_app: Any, mirror: Any) -> bool:
@@ -1824,6 +1839,22 @@ def _cached_issues_tab_enabled(target_app: Any, mirror: Any) -> bool:
     if repo is None:
         return True
     return _cached_issues_enabled_for(repo.home, repo.slug, repo.source)
+
+
+async def _issues_tab_drawn(target_app: Any, mirror: Any) -> bool:
+    """Whether a page draws the Issues tab: unless the cache says its repository has none.
+
+    No page's first paint waits for a catalog in use, which the look passes by
+    (:func:`_cached_issues_enabled_for`). Where the look itself is held up, by a writer
+    that is opening the catalog or for want of a worker thread, the page goes on without
+    it after :data:`ISSUES_TAB_WAIT_S`.
+    """
+
+    look = asyncio.to_thread(_cached_issues_tab_enabled, target_app, mirror)
+    try:
+        return await asyncio.wait_for(look, ISSUES_TAB_WAIT_S)
+    except TimeoutError:
+        return True
 
 
 async def index(
@@ -2113,11 +2144,7 @@ async def index(
     # checkout's revisions and subdirectories. It costs a plain folder nothing,
     # and a page with the tab draws it at first paint so the tabs never shift.
     pulls_tab = repository_context is not None
-    issues_tab = (
-        await asyncio.to_thread(_cached_issues_tab_enabled, request.app, mirror)
-        if pulls_tab
-        else False
-    )
+    issues_tab = pulls_tab and await _issues_tab_drawn(request.app, mirror)
     pulls_in_front = pulls_tab and (pull_page or pull_list)
     issues_in_front = issues_tab and (issue_list or issue_page)
     # A commit's address lands on Commits, so it is drawn in front, with its toolbar and its

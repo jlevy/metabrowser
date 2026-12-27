@@ -66,6 +66,7 @@ from metabrowser.builtin_plugins.github import (
     repo_metadata,
 )
 from metabrowser.builtin_plugins.github.avatars import avatar_url
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
 from metabrowser.builtin_plugins.github.contributors import (
     ContributorProfile,
@@ -2033,8 +2034,8 @@ async def refresh_repo_activity(
     speculative: bool = False,
 ) -> None:
     """Refresh repository ``/activity`` and ``/events`` via conditional-ETag REST calls."""
-    if not await asyncio.to_thread(
-        refresh_wanted, repository, retry=retry, speculative=speculative
+    if not await decide_again(
+        partial(refresh_wanted, repository, retry=retry, speculative=speculative)
     ):
         return
     if gh_budget.connectivity_defer(retry=retry):

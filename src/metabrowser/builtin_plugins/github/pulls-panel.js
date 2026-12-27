@@ -5143,14 +5143,15 @@ async function request(perf, method, route, options) {
       invalidCode = error instanceof SyntaxError ? "invalid_response" : "transport_failed";
     }
   }
-  if (response.status >= 200 && response.status < 300 && listOperation) {
+  const status = routeStatus(response, decoded);
+  if (status >= 200 && status < 300 && listOperation) {
     const envelope = route.split("?")[0] === PULLS_ROUTE ? decoded : decoded?.pulls;
     if (!isEnvelope(envelope)) {
       reportFailure(response, invalidCode);
     }
   }
   return {
-    status: routeStatus(response, decoded),
+    status,
     etag: response.headers.get("etag"),
     body: decoded,
     // A record read for a selection is the opening page's first read, catalog verdict and all.

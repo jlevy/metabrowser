@@ -771,7 +771,8 @@ holds a row these models refuse, is passed over and never touched, and the build
 as for a repository first visited and fetches its own list
 (`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). One that
 cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same files each time, is
-passed over too, so no earlier store keeps this build out of its own for good.
+passed over too, so no earlier store keeps this build out of its own for good; a try
+that ended only with the wait it was in, as one late in an answer, does not count.
 While the store cannot be born, in a cache that cannot be written, on a disk with no
 room for the copy, or while another process holds the store’s lock, a read answers from
 the best earlier catalog where it stands and writes nothing (`stand_in`), a page that
@@ -779,6 +780,14 @@ needs a payload reads as not cached, and a refresh ends `cache_unwritable` befor
 asks GitHub for a page of the list (`bear_store`;
 `cli-github-pulls-read-where-kept.txt`). A check of the cache (`metab doctor` and the
 cache commands) reads each store as it stands and carries nothing.
+
+A refresh waits for another thread of the process that is at the earlier store, or at
+this build’s own, as long as its writes wait for the store’s lock
+(`DIR_LOCK_TIMEOUT_S`), for what it reads as for what it writes.
+One that waited that out, or met the earlier store’s owner writing it, ends
+`cache_unwritable` too, with advice to retry and no command that clears the cache, since
+the use ends by itself (`_WAITED` in `gh_lists.py`).
+
 Inside its own store the checks below answer a file that damage or another program
 changed. A catalog that declares a newer version, in `user_version` (checked in the
 SQLite file header before opening), the checkpoint’s schema, or a row’s projection, is
@@ -839,6 +848,43 @@ revisions from a bounded process-local warm RAM overlay (`_WARM_OVERLAY_MAX_ENTR
 `_WARM_OVERLAY_MAX_ROWS` in `pull_catalog.py`) keyed on
 `(home_dev, home_ino, slug, cache_use_epoch, epoch, revision)` and cleared on
 `clear_pulls`, `cache_use_scope` teardown, and fork.
+
+**A catalog in use.** A catalog is in use while another thread of a process that has yet
+to write it is at it, or while its owner writes it on every try a read makes.
+That ends by itself, and says nothing of what is saved.
+Only what ends by itself counts.
+A store that a write has to recover first, as one a killed process left with a rollback
+journal, reads as one with nothing saved, and so does an earlier version’s that its
+owner holds locked past SQLite’s busy timeout.
+A refresh is then due, and it recovers what the store held, passes the store over, or
+says why it could do neither.
+The answer about the list of pull requests recovers this build’s own store too
+(`upgrade_catalog`).
+
+`catalog_wait.py` has how long a reader waits for a catalog in use.
+The reads that make one answer about a list share one wait, which ends before the page’s
+own deadline (`ANSWER_WAIT_S`). When one could not be made by then (`CatalogBusyError`),
+`GET pulls` and `GET issues` answer `503 cache_busy`, and so do `POST pulls-refresh` and
+`POST issues-refresh`, which start no job.
+SQLite’s own wait for a lock that another process holds is part of the shared wait, and
+`_busy_wait_s` in `cache/local_sqlite.py` cuts it to the time left.
+Core shows a plugin’s `5xx` as `plugin_error` ([Plugin System](arch-plugin-system.md)),
+which is no envelope, so a page keeps its rows, says the list could not be loaded, asks
+GitHub nothing, and reads again at its next poll (`cli-github-pulls-in-use.txt`).
+
+Every other read of the catalog, Quick Search’s among them, waits by itself, so an
+answer made of several can wait several times.
+It then answers as for none, and leaves a line in the log (`_read`). An ask that read it
+so may start a job for what the cache holds.
+So the jobs for a repository’s metadata, activity, releases, stacks, labels, and
+contributors, and for a pull request’s files, commits, and timeline, decide again what
+is due before they ask GitHub, and wait for the catalog as long as a write does
+(`decide_again`). A job for one pull request’s record or one issue’s does not: it reads
+the record from GitHub where a use kept it from being found.
+
+A page’s HTML asks the catalog whether its repository has Issues.
+It does not wait for one in use, and draws the tab unless it was told that there are
+none (`_issues_tab_drawn` in `server.py`).
 
 **By head branch.** The ref chooser lists a branch’s pull requests on its row, and its
 filter finds a branch by them (`GET /api/source/refs`,
@@ -1881,7 +1927,9 @@ A Reset run in another version likewise clears that version’s store alone,
 and does not reach one this build has already carried into.
 The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
 command to paste (`cache_clear_command` in `gh_lists.py`), and so does the remedy
-`metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`).
+`metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`). A
+`cache_unwritable` for a wait that ends by itself names none (`cache_unwritable` in
+`gh_lists.py`).
 
 In the browser, **Reset saved data** is the page’s one reset,
 `window.metabrowser.savedGitHubData` (`createSavedDataReset` in

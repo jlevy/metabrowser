@@ -16,7 +16,6 @@ with ``retryable=True`` when pagination stops early on a transient error.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import math
@@ -40,6 +39,11 @@ from pydantic import (
 )
 
 from metabrowser.builtin_plugins.github import gh_budget, provider_format, pulls
+from metabrowser.builtin_plugins.github.catalog_wait import (
+    CatalogBusyError,
+    as_a_write,
+    decide_again,
+)
 from metabrowser.builtin_plugins.github.gh import GhError, gh_graphql
 from metabrowser.builtin_plugins.github.gh_lists import (
     UnreadableItemError,
@@ -77,7 +81,6 @@ from metabrowser.builtin_plugins.github.timeline_events import (
     timeline_event_key,
 )
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
-from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
 from metabrowser.cache.provider_blobs import BlobMeta, select_blob_meta
 from metabrowser.connectivity import is_manual_offline
@@ -1017,22 +1020,23 @@ async def _run_timeline_refresh(
     *,
     slot: NetworkSlots | None = None,
 ) -> None:
-    record, _resolved, cached = await asyncio.to_thread(
-        _snapshot, home, slug, source, ask.number, ask.record_revision
-    )
-    if record is None or (cached is not None and not cached.retryable):
-        return
     if ask.number > _GRAPHQL_MAX_NUMBER:
         return
-    disc_rev = _discussion_revision(record)
-    now = pulls.utc_now()
-    if (
-        await asyncio.to_thread(
-            _active_hold, home, slug, ask.number, disc_rev, retry=ask.retry, now=now
-        )
-        is not None
-    ):
+
+    def decide() -> tuple[PullRecord, str] | None:
+        record, _resolved, cached = _snapshot(home, slug, source, ask.number, ask.record_revision)
+        if record is None or (cached is not None and not cached.retryable):
+            return None
+        disc_rev = _discussion_revision(record)
+        now = pulls.utc_now()
+        if _active_hold(home, slug, ask.number, disc_rev, retry=ask.retry, now=now) is not None:
+            return None
+        return record, disc_rev
+
+    decided = await decide_again(decide)
+    if decided is None:
         return
+    record, disc_rev = decided
     if gh_budget.connectivity_defer(retry=ask.retry):
         return
     repository = parse_repository_url(source)
@@ -1078,14 +1082,8 @@ async def _run_timeline_refresh(
         return
 
     if result.persist and result.timeline.state != "unavailable":
-        with contextlib.suppress(
-            NewerCatalogError,
-            OSError,
-            PrivateStorageError,
-            UnknownCatalogError,
-            sqlite3.Error,
-        ):
-            await run_lock_section(
+        try:
+            published = await as_a_write(
                 partial(
                     _publish,
                     home,
@@ -1096,6 +1094,20 @@ async def _run_timeline_refresh(
                     result.timeline,
                 )
             )
+        except CatalogBusyError:
+            if result.outcome == "succeeded":
+                return
+            published = None
+        except (
+            NewerCatalogError,
+            OSError,
+            PrivateStorageError,
+            UnknownCatalogError,
+            sqlite3.Error,
+        ):
+            published = None
+        if published is None and result.outcome == "succeeded":
+            return
     finished = pulls.utc_now()
     finished_at = utc_stamp(finished)
     if result.outcome == "succeeded":

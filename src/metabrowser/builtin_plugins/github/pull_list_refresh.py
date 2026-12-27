@@ -28,6 +28,7 @@ from typing import Any, Final, Literal
 from metabrowser import event_log
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_catalog, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, as_a_write
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     GhCursorError,
@@ -408,14 +409,20 @@ async def _publish(
     proposed: CatalogState,
     rows: tuple[PullListRow, ...],
 ) -> bool:
-    return await _write_catalog(
+    return await _at_catalog(
         repository, partial(publish_page, repository, previous, proposed, rows)
     )
 
 
-async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]) -> T:
+async def _at_catalog[T](repository: ListedRepository, step: Callable[[], T]) -> T:
+    """Run *step* at the catalog, a write or what the job goes on from, or say why it failed.
+
+    What it reads waits for a catalog in use as long as its writes do
+    (:func:`~.catalog_wait.as_a_write`). Read as one never fetched, a catalog that was
+    only in use would have GitHub asked for pages no publication then takes.
+    """
     try:
-        return await run_lock_section(write)
+        return await as_a_write(step)
     except NewerCatalogError as exc:
         raise newer_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
@@ -424,7 +431,13 @@ async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]
         raise unknown_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
         ) from exc
-    except (PrivateStorageError, OSError, sqlite3.Error, CatalogUnusableError) as exc:
+    except (
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        CatalogUnusableError,
+        CatalogBusyError,
+    ) as exc:
         # The job's own catch records only the message, so the cause is logged here.
         log.warning(
             "the pull-request catalog of %s could not be written: %s",
@@ -443,7 +456,9 @@ async def _stop_at_kept_catalog(repository: ListedRepository) -> None:
     a writer leaves as it is.
     """
 
-    refusal = await asyncio.to_thread(catalog_refusal, repository.home, repository.slug)
+    refusal = await _at_catalog(
+        repository, partial(catalog_refusal, repository.home, repository.slug)
+    )
     if refusal is None:
         return
     kind, why = refusal
@@ -493,9 +508,9 @@ async def refresh_pull_list(
         repository = await claim_source(repository)
         source_claimed = True
         # Before GitHub is asked: a store that cannot be born now could keep no page.
-        await _write_catalog(repository, partial(bear_store, repository))
+        await _at_catalog(repository, partial(bear_store, repository))
         await _stop_at_kept_catalog(repository)
-        await _write_catalog(repository, partial(upgrade_catalog, repository))
+        await _at_catalog(repository, partial(upgrade_catalog, repository))
         if is_manual_offline():
             raise PullDataError("network_error", "offline mode is active")
         persisted_hold = await asyncio.to_thread(
@@ -528,7 +543,9 @@ async def refresh_pull_list(
         asked_lane = gh_lanes.current_lane()
         delta_asked = False
         while True:
-            previous = await asyncio.to_thread(read_catalog, repository.home, repository.slug)
+            previous = await _at_catalog(
+                repository, partial(read_catalog, repository.home, repository.slug)
+            )
             state = (
                 previous
                 if previous is not None
@@ -563,8 +580,9 @@ async def refresh_pull_list(
             try:
                 async with slot if slot is not None else contextlib.nullcontext():
                     now_check = pull_list.utc_now()
-                    last_refresh = await asyncio.to_thread(
-                        read_list_refresh, repository.home, repository.slug, "all"
+                    last_refresh = await _at_catalog(
+                        repository,
+                        partial(read_list_refresh, repository.home, repository.slug, "all"),
                     )
                     if rate_limit_holds(last_refresh, now=now_check):
                         assert last_refresh is not None

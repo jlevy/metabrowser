@@ -1253,3 +1253,21 @@ def test_hidden_pulls_panel_startup_deferral_and_wakeup_paths() -> None:
         "listenersAfterDispose": 0,
         "requestsAfterDispose": 0,
     }
+
+
+def test_pulls_request_does_not_report_plugin_error_as_invalid_response() -> None:
+    """Degraded HTTP 200 plugin_error responses translate to 500 before invalid_response checks."""
+
+    facts = run_session("github-pulls-plugin-error-behavior.js")
+    assert facts == {
+        "listDegradedStatus": 500,
+        "refreshDegradedStatus": 500,
+        "malformedStatus": 200,
+        "failureDetails": [
+            {
+                "action": "refresh",
+                "scope": "github.pulls",
+                "code": "invalid_response",
+            }
+        ],
+    }

@@ -53,6 +53,7 @@ from metabrowser.builtin_plugins.github import (
     repo_metadata,
 )
 from metabrowser.builtin_plugins.github.avatars import avatar_url
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     invalidate_account_cache,
@@ -1818,8 +1819,8 @@ async def refresh_repo_releases(
     speculative: bool = False,
 ) -> None:
     """Refresh paginated GitHub releases via conditional-ETag REST pages."""
-    if not await asyncio.to_thread(
-        refresh_wanted, repository, retry=retry, speculative=speculative
+    if not await decide_again(
+        partial(refresh_wanted, repository, retry=retry, speculative=speculative)
     ):
         return
     if gh_budget.connectivity_defer(retry=retry):

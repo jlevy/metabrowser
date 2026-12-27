@@ -234,6 +234,17 @@ exactly when they agree on all of it.
   is born. A refresh in that time ends `cache_unwritable` before it asks GitHub for a
   page of the list. `cli-github-pulls-read-where-kept.txt` shows a cache that refuses
   writes through `metab api`.
+- **A catalog in use is not an empty one.** A catalog that could not be read in the time
+  a read waits, because its owner was writing it or another thread of the process was at
+  it, says nothing of what it holds.
+  The lists of pull requests and of issues say so and are read again, and start no first
+  read of a list the cache may hold (`CatalogBusyError` in `catalog_wait.py`;
+  `cli-github-pulls-in-use.txt`). Most jobs that an ask started without having read it
+  decide again on what it holds before they ask GitHub (`decide_again` there).
+  A refresh that waited for such a use ends `cache_unwritable` with advice to retry, and
+  names no command that clears the cache.
+  Only what ends by itself counts as a use: a store that a write has to recover first
+  reads as empty, so that a refresh is due, whose write recovers it.
 - **A store is born once.** `POST cache-clear` empties the build’s own store and nothing
   beside it, and records in the store’s `format.json` that it did, so nothing is carried
   into the store afterward.
@@ -433,6 +444,14 @@ Key concurrency invariants from first principles:
   `DirLock` strictly for coarse maintenance (`VACUUM`, catalog replacement,
   `clear_pulls`, and passive checkpoints on SQLite builds below
   `AUTOCHECKPOINT_MIN_LIBRARY`, which avoid the older concurrent WAL-reset race).
+  A database the process keeps no pooled connection to is looked at before each read of
+  it, and a second thread’s look would drop the locks of the first one’s read, so those
+  reads take turns within the process (`_Turn` in `cache/local_sqlite.py`), as do a copy
+  of its files and a snapshot.
+  A writer’s first open waits for all of them, those in line for a turn included.
+  The wait for a turn is bounded, by `COLD_READ_TURN_WAIT_S` or by the time the caller
+  gives, and a look that gives up says the database is in use, which is not that it
+  holds nothing.
 - **Free-threaded Python safety:** Pooled connections disable CPython’s per-connection
   statement cache via `_CACHED_STATEMENTS` in `cache/local_sqlite.py` so cross-thread
   closing cannot defer statement finalization and leave zombie descriptors or

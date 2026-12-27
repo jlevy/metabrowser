@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, TypedDict
 
 from metabrowser.builtin_plugins.github import gh_budget, pull_list, pull_list_route
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_PULL_FILES,
@@ -780,7 +781,17 @@ def start_files_refresh(
 
         admits = joined_or_asked
     slot: _Slot = _no_slot if background else coordinator.slot
-    work = partial(_run_files_refresh, repository, ask.number, local, slot, admits, retry=ask.retry)
+
+    async def work() -> None:
+        listed_from = local
+        if listed_from is None:
+            # GitHub is to be asked: decided again first, with where to list from.
+            decided = await decide_again(partial(files_refresh_wanted, view, ask))
+            if decided is None or not decided[0]:
+                return
+            listed_from = decided[1]
+        await _run_files_refresh(repository, ask.number, listed_from, slot, admits, retry=ask.retry)
+
     return coordinator.start(key, work, network=False)
 
 

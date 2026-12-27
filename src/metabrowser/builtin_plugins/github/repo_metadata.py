@@ -45,6 +45,7 @@ from metabrowser.builtin_plugins.github import (
     pull_list_route,
 )
 from metabrowser.builtin_plugins.github.avatars import avatar_url
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     gh_graphql,
@@ -1348,7 +1349,7 @@ async def refresh_repo_metadata(
     retry: bool = False,
 ) -> None:
     """Refresh repository standing and recent releases via one 1-point GraphQL query."""
-    if not await asyncio.to_thread(refresh_wanted, repository, retry=retry):
+    if not await decide_again(partial(refresh_wanted, repository, retry=retry)):
         return
     if gh_budget.connectivity_defer(retry=retry):
         return

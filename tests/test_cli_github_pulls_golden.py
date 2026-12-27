@@ -35,19 +35,23 @@ from typing import Any
 
 import pytest
 
+from metabrowser import storage_lease
 from metabrowser.builtin_plugins.github import (
+    catalog_wait,
     gh,
     gh_budget,
     pull_catalog,
     pull_list,
     pull_list_route,
     pulls,
+    sidekick,
 )
 from metabrowser.builtin_plugins.github.pull_catalog import CATALOG_PROJECTION, read_catalog
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
     PullRefreshStamp,
 )
+from metabrowser.cache import local_sqlite
 from metabrowser.cache.local_sqlite import MAINTENANCE_LOCK_NAME
 from metabrowser.cache.paths import (
     legacy_pulls_directory,
@@ -104,6 +108,8 @@ PULLS = "/api/plugin/github/pulls"
 REFRESH = "/api/plugin/github/pulls-refresh"
 PREPARE = "/api/plugin/github/pull-cores-prepare"
 CLEAR = "/api/plugin/github/cache-clear"
+ISSUES = "/api/plugin/github/issues"
+ISSUES_REFRESH = "/api/plugin/github/issues-refresh"
 PROBE = LIST_PROBE_PATH
 
 
@@ -1292,6 +1298,110 @@ def test_golden_pull_list_read_where_an_earlier_version_keeps_it(
     rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
     check_golden("cli-github-pulls-read-where-kept.txt", rendered)
+
+
+@contextlib.contextmanager
+def _another_thread_reading(home: Path, slug: str) -> Generator[None]:
+    """Another thread of the process with a read of the repository's catalog open.
+
+    The scope it is called in has the cache in use until the read is done.
+    """
+
+    storage_lease.retain_cache_use(home)
+    reading, done = threading.Event(), threading.Event()
+    failed: list[BaseException] = []
+
+    def held(_db: sqlite3.Connection) -> None:
+        reading.set()
+        done.wait(50)
+
+    def read() -> None:
+        try:
+            pull_catalog._read_at(home, source_pulls_catalog(slug), held)  # pyright: ignore[reportPrivateUsage]
+        except BaseException as exc:
+            failed.append(exc)
+
+    thread = threading.Thread(target=read, name="another")
+    thread.start()
+    try:
+        assert reading.wait(20), failed
+        yield
+    finally:
+        done.set()
+        thread.join(20)
+    assert failed == [] and not thread.is_alive()
+
+
+def test_golden_pull_list_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """A catalog in use past a read's wait is one to ask again, and not one never fetched.
+
+    A process that has yet to write a catalog reads it one thread at a time, and a read
+    waits a bounded time for its turn. One that gave up used to answer as for a
+    repository with nothing saved, and its page then asked GitHub for a list the cache
+    holds. The routes of the lists of pull requests and of issues, which one catalog
+    keeps, answer ``503 cache_busy`` instead, and so do their refreshes, which start no
+    job and ask GitHub nothing. Core shows a plugin's ``503`` as that plugin's data
+    not loaded, which is what ``metab`` prints here and what a page reads: no
+    envelope, so no list of a repository never fetched. When the other thread is done
+    the list is as it was fetched.
+    """
+
+    session = _Session(tmp_path, monkeypatch, pull_origin)
+    slug = origin_identity(CANONICAL).slug
+    online = scenario(session.origin)
+    items = [generated_item(number) for number in range(40, 0, -1)]
+    session.answer({**online, "api": {**online["api"], **catalog_entries(items)}})
+    fetched = _after(session.post({}, summarize=True))
+    assert (fetched["last_refresh"]["outcome"], fetched["fetched"]) == ("succeeded", 40)
+    session.advance(3600)
+    # The time an answer waits for a catalog in use, and the session's own look at the
+    # catalog after each command, shortened: the test is not about how long.
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 0.05)
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.05)
+
+    def refused(result: Invocation) -> None:
+        answer = result.payload()
+        assert answer["type"] == "plugin_error", result.stdout
+        assert answer["detail"] == sidekick.CATALOG_BUSY_TEXT
+        assert not {"state", "rows", "pulls", "issues", "refresh"} & set(answer)
+        assert logged_gh_calls(tmp_path) == []
+
+    session.say(
+        "Another thread of the process has a read of the catalog open, and is not done "
+        "within the time a read waits for its turn. The list is not that of a repository "
+        "never fetched: its answer is no list, and says to ask again."
+    )
+    # Each command here is a process of its own that ends, and a process closes its
+    # databases as it ends, which waits for every read of them. The other thread is one
+    # of a process that goes on, as a server's is, so the cache is in use from before
+    # it reads until it is done.
+    with storage_lease.cache_use_scope(), _another_thread_reading(session.home, slug):
+        refused(session.get("?limit=2"))
+        session.say("A refresh its reader asks for starts no job and asks GitHub nothing.")
+        refused(session.post({"retry": True}))
+        session.say("Nor does the ask a page sends by itself.")
+        refused(session.post({}))
+        session.say("The list of issues is kept in the same catalog, and answers the same.")
+        refused(session._run("api", f"{ISSUES}?limit=2", "-C", CANONICAL))
+        refused(session.post({}, route=ISSUES_REFRESH))
+
+    session.say(
+        "The other thread is done. The rows are those fetched, and the last refresh is "
+        "the one that fetched them."
+    )
+    after = session.get("?limit=2")
+    assert after.exit_code == 0, after.stderr
+    shown = after.payload()
+    assert _numbers(after) == [40, 39]
+    assert (shown["state"], shown["fetched"]) == ("stale", 40)
+    assert shown["fetched_at"] == fetched["fetched_at"]
+    assert shown["last_refresh"] == fetched["last_refresh"]
+
+    rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
+    assert str(tmp_path) not in rendered and str(session.home) not in rendered
+    check_golden("cli-github-pulls-in-use.txt", rendered)
 
 
 def test_golden_pull_list_beside_another_versions_store(
