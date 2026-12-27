@@ -382,7 +382,7 @@ button.pulse-kpi:focus-visible {
 .pulse-commit-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 4px 12px;
   min-width: 0;
@@ -435,6 +435,19 @@ button.pulse-kpi:focus-visible {
 
 .pulse-commit-swatch-merge {
   background: var(--chart-series-merge);
+}
+
+/* Forced colors replace author backgrounds with Canvas, which would hide solid color
+   swatches; draw them in CanvasText with a matching hairline border so each legend square
+   stays visible (matching `.network-status-swatch-*` in `static/styles.css`). */
+@media (forced-colors: active) {
+  .pulse-commit-swatch,
+  .pulse-commit-swatch-add,
+  .pulse-commit-swatch-del,
+  .pulse-commit-swatch-merge {
+    background: CanvasText;
+    border: 1px solid CanvasText;
+  }
 }
 
 /* Equal CSS Grid columns (`--commit-bars`) keep every bar aligned to the responsive X-axis

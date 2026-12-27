@@ -5524,9 +5524,11 @@ circular UI elements and never key a data-series color:
   chips and `.tree-folder > .tree-toggle`).
 
 `test_color_swatches_are_square_through_one_radius_token` in
-`tests/test_design_vocabulary.py` enforces `--swatch-radius` across every host and
-built-in plugin stylesheet, rejects circular radii on swatch and legend selectors, and
-pins square Chart.js legend boxes.
+`tests/test_design_vocabulary.py` enforces `--swatch-radius` and `forced-colors`
+visibility across every host and built-in plugin stylesheet and rejects circular radii
+on swatch and legend subjects; `tests/test_chart_theme_behavior_js.py`
+(`tests/dom/chart-theme-behavior.js`) pins square Chart.js legend boxes on the runtime
+chart configuration.
 
 ### Timelines Name Their Unit and Increments
 

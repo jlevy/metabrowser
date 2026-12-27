@@ -5186,7 +5186,8 @@ def test_buttons_share_the_button_radius_token() -> None:
 
 _SWATCH_SELECTOR = re.compile(r"\.[\w-]*swatch[\w-]*\b", re.IGNORECASE)
 _LEGEND_OR_SERIES_SELECTOR = re.compile(r"\.[\w-]*(?:swatch|legend|series)[\w-]*\b", re.IGNORECASE)
-_CIRCULAR_RADIUS = re.compile(r"(?:var\(--radius-(?:circle|pill)\)|50%|100%|999px)", re.IGNORECASE)
+_CIRCULAR_RADIUS = re.compile(r"(?:var\(--radius-(?:circle|pill)\)|50%|100%|999+px)", re.IGNORECASE)
+_FORCED_COLORS_MEDIA = re.compile(r"@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{")
 
 
 def _parse_px_radius(value: str) -> float | None:
@@ -5196,50 +5197,166 @@ def _parse_px_radius(value: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
+def _resolve_radius_token(
+    value: str,
+    tokens: dict[str, str],
+    *,
+    start_token: str | None = None,
+) -> str | None:
+    """Follow `var(--...)` aliases for a radius declaration; return None if cyclic or unknown."""
+
+    seen: set[str] = {start_token} if start_token is not None else set()
+    current = value.strip()
+    while (alias := re.fullmatch(r"var\((--[\w-]+)\)", current)) is not None:
+        target = alias[1]
+        if target in seen or target not in tokens:
+            return None
+        seen.add(target)
+        current = tokens[target].strip()
+    return current
+
+
+def _swatch_subject(selector: str) -> str:
+    """Return the subject compound of *selector* without `:has(...)`/`:not(...)` predicates.
+
+    Matches rules only by what the selector actually targets, so descendant rules under a
+    legend container (e.g., `.network-status-meter-legend .network-status-inflight`) or
+    `:has(.file-type-summary-legend)` conditions on a sibling/parent do not falsely match
+    the legend or swatch class. Branches inside `:is(...)` / `:where(...)` are reduced to
+    their own subject compounds.
+    """
+
+    compounds = _compounds(selector)
+    subject = compounds[-1] if compounds else selector.strip()
+    out: list[str] = []
+    index = 0
+    length = len(subject)
+    while index < length:
+        matched_pseudo = False
+        for pseudo in (":has(", ":not(", ":is(", ":where("):
+            if subject.startswith(pseudo, index):
+                start = index + len(pseudo)
+                depth = 1
+                pos = start
+                while pos < length and depth > 0:
+                    if subject[pos] == "(":
+                        depth += 1
+                    elif subject[pos] == ")":
+                        depth -= 1
+                    pos += 1
+                inner = subject[start : pos - 1]
+                if pseudo in (":is(", ":where("):
+                    branch_subjects = [
+                        _swatch_subject(part.strip())
+                        for part in _split_top(inner, ",")
+                        if part.strip()
+                    ]
+                    out.append(f"{pseudo}{', '.join(branch_subjects)})")
+                index = pos
+                matched_pseudo = True
+                break
+        if not matched_pseudo:
+            out.append(subject[index])
+            index += 1
+    return "".join(out)
+
+
+def _forced_colors_rules(path: Path) -> list[tuple[str, dict[str, str]]]:
+    """Every `(selector, declarations)` inside `@media (forced-colors: active)` blocks of *path*."""
+
+    css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    found: list[tuple[str, dict[str, str]]] = []
+    for match in _FORCED_COLORS_MEDIA.finditer(css):
+        start = match.end()
+        depth = 1
+        pos = start
+        while pos < len(css) and depth > 0:
+            if css[pos] == "{":
+                depth += 1
+            elif css[pos] == "}":
+                depth -= 1
+            pos += 1
+        block = css[start : pos - 1]
+        for selectors, body in _style_rules(block):
+            decls = dict(_declarations(body))
+            for sel in _split_top(selectors, ","):
+                found.append((sel.strip(), decls))
+    return found
+
+
 def test_color_swatches_are_square_through_one_radius_token() -> None:
     """Data-series, chart, and legend color swatches are square via `--swatch-radius`.
 
     Every swatch rule across host and built-in plugin stylesheets consumes
     `var(--swatch-radius)` (with hover/sheen pseudo-elements inheriting it), never
-    `var(--radius-circle)` or `50%`, and `--swatch-radius` resolves to a crisp square
-    corner radius (`0` or <= 2px). Chart.js legends keep square boxes as well
+    `var(--radius-circle)` or `50%`, `--swatch-radius` resolves to a crisp square corner
+    radius (`0` or <= 2px) across all themes and overrides, and every swatch family keeps
+    `CanvasText` visibility under `@media (forced-colors: active)`. Runtime square Chart.js
+    legend boxes are pinned in `tests/dom/chart-theme-behavior.js`
     (docs/design-system.md, "Color Swatches").
     """
 
     root = _root_rule(STATIC / "styles.css")
     assert "--swatch-radius" in root, "--swatch-radius must be defined on :root"
     assert "--swatch-size" in root, "--swatch-size must be defined on :root"
-    assert not _CIRCULAR_RADIUS.search(root["--swatch-radius"]), (
-        f"--swatch-radius must not alias a circle or pill: {root['--swatch-radius']!r}"
-    )
-    resolved = _resolved(root, "--swatch-radius")
-    resolved_px = _parse_px_radius(resolved)
-    assert resolved_px is not None and 0.0 <= resolved_px <= 2.0, (
-        f"--swatch-radius must resolve to a crisp square radius (0..2px), got {resolved!r}"
-    )
 
-    swatch_boxes: list[tuple[str, str]] = []
+    themes = _theme_tokens()
+    for theme_name, theme_tokens in themes.items():
+        value = theme_tokens.get("--swatch-radius", "")
+        assert not _CIRCULAR_RADIUS.search(value), (
+            f"--swatch-radius in {theme_name} must not alias a circle or pill: {value!r}"
+        )
+        resolved = _resolve_radius_token(value, theme_tokens, start_token="--swatch-radius")
+        resolved_px = _parse_px_radius(resolved) if resolved is not None else None
+        assert resolved_px is not None and 0.0 <= resolved_px <= 2.0, (
+            f"--swatch-radius in {theme_name} must resolve to a crisp square radius (0..2px), "
+            f"got {resolved!r}"
+        )
+
+    swatch_boxes: list[tuple[Path, str]] = []
     problems: list[str] = []
     for sheet in _stylesheets():
         name = _sheet_name(sheet)
         for selector, declarations in _rules_of(sheet):
+            if "--swatch-radius" in declarations:
+                raw_radius = declarations["--swatch-radius"]
+                if _CIRCULAR_RADIUS.search(raw_radius):
+                    problems.append(
+                        f"{name} {selector}: --swatch-radius override must not be circular: "
+                        f"{raw_radius!r}"
+                    )
+                else:
+                    for theme_name, theme_tokens in themes.items():
+                        scoped_tokens = {**theme_tokens, **declarations}
+                        resolved = _resolve_radius_token(
+                            raw_radius, scoped_tokens, start_token="--swatch-radius"
+                        )
+                        px = _parse_px_radius(resolved) if resolved is not None else None
+                        if px is None or not (0.0 <= px <= 2.0):
+                            problems.append(
+                                f"{name} {selector}: --swatch-radius override in {theme_name} "
+                                f"must resolve to 0..2px, got {raw_radius!r} -> {resolved!r}"
+                            )
+                            break
+
+            subject = _swatch_subject(selector)
             radius = declarations.get("border-radius")
             if (
                 radius is not None
-                and _LEGEND_OR_SERIES_SELECTOR.search(selector)
+                and _LEGEND_OR_SERIES_SELECTOR.search(subject)
                 and _CIRCULAR_RADIUS.search(radius)
             ):
                 problems.append(f"{name} {selector}: circular border-radius {radius!r}")
-            if not _SWATCH_SELECTOR.search(selector):
+            if not _SWATCH_SELECTOR.search(subject):
                 continue
-            is_pseudo = "::" in selector
+            is_pseudo = "::" in subject
             defines_box = (
                 ("width" in declarations or "inline-size" in declarations)
                 and ("height" in declarations or "block-size" in declarations)
                 and not is_pseudo
             )
             if defines_box:
-                swatch_boxes.append((name, selector))
+                swatch_boxes.append((sheet, subject))
                 if radius != "var(--swatch-radius)":
                     problems.append(
                         f"{name} {selector}: swatch box must set "
@@ -5255,6 +5372,22 @@ def test_color_swatches_are_square_through_one_radius_token() -> None:
                         f"{sorted(allowed)}, got {radius!r}"
                     )
 
+    for sheet, box_subject in swatch_boxes:
+        fc_rules = _forced_colors_rules(sheet)
+        has_forced_visibility = any(
+            box_subject in _swatch_subject(fc_sel)
+            and any(
+                "canvastext" in fc_decls.get(prop, "").lower()
+                for prop in ("background", "background-color", "border", "border-color")
+            )
+            for fc_sel, fc_decls in fc_rules
+        )
+        if not has_forced_visibility:
+            problems.append(
+                f"{_sheet_name(sheet)} {box_subject}: swatch must set CanvasText in "
+                "@media (forced-colors: active) so it stays visible against Canvas"
+            )
+
     assert not problems, "\n".join(problems)
     assert {sel for _, sel in swatch_boxes} >= {
         ".network-status-swatch",
@@ -5262,10 +5395,11 @@ def test_color_swatches_are_square_through_one_radius_token() -> None:
         ".file-type-summary-legend-swatch",
     }
 
-    # Chart.js canvas legends keep square boxes (never circular point-style dots).
+    # Chart.js canvas legends never switch to circular point-style dots; runtime square
+    # dimensions (boxWidth > 0, boxWidth === boxHeight, usePointStyle !== true) are pinned
+    # against the live config object in tests/dom/chart-theme-behavior.js.
     charts_js = (STATIC / "charts.js").read_text(encoding="utf-8")
-    assert "usePointStyle: true" not in charts_js
-    assert "boxWidth: 10," in charts_js and "boxHeight: 10," in charts_js
+    assert not re.search(r"\busePointStyle\s*:\s*true\b", charts_js)
 
     # The design system documents the square swatch contract and circular exceptions.
     doc = (REPO_ROOT / "docs" / "design-system.md").read_text(encoding="utf-8")

@@ -446,6 +446,16 @@
   }
 }
 
+/* Forced colors replace author backgrounds with Canvas, which would hide solid color
+   swatches; draw them in CanvasText with a matching hairline border so each legend square
+   stays visible (matching `.network-status-swatch-*` in `static/styles.css`). */
+@media (forced-colors: active) {
+  .file-type-summary-legend-swatch {
+    background: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .folder-totals-loading,
   .file-type-summary-skeleton > span:not(.sr-only) {
