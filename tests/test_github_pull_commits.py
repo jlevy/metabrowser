@@ -1,17 +1,25 @@
-"""Unit and integration tests for dual-source PR commits and single-commit PR diffs."""
+"""Unit and integration tests for dual-source PR commits and single-commit PR diffs.
+
+They also hold the Commits tab's deadline above what the server's own waits can take,
+since the two are written in two languages and nothing else compares them.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import os
+import re
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from metabrowser.builtin_plugins.github import pull_commits
+from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
+from metabrowser.builtin_plugins.github.provider_seed import SEED_READ_WAIT_S
 from metabrowser.builtin_plugins.github.pull_commits import (
     CommitTrailer,
     commit_first_parent_in_pull_comparison,
@@ -19,9 +27,16 @@ from metabrowser.builtin_plugins.github.pull_commits import (
     read_local_pull_commits,
     read_pull_commits,
     split_commit_message,
+    write_commits_refresh,
 )
-from metabrowser.builtin_plugins.github.pull_record import PullRecord, read_pull_record
+from metabrowser.builtin_plugins.github.pull_record import (
+    PullRecord,
+    PullRefreshStamp,
+    read_pull_record,
+)
+from metabrowser.cache.local_sqlite import BUSY_TIMEOUT_MS
 from metabrowser.cache.paths import source_pulls_directory
+from metabrowser.git.process import GitError
 from tests.github_pull_fixture import (
     CANONICAL,
     Origin,
@@ -818,3 +833,62 @@ def test_commit_jobs_are_scoped_per_coordinator(tmp_path: Path) -> None:
         await coord_b.aclose()
 
     asyncio.run(_run())
+
+
+def page_deadline_ms() -> int:
+    """How long the Commits tab waits for one answer of its routes, as its source says it."""
+
+    view = Path(pull_commits.__file__).with_name("pull-commits-view.js")
+    found: list[str] = re.findall(
+        r"^const COMMITS_RESPONSE_TIMEOUT_MS = ([0-9][0-9_]*);$",
+        view.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert len(found) == 1, (
+        "COMMITS_RESPONSE_TIMEOUT_MS is no longer one whole number of milliseconds in "
+        f"{view.name}, so nothing compares it with how long the server's Git may take"
+    )
+    return int(found[0].replace("_", ""))
+
+
+@pytest.mark.parametrize(("asks", "runs"), [(False, 1), (True, 2)], ids=["read", "ask"])
+def test_the_page_outwaits_the_git_that_lists_a_pull_request(
+    asks: bool, runs: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page waits past every run of Git behind one answer, and past the store's waits.
+
+    Each run here takes all the time it may and lists nothing. The ask is one the server
+    starts no job for, just after an attempt that failed, and it answers with the list as
+    it stands, which it reads both before it decides and after.
+    """
+
+    origin = build_origin(tmp_path / "origin")
+    _setup_online(monkeypatch, tmp_path, origin, scenario(origin))
+    fetched = run_metab(["fetch", f"{CANONICAL}/pull/7"])
+    assert fetched.exit_code == 0, fetched.stderr
+    write_commits_refresh(
+        tmp_path / "home",
+        origin_identity(CANONICAL).slug,
+        7,
+        PullRefreshStamp(at=utc_stamp(datetime.now(UTC)), outcome="network_error"),
+        persist=True,
+    )
+    taken: list[float] = []
+
+    async def times_out(_args: object, _location: object, *, timeout_s: float, **_: Any) -> bytes:
+        taken.append(timeout_s)
+        raise GitError("git did not finish in time")
+
+    monkeypatch.setattr(pull_commits, "run_git_at", times_out)
+    if asks:
+        body = tmp_path / "ask.json"
+        body.write_text(json.dumps({"number": 7}), encoding="utf-8")
+        route = ["/api/plugin/github/pull-commits-refresh", "--data", str(body)]
+    else:
+        route = ["/api/plugin/github/pull-commits?number=7"]
+    answer = run_metab(["api", *route, "-C", CANONICAL]).payload()
+
+    assert (answer["refresh"] if asks else answer["state"]) == ("not_due" if asks else "absent")
+    assert len(taken) == runs
+    waits_ms = (sum(taken) + SEED_READ_WAIT_S) * 1000 + BUSY_TIMEOUT_MS
+    assert page_deadline_ms() > waits_ms

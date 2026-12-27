@@ -45,6 +45,7 @@ const SAMPLE_ENVELOPE = {
     fetched_at: "2026-12-24T11:55:00Z",
     reader: "alice",
     etags: {},
+    enriched: true,
     issue: {
       number: 42,
       title: "Add full GitHub Issues browsing",
@@ -323,6 +324,98 @@ class MiniNode {
   }
 }
 
+/** What the page's one button is called for each thing it can do, and what a press sends. */
+async function pressRemedies(issuePage, mb) {
+  const refreshFailed = {
+    last_refresh: { outcome: "network_error", message: null, reset_at: null, at: null },
+  };
+  const pages = {
+    "no read was answered": null,
+    "the issue is not saved": {
+      ...SAMPLE_ENVELOPE,
+      ...refreshFailed,
+      state: "absent",
+      reason: "not_cached",
+      record_revision: null,
+      record: null,
+    },
+    "the issue is saved, and its refresh failed": { ...SAMPLE_ENVELOPE, ...refreshFailed },
+  };
+  const turns = async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const pressed = [];
+  for (const [when, envelope] of Object.entries(pages)) {
+    const sent = [];
+    globalThis.fetch = async (route, init) => {
+      sent.push(`${init?.method ?? "GET"} ${route.split("?")[0]}`);
+      if (envelope === null) {
+        throw new TypeError("Failed to fetch");
+      }
+      return { status: 200, headers: { get: () => null }, json: async () => envelope };
+    };
+    const container = new MiniNode("div");
+    const handle = issuePage.mountIssuePage(container, { number: 42 }, mb);
+    await turns();
+    const button = container.querySelector(".github-pull-remedy");
+    sent.length = 0;
+    for (const press of button.listeners.get("click")) {
+      press();
+    }
+    pressed.push({ when, button: button.textContent, sends: sent[0] });
+    await turns();
+    handle.dispose();
+  }
+  return pressed;
+}
+
+/** What an issue's rail says is linked, before a read has brought that and after one has. */
+async function linksOfIssues(issuePage, mb) {
+  const said = [];
+  for (const enriched of [false, true]) {
+    const envelope = structuredClone(SAMPLE_ENVELOPE);
+    envelope.record.enriched = enriched;
+    envelope.record.issue.linked_prs = [];
+    globalThis.fetch = async () => ({
+      status: 200,
+      headers: { get: () => null },
+      json: async () => envelope,
+    });
+    const container = new MiniNode("div");
+    const handle = issuePage.mountIssuePage(container, { number: 42 }, mb);
+    await handle.ready;
+    const section = container
+      .querySelectorAll(".github-rail-section")
+      .find((node) => node.textContent.startsWith("Development"));
+    said.push({
+      page: "issue",
+      when: enriched ? "nothing is linked" : "what is linked was not read",
+      says: section?.querySelector(".github-rail-note").textContent ?? null,
+    });
+    handle.dispose();
+  }
+  return said;
+}
+
+/** What a pull request's rail says is linked, which its timeline brings. */
+function linksOfPulls(pullPage, rail, envelope, projection) {
+  const timelines = {
+    "its timeline was not read": null,
+    "its timeline could not be read": { ...projection, state: "unavailable", closingIssues: [] },
+    "nothing is linked": { ...projection, closingIssues: [] },
+  };
+  return Object.entries(timelines).map(([when, timeline]) => ({
+    page: "pull",
+    when,
+    says:
+      rail
+        .describeMetadataRail(pullPage.describePullMetadata(envelope, timeline).rail)
+        .sections.find((section) => section.id === "development")?.note ?? null,
+  }));
+}
+
 async function runDomMountChecks(issuePage, sdkMb) {
   let diagramCreated = 0;
   let diagramDisposed = 0;
@@ -583,11 +676,102 @@ async function runDomMountChecks(issuePage, sdkMb) {
   handle.dispose();
   assert.equal(diagramDisposed, totalCreated, "dispose must clean up all Mermaid diagrams");
 
+  // Absent issue + later poll read failure must render "Retry" (GET) with failed styling,
+  // never "Fetch issue" (POST); saved issue with prior last_refresh + 429 refusal must show
+  // the 429 refusal rather than the older last_refresh text.
+  {
+    const absentEnv = {
+      ...SAMPLE_ENVELOPE,
+      state: "absent",
+      reason: "not_cached",
+      record_revision: null,
+      last_refresh: null,
+      record: null,
+    };
+    const absentSent = [];
+    let absentReadCount = 0;
+    timers.clear();
+    globalThis.fetch = async (route, init) => {
+      const method = init?.method ?? "GET";
+      absentSent.push(`${method} ${route.split("?")[0]}`);
+      if (method === "GET") {
+        absentReadCount += 1;
+        if (absentReadCount === 1) {
+          return { status: 200, headers: { get: () => null }, json: async () => absentEnv };
+        }
+        throw new TypeError("Failed to fetch");
+      }
+      return {
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ refresh: "not_due", issue: absentEnv }),
+      };
+    };
+    const absentBox = new MiniNode("div");
+    const absentHandle = issuePage.mountIssuePage(absentBox, { number: 42 }, mb);
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const nextPoll = [...timers.values()].at(-1);
+    timers.clear();
+    nextPoll.cb();
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const statusRow = absentBox.querySelector(".github-pull-status");
+    const failureEl = absentBox.querySelector(".github-pull-failure");
+    const remedyBtn = absentBox.querySelector(".github-pull-remedy");
+    assert.equal(statusRow?.classList.contains("github-pull-status-failed"), true);
+    assert.equal(failureEl?.textContent, "Could not load this issue from the server.");
+    assert.equal(remedyBtn?.textContent, "Retry");
+    absentSent.length = 0;
+    for (const click of remedyBtn.listeners.get("click")) {
+      click();
+    }
+    assert.equal(absentSent[0], "GET /api/plugin/github/issue");
+    absentHandle.dispose();
+
+    const priorFailEnv = {
+      ...SAMPLE_ENVELOPE,
+      last_refresh: { outcome: "network_error", message: null, reset_at: null, at: null },
+    };
+    globalThis.fetch = async (_route, init) => {
+      const method = init?.method ?? "GET";
+      if (method === "POST") {
+        return {
+          status: 429,
+          headers: { get: () => null },
+          json: async () => ({ code: "too_many" }),
+        };
+      }
+      return { status: 200, headers: { get: () => null }, json: async () => priorFailEnv };
+    };
+    const refusedBox = new MiniNode("div");
+    const refusedHandle = issuePage.mountIssuePage(refusedBox, { number: 42 }, mb);
+    await refusedHandle.ready;
+    refusedHandle.refresh();
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const refusedStatus = refusedBox.querySelector(".github-pull-status");
+    const refusedFailure = refusedBox.querySelector(".github-pull-failure");
+    const refusedBtn = refusedBox.querySelector(".github-pull-remedy");
+    assert.equal(refusedStatus?.classList.contains("github-pull-status-failed"), true);
+    assert.equal(
+      refusedFailure?.textContent,
+      "The refresh could not start while other pull requests are being fetched.",
+    );
+    assert.equal(refusedBtn?.textContent, "Retry");
+    refusedHandle.dispose();
+  }
+
   return {
     shellWideForRail: !shellEl.classList.contains("page-reading-column"),
     mainHasReadingColumn: mainEl.classList.contains("page-reading-column"),
     preservedDomOn304: true,
     diagramsBalanced: diagramCreated === diagramDisposed && diagramCreated > 0,
+    remedies: await pressRemedies(issuePage, mb),
+    links: await linksOfIssues(issuePage, mb),
   };
 }
 
@@ -599,6 +783,7 @@ async function main() {
   const rail = await import(pathToFileURL(path.join(githubDir, "metadata-rail.js")).href);
   const conv = await import(pathToFileURL(path.join(githubDir, "conversation-view.js")).href);
   const panelMod = await import(pathToFileURL(path.join(githubDir, "issues-panel.js")).href);
+  const asks = await import(pathToFileURL(path.join(githubDir, "automatic-asks.js")).href);
 
   // 1. Pure describeIssue states: absent, schema_mismatch, PR redirect (valid & malicious),
   //    rate-limit reset_at hold, not_found_or_private failure, cross-repo linkedPrs href.
@@ -685,15 +870,60 @@ async function main() {
   );
   assert.equal(unsafeRedirectModel.redirectTo, null);
 
-  const heldLift = issuePage.issueRateLimitLifts({
+  const limited = {
     ...SAMPLE_ENVELOPE,
     last_refresh: {
       outcome: "rate_limited",
       at: "2026-12-24T11:55:00Z",
       reset_at: "2026-12-24T12:15:00Z",
     },
+  };
+  assert.equal(asks.rateLimitLifts(limited), Date.parse("2026-12-24T12:15:00Z"));
+  // While the limit holds, GitHub is not asked again, and to read again would mend no ask.
+  const refused = issuePage.describeIssue(limited, {
+    number: 42,
+    nowMs: Date.parse("2026-12-24T12:00:00Z"),
+    error: "The refresh could not be started.",
+    errorFromRefresh: true,
   });
-  assert.equal(heldLift, Date.parse("2026-12-24T12:15:00Z"));
+  assert.equal(refused.remedy, null);
+  // The latest request error takes precedence over an older `last_refresh` failure, and a
+  // read failure always offers to read again (`"read"`) rather than asking GitHub.
+  const absentReadFailed = issuePage.describeIssue(
+    {
+      ...SAMPLE_ENVELOPE,
+      state: "absent",
+      reason: "not_cached",
+      record_revision: null,
+      last_refresh: null,
+      record: null,
+    },
+    { number: 42, nowMs: NOW_MS, error: "Could not load this issue from the server." },
+  );
+  assert.equal(absentReadFailed.failure, "Could not load this issue from the server.");
+  assert.equal(absentReadFailed.remedy, "read");
+
+  const failedTwice = issuePage.describeIssue(
+    { ...SAMPLE_ENVELOPE, last_refresh: { outcome: "network_error" } },
+    { number: 42, nowMs: NOW_MS, error: "This issue could not be loaded." },
+  );
+  assert.equal(failedTwice.failure, "This issue could not be loaded.");
+  assert.equal(failedTwice.remedy, "read");
+
+  const refusedOverPrior = issuePage.describeIssue(
+    { ...SAMPLE_ENVELOPE, last_refresh: { outcome: "network_error" } },
+    {
+      number: 42,
+      nowMs: NOW_MS,
+      error: "The refresh could not start while other pull requests are being fetched.",
+      errorFromRefresh: true,
+    },
+  );
+  assert.equal(
+    refusedOverPrior.failure,
+    "The refresh could not start while other pull requests are being fetched.",
+  );
+  assert.equal(refusedOverPrior.remedy, "refresh");
 
   const currentModel = issuePage.describeIssue(SAMPLE_ENVELOPE, { number: 42, nowMs: NOW_MS });
   assert.equal(currentModel.issue?.displayState, "completed");
@@ -954,6 +1184,7 @@ async function main() {
       return 1;
     },
     cancel: () => {},
+    now: () => Date.now(),
   });
   listCtrl.start({ shown: true });
   await new Promise((r) => setTimeout(r, 10));
@@ -996,38 +1227,36 @@ async function main() {
     },
     RECORD_REV,
   );
-  const prMeta = pullPage.describePullMetadata(
-    {
-      repository_labels: SAMPLE_ENVELOPE.repository_labels,
-      record: {
-        pull: {
-          author: "alice",
-          author_association: "owner",
-          author_is_bot: false,
-          labels: [{ name: "parity" }],
-          assignees: [{ login: "alice" }],
-          requested_reviewers: [{ login: "carol" }],
-          requested_teams: [{ slug: "core", name: "Core Team" }],
-          milestone: { title: "v1.0", open_issues: 1, closed_issues: 4 },
-          reactions: [{ content: "+1", count: 3 }],
-          participants: [{ login: "alice" }, { login: "bob" }],
-          locked: false,
-          active_lock_reason: null,
-        },
-        reviews: [{ id: 10, author: "bob", state: "APPROVED" }],
-        issue_comments: [
-          {
-            id: 201,
-            author: "bob",
-            author_association: "member",
-            reactions: [{ content: "rocket", count: 1 }],
-          },
-        ],
-        review_comments: [{ id: 900, author: "bob" }],
+  const prEnvelope = {
+    repository_labels: SAMPLE_ENVELOPE.repository_labels,
+    record: {
+      pull: {
+        author: "alice",
+        author_association: "owner",
+        author_is_bot: false,
+        labels: [{ name: "parity" }],
+        assignees: [{ login: "alice" }],
+        requested_reviewers: [{ login: "carol" }],
+        requested_teams: [{ slug: "core", name: "Core Team" }],
+        milestone: { title: "v1.0", open_issues: 1, closed_issues: 4 },
+        reactions: [{ content: "+1", count: 3 }],
+        participants: [{ login: "alice" }, { login: "bob" }],
+        locked: false,
+        active_lock_reason: null,
       },
+      reviews: [{ id: 10, author: "bob", state: "APPROVED" }],
+      issue_comments: [
+        {
+          id: 201,
+          author: "bob",
+          author_association: "member",
+          reactions: [{ content: "rocket", count: 1 }],
+        },
+      ],
+      review_comments: [{ id: 900, author: "bob" }],
     },
-    prProjection,
-  );
+  };
+  const prMeta = pullPage.describePullMetadata(prEnvelope, prProjection);
   assert.ok(prMeta);
   assert.equal(prMeta.cardMeta.get("review/10")?.isMinimized, true);
   assert.equal(prMeta.cardMeta.get("review/10")?.minimizedReason, "RESOLVED");
@@ -1035,7 +1264,7 @@ async function main() {
 
   // 6. DOM mount checks: rail container width, cold catalog seed, 304 memoization, diagram disposal.
   conv.sharedRenderedTextCache.clear();
-  const domMount = await runDomMountChecks(issuePage, sdkMb);
+  const { links, ...domMount } = await runDomMountChecks(issuePage, sdkMb);
 
   process.stdout.write(
     `${JSON.stringify(
@@ -1054,6 +1283,7 @@ async function main() {
         requestLog: requests.map((r) => `${r.method} ${r.route}`),
         prefetchPayloads,
         prRailSections: prRailSummary.sections.map((s) => `${s.id}:${s.count}`),
+        links: [...links, ...linksOfPulls(pullPage, rail, prEnvelope, prProjection)],
         prDescriptionEditedAt: prMeta.description.editedAt,
         prComment201EditedAt: prMeta.cardMeta.get("comment/201")?.editedAt ?? null,
         prReview10Minimized: prMeta.cardMeta.get("review/10")?.isMinimized ?? false,

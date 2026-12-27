@@ -149,6 +149,59 @@ def test_pure_activity_model_fragments_day_sections_feed_rows_and_notices(
     }
 
 
+def test_the_coverage_bar_names_every_source_the_feed_lacks(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "pure activity-model: fragments, day sections, feed rows, kind counts, actor labels & notices"
+    ]
+    bars = step["coverageBar"]
+    # The feed is as empty for a source nobody read as for one that holds nothing, so it
+    # says that nothing matches only once every source has answered, and else names each
+    # that has not.
+    for said, case in bars.items():
+        unanswered = {
+            label for label, state in case["sources"].items() if state not in ("ready", "stale")
+        }
+        if not unanswered:
+            assert case["feed"] == "No matching activity for the current filters.", said
+            continue
+        named = {
+            label
+            for phrase in case["feed"].removesuffix(".").split(". ")
+            for ending in (" not loaded yet", " could not be loaded")
+            if phrase.endswith(ending)
+            for label in phrase.removesuffix(ending).split(", ")
+        }
+        assert named == unanswered, said
+    for said in (
+        "nobody signed in",
+        "nobody signed in, and Issues were asked for",
+        "nobody signed in, and only Issues were asked for",
+    ):
+        signed_out = bars.pop(said)
+        assert signed_out["bar"] == "Local Git only — sign in with gh for PR and GitHub activity"
+    on_its_way = bars.pop("nothing of GitHub fetched, and it is on its way")
+    assert on_its_way["bar"] == "Showing local Git activity while GitHub activity refreshes."
+    for said, case in bars.items():
+        phrases = (case["bar"] or "").split(" · ")
+        lacking = {
+            label
+            for phrase in phrases
+            for ending in (" not loaded yet", " could not be loaded")
+            if phrase.endswith(ending)
+            for label in phrase.removesuffix(ending).split(", ")
+        }
+        unanswered = {
+            label for label, state in case["sources"].items() if state not in ("ready", "stale")
+        }
+        assert lacking == unanswered, said
+        assert ("Pull requests since " in (case["bar"] or "")) == (
+            case["sources"].get("Pull requests") == "ready"
+        ), said
+    assert bars["all read"]["bar"] is None
+
+
 def test_shared_updates_projection_preferred_view_and_counterpart_activity(
     steps: dict[str, dict[str, Any]],
 ) -> None:

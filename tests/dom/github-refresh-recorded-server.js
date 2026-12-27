@@ -8,6 +8,7 @@
 // `github-refresh-hold-lift-session.js` and `github-source-deadline-session.js` tell their
 // stories against it.
 
+const { clockDeadlines } = require("./request-deadlines.js");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const T0 = Date.parse("2026-12-20T15:00:00Z");
@@ -91,9 +92,9 @@ function envelope(
 /**
  * The session's clock and the timers the store arms on it. A timer of the session's own
  * (`after`: a request's deadline, a slow answer) fires in its turn with them, and is not
- * among those the store `armed`.
+ * among those the store `armed`. What each timer sets off has *settled* before the next.
  */
-function createClock() {
+function createClock({ settled = settle } = {}) {
   let now = T0;
   let nextId = 1;
   /** @type {Map<number, {at: number, fn: () => void, own?: true}>} */
@@ -135,22 +136,34 @@ function createClock() {
         timers.delete(due[0]);
         now = Math.max(now, due[1].at);
         due[1].fn();
-        await settle();
+        await settled();
       }
       now = ms;
-      await settle();
+      await settled();
     },
   };
 }
 
+async function takeTurns(turns) {
+  for (let turn = 0; turn < turns; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Wait for what the store does next: its sources read after an ask on a platform timer. */
 async function settle() {
   for (let round = 0; round < 6; round += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2));
-    for (let turn = 0; turn < 10; turn += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await takeTurns(10);
   }
 }
+
+/**
+ * The same for code whose every timer is the session's clock's, as a plugin's controllers
+ * are given theirs. A story of theirs moves that clock past hundreds of timers, and waits
+ * for none of the platform's here.
+ */
+const settleTurns = () => takeTurns(60);
 
 const response = (status, body) => ({
   ok: status >= 200 && status < 300,
@@ -234,10 +247,7 @@ function createWorld({ deadlines = false } = {}) {
   const shownCallbacks = new Set();
   const page = { visible: true, online: true };
   const log = [];
-  /** @type {number[]} the length of each deadline a request was given */
-  const deadlineLengths = [];
-  /** @type {WeakSet<AbortSignal>} the signals a deadline ends */
-  const bounded = new WeakSet();
+  const armed = deadlines ? clockDeadlines(clock) : null;
 
   const automaticHold = (name) => {
     if (server.holdUntil === Number.POSITIVE_INFINITY) {
@@ -324,7 +334,7 @@ function createWorld({ deadlines = false } = {}) {
           });
         }
       });
-    const sent = `${clockTime(clock.now())} ${request}${deadlines && !bounded.has(signal) ? " (no deadline)" : ""}`;
+    const sent = `${clockTime(clock.now())} ${request}${armed !== null && !armed.bounds(signal) ? " (no deadline)" : ""}`;
     const lost = server.unanswered?.({ method, name, running: jobs.has(name) }) ?? false;
     if (lost === true) {
       log.push(`${sent} -> never answered`);
@@ -419,28 +429,7 @@ function createWorld({ deadlines = false } = {}) {
       name: "demo",
       served_prefix: "",
     },
-    ...(deadlines
-      ? {
-          AbortSignal: class extends AbortSignal {
-            static any(signals) {
-              const any = AbortSignal.any(signals);
-              if (signals.some((signal) => bounded.has(signal))) {
-                bounded.add(any);
-              }
-              return any;
-            }
-            static timeout(ms) {
-              deadlineLengths.push(ms);
-              const controller = new AbortController();
-              bounded.add(controller.signal);
-              clock.after(ms, () =>
-                controller.abort(new DOMException("signal timed out", "TimeoutError")),
-              );
-              return controller.signal;
-            }
-          },
-        }
-      : {}),
+    ...(armed !== null ? { AbortSignal: armed.signals } : {}),
   });
   const storeApi = sandbox.MetabrowserObjectStore;
   const store = storeApi.createObjectStore({
@@ -522,7 +511,7 @@ function createWorld({ deadlines = false } = {}) {
     store,
     look,
     work: (handle) => mb.refreshWork(handle).state,
-    deadlines: () => [...new Set(deadlineLengths)],
+    deadlines: () => armed?.lengths() ?? [],
     watch,
     connection,
     openRepository,
@@ -580,9 +569,11 @@ module.exports = {
   ROUTES,
   T0,
   clockTime,
+  createClock,
   createWorld,
   iso,
   settle,
+  settleTurns,
   tally,
   twoSurfaces,
 };

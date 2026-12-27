@@ -197,6 +197,11 @@ def _issue_list_refresh_op_key(name: PullListName) -> str:
     return f"issue_list_refresh:{name}"
 
 
+#: Where how the Issues catalog's last refresh ended is kept: its jobs write each outcome
+#: for the list ``all`` (``issue_list_refresh.py``), as the Pulls catalog's do.
+ISSUE_LIST_REFRESH_ALL_KEY: Final = _issue_list_refresh_op_key("all")
+
+
 def _unwritten_key(home: Path, slug: str, label: str) -> str:
     return f"{home}\0{slug}\0{label}"
 
@@ -305,6 +310,7 @@ def read_issue_list_refresh(home: Path, slug: str, name: PullListName) -> PullRe
 
 
 __all__ = [
+    "ISSUE_LIST_REFRESH_ALL_KEY",
     "IssueListRow",
     "IssueSummary",
     "project_issue_list_row",

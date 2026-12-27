@@ -1656,6 +1656,24 @@ async function main() {
       failing.controller.requestRefresh(),
     ),
   );
+  // That attempt ends in failure 40 seconds after the page's own last ask, and the server
+  // starts no other within a window of it, so the page's next waits for that too. Asserted
+  // rather than printed: the page's transcript is at its review budget.
+  const ended = new Date(failing.clock.now + 40_000).toISOString();
+  failing.server.pull = {
+    ...recorded.failed,
+    etag: `${recorded.failed.etag}-readers`,
+    body: {
+      ...recorded.failed.body,
+      last_refresh: { ...recorded.failed.body.last_refresh, at: ended },
+    },
+  };
+  failing.clock.now += 60_000;
+  await failing.step("a window after its own ask it reads", async () => failing.fire());
+  assert(failing.askDelay() === null, "it asked within a window of the reader's attempt");
+  failing.clock.now += 40_000;
+  await failing.step("a window after the attempt it reads", async () => failing.fire());
+  assert(failing.askDelay() === 0, "it did not ask once that window had passed");
 
   // Served an older head of this pull request when a refresh found a newer one: the server
   // followed the head, as it follows a branch, so the page is on it and offers nothing.

@@ -183,6 +183,10 @@ async def _run_lane(
             if not due:
                 _record_outcome(lane, number, "skipped:current")
                 continue
+            if gh_budget.connectivity_would_defer():
+                _record_outcome(lane, number, "deferred:offline")
+                lane.queue.clear()
+                break
             with gh_budget.speculative():
                 admitted = gh_budget.admission(("core",), now=now)
                 if not admitted.admitted:

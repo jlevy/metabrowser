@@ -4298,8 +4298,8 @@ Right-placed companion surfaces belong to one of three explicit layout families:
     for key/value facets, `.section-heading` without a rule for drill-down lists),
     badge, actor identity, and weight from the shared design tokens, on `--bg` with
     whitespace separation and zero inter-section horizontal rules.
-    Empty read-only rail sections are omitted, and `Labels` stay canonically in
-    `.github-pull-header`.
+    Empty read-only rail sections are omitted, except one whose content has not been
+    read, which says so; `Labels` stay canonically in `.github-pull-header`.
   - **Narrow panes:** below the wide band, a collapsible metadata rail sits at the top
     of the body band (aligned to `--content-padding-x`) as a flat, borderless disclosure
     on `--bg` with `.section-disclosure-trigger` (no shaded box or duplicate native

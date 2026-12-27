@@ -36,6 +36,7 @@ from metabrowser.builtin_plugins.github.catalog_query import (
     query_pulls_catalog,
 )
 from metabrowser.builtin_plugins.github.gh import GhResponse
+from metabrowser.builtin_plugins.github.gh_lists import PullDataError
 from metabrowser.builtin_plugins.github.issue_catalog import (
     IssueCatalogState,
     issue_catalog_row,
@@ -811,6 +812,49 @@ def test_activity_issue_velocity_and_updates_issues_source(
         closed_items = [row for row in issue_items if row["kind"] == "issue-closed"]
         assert len(closed_items) > 0
         assert all(row.get("actor") is None for row in closed_items)
+
+
+def test_updates_issues_source_is_failed_once_a_refresh_failed_with_none_saved(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the Pull requests source is: with no issue saved, Issues are pending only until a
+    refresh of the catalog fails, and then failed with its outcome, signed out included."""
+    from metabrowser.builtin_plugins.github import activity
+    from metabrowser.updates.models import UpdatesScope, UpdatesWindow
+    from metabrowser.updates.registry import UpdateSourceRequest
+
+    now_s = int(FETCHED_AT.timestamp())
+    query = UpdateSourceRequest(
+        location=None,
+        repo_context=None,
+        window=UpdatesWindow.d30,
+        scope=UpdatesScope.all,
+        since_s=now_s - 86400,
+        until_s=None,
+        now_s=now_s,
+    )
+
+    def coverage() -> tuple[str, str | None]:
+        shared = activity._SharedUpdatesSnapshot(repository)  # pyright: ignore[reportPrivateUsage]
+        said = asyncio.run(activity.IssuesUpdateSource(shared).read(query)).coverage
+        return said.state, said.reason
+
+    assert coverage() == ("pending", "not_cached")
+    offline = {"stderr": "error connecting to api.github.com\n", "exit": 1}
+    signed_out = {"stdout": '{"hosts": {}}\n', "exit": 0}
+    for outcome, auth, api_failure in (
+        ("network_error", account(READER), offline),
+        ("not_logged_in", signed_out, None),
+    ):
+        answers = {"auth": auth, "api": {}, "api_failure": api_failure}
+        for key, value in install_fake_gh(tmp_path / outcome, answers).items():
+            monkeypatch.setenv(key, value)
+        with pytest.raises(PullDataError):
+            asyncio.run(refresh_issue_list(repository, "open"))
+        stamp = read_issue_list_refresh(repository.home, repository.slug, "all")
+        assert stamp is not None and stamp.outcome == outcome
+        assert read_issue_catalog(repository.home, repository.slug) is None
+        assert coverage() == ("failed", outcome)
 
 
 def test_quick_search_returns_has_issues_enabled_false_when_disabled(

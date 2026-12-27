@@ -1101,6 +1101,11 @@ instead of being dropped, and upgrades replace them atomically when pagination l
 completes; it asks for no patch or Git object, and the page triggers refreshes only
 while online after the selected Conversation paints and any metadata refresh settles.
 
+What is linked under Development comes from the timeline for a pull request, and for an
+issue from the read that enriches its record.
+Until that read is in, `describeMetadataRail` keeps the section and says the links are
+not fetched; with none it leaves the section out, as it does every empty one.
+
 ## Native Stacks
 
 `pull_stacks.py` keeps one optional `ProviderBlobStore` blob (`kind = 'repo_stacks'`)
@@ -1569,6 +1574,128 @@ null when nothing names it.
   on a recorded clock.
   The projections registered beside these sources, Git’s and the updates feed, have the
   shorter `PROJECTION_REQUEST_TIMEOUT_MS`.
+- **Work offline starts no Issues job.** In manual offline mode the Issues list and an
+  issue answer every ask `not_due`, a reader’s own included
+  (`gh_budget.connectivity_would_defer`), so a view that goes on asking leaves no
+  attempt behind that failed.
+  While `ConnectivityCoordinator` holds `api.github.com` offline, an automatic ask waits
+  for its next probe and a reader’s own goes through.
+  The issue prefetch lane drops its queue in both (`deferred:offline`).
+
+## Unanswered Requests
+
+The Issues list, an issue’s page, and a pull request’s Commits tab read their own routes
+instead of an object-store projection, so what a request of theirs that brings no answer
+means is decided in their controllers.
+
+- **What was not read is not said to be empty.** The Issues list
+  (`createIssuesController` in `issues-panel.js`, one for the `/issues` page and one for
+  the panel) counts a list, or says it has no issues, only from an answer that has one:
+  `matched` is null until then, since the zero the server sends beside no list is one
+  nobody counted, and a saved list that holds none of the issues GitHub counts, as when
+  the closed ones wait for the budget, says they are not saved yet, under a filter too.
+  What a filter matches among the saved issues is all it matches only once they are
+  every issue of the state GitHub counts (`fetched` against `total`), as for the Pulls
+  page’s filtered rows (`describeFilteredPulls`): until then `/issues` counts its
+  matches as a lower bound, `3+ matching issues`, and says that none fetched so far
+  match. A read that was refused, answered with an error, or never answered, and an ask
+  that could not start, are the model’s `error`. Both views say it as their operational
+  status with Retry, in the Pulls tab’s words, and the next request that is answered
+  clears it. What a read could not read is kept apart from it (`unread`), and only a read
+  that is answered, or clearing the saved data, clears that.
+  Retry reads again what was not read, and asks GitHub only as a first read’s answer
+  does; after any other failure it is the reader’s own ask.
+  Load more that brought no answer (`readMore`) is such a read: the rows and the cursor
+  stay, and the window after them is what Retry, and then the list itself, reads again.
+  Rows stay under a failure while they answer the chosen filter: those of another, whose
+  own read ended without an answer, are not shown under it until that read is answered,
+  whatever else is answered meanwhile.
+  Once a read has failed, a job the answer before it named is not taken to run until an
+  ask or a read is answered.
+  Clearing the saved data ends the list’s requests, which is no failure.
+  An issue’s page says that a read of it failed, with an issue to show or without, and
+  has one button, which reads again then and asks GitHub after a refresh that failed
+  (`remedy` in `describeIssue`). Its ask is answered with the issue as a read is, so it
+  replaces any read on its way and no read is sent while one is on its way.
+  The Commits tab (`mountPullCommitsView` in `pull-commits-view.js`) says whether its
+  read or its ask failed, and its Retry makes that request again.
+- **A route that raised is a request with no answer.** The dispatcher answers such a
+  route, and one that refuses with a 5xx, with HTTP 200 and a `plugin_error` body
+  ([Data Hooks](arch-plugin-system.md#data-hooks-and-plugin-files)). `routeStatus` in
+  `operational-requests.js` makes it a 500 for the views that go by the status: the
+  lists and what else sends through `request` in `pulls-panel.js`, an issue’s page, and
+  the Commits tab. A guide’s read rejects on it (`isPluginError`), and a pull request’s
+  and a stack’s page take only an answer of the shape they asked for.
+- **An unanswered read is read again, ever less often.** Every read of the list ends by
+  arming the next it waits for (`scheduleRead`), so a poll that failed does not end the
+  polling, and a list whose job ended meanwhile is current soon after the server can say
+  so. A read on its way holds the next one off, so no poll cuts off Load more.
+  Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS` (`nextReadMs` in
+  `operational-requests.js`): a server that cannot answer is met no more often than an
+  idle issue’s or pull request’s page reads one that can (`ISSUE_SLOW_POLL_MS`,
+  `SLOW_POLL_MS`), and is asked nothing until a read is answered.
+  An idle Issues list reads nothing at all.
+  An answer to anything, a reader’s Refresh included, starts the waits afresh, and Retry
+  makes the read the timer would have made.
+  A list nobody looks at, on a hidden page or behind another tab, reads nothing and
+  reads at once when it is looked at again.
+  An issue’s page puts its next read off by the same waits (`schedulePoll`). The Commits
+  tab reads by the same rule (its own `scheduleRead`), and reads a job until it ends:
+  past `QUICK_POLLS` reads, every `UNANSWERED_READ_MAX_MS`, for a job that fetches
+  GitHub’s pages can outlast them.
+- **An ask that brought nothing is made again in time.** A pull request’s page and an
+  issue’s page each ask by themselves for a record that has gone stale, and the Issues
+  list for the refresh it is owed: from its opening, and from its reader’s Refresh,
+  until an answer calls it current and names no failure (`refreshOwed`). Their envelopes
+  name no hold. `automatic-asks.js` is the one rule for when each asks again
+  (`nextAskAt`): a freshness window (`fresh_for_s`) after the later of its last ask and
+  the last attempt that failed, within which the server starts no other; after a rate
+  limit, once it lifts (`rateLimitLifts`); and after a failure only the reader can mend,
+  not before their own Refresh (`asksHeldUntil`). The list and an issue’s page leave to
+  their reader every failure the SDK’s policies pause a watch for
+  (`shouldPauseRefreshWatch`), a repository GitHub does not show among them.
+  Each decides it on a read that was answered, a `304` too, since an ask that failed may
+  leave nothing in the answer to change.
+  So nothing is sent because a request ended, a server that cannot answer is asked
+  nothing, and a first read that failed does not lose the first ask.
+  A list that goes stale once it has been current is its reader’s to refresh.
+  An issue’s page forgets its last ask once that has brought a current issue or another
+  revision of it, and asks at once for what goes stale after.
+  The events beside an issue (`loadTimeline`) that did not come, or came in part, are
+  asked for again on an answered read too, after the wait their answer names or a
+  window, and those on show stay until others are in.
+  `issue_timeline.py` says which failures time may mend (`_TIME_MENDS`). An issue that
+  is not saved is fetched by the page that opened it: an attempt that failed leaves the
+  next to the reader’s Fetch, as on a pull request’s page, and an ask that left no
+  attempt behind is made again.
+  The Commits tab asks by itself once for each head it shows, and an ask that failed
+  leaves the next to the reader’s Retry.
+- **A late answer undoes nothing.** The list has one read on its way at a time, each in
+  place of the one before (`activeRead`), so a poll never puts the first rows back over
+  those Load more has brought.
+  A read sent before an ask was answered, and answered after, knows of no job the ask
+  started and no failure it found: the list keeps what the read brought and reads again
+  (`answeredAsks`). An ask that started nothing leaves the rows Load more has brought.
+  An issue’s page lets such a read go, for the answer to its ask holds all a read’s
+  would. It too has one read on its way at a time (`inflight`) and arms the next at its
+  end, so a server slower than the page’s fast poll is waited for.
+- **Every request has a deadline that ends it.** The list’s views send theirs through
+  `issuesRequest`, under the plugin’s allowance for metadata
+  (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), and an issue’s page its
+  own through `issueRequest`, under the record’s (`RECORD_RESPONSE_TIMEOUT_MS`), each
+  with the body included.
+  The Commits tab’s (`COMMITS_RESPONSE_TIMEOUT_MS`) is longer, for the server may first
+  run Git to list a pull request it holds locally.
+  The deadline ends the request itself, so one the server never answers gives its
+  connection back, and what waits for its end goes on.
+
+`tests/dom/github-issues-unanswered-session.js`
+(`cli-ui-github-issues-unanswered.tryscript.md` and
+`cli-ui-github-issues-again.tryscript.md`),
+`tests/dom/github-issue-unanswered-session.js`
+(`cli-ui-github-issue-unanswered.tryscript.md`), and the part `unanswered` of
+`tests/dom/github-pull-commits-session.js` (`cli-ui-github-pull-commits.tryscript.md`)
+tell each case on a recorded clock.
 
 ## Background Prefetch
 

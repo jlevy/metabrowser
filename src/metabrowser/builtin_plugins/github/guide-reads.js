@@ -16,6 +16,8 @@
 // `GUIDE_KEPT_CHARS` holds every step of about four guides of that size, the oldest let go
 // first.
 
+import { isPluginError } from "./operational-requests.js";
+
 /** @typedef {import("./guided-review.js").Step} Step */
 /** @typedef {import("./guided-review.js").Refusal} Refusal */
 /** @typedef {import("./guided-review.js").GuideSubject} GuideSubject */
@@ -205,6 +207,9 @@ export function createGuideReads(options = {}) {
       const text = await response.text();
       /** @type {Step | Refusal} */
       const answer = JSON.parse(text);
+      if (isPluginError(answer)) {
+        throw new Error("Could not read the guide");
+      }
       if (
         asked === generation &&
         "step" in answer &&

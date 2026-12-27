@@ -201,6 +201,8 @@ The dispatcher awaits an `async def` handler and runs a synchronous one in Starl
 threadpool. An exception, or a response of status 500 or above, is logged and answered
 with a `plugin_error` JSON body instead of a server error, so one broken hook degrades
 its own view and nothing else.
+Its status is 200: `fetchPluginData` rejects on that body, and a view that fetches its
+hook itself has to check for it, or takes it for the data.
 
 `/plugin-static/<plugin>/<file>` serves the plugin’s directory through a traversal
 guard. The shell addresses those files under a stamp of the whole directory, which
