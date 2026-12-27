@@ -5,16 +5,17 @@ title: "Design system: standardize all chart and legend color swatches to square
 kind: task
 status: closed
 priority: 2
-version: 5
+version: 6
 labels: []
 dependencies: []
+parent_id: is-01m7wysf407hkpj5n35r533gzc
 child_order_hints:
   - is-01maw62kt7wxv5ezc2k7hkj1kd
   - is-01maw62mzccvcsmfgm76nw9vkm
   - is-01maw62p8gmmvzjm59w6tfc5z0
 review: null
 created_at: 2026-12-27T16:12:34.174Z
-updated_at: 2026-12-27T23:01:15.835Z
+updated_at: 2026-12-27T23:31:59.196Z
 closed_at: 2026-12-27T23:01:15.835Z
 close_reason: "Merged PR #1263 into main"
 resolution: null

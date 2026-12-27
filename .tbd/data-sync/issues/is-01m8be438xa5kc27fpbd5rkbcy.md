@@ -5,7 +5,7 @@ title: "Merge readiness: show whether a pull request is ready to merge as plainl
 kind: epic
 status: in_progress
 priority: 2
-version: 14
+version: 16
 spec_path: docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md
 refs:
   - kind: pr
@@ -29,6 +29,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/886
     at: 2026-11-26T17:00:09.396Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1259
+    at: 2026-12-27T23:33:46.636Z
 labels:
   - linear
   - Feature
@@ -38,8 +41,9 @@ child_order_hints:
   - is-01m8be45aq589e23647qn19ee1
   - is-01m8bmw4sdejvn3fx7tjgeyvpz
   - is-01m8d413gfpdf9pqaxbtzvr529
+  - is-01maw1ja3jvgrx8pge5f5z3kft
 created_at: 2026-11-26T08:04:02.970Z
-updated_at: 2026-11-26T23:46:08.014Z
+updated_at: 2026-12-27T23:33:46.638Z
 extensions:
   linear:
     id: cdbe63d3-7e97-4a12-b62d-a72c900972ef

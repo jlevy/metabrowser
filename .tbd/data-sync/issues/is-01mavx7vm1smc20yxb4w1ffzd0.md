@@ -5,14 +5,15 @@ title: "Flake: test_flaky_final_failure_reports_transient_fault_to_diagnostic_pr
 kind: bug
 status: closed
 priority: 2
-version: 3
+version: 4
 labels: []
 dependencies: []
+parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 child_order_hints:
   - is-01maw8n6tw9af4cb0cnbp2hky1
 review: null
 created_at: 2026-12-27T14:07:29.408Z
-updated_at: 2026-12-27T17:52:16.923Z
+updated_at: 2026-12-27T23:33:35.568Z
 closed_at: 2026-12-27T17:52:16.923Z
 close_reason: "Fixed and merged into main via PR #1264 (1e09bb5a0)"
 resolution: null

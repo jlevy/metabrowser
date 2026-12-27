@@ -5,7 +5,7 @@ title: Event log and observability
 kind: epic
 status: open
 priority: 2
-version: 15
+version: 18
 spec_path: docs/project/specs/active/plan-2026-11-19-structured-event-log.md
 refs:
   - kind: pr
@@ -23,6 +23,15 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/634
     at: 2026-11-20T19:14:56.031Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1242
+    at: 2026-12-27T23:33:38.338Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1262
+    at: 2026-12-27T23:33:40.639Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1260
+    at: 2026-12-27T23:33:41.706Z
 labels:
   - linear
   - Feature
@@ -39,7 +48,7 @@ child_order_hints:
   - is-01maw3ymth3fesjvn8ma0z07e2
   - is-01maw3zj95hgk9btv14k05v21v
 created_at: 2026-11-20T17:06:39.418Z
-updated_at: 2026-12-27T16:05:17.731Z
+updated_at: 2026-12-27T23:33:41.707Z
 extensions:
   linear:
     id: 24bfdddd-9196-48e4-b996-08dc29d126cb

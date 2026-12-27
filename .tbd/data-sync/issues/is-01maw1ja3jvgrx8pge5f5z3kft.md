@@ -5,16 +5,18 @@ title: PR readiness reports 'Checks failing' when superseded cancelled workflow 
 kind: bug
 status: closed
 priority: 2
-version: 5
+version: 6
+spec_path: docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md
 labels: []
 dependencies: []
+parent_id: is-01m8be438xa5kc27fpbd5rkbcy
 child_order_hints:
   - is-01maw4y6qbgpz5m1jan2x0kvq0
   - is-01maw4y7ty0byezryt9htvr707
   - is-01maw4y8taqmz9zm5gb0pqsg4d
 review: null
 created_at: 2026-12-27T15:23:06.224Z
-updated_at: 2026-12-27T18:02:14.555Z
+updated_at: 2026-12-27T23:32:47.591Z
 closed_at: 2026-12-27T18:02:14.555Z
 close_reason: "Fixed, reviewed, verified, and merged into main via PR #1259 (7958225e8)"
 resolution: null

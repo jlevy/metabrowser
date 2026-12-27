@@ -5,8 +5,12 @@ title: "Epic: instant transitions and stable layout for the native app"
 kind: epic
 status: open
 priority: 1
-version: 98
+version: 99
 spec_path: docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1265
+    at: 2026-12-27T23:33:45.931Z
 labels:
   - Improvement
 dependencies: []
@@ -98,7 +102,7 @@ child_order_hints:
   - is-01m7pfyp9qqhp6cg721a6cqp7r
   - is-01maw5n6q1f7qt1ar0mqrbhswn
 created_at: 2026-11-12T05:46:57.364Z
-updated_at: 2026-12-27T16:34:35.360Z
+updated_at: 2026-12-27T23:33:45.932Z
 extensions:
   linear:
     id: 57ee4dd2-2bff-4f11-b020-ab1f399ec740

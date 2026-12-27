@@ -5,9 +5,10 @@ title: Nav header layout (repo/info/gear left, refresh/cloud right) and consiste
 kind: task
 status: closed
 priority: 2
-version: 8
+version: 9
 labels: []
 dependencies: []
+parent_id: is-01m7wysf407hkpj5n35r533gzc
 child_order_hints:
   - is-01maw4qrxhc6av1nvzg0et6nb6
   - is-01maw4qsjehmysrwgngyfkv7e6
@@ -17,7 +18,7 @@ child_order_hints:
   - is-01maw4qwmfaccbr3nkknns9xgr
 review: null
 created_at: 2026-12-27T15:24:59.850Z
-updated_at: 2026-12-27T23:13:59.523Z
+updated_at: 2026-12-27T23:31:45.814Z
 closed_at: 2026-12-27T23:13:59.523Z
 close_reason: "Merged PR #1260 into main"
 resolution: null
