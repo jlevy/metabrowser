@@ -41,7 +41,7 @@ buckets (`ACTIVITY_WINDOW_S` and `ACTIVITY_BUCKET_S` in `event_log.py`) with zer
 subprocesses and zero disk scans.
 `GET /api/event-log/view/{timeline,slowest,kinds,errors}` serves the four structured
 event-log views over the active segment plus live in-memory open spans, with optional
-`filter=network` scoping.
+`filter=network` scoping or multi-category `traffic=api,git_sync,local,link` filtering.
 
 ## Test: plain folder health is online and excludes self-observation
 
@@ -85,7 +85,8 @@ status: 200
     "rate_window_s": 10,
     "window_s": 120,
     "in_flight": {
-      "upstream": 0,
+      "api": 0,
+      "git_sync": 0,
       "local": 0,
       "names": []
     },
@@ -95,23 +96,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -123,23 +112,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -151,23 +128,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -179,23 +144,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -207,23 +160,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -235,12 +176,6 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
@@ -249,9 +184,99 @@ status: 200
         0,
         0,
         0,
+        0,
         0
       ],
       [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
         0,
         0,
         0,
@@ -311,7 +336,8 @@ status: 200
     "rate_window_s": 10,
     "window_s": 120,
     "in_flight": {
-      "upstream": 0,
+      "api": 0,
+      "git_sync": 0,
       "local": 0,
       "names": []
     },
@@ -321,23 +347,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -349,23 +363,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -377,23 +379,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -405,23 +395,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -433,23 +411,11 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
       [
         0,
-        0,
-        0,
-        0,
-        0
-      ],
-      [
         0,
         0,
         0,
@@ -461,12 +427,6 @@ status: 200
         0,
         0,
         0,
-        0
-      ],
-      [
-        0,
-        0,
-        0,
         0,
         0
       ],
@@ -475,9 +435,99 @@ status: 200
         0,
         0,
         0,
+        0,
         0
       ],
       [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
         0,
         0,
         0,
@@ -521,7 +571,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -564,6 +621,7 @@ status: 200
       "type": "span",
       "key": "4242:8",
       "kind": "job",
+      "traffic": "api",
       "name": "mirror_refresh.MirrorSession._pull_job",
       "start_ms": 0.0,
       "dur_ms": 15045.2,
@@ -588,6 +646,7 @@ status: 200
       "type": "span",
       "key": "4242:12",
       "kind": "job",
+      "traffic": "local",
       "name": "comparison_cache.manifest",
       "start_ms": 35756.0,
       "dur_ms": null,
@@ -637,7 +696,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -693,6 +759,7 @@ status: 200
       "type": "span",
       "key": "4242:12",
       "kind": "job",
+      "traffic": "local",
       "name": "comparison_cache.manifest",
       "start_ms": 35756.0,
       "dur_ms": null,
@@ -713,6 +780,7 @@ status: 200
       "type": "span",
       "key": "4242:8",
       "kind": "job",
+      "traffic": "api",
       "name": "mirror_refresh.MirrorSession._pull_job",
       "start_ms": 0.0,
       "dur_ms": 15045.2,
@@ -762,7 +830,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -918,7 +993,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1024,6 +1106,7 @@ status: 200
         "type": "span",
         "key": "4242:12",
         "kind": "job",
+        "traffic": "local",
         "name": "comparison_cache.manifest",
         "start_ms": 35756.0,
         "dur_ms": null,
@@ -1045,6 +1128,111 @@ status: 200
   "not_failures": {},
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "filter": "network"
+}
+? 0
+```
+
+```console
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/view/timeline?traffic=api&limit=2' -C plainroot
+api: /api/event-log/view/timeline?traffic=api&limit=2
+status: 200
+{
+  "view": "timeline",
+  "log": {
+    "schema_version": 1,
+    "kinds": [
+      "request",
+      "job",
+      "subprocess",
+      "browser",
+      "lifecycle",
+      "loop",
+      "probe",
+      "connectivity"
+    ],
+    "outcomes": [
+      "ok",
+      "failed",
+      "timeout",
+      "cancelled",
+      "abandoned",
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
+    "edges_ms": [
+      1.0,
+      10.0,
+      100.0,
+      500.0,
+      2000.0,
+      10000.0
+    ],
+    "bytes": 3130,
+    "records": 13,
+    "skipped": 2,
+    "spans": 2,
+    "unfinished": 0,
+    "started": "2026-11-19T21:02:34.756Z",
+    "ended": "2026-11-19T21:03:40.515Z",
+    "extent_ms": 65759.0,
+    "pids": [
+      4242
+    ],
+    "continues": false
+  },
+  "query": {
+    "kind": [],
+    "outcome": [],
+    "name": null,
+    "client": null,
+    "cause": null,
+    "min_ms": null
+  },
+  "order": "oldest",
+  "parent": null,
+  "total": 1,
+  "offset": 0,
+  "limit": 2,
+  "max_limit": 1000,
+  "has_more": false,
+  "rows": [
+    {
+      "type": "span",
+      "key": "4242:8",
+      "kind": "job",
+      "traffic": "api",
+      "name": "mirror_refresh.MirrorSession._pull_job",
+      "start_ms": 0.0,
+      "dur_ms": 15045.2,
+      "outcome": "failed",
+      "state": "ended",
+      "client": null,
+      "pid": 4242,
+      "span": 8,
+      "parent": null,
+      "attrs": {
+        "key": "demo:pull/615",
+        "network": false,
+        "failure": "network_error",
+        "failure_message": "gh did not answer within 15 s"
+      },
+      "elapsed_ms": 15045.2,
+      "children": 1,
+      "below": 1,
+      "matched": true
+    }
+  ],
+  "file": "events-20261119T210201Z-p4242-000.jsonl",
+  "filter": "all",
+  "traffic": [
+    "api"
+  ]
 }
 ? 0
 ```

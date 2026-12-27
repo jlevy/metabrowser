@@ -42,7 +42,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
@@ -210,6 +210,11 @@ class Table:
     # The marks and reports, by key, as ``spans`` holds the spans: a row of the timeline is
     # found by its key whichever it is.
     points: dict[str, Item] = field(default_factory=dict[str, Item])
+    # Provider-agnostic traffic category per item key (computed from ``classify_traffic``,
+    # with parent ``job`` spans inheriting remote child traffic when not tagged explicitly).
+    traffic: dict[str, event_log.TrafficCategory] = field(
+        default_factory=dict[str, event_log.TrafficCategory]
+    )
 
     def elapsed_ms(self, item: Item) -> float | None:
         """How long *item* took, or, for an unfinished span, how long it had run when
@@ -381,6 +386,44 @@ def build_table(data: bytes) -> Table:
     )
 
 
+def _compute_traffic(
+    ordered: list[Item],
+    spans: dict[str, Item],
+    children: dict[str | None, list[Item]],
+    depth: dict[str, int],
+) -> dict[str, event_log.TrafficCategory]:
+    """Compute semantic traffic categories for every item in a table.
+
+    Uses :func:`event_log.classify_traffic` as the single source of truth. A ``job`` span
+    whose own classification is ``"local"`` (no explicit ``attrs["traffic"]`` or
+    ``attrs["service"]``) inherits remote traffic from its children bottom-up so parent
+    refresh jobs wrapping ``gh`` (``"api"``) or ``git fetch`` (``"git_sync"``) carry the
+    exact category of the remote work they drive.
+    """
+
+    traffic: dict[str, event_log.TrafficCategory] = {
+        item.key: event_log.classify_traffic(item.kind, item.name, item.attrs) for item in ordered
+    }
+    for span in sorted(spans.values(), key=lambda s: depth.get(s.key, 0), reverse=True):
+        if span.kind != "job":
+            continue
+        if "traffic" in span.attrs:
+            continue
+        service = span.attrs.get("service")
+        if isinstance(service, str) and service:
+            continue
+        child_remote = {
+            traffic[child.key]
+            for child in children.get(span.key, ())
+            if traffic.get(child.key) in ("api", "git_sync")
+        }
+        if "api" in child_remote:
+            traffic[span.key] = "api"
+        elif "git_sync" in child_remote:
+            traffic[span.key] = "git_sync"
+    return traffic
+
+
 def _link(
     span_items: list[Item],
     points: list[Item],
@@ -410,10 +453,12 @@ def _link(
     children: dict[str | None, list[Item]] = defaultdict(list)
     for item in ordered:
         children[item.parent_key].append(item)
+    children_dict = dict(children)
+    traffic = _compute_traffic(ordered, spans, children_dict, depth)
     return Table(
         ordered,
         spans,
-        dict(children),
+        children_dict,
         records,
         skipped,
         first,
@@ -422,6 +467,7 @@ def _link(
         size,
         depth,
         {point.key: point for point in points},
+        traffic,
     )
 
 
@@ -439,80 +485,36 @@ def _is_network_browser_report(item: Item) -> bool:
     return item.outcome in FAILURE_OUTCOMES or item.event == "open" or item.name.startswith("wait ")
 
 
-def _is_network_item(item: Item, network_ancestors: set[str]) -> bool:
-    """Whether *item* belongs in the ``filter=network`` view."""
+def _clone_item(item: Item) -> Item:
+    return Item(
+        type=item.type,
+        key=item.key,
+        kind=item.kind,
+        name=item.name,
+        start=item.start,
+        pid=item.pid,
+        line=item.line,
+        event=item.event,
+        span=item.span,
+        parent=item.parent,
+        client=item.client,
+        dur_ms=item.dur_ms,
+        outcome=item.outcome,
+        attrs=dict(item.attrs),
+        opens=item.opens,
+        ended=item.ended,
+        parent_key=None,
+        orphan=False,
+        record=item.record,
+        start_rank=item.start_rank,
+    )
 
-    if item.kind in ALWAYS_NETWORK_KINDS:
-        return True
-    if item.kind == "subprocess":
-        return event_log.is_network_subprocess(item.name, item.attrs)
-    if item.kind == "job":
-        return (
-            event_log.is_network_job(item.name, item.attrs)
-            or item.key in network_ancestors
-            or item.outcome in FAILURE_OUTCOMES
-            or item.unfinished
-        )
-    if item.kind == "browser":
-        return _is_network_browser_report(item)
-    if item.kind == "request":
-        return item.outcome in FAILURE_OUTCOMES or item.unfinished
-    return False
 
-
-def filter_network(table: Table) -> Table:
-    """Return a derived table keeping upstream/network activity and failed/unfinished work.
-
-    Uses :func:`event_log.is_network_subprocess` and :func:`event_log.is_network_job` so
-    local ``git`` CLI subprocesses (``git diff``, ``git rev-parse``, ``git cat-file``,
-    etc.), healthy local background jobs (``git.pulse_prepare``, ``file_ages.read``,
-    ``comparison_cache.manifest``), and local browser UI freezes are excluded while any
-    job wrapping an upstream subprocess or probe stays nested cleanly.
-
-    Preserves parent-child nesting among the kept spans without mutating *table*. A span
-    whose parent was an ordinary ``ok`` request becomes a normal root rather than an orphan.
-    """
-
-    # Any ancestor span above a probe, connectivity event, or upstream subprocess stays
-    # kept if it is a job so ad-hoc wrappers around gh/git fetch keep their nesting.
-    network_ancestors: set[str] = set()
-    for item in table.items:
-        if item.kind in ALWAYS_NETWORK_KINDS or (
-            item.kind == "subprocess" and event_log.is_network_subprocess(item.name, item.attrs)
-        ):
-            above = item.parent_key
-            while above is not None and above not in network_ancestors:
-                network_ancestors.add(above)
-                parent = table.spans.get(above)
-                above = parent.parent_key if parent is not None else None
-
+def _derive_table(table: Table, kept_items: list[Item]) -> Table:
     kept_spans: dict[str, Item] = {}
     kept_points: list[Item] = []
-    for item in table.items:
-        if not _is_network_item(item, network_ancestors):
-            continue
-        cloned = Item(
-            type=item.type,
-            key=item.key,
-            kind=item.kind,
-            name=item.name,
-            start=item.start,
-            pid=item.pid,
-            line=item.line,
-            event=item.event,
-            span=item.span,
-            parent=item.parent,
-            client=item.client,
-            dur_ms=item.dur_ms,
-            outcome=item.outcome,
-            attrs=dict(item.attrs),
-            opens=item.opens,
-            ended=item.ended,
-            parent_key=None,
-            orphan=False,
-            record=item.record,
-            start_rank=item.start_rank,
-        )
+    for item in kept_items:
+        cloned = _clone_item(item)
         if cloned.type == "span":
             kept_spans[cloned.key] = cloned
         else:
@@ -533,6 +535,102 @@ def filter_network(table: Table) -> Table:
         size=table.size,
         mark_orphans=False,
     )
+
+
+def _is_network_item(table: Table, item: Item, network_ancestors: set[str]) -> bool:
+    """Whether *item* belongs in the ``filter=network`` view."""
+
+    traffic = table.traffic.get(item.key) or event_log.classify_traffic(
+        item.kind, item.name, item.attrs
+    )
+    if traffic in ("api", "git_sync", "link"):
+        return True
+    if item.kind == "job":
+        return (
+            event_log.is_network_job(item.name, item.attrs)
+            or item.key in network_ancestors
+            or item.outcome in FAILURE_OUTCOMES
+            or item.unfinished
+        )
+    if item.kind == "browser":
+        return _is_network_browser_report(item)
+    if item.kind == "request":
+        return item.outcome in FAILURE_OUTCOMES or item.unfinished
+    return False
+
+
+def filter_network(table: Table) -> Table:
+    """Return a derived table keeping remote traffic (``api``, ``git_sync``, ``link``)
+    and failed/unfinished work.
+
+    Uses :func:`event_log.classify_traffic` and :func:`event_log.is_network_job` so local
+    ``git`` CLI subprocesses (``git diff``, ``git rev-parse``, ``git cat-file``, etc.),
+    healthy local background jobs (``git.pulse_prepare``, ``file_ages.read``,
+    ``comparison_cache.manifest``), and local browser UI freezes are excluded while any
+    job wrapping remote work or a probe stays nested cleanly.
+
+    Preserves parent-child nesting among the kept spans without mutating *table*. A span
+    whose parent was an ordinary ``ok`` request becomes a normal root rather than an orphan.
+    """
+
+    network_ancestors: set[str] = set()
+    for item in table.items:
+        traffic = table.traffic.get(item.key) or event_log.classify_traffic(
+            item.kind, item.name, item.attrs
+        )
+        if traffic in ("api", "git_sync", "link"):
+            above = item.parent_key
+            while above is not None and above not in network_ancestors:
+                network_ancestors.add(above)
+                parent = table.spans.get(above)
+                above = parent.parent_key if parent is not None else None
+
+    kept = [item for item in table.items if _is_network_item(table, item, network_ancestors)]
+    return _derive_table(table, kept)
+
+
+def filter_traffic(table: Table, categories: tuple[str, ...]) -> Table:
+    """Return a derived table restricted to the requested provider-agnostic *categories*.
+
+    Automatically includes ``"link"`` (``probe`` and ``connectivity`` transitions) whenever
+    any remote category (``"api"`` or ``"git_sync"``) is selected so users see *why* remote
+    traffic paused or resumed. Preserves nesting under parent ``job`` spans that wrap kept
+    work without pulling in healthy local HTTP request wrappers when ``"local"`` is off.
+    """
+
+    if not categories:
+        return table
+    selected = frozenset(categories)
+    remote_selected = bool(selected & {"api", "git_sync"})
+    effective = selected | ({"link"} if remote_selected else frozenset())
+    if effective >= frozenset(event_log.TRAFFIC_CATEGORIES):
+        return table
+
+    # Keep parent ``job`` spans wrapping matching remote/link children so nesting holds.
+    job_ancestors: set[str] = set()
+    for item in table.items:
+        traffic = table.traffic.get(item.key) or event_log.classify_traffic(
+            item.kind, item.name, item.attrs
+        )
+        if traffic not in effective:
+            continue
+        above = item.parent_key
+        while above is not None and above not in job_ancestors:
+            parent = table.spans.get(above)
+            if parent is None:
+                break
+            if parent.kind == "job":
+                job_ancestors.add(above)
+            above = parent.parent_key
+
+    kept: list[Item] = []
+    for item in table.items:
+        traffic = table.traffic.get(item.key) or event_log.classify_traffic(
+            item.kind, item.name, item.attrs
+        )
+        if traffic in effective or (item.kind == "job" and item.key in job_ancestors):
+            kept.append(item)
+    return _derive_table(table, kept)
 
 
 def _break_circles(span_items: list[Item], spans: dict[str, Item]) -> None:
@@ -595,18 +693,27 @@ def remember(identity: str, fingerprint: str, table: Table) -> None:
 # ── Filters and rows ─────────────────────────────────────────────────────────────────
 
 
+# Status filter choices offered by the event-log views: every terminal record outcome plus
+# ``in_progress`` for genuinely unfinished spans (``state == "unfinished"``, ``outcome is None``)
+# and still-open browser reports (``type == "report"``, ``event == "open"``).
+VIEW_OUTCOMES: Final[tuple[str, ...]] = (*event_log.OUTCOMES, "in_progress")
+
+
 def parse_filter(params: dict[str, str]) -> Query:
-    """The filters among *params*, as ``/api/event-log`` takes them, or a ``ViewError``."""
+    """The filters among *params*, as ``/api/event-log`` takes them (plus ``in_progress``
+    for unfinished spans and open browser reports), or a ``ViewError``."""
 
     filters = {
-        key: params[key]
-        for key in ("kind", "outcome", "name", "client", "cause", "min_ms")
-        if key in params
+        key: params[key] for key in ("kind", "name", "client", "cause", "min_ms") if key in params
     }
     try:
-        return parse_query(filters)
+        query = parse_query(filters)
+        outcomes = choices(params.get("outcome"), VIEW_OUTCOMES, "outcome")
     except QueryError as exc:
         raise ViewError(str(exc), "invalid_query") from exc
+    if not outcomes:
+        return query
+    return replace(query, outcomes=outcomes)
 
 
 def describe_filter(query: Query) -> dict[str, Any]:
@@ -631,12 +738,21 @@ def _filtering(query: Query) -> bool:
     )
 
 
+def _effective_status(item: Item) -> str | None:
+    """Status filter value for *item*: ``"in_progress"`` for genuinely unfinished spans
+    and still-open browser reports (``outcome is None``), otherwise its terminal ``outcome``."""
+
+    if item.unfinished or (item.type == "report" and item.event == "open"):
+        return "in_progress"
+    return item.outcome
+
+
 def _matches(query: Query, table: Table, item: Item) -> bool:
     return query.matches(
         {
             "kind": item.kind,
             "name": item.name,
-            "outcome": item.outcome,
+            "outcome": _effective_status(item),
             "client": item.client,
             "attrs": item.attrs,
             "dur_ms": table.elapsed_ms(item),
@@ -653,10 +769,16 @@ def _state(item: Item) -> str:
 def _row(table: Table, item: Item) -> dict[str, Any]:
     """*item* as the answers carry it."""
 
+    traffic = table.traffic.get(item.key) or event_log.classify_traffic(
+        item.kind, item.name, item.attrs
+    )
+    provider = event_log.classify_provider(item.kind, item.name, item.attrs)
     row: dict[str, Any] = {
         "type": item.type,
         "key": item.key,
         "kind": item.kind,
+        "traffic": traffic,
+        **({"provider": provider} if provider is not None else {}),
         "name": item.name,
         "start_ms": table.offset_ms(item),
         "dur_ms": item.dur_ms,
@@ -699,9 +821,11 @@ def log_summary(table: Table) -> dict[str, Any]:
 
     return {
         "schema_version": event_log.SCHEMA_VERSION,
-        # The words a filter chooses among: the writer's, so a page names none of its own.
+        # The words a filter chooses among: the writer's, plus ``in_progress`` for
+        # genuinely unfinished spans and open browser reports, so a page names none of its own.
         "kinds": list(event_log.KINDS),
-        "outcomes": list(event_log.OUTCOMES),
+        "outcomes": list(VIEW_OUTCOMES),
+        "traffic": list(event_log.TRAFFIC_CATEGORIES),
         # Where the distribution of times is cut, which the page offers as the least times.
         "edges_ms": list(LATENCY_EDGES_MS),
         "bytes": table.size,
@@ -1102,6 +1226,15 @@ def parse_kinds(raw: str | None) -> tuple[str, ...]:
         raise ViewError(str(exc), "invalid_query") from exc
 
 
+def parse_traffic(raw: str | None) -> tuple[str, ...]:
+    """The traffic categories in a comma-separated list, or a ``ViewError``."""
+
+    try:
+        return choices(raw, event_log.TRAFFIC_CATEGORIES, "traffic")
+    except QueryError as exc:
+        raise ViewError(str(exc), "invalid_query") from exc
+
+
 def parse_page(params: dict[str, str], *, default_limit: int) -> tuple[int, int]:
     """``(offset, limit)`` from *params*."""
 
@@ -1117,6 +1250,7 @@ __all__ = [
     "MAX_TABLES_KEPT",
     "MAX_VIEW_BYTES",
     "ORDERS",
+    "VIEW_OUTCOMES",
     "Item",
     "Table",
     "ViewError",
@@ -1125,11 +1259,13 @@ __all__ = [
     "describe_filter",
     "errors",
     "filter_network",
+    "filter_traffic",
     "log_summary",
     "parse_filter",
     "parse_kinds",
     "parse_order",
     "parse_page",
+    "parse_traffic",
     "remember",
     "remembered",
     "slowest",

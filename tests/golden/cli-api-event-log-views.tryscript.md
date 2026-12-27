@@ -208,7 +208,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -251,6 +258,7 @@ status: 200
       "type": "span",
       "key": "7007:22",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 29899.4,
       "dur_ms": 3.6,
@@ -275,6 +283,7 @@ status: 200
       "type": "report",
       "key": "7007@29",
       "kind": "browser",
+      "traffic": "local",
       "name": "wait githubPull:diffSummary",
       "start_ms": 29900.0,
       "dur_ms": 10000.0,
@@ -328,7 +337,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -371,6 +387,8 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
@@ -404,6 +422,7 @@ status: 200
       "type": "span",
       "key": "7007:25",
       "kind": "probe",
+      "traffic": "link",
       "name": "probe api.github.com:443",
       "start_ms": 59919.8,
       "dur_ms": 2031.2,
@@ -472,7 +491,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -520,6 +546,7 @@ status: 200
       "type": "span",
       "key": "7007:22",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 29899.4,
       "dur_ms": 3.6,
@@ -544,6 +571,7 @@ status: 200
       "type": "span",
       "key": "7007:38",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 119899.1,
       "dur_ms": 2.9,
@@ -597,7 +625,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -653,6 +688,7 @@ status: 200
       "type": "report",
       "key": "7007@41",
       "kind": "browser",
+      "traffic": "local",
       "name": "wait githubPull:diffSummary",
       "start_ms": 29900.0,
       "dur_ms": 32100.0,
@@ -677,6 +713,7 @@ status: 200
       "type": "span",
       "key": "7007:23",
       "kind": "job",
+      "traffic": "api",
       "name": "mirror_refresh.MirrorSession._pull_job",
       "start_ms": 29901.0,
       "dur_ms": 32050.0,
@@ -707,6 +744,8 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
@@ -774,7 +813,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -832,6 +878,8 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
@@ -874,6 +922,8 @@ status: 200
       "type": "span",
       "key": "7007:46",
       "kind": "subprocess",
+      "traffic": "local",
+      "provider": "git",
       "name": "git diff-tree",
       "start_ms": 199930.0,
       "dur_ms": null,
@@ -939,7 +989,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1140,7 +1197,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1367,6 +1431,7 @@ status: 200
         "type": "span",
         "key": "7007:45",
         "kind": "job",
+        "traffic": "local",
         "name": "comparison_cache.manifest",
         "start_ms": 199910.0,
         "dur_ms": null,
@@ -1393,6 +1458,8 @@ status: 200
         "type": "span",
         "key": "7007:46",
         "kind": "subprocess",
+        "traffic": "local",
+        "provider": "git",
         "name": "git diff-tree",
         "start_ms": 199930.0,
         "dur_ms": null,
@@ -1464,7 +1531,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1540,7 +1614,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1583,6 +1664,7 @@ status: 200
       "type": "report",
       "key": "7007@57",
       "kind": "browser",
+      "traffic": "local",
       "name": "fetch GET /api/plugin/github/pull-comparison",
       "start_ms": 199900.0,
       "dur_ms": 30000.0,
@@ -1652,7 +1734,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1697,6 +1786,7 @@ status: 200
       "type": "span",
       "key": "7007:1",
       "kind": "request",
+      "traffic": "local",
       "name": "GET /view/",
       "start_ms": 899.2,
       "dur_ms": 11.8,
@@ -1728,91 +1818,12 @@ status: 200
 ```
 
 ```console
-$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999' -C root
-api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999
-status: 200
-{
-  "view": "timeline",
-  "log": {
-    "schema_version": 1,
-    "kinds": [
-      "request",
-      "job",
-      "subprocess",
-      "browser",
-      "lifecycle",
-      "loop",
-      "probe",
-      "connectivity"
-    ],
-    "outcomes": [
-      "ok",
-      "failed",
-      "timeout",
-      "cancelled",
-      "abandoned",
-      "never_completed"
-    ],
-    "edges_ms": [
-      1.0,
-      10.0,
-      100.0,
-      500.0,
-      2000.0,
-      10000.0
-    ],
-    "bytes": 14917,
-    "records": 58,
-    "skipped": 2,
-    "spans": 46,
-    "unfinished": 2,
-    "started": "2026-11-19T22:00:00.100Z",
-    "ended": "2026-11-19T22:03:50.003Z",
-    "extent_ms": 229903.0,
-    "pids": [
-      7007
-    ],
-    "continues": false
-  },
-  "query": {
-    "kind": [],
-    "outcome": [],
-    "name": null,
-    "client": null,
-    "cause": null,
-    "min_ms": null
-  },
-  "order": "oldest",
-  "parent": null,
-  "total": 44,
-  "offset": 0,
-  "limit": 1,
-  "max_limit": 1000,
-  "has_more": true,
-  "rows": [
-    {
-      "type": "mark",
-      "key": "7007@1",
-      "kind": "lifecycle",
-      "name": "server.start",
-      "start_ms": 0.0,
-      "dur_ms": null,
-      "outcome": null,
-      "state": "mark",
-      "client": null,
-      "pid": 7007,
-      "span": null,
-      "parent": null,
-      "attrs": {
-        "served": "https://github.com/octo/demo",
-        "version": "0.13.0"
-      },
-      "elapsed_ms": null,
-      "children": 0,
-      "below": 0,
-      "matched": true
-    }
-  ],
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999' -C root > focus-missing.txt
+? 0
+```
+
+```console
+$ sed -n '/^  "focus":/,$p' focus-missing.txt
   "focus": {
     "key": "7007:999",
     "found": false,

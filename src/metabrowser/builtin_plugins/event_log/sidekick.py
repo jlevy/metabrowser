@@ -164,14 +164,19 @@ def _check(params: dict[str, str], allowed: set[str]) -> None:
         raise views.ViewError(f"unknown parameter {', '.join(unknown)}", "invalid_query")
 
 
-_FILTERS = {"kind", "outcome", "name", "client", "cause", "min_ms"}
+_FILTERS = {"kind", "outcome", "name", "client", "cause", "min_ms", "traffic"}
+
+
+def _scoped(table: views.Table, params: dict[str, str]) -> views.Table:
+    traffic = views.parse_traffic(params.get("traffic"))
+    return views.filter_traffic(table, traffic) if traffic else table
 
 
 def _timeline(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
     _check(params, _FILTERS | {"parent", "offset", "limit", "order", "focus"})
     offset, limit = views.parse_page(params, default_limit=views.DEFAULT_TIMELINE_ROWS)
     return views.timeline(
-        table,
+        _scoped(table, params),
         views.parse_filter(params),
         parent=params.get("parent") or None,
         offset=offset,
@@ -184,17 +189,17 @@ def _timeline(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
 def _slowest(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
     _check(params, _FILTERS | {"limit"})
     _, limit = views.parse_page(params, default_limit=views.DEFAULT_SLOWEST_ROWS)
-    return views.slowest(table, views.parse_filter(params), limit=limit)
+    return views.slowest(_scoped(table, params), views.parse_filter(params), limit=limit)
 
 
 def _kinds(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
     _check(params, _FILTERS)
-    return views.by_kind(table, views.parse_filter(params))
+    return views.by_kind(_scoped(table, params), views.parse_filter(params))
 
 
 def _errors(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
-    _check(params, {"kind"})
-    return views.errors(table, views.parse_kinds(params.get("kind")))
+    _check(params, {"kind", "traffic"})
+    return views.errors(_scoped(table, params), views.parse_kinds(params.get("kind")))
 
 
 async def timeline_handler(request: Request) -> JSONResponse:

@@ -218,11 +218,12 @@ function healthAnswer() {
       bucket_s: 1,
       window_s: 30,
       in_flight: {
-        upstream: hasLateWait ? 1 : 0,
+        api: hasLateWait ? 1 : 0,
+        git_sync: 0,
         local: 0,
         names: hasLateWait ? ["diff-summary"] : [],
       },
-      buckets: [[1, 0, 1, 2048, 256]],
+      buckets: [[1, 0, 0, 1, 2048, 256]],
     },
     event_log: { state: "ready", summary: "Recording activity events." },
   };

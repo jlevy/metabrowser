@@ -17,7 +17,7 @@ one headless Chrome page via ``tests/dom/connectivity-chrome.mjs`` across three 
    clamping (210 px), status badge + ``Work offline`` paired cleanly at the top (no
    redundant ``Check now`` button), ``Timeline`` first tab, full-width 24-bar meter (5 s
    default buckets: 23 gliding history bars + 1 unboxed regular live bar separated by a
-   clean gap), 3-swatch legend with a fixed-width active/idle pill below the bars,
+   clean gap), 4-swatch legend with a fixed-width active/idle pill below the bars,
    explicit ``2m`` totals on the left + colored ``↓``/``↑`` 10 s live speed on the right,
    warm-amber offline color shift, internal body scrolling without clipping, lazy-loaded
    embedded ``event-log`` minibrowser streaming live events in place across ``Timeline``,

@@ -7,10 +7,17 @@
 // interaction runs in a browserless session (tests/dom/event-log-view-session.js).
 
 /**
+ * @typedef {"api" | "git_sync" | "local" | "link"} TrafficCategory
+ * @typedef {"api" | "git_sync" | "local"} TrafficFilterCategory
+ */
+
+/**
  * @typedef {Object} EventRow One item of the log as the server answers it.
  * @property {"span" | "mark" | "report"} type
  * @property {string} key `<pid>:<span>` for a span, else `<pid>@<record>`.
  * @property {string} kind
+ * @property {TrafficCategory} [traffic] Provider-agnostic traffic category (`api`, `git_sync`, `local`, `link`).
+ * @property {string} [provider] Optional service/tool provider (`github`, `gitlab`, `git`).
  * @property {string} name
  * @property {number} start_ms Milliseconds after the log's first record.
  * @property {number | null} dur_ms How long it took, once it ended.
@@ -449,4 +456,200 @@ export function outcomeLabel(row) {
     return "still waiting";
   }
   return row.outcome === null ? "" : row.outcome.replace(/_/g, " ");
+}
+
+/** @type {ReadonlyArray<TrafficFilterCategory>} */
+export const TRAFFIC_FILTER_CATEGORIES = Object.freeze(["api", "git_sync", "local"]);
+
+/** @type {ReadonlyArray<TrafficFilterCategory>} */
+export const DEFAULT_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync"]);
+
+/**
+ * Normalize a list of traffic filter categories into canonical order, never empty.
+ *
+ * @param {ReadonlyArray<string> | null | undefined} categories
+ * @param {ReadonlyArray<TrafficFilterCategory>} [fallback]
+ * @returns {TrafficFilterCategory[]}
+ */
+export function normalizeTrafficCategories(categories, fallback = DEFAULT_TRAFFIC_CATEGORIES) {
+  if (!Array.isArray(categories)) {
+    return [...fallback];
+  }
+  const set = new Set(categories);
+  const ordered = TRAFFIC_FILTER_CATEGORIES.filter((cat) => set.has(cat));
+  return ordered.length > 0 ? ordered : [...fallback];
+}
+
+/**
+ * Toggle one category chip in the compact multi-select bar. Never allows 0 active
+ * categories: clicking the sole remaining active chip keeps it selected.
+ *
+ * @param {ReadonlyArray<TrafficFilterCategory>} current
+ * @param {TrafficFilterCategory} category
+ * @returns {TrafficFilterCategory[]}
+ */
+export function toggleTrafficCategory(current, category) {
+  const normalized = normalizeTrafficCategories(current);
+  if (normalized.includes(category)) {
+    if (normalized.length <= 1) {
+      return normalized;
+    }
+    return normalized.filter((item) => item !== category);
+  }
+  return normalizeTrafficCategories([...normalized, category]);
+}
+
+/**
+ * Map active traffic category chips to `/api/event-log/view/*` query parameters:
+ * - `["api", "git_sync"]` -> `{ filter: "network" }` (default: remote API + Git Sync + Link + failures/unfinished)
+ * - `["api", "git_sync", "local"]` -> `{ filter: "all" }`
+ * - any other subset -> `{ traffic: "<csv>" }`
+ *
+ * @param {ReadonlyArray<TrafficFilterCategory>} categories
+ * @returns {Record<string, string>}
+ */
+export function trafficQueryParams(categories) {
+  const normalized = normalizeTrafficCategories(categories);
+  if (normalized.length === TRAFFIC_FILTER_CATEGORIES.length) {
+    return { filter: "all" };
+  }
+  if (normalized.length === 2 && normalized[0] === "api" && normalized[1] === "git_sync") {
+    return { filter: "network" };
+  }
+  return { traffic: normalized.join(",") };
+}
+
+/**
+ * Derive a row's provider-agnostic traffic category from its server-emitted `traffic` field,
+ * with a lightweight fallback for synthetic test rows that omit `traffic`.
+ *
+ * @param {EventRow} row
+ * @returns {TrafficCategory}
+ */
+export function classifyRowTraffic(row) {
+  if (
+    row.traffic === "api" ||
+    row.traffic === "git_sync" ||
+    row.traffic === "local" ||
+    row.traffic === "link"
+  ) {
+    return row.traffic;
+  }
+  if (row.kind === "probe" || row.kind === "connectivity") {
+    return "link";
+  }
+  const attrs = row.attrs && typeof row.attrs === "object" ? row.attrs : {};
+  const explicit = attrs.traffic;
+  if (
+    explicit === "api" ||
+    explicit === "git_sync" ||
+    explicit === "local" ||
+    explicit === "link"
+  ) {
+    return explicit;
+  }
+  if (typeof attrs.service === "string" && attrs.service) {
+    return "api";
+  }
+  if (row.kind === "subprocess") {
+    if (
+      row.name === "git fetch" ||
+      row.name === "git ls-remote" ||
+      row.name === "git clone" ||
+      row.name === "git pull" ||
+      row.name === "git push"
+    ) {
+      return "git_sync";
+    }
+    if (
+      row.name === "gh" ||
+      row.name.startsWith("gh ") ||
+      row.name === "glab" ||
+      row.name.startsWith("glab ")
+    ) {
+      return "api";
+    }
+  }
+  if (row.kind === "job") {
+    if (
+      row.name === "git.fetch_into_store" ||
+      row.name.endsWith("._refresh_job") ||
+      row.name.endsWith("._acquire_job") ||
+      row.name.endsWith("._follow") ||
+      (row.name.startsWith("git.") && Object.hasOwn(attrs, "network"))
+    ) {
+      return "git_sync";
+    }
+    if (
+      attrs.network === true ||
+      (Object.hasOwn(attrs, "network") && !row.name.endsWith(".observe")) ||
+      (typeof attrs.host === "string" && attrs.host)
+    ) {
+      return "api";
+    }
+  }
+  return "local";
+}
+
+/**
+ * Semantic category badge text for compact popover rows (never raw `subprocess`).
+ *
+ * @param {TrafficCategory} traffic
+ * @returns {string}
+ */
+export function trafficLabel(traffic) {
+  switch (traffic) {
+    case "api":
+      return "api";
+    case "git_sync":
+      return "git sync";
+    case "link":
+      return "link";
+    default:
+      return "local";
+  }
+}
+
+/**
+ * Human-readable Status filter chip labels for the full-page Event Log filter bar.
+ *
+ * @param {string} outcome
+ * @returns {string}
+ */
+export function statusFilterLabel(outcome) {
+  switch (outcome) {
+    case "ok":
+      return "Succeeded";
+    case "failed":
+      return "Failed";
+    case "timeout":
+      return "Timed out";
+    case "cancelled":
+      return "Cancelled";
+    case "abandoned":
+      return "Abandoned";
+    case "never_completed":
+      return "Never completed";
+    case "in_progress":
+      return "In progress";
+    default:
+      return outcome.replace(/_/g, " ");
+  }
+}
+
+/**
+ * Compact popover outcome label: omits noisy `"ok"` on healthy rows and surfaces only
+ * actionable non-ok states (`failed`, `timeout`, `cancelled`, `abandoned`, `running`).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function compactOutcomeLabel(row) {
+  if (row.state === "unfinished" || (row.type === "report" && row.event === "open")) {
+    return "running";
+  }
+  if (row.outcome === null || row.outcome === "ok") {
+    return "";
+  }
+  return row.outcome.replace(/_/g, " ");
 }
