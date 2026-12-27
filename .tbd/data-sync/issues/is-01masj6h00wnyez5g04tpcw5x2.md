@@ -3,15 +3,19 @@ type: is
 id: is-01masj6h00wnyez5g04tpcw5x2
 title: How to bring the offline work stack up to date with main (40 conflicts from pull request 1239, tried and checked)
 kind: task
-status: open
+status: closed
 priority: 1
-version: 1
+version: 2
 spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
 labels: []
 dependencies: []
 parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
 created_at: 2026-12-26T16:16:02.559Z
-updated_at: 2026-12-26T16:16:02.559Z
+updated_at: 2026-12-27T11:14:35.687Z
+closed_at: 2026-12-27T11:14:35.687Z
+close_reason: "Overtaken: the offline work stack's session brought it up to date with main on 2026-12-27, resolving pull request 1239 in its own way. My layers are rebased onto the result."
+resolution: null
+duplicate_of: null
 ---
 # Bringing the offline work stack up to date with main
 

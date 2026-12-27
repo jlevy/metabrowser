@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 83
+version: 84
 labels: []
 dependencies: []
 child_order_hints:
@@ -76,7 +76,7 @@ child_order_hints:
   - is-01masqm10wwrpgxkx3hrmezd8q
   - is-01masrchx59db2sbhss5gxpz5m
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T18:21:27.875Z
+updated_at: 2026-12-27T11:14:35.290Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -103,9 +103,9 @@ My stack, on top of the offline work stack (both in GitHub stack 1245, whose low
 4. https://github.com/jlevy/metabrowser/pull/1256: mb-4esl, mb-x286, mb-9d6t
 5. https://github.com/jlevy/metabrowser/pull/1257: mb-52ra
 
-ci-ok is red on all of them, and will be on 1241 to 1244 at their next push, because the offline work stack conflicts with main from https://github.com/jlevy/metabrowser/pull/1241 up (plugin-sdk-views.js, contributors-identity-stories.js). Owner decided, 2026-12-26: the offline work stack's own session brings it up to date; this work does not touch its branches. When it has, layers 1 to 5 are rebased onto its new top. Fault found in it: mb-wg79.
+The offline work stack was brought up to date with main (8737b7963) by its own session on 2026-12-27, new top 9606544ae. Layers 1 to 5 were rebased onto it the same day; tips before that are local backup/l1-round3 to l5-round3. That stack now holds https://github.com/jlevy/metabrowser/pull/1239 in its own form, so layer 2 is only what differs: six of its tests fail on that stack alone. In layer 3 the check for Work offline in the Issues routes was dropped, as mb-ggdp does it below, and the rail keeps an unread Development section although main now leaves empty ones out. Still open in that stack: mb-wg79.
 
 Record of the work before the stack: https://github.com/jlevy/metabrowser/pull/1246 (closed 2026-12-26, all of it is in layer 1) and local work/* branches. mb-xums and mb-ejjm are paused (local work/refresh-3).
-Reviews through the tbd workflow (mb-vsbi), done 2026-12-26: a senior review of every layer, a correctness review of all but layer 2, one assessment of the whole stack, and a follow-up of layers 4 and 5. No Blocker or High. Every finding is fixed or has a bead; the dispositions are on the pull requests. All five are marked ready: every test job passes at these heads.
+Reviews through the tbd workflow (mb-vsbi), done 2026-12-26: a senior review of every layer, a correctness review of all but layer 2, one assessment of the whole stack, and a follow-up of layers 4 and 5. No Blocker or High. Every finding is fixed or has a bead; the dispositions are on the pull requests. All five are marked ready for review.
 
-Heads pushed 18:09 UTC, 2026-12-26: 1 ae832b7de, 2 ac9d8377d, 3 24447076b, 4 bc5712d30, 5 0e5a7f1b1, on 71b88c372. Filed from the reviews: mb-jta3, mb-81el (P2); mb-6b47, mb-hy87, mb-84kk, mb-6lld, mb-4u4z. The two CI failures of the head before were a test fault of the offline work stack's, fixed in layer 1 (mb-gy3u); the check that would catch the next one is mb-2dc1.
+Heads pushed 2026-12-27: 1 2d0f2be07, 2 df1f2a68f, 3 1feac0826, 4 e991e88c5, 5 a609ca36d, on 9606544ae. Filed from the reviews: mb-jta3, mb-81el (P2); mb-6b47, mb-hy87, mb-84kk, mb-6lld, mb-4u4z. The two CI failures of the head before were a test fault of the offline work stack's, fixed in layer 1 (mb-gy3u); the check that would catch the next one is mb-2dc1.
