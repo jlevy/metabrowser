@@ -5,8 +5,9 @@ Serves two isolated live ``metab`` instances in parallel — a local Git checkou
 ``METABROWSER_EVENT_LOG=1`` writing into private per-test state directories — and drives
 one headless Chrome page via ``tests/dom/connectivity-chrome.mjs`` across three scenarios:
 
-1. Header Cloud Status control geometry & ordering (``#nav-network-btn`` ->
-   ``#nav-refresh`` -> ``#settings-control``), calm 12-bar completed-history header
+1. Header control geometry & ordering (left group ``#header-home`` -> ``#root-details``
+   -> ``#settings-control``; right-aligned group ``#nav-refresh`` -> ``#nav-network-btn``),
+   calm 12-bar completed-history header
    thumbnail (no live bar, no divider, zero height transitions) placed left of the
    sculpted 3-puff cumulus status-colored Cloud icon (zero ``.nav-network-state-dot``),
    stacked OKLCH segments, pointer-only hover tooltip (``MetabrowserTooltip.show``)

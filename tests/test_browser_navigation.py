@@ -249,7 +249,8 @@ def test_settings_menu_trigger_has_an_accessible_name_without_a_tooltip(
     server._set_root_dir(tmp_path)
     response = TestClient(server.app).get("/view/")
 
-    settings_button = response.text[response.text.index('id="settings-btn"') :][:300]
+    settings_button = response.text[response.text.index('id="settings-btn"') :]
+    settings_button = settings_button[: settings_button.index(">")]
     assert 'aria-haspopup="true"' in settings_button
     assert 'aria-label="Metabrowser menu"' in settings_button
     assert "data-tip-text=" not in settings_button
