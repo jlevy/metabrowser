@@ -10,7 +10,7 @@ video:
   overlays: true
   scale: 2
   hold_end: 1.5
-  webp: { fps: 20, quality: 78, compression_level: 5, width: 1200 }
+  webp: { fps: 15, quality: 76, compression_level: 6, width: 1200 }
   still: { at: 0 }
 stage:
   style: studio
@@ -23,6 +23,7 @@ stage:
   title: false
   callout_surface: glass
   callout_position: lower-center
+  callout_size: large
   callout_fade: 0.35
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml

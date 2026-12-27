@@ -184,7 +184,7 @@ waits:
   pull.on:
     text:
       - ['#preview-pane > .pull-request-host [role="tab"][aria-selected="true"]', "$1"]
-    present: ["#preview-pane > .pull-request-host > .github-pull-body > *"]
+    present: ["#preview-pane > .pull-request-host .github-pull-body > *"]
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
@@ -349,7 +349,7 @@ regions:
   viewTabs: "#preview-pane > .tab-bar"
   activeView: '#preview-pane > [data-active-view="true"]'
   prHeader: "#preview-pane > .pull-request-host > .github-pull-header"
-  prBody: "#preview-pane > .pull-request-host > .github-pull-body"
+  prBody: "#preview-pane > .pull-request-host .github-pull-body"
   commits: "#tab-git .git-history-window"
   paletteDialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
   paletteSelected: '.search-palette-overlay:not([hidden]) [role="option"][aria-selected="true"]'
@@ -380,3 +380,10 @@ busy:
 # clear, so the kept cache holds what those reads fetch.
 reading:
   - '[aria-busy="true"]'
+
+# Ambient live telemetry widgets (the header MenuMeters network activity sparkline and
+# popover) whose continuous conveyor glide and slot-rollover animations do not mean a
+# page transition is still in progress.
+ambient:
+  - "#nav-network-btn"
+  - "#network-status-panel"
