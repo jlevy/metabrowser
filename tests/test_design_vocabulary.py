@@ -3038,7 +3038,11 @@ def test_count_summaries_bold_their_numbers_through_one_token() -> None:
         "static/app.js": "window.MetabrowserFormatters.countPartsNodes(document, parts)",
         "static/git-panel.js": "window.MetabrowserFormatters.countPartsNodes(document, [",
         "builtin_plugins/diff/diff-view.js": "words.append(...paint(parts));",
-        "builtin_plugins/github/pulls-panel.js": "mb.countPartsNodes(summary.total)",
+        "builtin_plugins/github/github-list-chrome.js": "mb.countPartsNodes(",
+        "builtin_plugins/github/pulls-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/issues-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/pulls-page.js": "renderListHeaderLine(",
+        "builtin_plugins/github/issues-page.js": "renderListHeaderLine(",
         "builtin_plugins/github/pull-page.js": "mb.countPartsNodes(counted)",
     }
     for path, painted in painters.items():
@@ -5958,7 +5962,7 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     )
     assert "nav-toolbar-row" in issues_panel
     assert "controls.groupHtml" in issues_panel
-    assert "mb.countPartsNodes" in issues_panel
+    assert "renderListNavTotalLine" in issues_panel
 
     # Static GitHub pills must use compact chrome tokens without duplicate declarations.
     github_css = github_dir / "styles.css"

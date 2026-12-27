@@ -57,6 +57,7 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
+import { renderListNavTotalLine } from "./github-list-chrome.js";
 import {
   browserRequests,
   VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
@@ -6910,17 +6911,7 @@ export function mountPullsPanel(container, ctx, mb) {
     list.setAttribute("aria-label", model.listName);
     list.hidden = model.rows.length === 0;
     // Keep the count's space while it loads; operational status never enters this band.
-    const summary = model.countSummary;
-    status.replaceChildren(
-      summary === null
-        ? "\u00a0"
-        : h("span", { class: "github-pulls-total-line" }, [
-            h("span", { class: "github-pulls-total-lead" }, mb.countPartsNodes(summary.total)),
-            summary.scope === null
-              ? null
-              : h("span", { class: "github-pulls-total-scope" }, mb.countPartsNodes(summary.scope)),
-          ]),
-    );
+    renderListNavTotalLine(status, model.countSummary, mb, status.ownerDocument);
     const listMissing = model.connection?.state === "working";
     operational.update(panelShown ? model.operation : null);
     if (model.advisory === null) {

@@ -92,8 +92,9 @@ def test_pulls_page_mounts_counts_activation_facets_and_filter_sync(
         "/pulls wide-row page mount, counts, activation, live facets, filter URL sync, and disposal"
     ]
     assert step["headerTitle"] == "Pull Requests"
-    assert step["headerLineText"] == "3 pull requests · 2 open"
-    assert step["headerSummaryNumbers"] == ["3", "2"]
+    assert step["headerLineText"] == ""
+    assert step["headerSummaryNumbers"] == []
+    assert step["headerTabs"] == ["Open 2", "Closed 1", "All 3"]
     assert step["counterpartPage"] == "/pulls"
     assert step["initialRowNumbers"] == ["#42", "#41"]
     assert step["openedRoutes"] == ["/pull/42", "/pull/42"]

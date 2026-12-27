@@ -93,10 +93,12 @@ $ node tests/dom/github-pulls-page-session.js
     {
       "step": "/pulls wide-row page mount, counts, activation, live facets, filter URL sync, and disposal",
       "headerTitle": "Pull Requests",
-      "headerLineText": "3 pull requests · 2 open",
-      "headerSummaryNumbers": [
-        "3",
-        "2"
+      "headerLineText": "",
+      "headerSummaryNumbers": [],
+      "headerTabs": [
+        "Open 2",
+        "Closed 1",
+        "All 3"
       ],
       "counterpartPage": "/pulls",
       "initialRowNumbers": [
@@ -302,7 +304,7 @@ $ node tests/dom/github-pulls-page-session.js
         {
           "when": "Clear filters",
           "reads": 0,
-          "header": "3 pull requests · 3 open",
+          "header": "",
           "list": "#3, #2 v2, #1",
           "status": "",
           "address": "/pulls"
@@ -310,14 +312,14 @@ $ node tests/dom/github-pulls-page-session.js
         {
           "when": "every one is closed",
           "reads": 0,
-          "header": "3 pull requests · 0 open",
+          "header": "",
           "list": "No open pull requests.",
           "status": ""
         },
         {
           "when": "GitHub is asked again",
           "reads": 0,
-          "header": "3 pull requests · 0 open·Refreshing…",
+          "header": "Refreshing…",
           "list": "No open pull requests.",
           "status": "",
           "asked": true

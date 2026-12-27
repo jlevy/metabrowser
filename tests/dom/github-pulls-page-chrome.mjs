@@ -6,9 +6,9 @@
 //     CHROME_PROFILES=/dir/the/caller/removes node tests/dom/github-pulls-page-chrome.mjs
 //
 // Verifies in both themes:
-// - SDK view-header frame mounts with "Pull Requests", exact `.view-header-line` counts with bold
-//   `.summary-number` spans, `.tab-bar.view-header-tabs`, three `.tab-btn` filter tabs, and
-//   counterpart corner slot;
+// - SDK view-header frame mounts with "Pull Requests", non-duplicative empty `.view-header-line`
+//   on the unfiltered view, `.tab-bar.view-header-tabs`, three `.tab-btn` filter tabs carrying the
+//   canonical Open/Closed/All counts, and counterpart corner slot;
 // - Wide rows render with zero horizontal overflow, branch merge notation (`head → base`),
 //   and real `<img class="actor-avatar-image">` avatars passing the strict `avatarUrl` allowlist;
 // - Arriving `changes` and `readiness` facets from the real `rowLines`/`rowReadiness` ->
@@ -289,6 +289,10 @@ const RUN_THEME = `async (theme) => {
     headerLineText: headerLineEl?.innerText?.trim() ?? "",
     summaryNumbers,
     tabLabels: [...pane.querySelectorAll(".view-header-tabs .tab-btn")].map((b) => b.dataset.pullsFilter),
+    tabCounts: [...pane.querySelectorAll(".view-header-tabs .tab-btn")].map((b) => ({
+      filter: b.dataset.pullsFilter,
+      count: b.querySelector(".github-pulls-filter-count")?.textContent?.trim() ?? "",
+    })),
     hasMergeRefs: firstItem.querySelector(".merge-refs") !== null,
     hasAvatarImg: avatarImgBefore instanceof HTMLImageElement && avatarImgBefore.naturalWidth > 0,
     bg: getComputedStyle(pane.querySelector(".github-pulls-page")).backgroundColor,
@@ -452,12 +456,16 @@ try {
     themes[theme] = result;
     check(`${theme}: header title is Pull Requests`, result.before.headerTitle === "Pull Requests");
     check(
-      `${theme}: header line renders exact counts with bold .summary-number spans`,
-      result.before.headerLineText.includes("102 pull requests") &&
-        result.before.headerLineText.includes("100 open") &&
-        result.before.summaryNumbers.length === 2 &&
-        result.before.summaryNumbers.every((n) => n.weight >= 600),
-      `${result.before.headerLineText} | ${JSON.stringify(result.before.summaryNumbers)}`,
+      `${theme}: unfiltered header line omits duplicate tab counts and tabs carry exact counts`,
+      result.before.headerLineText === "" &&
+        result.before.summaryNumbers.length === 0 &&
+        JSON.stringify(result.before.tabCounts) ===
+          JSON.stringify([
+            { filter: "open", count: "100" },
+            { filter: "closed", count: "2" },
+            { filter: "all", count: "102" },
+          ]),
+      `line=${JSON.stringify(result.before.headerLineText)} tabs=${JSON.stringify(result.before.tabCounts)}`,
     );
     check(
       `${theme}: header filter tabs are open, closed, all`,

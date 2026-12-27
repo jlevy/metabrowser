@@ -9,15 +9,19 @@
 
 import { createFilteredPulls, describeFilteredPulls } from "./filtered-pulls.js";
 import {
+  createListPageShell,
   createListStateTabs,
   defaultListQuery,
   formatListPageHref,
+  hasActiveListFilters,
   hasCustomServerQuery,
   mountListToolbar,
   parseListQueryFromSearch,
   partitionRowLabels,
   renderAssigneeStack,
   renderCommentCount,
+  renderListHeaderLine,
+  renderListPageEmpty,
   renderMilestonePill,
 } from "./github-list-chrome.js";
 import { browserRequests } from "./operational-requests.js";
@@ -864,63 +868,6 @@ export function registerPullRequestObjects(mb) {
 }
 
 /**
- * Render a count summary into `view-header-line` via the public `mb.countPartsNodes`
- * primitive so numbers stay visible and bold (`.summary-number`) per
- * `docs/design-system.md` ("Count Summaries Bold Their Numbers"), and after it what is
- * under way: "Refreshing…" while the list is, or the shared delayed mark while the rows on
- * screen wait for those of a filter just chosen.
- *
- * @param {HTMLElement} lineSlot
- * @param {{count: MetabrowserCountParts | null, refreshing: boolean, replacing: boolean}} line
- * @param {MetabrowserPublicSdk} mb
- * @param {Document} doc
- */
-function renderHeaderLine(lineSlot, { count, refreshing, replacing }, mb, doc) {
-  /** @type {Node[]} */
-  const nodes = [];
-  if (count !== null) {
-    const item = doc.createElement("span");
-    item.className = "view-header-item";
-    if (typeof mb.countPartsNodes === "function") {
-      item.append(...mb.countPartsNodes(count));
-    } else {
-      item.textContent = count
-        .map((part) =>
-          typeof part === "string"
-            ? part
-            : "number" in part
-              ? part.number
-              : "status" in part
-                ? `${part.count} ${part.letter}`
-                : "separator" in part
-                  ? part.separator
-                  : part.punctuation,
-        )
-        .join("");
-    }
-    if (item.childNodes.length > 0 || (item.textContent ?? "").length > 0) {
-      nodes.push(item);
-    }
-  }
-  if (refreshing) {
-    if (nodes.length > 0) {
-      const sep = doc.createElement("span");
-      sep.className = "summary-punctuation view-header-sep";
-      sep.setAttribute("aria-hidden", "true");
-      sep.textContent = "·";
-      nodes.push(sep);
-    }
-    const status = doc.createElement("span");
-    status.className = "view-header-item mb-refreshing-text";
-    status.textContent = "Refreshing…";
-    nodes.push(status);
-  } else if (replacing && typeof mb.createLoadingProgress === "function") {
-    nodes.push(mb.createLoadingProgress("updating", "Loading matching pull requests", doc));
-  }
-  lineSlot.replaceChildren(...nodes);
-}
-
-/**
  * Sync `/pulls` browser URL when state, filters, sort, or density change on `/pulls`.
  *
  * @param {import("./github-list-chrome.js").ListQueryState} query
@@ -957,34 +904,22 @@ export function mountPullsPage(container, _ctx, mb) {
   registerPullRequestObjects(mb);
 
   const doc = container.ownerDocument;
-  const root = doc.createElement("div");
-  root.className = "github-pulls-page";
-  root.tabIndex = -1;
-  const headerHost = doc.createElement("div");
-  headerHost.className = "github-pulls-page-header";
-  const toolbarHost = doc.createElement("div");
-  toolbarHost.className = "github-list-toolbar-host";
-  const statusHost = doc.createElement("div");
-  statusHost.className = "github-pulls-page-status";
-  statusHost.hidden = true;
-  const advisoryEl = doc.createElement("p");
-  advisoryEl.className = "notice github-pulls-advisory";
-  advisoryEl.setAttribute("data-severity", "warning");
-  advisoryEl.setAttribute("role", "status");
-  advisoryEl.hidden = true;
-  const bodyHost = doc.createElement("div");
-  bodyHost.className = "github-pulls-page-body";
-  const listHost = doc.createElement("div");
-  listHost.className = "github-pulls-page-list";
-  const footHost = doc.createElement("div");
-  footHost.className = "github-pulls-page-foot";
-  bodyHost.append(listHost, footHost);
-  root.append(headerHost, toolbarHost, statusHost, advisoryEl, bodyHost);
-  container.removeAttribute("data-preview-empty");
-  container.replaceChildren(root);
+  const shell = createListPageShell(container, doc, {
+    entity: "pull",
+    mb,
+    onLoadMore() {
+      if (filteredPulls.snapshot() !== null) {
+        filteredPulls.more();
+      } else {
+        void currentController()?.reachedEnd();
+      }
+    },
+  });
+  const { root, headerHost, toolbarHost, statusHost, advisoryEl, listHost } = shell;
 
   const listening = new AbortController();
   const { signal } = listening;
+  let stopped = false;
   let disposed = false;
   let labelsLoaded = false;
   let labelsInFlight = false;
@@ -1103,7 +1038,7 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** Retell relative ages in place across mounted wide rows once per wall-clock minute. */
   function retellAges() {
-    if (disposed || typeof mb.retellAge !== "function") {
+    if (stopped || disposed || typeof mb.retellAge !== "function") {
       return;
     }
     const minute = Math.floor(Date.now() / AGE_RETELL_MS);
@@ -1140,7 +1075,7 @@ export function mountPullsPage(container, _ctx, mb) {
    * `state: "absent"` occurred.
    */
   function ensureLabelColors() {
-    if (labelsLoaded || labelsInFlight || disposed || !mb.objects) {
+    if (labelsLoaded || labelsInFlight || stopped || disposed || !mb.objects) {
       return;
     }
     const ctrl = currentController();
@@ -1164,7 +1099,13 @@ export function mountPullsPage(container, _ctx, mb) {
     void pullsRequest(mb.perf, "GET", LABELS_ROUTE, { signal })
       .then((answer) => {
         labelsInFlight = false;
-        if (disposed || answer.status !== 200 || !answer.body || typeof answer.body !== "object") {
+        if (
+          stopped ||
+          disposed ||
+          answer.status !== 200 ||
+          !answer.body ||
+          typeof answer.body !== "object"
+        ) {
           return;
         }
         const body = /** @type {{state?: unknown, labels?: unknown[]}} */ (answer.body);
@@ -1329,29 +1270,6 @@ export function mountPullsPage(container, _ctx, mb) {
         })
       : null;
 
-  // One persistent Load More button node so live `syncChrome()` updates never drop focus (A5).
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn github-pulls-load-more";
-  loadMoreBtn.textContent = "Load more pull requests";
-  loadMoreBtn.hidden = true;
-  loadMoreBtn.addEventListener("click", () => {
-    if (filteredPulls.snapshot() !== null) {
-      filteredPulls.more();
-    } else {
-      void currentController()?.reachedEnd();
-    }
-  });
-  const loadMoreProgress =
-    typeof mb.createLoadingProgress === "function"
-      ? mb.createLoadingProgress("updating", "Loading more pull requests", doc)
-      : null;
-  if (loadMoreProgress) {
-    loadMoreProgress.hidden = true;
-  }
-  footHost.hidden = true;
-  footHost.replaceChildren(...(loadMoreProgress ? [loadMoreBtn, loadMoreProgress] : [loadMoreBtn]));
-
   const repoCtx = window.METABROWSER_REPOSITORY_CONTEXT;
   if (repoCtx && typeof repoCtx.owner === "string" && typeof repoCtx.name === "string") {
     viewState.repoName = `${repoCtx.owner}/${repoCtx.name}`;
@@ -1378,7 +1296,7 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** Ask page-owned `rowLines` and `rowReadiness` for the mounted rows so facets flow into `mb.objects`. */
   function requestVisibleFacets() {
-    if (disposed || (!pageRowLines && !pageRowReadiness)) {
+    if (stopped || disposed || (!pageRowLines && !pageRowReadiness)) {
       return;
     }
     const ctrl = currentController();
@@ -1413,7 +1331,7 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. */
   function syncChrome() {
-    if (disposed) {
+    if (stopped || disposed) {
       return;
     }
     const ctrl = currentController();
@@ -1445,26 +1363,26 @@ export function mountPullsPage(container, _ctx, mb) {
         ? `<span class="file-header-path">${mb.escapeHtml(viewState.repoName)}</span>`
         : "";
       headerFrame.update({ eyebrowHtml });
+      const hasFilters = hasActiveListFilters("pull", pageQuery);
       const line =
         filtered === null
           ? {
-              count: model.countSummary && [
-                ...model.countSummary.total,
-                ...(model.countSummary.scope ?? []),
-              ],
+              entity: /** @type {const} */ ("pull"),
+              count: null,
               refreshing:
                 model.connection?.refreshing === true || model.connection?.state === "working",
               replacing: false,
             }
           : {
-              count: filtered.said.count,
+              entity: /** @type {const} */ ("pull"),
+              count: hasFilters ? filtered.said.count : null,
               refreshing: filtered.refreshing,
               replacing: filtered.said.replacing,
             };
       const lineKey = JSON.stringify(line);
       if (lineKey !== lastHeaderLineKey) {
         lastHeaderLineKey = lineKey;
-        renderHeaderLine(headerFrame.slots.line, line, mb, doc);
+        renderListHeaderLine(headerFrame.slots.line, line, mb, doc);
       }
       filterTabs?.sync(
         filtered === null ? model.filter : pageQuery.state,
@@ -1475,31 +1393,7 @@ export function mountPullsPage(container, _ctx, mb) {
       drawFiltered(filtered);
     }
     const { canLoadMore, loadingMore } = filtered === null ? model : filtered.said;
-    if (canLoadMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.removeAttribute("aria-busy");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = true;
-      }
-    } else if (loadingMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = true;
-      loadMoreBtn.setAttribute("aria-busy", "true");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = false;
-      }
-    } else {
-      footHost.hidden = true;
-      loadMoreBtn.hidden = true;
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.removeAttribute("aria-busy");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = true;
-      }
-    }
+    shell.syncLoadMore(canLoadMore, loadingMore);
     retellAges();
     requestVisibleFacets();
     ensureLabelColors();
@@ -1555,7 +1449,7 @@ export function mountPullsPage(container, _ctx, mb) {
   }
 
   const unsubActivePanel = subscribeActivePullsPanel((next) => {
-    if (disposed) {
+    if (stopped || disposed) {
       return;
     }
     if (next !== null && standalone !== null) {
@@ -1601,7 +1495,7 @@ export function mountPullsPage(container, _ctx, mb) {
     window.addEventListener(
       "popstate",
       () => {
-        if (disposed || window.location.pathname !== "/pulls") {
+        if (stopped || disposed || window.location.pathname !== "/pulls") {
           return;
         }
         const nextQuery = parseListQueryFromSearch("pull", window.location.search);
@@ -1649,7 +1543,7 @@ export function mountPullsPage(container, _ctx, mb) {
             counterpart: true,
           })
           .then((frame) => {
-            if (disposed) {
+            if (stopped || disposed) {
               frame.dispose();
               return;
             }
@@ -1748,35 +1642,18 @@ export function mountPullsPage(container, _ctx, mb) {
                 text: (filtered === null ? currentController()?.model().empty : null) ?? "",
                 clear: false,
               };
-              if (text === "") {
-                emptyContainer.replaceChildren();
-                return;
-              }
-              const wrap = doc.createElement("div");
-              wrap.className = "mb-object-empty";
-              if (filtered === null) {
-                wrap.textContent = text;
-              } else {
-                const msg = doc.createElement("p");
-                msg.textContent = text;
-                wrap.append(msg);
-              }
-              if (clear) {
-                const btn = doc.createElement("button");
-                btn.type = "button";
-                btn.className = "btn";
-                btn.textContent = "Clear filters";
-                btn.addEventListener("click", () => {
+              renderListPageEmpty(emptyContainer, doc, {
+                text,
+                canClearFilters: clear,
+                onClearFilters() {
                   const defaults = defaultListQuery("pull");
                   applyPullsQuery({
                     ...defaults,
                     state: pageQuery.state,
                     density: pageQuery.density,
                   });
-                });
-                wrap.append(btn);
-              }
-              emptyContainer.replaceChildren(wrap);
+                },
+              });
             },
             state: viewState,
             onActivate(object) {
@@ -1806,7 +1683,7 @@ export function mountPullsPage(container, _ctx, mb) {
             },
           })
           .then((handle) => {
-            if (disposed) {
+            if (stopped || disposed) {
               handle.dispose();
               return;
             }
@@ -1831,33 +1708,55 @@ export function mountPullsPage(container, _ctx, mb) {
           })
       : Promise.resolve();
 
-  void Promise.all([headerReady, listReady]);
+  const ready = Promise.all([headerReady, listReady]).then(() => {});
+
+  /** Stop live work and listeners while leaving the rendered DOM intact for staged handoff. */
+  function cancelPending() {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    listening.abort();
+    if (ageTimer !== null && typeof window !== "undefined") {
+      window.clearInterval(ageTimer);
+    }
+    unsubActivePanel();
+    unsubListFacets?.();
+    unsubListFacets = null;
+    unsubController?.();
+    unsubController = null;
+    detachSurface?.();
+    detachSurface = null;
+    pageRowLines?.dispose();
+    pageRowReadiness?.dispose();
+    filteredPulls.close();
+    filteredListeners.clear();
+    standalone?.dispose();
+    standalone = null;
+    controllerChangeListeners.clear();
+  }
 
   return Object.freeze({
+    ready,
+    activate() {
+      if (stopped || disposed) {
+        return;
+      }
+      listHandle?.sync();
+      requestVisibleFacets();
+    },
+    cancelPending,
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
-      listening.abort();
-      if (ageTimer !== null && typeof window !== "undefined") {
-        window.clearInterval(ageTimer);
-      }
-      unsubActivePanel();
-      unsubListFacets?.();
-      unsubController?.();
-      detachSurface?.();
-      pageRowLines?.dispose();
-      pageRowReadiness?.dispose();
-      filteredPulls.close();
-      filteredListeners.clear();
+      cancelPending();
       toolbar?.dispose();
       operationalStatus?.dispose();
       listHandle?.dispose();
       collectionSource?.release?.();
       headerFrame?.dispose();
-      standalone?.dispose();
-      controllerChangeListeners.clear();
       root.remove();
     },
   });

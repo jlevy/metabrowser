@@ -67,7 +67,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           "23.5 s GET issues open -> pending",
           " 25 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -114,7 +114,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           "23.5 s GET issues open -> pending",
           " 25 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -161,7 +161,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           "23.5 s GET issues open -> pending",
           " 25 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -210,7 +210,7 @@ $ node tests/dom/github-issues-unanswered-session.js
           "23.5 s GET issues open -> pending",
           " 25 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -667,14 +667,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       },
       "failed": {
         "asked": [
           "  0 s POST issues-refresh by the reader -> refused"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The refresh request failed. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "#12 #11"
@@ -687,14 +687,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       },
       "failed": {
         "asked": [
           "  0 s POST issues-refresh by the reader -> answered 500"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The refresh could not be started. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "#12 #11"
@@ -707,14 +707,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       },
       "failed": {
         "asked": [
           "  0 s POST issues-refresh by the reader -> answered plugin_error"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The refresh could not be started. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "#12 #11"
@@ -727,7 +727,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       },
       "failed": {
@@ -735,7 +735,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s POST issues-refresh by the reader -> never answered",
           " 10 s given up: POST issues-refresh by the reader"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The refresh request failed. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "#12 #11"
@@ -831,14 +831,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed": {
         "asked": [
           "  0 s GET issues open after #161 -> refused"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The server did not answer. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -847,14 +847,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open after #161 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed_again": {
         "asked": [
           "  0 s GET issues open after #61 -> refused"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The server did not answer. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -863,7 +863,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  3 s GET issues open after #61 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       }
     },
@@ -874,14 +874,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed": {
         "asked": [
           "  0 s GET issues open after #161 -> answered 500"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -890,14 +890,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open after #161 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed_again": {
         "asked": [
           "  0 s GET issues open after #61 -> answered 500"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -906,7 +906,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  3 s GET issues open after #61 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       }
     },
@@ -917,14 +917,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed": {
         "asked": [
           "  0 s GET issues open after #161 -> answered plugin_error"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -933,14 +933,14 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open after #161 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed_again": {
         "asked": [
           "  0 s GET issues open after #61 -> answered plugin_error"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -949,7 +949,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  3 s GET issues open after #61 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       }
     },
@@ -960,7 +960,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues open -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed": {
@@ -968,7 +968,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s GET issues open after #161 -> never answered",
           " 10 s given up: GET issues open after #161"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The server did not answer. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -977,7 +977,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s GET issues open after #161 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       },
       "failed_again": {
@@ -985,7 +985,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           " 11 s GET issues open after #61 -> never answered",
           " 21 s given up: GET issues open after #61"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The server did not answer. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -994,7 +994,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 24 s GET issues open after #61 -> current"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       }
     },
@@ -1183,6 +1183,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  3 s GET issues closed -> refused",
           "  9 s GET issues closed -> refused"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The server did not answer.",
         "retry": "ready"
       },
@@ -1190,7 +1191,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -1203,6 +1204,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  3 s GET issues closed -> answered 500",
           "  9 s GET issues closed -> answered 500"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -1210,7 +1212,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -1223,6 +1225,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  3 s GET issues closed -> answered plugin_error",
           "  9 s GET issues closed -> answered plugin_error"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -1230,7 +1233,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -1242,6 +1245,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s GET issues closed -> never answered",
           " 10 s given up: GET issues closed"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The server did not answer.",
         "retry": "ready"
       },
@@ -1249,7 +1253,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           " 11 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -1346,7 +1350,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s given up: GET issues open after #61",
           "  0 s GET issues closed -> never answered"
         ],
-        "counts": "150 issues",
+        "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       }
     },
@@ -1371,7 +1375,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues closed -> current"
         ],
-        "counts": "1 issue",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "in_place_of_rows": "No issues saved yet. Refresh to fetch from GitHub."
       }
     },
@@ -1382,7 +1386,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues closed -> current"
         ],
-        "counts": "0 issues",
+        "tabs": "Open 2 · Closed 0 · All 2",
         "in_place_of_rows": "No closed issues."
       }
     },
@@ -1418,6 +1422,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues closed labelled docs -> current"
         ],
+        "tabs": "Open 2 · Closed 3 · All 5",
         "in_place_of_rows": "No issues saved yet. Refresh to fetch from GitHub."
       }
     },
@@ -1429,6 +1434,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
         "asked": [
           "  0 s GET issues closed labelled docs -> current"
         ],
+        "tabs": "Open 2 · Closed 3 · All 5",
         "in_place_of_rows": "No issues fetched so far match the current filters.Clear filters"
       }
     },
@@ -1441,6 +1447,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s GET issues closed labelled bug -> current"
         ],
         "counts": "1+ matching issues",
+        "tabs": "Open 2 · Closed 3 · All 5",
         "rows": "#9"
       }
     },
@@ -1453,6 +1460,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "  0 s GET issues closed labelled docs -> current"
         ],
         "counts": "0 matching issues",
+        "tabs": "Open 2 · Closed 3 · All 5",
         "in_place_of_rows": "No issues match the current filters.Clear filters"
       }
     }
@@ -1510,7 +1518,7 @@ $ node tests/dom/github-issues-unanswered-session.js held
           "1.5 s GET issues open -> pending",
           "  3 s GET issues open -> current"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       }
     },
@@ -1581,7 +1589,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  0 s GET issues open after #161 -> answered 500"
         ],
-        "counts": "250 issues",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "18, #260 to #243"
@@ -1591,7 +1599,8 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "  0 s POST issues-refresh by the reader -> started",
           "1.5 s GET issues open after #161 -> current"
         ],
-        "counts": "250 issues·Refreshing…",
+        "counts": "Refreshing…",
+        "tabs": "Open 250 · Closed 1 · All 251",
         "rows": "18, #260 to #243"
       }
     },
@@ -1624,6 +1633,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  0 s GET issues closed -> answered 500"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -1632,6 +1642,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "  0 s POST issues-refresh by the reader -> started"
         ],
         "counts": "Refreshing…",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "loading_rows": true
       },
       "read": {
@@ -1639,7 +1650,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "1.5 s GET issues closed -> current",
           "  3 s GET issues closed -> current"
         ],
-        "counts": "1 issue",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#9"
       }
     },
@@ -1650,6 +1661,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  0 s GET issues closed -> answered 500"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -1657,6 +1669,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  0 s POST issues-refresh by the reader -> answered 500"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The refresh could not be started.",
         "retry": "ready"
       },
@@ -1664,7 +1677,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  3 s GET issues closed -> current"
         ],
-        "counts": "1 issue",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#9"
       }
     },
@@ -1731,6 +1744,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "asked": [
             "  0 s GET issues closed -> answered 500"
           ],
+          "tabs": "Open 2 · Closed 1 · All 3",
           "notice": "The list could not be loaded.",
           "retry": "ready"
         },
@@ -1738,6 +1752,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "asked": [
             "  0 s GET issues all -> current"
           ],
+          "tabs": "Open 2 · Closed 1 · All 3",
           "notice": "The list could not be loaded.",
           "retry": "ready"
         },
@@ -1745,7 +1760,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "asked": [
             "  2 s the answer arrives: GET issues all"
           ],
-          "counts": "3 issues",
+          "tabs": "Open 2 · Closed 1 · All 3",
           "rows": "#12 #11 #9"
         }
       },
@@ -1781,6 +1796,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  0 s GET issues closed -> answered 500"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -1788,6 +1804,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  0 s GET issues closed labelled bug -> current"
         ],
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The list could not be loaded.",
         "retry": "ready"
       },
@@ -1796,6 +1813,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
           "  2 s the answer arrives: GET issues closed labelled bug"
         ],
         "counts": "1 matching issue",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#9"
       }
     }
@@ -1806,7 +1824,8 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "  0 s GET issues open -> stale",
         "  0 s POST issues-refresh by itself -> started"
       ],
-      "counts": "2 issues·Refreshing…",
+      "counts": "Refreshing…",
+      "tabs": "Open 2 · Closed 1 · All 3",
       "rows": "#12 #11"
     },
     "labelled": {
@@ -1814,6 +1833,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "  0 s GET issues open labelled bug -> answered 500"
       ],
       "counts": "Refreshing…",
+      "tabs": "Open 2 · Closed 1 · All 3",
       "notice": "The list could not be loaded.",
       "retry": "waiting",
       "loading_rows": true
@@ -1823,6 +1843,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "  1 s the answer arrives: POST issues-refresh by itself"
       ],
       "counts": "Refreshing…",
+      "tabs": "Open 2 · Closed 1 · All 3",
       "loading_rows": true
     },
     "read": {
@@ -1830,6 +1851,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "2.5 s GET issues open labelled bug -> stale"
       ],
       "counts": "2 matching issues·Refreshing…",
+      "tabs": "Open 2 · Closed 1 · All 3",
       "rows": "#12 #11"
     }
   },
@@ -1840,7 +1862,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "1.5 s GET issues open -> answered 500"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The list could not be loaded. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "#12 #11"
@@ -1849,7 +1871,7 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
         "asked": [
           "  2 s POST issues-refresh by the reader -> answered 500"
         ],
-        "counts": "2 issues",
+        "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "The refresh could not be started. Showing the issues last loaded.",
         "retry": "ready",
         "rows": "#12 #11"
