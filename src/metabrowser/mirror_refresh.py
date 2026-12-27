@@ -2113,7 +2113,9 @@ class MirrorSession(StoreSession):
             "ref_on_origin": on_origin,
             "last_fetch_at": self.last_fetch_at(),
             "last_outcome": self._last_outcome(),
-            "refreshing": self.refreshing() or self.companion_refreshing(),
+            "refreshing": (
+                self.refreshing() or self.companion_refreshing() or self.link_miss_refreshing()
+            ),
             "refresh_quiet": self._refresh_quiet(),
             "stale": self.is_stale(),
             "probe_every_s": STORE_PROBE_S if probes_origin(subject.ref) else None,
@@ -2200,6 +2202,15 @@ class MirrorSession(StoreSession):
 
     def companion_refreshing(self) -> bool:
         return self.companion is not None and self._coordinator.running(self.companion.key)
+
+    def link_miss_refreshing(self) -> bool:
+        """Whether any pull-request job waited on by a recorded link miss is still running."""
+
+        return any(
+            self._coordinator.running(job)
+            for seen in self._link_misses.values()
+            for job in seen.pull_jobs
+        )
 
     def request_pull_refresh(
         self, number: int, ask: RefreshAsk, *, background: bool = False
@@ -2534,7 +2545,13 @@ class MirrorSession(StoreSession):
                 started = "started"
         return SelectionPendingError(started)
 
-    def record_link_miss(self, key: Hashable, *, pull_job: str | None = None) -> None:
+    def record_link_miss(
+        self,
+        key: Hashable,
+        *,
+        pull_job: str | None = None,
+        pull_job_refused: bool = False,
+    ) -> None:
         """Remember a link selection that is waiting for the refresh started for it."""
 
         seen = self._link_misses.get(key)
@@ -2545,6 +2562,7 @@ class MirrorSession(StoreSession):
         else:
             seen.refreshes_ended = self._refreshes_ended
             seen.fetches_ran = self._fetches_ran
+        seen.pull_job_refused = pull_job_refused
         if pull_job is not None:
             seen.pull_jobs.add(pull_job)
             seen.pull_job_generations[pull_job] = self._pull_job_generation(pull_job)
@@ -2554,13 +2572,22 @@ class MirrorSession(StoreSession):
 
         self._link_misses.pop(key, None)
 
+    def link_miss_pending(self, key: Hashable) -> bool:
+        """Whether a recorded link miss is still waiting on a running pull-request job."""
+
+        seen = self._link_misses.get(key)
+        if seen is None:
+            return False
+        return any(self._coordinator.running(job) for job in seen.pull_jobs)
+
     def link_miss_fetch_failed(self, key: Hashable) -> str | None:
         """The failure outcome of the refresh a link miss waited for, or ``None``.
 
         In a resident server (``_fetch_on_miss``), only a miss recorded on a prior
         ``202 selection_pending`` whose waited refresh ended without fetching (or whose
-        waited pull-request companion failed) reports a fetch failure; a direct
-        ``{"fetch": false}`` call with no prior pending miss stays a ``404``.
+        waited pull-request companion failed or was refused ``too_many``) reports a fetch
+        failure; a direct ``{"fetch": false}`` call with no prior pending miss stays a
+        ``404``.
 
         In a one-shot command (``not _fetch_on_miss``), each invocation has its own
         session and cannot hold an in-memory miss across commands, so a store whose last
@@ -2572,8 +2599,12 @@ class MirrorSession(StoreSession):
             if seen.refreshes_ended < self._refreshes_ended:
                 if self._fetches_ran == seen.fetches_ran:
                     return self._last_fetch_outcome
+                if seen.pull_job_refused:
+                    return "too_many"
                 return self._failed_pull_job_outcome(seen)
-            return None
+            if seen.pull_job_refused:
+                return "too_many"
+            return self._failed_pull_job_outcome(seen)
         if (
             not self._fetch_on_miss
             and self._recorded.last_operation == "refresh"

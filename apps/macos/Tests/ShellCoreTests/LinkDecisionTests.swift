@@ -437,6 +437,31 @@ nonisolated private let failed = ServerState.failed(ServerFailure(summary: "The 
             status: 502,
             body: Self.json(#"{"href": null, "code": "bad_gateway", "outcome": null}"#))
         #expect(otherGateway == .failed("status 502: bad_gateway"))
+
+        // Non-connectivity fetch outcomes give targeted guidance instead of blaming offline state.
+        let authAlert = LinkAlert.linkFailure(.fetchFailed(outcome: "auth_required"), link: link, repository: "github.com/o/r")
+        #expect(authAlert?.detail.contains("sign-in") == true)
+        #expect(authAlert?.detail.contains("offline") == false)
+
+        let privateAlert = LinkAlert.linkFailure(.fetchFailed(outcome: "not_found_or_private"), link: link, repository: "github.com/o/r")
+        #expect(privateAlert?.detail.contains("sign-in") == true)
+        #expect(privateAlert?.detail.contains("offline") == false)
+
+        let rateAlert = LinkAlert.linkFailure(.fetchFailed(outcome: "rate_limited"), link: link, repository: "github.com/o/r")
+        #expect(rateAlert?.detail.contains("rate-limiting") == true)
+        #expect(rateAlert?.detail.contains("offline") == false)
+
+        let lenderAlert = LinkAlert.linkFailure(.fetchFailed(outcome: "lender_missing"), link: link, repository: "github.com/o/r")
+        #expect(lenderAlert?.detail.contains("checkout") == true)
+        #expect(lenderAlert?.detail.contains("offline") == false)
+
+        let queueAlert = LinkAlert.linkFailure(.fetchFailed(outcome: "too_many"), link: link, repository: "github.com/o/r")
+        #expect(queueAlert?.detail.contains("too many") == true)
+        #expect(queueAlert?.detail.contains("offline") == false)
+
+        let caseAlert = LinkAlert.linkFailure(.fetchFailed(outcome: "ref_case_collision"), link: link, repository: "github.com/o/r")
+        #expect(caseAlert?.detail.contains("letter case") == true)
+        #expect(caseAlert?.detail.contains("offline") == false)
     }
 
     @Test func anAnswerTheAppCannotReadLeavesTheWindowWhereItWasAndAlerts() async {

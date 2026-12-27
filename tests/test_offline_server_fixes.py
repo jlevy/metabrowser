@@ -36,6 +36,7 @@ from metabrowser.builtin_plugins.github import (
 from metabrowser.builtin_plugins.github.activity import (
     ActivitySnapshot,
     GithubActivityUpdateSource,
+    IssuesUpdateSource,
     PullRequestsUpdateSource,
     _SharedUpdatesSnapshot,
     read_activity_snapshot,
@@ -375,6 +376,108 @@ def test_r5_fetch_into_store_offline_preserves_overlay_dangling_refs_and_shallow
             moved.rename(checkout)
 
 
+def test_r5_fetch_into_store_skips_ls_remote_when_no_mutation_pending_and_guards_file_deepen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_acquisition_git(monkeypatch)
+    origin, checkout, head_oid = _build_local_origin_and_checkout(tmp_path)
+    published = asyncio.run(
+        acquire_source(_file_source(origin), home=tmp_path / "home", checkout=checkout)
+    )
+    assert read_store_lender(published.home, published.store_key) is not None
+
+    # 1. Healthy online overlay store with deepen=None, no dangling refs, and no stale boundary
+    #    must NOT run an extra ls-remote before git fetch.
+    seen_commands: list[str] = []
+    real_run_git = git_process.run_git
+
+    async def spy_run_git(args: list[str], **kwargs: Any) -> bytes:
+        for verb in ("ls-remote", "fetch"):
+            if verb in args:
+                seen_commands.append(verb)
+                break
+        return await real_run_git(args, **kwargs)
+
+    monkeypatch.setattr(pull_refs, "run_git", spy_run_git)
+    asyncio.run(
+        fetch_into_store(
+            published,
+            ["+refs/heads/main:refs/remotes/upstream/main"],
+            deepen=None,
+        )
+    )
+    assert seen_commands == ["fetch"]
+
+    # 2. Even on https:// origins, a clean overlay with deepen=None skips ls-remote and calls
+    #    only git fetch.
+    https_source = classify_root_argument(CANONICAL)
+    assert isinstance(https_source, GitSource)
+    https_published = replace(published, source=https_source)
+    real_remote_url_for = acquire.remote_url_for
+    monkeypatch.setattr(acquire, "remote_url_for", lambda _src: HTTPS_ORIGIN)
+    with fault_injection(monkeypatch) as injector:
+        injector.offline("dns_failed")
+        with pytest.raises(PullRefError) as offline_clean:
+            asyncio.run(
+                pull_refs._fetch(  # pyright: ignore[reportPrivateUsage]
+                    https_published,
+                    ["+refs/pull/7/head:refs/pull/7/head"],
+                    deepen=None,
+                )
+            )
+        assert offline_clean.value.state == "network_error"
+        assert [c.command for c in injector.take_calls("git")] == ["fetch"]
+
+        # 3. Overlay with a stale owned boundary (even with deepen=None) DOES probe ls-remote
+        #    before dropping the boundary, so offline leaves the boundary untouched.
+        owned_shallow = published.git_dir / "shallow"
+        owned_shallow.unlink(missing_ok=True)
+        owned_shallow.write_text(head_oid + "\n", encoding="utf-8")
+        with pytest.raises(PullRefError) as offline_stale:
+            asyncio.run(
+                pull_refs._fetch(  # pyright: ignore[reportPrivateUsage]
+                    https_published,
+                    ["+refs/pull/7/head:refs/pull/7/head"],
+                    deepen=None,
+                )
+            )
+        assert offline_stale.value.state == "network_error"
+        assert [c.command for c in injector.take_calls("git")] == ["ls-remote"]
+        assert owned_shallow.is_file() and not owned_shallow.is_symlink()
+
+    # 4. Unreachable file:// origin with deepen=2 on a shallow overlay store probes ls-remote
+    #    before own_boundary() and preserves the dynamic shallow symlink.
+    monkeypatch.setattr(acquire, "remote_url_for", real_remote_url_for)
+    shallow_dir = tmp_path / "shallow-case"
+    shallow_dir.mkdir()
+    s_origin, s_checkout, _s_head = _build_local_origin_and_checkout(shallow_dir, shallow=True)
+    s_published = asyncio.run(
+        acquire_source(_file_source(s_origin), home=shallow_dir / "home", checkout=s_checkout)
+    )
+    s_lender = read_store_lender(s_published.home, s_published.store_key)
+    assert s_lender is not None
+    attach_lender(s_published.git_dir, s_lender)
+    s_boundary = s_published.git_dir / "shallow"
+    assert s_boundary.is_symlink()
+
+    seen_commands.clear()
+    moved_origin = shallow_dir / "origin-gone.git"
+    s_origin.rename(moved_origin)
+    try:
+        with pytest.raises(PullRefError):
+            asyncio.run(
+                pull_refs._fetch(  # pyright: ignore[reportPrivateUsage]
+                    s_published,
+                    ["+refs/heads/main:refs/remotes/upstream/main"],
+                    deepen=2,
+                )
+            )
+        assert seen_commands == ["ls-remote"]
+        assert s_boundary.is_symlink()
+    finally:
+        moved_origin.rename(s_origin)
+
+
 # ── R12: prefetch stops on github_unavailable, keeps local lists, offline guard
 
 
@@ -673,8 +776,21 @@ def test_r34_updates_memoizes_stamped_failures_and_skips_transient_or_degraded_f
         )
         assert compose_calls == 4
 
-        # 3. Direct check on PullRequestsUpdateSource (pulls_degraded -> memoizable=False)
+        # 3. Direct check on UpdateSourceResult default-by-construction,
+        #    PullRequestsUpdateSource (pulls_degraded -> memoizable=False),
+        #    IssuesUpdateSource (issues_degraded -> memoizable=False),
         #    and GithubActivityUpdateSource (stamped failure -> memoizable=True).
+        assert (
+            UpdateSourceResult(
+                coverage=SourceCoverage(id="any-source", state="failed", reason="query_interrupted")
+            ).memoizable
+            is False
+        )
+        assert (
+            UpdateSourceResult(coverage=SourceCoverage(id="any-source", state="ready")).memoizable
+            is True
+        )
+
         home = tmp_path / "home"
         build_empty_home(home)
         _stage_and_publish_source(home, SOURCE, opened=False)
@@ -686,7 +802,7 @@ def test_r34_updates_memoizes_stamped_failures_and_skips_transient_or_degraded_f
             include_open_health=False,
             include_contributors=True,
         )
-        degraded_snap = replace(base_snap, pulls_degraded=True)
+        degraded_snap = replace(base_snap, pulls_degraded=True, issues_degraded=True)
 
         async def fake_read(_query: UpdateSourceRequest) -> ActivitySnapshot:
             return degraded_snap
@@ -713,10 +829,54 @@ def test_r34_updates_memoizes_stamped_failures_and_skips_transient_or_degraded_f
         assert pr_res.coverage.reason == "query_interrupted"
         assert pr_res.memoizable is False
 
+        issues_res = asyncio.run(IssuesUpdateSource(shared).read(query))
+        assert issues_res.coverage.state == "failed"
+        assert issues_res.coverage.reason == "query_interrupted"
+        assert issues_res.memoizable is False
+
         gh_res = asyncio.run(GithubActivityUpdateSource(shared).read(query))
         assert gh_res.coverage.state == "failed"
         assert gh_res.coverage.reason == "network_error"
         assert gh_res.memoizable is True
+
+        # 4. End-to-end against GET /api/updates: a transient issues_degraded failure is NOT
+        #    cached in GIT_ANSWERS, so once issues_degraded clears to False, call 2 re-reads
+        #    instead of replaying the failed query_interrupted response.
+        clear_registered_update_sources()
+        GIT_ANSWERS.clear()
+        issues_reads = 0
+        degraded_flag = [True]
+
+        class _DegradingIssuesSource(IssuesUpdateSource):
+            async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+                del query
+                return "same-token"
+
+            async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+                nonlocal issues_reads
+                issues_reads += 1
+                snap = replace(base_snap, issues_degraded=degraded_flag[0])
+
+                async def _snap_read(_q: UpdateSourceRequest) -> ActivitySnapshot:
+                    return snap
+
+                self._shared.read = _snap_read  # type: ignore[method-assign]
+                return await super().read(query)
+
+        register_update_source(_DegradingIssuesSource(_SharedUpdatesSnapshot(listed_repo)))
+        r_deg = client.get("/api/updates", params={"window": "30d", "now": str(now_s)})
+        assert r_deg.status_code == 200
+        assert issues_reads == 1
+        deg_src = next(s for s in r_deg.json()["sources"] if s["id"] == "issues")
+        assert deg_src["state"] == "failed"
+        assert deg_src["reason"] == "query_interrupted"
+
+        degraded_flag[0] = False
+        r_rec = client.get("/api/updates", params={"window": "30d", "now": str(now_s)})
+        assert r_rec.status_code == 200
+        assert issues_reads == 2
+        rec_src = next(s for s in r_rec.json()["sources"] if s["id"] == "issues")
+        assert rec_src["state"] != "failed"
     finally:
         clear_registered_update_sources()
         GIT_ANSWERS.clear()

@@ -3172,6 +3172,164 @@ async function scenarioShellOfflineResilienceInvariants() {
     assert.equal(showedError, 0, "R16: unreachable cached file never wipes pane with showError");
     assert.equal(markedReval, 1, "R16: cached file marked for revalidation on reconnect");
     assert.equal(pane.reconnected()?.path, "README.md", "R16: reconnect retries revalidation");
+
+    // 4. app.js claimPreview clears preview.dataset.stale, and selectFile keepCached awaits
+    //    renderFile before endPreviewNavigation and honors preferredViewId view-tab switches.
+    const previewEl = {
+      dataset: /** @type {Record<string, string>} */ ({
+        stale: "true",
+        renderedPath: "README.md",
+        activeView: "rendered",
+      }),
+      innerHTML: "",
+      classList: { remove() {} },
+      hasAttribute: () => false,
+      removeAttribute() {},
+    };
+    /** @type {string[]} */
+    const lifecycleOrder = [];
+    /** @type {Array<{ path: string, viewId: string | undefined }>} */
+    const renderCalls = [];
+    /** @type {((painted: boolean) => void) | null} */
+    let resolveRender = null;
+    const appFileCache = new Map([
+      ["README.md", { kind: "markdown", path: "README.md" }],
+      ["other.md", { kind: "markdown", path: "other.md" }],
+    ]);
+    const appReval = nav.createFileRevalidationTracker(32);
+    appReval.add("README.md");
+    appReval.add("other.md");
+    const appCtx = vm.createContext({
+      window: {
+        MetabrowserNavigationRoute: nav,
+        MetabrowserGitPanel: null,
+        METABROWSER_REPOSITORY_CONTEXT: null,
+      },
+      document: {
+        getElementById: (/** @type {string} */ id) => (id === "preview-pane" ? previewEl : null),
+      },
+      location: { pathname: "/view/README.md" },
+      AbortController,
+      setTimeout: harness.setTimeout,
+      clearTimeout: harness.clearTimeout,
+      _perf: { measureAsync: (_name, fn) => fn() },
+      previewPane: nav.createPreviewPaneLifecycle(),
+      navigationController: {
+        current: () => ({ path: "README.md" }),
+        canonicalizePath() {},
+      },
+      pullPageHost: null,
+      issuePageHost: null,
+      retainedPullPageDispose: null,
+      filePreviewClaim: 0,
+      currentPath: "README.md",
+      loadingIndicatorTimer: null,
+      LOADING_INDICATOR_DELAY_MS: 120,
+      selectFileAbortController: null,
+      awaitedPreviewView: null,
+      fileCache: appFileCache,
+      fileETags: new Map(),
+      fileNeedsRevalidate: appReval,
+      activeFiles: new Set(),
+      ETAG_REVALIDATE_MAX: 32,
+      cancelPendingFilePreviewStage() {},
+      closeLiveStream() {},
+      resetTextChunkGrowth() {},
+      beginPreviewNavigation: () => true,
+      endPreviewNavigation: () => {
+        lifecycleOrder.push("endPreviewNavigation");
+      },
+      settleHoverPrefetchForSelection: async () => {},
+      beginViewCompositionLoad: () => Promise.resolve({ status: "ready", value: {} }),
+      disposeActivePluginViews() {},
+      stopFolderHeaderSubscription() {},
+      previewErrorHtml: (/** @type {string} */ s) => `<div class="err">${s}</div>`,
+      finishRetainedPullPage() {},
+      boundMapSize() {},
+      fetch: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      renderFile: (/** @type {any} */ data, /** @type {string | undefined} */ viewId) => {
+        renderCalls.push({ path: data.path, viewId });
+        return new Promise((resolve) => {
+          resolveRender = (painted) => {
+            if (painted) {
+              previewEl.dataset.renderedPath = data.path;
+              if (viewId) {
+                previewEl.dataset.activeView = viewId;
+              }
+            }
+            lifecycleOrder.push(`renderFile:${painted}`);
+            resolve(painted);
+          };
+        });
+      },
+    });
+    vm.runInContext(
+      [
+        liftAppFn("clearPreviewNavigationState"),
+        liftAppFn("claimPreview"),
+        liftAppFn("isPreviewClaimCurrent"),
+        liftAppFn("fileSelectionFailureOutcome"),
+        liftAppFn("selectFile"),
+      ].join("\n"),
+      appCtx,
+      { filename: "app.js:claimPreview+selectFile" },
+    );
+
+    // Navigating to a non-file owner clears preview.dataset.stale immediately.
+    appCtx.claimPreview("pull-request");
+    assert.equal(
+      "stale" in previewEl.dataset,
+      false,
+      "A5: claimPreview clears preview.dataset.stale when switching to non-file owner",
+    );
+
+    // Switching to another cached file needing revalidation while unreachable awaits renderFile
+    // before endPreviewNavigation and sets data-stale only after painted === true.
+    previewEl.dataset.renderedPath = "README.md";
+    previewEl.dataset.activeView = "rendered";
+    const selectOtherPromise = appCtx.selectFile("other.md", "source");
+    await harness.settle();
+    assert.deepEqual(renderCalls, [{ path: "other.md", viewId: "source" }]);
+    assert.equal(
+      "stale" in previewEl.dataset,
+      false,
+      "A5: data-stale is not set before renderFile confirms painted",
+    );
+    assert.deepEqual(
+      lifecycleOrder,
+      [],
+      "A5: endPreviewNavigation waits for keepCached renderFile to settle",
+    );
+    resolveRender?.(true);
+    await selectOtherPromise;
+    assert.equal(previewEl.dataset.stale, "true", "A5: data-stale set once keepCached paints");
+    assert.deepEqual(lifecycleOrder, ["renderFile:true", "endPreviewNavigation"]);
+
+    // Same path with a DIFFERENT preferredViewId ("rendered" -> "source") invokes renderFile
+    // instead of returning early.
+    renderCalls.length = 0;
+    lifecycleOrder.length = 0;
+    previewEl.dataset.renderedPath = "README.md";
+    previewEl.dataset.activeView = "rendered";
+    const switchViewPromise = appCtx.selectFile("README.md", "source");
+    await harness.settle();
+    assert.deepEqual(
+      renderCalls,
+      [{ path: "README.md", viewId: "source" }],
+      "A5: keepCached honors preferredViewId switch even when renderedPath matches",
+    );
+    resolveRender?.(true);
+    await switchViewPromise;
+    assert.equal(previewEl.dataset.stale, "true");
+    assert.equal(previewEl.dataset.activeView, "source");
+
+    // Same path AND matching preferredViewId skips renderFile and keeps DOM marked stale.
+    renderCalls.length = 0;
+    await appCtx.selectFile("README.md", "source");
+    assert.deepEqual(renderCalls, [], "A5: matching path + activeView keeps existing DOM");
+    assert.equal(previewEl.dataset.stale, "true");
   }
 
   // ── R17: plugin-sdk rejects & removes failed elements, evicts caches, retries cleanly ──
@@ -3292,6 +3450,113 @@ async function scenarioShellOfflineResilienceInvariants() {
       await harness.advance(10_000);
       await secondLoad;
       assert.equal(scriptEl.connected, false, "R17: timed-out script element removed from head");
+
+      // A4: partial failure on multi-style and multi-script plugin never duplicates already-loaded
+      // stylesheets or re-executes already-loaded scripts on retry.
+      let script0Executions = 0;
+      let script1Executions = 0;
+      const origCreateElement = ctx.document.createElement;
+      ctx.document.createElement = (/** @type {string} */ tagName) => {
+        const el = origCreateElement(tagName);
+        const origEmit = el.emit;
+        el.emit = (/** @type {string} */ type) => {
+          if (type === "load" && el.tagName === "SCRIPT") {
+            const asset = el.getAttribute("data-metabrowser-plugin-asset");
+            if (asset === "multi:script:0") {
+              script0Executions += 1;
+            } else if (asset === "multi:script:1") {
+              script1Executions += 1;
+            }
+          }
+          origEmit(type);
+        };
+        return el;
+      };
+      host.configureAssets({
+        plugins: {
+          multi: {
+            name: "multi",
+            styles: ["/plugin-static/multi/s0.css", "/plugin-static/multi/s1.css"],
+            scripts: ["/plugin-static/multi/a.js", "/plugin-static/multi/b.js"],
+            module: "data:text/javascript,export const multi = true;",
+          },
+        },
+        kinds: { multi: ["multi"] },
+      });
+
+      const multiAttempt1 = host.loadPluginsForKind("multi");
+      await harness.settle();
+      const s0First = createdElements.find(
+        (el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:style:0",
+      );
+      const s1First = createdElements.find(
+        (el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:style:1",
+      );
+      assert.ok(s0First && s1First, "A4: both multi stylesheets appended");
+      s0First.emit("load");
+      s1First.emit("error");
+      await multiAttempt1;
+      await harness.settle();
+
+      const beforeMultiRetry = createdElements.length;
+      const multiAttempt2 = host.loadPluginsForKind("multi");
+      await harness.settle();
+      const retryCreated = createdElements.slice(beforeMultiRetry);
+      assert.equal(
+        retryCreated.filter(
+          (el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:style:0",
+        ).length,
+        0,
+        "A4: already-loaded style:0 is NOT appended again on retry",
+      );
+      const s1Retry = retryCreated.find(
+        (el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:style:1",
+      );
+      assert.ok(s1Retry, "A4: failed style:1 is retried");
+      s1Retry.emit("load");
+      await harness.settle();
+
+      const aFirst = createdElements
+        .slice(beforeMultiRetry)
+        .find((el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:script:0");
+      assert.ok(aFirst, "A4: script:0 appended after styles succeed");
+      aFirst.emit("load");
+      await harness.settle();
+      const bFirst = createdElements
+        .slice(beforeMultiRetry)
+        .find((el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:script:1");
+      assert.ok(bFirst, "A4: script:1 appended after script:0 loads");
+      bFirst.emit("error");
+      await multiAttempt2;
+      await harness.settle();
+      assert.equal(script0Executions, 1, "A4: script:0 executed once");
+
+      const beforeScriptRetry = createdElements.length;
+      const multiAttempt3 = host.loadPluginsForKind("multi");
+      await harness.settle();
+      const scriptRetryCreated = createdElements.slice(beforeScriptRetry);
+      assert.equal(
+        scriptRetryCreated.filter(
+          (el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:script:0",
+        ).length,
+        0,
+        "A4: already-loaded script:0 is NOT re-appended or re-executed on retry",
+      );
+      const bRetry = scriptRetryCreated.find(
+        (el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:script:1",
+      );
+      assert.ok(bRetry, "A4: failed script:1 is retried");
+      bRetry.emit("load");
+      await multiAttempt3;
+      assert.equal(script0Executions, 1, "A4: script:0 execution count stays 1");
+      assert.equal(script1Executions, 1, "A4: script:1 executed once on retry");
+      assert.equal(
+        headChildren.filter(
+          (el) => el.getAttribute("data-metabrowser-plugin-asset") === "multi:style:0",
+        ).length,
+        1,
+        "A4: exactly one style:0 link remains in head",
+      );
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
@@ -3469,7 +3734,7 @@ async function scenarioShellOfflineResilienceInvariants() {
     assert.equal(jsonCalls, 1, "R20: 304 response skips JSON parsing");
   }
 
-  // ── R33 pre-mount queue: objects.registerRefreshPart drained when refresh-plan mounts ──
+  // ── R33 pre-mount queue: objects.registerRefreshPart + registerRefreshTooltip drained on mount ──
   {
     const harness = createConnectivityHarness();
     const ctx = loadProductionSdkStack(harness);
@@ -3479,14 +3744,25 @@ async function scenarioShellOfflineResilienceInvariants() {
     });
     let pageRefreshes = 0;
     let cancelledRefreshes = 0;
+    let tooltipCalls = 0;
+    let cancelledTooltipCalls = 0;
     const releasePage = store.registerRefreshPart("page", () => {
       pageRefreshes += 1;
     });
     const releaseCancelled = store.registerRefreshPart("pulls", () => {
       cancelledRefreshes += 1;
     });
+    const releaseTooltip = store.registerRefreshTooltip("page", () => {
+      tooltipCalls += 1;
+      return "Updated 1m ago";
+    });
+    const releaseCancelledTooltip = store.registerRefreshTooltip("pulls", () => {
+      cancelledTooltipCalls += 1;
+      return "Should not run";
+    });
     // Cancel before mount -> must not be registered when refresh-plan mounts.
     releaseCancelled();
+    releaseCancelledTooltip();
 
     // Now mount refresh-plan.js with a real-shaped HTMLElement button.
     class FakeHtmlElement {
@@ -3524,10 +3800,17 @@ async function scenarioShellOfflineResilienceInvariants() {
       false,
       "R33: cancelled pre-mount part is not registered on mount",
     );
+    assert.ok(tooltipCalls >= 1, "A6: pre-mount tooltip provider drained on mount");
+    assert.equal(
+      cancelledTooltipCalls,
+      0,
+      "A6: cancelled pre-mount tooltip provider never invoked",
+    );
     await mountedPlan.press();
     assert.equal(pageRefreshes, 1, "R33: pressing Refresh invokes drained page part");
     assert.equal(cancelledRefreshes, 0);
     releasePage();
+    releaseTooltip();
     assert.equal(
       mountedPlan.parts().includes("page"),
       false,
@@ -3909,6 +4192,97 @@ async function scenarioGithubOfflineResilienceInvariants() {
     );
     coldCtrl.dispose();
     assert.deepEqual(harness2.timerDelays(), []);
+
+    // 4. A7: online during an in-flight poll schedules an immediate follow-up read via pollNow()
+    //    and clears catalogAskedAt / comparisonRefusal latches.
+    const harness3 = createConnectivityHarness({
+      nowMs: Date.parse("2026-09-17T12:00:30Z"),
+      onLine: true,
+    });
+    let pullGets = 0;
+    let firstPollHold = /** @type {(() => void) | null} */ (null);
+    /** @type {any[]} */
+    const a7Paints = [];
+    harness3.onRoute("GET /api/plugin/github/pull", async () => {
+      pullGets += 1;
+      if (pullGets === 2) {
+        await new Promise((resolve) => {
+          firstPollHold = () => resolve(undefined);
+        });
+      }
+      return {
+        status: 200,
+        etag: `"a7-${pullGets}"`,
+        body: {
+          ...pullFixture.current.body,
+          record: {
+            ...pullFixture.current.body.record,
+            unavailable: { comparison: "no_store" },
+          },
+        },
+      };
+    });
+    harness3.enqueueRoute("POST /api/plugin/github/pull-refresh", {
+      status: 429,
+      body: { code: "too_many" },
+    });
+    harness3.enqueueRoute("POST /api/plugin/github/pull-refresh", {
+      status: 202,
+      body: { refresh: "started", pull: pullFixture.current.body },
+    });
+    const a7Ctrl = pullPage.createPullController(
+      {
+        errors,
+        request: harness3.request,
+        schedule: harness3.schedule,
+        cancel: harness3.cancel,
+        now: harness3.nowMs,
+        isVisible: harness3.isVisible,
+        isOnline: () => harness3.navigator.onLine,
+        render: (/** @type {any} */ m) => a7Paints.push(m),
+        renderMarkdown() {},
+        navigate() {},
+        switchPin: async () => ({ kind: "abandoned" }),
+      },
+      { number: 7, tab: "files" },
+    );
+    await a7Ctrl.start();
+    await harness3.settle();
+    // Automatic comparison ask on Files tab consumed the 429 refusal and recorded comparisonRefusal.
+    const refusedUnavailable = String(a7Paints.at(-1)?.filesUnavailable ?? "");
+    assert.ok(
+      refusedUnavailable.includes("while other pull requests are being fetched"),
+      `A7: comparisonRefusal appended on 429 too_many refusal (got: ${refusedUnavailable})`,
+    );
+    // Switch to Discussion tab so comparison ask doesn't hold refreshPending during the in-flight poll test.
+    a7Ctrl.setTab("");
+    // Start a second poll that hangs in flight, go offline, then come back online mid-poll.
+    harness3.transitionNavigatorOnline(false);
+    a7Ctrl.onConnectivityChange();
+    const inFlightPoll = a7Ctrl.onVisibilityChange();
+    await harness3.settle();
+    assert.equal(pullGets, 2, "A7: second poll is now in flight");
+    harness3.transitionNavigatorOnline(true);
+    a7Ctrl.onConnectivityChange();
+    firstPollHold?.();
+    await inFlightPoll;
+    await harness3.advance(0);
+    assert.equal(
+      pullGets,
+      3,
+      "A7: online during in-flight poll triggers follow-up read via pollNow()",
+    );
+    a7Ctrl.setTab("files");
+    await harness3.settle();
+    assert.equal(
+      String(a7Paints.at(-1)?.filesUnavailable ?? "").includes(
+        "while other pull requests are being fetched",
+      ),
+      false,
+      "A7: comparisonRefusal cleared on online reconnect",
+    );
+    a7Ctrl.dispose();
+    assert.deepEqual(harness3.timerDelays(), []);
   }
 
   // ── R15: pull-files-tree + pull-stacks offline POST gate, backoff, and onConnectivityChange() ──
@@ -4114,6 +4488,10 @@ async function scenarioGithubOfflineResilienceInvariants() {
         registeredParts.push(id);
         return () => {};
       },
+      provideRefreshTooltip: (/** @type {string} */ tab) => {
+        registeredTooltips.push(tab);
+        return () => {};
+      },
       loadListModule: async () => ({
         mountList: () => ({
           element: fakeDoc.createElement("div"),
@@ -4153,14 +4531,6 @@ async function scenarioGithubOfflineResilienceInvariants() {
       removeEventListener(/** @type {string} */ type, /** @type {Function} */ fn) {
         windowListeners.get(type)?.delete(fn);
         ctx.removeEventListener(type, fn);
-      },
-      MetabrowserRefreshPlan: {
-        plan: () => ({
-          provideTooltip: (/** @type {string} */ tab) => {
-            registeredTooltips.push(tab);
-            return () => {};
-          },
-        }),
       },
     });
     harness.onRoute("GET /api/plugin/github/pulls", () => ({

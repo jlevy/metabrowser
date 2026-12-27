@@ -198,8 +198,6 @@ async def _run_single_source(
             token="failed:source_failed",
             memoizable=False,
         )
-    if result.coverage.id in ("commits", "refs") and result.coverage.state == "failed":
-        return replace(result, memoizable=False)
     return result
 
 

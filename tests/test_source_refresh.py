@@ -1955,3 +1955,180 @@ def test_missing_commit_reports_fetch_failed_when_waited_companion_fails_offline
 
     assert asyncio.run(scenario("network_error")) == "fetch_failed:network_error"
     assert asyncio.run(scenario("succeeded")) == "not_found"
+
+
+def test_source_link_handles_too_many_and_non_attended_pr_job_without_spurious_404(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``POST /api/source/link`` handles ``too_many`` pull-job refusal and non-attended PR
+    jobs outliving the mirror refresh without returning a spurious ``404``."""
+
+    from metabrowser import source_routes
+    from metabrowser.cache.resolve import UnresolvedSelection
+
+    repo_url = "https://github.com/octo/demo"
+    pr_commit_link = f"{repo_url}/pull/7/commits/{'b' * 40}"
+
+    class _LinkMirror(_BusyMirror):
+        @property
+        def canonical_origin(self) -> str:
+            return repo_url
+
+        async def resolve_link(self, selection: Any) -> UnresolvedSelection:
+            del selection
+            return UnresolvedSelection("commit_not_found")
+
+        async def refresh(self) -> RefreshResult:
+            return RefreshResult("succeeded", _FUTURE)
+
+    class _ControlledCompanion:
+        key = "store:pull/7"
+
+        def __init__(self, outcome_value: str, release: asyncio.Event | None = None) -> None:
+            self.outcome_value = outcome_value
+            self.release = release
+            self.started = asyncio.Event()
+            self.last: dict[str, str | None] | None = None
+
+        def is_stale(self, now: datetime, *, window_s: float) -> bool:
+            del now, window_s
+            return True
+
+        def outcome(self) -> dict[str, str | None] | None:
+            return self.last
+
+        async def refresh(self, asks: object) -> None:
+            del asks
+            self.started.set()
+            if self.release is not None:
+                await self.release.wait()
+            self.last = {
+                "outcome": self.outcome_value,
+                "message": None,
+                "reset_at": None,
+                "at": _FUTURE,
+            }
+
+    class _PullSet:
+        def __init__(self, served: _ControlledCompanion) -> None:
+            self.served = served
+
+        def key(self, number: int) -> str:
+            return f"store:pull/{number}"
+
+        async def companion(self, number: int) -> _ControlledCompanion:
+            assert number == 7
+            return self.served
+
+        async def attend(self, number: int) -> _ControlledCompanion:
+            assert number == 7
+            return self.served
+
+    class _FakePostRequest:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+
+        async def stream(self) -> Any:
+            yield json.dumps(self._payload).encode("utf-8")
+
+    async def _run_too_many() -> tuple[int, dict[str, Any]]:
+        coordinator = RefreshCoordinator()
+        companion = _ControlledCompanion("succeeded")
+        session = MirrorSession(
+            _LinkMirror(_FUTURE),
+            coordinator,
+            fetch_on_miss=True,
+            pull_requests=_PullSet(companion),
+        )
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _req, _cap: session)
+        monkeypatch.setattr(source_routes, "source_status", lambda _m: {"refreshing": False})
+        monkeypatch.setattr(session, "request_pull_refresh", lambda _n, _ask: "too_many")
+        try:
+            r1 = await source_routes.api_source_link(
+                _FakePostRequest({"link": pr_commit_link, "fetch": True})  # type: ignore[arg-type]
+            )
+            assert r1.status_code == 202
+            await coordinator.drain(timeout_s=5)
+            r2 = await source_routes.api_source_link(
+                _FakePostRequest({"link": pr_commit_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            return r2.status_code, json.loads(bytes(r2.body))
+        finally:
+            await coordinator.aclose()
+
+    status_tm, body_tm = asyncio.run(_run_too_many())
+    assert status_tm == 502
+    assert body_tm["code"] == "selection_fetch_failed"
+    assert body_tm["outcome"] == "too_many"
+
+    async def _run_non_attended(outcome_value: str) -> tuple[bool, int, bool, int, dict[str, Any]]:
+        coordinator = RefreshCoordinator()
+        release_pull = asyncio.Event()
+        companion = _ControlledCompanion(outcome_value, release=release_pull)
+        session = MirrorSession(
+            _LinkMirror(_FUTURE),
+            coordinator,
+            fetch_on_miss=True,
+            pull_requests=_PullSet(companion),
+        )
+        # Session is NOT attending pull request 7 (e.g. serving main), so companion_refreshing() is False.
+        assert session.companion is None
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _req, _cap: session)
+        monkeypatch.setattr(
+            source_routes,
+            "source_status",
+            lambda m: {
+                "refreshing": (
+                    m.refreshing() or m.companion_refreshing() or m.link_miss_refreshing()
+                )
+            },
+        )
+        try:
+            r1 = await source_routes.api_source_link(
+                _FakePostRequest({"link": pr_commit_link, "fetch": True})  # type: ignore[arg-type]
+            )
+            assert r1.status_code == 202
+            await companion.started.wait()
+            # Wait for the fast mirror refresh to end while store:pull/7 is still running.
+            deadline = time.monotonic() + 5.0
+            while session.refreshing():
+                assert time.monotonic() < deadline
+                await asyncio.sleep(0.01)
+            assert session.companion_refreshing() is False
+            refreshing_while_pull_runs = session.link_miss_refreshing()
+            # A premature fetch: false while store:pull/7 runs answers 202 without popping _link_misses.
+            premature = await source_routes.api_source_link(
+                _FakePostRequest({"link": pr_commit_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            release_pull.set()
+            await coordinator.drain(timeout_s=5)
+            refreshing_after = session.link_miss_refreshing()
+            final = await source_routes.api_source_link(
+                _FakePostRequest({"link": pr_commit_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            return (
+                refreshing_while_pull_runs,
+                premature.status_code,
+                refreshing_after,
+                final.status_code,
+                json.loads(bytes(final.body)),
+            )
+        finally:
+            release_pull.set()
+            await coordinator.aclose()
+
+    running_b, prem_b, after_b, final_b, body_b = asyncio.run(_run_non_attended("network_error"))
+    assert running_b is True
+    assert prem_b == 202
+    assert after_b is False
+    assert final_b == 502
+    assert body_b["code"] == "selection_fetch_failed"
+    assert body_b["outcome"] == "network_error"
+
+    running_ok, prem_ok, after_ok, final_ok, body_ok = asyncio.run(_run_non_attended("succeeded"))
+    assert running_ok is True
+    assert prem_ok == 202
+    assert after_ok is False
+    assert final_ok == 404
+    assert body_ok["code"] == "commit_not_found"

@@ -4155,13 +4155,15 @@ export function createPullController(deps, options) {
     }
     if (online()) {
       staleAskedAt = null;
+      catalogAskedAt = null;
       labelsAsked = false;
       selectedFetchRequested = false;
       readerAsked = false;
       comparisonAttempted = false;
+      comparisonRefusal = null;
       idleAttemptedRevision = null;
       consecutiveReadErrors = 0;
-      void poll();
+      pollNow();
       return;
     }
     cancelAsk();
@@ -10603,7 +10605,7 @@ export function mountPullPage(container, ctx, mb) {
       cancelTimeline();
       return;
     }
-    const isBrowserOnline = navigator.onLine !== false;
+    const isBrowserOnline = globalThis.navigator?.onLine !== false;
     const providerAllowed = isBrowserOnline && controller.timelineAllowed();
     if (held.read && (held.read.cachedOnly || providerAllowed)) {
       return;
@@ -10845,7 +10847,7 @@ export function mountPullPage(container, ctx, mb) {
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => navigator.onLine !== false,
+      isOnline: () => globalThis.navigator?.onLine !== false,
       ownsChanges: () => onDiffRoute(),
       ownsConversation: () => active && mb.sourceKind() === "filesystem" && addressShows(""),
       scheduleComparison(callback) {

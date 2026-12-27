@@ -332,6 +332,39 @@
 
   /** @type {Map<string, Promise<unknown>>} */
   const _pluginStyleLoads = new Map();
+  /** @type {Map<string, Promise<void>>} */
+  const _pluginAssetLoads = new Map();
+
+  /**
+   * Load one plugin stylesheet or classic script at most once per `assetKey`, evicting only
+   * on failure so retries after a partial plugin load reuse already-loaded or in-flight assets.
+   *
+   * @param {string} assetKey
+   * @param {"link" | "script"} tagName
+   * @param {string} url
+   * @param {Record<string, string>} attributes
+   * @returns {Promise<void>}
+   */
+  function _ensurePluginAsset(assetKey, tagName, url, attributes) {
+    const existing = _pluginAssetLoads.get(assetKey);
+    if (existing) {
+      return existing;
+    }
+    /** @type {Promise<void> | null} */
+    let loading = null;
+    const promise = _loadPluginElement(tagName, url, {
+      ...attributes,
+      "data-metabrowser-plugin-asset": assetKey,
+    }).catch((error) => {
+      if (_pluginAssetLoads.get(assetKey) === loading) {
+        _pluginAssetLoads.delete(assetKey);
+      }
+      throw error;
+    });
+    loading = promise;
+    _pluginAssetLoads.set(assetKey, promise);
+    return promise;
+  }
 
   // Fetch what a plugin's code does not have to wait for: its stylesheets, and its
   // module through `modulepreload`, which does not evaluate it.
@@ -346,8 +379,7 @@
     let stylesRef = null;
     const styles = Promise.all(
       descriptor.styles.map((url, index) =>
-        _loadPluginElement("link", url, {
-          "data-metabrowser-plugin-asset": `${descriptor.name}:style:${index}`,
+        _ensurePluginAsset(`${descriptor.name}:style:${index}`, "link", url, {
           rel: "stylesheet",
         }),
       ),
@@ -378,9 +410,12 @@
       try {
         await _startPluginAssets(descriptor);
         for (let index = 0; index < descriptor.scripts.length; index += 1) {
-          await _loadPluginElement("script", descriptor.scripts[index], {
-            "data-metabrowser-plugin-asset": `${descriptor.name}:script:${index}`,
-          });
+          await _ensurePluginAsset(
+            `${descriptor.name}:script:${index}`,
+            "script",
+            descriptor.scripts[index],
+            {},
+          );
         }
         return await import(descriptor.module);
       } catch (error) {

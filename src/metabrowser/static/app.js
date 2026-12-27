@@ -4770,6 +4770,7 @@ function claimPreview(owner, selection) {
   const preview = document.getElementById("preview-pane");
   if (preview) {
     clearPreviewNavigationState(preview);
+    delete preview.dataset.stale;
   }
   const claim = previewPane.claim(owner, selection);
   if (preview) {
@@ -6809,7 +6810,9 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           maybeOpenLiveStream(path, data);
           return openedFileOutcome(path, data, preview, previewClaim);
         } catch (err) {
-          return fileSelectionFailureOutcome(
+          /** @type {Promise<void> | null} */
+          let pendingKeepCached = null;
+          const outcome = fileSelectionFailureOutcome(
             err,
             path,
             cached,
@@ -6821,13 +6824,21 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                     clearTimeout(loadingIndicatorTimer);
                     loadingIndicatorTimer = null;
                   }
-                  preview.dataset.stale = "true";
-                  if (preview.dataset.renderedPath === path) {
+                  if (
+                    preview.dataset.renderedPath === path &&
+                    (!preferredViewId || preview.dataset.activeView === preferredViewId)
+                  ) {
+                    preview.dataset.stale = "true";
                     finishRetainedPullPage();
                     return;
                   }
                   navigationController.canonicalizePath(path, cached.kind === "folder");
-                  void renderFile(cached, preferredViewId, previewClaim, renderOptions)
+                  pendingKeepCached = renderFile(
+                    cached,
+                    preferredViewId,
+                    previewClaim,
+                    renderOptions,
+                  )
                     .then((painted) => {
                       if (painted && currentPath === path && isPreviewClaimCurrent(previewClaim)) {
                         preview.dataset.stale = "true";
@@ -6841,6 +6852,10 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 }
               : undefined,
           );
+          if (pendingKeepCached) {
+            await pendingKeepCached;
+          }
+          return outcome;
         }
       },
       { path: path, preferred_view: preferredViewId || "" },

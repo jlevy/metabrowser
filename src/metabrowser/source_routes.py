@@ -1343,12 +1343,15 @@ async def api_source_link(request: Request) -> JSONResponse:
             fetched = mirror.request_refresh(for_selection=True)
             refresh = "started" if "started" in (refresh, fetched) else fetched
             pull_job: str | None = None
+            pull_job_refused = False
             if selection.pull_request is not None and mirror.pull_requests is not None:
                 # A commit inside a pull request may come only with the pull request's own.
                 asked = mirror.request_pull_refresh(selection.pull_request, "record")
-                if asked != "too_many":
+                if asked == "too_many":
+                    pull_job_refused = True
+                else:
                     pull_job = mirror.pull_requests.key(selection.pull_request)
-            mirror.record_link_miss(link_key, pull_job=pull_job)
+            mirror.record_link_miss(link_key, pull_job=pull_job, pull_job_refused=pull_job_refused)
             return JSONResponse(
                 {
                     "error": "the mirror is fetching from its origin; ask again when it finishes",
@@ -1362,6 +1365,19 @@ async def api_source_link(request: Request) -> JSONResponse:
                 status_code=202,
             )
         if resolution.needs_fetch:
+            if mirror.link_miss_pending(link_key):
+                return JSONResponse(
+                    {
+                        "error": "the mirror is fetching from its origin; ask again when it finishes",
+                        "href": None,
+                        "code": "selection_pending",
+                        "outcome": None,
+                        "kind": selection.kind,
+                        "refresh": None,
+                        "status": dict(source_status(mirror)),
+                    },
+                    status_code=202,
+                )
             failed_outcome = mirror.link_miss_fetch_failed(link_key)
             if failed_outcome is not None:
                 return _link_error(

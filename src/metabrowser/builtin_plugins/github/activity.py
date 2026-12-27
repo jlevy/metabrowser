@@ -4230,6 +4230,9 @@ class GithubActivityUpdateSource:
             actor_map=snap.actor_map,
             actor_aliases=snap.actor_aliases,
             supersedes_kinds=supersedes,
+            # Stamped provider failures are keyed by repo_ops + unwritten stamps in cache_token(),
+            # so opt into memoization explicitly rather than inheriting the failed-state default.
+            memoizable=True,
         )
 
 
@@ -4293,6 +4296,7 @@ class IssuesUpdateSource:
                 token=f"failed:query_interrupted:{actor_token}",
                 actor_map=snap.actor_map,
                 actor_aliases=snap.actor_aliases,
+                memoizable=False,
             )
         if not snap.issues_available or snap.issues_checkpoint is None:
             return UpdateSourceResult(

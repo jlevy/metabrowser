@@ -162,10 +162,28 @@ extension LinkAlert {
                 message: "\(name) has nothing this link names",
                 detail: "Even after fetching, \(name) has no branch, tag, commit, or file that this link names, so its window stays where it was.\n\n\(shown)",
                 links: .notOpened(1))
-        case .fetchFailed:
+        case .fetchFailed(let outcome):
+            let reason: String
+            switch outcome {
+            case "auth_required", "not_logged_in", "not_found_or_private", "proxy_auth_required":
+                reason = "its origin refused access or could not be read. Check your sign-in and permissions, then open the link again"
+            case "rate_limited":
+                reason = "the origin is rate-limiting requests right now. Wait a moment and open the link again"
+            case "too_many":
+                reason = "too many pull-request refreshes are already running. Wait a moment and open the link again"
+            case "lender_missing":
+                reason = "the local checkout it borrows objects from is missing or unreadable. Restore the checkout and open the link again"
+            case "ref_case_collision":
+                reason = "the origin has branch or tag names that differ only in letter case. Open the link again once resolved"
+            case nil, "origin_unavailable", "network_unreachable", "network_error",
+                 "connection_interrupted", "timed_out", "tls_failed", "server_error":
+                reason = "its origin could not be reached — you may be offline. Check your connection and open the link again"
+            default:
+                reason = "refreshing it from its origin did not finish. Try opening the link again"
+            }
             return LinkAlert(
                 message: "Could not refresh \(name) to open this link",
-                detail: "The local mirror does not have what this link names yet, and its origin could not be reached — you may be offline. Check your connection and open the link again; the window stays where it was.\n\n\(shown)",
+                detail: "The local mirror does not have what this link names yet, and \(reason); the window stays where it was.\n\n\(shown)",
                 links: .notOpened(1))
         case .unknown:
             return LinkAlert(
