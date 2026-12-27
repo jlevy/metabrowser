@@ -1264,12 +1264,20 @@ async def pulls_refresh_handler(request: Request) -> JSONResponse:
             found = await asyncio.to_thread(read_catalog_window, after, window)
     envelope = list_envelope(after, found, window)
     from metabrowser.builtin_plugins.github.pull_route import pull_host
-    from metabrowser.builtin_plugins.github.pull_status_scan import ask_status_scan, scan_ended_at
+    from metabrowser.builtin_plugins.github.pull_status_scan import (
+        ask_status_scan,
+        scan_ended_at,
+        status_scan,
+    )
 
     host = pull_host(request.app)
     # The catalog as this ask read it before the list's start: a first read the job just
     # started is not yet one the scan may follow.
     listed = found.listed if found is not None else None
+    # Read before the start, as ``read_catalog_window`` above does: a status scan started
+    # by ``ask_status_scan`` would otherwise finish while yielded on a worker thread and
+    # race its own stamp into ``status_scan_at`` on the ``202`` response.
+    status_scan_at = await scan_ended_at(view.repository, view.coordinator, until=until)
     with gh_lanes.serving(ask.lane):
         scan = await ask_status_scan(
             view.repository,
@@ -1280,12 +1288,18 @@ async def pulls_refresh_handler(request: Request) -> JSONResponse:
             changed=wanted == "changed",
             until=until,
         )
+    if scan == "not_due":
+        # No scan was started or joined; pick up any scan this process finished while
+        # ``ask_status_scan`` awaited its read, without yielding to ``_look_job``.
+        remembered = status_scan(view.coordinator, view.repository.source).latest(None)
+        if remembered is not None and (status_scan_at is None or remembered.at > status_scan_at):
+            status_scan_at = remembered.at
     answer = {
         "refresh": started,
         "pulls": dict(envelope),
         "status_route": status_route(ask.name),
         "status_scan": scan,
-        "status_scan_at": await scan_ended_at(view.repository, view.coordinator, until=until),
+        "status_scan_at": status_scan_at,
     }
     return JSONResponse(answer, status_code=200 if started == "not_due" else 202, headers=_NO_STORE)
 

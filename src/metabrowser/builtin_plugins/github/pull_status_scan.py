@@ -80,7 +80,11 @@ from weakref import WeakKeyDictionary
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
-from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
+from metabrowser.builtin_plugins.github.catalog_wait import (
+    CatalogBusyError,
+    decide_again,
+    one_wait,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
     PullDataError,
@@ -1034,7 +1038,10 @@ async def _look_job(
 ) -> None:
     """Look at the mirror's base branches, and start the scan if a fetch moved one."""
 
-    kept_stamp, persisted_hold_until = await asyncio.to_thread(_scan_inputs_with_hold, repository)
+    inputs = await decide_again(partial(_scan_inputs_with_hold, repository))
+    if inputs is None:
+        return
+    kept_stamp, persisted_hold_until = inputs
     stamp = scan.latest(kept_stamp)
     if not await scan.base_moved(stamp, git_dir):
         return

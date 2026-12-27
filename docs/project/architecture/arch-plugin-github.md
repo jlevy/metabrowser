@@ -877,8 +877,8 @@ answer made of several can wait several times.
 It then answers as for none, and leaves a line in the log (`_read`). An ask that read it
 so may start a job for what the cache holds.
 So the jobs for a repository’s metadata, activity, releases, stacks, labels, and
-contributors, and for a pull request’s files and commits, decide again what is due
-before they ask GitHub, and wait for the catalog as long as a write does
+contributors, and for a pull request’s files, commits, and timeline, decide again what
+is due before they ask GitHub, and wait for the catalog as long as a write does
 (`decide_again`). A job for one pull request’s record or one issue’s does not: it reads
 the record from GitHub where a use kept it from being found.
 

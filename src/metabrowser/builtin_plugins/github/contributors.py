@@ -1985,14 +1985,16 @@ async def refresh_contributors(
         speculative=speculative,
         selected=selected,
     )
-    effective_logins = await asyncio.to_thread(_effective_batch_logins, repository, ask)
-    if not ask.sample_oids and not effective_logins:
-        return
 
-    def wanted() -> bool:
-        return _rate_hold(repository) is None if retry else refresh_wanted(repository, ask)
+    def decide() -> tuple[str, ...] | None:
+        effective = _effective_batch_logins(repository, ask)
+        if not ask.sample_oids and not effective:
+            return None
+        due = _rate_hold(repository) is None if retry else refresh_wanted(repository, ask)
+        return effective if due else None
 
-    if not await decide_again(wanted):
+    effective_logins = await decide_again(decide)
+    if effective_logins is None:
         return
     if gh_budget.connectivity_defer(retry=ask.bypasses_floor):
         return

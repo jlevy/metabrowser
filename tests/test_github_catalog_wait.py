@@ -16,9 +16,10 @@ import re
 import threading
 import time
 from collections.abc import Callable, Coroutine, Generator
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -40,21 +41,55 @@ from metabrowser.builtin_plugins.github import (
     pull_files_route,
     pull_labels,
     pull_list,
+    pull_list_probe,
     pull_list_route,
+    pull_prefetch,
+    pull_route,
     pull_stacks,
     pull_status_scan,
+    pull_timeline,
+    pulls,
     releases,
     repo_metadata,
     sidekick,
 )
+from metabrowser.builtin_plugins.github.contributors import (
+    CommitAttributionWrite,
+    hash_email,
+    publish_contributors,
+)
 from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
-from metabrowser.builtin_plugins.github.served_pull import PROBE_WAIT_S
+from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_SCHEMA,
+    PullRecord,
+    PullRefreshStamp,
+    PullRequest,
+    PullSide,
+    Truncation,
+    write_pull_record,
+)
+from metabrowser.builtin_plugins.github.pull_stacks import (
+    NativeStack,
+    StackPage,
+    StackSnapshot,
+    publish_stacks,
+)
+from metabrowser.builtin_plugins.github.pull_status import (
+    BUCKETS,
+    ChecksSummary,
+    PullChecks,
+    PullStatus,
+)
+from metabrowser.builtin_plugins.github.pull_status_store import write_pull_checks
+from metabrowser.builtin_plugins.github.served_pull import PROBE_WAIT_S, ServedPulls
 from metabrowser.cache import local_sqlite
 from metabrowser.cache.paths import source_pulls_catalog, source_pulls_directory
+from metabrowser.config_file import ResolvedContributorAliases
 from metabrowser.mirror_refresh import RefreshCoordinator, lifespan_refresh
-from tests.github_pull_fixture import FETCHED_AT, READER
+from metabrowser.plugin_loader.discovery import LoadedPlugin, _try_load_plugin
+from metabrowser.plugin_loader.static_assets import _make_data_hook_handler
+from tests.github_pull_fixture import CANONICAL, FETCHED_AT, READER, generated_item, seed_catalog
 from tests.provider_store_support import (
     built_apart,
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -86,8 +121,14 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ListedReposit
     """A repository whose list this process has saved nothing of and has yet to write."""
 
     monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    monkeypatch.setattr(pulls, "utc_now", lambda: FETCHED_AT)
+    pull_timeline.forget()
     repository = _repository(tmp_path / "home")
-    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2]))
+    built_apart(
+        repository,
+        source_pulls_directory(SLUG),
+        _filled([1, 2], then=_with_timeline_record),
+    )
     monkeypatch.setattr(pull_list_route, "served_repository", lambda _app: repository)
     # What each list's job was asked for, which a job takes away as it ends. No job runs
     # here, so nothing of it may be left for the next test.
@@ -351,6 +392,60 @@ type _Job = Callable[[ListedRepository, RefreshCoordinator], object]
 PULL = 7
 
 
+def _sample_record(number: int) -> PullRecord:
+    stamp = utc_stamp(FETCHED_AT)
+    return PullRecord(
+        schema_version=PULL_RECORD_SCHEMA,
+        source=CANONICAL,
+        number=number,
+        fetched_at=stamp,
+        reader=f"gh:{READER}",
+        etags={},
+        pull=PullRequest(
+            number=number,
+            title=f"Sample pull {number}",
+            body="",
+            body_truncated=False,
+            state="open",
+            draft=False,
+            merged=False,
+            merged_by=None,
+            commits=1,
+            merge_commit_sha=None,
+            labels=(),
+            author="octocat",
+            created_at=utc_stamp(FETCHED_AT - timedelta(hours=2)),
+            updated_at=utc_stamp(FETCHED_AT - timedelta(minutes=5)),
+            merged_at=None,
+            closed_at=None,
+            base=PullSide(ref="main", sha="a" * 40, repository="octo/demo"),
+            head=PullSide(ref=f"feat-{number}", sha=f"{number:040x}", repository="octo/demo"),
+            html_url=f"{CANONICAL}/pull/{number}",
+        ),
+        issue_comments=(),
+        reviews=(),
+        review_comments=(),
+        comparison=None,
+        truncated=Truncation(
+            issue_comments=False,
+            reviews=False,
+            review_comments=False,
+            text=False,
+        ),
+        unavailable={},
+    )
+
+
+_TIMELINE_RECORD = _sample_record(PULL)
+_TIMELINE_REVISION = pull_route._record_revision(  # pyright: ignore[reportPrivateUsage]
+    _TIMELINE_RECORD.model_dump(mode="json")
+)
+
+
+def _with_timeline_record(repository: ListedRepository) -> None:
+    write_pull_record(repository.home, repository.slug, _TIMELINE_RECORD)
+
+
 def _of_the_repository(
     refresh: Callable[[ListedRepository], Coroutine[Any, Any, None]],
 ) -> _Job:
@@ -387,12 +482,21 @@ _JOBS: dict[str, _Job] = {
             wanted=True,
         )
     ),
+    "a pull request's timeline": lambda repository, coordinator: (
+        pull_timeline.start_timeline_refresh(
+            ServedPulls(repository),
+            coordinator,
+            pull_timeline.TimelineRequest(number=PULL, record_revision=_TIMELINE_REVISION),
+            wanted="due",
+        )
+    ),
 }
 
 
 def _limited(repository: ListedRepository) -> None:
     """GitHub's limit, met by the build that kept this store, and known from it alone."""
 
+    _with_timeline_record(repository)
     stamp = PullRefreshStamp(
         outcome="rate_limited", at=utc_stamp(FETCHED_AT), reset_at="2099-01-01T00:00:00Z"
     )
@@ -400,6 +504,21 @@ def _limited(repository: ListedRepository) -> None:
     pull_list.write_list_refresh(home, slug, "all", stamp)
     pull_list.write_files_refresh(home, slug, PULL, stamp)
     pull_commits.write_commits_refresh(home, slug, PULL, stamp)
+    assert (
+        pull_timeline._publish(  # pyright: ignore[reportPrivateUsage]
+            home,
+            slug,
+            repository.source,
+            PULL,
+            _TIMELINE_REVISION,
+            pull_timeline._Timeline(  # pyright: ignore[reportPrivateUsage]
+                record_revision=_TIMELINE_REVISION,
+                state="complete",
+                events=(),
+            ),
+        )
+        is not None
+    )
     gh_budget.forget()
 
 
@@ -447,11 +566,13 @@ def test_a_job_decides_on_what_is_saved_and_not_on_what_its_ask_could_not_read(
     """
 
     monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    monkeypatch.setattr(pulls, "utc_now", lambda: FETCHED_AT)
+    pull_timeline.forget()
     repository = _repository(tmp_path / "home")
     built_apart(
         repository,
         source_pulls_directory(SLUG),
-        _filled([1, 2], then=_limited if limited else None),
+        _filled([1, 2], then=_limited if limited else _with_timeline_record),
     )
     asked = _github(monkeypatch)
     monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
@@ -534,3 +655,441 @@ def test_the_page_outwaits_an_answer_whose_list_is_in_use() -> None:
     found: list[str] = _DEADLINE.findall(_PAGE.read_text(encoding="utf-8"))
     assert len(found) == 1, f"the page's deadline is no longer one whole number in {_PAGE.name}"
     assert int(found[0].replace("_", "")) >= (catalog_wait.ANSWER_WAIT_S + PROBE_WAIT_S) * 1000
+
+
+def test_a_list_probe_leaves_saw_and_issue_vouch_untouched_when_the_catalog_stays_in_use(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A catalog in use after GitHub answers must neither poison ``probe.saw`` nor drop
+    ``probe.issue_checked_at``."""
+
+    row_stamp = str(generated_item(2)["updated_at"])
+    vouch = utc_stamp(FETCHED_AT)
+    probe = pull_list_probe.ListProbe()
+    probe.issue_checked_at = vouch
+
+    async def fake_get(_path: str) -> tuple[pull_list_probe.FirstRow, bool]:
+        return (2, row_stamp), True
+
+    monkeypatch.setattr(probe, "_get", fake_get)
+    with monkeypatch.context() as now:
+        now.setattr(catalog_wait, "DIR_LOCK_TIMEOUT_S", 0.05)
+        now.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+        with _another_thread_at(repository, source_pulls_catalog(SLUG)):
+            asyncio.run(probe._run(repository))  # pyright: ignore[reportPrivateUsage]
+    assert probe.saw is None
+    assert probe.issue_saw is None
+    assert probe.checked_at is None
+    assert probe.issue_checked_at == vouch
+    assert probe.last_probe_outcome == "ok"
+
+    # Once the catalog frees up during the probe's wait, it confirms the row is unchanged.
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+
+    async def run_and_release() -> None:
+        task = asyncio.create_task(probe._run(repository))  # pyright: ignore[reportPrivateUsage]
+        await asyncio.sleep(0.1)
+        assert probe.saw is None
+        another.leave()
+        await task
+
+    another.come()
+    try:
+        asyncio.run(run_and_release())
+    finally:
+        another.leave()
+    assert probe.saw is None
+    assert probe.checked_at == vouch
+
+
+def test_a_timeline_refresh_does_not_record_succeeded_when_publish_meets_a_busy_catalog(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If ``_publish`` cannot reach the catalog, ``refresh_timeline`` never marks the
+    refresh ``succeeded`` so a later ask persists the timeline cleanly."""
+
+    served = ServedPulls(repository)
+    ask = pull_timeline.TimelineRequest(number=PULL, record_revision=_TIMELINE_REVISION)
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    hold_on_publish = True
+
+    async def fake_graphql(
+        _query: str, _variables: dict[str, Any], **_kwargs: Any
+    ) -> dict[str, Any]:
+        if hold_on_publish:
+            another.come()
+        return {
+            "viewer": {"login": READER},
+            "repository": {
+                "nameWithOwner": "octo/demo",
+                "pullRequest": {
+                    "number": PULL,
+                    "baseRefName": _TIMELINE_RECORD.pull.base.ref,
+                    "headRefOid": _TIMELINE_RECORD.pull.head.sha,
+                    "body": "",
+                    "lastEditedAt": None,
+                    "reactionGroups": [],
+                    "closingIssuesReferences": {"nodes": []},
+                    "reviewThreads": {"nodes": []},
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [],
+                    },
+                },
+            },
+        }
+
+    monkeypatch.setattr(pull_timeline, "gh_graphql", fake_graphql)
+    with monkeypatch.context() as now:
+        now.setattr(catalog_wait, "DIR_LOCK_TIMEOUT_S", 0.05)
+        now.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+        try:
+            asyncio.run(pull_timeline.refresh_timeline(served, ask))
+        finally:
+            another.leave()
+
+    unpersisted = pull_timeline.timeline_envelope(
+        served, None, number=PULL, record_revision=_TIMELINE_REVISION
+    )
+    assert unpersisted["state"] == "unavailable"
+    assert unpersisted["last_refresh"] is None
+
+    hold_on_publish = False
+    asyncio.run(pull_timeline.refresh_timeline(served, ask))
+    persisted = pull_timeline.timeline_envelope(
+        served, None, number=PULL, record_revision=_TIMELINE_REVISION
+    )
+    assert persisted["state"] == "complete"
+    assert persisted["last_refresh"]["outcome"] == "succeeded"
+
+
+def test_online_warming_defers_status_and_stack_member_checks_while_the_catalog_is_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``warm_offline_caches`` and ``_warming_due`` defer instead of firing GitHub calls
+    when status or stack-member catalog checks meet a busy catalog."""
+
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    monkeypatch.setattr(pulls, "utc_now", lambda: FETCHED_AT)
+    repository = _repository(tmp_path / "home")
+    stamp = utc_stamp(FETCHED_AT)
+    rec10 = _sample_record(10)
+    rec11 = _sample_record(11)
+
+    def seed_warm(apart: ListedRepository) -> None:
+        seed_catalog(apart, [generated_item(10), generated_item(11)], fetched_at=stamp)
+        write_pull_record(apart.home, apart.slug, rec10)
+        write_pull_record(apart.home, apart.slug, rec11)
+        status = PullStatus(
+            number=10,
+            head=rec10.pull.head.sha,
+            base_ref=rec10.pull.base.ref,
+            observed_at=stamp,
+            observed_by="read",
+            conflicts="mergeable",
+            merge_state="clean",
+            checks=ChecksSummary(
+                state="success",
+                counts={bucket: int(bucket == "pass") for bucket in BUCKETS},
+                listed_at=stamp,
+            ),
+        )
+        assert pull_catalog.write_pull_status(apart, status)
+        assert write_pull_checks(
+            apart.home,
+            apart.slug,
+            PullChecks(
+                number=10,
+                head=rec10.pull.head.sha,
+                observed_at=stamp,
+                items=(),
+                truncated=False,
+            ),
+        )
+        snapshot = StackSnapshot(
+            source=CANONICAL,
+            reader=f"gh:{READER}",
+            fetched_at=stamp,
+            complete=True,
+            pages=(
+                StackPage(
+                    etag=None,
+                    has_next=False,
+                    stacks=(NativeStack(number=10, base_ref="main", open=True, pulls=(10, 11)),),
+                ),
+            ),
+        )
+        assert publish_stacks(
+            apart,
+            None,
+            snapshot,
+            PullRefreshStamp(outcome="succeeded", at=stamp, reader=f"gh:{READER}"),
+        )
+
+    built_apart(repository, source_pulls_directory(SLUG), seed_warm)
+    served = ServedPulls(repository)
+    coordinator = RefreshCoordinator()
+    host = SimpleNamespace(pulls=served, coordinator=coordinator, running=lambda _n: False)
+    lane = pull_prefetch.Lane(warm_candidates=(10,))
+
+    status_calls: list[int] = []
+    record_calls: list[int] = []
+
+    async def fake_keep_pull_status(
+        _published: Any, _owner: str, _repo: str, number: int, **_kwargs: Any
+    ) -> object:
+        status_calls.append(number)
+        return SimpleNamespace(number=number)
+
+    async def fake_record(_host: Any, _lane: Any, item: Any) -> str:
+        record_calls.append(item.number)
+        return "refreshed"
+
+    monkeypatch.setattr(
+        "metabrowser.builtin_plugins.github.pull_status_read.keep_pull_status",
+        fake_keep_pull_status,
+    )
+    monkeypatch.setattr(pull_prefetch, "_record", fake_record)
+
+    with monkeypatch.context() as now:
+        now.setattr(catalog_wait, "ANSWER_WAIT_S", 0.05)
+        now.setattr(catalog_wait, "DIR_LOCK_TIMEOUT_S", 0.05)
+        now.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+        with _another_thread_at(repository, source_pulls_catalog(SLUG)):
+            assert asyncio.run(pull_prefetch._warming_due(served, lane, FETCHED_AT)) is False  # pyright: ignore[reportPrivateUsage]
+            summary = asyncio.run(
+                pull_prefetch.warm_offline_caches(None, host, lane, record_numbers=(10,))  # pyright: ignore[reportArgumentType]
+            )
+            assert summary == pull_prefetch.WarmSummary()
+            assert lane.warmed_at is None
+            # Also verify Step 2 (_missing_stack_members) directly when Step 1 is skipped.
+            summary_step2 = asyncio.run(
+                pull_prefetch.warm_offline_caches(None, host, lane, record_numbers=())  # pyright: ignore[reportArgumentType]
+            )
+            assert summary_step2 == pull_prefetch.WarmSummary()
+            assert lane.warmed_at is None
+
+    assert status_calls == []
+    assert record_calls == []
+    asyncio.run(coordinator.aclose())
+
+
+def test_status_scan_look_job_waits_for_the_catalog_before_starting_a_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_look_job`` runs ``_scan_inputs_with_hold`` in ``decide_again`` so a newer stamp
+    saved on disk is not masked by an older in-memory stamp while the catalog is busy."""
+
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    repository = _repository(tmp_path / "home")
+    newer_stamp = pull_status_scan.ScanStamp(
+        outcome="succeeded",
+        started_at=utc_stamp(FETCHED_AT),
+        at=utc_stamp(FETCHED_AT),
+        trigger="periodic",
+        pages=1,
+        rows=2,
+        cost=1,
+        unknown=0,
+        next_at="2099-01-01T00:00:00Z",
+        reader=f"gh:{READER}",
+        bases={"main": "2" * 40},
+    )
+
+    def seed_stamp(apart: ListedRepository) -> None:
+        pull_status_scan.write_scan_stamp(apart.home, apart.slug, newer_stamp)
+
+    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2], then=seed_stamp))
+    started = _jobs(monkeypatch)
+    coordinator = RefreshCoordinator()
+    scan = pull_status_scan.StatusScan(repository.source)
+    scan.remember(
+        pull_status_scan.ScanStamp(
+            outcome="succeeded",
+            started_at=utc_stamp(FETCHED_AT - timedelta(hours=1)),
+            at=utc_stamp(FETCHED_AT - timedelta(hours=1)),
+            trigger="periodic",
+            pages=1,
+            rows=2,
+            cost=1,
+            unknown=0,
+            next_at=utc_stamp(FETCHED_AT - timedelta(minutes=10)),
+            reader=f"gh:{READER}",
+            bases={"main": "1" * 40},
+        )
+    )
+
+    async def fake_base_moved(stamp: pull_status_scan.ScanStamp | None, _git_dir: Any) -> bool:
+        return stamp is None or stamp.bases.get("main") != "2" * 40
+
+    monkeypatch.setattr(scan, "base_moved", fake_base_moved)
+
+    # Case 1: catalog stays busy past DIR_LOCK_TIMEOUT_S -> returns cleanly with no scan.
+    with monkeypatch.context() as now:
+        now.setattr(catalog_wait, "DIR_LOCK_TIMEOUT_S", 0.05)
+        now.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+        with _another_thread_at(repository, source_pulls_catalog(SLUG)):
+            asyncio.run(
+                pull_status_scan._look_job(  # pyright: ignore[reportPrivateUsage]
+                    repository, coordinator, scan, f"gh:{READER}", tmp_path
+                )
+            )
+    assert started == []
+    assert "base_moved" not in scan.pending
+
+    # Case 2: catalog releases during wait -> reads newer disk stamp and starts no scan.
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+
+    async def wait_and_release() -> None:
+        task = asyncio.create_task(
+            pull_status_scan._look_job(  # pyright: ignore[reportPrivateUsage]
+                repository, coordinator, scan, f"gh:{READER}", tmp_path
+            )
+        )
+        await asyncio.sleep(0.1)
+        another.leave()
+        await task
+
+    another.come()
+    try:
+        asyncio.run(wait_and_release())
+    finally:
+        another.leave()
+    assert started == []
+    assert "base_moved" not in scan.pending
+    asyncio.run(coordinator.aclose())
+
+
+def test_contributors_refresh_waits_for_the_catalog_when_resolving_global_alias_logins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``refresh_contributors`` computes ``_effective_batch_logins`` inside ``decide_again``
+    so global-alias logins matched against ``commit_attributions`` are not dropped."""
+
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    repository = _repository(tmp_path / "home")
+    email_hash = hash_email("alice@example.com")
+    stamp_at = utc_stamp(FETCHED_AT - timedelta(hours=2))
+
+    def seed_attribution(apart: ListedRepository) -> None:
+        assert publish_contributors(
+            apart,
+            reader=f"gh:{READER}",
+            attributions=[
+                CommitAttributionWrite(
+                    oid="c" * 40,
+                    login=None,
+                    email_hash=email_hash,
+                    status="resolved",
+                    resolved_at=stamp_at,
+                )
+            ],
+            profiles=(),
+            stamp=PullRefreshStamp(outcome="succeeded", at=stamp_at, reader=f"gh:{READER}"),
+        )
+
+    built_apart(repository, source_pulls_directory(SLUG), _filled([1, 2], then=seed_attribution))
+    monkeypatch.setattr(
+        contributors,
+        "_active_aliases",
+        lambda _repo, aliases=None: ResolvedContributorAliases(
+            by_email_hash={email_hash: "alice"},
+            by_git_id={},
+            digest="test-alias-digest",
+            repo_email_hashes=frozenset(),
+        ),
+    )
+    asked = _github(monkeypatch)
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.01)
+
+    # Case 1: catalog stays busy -> returns cleanly with zero GitHub calls.
+    with monkeypatch.context() as now:
+        now.setattr(catalog_wait, "DIR_LOCK_TIMEOUT_S", 0.05)
+        with _another_thread_at(repository, source_pulls_catalog(SLUG)):
+            asyncio.run(contributors.refresh_contributors(repository))
+    assert asked == []
+
+    # Case 2: catalog releases during wait -> resolves global alias login and asks GitHub.
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    early: list[object] = []
+
+    def leave() -> None:
+        early.extend(asked)
+        another.leave()
+
+    another.come()
+    asyncio.run(
+        _run(
+            _of_the_repository(contributors.refresh_contributors),
+            repository,
+            after_s=0.2,
+            then=leave,
+        )
+    )
+    assert early == []
+    assert asked != []
+
+
+def test_degraded_plugin_error_for_busy_catalog_keeps_no_store(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Degrading a plugin's ``503 cache_busy`` into HTTP 200 ``plugin_error`` preserves
+    ``Cache-Control: no-store``."""
+
+    plugin = _try_load_plugin(
+        Path(metabrowser.__file__).parent / "builtin_plugins/github", source="builtin"
+    )
+    assert isinstance(plugin, LoadedPlugin)
+    app = Starlette(
+        routes=[Route("/api/plugin/github/pulls", _make_data_hook_handler(plugin, "pulls"))],
+        lifespan=lifespan_refresh,
+    )
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 0.05)
+    with TestClient(app) as client, _another_thread_at(repository, source_pulls_catalog(SLUG)):
+        answer = client.get("/api/plugin/github/pulls")
+    assert answer.status_code == 200
+    assert answer.json()["type"] == "plugin_error"
+    assert answer.headers["cache-control"] == "no-store"
+
+
+def test_pulls_refresh_does_not_race_newly_started_status_scan_into_status_scan_at(
+    repository: ListedRepository, routes: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``pulls_refresh_handler`` snapshots ``status_scan_at`` before ``ask_status_scan``
+    starts the background status scan so a fast scan cannot stamp its own ``202`` reply."""
+
+    original_start = RefreshCoordinator.start
+
+    def fast_start(
+        self: RefreshCoordinator, key: str, work: Callable[[], Coroutine[Any, Any, None]], **kw: Any
+    ) -> str:
+        if key.endswith(":pull-statuses"):
+
+            async def finish_immediately() -> None:
+                stamp = pull_status_scan.ScanStamp(
+                    outcome="gh_failed",
+                    started_at=utc_stamp(FETCHED_AT),
+                    at=utc_stamp(FETCHED_AT),
+                    trigger="retry",
+                    pages=0,
+                    rows=0,
+                    cost=0,
+                    unknown=0,
+                    next_at=utc_stamp(FETCHED_AT + timedelta(minutes=1)),
+                    reader=f"gh:{READER}",
+                    bases={},
+                )
+                pull_status_scan.status_scan(self, repository.source).remember(stamp)
+                pull_status_scan.write_scan_stamp(repository.home, repository.slug, stamp)
+
+            return original_start(self, key, finish_immediately, **kw)
+        return "started"
+
+    monkeypatch.setattr(RefreshCoordinator, "start", fast_start)
+    answer = routes.post(PULLS_REFRESH, json={"retry": True})
+    assert answer.status_code == 202
+    body = answer.json()
+    assert body["status_scan"] == "started"
+    assert body["status_scan_at"] is None
