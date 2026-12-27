@@ -6298,6 +6298,271 @@ def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
     assert "github-rail-heading" not in rail_js
 
 
+def test_frameless_chrome_triggers_share_one_hover_border_contract() -> None:
+    """Every frameless chrome trigger (icon buttons, nav Home trigger, eyebrow folder crumbs,
+    object-list disclosures, and table column/chip triggers) shares `.icon-btn`'s resting
+    border and surfaced hover/focus-visible/open-popup tokens, keeps forced-colors hover
+    distinct from rest, and no `.icon-btn` use-site class clobbers its border or radius."""
+
+    styles_path = STATIC / "styles.css"
+    styles_text = styles_path.read_text(encoding="utf-8")
+    root = _root_rule(styles_path)
+    shell_rules = _rules_of(styles_path)
+    table_css = REPO_ROOT / BUILTIN_PLUGINS / "table" / "styles.css"
+
+    # Strip `:not(...)` and `:has(...)` arguments before matching target tokens so negated
+    # or contextual classes (e.g. `:not(.nav-collapse-toggle)`) never count as targets.
+    def _strip_nested(selector: str, names: tuple[str, ...]) -> str:
+        out = selector
+        for name in names:
+            pattern = re.compile(rf":{name}\((?:[^()]|\([^()]*\))*\)")
+            while True:
+                replaced = pattern.sub("", out)
+                if replaced == out:
+                    break
+                out = replaced
+        return out
+
+    def _has_class_token(text: str, class_name: str) -> bool:
+        return bool(
+            re.search(rf"(?:^|[^a-zA-Z0-9_-])\.{re.escape(class_name)}(?![a-zA-Z0-9_-])", text)
+        )
+
+    def _subject_of(selector: str) -> str:
+        return _compounds(selector)[-1]
+
+    _state_markers = (
+        ":hover",
+        ":focus-visible",
+        ":focus",
+        ":active",
+        ":disabled",
+        "aria-disabled",
+        "aria-expanded",
+        "[hidden",
+    )
+
+    def _decls_for(sheet: Path, class_name: str, state: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for sel, decls in _rules_of(sheet):
+            subject = _strip_nested(_subject_of(sel), ("not", "has"))
+            if not _has_class_token(subject, class_name):
+                continue
+            stripped_sel = _strip_nested(sel, ("not", "has"))
+            is_disabled = ":disabled" in stripped_sel or "aria-disabled" in stripped_sel
+            if state == "rest":
+                if any(marker in stripped_sel for marker in _state_markers):
+                    continue
+                if len(_compounds(sel)) > 1:
+                    continue
+            elif state == "hover":
+                if is_disabled or ":hover" not in subject:
+                    continue
+            elif state == "focus-visible":
+                if is_disabled or ":focus-visible" not in subject:
+                    continue
+            elif state == "open":
+                if is_disabled or 'aria-expanded="true"' not in stripped_sel:
+                    continue
+            out.update(decls)
+        return out
+
+    # Canonical contract read from `.icon-btn` itself (single source of truth).
+    icon_rest = _decls_for(styles_path, "icon-btn", "rest")
+    icon_hover = _decls_for(styles_path, "icon-btn", "hover")
+    icon_focus = _decls_for(styles_path, "icon-btn", "focus-visible")
+    icon_open = _decls_for(styles_path, "icon-btn", "open")
+
+    rest_border = icon_rest.get("border", "")
+    rest_radius = icon_rest.get("border-radius", "")
+    surfaced_bg = icon_hover.get("background", "")
+    surfaced_border = icon_hover.get("border-color", "")
+
+    assert "solid" in rest_border and "var(--" in rest_border, (
+        f".icon-btn must reserve a tokenized resting border: {rest_border!r}"
+    )
+    assert surfaced_bg.startswith("var(--") and surfaced_border.startswith("var(--"), (
+        f".icon-btn:hover must raise tokenized background and border-color: {icon_hover}"
+    )
+    for token in re.findall(
+        r"var\((--[a-z0-9-]+)\)", f"{rest_border} {rest_radius} {surfaced_bg} {surfaced_border}"
+    ):
+        assert token in root, f"shared chrome trigger token {token} missing from :root"
+
+    # `.icon-btn` itself must surface identically on :hover, :focus-visible, and open popups,
+    # while keeping `.nav-collapse-toggle` unframed at rest despite `aria-expanded="true"`.
+    for state_name, decls in (("focus-visible", icon_focus), ("open", icon_open)):
+        assert decls.get("background") == surfaced_bg, (
+            f".icon-btn ({state_name}) diverged from hover background: {decls}"
+        )
+        assert decls.get("border-color") == surfaced_border, (
+            f".icon-btn ({state_name}) diverged from hover border-color: {decls}"
+        )
+    nav_collapse_el = _El("icon-btn nav-collapse-toggle")
+    for sel, _decls in shell_rules:
+        if 'aria-expanded="true"' in sel and _has_class_token(_subject_of(sel), "icon-btn"):
+            assert not _matches_complex(sel, nav_collapse_el), (
+                f"{sel} must exclude .nav-collapse-toggle so its resting expanded state stays unframed"
+            )
+
+    # Every other frameless chrome trigger (core + table plugin) must share `.icon-btn`'s
+    # resting border and surfaced tokens across :hover, :focus-visible, and open-popup states.
+    triggers: list[tuple[Path, str, bool, bool]] = [
+        # (sheet, class_name, shares_radius, has_open_popup_state)
+        (styles_path, "header-path", True, False),
+        (styles_path, "folder-crumb", True, False),
+        (styles_path, "mb-object-disclosure", True, False),
+        (table_css, "table-chip-remove", False, False),
+        (table_css, "table-head-menu", True, True),
+    ]
+    for sheet, cls, shares_radius, has_open in triggers:
+        rest = _decls_for(sheet, cls, "rest")
+        assert rest.get("border") == rest_border, (
+            f"{_sheet_name(sheet)} .{cls} resting border {rest.get('border')!r} != .icon-btn {rest_border!r}"
+        )
+        if shares_radius:
+            assert rest.get("border-radius") == rest_radius, (
+                f"{_sheet_name(sheet)} .{cls} border-radius {rest.get('border-radius')!r} != .icon-btn {rest_radius!r}"
+            )
+        states = ("hover", "focus-visible", "open") if has_open else ("hover", "focus-visible")
+        for state in states:
+            decls = _decls_for(sheet, cls, state)
+            assert decls.get("background") == surfaced_bg, (
+                f"{_sheet_name(sheet)} .{cls} ({state}) missing shared hover background {surfaced_bg!r}: {decls}"
+            )
+            assert decls.get("border-color") == surfaced_border, (
+                f"{_sheet_name(sheet)} .{cls} ({state}) missing shared hover border-color {surfaced_border!r}: {decls}"
+            )
+
+    # Settings gear wrapper surfaces `.settings-btn` with the same tokens when open.
+    settings_open = _decls_for(styles_path, "settings-btn", "open")
+    assert settings_open.get("background") == surfaced_bg, (
+        f".settings-btn (open) missing shared hover background {surfaced_bg!r}: {settings_open}"
+    )
+    assert settings_open.get("border-color") == surfaced_border, (
+        f".settings-btn (open) missing shared hover border-color {surfaced_border!r}: {settings_open}"
+    )
+
+    # Forced-colors mode must keep surfaced borders visibly distinct from rest via system colors.
+    fc_blocks = re.findall(
+        r"@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}",
+        styles_text,
+        flags=re.S,
+    )
+    fc_root: dict[str, str] = {}
+    for block in fc_blocks:
+        for sel_list, body in _style_rules(block):
+            if any(sel.strip() == ":root" for sel in _split_top(sel_list, ",")):
+                fc_root.update(_declarations(body))
+    hover_border_var = re.search(r"var\((--[a-z0-9-]+)\)", surfaced_border)
+    rest_border_var = re.search(r"solid\s+var\((--[a-z0-9-]+)\)", rest_border)
+    assert hover_border_var is not None and rest_border_var is not None
+    fc_hover = fc_root.get(hover_border_var.group(1), "")
+    fc_rest = fc_root.get(rest_border_var.group(1), "")
+    assert fc_hover == "Highlight", (
+        f"@media (forced-colors: active) must set {hover_border_var.group(1)} to Highlight: {fc_root}"
+    )
+    assert fc_rest and fc_rest != fc_hover, (
+        f"@media (forced-colors: active) must keep {rest_border_var.group(1)} distinct from {fc_hover}: {fc_root}"
+    )
+
+    # No separate open-state overrides on header icon triggers that should inherit `.icon-btn`.
+    for sel, decls in shell_rules:
+        if 'aria-expanded="true"' in sel and any(
+            _has_class_token(_subject_of(sel), name)
+            for name in ("root-details-trigger", "nav-network-btn", "source-ref-selector-toggle")
+        ):
+            raise AssertionError(
+                f"{sel} must inherit the unified .icon-btn open-state border rule instead of "
+                f"declaring a separate override: {decls}"
+            )
+
+    # Hardened mechanism guard: extract every real `.icon-btn` use-site class across all
+    # browser sources (comments stripped, any class order, plus `toggleHtml({icon, className})`),
+    # and verify no stylesheet rule targeting any of them clears border or forks radius.
+    quoted_str = re.compile(r"""(["'`])([^"'`\n]*)\1""")
+    class_ident = re.compile(r"^[a-z][a-z0-9_-]*$")
+    toggle_call = re.compile(r"\btoggleHtml\s*\(\s*\{((?:\{[^{}]*\}|[^{}])*)\}", flags=re.S)
+    icon_btn_use_sites: set[str] = set()
+    for src in _browser_sources():
+        raw = src.read_text(encoding="utf-8")
+        if src.suffix == ".py":
+            cleaned = re.sub(r"^\s*#.*$", "", raw, flags=re.M)
+        else:
+            cleaned = _strip_js_comments(raw)
+        for match in quoted_str.finditer(cleaned):
+            tokens = match.group(2).split()
+            if "icon-btn" in tokens and all(class_ident.fullmatch(tok) for tok in tokens):
+                for tok in tokens:
+                    if tok != "icon-btn" and not tok.startswith("icon-btn-"):
+                        icon_btn_use_sites.add(tok)
+        for match in toggle_call.finditer(cleaned):
+            body = match.group(1)
+            if re.search(r"\bicon\s*:", body):
+                cls_match = re.search(r"""\bclassName\s*:\s*(["'])([^"']+)\1""", body)
+                if cls_match:
+                    for tok in cls_match.group(2).split():
+                        if (
+                            class_ident.fullmatch(tok)
+                            and tok != "icon-btn"
+                            and not tok.startswith("icon-btn-")
+                        ):
+                            icon_btn_use_sites.add(tok)
+
+    # Sanity guard on the scanner itself: must catch class-before-icon-btn and toggleHtml sites.
+    assert {
+        "filter-drawer-toggle",
+        "diff-file-copy",
+        "github-list-search-clear",
+        "table-ch-probe",
+    } <= icon_btn_use_sites, (
+        f".icon-btn use-site scanner missed expected sites: {sorted(icon_btn_use_sites)}"
+    )
+
+    border_props = {
+        "border",
+        "border-top",
+        "border-right",
+        "border-bottom",
+        "border-left",
+        "border-inline",
+        "border-block",
+    }
+
+    def _clears_border(decls: dict[str, str]) -> str | None:
+        for prop in border_props:
+            val = decls.get(prop)
+            if val is not None:
+                first = val.strip().split()[0].lower() if val.strip() else ""
+                if first in {"0", "0px", "none"}:
+                    return f"{prop}: {val}"
+        width = decls.get("border-width")
+        if width is not None and width.strip().lower() in {"0", "0px"}:
+            return f"border-width: {width}"
+        style = decls.get("border-style")
+        if style is not None and style.strip().lower() == "none":
+            return f"border-style: {style}"
+        return None
+
+    allowed_radii = {None, rest_radius, "var(--radius-chrome)"}
+    for sheet in _stylesheets():
+        for sel, decls in _rules_of(sheet):
+            subject = _strip_nested(_subject_of(sel), ("not", "has"))
+            matched = [cls for cls in icon_btn_use_sites if _has_class_token(subject, cls)]
+            if not matched:
+                continue
+            cleared = _clears_border(decls)
+            assert cleared is None, (
+                f"{_sheet_name(sheet)} {sel} (targeting .icon-btn use site {matched}) "
+                f"clobbers .icon-btn's hover border with {cleared!r}"
+            )
+            radius = decls.get("border-radius")
+            assert radius in allowed_radii, (
+                f"{_sheet_name(sheet)} {sel} (targeting .icon-btn use site {matched}) "
+                f"forks .icon-btn's corner radius with {radius!r}"
+            )
+
+
 def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> None:
     """Static status displays in `#network-status-panel` and `event_log` stay square
     (`--radius-chrome` -> `0`, never `--radius-pill`), and `.network-status-badge` reserves

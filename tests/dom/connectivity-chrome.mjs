@@ -1,6 +1,7 @@
 // Headless Chrome E2E matrix for connectivity, MenuMeters, and Cloud Status popover:
-//   Scenario 1: Header Cloud Status control geometry & ordering (#nav-network-btn ->
-//               #nav-refresh -> #settings-control), smooth 12-bar conveyor meter (11
+//   Scenario 1: Header control geometry & ordering (left group #header-home ->
+//               #root-details -> #settings-control; right-aligned #nav-refresh ->
+//               #nav-network-btn), smooth 12-bar conveyor meter (11
 //               history bars gliding left + 1 pinned live bar) placed left of the
 //               mirrored status-colored Cloud icon, stacked OKLCH segments, pointer-only
 //               tooltip stability (mouseenter vs keyboard focus), and Light/Dark computed
@@ -202,10 +203,12 @@ try {
 
   const headerLayout = await evaluate(`(() => {
     const header = document.querySelector(".app-header");
+    const home = document.getElementById("header-home");
+    const info = document.getElementById("root-details");
+    const settings = document.getElementById("settings-control");
     const refresh = document.getElementById("nav-refresh");
     const network = document.getElementById("nav-network-btn");
-    const settings = document.getElementById("settings-control");
-    if (!header || !refresh || !network || !settings) {
+    if (!header || !home || !info || !settings || !refresh || !network) {
       return null;
     }
     const order = [...header.children].map((el) => el.id || el.className);
@@ -225,15 +228,19 @@ try {
     const historyTrans = historyBars[0] ? getComputedStyle(historyBars[0]).transitionDuration : "";
     return {
       domOrder: {
-        network: order.indexOf("nav-network-btn"),
-        refresh: order.indexOf("nav-refresh"),
+        home: order.indexOf("header-home"),
+        info: order.indexOf("root-details"),
         settings: order.indexOf("settings-control"),
+        refresh: order.indexOf("nav-refresh"),
+        network: order.indexOf("nav-network-btn"),
       },
       hasStateDot: network.querySelector(".nav-network-state-dot") !== null,
       header: box(header),
+      home: box(home),
+      info: box(info),
+      settings: box(settings),
       refresh: box(refresh),
       network: box(network),
-      settings: box(settings),
       meter: meterBox,
       icon: icon ? box(icon) : null,
       viewport: viewport ? box(viewport) : null,
@@ -260,43 +267,61 @@ try {
   );
 
   check(
-    "header: #nav-network-btn sits left of #nav-refresh and #settings-control in DOM order",
+    "header: left group (#header-home -> #root-details -> #settings-control) precedes right group (#nav-refresh -> #nav-network-btn)",
     headerLayout !== null &&
-      headerLayout.domOrder.network >= 0 &&
-      headerLayout.domOrder.network < headerLayout.domOrder.refresh &&
-      headerLayout.domOrder.refresh < headerLayout.domOrder.settings &&
+      headerLayout.domOrder.home >= 0 &&
+      headerLayout.domOrder.home < headerLayout.domOrder.info &&
+      headerLayout.domOrder.info < headerLayout.domOrder.settings &&
+      headerLayout.domOrder.settings < headerLayout.domOrder.refresh &&
+      headerLayout.domOrder.refresh < headerLayout.domOrder.network &&
       headerLayout.hasStateDot === false,
     headerLayout?.domOrder,
   );
   check(
-    "header: all three controls have non-zero bounding boxes",
+    "header: all header controls have non-zero bounding boxes",
     headerLayout !== null &&
+      headerLayout.home.width > 0 &&
+      headerLayout.home.height > 0 &&
+      headerLayout.info.width > 0 &&
+      headerLayout.info.height > 0 &&
+      headerLayout.settings.width > 0 &&
+      headerLayout.settings.height > 0 &&
       headerLayout.refresh.width > 0 &&
       headerLayout.refresh.height > 0 &&
       headerLayout.network.width > 0 &&
-      headerLayout.network.height > 0 &&
-      headerLayout.settings.width > 0 &&
-      headerLayout.settings.height > 0,
+      headerLayout.network.height > 0,
     headerLayout,
   );
   check(
-    "header: #nav-network-btn, #nav-refresh, #settings-control are tightly grouped on the right (<= 4 px gap, zero overlap)",
+    "header: [home][i][gear] sit tightly on the left and [refresh][cloud] sit tightly on the right (<= 4 px intra-group gap, >= 8 px between groups, zero overlap)",
     headerLayout !== null &&
-      headerLayout.network.right <= headerLayout.refresh.left + TOLERANCE_PX &&
-      headerLayout.refresh.left - headerLayout.network.right <= 4 + TOLERANCE_PX &&
-      headerLayout.refresh.right <= headerLayout.settings.left + TOLERANCE_PX &&
-      headerLayout.settings.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
+      headerLayout.home.right <= headerLayout.info.left + TOLERANCE_PX &&
+      headerLayout.info.left - headerLayout.home.right <= 4 + TOLERANCE_PX &&
+      headerLayout.info.right <= headerLayout.settings.left + TOLERANCE_PX &&
+      headerLayout.settings.left - headerLayout.info.right <= 4 + TOLERANCE_PX &&
+      headerLayout.settings.right + 8 - TOLERANCE_PX <= headerLayout.refresh.left &&
+      headerLayout.refresh.right <= headerLayout.network.left + TOLERANCE_PX &&
+      headerLayout.network.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
       headerLayout.network.top >= headerLayout.header.top - TOLERANCE_PX &&
-      headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX,
+      headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX &&
+      headerLayout.network.right <= headerLayout.header.right + TOLERANCE_PX,
     {
-      network: headerLayout?.network,
-      refresh: headerLayout?.refresh,
+      home: headerLayout?.home,
+      info: headerLayout?.info,
       settings: headerLayout?.settings,
-      gapNetToRefresh: headerLayout
-        ? Math.round((headerLayout.refresh.left - headerLayout.network.right) * 10) / 10
+      refresh: headerLayout?.refresh,
+      network: headerLayout?.network,
+      gapHomeToInfo: headerLayout
+        ? Math.round((headerLayout.info.left - headerLayout.home.right) * 10) / 10
         : null,
-      gapRefreshToSettings: headerLayout
-        ? Math.round((headerLayout.settings.left - headerLayout.refresh.right) * 10) / 10
+      gapInfoToSettings: headerLayout
+        ? Math.round((headerLayout.settings.left - headerLayout.info.right) * 10) / 10
+        : null,
+      gapSettingsToRefresh: headerLayout
+        ? Math.round((headerLayout.refresh.left - headerLayout.settings.right) * 10) / 10
+        : null,
+      gapRefreshToNet: headerLayout
+        ? Math.round((headerLayout.network.left - headerLayout.refresh.right) * 10) / 10
         : null,
     },
   );
@@ -577,7 +602,86 @@ try {
   }
   step("scenario-1-contrast");
 
-  // ── Scenario 2: Body-portaled Popover + Narrow Sidebar Clamping + Minibrowser ──
+  // ── Forced-colors mode: frameless chrome hover & open states visibly differ from rest ──
+  await send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  let forcedColorsResult = null;
+  try {
+    await frames();
+    const fcSetup = await evaluate(`(() => {
+      const btn = document.getElementById("settings-btn");
+      const home = document.getElementById("header-home");
+      return Promise.all(
+        [...btn.getAnimations(), ...home.getAnimations()].map((a) => a.finished.catch(() => null)),
+      ).then(() => {
+        const probe = (borderColor) => {
+          const el = document.createElement("div");
+          el.style.border = "1px solid " + borderColor;
+          document.body.append(el);
+          const color = getComputedStyle(el).borderTopColor;
+          el.remove();
+          return color;
+        };
+        const homeRect = home.getBoundingClientRect();
+        return {
+          active: matchMedia("(forced-colors: active)").matches,
+          canvas: probe("Canvas"),
+          highlight: probe("Highlight"),
+          tokenRest: probe("var(--chrome-rest-border)"),
+          tokenHover: probe("var(--chrome-hover-border)"),
+          btnRest: getComputedStyle(btn).borderTopColor,
+          homeRest: getComputedStyle(home).borderTopColor,
+          homeCenter: {
+            x: homeRect.left + homeRect.width / 2,
+            y: homeRect.top + homeRect.height / 2,
+          },
+        };
+      });
+    })()`);
+    await evaluate(`document.getElementById("settings-btn").click()`);
+    const btnOpen = await evaluate(`(() => {
+      const btn = document.getElementById("settings-btn");
+      return Promise.all(btn.getAnimations().map((a) => a.finished.catch(() => null))).then(
+        () => getComputedStyle(btn).borderTopColor,
+      );
+    })()`);
+    await evaluate(`document.getElementById("settings-btn").click()`);
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: fcSetup.homeCenter.x,
+      y: fcSetup.homeCenter.y,
+    });
+    const homeHover = await evaluate(`(() => {
+      const home = document.getElementById("header-home");
+      return Promise.all(home.getAnimations().map((a) => a.finished.catch(() => null))).then(
+        () => getComputedStyle(home).borderTopColor,
+      );
+    })()`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+    forcedColorsResult = { ...fcSetup, btnOpen, homeHover };
+  } finally {
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    await frames();
+  }
+  check(
+    "forced-colors: --chrome-hover-border resolves to Highlight and hover/open borders differ from rest",
+    forcedColorsResult !== null &&
+      forcedColorsResult.active === true &&
+      forcedColorsResult.highlight !== forcedColorsResult.canvas &&
+      forcedColorsResult.tokenRest === forcedColorsResult.canvas &&
+      forcedColorsResult.tokenHover === forcedColorsResult.highlight &&
+      forcedColorsResult.btnRest === forcedColorsResult.canvas &&
+      forcedColorsResult.btnOpen === forcedColorsResult.highlight &&
+      forcedColorsResult.btnOpen !== forcedColorsResult.btnRest &&
+      forcedColorsResult.homeRest === forcedColorsResult.canvas &&
+      forcedColorsResult.homeHover === forcedColorsResult.highlight &&
+      forcedColorsResult.homeHover !== forcedColorsResult.homeRest,
+    forcedColorsResult,
+  );
+  step("scenario-1-forced-colors");
+
+  // ── Scenario 2: Body-portaled Popover + Narrow/Wide Sidebar Geometry + Minibrowser ──
   const preOpen = await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
     const slot = panel?.querySelector(".network-status-event-log");
@@ -591,6 +695,149 @@ try {
     "popover: portaled to document.body and lazy-loads event-log only on open",
     preOpen.isDirectBodyChild && preOpen.hidden && preOpen.slotChildren === 0,
     preOpen,
+  );
+
+  // At the 180 px minimum sidebar width, #header-home/#header-root-kind never overlap
+  // #root-details and the body-level #settings-menu never clips its .menu-row controls.
+  await evaluate(`(() => {
+    const pane = document.querySelector(".tree-pane");
+    pane.style.width = "180px";
+    pane.style.minWidth = "180px";
+  })()`);
+  await frames();
+  const minSidebarGeometry = await evaluate(`(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+    };
+    const pane = document.querySelector(".tree-pane");
+    const header = document.querySelector(".app-header");
+    const home = document.getElementById("header-home");
+    const kind = document.getElementById("header-root-kind");
+    const info = document.getElementById("root-details");
+    const settingsBtn = document.getElementById("settings-btn");
+    const network = document.getElementById("nav-network-btn");
+    const menu = document.getElementById("settings-menu");
+    settingsBtn.click();
+    const menuRect = box(menu);
+    const btnRect = box(settingsBtn);
+    const menuScrollWidth = menu.scrollWidth;
+    const menuClientWidth = menu.clientWidth;
+    const isDirectBodyChild = menu.parentElement === document.body;
+    settingsBtn.click();
+    return {
+      paneWidth: Math.round(pane.getBoundingClientRect().width),
+      viewportWidth: window.innerWidth,
+      header: box(header),
+      home: box(home),
+      kind: box(kind),
+      info: box(info),
+      network: box(network),
+      btn: btnRect,
+      menu: {
+        ...menuRect,
+        scrollWidth: menuScrollWidth,
+        clientWidth: menuClientWidth,
+        isDirectBodyChild,
+      },
+    };
+  })()`);
+  check(
+    "header (180 px min sidebar): #header-root-kind stays inside #header-home with zero overlap onto #root-details",
+    Math.abs(minSidebarGeometry.paneWidth - 180) <= 2 &&
+      minSidebarGeometry.home.width > 0 &&
+      minSidebarGeometry.kind.width > 0 &&
+      minSidebarGeometry.kind.left >= minSidebarGeometry.home.left - TOLERANCE_PX &&
+      minSidebarGeometry.kind.right <= minSidebarGeometry.home.right + TOLERANCE_PX &&
+      minSidebarGeometry.home.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.kind.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.home.left >= minSidebarGeometry.header.left - TOLERANCE_PX &&
+      minSidebarGeometry.network.right <= minSidebarGeometry.header.right + TOLERANCE_PX,
+    minSidebarGeometry,
+  );
+  check(
+    "settings menu (180 px min sidebar): body-level, no internal horizontal clipping, fits viewport and aligns under gear",
+    minSidebarGeometry.menu.isDirectBodyChild &&
+      minSidebarGeometry.menu.width > 0 &&
+      minSidebarGeometry.menu.scrollWidth <= minSidebarGeometry.menu.clientWidth &&
+      minSidebarGeometry.menu.left >= 8 - TOLERANCE_PX &&
+      minSidebarGeometry.menu.right <= minSidebarGeometry.viewportWidth - 8 + TOLERANCE_PX &&
+      Math.abs(minSidebarGeometry.menu.left - minSidebarGeometry.btn.left) <= 2,
+    minSidebarGeometry.menu,
+  );
+
+  // At a wide 450 px sidebar with a long repo name and short release-length version line,
+  // #settings-menu stays directly aligned beneath #settings-btn instead of detaching left.
+  await evaluate(`(() => {
+    document.querySelector(".tree-pane").style.width = "450px";
+  })()`);
+  await frames();
+  const wideSettingsMenu = await evaluate(`(() => {
+    const nameEl = document.getElementById("header-home-name");
+    const verEl = document.querySelector("#settings-menu .menu-version");
+    const btn = document.getElementById("settings-btn");
+    const menu = document.getElementById("settings-menu");
+    const prevName = nameEl.textContent;
+    const prevVer = verEl.textContent;
+    nameEl.textContent = "organization-very-long-repository-name-for-wide-sidebar-test";
+    verEl.textContent = "metab 0.19.0";
+    btn.click();
+    const btnRect = btn.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const out = {
+      viewportWidth: window.innerWidth,
+      btnLeft: btnRect.left,
+      btnRight: btnRect.right,
+      left: menuRect.left,
+      right: menuRect.right,
+      width: menuRect.width,
+      scrollWidth: menu.scrollWidth,
+      clientWidth: menu.clientWidth,
+    };
+    btn.focus();
+    const modifiedTabsLeftAlone = [
+      { metaKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+    ].every((mods) => {
+      const ev = new KeyboardEvent("keydown", {
+        key: "Tab",
+        bubbles: true,
+        cancelable: true,
+        ...mods,
+      });
+      return btn.dispatchEvent(ev) && document.activeElement === btn && !menu.hidden;
+    });
+    const plainTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    const plainTabForwarded =
+      !btn.dispatchEvent(plainTab) &&
+      plainTab.defaultPrevented &&
+      menu.contains(document.activeElement);
+    out.modifiedTabsLeftAlone = modifiedTabsLeftAlone;
+    out.plainTabForwarded = plainTabForwarded;
+    btn.click();
+    nameEl.textContent = prevName;
+    verEl.textContent = prevVer;
+    return out;
+  })()`);
+  check(
+    "settings menu (450 px wide sidebar): stays aligned under #settings-btn with no clipping or detachment",
+    wideSettingsMenu.btnLeft > 150 &&
+      wideSettingsMenu.width > 0 &&
+      wideSettingsMenu.scrollWidth <= wideSettingsMenu.clientWidth &&
+      wideSettingsMenu.left >= 8 - TOLERANCE_PX &&
+      wideSettingsMenu.right <= wideSettingsMenu.viewportWidth - 8 + TOLERANCE_PX &&
+      Math.abs(wideSettingsMenu.left - wideSettingsMenu.btnLeft) <= 2,
+    wideSettingsMenu,
+  );
+  check(
+    "settings menu keydown: plain Tab forwards focus into #settings-menu and modified Tab chords are left alone",
+    wideSettingsMenu.modifiedTabsLeftAlone && wideSettingsMenu.plainTabForwarded,
+    wideSettingsMenu,
   );
 
   // Narrow the sidebar to 210 px and open #network-status-panel.
@@ -1269,22 +1516,28 @@ try {
 
     const orig = {
       inflight: inflightEl.textContent,
+      inflightActive: inflightEl.dataset.active ?? null,
       summary: summaryEl.innerHTML,
       totalDown: totalDownEl.textContent,
       totalUp: totalUpEl.textContent,
       down: downEl.textContent,
+      downZero: downEl.dataset.zero ?? null,
       up: upEl.textContent,
+      upZero: upEl.dataset.zero ?? null,
       stats: statValues.map((el) => [el.textContent, el.dataset.zero ?? null]),
       rowDur: rowDurEl?.textContent ?? "",
       rowOutcome: rowOutcomeEl?.textContent ?? "",
     };
 
     inflightEl.textContent = "12 active";
+    inflightEl.dataset.active = orig.inflightActive === "true" ? "false" : "true";
     summaryEl.textContent = "2m: 53 API · 12 git sync · 128 local · 4 errors";
     totalDownEl.textContent = "↓ 12.4 MB";
     totalUpEl.textContent = "↑ 980.5 KB";
     downEl.textContent = "↓ 999.9 KB/s";
+    downEl.dataset.zero = orig.downZero === "true" ? "false" : "true";
     upEl.textContent = "↑ 482.3 KB/s";
+    upEl.dataset.zero = orig.upZero === "true" ? "false" : "true";
     const bigStats = ["123,456", "45,678", "99", "14 min 32 s"];
     statValues.forEach((el, idx) => {
       el.textContent = bigStats[idx] ?? "999";
@@ -1298,11 +1551,17 @@ try {
 
     // Restore mutated Timeline / header values.
     inflightEl.textContent = orig.inflight;
+    if (orig.inflightActive === null) delete inflightEl.dataset.active;
+    else inflightEl.dataset.active = orig.inflightActive;
     summaryEl.innerHTML = orig.summary;
     totalDownEl.textContent = orig.totalDown;
     totalUpEl.textContent = orig.totalUp;
     downEl.textContent = orig.down;
+    if (orig.downZero === null) delete downEl.dataset.zero;
+    else downEl.dataset.zero = orig.downZero;
     upEl.textContent = orig.up;
+    if (orig.upZero === null) delete upEl.dataset.zero;
+    else upEl.dataset.zero = orig.upZero;
     statValues.forEach((el, idx) => {
       el.textContent = orig.stats[idx][0];
       if (orig.stats[idx][1] === null) delete el.dataset.zero;

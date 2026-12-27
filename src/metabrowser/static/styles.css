@@ -648,6 +648,15 @@
   --swatch-size: 8px;
   --swatch-radius: var(--radius-chrome);
   --radius-circle: 50%;
+  /* Frameless chrome triggers (icon buttons, the navigation Home trigger,
+     eyebrow folder crumbs, object-list disclosures, and column-menu triggers):
+     bare at rest with a reserved transparent border so hover, keyboard focus,
+     and open-popup states raise one framed surface without shifting layout. */
+  --chrome-hover-border-width: 1px;
+  --chrome-rest-border: transparent;
+  --chrome-hover-border: var(--border);
+  --chrome-hover-bg: var(--hover-bg);
+  --chrome-hover-radius: var(--radius-chrome);
   /* Space between independently bounded chips in a wrapping cluster. */
   --chip-cluster-gap: 4px;
   /* Inline labels and references share an outer height, including any border.
@@ -1933,23 +1942,21 @@ body {
   flex-shrink: 0;
   position: relative;
 }
-/* Header links: no underline, subtle-background hover. Explicit
-   pointer cursor so the affordance is unambiguous across browsers
-   even if a user agent stylesheet reset blanked it out. */
+/* Header links: no underline. Explicit pointer cursor so the affordance is
+   unambiguous across browsers even if a user agent stylesheet reset blanked it out. */
 .app-header a {
   color: var(--header-text);
   text-decoration: none;
   cursor: pointer;
 }
-.app-header a:hover {
-  background: var(--hover-bg);
-}
 /* Path is the primary piece of information in the header — bold,
    mixed-case, sans-serif at the tree-row size. It is Home: a click shows
    the folder's home view as a fresh load does (docs/design-system.md,
-   "Home"). So it is a link in the navigation's vocabulary, a folder
-   crumb's: the hover and focus surfaces wrap the mark and name. The
-   negative margins give the inline padding back to the row. */
+   "Home"). Its resting transparent border, hover surface, hover border,
+   and corner radius come from the shared frameless chrome trigger contract
+   below so hovering it matches the adjacent icon buttons with zero layout
+   shift. The negative inline margins return the padding and 1 px border
+   to the row so the source mark stays on the column inset. */
 .header-path {
   font-weight: var(--weight-bold);
   letter-spacing: 0;
@@ -1957,14 +1964,15 @@ body {
   color: var(--header-text);
   font-family: var(--font-sans);
   font-size: var(--nav-font-size);
-  padding: 2px 4px;
-  margin-inline: -4px;
-  border-radius: var(--radius-chrome);
+  height: var(--icon-btn-size);
+  padding: 0 4px;
+  margin-inline: calc(-4px - var(--chrome-hover-border-width));
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 /* Shorten the name as the file heading does and keep the adjacent menu visible. */
 .header-home-name {
@@ -1997,17 +2005,20 @@ body {
   width: 100%;
   height: 100%;
 }
-/* The row's end: Cloud Status, Refresh, and the Metabrowser menu sit tightly grouped on
-   the right (2 px between buttons) so narrow navigation columns keep room for the root
-   title while keeping all three utility controls visually connected. */
-.app-header > .nav-network-btn {
-  margin-left: auto;
+/* Tight 2 px spacing (`8 px` header gap minus `6 px`) within each nav header
+   control pair — `[name] [i] [gear]` on the left and `[refresh] [cloud status]`
+   pushed right — so narrow navigation columns keep room for the root title while
+   visually separating the two groups by at least the header's 8 px gap. */
+.app-header > .root-details + .settings-toggle {
+  margin-left: -6px;
 }
 .app-header > .nav-refresh {
   margin-left: auto;
 }
-.app-header > .nav-network-btn + .nav-refresh,
-.app-header > .nav-refresh + .settings-toggle {
+.app-header > .nav-network-btn {
+  margin-left: auto;
+}
+.app-header > .nav-refresh + .nav-network-btn {
   margin-left: -6px;
 }
 .nav-refresh:not([data-refreshing]) > .nav-refresh-spinner,
@@ -2045,15 +2056,38 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The root details menu sits beside Home and uses the shared menu rows. */
+/* The root details menu sits beside Home (2 px from its hover border box) and
+   uses the shared menu rows. */
 .root-details {
   display: flex;
-  margin-inline-start: -4px;
+  margin-inline-start: -1px;
   flex: none;
   color: var(--text);
   font-weight: var(--weight-normal);
   letter-spacing: normal;
   text-transform: none;
+}
+/* Below 205 px (down to .tree-pane's 180 px minimum), tighten header inline
+   padding, inter-group gap, and Home's inline pad so #header-home keeps room
+   for its 14 px source-kind mark without clipping it or overlapping
+   #root-details. At >= 205 px the standard 12 px column inset holds. */
+@container tab-host (width < 205px) {
+  .app-header {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .header-path {
+    padding-inline: 3px;
+    margin-inline: calc(-3px - var(--chrome-hover-border-width));
+    gap: 4px;
+  }
+  .app-header > .root-details {
+    margin-inline-start: 2px;
+  }
+  .app-header > .root-details + .settings-toggle,
+  .app-header > .nav-refresh + .nav-network-btn {
+    margin-left: -2px;
+  }
 }
 /* Center the button directly on the heading's flex axis, then align Info's ink
    with the source mark. In the shared 24-unit SVG box, the folder's ink sits
@@ -2063,10 +2097,6 @@ body {
 }
 .header-path:has(> [data-root-kind="git"]) ~ .root-details {
   --source-mark-ink-offset-y: calc(var(--icon-glyph) / 48);
-}
-.root-details-trigger[aria-expanded="true"] {
-  background: var(--hover-bg);
-  color: var(--text);
 }
 /* The button owns the hover target for the decorative glyph. */
 .root-details-trigger > span {
@@ -2403,12 +2433,24 @@ details[open] > summary.fold-expander::before {
   align-items: center;
   justify-content: center;
   padding: 4px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-chrome);
+  border: var(--chrome-hover-border-width) solid var(--chrome-rest-border);
+  border-radius: var(--chrome-hover-radius);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
   flex-shrink: 0;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+/* Non-icon frameless chrome triggers share the exact same resting transparent
+   border, corner radius, and transitions as .icon-btn so every bare chrome
+   trigger surfaces with one framed hover/focus box and zero layout shift. */
+:is(.header-path, .folder-crumb, .mb-object-disclosure) {
+  border: var(--chrome-hover-border-width) solid var(--chrome-rest-border);
+  border-radius: var(--chrome-hover-radius);
+  background: transparent;
   transition:
     color var(--transition-fast),
     background var(--transition-fast),
@@ -2440,14 +2482,23 @@ details[open] > summary.fold-expander::before {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
-/* Hover, keyboard focus, and "my menu is open" are the same state:
-   the control has surfaced. */
+/* Hover, keyboard focus, and "my menu/popover is open" are the same state:
+   the control has surfaced. Excluding .nav-collapse-toggle keeps its resting
+   aria-expanded="true" (always-visible navigation pane) unframed at rest. */
 .icon-btn:hover,
 .icon-btn:focus-visible,
-.settings-toggle[aria-expanded="true"] .settings-btn {
+.icon-btn:not(.nav-collapse-toggle)[aria-expanded="true"],
+.settings-toggle[aria-expanded="true"] .settings-btn,
+:is(.header-path, .folder-crumb, .mb-object-disclosure):is(:hover, :focus-visible) {
+  background: var(--chrome-hover-bg);
+  border-color: var(--chrome-hover-border);
+}
+.icon-btn:hover,
+.icon-btn:focus-visible,
+.icon-btn:not(.nav-collapse-toggle)[aria-expanded="true"],
+.settings-toggle[aria-expanded="true"] .settings-btn,
+:is(.header-path, .mb-object-disclosure):is(:hover, :focus-visible) {
   color: var(--text);
-  background: var(--hover-bg);
-  border-color: var(--border);
 }
 /* The hover surface alone is not a focus indicator — keyboard focus
    also takes the app's standard ring. */
@@ -2472,49 +2523,60 @@ details[open] > summary.fold-expander::before {
 .icon-btn:is(:disabled, [aria-disabled="true"]):hover:not(:focus-visible) {
   color: var(--muted);
   background: transparent;
-  border-color: transparent;
+  border-color: var(--chrome-rest-border);
+}
+/* Forced colors override author border colors (including transparent) to
+   ButtonText/LinkText and author backgrounds to Canvas, making hover and
+   open-popup states indistinguishable from rest. System colors are preserved:
+   Canvas keeps resting frameless controls unframed and Highlight frames
+   hovered, focused, and open-popup states distinctly. */
+@media (forced-colors: active) {
+  :root {
+    --chrome-rest-border: Canvas;
+    --chrome-hover-border: Highlight;
+  }
 }
 .icon-btn[hidden] {
   display: none;
 }
 
 /* ── Settings toggle (gear → theme + reading-font choosers) ───────
-   The gear at the end of the nav header opens a .menu holding the product
-   name, two segmented choosers (theme, reading font), and a muted version
+   The gear beside Info on the left of the nav header opens the body-level
+   #settings-menu holding the product name, two segmented choosers (theme,
+   reading font), font/diff/width/remote-images controls, and a muted version
    footer. Click-to-open-then-pick, never click-to-cycle. It sits in the
    header's flex row rather than pinned over it, so it shares the row's
    vertical centring with the path the way .file-header's controls share
-   theirs. `relative` is what the menu below anchors against. The button
-   itself is the .icon-btn primitive above; only the trigger's placement and
-   the menu's anchored positioning live here. The menu surface comes from the
-   .menu primitive, and the segments from the .menu-chooser primitive below. */
+   theirs. The menu lives directly under document.body and positions fixed
+   under #settings-btn (app.js, initSettingsControl) so narrow .tree-pane
+   sidebars (down to 180 px) never clip its rows and wide sidebars never
+   detach it from the gear. The button itself is the .icon-btn primitive
+   above; only the trigger's placement and the menu's floating bounds live
+   here. The menu surface comes from the .menu primitive, and the segments from
+   the .menu-chooser primitive below. */
 /* A flex box as tall as its gear, so the path row centers the gear itself on the row's
    line, the line the main page's Up is centered on across the divider. As a block it was
    a 25 px line box with the gear at its top, and the gear's center 0.5 px above the
    row's (Chrome 152, 2026-11-18). */
 .settings-toggle {
-  position: relative;
   display: flex;
   flex: 0 0 auto;
 }
-/* Anchored placement under the trigger; the .menu primitive supplies the
-   surface styling. Scoped under .settings-toggle so this `display: none`
-   outranks the equal-specificity `.menu { display: flex }` primitive
-   regardless of source order — hidden until the wrapper reports
-   aria-expanded. */
-.settings-toggle .settings-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  display: none;
-  /* Wider than the shared .menu floor: this menu carries a labelled field
-     ("Max text width" + its number), and at the 124px floor the label wrapped
-     onto a second line and read as two labels. Set here rather than on .menu so
-     other menus keep the tighter default. */
-  min-width: 190px;
+/* Body-level floating menu positioned beneath #settings-btn; the .menu
+   primitive supplies the surface styling and z-index. */
+.settings-menu {
+  position: fixed;
+  /* Wider than the shared .menu floor: this menu carries labelled fields
+     ("Default diff layout" + <select>, "Max text width" + its number), and
+     at the 124px floor labels wrapped onto a second line. Clamped to the
+     viewport so narrow viewports never clip it. */
+  min-width: min(190px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
 }
-.settings-toggle[aria-expanded="true"] .settings-menu {
-  display: flex;
+.settings-menu[hidden] {
+  display: none;
 }
 
 /* ── Menu — shared floating menu primitive ───────────────────────
@@ -4627,8 +4689,7 @@ a.tab-btn {
   color: var(--link);
   font-weight: var(--weight-medium);
 }
-.chip-menu[aria-expanded="true"] .chip-menu-trigger,
-.source-ref-selector-toggle[aria-expanded="true"] {
+.chip-menu[aria-expanded="true"] .chip-menu-trigger {
   background: var(--hover-bg);
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--viz-border-strong);
@@ -5685,15 +5746,9 @@ a.tab-btn {
 }
 .folder-crumb {
   font: inherit;
-  border: 0;
-  background: transparent;
   color: var(--link);
-  padding: 0 2px;
+  padding: 0 3px;
   cursor: pointer;
-  border-radius: var(--radius-chrome);
-}
-.folder-crumb:hover {
-  background: var(--hover-bg);
 }
 .folder-crumb:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -8437,6 +8492,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   .tab-bar,
   .content-copy-btn,
   .settings-toggle,
+  .settings-menu,
   .custom-tooltip,
   /* Covers Quick File too: its overlay is a .modal-overlay. */
   .modal-overlay,
@@ -9744,25 +9800,22 @@ pre.metabrowser-source-lines.source-excerpt > code {
   min-width: 0;
 }
 .mb-object-disclosure {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: var(--icon-btn-size);
+  height: var(--icon-btn-size);
+  padding: 0;
   margin-block-start: 8px;
   margin-inline-start: 4px;
   appearance: none;
-  border: 0;
-  border-radius: var(--radius-tag);
-  background: transparent;
   color: var(--muted);
   cursor: pointer;
 }
 .mb-object-row-line:has(> :is(.mb-object-row--compact, .mb-object-row--nav-row))
   > .mb-object-disclosure {
   margin-block-start: 4px;
-}
-.mb-object-disclosure:hover {
-  background: var(--hover-bg);
-  color: var(--text);
 }
 .mb-object-row {
   display: grid;
@@ -9896,10 +9949,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   gap: 4px;
   flex: none;
   position: relative;
-}
-.nav-network-btn[aria-expanded="true"] {
-  background: var(--hover-bg);
-  color: var(--text);
 }
 
 /* Status-colored sculpted 3-puff Cloud icon (replaces a separate status dot).
@@ -10270,13 +10319,15 @@ pre.metabrowser-source-lines.source-excerpt > code {
   text-decoration: line-through;
 }
 /* Fixed-width square static activity badge sits below the bar row so transitions between
-   Idle, Refreshing, and N active never shift either the bars or neighboring text. */
+   Idle, Refreshing, and N active never shift either the bars or neighboring text. Use
+   `em` (font-size only) rather than `ch` so flipping `font-weight` on `[data-active="true"]`
+   never changes the box width on variable-font renderers. */
 .network-status-inflight {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 12ch;
+  inline-size: 6.75em;
   box-sizing: border-box;
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -10338,13 +10389,15 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-bw-totals-window {
   display: inline-block;
-  inline-size: 4.5ch;
+  inline-size: 2.6em;
   text-align: start;
 }
+/* Use `em` rather than `ch` on rate cells so toggling `font-weight` via `[data-zero="true"]`
+   never alters `inline-size` across Linux/macOS variable-font renderers. */
 .network-status-bw-down,
 .network-status-bw-up {
   display: inline-block;
-  inline-size: 11.5ch;
+  inline-size: 6.5em;
   text-align: end;
   font-weight: var(--weight-medium);
   overflow: hidden;
@@ -10371,7 +10424,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-bw-total-down,
 .network-status-bw-total-up {
   display: inline-block;
-  inline-size: 9.5ch;
+  inline-size: 5.4em;
   text-align: end;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -10482,11 +10535,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
   min-width: 0;
 }
 .network-status-path-copy {
+  --icon-btn-size: 20px;
   flex: none;
-  width: 20px;
-  height: 20px;
   padding: 2px;
-  color: var(--muted);
 }
 .network-status-footer-actions {
   display: inline-flex;
