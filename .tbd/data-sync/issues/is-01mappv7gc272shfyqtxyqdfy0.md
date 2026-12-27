@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 84
+version: 85
 labels: []
 dependencies: []
 child_order_hints:
@@ -76,7 +76,7 @@ child_order_hints:
   - is-01masqm10wwrpgxkx3hrmezd8q
   - is-01masrchx59db2sbhss5gxpz5m
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-27T11:14:35.290Z
+updated_at: 2026-12-27T12:11:55.932Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -108,4 +108,4 @@ The offline work stack was brought up to date with main (8737b7963) by its own s
 Record of the work before the stack: https://github.com/jlevy/metabrowser/pull/1246 (closed 2026-12-26, all of it is in layer 1) and local work/* branches. mb-xums and mb-ejjm are paused (local work/refresh-3).
 Reviews through the tbd workflow (mb-vsbi), done 2026-12-26: a senior review of every layer, a correctness review of all but layer 2, one assessment of the whole stack, and a follow-up of layers 4 and 5. No Blocker or High. Every finding is fixed or has a bead; the dispositions are on the pull requests. All five are marked ready for review.
 
-Heads pushed 2026-12-27: 1 2d0f2be07, 2 df1f2a68f, 3 1feac0826, 4 e991e88c5, 5 a609ca36d, on 9606544ae. Filed from the reviews: mb-jta3, mb-81el (P2); mb-6b47, mb-hy87, mb-84kk, mb-6lld, mb-4u4z. The two CI failures of the head before were a test fault of the offline work stack's, fixed in layer 1 (mb-gy3u); the check that would catch the next one is mb-2dc1.
+Heads pushed 2026-12-27 12:1x UTC: 1 511fc61d6, 2 f27b6f31d, 3 20b39d405, 4 da4d156f7, 5 0d85cb7f0, on fb78abda6 (that stack's review fixes). At this base that stack's own CI is red from pull request 1241 up (test_github_pull_list_budget, test_refresh_hold_notices, test_github_browsing_benchmark, cli-github-pull-files, cli_github_stack_golden); the same tests fail here with and without my layers. The last heads with all CI green are local backup/l1-round4 to l5-round4, top a609ca36d. Filed from the reviews: mb-jta3, mb-81el (P2); mb-6b47, mb-hy87, mb-84kk, mb-6lld, mb-4u4z. The two CI failures of the head before were a test fault of the offline work stack's, fixed in layer 1 (mb-gy3u); the check that would catch the next one is mb-2dc1.
