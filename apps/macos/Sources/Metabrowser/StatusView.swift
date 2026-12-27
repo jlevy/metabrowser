@@ -57,7 +57,7 @@ struct StatusView: View {
                 VStack(spacing: 12) {
                     Text("Metabrowser opens \(folderName) when you bring it forward.").font(.headline)
                     Text("macOS can ask your permission before an app reads this location.")
-                    Text(folderPath).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(folderPath).font(.callout).foregroundStyle(.secondary)
                 }
                 .padding(32)
             case .waitingForRuntime:
@@ -71,9 +71,13 @@ struct StatusView: View {
                 DelayedSpinner()
             }
         }
+        .textSelection(.enabled)
     }
 }
 
+/// Anchors the spinner, primary status headline, and target path at a stable vertical
+/// position while variable waiting and clone-progress details appear and wrap below them
+/// without shifting the header (`docs/design-system.md`, "Native macOS App").
 private struct StartingView: View {
     let folderName: String
     let folderPath: String
@@ -81,22 +85,45 @@ private struct StartingView: View {
     let progress: StartProgress?
 
     var body: some View {
-        VStack(spacing: 12) {
-            DelayedSpinner()
-            Text("Starting Metabrowser for \(folderName)…").font(.headline)
-            if waits {
-                Text("It starts once another repository has finished starting, which a first clone can take minutes to do.")
+        VStack(spacing: 0) {
+            Color.clear.frame(minHeight: 24)
+            VStack(spacing: 12) {
+                DelayedSpinner()
+                Text("Starting Metabrowser for \(folderName)…")
+                    .font(.headline)
                     .multilineTextAlignment(.center)
-            }
-            if let progress {
-                Text(progress.text)
-                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(folderPath)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(folderPath).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            .padding(.horizontal, 32)
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: 24)
+                .overlay(alignment: .top) {
+                    if waits || progress != nil {
+                        VStack(spacing: 8) {
+                            if waits {
+                                Text("It starts once another repository has finished starting, which a first clone can take minutes to do.")
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let progress {
+                                Text(progress.text)
+                                    .monospacedDigit()
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: 520)
+                        .padding(.top, 16)
+                        .padding(.horizontal, 32)
+                    }
+                }
         }
-        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -131,18 +158,22 @@ private struct FailureView: View {
                     .font(.title3.weight(.semibold))
                     .symbolRenderingMode(.multicolor)
                 GitHubFailureDetails(failure: gitHub)
-                DisclosureGroup("Recent server output") {
+                DisclosureGroup {
                     RecentOutput(lines: failure.recentOutput)
+                } label: {
+                    Text("Recent server output").textSelection(.disabled)
                 }
             } else {
                 Label("Metabrowser could not serve \(folderName)", systemImage: "exclamationmark.triangle.fill")
                     .font(.title3.weight(.semibold))
                     .symbolRenderingMode(.multicolor)
-                Text(failure.summary).textSelection(.enabled)
+                Text(failure.summary)
                 Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
                 if !failure.recentOutput.isEmpty {
-                    DisclosureGroup("Recent server output") {
+                    DisclosureGroup {
                         RecentOutput(lines: failure.recentOutput)
+                    } label: {
+                        Text("Recent server output").textSelection(.disabled)
                     }
                 }
             }
@@ -163,13 +194,14 @@ private struct FailureView: View {
                     .foregroundStyle(.secondary)
                 HStack {
                     Text(finderRecovery.location.path(percentEncoded: false))
-                        .font(.callout).textSelection(.enabled)
+                        .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Reveal in Finder", action: finderRecovery.reveal)
                 }
             }
         }
+        .textSelection(.enabled)
         .padding(28)
         .frame(maxWidth: 760)
     }
@@ -186,7 +218,6 @@ private struct GitHubFailureDetails: View {
             Text(failure.explanation).fixedSize(horizontal: false, vertical: true)
             Text(failure.message)
                 .foregroundStyle(.secondary)
-                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(Array(failure.steps.enumerated()), id: \.offset) { _, step in
                 VStack(alignment: .leading, spacing: 4) {

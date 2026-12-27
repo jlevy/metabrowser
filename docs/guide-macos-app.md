@@ -277,10 +277,12 @@ it runs did and how long each took, at its newest segment in a window on the log
 folder, which Open Recent does not list.
 The mark at the title bar’s trailing end opens the project on GitHub.
 
-Back and Forward sit to the right of the project chooser and move through that project’s
-page history. Hold either button or secondary-click it to open a menu of pages in that
-direction, nearest first.
-Choose a page to jump directly to it.
+Back and Forward sit in a fixed position to the right of the project chooser slot so
+they never shift as folder or repository names change length; long names truncate with
+an ellipsis before the chooser chevron, and empty space between a short name and Back
+drags or zooms the window like the rest of the title bar.
+Hold either button or secondary-click it to open a menu of pages in that direction,
+nearest first. Choose a page to jump directly to it.
 
 Two-finger trackpad swipes left and right also step Back and Forward when macOS’s
 Trackpad “Swipe between pages” setting is on and the content under the pointer cannot
@@ -455,7 +457,8 @@ Invisible characters are shown safely.
   **Open Built-in Plugins Folder** opens its installed plugin directory in Metabrowser.
 - **Check Setup:** the [setup report](#checking-the-setup).
 
-**Metabrowser → About Metabrowser** shows the app build and links to the
+**Metabrowser → About Metabrowser** shows the native app build, the connected `metab`
+CLI version when a verified runtime is available, and links to the
 [Metabrowser GitHub repository](https://github.com/jlevy/metabrowser).
 
 ## Choosing a metab

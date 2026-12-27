@@ -85,6 +85,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var restoreAfterDiscovery = false
     /// Metabrowser > Settings…, made the first time it is shown and kept.
     private var settingsWindow: SettingsWindowController?
+    /// The last standard About panel shown, ordered out before opening a refreshed one
+    /// when the connected `metab` CLI version changes (`close()` on AppKit's standard
+    /// About panel crashes on the next run-loop turn).
+    private weak var aboutPanel: NSWindow?
     private let checkSetupModel = CheckSetupModel()
     private var signalSources: [any DispatchSourceSignal] = []
     private var showPanelAfterDiscovery = false
@@ -1401,10 +1405,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - About and Help
 
-    /// The standard About panel, showing the version (with `-dev` for development builds),
-    /// build number, and short commit hash on the standard version line, plus the author's
-    /// credit and a link to the repository.
+    /// The standard About panel, showing the native app version (with `-dev` for
+    /// development builds), build number, and short commit hash on the standard version
+    /// line, the connected `metab` CLI version when a verified backend is available, plus
+    /// the author's credit and a link to the repository.
     @objc func showAbout(_ sender: Any?) {
+        let prior = aboutPanel
+        prior?.orderOut(nil)
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let options = Self.aboutPanelOptions(
+            identity: appIdentity,
+            metabVersion: selection.launchableSetup?.runtime.version)
+        NSApp.orderFrontStandardAboutPanel(options: options)
+        aboutPanel = NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) } ?? prior
+    }
+
+    static func aboutPanelOptions(
+        identity: AppIdentity,
+        metabVersion: String?
+    ) -> [NSApplication.AboutPanelOptionKey: Any] {
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -1413,7 +1432,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: centered,
         ]
-        let credits = NSMutableAttributedString(string: "By ", attributes: credit)
+        let credits = NSMutableAttributedString()
+        if let cliLine = AppIdentity.aboutCLIVersionLine(metabVersion: metabVersion) {
+            let cliParagraph = NSMutableParagraphStyle()
+            cliParagraph.alignment = .center
+            cliParagraph.paragraphSpacing = 6
+            credits.append(NSAttributedString(string: "\(cliLine)\n", attributes: [
+                .font: font,
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: cliParagraph,
+            ]))
+        }
+        credits.append(NSAttributedString(string: "By ", attributes: credit))
         credits.append(NSAttributedString(string: ProjectLinks.authorName, attributes: [
             .font: font,
             .link: ProjectLinks.author,
@@ -1426,12 +1456,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .link: repository,
             .paragraphStyle: centered,
         ]))
-        NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: appIdentity.name,
-            .applicationVersion: appIdentity.aboutApplicationVersion,
-            .version: appIdentity.aboutBuildVersion,
+        return [
+            .applicationName: identity.name,
+            .applicationVersion: identity.aboutApplicationVersion,
+            .version: identity.aboutBuildVersion,
             .credits: credits,
-        ])
+        ]
     }
 
     /// Creates the folder first, since it holds nothing until a folder has been served.

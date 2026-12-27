@@ -88,6 +88,17 @@ public nonisolated struct AppIdentity: Equatable, Sendable {
         return [build, short].compactMap(\.self).joined(separator: " · ")
     }
 
+    /// Single-line backend version summary for the About panel (`"metab CLI v0.19.0"`),
+    /// or `nil` when no verified `metab` CLI backend is connected.
+    public static func aboutCLIVersionLine(metabVersion: String?) -> String? {
+        guard let raw = metabVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let normalized = (raw.hasPrefix("v") || raw.hasPrefix("V")) ? String(raw.dropFirst()) : raw
+        guard !normalized.isEmpty else { return nil }
+        return "metab CLI v\(normalized)"
+    }
+
     /// `~/Library/Logs/Metabrowser/`, named for the app, for either variant; Console.app
     /// lists it under Log Reports. Copies running at once, a development build and a
     /// release among them, keep their servers' logs apart in it (`ServerLogLease`).

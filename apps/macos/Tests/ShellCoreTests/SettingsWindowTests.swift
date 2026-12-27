@@ -737,6 +737,224 @@ import Testing
         #expect(longView.fittingSize.height > 2 * shortView.fittingSize.height)
     }
 
+    /// mb-3v6v: Settings > Setup previously rendered the selected metab CLI version (and
+    /// adjacent informational labels) without `.textSelection(.enabled)`, so users could not
+    /// drag-select and copy the version string with the mouse. Every informational label
+    /// across Settings panes and Open URL must be selectable and copyable.
+    @Test func settingsInformationalTextIncludingCLIVersionIsMouseSelectableAndCopyable() async throws {
+        let fixture = await fixture()
+        let window = fixture.window
+        fixture.controller.show(.setup)
+        defer { window.orderOut(nil) }
+        let versionText = "metab \(MetabRequirement.minimum)"
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == versionText }
+        })
+
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("settings-copy-tests-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        let versionField = try #require(
+            views(NSTextField.self, in: window.contentView).first { $0.stringValue == versionText })
+        #expect(versionField.isSelectable && !versionField.isEditable)
+        versionField.selectText(nil)
+        let editor = try #require(versionField.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        pasteboard.clearContents()
+        #expect(editor.writeSelection(to: pasteboard, types: editor.writablePasteboardTypes))
+        #expect(pasteboard.string(forType: .string) == versionText)
+        window.makeFirstResponder(nil)
+
+        let sourceField = try #require(
+            views(NSTextField.self, in: window.contentView).first { $0.stringValue == RuntimeSource.chosen.label })
+        #expect(sourceField.isSelectable && !sourceField.isEditable)
+
+        let missingGhField = try #require(
+            views(NSTextField.self, in: window.contentView).first {
+                $0.stringValue.contains("private GitHub URLs")
+            })
+        #expect(missingGhField.isSelectable && !missingGhField.isEditable)
+
+        fixture.controller.show(.checkSetup)
+        let selectedCLILabel = "Selected CLI: \(versionText)"
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == selectedCLILabel }
+        })
+        let checkSetupCLIField = try #require(
+            views(NSTextField.self, in: window.contentView).first { $0.stringValue == selectedCLILabel })
+        #expect(checkSetupCLIField.isSelectable && !checkSetupCLIField.isEditable)
+
+        fixture.controller.show(.plugins)
+        let pluginsSubtitle = "The plugins a new server discovers with \(versionText)."
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == pluginsSubtitle }
+        })
+        let pluginsSubtitleField = try #require(
+            views(NSTextField.self, in: window.contentView).first { $0.stringValue == pluginsSubtitle })
+        #expect(pluginsSubtitleField.isSelectable && !pluginsSubtitleField.isEditable)
+
+        // Open URL informational prompt and examples are selectable too.
+        let openURL = OpenURLWindowController(onOpen: { _ in }, onDrop: { _ in })
+        let openURLWindow = try #require(openURL.window)
+        let informationalLabels = views(NSTextField.self, in: openURLWindow.contentView).filter { !$0.isEditable }
+        #expect(informationalLabels.count >= 3)
+        #expect(informationalLabels.allSatisfy { $0.isSelectable })
+
+        // WebPane location header and error overlay labels are selectable too.
+        let webPane = WebPane(isInspectable: false)
+        _ = webPane.view
+        let webPaneLabels = views(NSTextField.self, in: webPane.view)
+        #expect(webPaneLabels.count >= 4)
+        #expect(webPaneLabels.allSatisfy { $0.isSelectable })
+    }
+
+    /// mb-3v6v: About previously reported only the native macOS app version without naming
+    /// the connected `metab` CLI backend version.
+    @Test func aboutPanelIncludesConnectedMetabCLIVersionAndOmitsItWhenDisconnected() async throws {
+        await runAppKitEventLoop()
+        let identity = AppIdentity(infoDictionary: [
+            "CFBundleName": "Metabrowser",
+            "CFBundleIdentifier": "io.github.jlevy.metabrowser.dev",
+            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "2466",
+            AppIdentity.variantKey: "dev",
+            AppIdentity.commitKey: "abc1234def567890",
+        ])
+
+        let connected = AppDelegate.aboutPanelOptions(identity: identity, metabVersion: "0.19.0")
+        #expect(connected[.applicationVersion] as? String == "0.1.0-dev")
+        #expect(connected[.version] as? String == "2466 · abc1234")
+        let connectedCredits = try #require(connected[.credits] as? NSAttributedString).string
+        #expect(connectedCredits.contains("metab CLI v0.19.0"))
+        #expect(connectedCredits.contains(ProjectLinks.authorName))
+        #expect(connectedCredits.contains(ProjectLinks.repository.absoluteString))
+
+        let disconnected = AppDelegate.aboutPanelOptions(identity: identity, metabVersion: nil)
+        #expect(disconnected[.applicationVersion] as? String == "0.1.0-dev")
+        #expect(disconnected[.version] as? String == "2466 · abc1234")
+        let disconnectedCredits = try #require(disconnected[.credits] as? NSAttributedString).string
+        #expect(!disconnectedCredits.contains("metab CLI"))
+        #expect(disconnectedCredits.contains(ProjectLinks.authorName))
+        #expect(disconnectedCredits.contains(ProjectLinks.repository.absoluteString))
+
+        // Verify AppKit's live standard About panel reflects the connected CLI version and
+        // keeps both its version line and credits text view selectable.
+        let beforeFirst = Set(NSApp.windows.map(ObjectIdentifier.init))
+        NSApp.orderFrontStandardAboutPanel(options: disconnected)
+        let firstPanel = try #require(NSApp.windows.first { !beforeFirst.contains(ObjectIdentifier($0)) })
+        let beforeText = views(NSTextView.self, in: firstPanel.contentView).map(\.string).joined()
+        #expect(!beforeText.contains("metab CLI"))
+        firstPanel.orderOut(nil)
+
+        let beforeSecond = Set(NSApp.windows.map(ObjectIdentifier.init))
+        NSApp.orderFrontStandardAboutPanel(options: connected)
+        let secondPanel = try #require(NSApp.windows.first { !beforeSecond.contains(ObjectIdentifier($0)) })
+        defer { secondPanel.orderOut(nil) }
+        let versionLine = try #require(
+            views(NSTextField.self, in: secondPanel.contentView).first {
+                $0.stringValue.contains("0.1.0-dev")
+            })
+        #expect(versionLine.isSelectable)
+        let creditsView = try #require(
+            views(NSTextView.self, in: secondPanel.contentView).first { $0.string.contains("metab CLI v0.19.0") })
+        #expect(creditsView.isSelectable)
+    }
+
+    /// mb-3v6v: `StartingView` previously centered the entire VStack, so appearing or
+    /// re-wrapping waiting and clone-progress details shifted the spinner and primary
+    /// status row up and down.
+    @Test func startingStatusViewAnchorsSpinnerAndHeadlineWhenDetailsAppearAndWrap() async throws {
+        await runAppKitEventLoop()
+        let status = WindowStatus()
+        let folderName = "metabrowser"
+        let folderPath = "https://github.com/jlevy/metabrowser"
+        let hosting = NSHostingController(rootView: StatusView(
+            folderName: folderName,
+            folderPath: folderPath,
+            status: status,
+            retry: {},
+            openServerLog: {},
+            showSettings: {}))
+        hosting.sizingOptions = []
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 760, height: 520),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false)
+        window.animationBehavior = .none
+        window.isReleasedWhenClosed = false
+        window.contentViewController = hosting
+        window.setContentSize(NSSize(width: 760, height: 520))
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        let headline = "Starting Metabrowser for \(folderName)…"
+        func anchorFrames() -> (spinner: NSRect, headline: NSRect, path: NSRect)? {
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let spinner = views(NSProgressIndicator.self, in: window.contentView).first,
+                  let titleField = views(NSTextField.self, in: window.contentView).first(where: { $0.stringValue == headline }),
+                  let pathField = views(NSTextField.self, in: window.contentView).first(where: { $0.stringValue == folderPath })
+            else { return nil }
+            return (
+                spinner: spinner.convert(spinner.bounds, to: nil),
+                headline: titleField.convert(titleField.bounds, to: nil),
+                path: pathField.convert(pathField.bounds, to: nil),
+            )
+        }
+
+        try #require(await eventually(within: .seconds(10)) { anchorFrames() != nil })
+        let baseline = try #require(anchorFrames())
+        let baselineHeadlineField = try #require(
+            views(NSTextField.self, in: window.contentView).first { $0.stringValue == headline })
+        #expect(baselineHeadlineField.isSelectable)
+
+        status.waitsForAnotherStart = true
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue.contains("another repository has finished starting")
+            }
+        })
+        let withWait = try #require(anchorFrames())
+        #expect(abs(withWait.spinner.midY - baseline.spinner.midY) <= 0.5)
+        #expect(abs(withWait.headline.midY - baseline.headline.midY) <= 0.5)
+        #expect(abs(withWait.path.midY - baseline.path.midY) <= 0.5)
+
+        let progress = StartProgress.status(
+            "receiving objects: 42% (1,240/2,950), "
+                + "334.0 MiB at 9.5 MiB/s (40 s), fetching additional packfiles and refs")
+        let longProgress = progress.text
+        status.progress = progress
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == longProgress }
+        })
+        let withWaitAndProgress = try #require(anchorFrames())
+        #expect(abs(withWaitAndProgress.spinner.midY - baseline.spinner.midY) <= 0.5)
+        #expect(abs(withWaitAndProgress.headline.midY - baseline.headline.midY) <= 0.5)
+        #expect(abs(withWaitAndProgress.path.midY - baseline.path.midY) <= 0.5)
+
+        let progressField = try #require(
+            views(NSTextField.self, in: window.contentView).first { $0.stringValue == longProgress })
+        #expect(progressField.isSelectable)
+        #expect(progressField.convert(progressField.bounds, to: nil).maxY <= baseline.path.minY)
+
+        // Verify the anchor also holds steady at the minimum folder window size (480 × 320).
+        status.waitsForAnotherStart = false
+        status.progress = nil
+        window.setContentSize(NSSize(width: 480, height: 320))
+        try #require(await eventually(within: .seconds(10)) {
+            !views(NSTextField.self, in: window.contentView).contains { $0.stringValue == longProgress }
+        })
+        let compactBaseline = try #require(anchorFrames())
+        status.progress = progress
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == longProgress }
+        })
+        let compactWithProgress = try #require(anchorFrames())
+        #expect(abs(compactWithProgress.spinner.midY - compactBaseline.spinner.midY) <= 0.5)
+        #expect(abs(compactWithProgress.headline.midY - compactBaseline.headline.midY) <= 0.5)
+        #expect(abs(compactWithProgress.path.midY - compactBaseline.path.midY) <= 0.5)
+    }
+
     /// `tests/golden/cli-doctor.tryscript.md`'s `metab --doctor --json`, as `DoctorReportTests` reads it.
     private func doctorTranscript() throws -> [String] {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

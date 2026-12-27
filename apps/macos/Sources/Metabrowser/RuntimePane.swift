@@ -54,7 +54,7 @@ struct RuntimeView: View {
                         isPreparingGuide: model.isPreparingGuide))
                 }
                 if let notice = model.notice {
-                    Text(notice).font(SettingsTypography.body).foregroundStyle(.orange).textSelection(.enabled)
+                    Text(notice).font(SettingsTypography.body).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
@@ -69,7 +69,7 @@ struct RuntimeView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Preferences").font(SettingsTypography.heading)
-                    WindowPreferencesView()
+                    WindowPreferencesView().textSelection(.disabled)
                 }
                 // The pane is the one scroll owner, including long discovery results.
                 if !model.tried.isEmpty {
@@ -80,7 +80,7 @@ struct RuntimeView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 PathText(path: candidate.path, font: SettingsTypography.smallMonospacedNSFont)
                                 Text(Self.describe(candidate.result))
-                                    .font(SettingsTypography.small).foregroundStyle(.secondary).textSelection(.enabled)
+                                    .font(SettingsTypography.small).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -88,6 +88,7 @@ struct RuntimeView: View {
                     }
                 }
             }
+            .textSelection(.enabled)
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
