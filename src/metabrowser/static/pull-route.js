@@ -715,7 +715,7 @@
       }
       const host = document.createElement("div");
       host.className = page ? `content-body ${kind}-host` : `${kind}-host`;
-      const retained = page && shell.beginNavigation(claim);
+      const retained = shell.beginNavigation(claim);
       const cleanupStage = retained ? shell.stageNode(host, claim) : null;
       if (!retained) {
         shell.renderNode(host, claim);

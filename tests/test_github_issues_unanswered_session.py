@@ -133,6 +133,7 @@ def test_a_list_nobody_has_is_neither_counted_nor_called_empty(
         for entry in story:
             for scene in _scenes({key: entry[key] for key in entry if key != "at_last"}):
                 assert not re.search(r"\d", scene.get("counts") or ""), scene
+                assert not re.search(r"\d", scene.get("tabs") or ""), scene
                 assert "rows" not in scene
 
 
@@ -241,7 +242,9 @@ def test_every_request_has_a_deadline(first: dict[str, Any], held: dict[str, Any
 def test_a_failed_refresh_keeps_the_rows_and_says_so(held: dict[str, Any]) -> None:
     for entry in held["a reader's Refresh brings no answer"]:
         assert entry["failed"]["rows"] == entry["opened"]["rows"], entry
-        assert entry["failed"]["counts"] == entry["opened"]["counts"], entry
+        count_key = "tabs" if entry["view"] == "page" else "counts"
+        assert entry["failed"][count_key] == entry["opened"][count_key], entry
+        assert entry["failed"].get("counts") == entry["opened"].get("counts"), entry
         assert entry["failed"]["notice"].endswith("Showing the issues last loaded."), entry
 
 
@@ -250,11 +253,13 @@ def test_load_more_that_failed_keeps_the_rows_and_is_made_again(held: dict[str, 
     for entry in held["Load more brings no answer"]:
         assert entry["failed"]["rows"] == entry["opened"]["rows"], entry
         assert entry["failed_again"]["rows"] == entry["pressed"]["rows"], entry
+        count_key = "tabs" if entry["view"] == "page" else "counts"
         for failed, mended in (("failed", "pressed"), ("failed_again", "at_last")):
             [missed] = _sent(entry[failed])
             assert " after #" in missed[4], entry
             assert [match[4] for match in _sent(entry[mended])] == [missed[4]], entry
-            assert entry[failed]["counts"] == entry[mended]["counts"], entry
+            assert entry[failed][count_key] == entry[mended][count_key], entry
+            assert entry[failed].get("counts") == entry[mended].get("counts"), entry
             assert not entry[mended].get("notice"), entry
 
 
@@ -414,7 +419,7 @@ def test_a_refresh_is_followed_to_its_end_past_an_older_answer(polls: dict[str, 
         late, *followed = entry["at_last"]["asked"]
         assert "the answer arrives" in late, entry
         assert len(followed) == 2, entry
-        assert "Refreshing" not in entry["at_last"]["counts"], entry
+        assert "Refreshing" not in (entry["at_last"].get("counts") or ""), entry
 
 
 def test_a_poll_on_its_way_does_not_undo_load_more(polls: dict[str, Any]) -> None:

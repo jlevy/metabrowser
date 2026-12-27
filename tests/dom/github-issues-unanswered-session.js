@@ -304,6 +304,14 @@ async function createTeller() {
           press(collectByClass(host, "tab-btn").find((tab) => tab.dataset.issuesFilter === state)),
         more: () => collectByClass(host, "btn").find((el) => text(el) === "Load more issues"),
         counts: () => text(collectByClass(host, "view-header-line")[0]),
+        tabs: () => {
+          const buttons = collectByClass(host, "tab-btn");
+          const hasAnyCount = buttons.some(
+            (b) => text(collectByClass(b, "github-pulls-filter-count")[0]) !== "",
+          );
+          return hasAnyCount ? buttons.map(text).join(" · ") : "";
+        },
+        emptyClass: "mb-object-empty",
         rows: () => collectByClass(host, "github-issue-wide-number").map(text),
         // `object-list.js` draws loading rows for a list with none that is pending, once a
         // delay on the real clock has passed: what it reads, not the rows, tells it here.
@@ -351,6 +359,7 @@ async function createTeller() {
         choose: (state) => view.setFilter(state),
         more: () => collectByClass(host, "btn").find((el) => text(el) === "Load more"),
         counts: () => text(metadata),
+        emptyClass: "github-pulls-empty",
         rows: () => collectByClass(host, "github-issue-row-number").map(text),
       };
     },
@@ -382,6 +391,7 @@ async function createTeller() {
       return {
         asked: server.log.splice(0).map(({ line }) => line),
         counts: view.counts() || undefined,
+        tabs: view.tabs?.() || undefined,
         notice: told ? text(collectByClass(told, "mb-refreshing-muted")[0]) : undefined,
         retry: button && (button.getAttribute("aria-disabled") === "true" ? "waiting" : "ready"),
         rows:
@@ -389,7 +399,7 @@ async function createTeller() {
             ? `${rows.length}, ${rows[0]} to ${rows[rows.length - 1]}`
             : rows.join(" ") || undefined,
         in_place_of_rows:
-          collectByClass(view.host, "github-pulls-empty").filter(visible).map(text).join(" ") ||
+          collectByClass(view.host, view.emptyClass).filter(visible).map(text).join(" ") ||
           undefined,
         loading_rows: view.loading?.() || undefined,
       };

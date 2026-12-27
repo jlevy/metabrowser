@@ -832,7 +832,7 @@ keeps it.
 | The Files totals, tracked and ignored, and the live figures | `treeSummaryHtml`, `treeSummaryCountHtml`, and `treeSummarySizeHtml` in `static/navigation.js` |
 | The Files filter’s remark, “Filtered to 1,234 files.” | `filteredTallyParts` in `static/tree-filter-model.js`, painted by `_renderFilteredTally` in `static/app.js` in one span of its line |
 | The Commits tally | `renderHistorySummary` in `static/git-panel.js` |
-| The Pulls count, “448 pull requests · 12 open” | `.github-pulls-total-line` in the GitHub plugin’s `pulls-panel.js` |
+| The Pulls and Issues sidebar counts (“448 pull requests · 12 open”, “15 issues · 0 open”) and filtered `/pulls` and `/issues` matching counts (“12 matching pull requests”) | `renderListNavTotalLine` and `renderListHeaderLine` in the GitHub plugin’s `github-list-chrome.js` (`.github-pulls-total-line` and `.view-header-line`), through `metabrowser.countPartsNodes` |
 | A Pulls stack row’s size, “Stack #286 · 4 pulls” | `paintStackRow` in the GitHub plugin’s `pulls-panel.js`, through `metabrowser.countPartsNodes`, after the stack’s label ([Stack Groups in the Pulls Tab](project/architecture/arch-plugin-github-interface.md#stack-groups-in-the-pulls-tab)) |
 | A pull request’s Checks summary, “Some checks were not successful: 1 failing · 3 successful” | `paintChecks` in the GitHub plugin’s `pull-page.js`, through `metabrowser.countPartsNodes`, after `gh`’s headline, its dots `.summary-punctuation` in a line muted already, each saying a comma in its place |
 | A commit’s files outside the served folder, “2 files outside this folder” | `renderCommitDetail` in `static/git-panel.js`, in one span of its line |
@@ -3815,6 +3815,41 @@ The history is the revision the Files tab shows, under the same revision row, an
 revision chosen there reloads the page on Commits at its newest commit
 ([The Ref Selector](#the-ref-selector)). `static/git-panel.js` (`landOnNewestCommit`)
 owns the selection; `tests/dom/git-commit-history-session.js` runs it.
+
+### Cross-Tab Visual Stability and Shared List Pages
+
+Switching between Files, Pulls, Issues, and Commits — or between sub-tabs within a view
+— never blanks the reading pane, flashes a transient reload, or shifts shared chrome.
+
+- **Staged atomic handoff.** Every main-pane route (files, folders, commits, `/pulls`,
+  `/issues`, `/pull/<n>`, and `/issue/<n>`) retains the outgoing view’s DOM inert while
+  the incoming view mounts off-screen in `.preview-file-stage` and commits only once its
+  `ready` promise resolves (`static/pull-route.js`, `static/issue-route.js`). Outgoing
+  list pages stop live work through `cancelPending()` without removing their DOM until
+  the replacement swaps in, eliminating blank frames and two-step header or tab-bar
+  height jumps.
+- **Shared controllers and delayed refresh copy.** Both `/pulls` and `/issues` attach to
+  their sidebar panel’s live controller for unfiltered default-sort queries and spin up
+  a page-owned filtered controller only when search, facet filters, or non-default sort
+  are active, so revisiting either tab paints cached rows, tab tallies, and facets
+  synchronously with no redundant fetch.
+  Transient `"Refreshing…"` text carries `.mb-delayed-loading` so fast local checks
+  never flash.
+- **One list-page chrome contract for Pulls and Issues.** Both `/pulls` and `/issues`
+  build their page shell (`createListPageShell`), empty states (`renderListPageEmpty` ->
+  `.mb-object-empty`, aligned to `--content-padding-x` plus `--reading-inset`), header
+  line (`renderListHeaderLine`), sidebar total line (`renderListNavTotalLine`), and
+  two-row filter toolbar (`mountListToolbar`: row 1 search and row density, row 2 filter
+  menus and chips) through `builtin_plugins/github/github-list-chrome.js`. Unfiltered
+  `/pulls` and `/issues` leave `.view-header-line` empty instead of duplicating the
+  canonical `Open / Closed / All` counts already displayed in `.view-header-tabs` (while
+  sidebar `.nav-metadata` bands continue to carry the repository total line).
+  `.view-header-line` speaks only when a filter is active (bold `.summary-number`
+  matching count) or a refresh is in progress.
+
+`tests/test_tab_switching_and_list_parity_chrome.py` verifies empty-state geometry,
+header/tally symmetry, toolbar height lock, zero blank frames, zero redundant `/issues`
+revisit reads, and sub-pixel chrome stability across all tabs in headless Chrome.
 
 The bar is as wide as the pane and sits under the identity it belongs to and over the
 content it switches.

@@ -136,6 +136,52 @@ async function main() {
   pageHost.dispose();
   assert.equal(pageHost.shown(), null);
 
+  // 2b. Superseding an unready /issue/<n> settles the earlier show() promise cleanly (A4).
+  {
+    let supersedeClaim = 0;
+    let disposedPending = 0;
+    let supersedeHost = null;
+    supersedeHost = routes.createIssuePageHost({
+      claim: () => {
+        supersedeHost?.release();
+        return ++supersedeClaim;
+      },
+      isCurrent: (c) => c === supersedeClaim,
+      mount: async () => {
+        let disposed = false;
+        let resolveReady = () => {};
+        const ready = new Promise((resolve) => {
+          resolveReady = resolve;
+        });
+        return {
+          ready,
+          cancelPending: () => resolveReady(),
+          dispose: () => {
+            if (disposed) {
+              return;
+            }
+            disposed = true;
+            disposedPending += 1;
+            resolveReady();
+          },
+        };
+      },
+      mountList: async () => ({ ready: Promise.resolve(), dispose() {} }),
+      pathname: () => "/issues",
+      pushHref() {},
+      replaceHref() {},
+    });
+    const first = supersedeHost.show({ number: 77 });
+    await new Promise((resolve) => setImmediate(resolve));
+    const second = supersedeHost.showList();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    eq(firstResult, { status: "cancelled" });
+    eq(secondResult, { status: "opened" });
+    assert.equal(disposedPending, 1);
+    assert.equal(supersedeHost.shown(), "list");
+    supersedeHost.dispose();
+  }
+
   // 3. issuesNav address & tab resolution.
   const addresses = [
     ["/issues", "", "files"],

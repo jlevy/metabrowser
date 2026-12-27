@@ -128,31 +128,99 @@
    * }} deps
    */
   function createIssuePageHost(deps) {
-    /** @type {{claim: number, number: number | "list", handle: Handle | null} | null} */
+    /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean} | null} */
     let active = null;
 
     function shown() {
-      return active !== null && deps.isCurrent(active.claim) ? active : null;
+      return active !== null &&
+        active.handle !== null &&
+        active.ready &&
+        deps.isCurrent(active.claim)
+        ? active
+        : null;
     }
 
     function dispose() {
       const prev = active;
       active = null;
-      if (prev) {
-        prev.handle?.dispose?.();
-        notifyPage();
+      notifyPage();
+      try {
+        prev?.handle?.dispose?.();
+      } catch (error) {
+        console.error("issue page dispose error:", error);
       }
     }
 
+    /** Stop the page immediately; only an already visible page with cancelPending may stay inert.
+     * @returns {(() => void) | null}
+     */
     function release() {
       const prev = active;
       active = null;
-      if (!prev) {
+      notifyPage();
+      if (!prev?.handle) {
         return null;
       }
-      prev.handle?.cancelPending?.();
-      notifyPage();
+      if (!prev.ready || typeof prev.handle.cancelPending !== "function") {
+        prev.handle.dispose?.();
+        return null;
+      }
+      prev.handle.cancelPending();
       return () => prev.handle?.dispose?.();
+    }
+
+    /**
+     * Claim the pane for an issue detail page or the `/issues` list and mount it.
+     *
+     * @param {number | "list"} number
+     * @param {(claim: number) => Promise<Handle | null | undefined>} mount
+     * @returns {Promise<{status: "opened" | "cancelled"}>}
+     */
+    async function take(number, mount) {
+      active?.handle?.flush?.();
+      const claim = deps.claim();
+      // In the shell `deps.claim()` calls `release()`, retaining ready views with `cancelPending`
+      // until handoff. Standalone hosts whose `claim()` does not call `release()` still retire
+      // the previous handle cleanly here.
+      if (active !== null) {
+        const prev = active;
+        active = null;
+        prev.handle?.dispose?.();
+      }
+      /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean}} */
+      const mine = { claim, number, handle: null, ready: false };
+      active = mine;
+      notifyPage();
+      const handle = await mount(claim);
+      if (active !== mine || !deps.isCurrent(claim)) {
+        handle?.dispose?.();
+        return { status: "cancelled" };
+      }
+      if (!handle) {
+        active = null;
+        notifyPage();
+        return { status: "opened" };
+      }
+      mine.handle = handle;
+      try {
+        if (handle.ready) {
+          await handle.ready;
+        }
+      } catch {
+        handle.dispose?.();
+        if (active === mine) {
+          active = null;
+          notifyPage();
+        }
+        return { status: "cancelled" };
+      }
+      if (active !== mine || !deps.isCurrent(claim)) {
+        handle.dispose?.();
+        return { status: "cancelled" };
+      }
+      mine.ready = true;
+      notifyPage();
+      return { status: "opened" };
     }
 
     /**
@@ -187,44 +255,15 @@
         current.handle?.activate?.();
         return { status: "opened" };
       }
-      const prev = active;
-      if (prev !== null) {
-        prev.handle?.flush?.();
-        prev.handle?.dispose?.();
-        active = null;
-      }
-      const claim = deps.claim();
-      active = { claim, number: route.number, handle: null };
-      notifyPage();
-      const handle = await deps.mount(claim, route, open);
-      if (!deps.isCurrent(claim) || active?.claim !== claim) {
-        handle?.dispose?.();
-        return { status: "cancelled" };
-      }
-      active.handle = handle ?? null;
-      notifyPage();
-      return { status: "opened" };
+      return take(route.number, (claim) => deps.mount(claim, route, open));
     }
 
     /** @returns {Promise<{status: "opened" | "cancelled"}>} */
     async function showList() {
-      const prev = active;
-      if (prev !== null) {
-        prev.handle?.flush?.();
-        prev.handle?.dispose?.();
-        active = null;
+      if (shown()?.number === "list") {
+        return { status: "opened" };
       }
-      const claim = deps.claim();
-      active = { claim, number: "list", handle: null };
-      notifyPage();
-      const handle = await deps.mountList(claim);
-      if (!deps.isCurrent(claim) || active?.claim !== claim) {
-        handle?.dispose?.();
-        return { status: "cancelled" };
-      }
-      active.handle = handle ?? null;
-      notifyPage();
-      return { status: "opened" };
+      return take("list", deps.mountList);
     }
 
     /**
@@ -313,7 +352,7 @@
       }
       const host = document.createElement("div");
       host.className = page ? `content-body ${kind}-host` : `${kind}-host`;
-      const retained = page && shell.beginNavigation(claim);
+      const retained = shell.beginNavigation(claim);
       const cleanupStage = retained ? shell.stageNode(host, claim) : null;
       if (!retained) {
         shell.renderNode(host, claim);
