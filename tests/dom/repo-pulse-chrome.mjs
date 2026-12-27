@@ -259,6 +259,41 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     sparklineBars: view.querySelectorAll(".repo-pulse-spark-bar").length,
     stackedCommitBars: view.querySelectorAll(".pulse-commit-bar-slot").length,
     stackedAddSegs: view.querySelectorAll(".pulse-commit-seg-add").length,
+    compactCommitHeader: (() => {
+      const header = view.querySelector(".pulse-commit-header--compact");
+      if (!header) return null;
+      const caption = header.querySelector(":scope > .pulse-timeline-caption");
+      const legend = header.querySelector(":scope > .pulse-commit-legend");
+      const legendItem = legend?.querySelector(".pulse-commit-legend-item") ?? null;
+      const swatch = legendItem?.querySelector(".pulse-commit-swatch") ?? null;
+      const textBottom = (el) => {
+        if (!el) return null;
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+          acceptNode: (n) =>
+            n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+        });
+        const text = walker.nextNode();
+        if (!text) return null;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        return range.getClientRects()[0]?.bottom ?? null;
+      };
+      const hRect = header.getBoundingClientRect();
+      const cRect = caption?.getBoundingClientRect() ?? null;
+      const swatchStyle = swatch ? getComputedStyle(swatch) : null;
+      const legendVisible = legend ? getComputedStyle(legend).display !== "none" : false;
+      return {
+        headerHeight: hRect.height,
+        captionHeight: cRect ? cRect.height : null,
+        captionTopDelta: cRect ? cRect.top - hRect.top : null,
+        captionTextBottom: textBottom(caption),
+        legendVisible,
+        legendTextBottom: legendVisible ? textBottom(legendItem) : null,
+        swatchWidth: swatchStyle?.width ?? null,
+        swatchHeight: swatchStyle?.height ?? null,
+        swatchRadius: swatchStyle?.borderRadius ?? null,
+      };
+    })(),
     cadenceCaption: view.querySelector(".repo-pulse-cadence-caption")?.textContent?.trim() ?? null,
     visibleAxisTicks: [...view.querySelectorAll(".repo-pulse-axis-labels .pulse-timeline-tick")]
       .filter((el) => getComputedStyle(el).display !== "none")
@@ -715,6 +750,32 @@ try {
     afterLight.stackedCommitBars === 20 && afterLight.stackedAddSegs >= 20,
     `expected 20 stacked commit bars on bounded Overview repo, got bars=${afterLight.stackedCommitBars} addSegs=${afterLight.stackedAddSegs}`,
   );
+  assert.ok(afterLight.compactCommitHeader, "expected compact stacked commit header on Overview");
+  assert.equal(
+    afterLight.compactCommitHeader.legendVisible,
+    true,
+    "expected compact stacked commit legend visible in wide Overview pane",
+  );
+  assert.ok(
+    Math.abs(
+      afterLight.compactCommitHeader.headerHeight - afterLight.compactCommitHeader.captionHeight,
+    ) <= 0.1,
+    `compact commit header height must lock to 1lh caption height (0px delta): ${JSON.stringify(afterLight.compactCommitHeader)}`,
+  );
+  assert.ok(
+    Math.abs(afterLight.compactCommitHeader.captionTopDelta) <= 0.1,
+    `compact commit caption must not shift vertically under legend swatch: ${JSON.stringify(afterLight.compactCommitHeader)}`,
+  );
+  assert.ok(
+    Math.abs(
+      afterLight.compactCommitHeader.captionTextBottom -
+        afterLight.compactCommitHeader.legendTextBottom,
+    ) <= 0.1,
+    `compact commit caption and legend text must stay vertically aligned: ${JSON.stringify(afterLight.compactCommitHeader)}`,
+  );
+  assert.equal(afterLight.compactCommitHeader.swatchWidth, "8px");
+  assert.equal(afterLight.compactCommitHeader.swatchHeight, "8px");
+  assert.equal(afterLight.compactCommitHeader.swatchRadius, "0px");
   assert.ok(
     afterLight.cadenceCaption?.includes("commits · additions / deletions / merges") &&
       afterLight.cadenceCaption.includes("All time"),

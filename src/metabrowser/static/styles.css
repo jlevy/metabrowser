@@ -641,6 +641,12 @@
   /* Labelled action buttons (`.btn`) take `--radius-button`, decoupled from square static
      chrome (`--radius-chrome`), so changing one token retunes every button consistently. */
   --radius-button: var(--radius-pill);
+  /* Data-series, chart, and legend color swatches are square across the app
+     (docs/design-system.md, "Color Swatches"): one corner-radius token and one default
+     square dimension shared across host and plugin legends, distinct from `--radius-circle`,
+     which is reserved for avatars, commit-graph vertices, spinners, and circular controls. */
+  --swatch-size: 8px;
+  --swatch-radius: var(--radius-chrome);
   --radius-circle: 50%;
   /* Space between independently bounded chips in a wrapping cluster. */
   --chip-cluster-gap: 4px;
@@ -10312,10 +10318,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-swatch {
   display: inline-block;
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: var(--swatch-size);
+  height: var(--swatch-size);
   box-sizing: border-box;
-  border-radius: var(--radius-chrome);
+  border-radius: var(--swatch-radius);
 }
 .network-status-swatch-api {
   background: var(--meter-api);

@@ -2137,7 +2137,7 @@ function renderBracketTrack(doc, kind, brackets, commitCount, mb) {
 
 /**
  * Render the complete shared stacked per-commit bar timeline (header with explicit caption +
- * compact legend dots, stacked add/del/merge bars, optional hierarchical PR `#N` and
+ * compact legend swatches, stacked add/del/merge bars, optional hierarchical PR `#N` and
  * `Stack #S` brackets in full mode, and responsive X-axis timestamp ticks).
  *
  * @param {Document} doc
@@ -2179,9 +2179,9 @@ export function renderStackedCommitChart(doc, model, options = {}) {
   ]) {
     const entry = doc.createElement("span");
     entry.className = "pulse-commit-legend-item";
-    const dot = doc.createElement("span");
-    dot.className = `pulse-commit-swatch pulse-commit-swatch-${item.key}`;
-    entry.append(dot, doc.createTextNode(item.label));
+    const swatch = doc.createElement("span");
+    swatch.className = `pulse-commit-swatch pulse-commit-swatch-${item.key}`;
+    entry.append(swatch, doc.createTextNode(item.label));
     legend.append(entry);
   }
   header.append(caption, legend);

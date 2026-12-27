@@ -49,6 +49,7 @@ def test_charts_repaint_from_theme_tokens_until_disposed() -> None:
         "destroyedOnRepaint": 1,
         "repaintedSeries": "light-series",
         "specTokenPreserved": "var(--chart-series-info)",
+        "legendBoxSquare": True,
     }
     assert payload["stagedReplacement"] == {
         "firstCommitted": True,
