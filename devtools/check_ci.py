@@ -3,7 +3,7 @@
 A workflow is easy to change in a way every remaining job passes: drop an interpreter
 from a matrix, a shard from a list, a tier from a job, or a whole job from the verdict.
 The fast CI plan
-(``docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md``)
+(``docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md``)
 defines the four-tier cadence and where each check runs. This holds
 ``.github/workflows/ci.yml`` to it:
 
