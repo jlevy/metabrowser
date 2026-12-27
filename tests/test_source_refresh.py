@@ -2514,3 +2514,434 @@ def test_source_link_resolves_and_switches_before_starting_refresh_and_waits_for
     pj_status, pa_status, pa_body = asyncio.run(_run_pull_observe_join())
     assert (pj_status, pa_status) == (202, 502)
     assert (pa_body["code"], pa_body["outcome"]) == ("selection_fetch_failed", "network_error")
+
+
+def test_source_link_ignores_unrelated_pull_refresh_started_after_waited_job_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once the pull-request job a link miss waited on has finished, a later unrelated
+    refresh of that same pull request must not keep ``link_miss_refreshing()`` true or
+    turn ``POST /api/source/link {"fetch": false}`` into a spurious ``202``."""
+
+    from metabrowser import source_routes
+    from metabrowser.cache.resolve import UnresolvedSelection
+
+    repo_url = "https://github.com/octo/demo"
+    pr_commit_link = f"{repo_url}/pull/7/commits/{'b' * 40}"
+
+    class _FakePostRequest:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+
+        async def stream(self) -> Any:
+            yield json.dumps(self._payload).encode("utf-8")
+
+    class _MissMirror(_BusyMirror):
+        @property
+        def canonical_origin(self) -> str:
+            return repo_url
+
+        async def resolve_link(self, selection: Any) -> UnresolvedSelection:
+            del selection
+            return UnresolvedSelection("commit_not_found")
+
+        async def refresh(self) -> RefreshResult:
+            return RefreshResult("succeeded", _FUTURE)
+
+    async def _run(first_outcome: str) -> tuple[bool, bool, int, dict[str, Any]]:
+        second_started = asyncio.Event()
+        second_release = asyncio.Event()
+
+        class _TwoRunCompanion:
+            key = "store:pull/7"
+
+            def __init__(self) -> None:
+                self.runs = 0
+                self.last: dict[str, str | None] | None = None
+
+            def is_stale(self, now: datetime, *, window_s: float) -> bool:
+                del now, window_s
+                return True
+
+            def outcome(self) -> dict[str, str | None] | None:
+                return self.last
+
+            async def refresh(self, asks: object) -> None:
+                del asks
+                self.runs += 1
+                if self.runs == 1:
+                    self.last = {
+                        "outcome": first_outcome,
+                        "message": None,
+                        "reset_at": None,
+                        "at": _FUTURE,
+                    }
+                    return
+                second_started.set()
+                await second_release.wait()
+                self.last = {
+                    "outcome": "succeeded",
+                    "message": None,
+                    "reset_at": None,
+                    "at": _FUTURE,
+                }
+
+        class _PullSet:
+            def __init__(self, served: _TwoRunCompanion) -> None:
+                self.served = served
+
+            def key(self, number: int) -> str:
+                return f"store:pull/{number}"
+
+            async def companion(self, number: int) -> _TwoRunCompanion:
+                assert number == 7
+                return self.served
+
+            async def attend(self, number: int) -> _TwoRunCompanion:
+                assert number == 7
+                return self.served
+
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(
+            _MissMirror(_FUTURE),
+            coordinator,
+            fetch_on_miss=True,
+            pull_requests=_PullSet(_TwoRunCompanion()),
+        )
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _req, _cap: session)
+        monkeypatch.setattr(
+            source_routes,
+            "source_status",
+            lambda m: {
+                "refreshing": (
+                    m.refreshing() or m.companion_refreshing() or m.link_miss_refreshing()
+                )
+            },
+        )
+        try:
+            first = await source_routes.api_source_link(
+                _FakePostRequest({"link": pr_commit_link, "fetch": True})  # type: ignore[arg-type]
+            )
+            assert first.status_code == 202
+            await coordinator.drain(timeout_s=5)
+            assert session.refreshing() is False
+            assert session.link_miss_refreshing() is False
+
+            # Another caller starts an unrelated second refresh of pull request 7 before fetch=False.
+            assert session.request_pull_refresh(7, "page") == "started"
+            await second_started.wait()
+            pull_running = session.pull_refreshing(7)
+            miss_refreshing = session.link_miss_refreshing()
+            followup = await source_routes.api_source_link(
+                _FakePostRequest({"link": pr_commit_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            second_release.set()
+            await coordinator.drain(timeout_s=5)
+            return (
+                pull_running,
+                miss_refreshing,
+                followup.status_code,
+                json.loads(bytes(followup.body)),
+            )
+        finally:
+            second_release.set()
+            await coordinator.aclose()
+
+    pull_running, miss_refreshing, status_err, body_err = asyncio.run(_run("network_error"))
+    assert pull_running is True
+    assert miss_refreshing is False
+    assert status_err == 502
+    assert (body_err["code"], body_err["outcome"]) == ("selection_fetch_failed", "network_error")
+
+    pull_running_ok, miss_refreshing_ok, status_ok, body_ok = asyncio.run(_run("succeeded"))
+    assert pull_running_ok is True
+    assert miss_refreshing_ok is False
+    assert status_ok == 404
+    assert body_ok["code"] == "commit_not_found"
+
+
+def test_source_link_stays_pending_when_earlier_follow_ends_during_new_refresh_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An earlier ``_follow`` ending while a link miss's own ``_refresh_job`` is still in
+    flight must neither end the miss prematurely nor overwrite its outcome, while a new
+    ``_refresh_job`` that itself hands off to ``_follow`` keeps the miss pending until
+    ``_follow`` finishes."""
+
+    from metabrowser import source_routes
+    from metabrowser.cache.resolve import UnresolvedSelection
+
+    repo_url = "https://github.com/octo/demo"
+    later_link = f"{repo_url}/tree/later/docs"
+    monkeypatch.setattr("metabrowser.mirror_refresh.ELSEWHERE_POLL_S", 0.0)
+
+    class _FakePostRequest:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+
+        async def stream(self) -> Any:
+            yield json.dumps(self._payload).encode("utf-8")
+
+    async def _run_overlap(
+        *, follow_rewrote_record: bool, second_refresh_outcome: str
+    ) -> tuple[int, int, int, dict[str, Any]]:
+        follow_entered = asyncio.Event()
+        follow_release = asyncio.Event()
+        second_entered = asyncio.Event()
+        second_release = asyncio.Event()
+        refresh_calls = 0
+        record_stamp = (1, 100)
+
+        class _OverlapMirror(_BusyMirror):
+            @property
+            def canonical_origin(self) -> str:
+                return repo_url
+
+            async def resolve_link(self, selection: Any) -> UnresolvedSelection:
+                del selection
+                return UnresolvedSelection("ref_not_found")
+
+            async def refresh(self) -> RefreshResult:
+                nonlocal refresh_calls
+                refresh_calls += 1
+                if refresh_calls == 1:
+                    return RefreshResult("refreshing_elsewhere", _FUTURE)
+                second_entered.set()
+                await second_release.wait()
+                return RefreshResult(second_refresh_outcome, _FUTURE)
+
+            async def refresh_running_elsewhere(self) -> bool:
+                nonlocal record_stamp
+                follow_entered.set()
+                await follow_release.wait()
+                if follow_rewrote_record:
+                    record_stamp = (2, 200)
+                return False
+
+            async def recorded_freshness(self) -> RecordedFreshness:
+                return RecordedFreshness(_FUTURE, "refresh", "succeeded", _FUTURE, record_stamp)
+
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(
+            _OverlapMirror(_FUTURE), coordinator, follow_elsewhere=True, fetch_on_miss=True
+        )
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _req, _cap: session)
+        monkeypatch.setattr(
+            source_routes,
+            "source_status",
+            lambda m: {"refreshing": m.refreshing() or m.link_miss_refreshing()},
+        )
+        try:
+            # 1. Earlier refresh hits refreshing_elsewhere and enters _follow.
+            assert session.request_refresh(for_selection=True) == "started"
+            await follow_entered.wait()
+            assert coordinator.running(session._elsewhere_key)
+
+            # 2. Link miss arrives while _follow is active and starts a new _refresh_job.
+            first = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": True})  # type: ignore[arg-type]
+            )
+            await second_entered.wait()
+            assert coordinator.running(session.mirror.key)
+            assert coordinator.running(session._elsewhere_key)
+
+            # 3. Earlier _follow finishes while the new _refresh_job is still running.
+            follow_job = coordinator.job(session._elsewhere_key)
+            assert follow_job is not None
+            follow_release.set()
+            await follow_job
+            assert not coordinator.running(session._elsewhere_key)
+            assert coordinator.running(session.mirror.key)
+
+            # 4. Premature fetch=False must still see 202 selection_pending.
+            premature = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": False})  # type: ignore[arg-type]
+            )
+
+            # 5. Now the link's own _refresh_job ends and determines the final answer.
+            second_release.set()
+            await coordinator.drain(timeout_s=5)
+            after = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            return (
+                first.status_code,
+                premature.status_code,
+                after.status_code,
+                json.loads(bytes(after.body)),
+            )
+        finally:
+            follow_release.set()
+            second_release.set()
+            await coordinator.aclose()
+
+    # Earlier _follow fails (killed process wrote no record) while new _refresh_job succeeds.
+    s1, prem1, after1, body1 = asyncio.run(
+        _run_overlap(follow_rewrote_record=False, second_refresh_outcome="succeeded")
+    )
+    assert (s1, prem1, after1) == (202, 202, 404)
+    assert body1["code"] == "ref_not_found"
+
+    # Earlier _follow succeeds while new _refresh_job fails with origin_unavailable.
+    s2, prem2, after2, body2 = asyncio.run(
+        _run_overlap(follow_rewrote_record=True, second_refresh_outcome="origin_unavailable")
+    )
+    assert (s2, prem2, after2) == (202, 202, 502)
+    assert (body2["code"], body2["outcome"]) == ("selection_fetch_failed", "origin_unavailable")
+
+    # Inverse completion order: new _refresh_job fails first with origin_unavailable, then
+    # earlier _follow finishes afterward with succeeded before fetch=False arrives.
+    async def _run_inverse_overlap() -> tuple[int, int, dict[str, Any]]:
+        follow_entered = asyncio.Event()
+        follow_release = asyncio.Event()
+        second_entered = asyncio.Event()
+        second_release = asyncio.Event()
+        refresh_calls = 0
+        record_stamp = (1, 100)
+
+        class _InverseMirror(_BusyMirror):
+            @property
+            def canonical_origin(self) -> str:
+                return repo_url
+
+            async def resolve_link(self, selection: Any) -> UnresolvedSelection:
+                del selection
+                return UnresolvedSelection("ref_not_found")
+
+            async def refresh(self) -> RefreshResult:
+                nonlocal refresh_calls
+                refresh_calls += 1
+                if refresh_calls == 1:
+                    return RefreshResult("refreshing_elsewhere", _FUTURE)
+                second_entered.set()
+                await second_release.wait()
+                return RefreshResult("origin_unavailable", _FUTURE)
+
+            async def refresh_running_elsewhere(self) -> bool:
+                nonlocal record_stamp
+                follow_entered.set()
+                await follow_release.wait()
+                record_stamp = (2, 200)
+                return False
+
+            async def recorded_freshness(self) -> RecordedFreshness:
+                return RecordedFreshness(_FUTURE, "refresh", "succeeded", _FUTURE, record_stamp)
+
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(
+            _InverseMirror(_FUTURE), coordinator, follow_elsewhere=True, fetch_on_miss=True
+        )
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _req, _cap: session)
+        monkeypatch.setattr(
+            source_routes,
+            "source_status",
+            lambda m: {"refreshing": m.refreshing() or m.link_miss_refreshing()},
+        )
+        try:
+            assert session.request_refresh(for_selection=True) == "started"
+            await follow_entered.wait()
+            first = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": True})  # type: ignore[arg-type]
+            )
+            await second_entered.wait()
+            mirror_job = coordinator.job(session.mirror.key)
+            assert mirror_job is not None
+            second_release.set()
+            await mirror_job
+            follow_release.set()
+            await coordinator.drain(timeout_s=5)
+            after = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            return first.status_code, after.status_code, json.loads(bytes(after.body))
+        finally:
+            follow_release.set()
+            second_release.set()
+            await coordinator.aclose()
+
+    si, afteri, bodyi = asyncio.run(_run_inverse_overlap())
+    assert (si, afteri) == (202, 502)
+    assert (bodyi["code"], bodyi["outcome"]) == ("selection_fetch_failed", "origin_unavailable")
+
+    # Overlap handoff: new _refresh_job also hits refreshing_elsewhere and joins _follow.
+    async def _run_overlap_handoff() -> tuple[int, int, int, dict[str, Any]]:
+        follow_entered = asyncio.Event()
+        follow_release = asyncio.Event()
+        second_entered = asyncio.Event()
+        second_release = asyncio.Event()
+        refresh_calls = 0
+
+        class _HandoffMirror(_BusyMirror):
+            @property
+            def canonical_origin(self) -> str:
+                return repo_url
+
+            async def resolve_link(self, selection: Any) -> UnresolvedSelection:
+                del selection
+                return UnresolvedSelection("ref_not_found")
+
+            async def refresh(self) -> RefreshResult:
+                nonlocal refresh_calls
+                refresh_calls += 1
+                if refresh_calls == 2:
+                    second_entered.set()
+                    await second_release.wait()
+                return RefreshResult("refreshing_elsewhere", _FUTURE)
+
+            async def refresh_running_elsewhere(self) -> bool:
+                follow_entered.set()
+                await follow_release.wait()
+                return False
+
+            async def recorded_freshness(self) -> RecordedFreshness:
+                return RecordedFreshness(_FUTURE, "refresh", "succeeded", _FUTURE, (1, 100))
+
+        coordinator = RefreshCoordinator()
+        session = MirrorSession(
+            _HandoffMirror(_FUTURE), coordinator, follow_elsewhere=True, fetch_on_miss=True
+        )
+        monkeypatch.setattr(source_routes, "_served_mirror", lambda _req, _cap: session)
+        monkeypatch.setattr(
+            source_routes,
+            "source_status",
+            lambda m: {"refreshing": m.refreshing() or m.link_miss_refreshing()},
+        )
+        try:
+            assert session.request_refresh(for_selection=True) == "started"
+            await follow_entered.wait()
+            first = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": True})  # type: ignore[arg-type]
+            )
+            await second_entered.wait()
+            mirror_job = coordinator.job(session.mirror.key)
+            assert mirror_job is not None
+            second_release.set()
+            await mirror_job
+            assert not coordinator.running(session.mirror.key)
+            assert coordinator.running(session._elsewhere_key)
+
+            # Still waiting on _follow after handoff.
+            premature = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            follow_release.set()
+            await coordinator.drain(timeout_s=5)
+            after = await source_routes.api_source_link(
+                _FakePostRequest({"link": later_link, "fetch": False})  # type: ignore[arg-type]
+            )
+            return (
+                first.status_code,
+                premature.status_code,
+                after.status_code,
+                json.loads(bytes(after.body)),
+            )
+        finally:
+            follow_release.set()
+            second_release.set()
+            await coordinator.aclose()
+
+    sh, premh, afterh, bodyh = asyncio.run(_run_overlap_handoff())
+    assert (sh, premh, afterh) == (202, 202, 502)
+    assert (bodyh["code"], bodyh["outcome"]) == ("selection_fetch_failed", "failed")

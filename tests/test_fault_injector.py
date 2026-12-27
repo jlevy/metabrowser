@@ -207,6 +207,63 @@ def test_advance_expires_probes_exactly_across_fractional_monotonic_bases() -> N
     asyncio.run(run())
 
 
+def test_mixed_clock_and_injector_advance_expires_probes_on_fractional_bases() -> None:
+    """Mixing direct ``clock.advance(...)`` and ``injector.advance(...)`` calls expires
+    cached probes at exact ``PROBE_INTERVAL_S`` boundaries even under rounding-down
+    fractional ``start_monotonic`` bases."""
+
+    interval = network_cause.PROBE_INTERVAL_S
+    candidates = [100.123456789, *(100.0 + i * 0.123456789 for i in range(1, 200))]
+    rounding_down = [x for x in candidates if (x + interval) - x < interval]
+    assert 100.123456789 in rounding_down
+    assert len(rounding_down) >= 10
+
+    async def check_mixed(start_monotonic: float) -> None:
+        clock = DualClock(start_monotonic=start_monotonic)
+        assert clock.elapsed_monotonic() == 0.0
+        assert clock.monotonic() == start_monotonic
+        with fault_injection(clock=clock) as injector:
+            injector.offline("dns_failed", control_reachable=False)
+            first = await network_cause.probe()
+            assert first is not None and injector.spawn_count("probe") == 1
+
+            # Direct clock.advance(25) followed by injector.advance(5) must expire exactly.
+            clock.advance(interval - 5.0)
+            injector.advance(5.0)
+            second = await network_cause.probe()
+            assert second is not None and second is not first
+            assert injector.spawn_count("probe") == 2
+
+            # Interleaved injector.advance + clock.advance + injector.advance also exact.
+            injector.advance(10.0)
+            clock.advance(interval - 15.0)
+            injector.advance(5.0)
+            third = await network_cause.probe()
+            assert third is not None and third is not second
+            assert injector.spawn_count("probe") == 3
+
+            # Sub-threshold mixed advance retains cache; closing remainder expires it.
+            clock.advance(interval - 1.0)
+            injector.advance(0.5)
+            cached = await network_cause.probe()
+            assert cached is third
+            assert injector.spawn_count("probe") == 3
+            injector.advance(0.5)
+            fourth = await network_cause.probe()
+            assert fourth is not None and fourth is not third
+            assert injector.spawn_count("probe") == 4
+
+            expected_elapsed = 3.0 * interval
+            assert clock.elapsed_monotonic() == expected_elapsed
+            assert clock.monotonic() == start_monotonic + expected_elapsed
+
+    async def run() -> None:
+        for base in rounding_down:
+            await check_mixed(base)
+
+    asyncio.run(run())
+
+
 def test_cancelled_blackhole_and_slow_bandwidth_record_cancelled_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
