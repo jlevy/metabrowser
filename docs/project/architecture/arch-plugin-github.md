@@ -377,11 +377,18 @@ has the rules.
   ([Freshness Verdicts](#freshness-verdicts)). It goes through `gh_graphql`, as the core
   read does, so its `rateLimit { cost }` counts toward the process’s ceiling and its
   `viewer` must be the job’s reader.
-  It pages the rollup’s checks up to `MAX_CHECK_ITEMS` and keeps the latest run of each,
-  as `gh pr checks` does: a run by its name, workflow, and event, and a commit status by
-  its context (`latest_of_each`). Its module docstring has the rest, and its cost,
-  latency, and size are beside `_STATUS_QUERY`. Whether `mergeStateStatus` depends on
-  who asks is unsettled, and the note there says why.
+  It pages the rollup’s checks up to `MAX_CHECK_ITEMS`, excludes check runs from
+  superseded cancelled workflow runs (older `workflowRun.databaseId` executions of the
+  same workflow and trigger event), and keeps the latest run of each remaining check, as
+  `gh pr checks` does: a run by its name, workflow, and event, and a commit status by
+  its context (`latest_of_each`). Both `PullStatus` and `PullStatuses` query bare
+  `rollupState: statusCheckRollup { state }` beside `contexts`, because selecting
+  `contexts` causes GitHub’s GraphQL resolver to recompute `state` across historical
+  cancelled suites, and `rollup_summary` reconciles `checkRunCountsByState` against that
+  authoritative state so the scan and the page’s read agree.
+  Its module docstring has the rest, and its cost, latency, and size are beside
+  `_STATUS_QUERY`. Whether `mergeStateStatus` depends on who asks is unsettled, and the
+  note there says why.
   GitHub answers a renamed repository’s old name under its new one, so the answer is the
   repository asked for when its `id` is the catalog’s, or, with no catalog, as GitHub
   names it (`asked_repository` in `gh_lists.py`, which the scan and the cores share).

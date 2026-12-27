@@ -1094,3 +1094,172 @@ def test_a_failed_scan_is_answered_beside_what_it_kept(
     assert envelope["scan"] is not None and envelope["scan"]["outcome"] == "rate_limited"
     assert envelope["rows"][0]["state"] == "status"
     assert envelope["rows"][0]["readiness"]["verdict"] == "checking"  # pyright: ignore[reportOptionalSubscript]
+
+
+def test_a_scan_excludes_superseded_cancelled_rollup_and_keeps_genuine_cancellations_failing(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, clock: list[datetime]
+) -> None:
+    """``PullStatuses`` reads GitHub's bare ``rollupState: statusCheckRollup { state }`` beside
+    ``contexts(first: 0)`` so superseded cancelled workflow runs on a passing or pending head
+    neither flip ``checks.state`` to ``failure`` nor leave stale ``cancel`` counts, while
+    genuinely cancelled or mixed failing workflows still fail readiness (mb-5wyg)."""
+
+    def scanned_node(
+        number: int,
+        *,
+        merge_state: str,
+        rollup_state: str,
+        with_ctx_state: str,
+        runs: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        return _node(number, merge_state=merge_state) | {
+            "rollupState": {"state": rollup_state},
+            "statusCheckRollup": {
+                "state": with_ctx_state,
+                "contexts": {"checkRunCountsByState": runs, "statusContextCountsByState": []},
+            },
+        }
+
+    _seeded(repository, {1254: HEAD, 1255: HEAD, 1256: HEAD, 1257: HEAD})
+    _GitHub(
+        monkeypatch,
+        _page(
+            [
+                # Superseded cancelled CI run beside a newer passing CI run.
+                scanned_node(
+                    1254,
+                    merge_state="CLEAN",
+                    rollup_state="SUCCESS",
+                    with_ctx_state="FAILURE",
+                    runs=[{"state": "CANCELLED", "count": 10}, {"state": "SUCCESS", "count": 24}],
+                ),
+                # Superseded cancelled CI run beside a newer in-progress CI run.
+                scanned_node(
+                    1255,
+                    merge_state="UNSTABLE",
+                    rollup_state="PENDING",
+                    with_ctx_state="FAILURE",
+                    runs=[
+                        {"state": "CANCELLED", "count": 10},
+                        {"state": "IN_PROGRESS", "count": 2},
+                        {"state": "SUCCESS", "count": 1},
+                    ],
+                ),
+                # Genuinely cancelled latest workflow run with no newer passing run.
+                scanned_node(
+                    1256,
+                    merge_state="UNSTABLE",
+                    rollup_state="FAILURE",
+                    with_ctx_state="FAILURE",
+                    runs=[{"state": "CANCELLED", "count": 10}],
+                ),
+                # Mixed workflows: Workflow A superseded-cancelled + succeeded, Workflow B failed.
+                scanned_node(
+                    1257,
+                    merge_state="UNSTABLE",
+                    rollup_state="FAILURE",
+                    with_ctx_state="FAILURE",
+                    runs=[
+                        {"state": "CANCELLED", "count": 10},
+                        {"state": "FAILURE", "count": 1},
+                        {"state": "SUCCESS", "count": 24},
+                    ],
+                ),
+            ]
+        ),
+    )
+    assert _scan(repository).outcome == "succeeded"
+    rows = {
+        row["number"]: row
+        for row in pull_statuses(repository, (1254, 1255, 1256, 1257), scanning=False)["rows"]
+    }
+
+    ready = rows[1254]
+    ready_status, ready_verdict = ready["status"], ready["readiness"]
+    assert ready_status is not None and ready_verdict is not None
+    assert ready_status["checks"]["state"] == "success"
+    assert ready_status["checks"]["counts"] == {
+        "pass": 24,
+        "fail": 0,
+        "pending": 0,
+        "skipping": 0,
+        "cancel": 0,
+    }
+    assert ready_verdict["verdict"] == "ready"
+    assert ready_verdict["tone"] == "success"
+    ready_checks = next(req for req in ready_verdict["requirements"] if req["kind"] == "checks")
+    assert ready_checks["summary"] == "All checks were successful: 24 successful."
+
+    pending = rows[1255]
+    pending_status, pending_verdict = pending["status"], pending["readiness"]
+    assert pending_status is not None and pending_verdict is not None
+    assert pending_status["checks"]["state"] == "pending"
+    assert pending_status["checks"]["counts"]["cancel"] == 0
+    assert pending_status["checks"]["counts"]["pending"] == 2
+    assert pending_verdict["verdict"] == "checks_pending"
+
+    cancelled = rows[1256]
+    cancelled_status, cancelled_verdict = cancelled["status"], cancelled["readiness"]
+    assert cancelled_status is not None and cancelled_verdict is not None
+    assert cancelled_status["checks"]["state"] == "failure"
+    assert cancelled_status["checks"]["counts"]["cancel"] == 10
+    assert cancelled_verdict["verdict"] == "checks_failing"
+    cancelled_checks = next(
+        req for req in cancelled_verdict["requirements"] if req["kind"] == "checks"
+    )
+    assert cancelled_checks["summary"].startswith("Some checks were cancelled: 10 cancelled.")
+
+    mixed = rows[1257]
+    mixed_status, mixed_verdict = mixed["status"], mixed["readiness"]
+    assert mixed_status is not None and mixed_verdict is not None
+    assert mixed_status["checks"]["state"] == "failure"
+    assert mixed_verdict["verdict"] == "checks_failing"
+
+
+def test_a_scan_and_page_read_of_a_superseded_cancelled_run_keep_the_reads_list(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, clock: list[datetime]
+) -> None:
+    """Both the page's read and the Pulls tab's scan summarize a superseded cancelled run
+    through ``rollup_summary``, so a subsequent scan preserves the page's listed checks and
+    required counts."""
+
+    _seeded(repository, {1254: HEAD})
+    read_status = PullStatus(
+        number=1254,
+        head=HEAD,
+        base_ref="main",
+        base=BASE,
+        observed_at=utc_stamp(NOW),
+        observed_by="read",
+        conflicts="mergeable",
+        merge_state="clean",
+        checks=ChecksSummary(
+            state="success",
+            counts={"pass": 24, "fail": 0, "pending": 0, "skipping": 0, "cancel": 0},
+            required_failing=0,
+            required_pending=0,
+            listed_at=utc_stamp(NOW),
+        ),
+    )
+    _keep(repository, read_status)
+    clock[0] = NOW + timedelta(seconds=10)
+    superseded = _node(1254, merge_state="CLEAN") | {
+        "rollupState": {"state": "SUCCESS"},
+        "statusCheckRollup": {
+            "state": "FAILURE",
+            "contexts": {
+                "checkRunCountsByState": [
+                    {"state": "CANCELLED", "count": 10},
+                    {"state": "SUCCESS", "count": 24},
+                ],
+                "statusContextCountsByState": [],
+            },
+        },
+    }
+    _GitHub(monkeypatch, _page([superseded]))
+    assert _scan(repository).outcome == "succeeded"
+    kept = kept_status(repository.home, repository.slug, 1254)
+    assert kept.status is not None and kept.status.observed_by == "scan"
+    assert same_checks(read_status, kept.status)
+    assert _listing(kept.status) == (utc_stamp(NOW), 0, 0)
+    assert kept.listed_checks is not None

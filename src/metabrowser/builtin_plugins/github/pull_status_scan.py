@@ -165,6 +165,13 @@ MAX_SCAN_BASES: Final = MAX_SCAN_STATUSES
 MAX_SCAN_STAMP_BYTES: Final = 128 * 1024
 _MAX_CURSOR_CHARS: Final = 1024
 
+# ``rollupState: statusCheckRollup { state }`` (without ``contexts``) reads GitHub's
+# authoritative commit rollup state: selecting ``contexts`` makes GitHub's GraphQL
+# resolver recompute ``state`` over every historical check suite, turning a passing head
+# with a superseded cancelled workflow run into ``FAILURE`` (:func:`rollup_summary`).
+# Measured 2026-12-27 on pages of 25 open pull requests: still 1 point on every read,
+# +850 bytes (+34 bytes/row), and identical latency (jlevy/metabrowser 1.25 s vs 1.25 s;
+# cli/cli 3.10 s vs 3.07 s; NixOS/nixpkgs 5.12 s vs 5.00 s).
 _QUERY: Final = f"""query PullStatuses($owner:String!,$name:String!,$cursor:String) {{
   viewer {{ login }}
   rateLimit {{ cost }}
@@ -177,6 +184,7 @@ _QUERY: Final = f"""query PullStatuses($owner:String!,$name:String!,$cursor:Stri
         reviewDecision isInMergeQueue
         mergeQueueEntry {{ state position enqueuedAt estimatedTimeToMerge mergeQueue {{ url }} }}
         autoMergeRequest {{ mergeMethod enabledAt enabledBy {{ login }} }}
+        rollupState: statusCheckRollup {{ state }}
         statusCheckRollup {{
           state
           contexts(first:0) {{
@@ -297,7 +305,7 @@ def _scanned(value: object, observed_at: str) -> PullStatus:
     pull = as_dict(value)
     if type(pull.get("number")) is not int:
         raise UnreadableItemError
-    state, counts = rollup_summary(pull["statusCheckRollup"])
+    state, counts = rollup_summary(pull["statusCheckRollup"], authoritative=pull.get("rollupState"))
     return operational_status(
         pull,
         head=head_of(pull),
