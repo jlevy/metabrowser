@@ -5,8 +5,8 @@ title: "CI speed 1.4: read per-module and per-golden time from a run under xdist
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:01.578Z
-updated_at: 2026-11-17T05:36:58.291Z
+updated_at: 2026-12-27T15:54:48.727Z
 started_at: 2026-11-17T04:43:53.372Z
 closed_at: 2026-11-17T05:36:58.291Z
 close_reason: "153fb313 (suite_timing --file-durations, suite_report reads it and run_goldens' golden: lines, old logs by timestamps; e2e-testing markers, tiers, gates, measuring) and fa105e85 (the four targets, PYTEST_WORKERS, SHARD in docs/e2e-testing.md and docs/development.md), on PR branch claude/ci-parallel-tests."

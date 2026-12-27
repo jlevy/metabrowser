@@ -5,7 +5,8 @@ title: Contributors says Unlinked before GitHub has answered
 kind: bug
 status: closed
 priority: 2
-version: 4
+version: 5
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,7 +14,7 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-25T21:20:55.986Z
-updated_at: 2026-12-26T06:51:31.076Z
+updated_at: 2026-12-27T15:41:44.352Z
 started_at: 2026-12-25T21:27:15.199Z
 closed_at: 2026-12-26T06:51:31.076Z
 close_reason: Merged to main in https://github.com/jlevy/metabrowser/pull/1237 (05df6ab6b), 2026-12-26.

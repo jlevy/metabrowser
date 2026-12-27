@@ -5,8 +5,8 @@ title: "Chrome flake: tests/test_github_pulls_stacks_chrome.py stalls at 'phase 
 kind: bug
 status: closed
 priority: 2
-version: 17
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 18
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/913
@@ -36,7 +36,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:33.147Z
-updated_at: 2026-11-29T03:22:15.701Z
+updated_at: 2026-12-27T15:54:50.913Z
 started_at: 2026-11-27T10:03:23.659Z
 closed_at: 2026-11-29T03:22:15.700Z
 close_reason: "Fixed the fixture to check the focused neighbor, then verify that the virtualized row retained its disclosure after return. Merged #955; focused Chrome, normal CI, exact post-merge CI, and full make verify all passed."

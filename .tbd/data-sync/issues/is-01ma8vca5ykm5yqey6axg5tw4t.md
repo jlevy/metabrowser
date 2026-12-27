@@ -5,8 +5,8 @@ title: "Review A A5 (pull request #1134): Apply ts <= now upper bound on bounded
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:24.029Z
-updated_at: 2026-12-20T04:46:58.004Z
+updated_at: 2026-12-27T15:53:59.489Z
 started_at: 2026-12-20T04:36:47.059Z
 closed_at: 2026-12-20T04:46:58.004Z
 close_reason: "Fixed in 86bb5e488: added ts <= now upper bound for bounded windows and capped bucket grids at now when now < duration_s; verified by test_bounded_windows_exclude_future_commits_and_cap_small_now."

@@ -3,9 +3,9 @@ type: is
 id: is-01m7kp7qf40tbnx48zc2myjcbr
 title: Provider-selectable harnesses, discovery seams, and per-provider goldens (R12, R13)
 kind: task
-status: open
+status: closed
 priority: 1
-version: 6
+version: 7
 spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 delegate: claude-code@vm
 labels: []
@@ -15,11 +15,12 @@ dependencies:
 parent_id: is-01m0r8xt95921dabcddjjm7csf
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-17T02:44:04.196Z
-updated_at: 2026-12-03T08:07:51.283Z
+updated_at: 2026-12-27T15:40:37.972Z
 started_at: 2026-11-17T05:40:00.967Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-27T15:40:37.972Z
+close_reason: "Superseded by rebuild epic mb-14ro (plan-2026-12-01-swappable-inventory-backend-on-fdu.md) and upstream jlevy/fdu #223/#228; independent Python/host/browser defects reparented to mb-8127."
 resolution: null
 duplicate_of: null
 ---

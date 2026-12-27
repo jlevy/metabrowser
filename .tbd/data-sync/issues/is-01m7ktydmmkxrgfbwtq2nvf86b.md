@@ -5,13 +5,13 @@ title: "PR #496 review A2: after-merge coverage depends on someone reading a red
 kind: bug
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 3
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 labels: []
 dependencies: []
 parent_id: is-01m7ktycr1m7798eaqhyky3qnr
 created_at: 2026-11-17T04:06:22.100Z
-updated_at: 2026-11-17T04:08:31.578Z
+updated_at: 2026-12-27T15:54:36.318Z
 closed_at: 2026-11-17T04:08:31.577Z
 close_reason: "Fixed in 8b4da0cb: the plan job reads main's newest ci.yml run with actions: read; while main is red a pull request runs main's whole matrix and ci-ok names main's run; the merging agent watches main after each merge (procedure into AGENTS.md by mb-oz36). Q6 decided."
 resolution: null

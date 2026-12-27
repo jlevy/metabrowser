@@ -5,12 +5,13 @@ title: "Filtered pull requests: say none matches at once on a slow network, and 
 kind: task
 status: open
 priority: 3
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T14:49:28.959Z
-updated_at: 2026-12-26T14:49:28.959Z
+updated_at: 2026-12-27T15:41:44.352Z
 ---
 From the independent review of pull request 1251 (layer 1). Its one bug is fixed there; these are left.
 - First attempt on a hanging network: over a stale whole list with no match, the skeleton stands about

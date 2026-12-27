@@ -5,14 +5,14 @@ title: "Address PR #1215 reviews A, B (O(N) autolinks, PR hover fallback, anchor
 kind: task
 status: closed
 priority: 0
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01ma7gvaaaagkbeedp2acjebhh
 review: null
 created_at: 2026-12-25T13:42:16.905Z
-updated_at: 2026-12-26T05:35:37.250Z
+updated_at: 2026-12-27T15:52:03.354Z
 closed_at: 2026-12-26T05:35:37.250Z
 close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"
 resolution: null

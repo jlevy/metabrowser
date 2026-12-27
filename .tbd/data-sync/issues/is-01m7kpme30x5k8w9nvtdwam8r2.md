@@ -5,8 +5,8 @@ title: "CI speed 1.2: add pytest-xdist with its supply-chain review, make the pa
 kind: task
 status: closed
 priority: 1
-version: 8
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 10
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -18,7 +18,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:00.575Z
-updated_at: 2026-11-17T06:40:31.069Z
+updated_at: 2026-12-27T15:54:32.468Z
 started_at: 2026-11-17T04:59:30.067Z
 closed_at: 2026-11-17T06:40:31.068Z
 close_reason: "Committed fa105e85 (pytest-xdist 3.8.0 + execnet 2.1.2 with the SUPPLY-CHAIN-SECURITY review; test-parallel/test-serial/test-chrome/test-goldens; PYTEST_WORKERS=logical; SHARD; test-admitted-git under xdist; report encoding for workers; gh guard per worker; test_cli_main announced-port fix), d5a05e20 (py3.14 argparse help; test_github_pulls stand-in gh with builtins only), 484a3185 (Phase 1 Measurements). CI run 44026747033, 3 green attempts: parallel tier 2.0/2.1/2.2/2.4x on 3.12/3.13/3.14/3.14t, below the 2.3 bar on three; test legs 13.9-14.7 min vs 20.4-22.2 on main; admitted-git 3.1/3.5 vs 6.4/6.7. The remaining 7 of the plan's 10 runs are a follow-up bead."

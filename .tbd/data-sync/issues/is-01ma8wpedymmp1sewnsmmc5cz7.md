@@ -5,8 +5,8 @@ title: "Address PR #1135 review A: repo_metadata spillover, isolation, revision,
 kind: task
 status: closed
 priority: 1
-version: 13
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 14
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-c7077750@192.168.2.128
 labels: []
 dependencies: []
@@ -26,7 +26,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:52:24.637Z
-updated_at: 2026-12-20T05:00:54.365Z
+updated_at: 2026-12-27T15:53:06.884Z
 started_at: 2026-12-20T04:52:38.527Z
 closed_at: 2026-12-20T05:00:54.365Z
 close_reason: All Review A findings A1-A10 fixed in c213596b3, verified with lint-check, 334 pytest tests (+1 xfailed), and 39 tryscript goldens; Layer 3 rebased cleanly to 99b2cad02.

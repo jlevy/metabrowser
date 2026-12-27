@@ -5,8 +5,8 @@ title: "Performance analysis: measure Pulse, Activity, and Contributors fetch la
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T12:46:09.456Z
-updated_at: 2026-12-24T13:55:29.535Z
+updated_at: 2026-12-27T15:53:50.453Z
 started_at: 2026-12-24T12:46:15.810Z
 closed_at: 2026-12-24T13:55:29.535Z
 close_reason: Completed backend latency matrix, gh-requests breakdown, and 7-scenario headless Chrome flicker profiling on jlevy/metabrowser; full diagnostic report saved and ranked remediation plan ready for mb-qdt9.

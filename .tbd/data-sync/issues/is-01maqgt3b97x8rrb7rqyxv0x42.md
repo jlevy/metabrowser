@@ -5,12 +5,12 @@ title: "Phase 3 follow-up: grouped added-N-commits runs on PR Conversation and p
 kind: task
 status: open
 priority: 3
-version: 1
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 2
+spec_path: null
 labels: []
 dependencies: []
 parent_id: is-01mamjydsj214xbaa8bb2p3q67
 created_at: 2026-12-25T21:13:17.927Z
-updated_at: 2026-12-25T21:13:17.927Z
+updated_at: 2026-12-27T15:40:18.116Z
 ---
 Deferred visual polish items noted in PR #1220 and docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md: coalesce consecutive PR timeline commits into grouped added-N-commits clusters and add per-row <> browse-files-at-commit buttons on /pull/<n>/commits.

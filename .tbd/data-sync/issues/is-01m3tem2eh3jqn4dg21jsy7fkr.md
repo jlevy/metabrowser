@@ -5,13 +5,13 @@ title: "Tests: replace Python CLI tests that a tryscript golden already covers, 
 kind: task
 status: open
 priority: 2
-version: 5
-spec_path: docs/project/specs/done/plan-2026-09-23-v012-thin-mirror.md
+version: 6
+spec_path: null
 labels: []
 dependencies: []
 parent_id: is-01m3te95dfdnc80j5xywqje9ke
 created_at: 2026-10-01T00:42:53.774Z
-updated_at: 2026-11-14T18:49:42.602Z
+updated_at: 2026-12-27T15:43:47.587Z
 ---
 Part of the test-suite review epic. Survey of a896d8fe, 2026-09-30, read-only. Every test in the seven files below was read and classified.
 

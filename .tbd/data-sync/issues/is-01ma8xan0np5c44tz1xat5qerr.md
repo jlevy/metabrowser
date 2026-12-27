@@ -5,8 +5,8 @@ title: "Address pull request #1136 review A: projection lifecycle, error handlin
 kind: task
 status: closed
 priority: 1
-version: 12
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 13
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-7972c022@192.168.2.128
 labels: []
 dependencies: []
@@ -25,7 +25,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T05:03:26.739Z
-updated_at: 2026-12-20T05:22:34.933Z
+updated_at: 2026-12-27T15:53:10.479Z
 started_at: 2026-12-20T05:03:27.493Z
 closed_at: 2026-12-20T05:22:34.933Z
 close_reason: All 9 Review A findings (A1-A9) fixed in bd828aabb and verified across make lint-check, 225,786-byte startup budget (0 eager bytes added), 4 golden tryscripts, and 301 pytest tests including real headless Chrome.

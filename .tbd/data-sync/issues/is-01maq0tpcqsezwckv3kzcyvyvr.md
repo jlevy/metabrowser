@@ -5,7 +5,8 @@ title: A pull page over a newer catalog on a checkout first shows only Fetch
 kind: bug
 status: closed
 priority: 3
-version: 3
+version: 4
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,7 +14,7 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-25T16:34:00.215Z
-updated_at: 2026-12-26T05:18:54.128Z
+updated_at: 2026-12-27T15:41:44.352Z
 started_at: 2026-12-26T01:07:51.807Z
 closed_at: 2026-12-26T05:18:54.128Z
 close_reason: Not reachable by an ordinary user, checked 2026-12-26. Since mb-9oao the store directory is named by a format id that includes CATALOG_SCHEMA, so a newer build writes elsewhere (by reading); a newer catalog in the legacy store or another format's store is skipped and the page fetches normally (real browser). Only a hand-edited user_version reproduces it, and the notice then appears by itself within about 2 s.

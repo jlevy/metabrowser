@@ -5,8 +5,8 @@ title: "Tests: convert the three sleeps PR #252 left, and settle the item-revers
 kind: task
 status: open
 priority: 3
-version: 7
-spec_path: docs/project/specs/done/plan-2026-09-23-v012-thin-mirror.md
+version: 8
+spec_path: null
 delegate: claude-code@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m3te95dfdnc80j5xywqje9ke
 hold: null
 hold_until: null
 created_at: 2026-10-01T08:02:59.257Z
-updated_at: 2026-11-14T18:49:58.570Z
+updated_at: 2026-12-27T15:43:51.022Z
 started_at: 2026-11-01T16:21:31.357Z
 ---
 The process-global resets this bead first asked for landed in PR #276 (commit 8e56775d, tests/conftest.py:272-286): probe results, the ignore cache and the catalog revision are reset, and the fixture says why tree_source._POOLS, dotenv._reported and server._EXTRA_ALLOWED_HOSTS are left alone. No failure was traced to that state.

@@ -5,8 +5,8 @@ title: "Review A A1 (pull request #1134): Shield single-flight task and handle s
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:22.082Z
-updated_at: 2026-12-20T04:46:56.545Z
+updated_at: 2026-12-27T15:53:04.997Z
 started_at: 2026-12-20T04:36:45.542Z
 closed_at: 2026-12-20T04:46:56.545Z
 close_reason: "Fixed in 86bb5e488: shielded shared task with asyncio.shield, linked superseded jobs via replaced_by so active sync=1 callers join cleanly without CancelledError, and deduplicated/cancelled state=None jobs by head_oid; verified by test_single_flight_shield_supersession_and_state_none_concurrency."

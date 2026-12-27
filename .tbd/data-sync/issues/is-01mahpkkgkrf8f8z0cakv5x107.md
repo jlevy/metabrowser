@@ -5,8 +5,8 @@ title: Fix timing flake in test_github_contributors.py:1796 (_wait_for_settle ra
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T14:59:09.970Z
-updated_at: 2026-12-23T21:30:33.862Z
+updated_at: 2026-12-27T15:54:29.269Z
 started_at: 2026-12-23T18:14:59.105Z
 closed_at: 2026-12-23T21:30:33.862Z
 close_reason: "Merged PR #1152"

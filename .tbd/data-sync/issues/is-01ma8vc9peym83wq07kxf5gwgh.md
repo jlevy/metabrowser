@@ -5,8 +5,8 @@ title: "Review A A4 (pull request #1134): Clamp _build_all_cadence_grid bucket b
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:23.533Z
-updated_at: 2026-12-20T04:46:57.641Z
+updated_at: 2026-12-27T15:53:06.376Z
 started_at: 2026-12-20T04:36:46.693Z
 closed_at: 2026-12-20T04:46:57.641Z
 close_reason: "Fixed in 86bb5e488: clamped _build_all_cadence_grid weekly starts >= 0 and weekly/monthly ends <= _MAX_UTC_EPOCH (9999-12-31T23:59:59Z); verified by test_window_all_clamps_epoch_zero_and_far_future_timestamps."

@@ -5,8 +5,8 @@ title: Optimize PulseIndex.first_parent_chain memory packing for 100k+ commit pi
 kind: task
 status: closed
 priority: 3
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1139
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T06:14:03.577Z
-updated_at: 2026-12-21T04:07:22.590Z
+updated_at: 2026-12-27T15:54:24.385Z
 started_at: 2026-12-20T20:36:57.378Z
 closed_at: 2026-12-21T04:07:22.590Z
 close_reason: "Merged in PR #1139 (Stack #1142, main 59c1538)"

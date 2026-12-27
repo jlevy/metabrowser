@@ -5,7 +5,8 @@ title: Implement seamless invalid-cache auto-refetch and multi-version cache iso
 kind: task
 status: in_progress
 priority: 1
-version: 13
+version: 15
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -21,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:39:43.105Z
-updated_at: 2026-12-26T01:07:50.711Z
+updated_at: 2026-12-27T15:41:46.155Z
 started_at: 2026-12-25T15:26:09.374Z
 ---
 Replace manual Reset saved data friction with seamless automatic refetch for disposable incompatible caches while preventing ping-pong rebuilds when concurrent Metabrowser versions share a cache directory.

@@ -5,8 +5,8 @@ title: "Repository Pulse Phase 3.5: Design-system audit, Overview/Activity/Contr
 kind: feature
 status: closed
 priority: 1
-version: 19
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 20
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1143
@@ -46,7 +46,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T11:08:25.799Z
-updated_at: 2026-12-24T21:53:06.803Z
+updated_at: 2026-12-27T15:53:42.139Z
 started_at: 2026-12-23T18:15:00.411Z
 closed_at: 2026-12-24T21:53:06.803Z
 close_reason: "Merged to main via Formal Stack #1147 PRs #1160-#1164 (b0ace4b63)"

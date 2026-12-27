@@ -5,7 +5,8 @@ title: Audit all views so breathing loading skeletons only render while work is 
 kind: task
 status: closed
 priority: 2
-version: 8
+version: 10
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -18,7 +19,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:39:43.698Z
-updated_at: 2026-12-25T18:28:31.262Z
+updated_at: 2026-12-27T15:41:46.794Z
 started_at: 2026-12-25T14:19:18.014Z
 closed_at: 2026-12-25T18:28:31.262Z
 close_reason: Merged to main in https://github.com/jlevy/metabrowser/pull/1233

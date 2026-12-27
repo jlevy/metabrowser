@@ -5,8 +5,8 @@ title: "CI overhaul Phase 3: Nightly deep matrix, macOS tier in CI, live GitHub 
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1166
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T18:11:44.463Z
-updated_at: 2026-12-23T23:18:37.716Z
+updated_at: 2026-12-27T15:52:49.423Z
 started_at: 2026-12-23T23:01:00.191Z
 closed_at: 2026-12-23T23:18:37.716Z
 close_reason: "Merged Phase 3 (deep Nightly matrix with 4-Python Chrome, 3x admitted-git, macos-26 test-macos, read-only test-live-github, weights diagnostics, and nightly_alert.py) via PR #1166"

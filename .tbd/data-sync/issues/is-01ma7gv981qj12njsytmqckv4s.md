@@ -5,8 +5,8 @@ title: "Phase 1: Unified Issues/PR WAL catalog, faceted filtering/sorting, Issue
 kind: feature
 status: closed
 priority: 1
-version: 23
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 24
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies:
@@ -33,7 +33,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-19T16:06:05.823Z
-updated_at: 2026-12-26T05:26:14.020Z
+updated_at: 2026-12-27T15:52:11.639Z
 started_at: 2026-12-24T18:05:54.704Z
 closed_at: 2026-12-26T05:26:14.020Z
 close_reason: "Merged to main in Stack #1205 (#1200-#1204, merge commit 5ab513f274173d28dcd39cd5fe971477f7abd64e)"

@@ -5,8 +5,8 @@ title: "Review A A10 (pull request #1134): Bound _ephemeral_ready LRU and make c
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:26.561Z
-updated_at: 2026-12-20T04:46:59.839Z
+updated_at: 2026-12-27T15:54:20.895Z
 started_at: 2026-12-20T04:36:48.916Z
 closed_at: 2026-12-20T04:46:59.839Z
 close_reason: "Fixed in 86bb5e488: bounded _ephemeral_ready as an OrderedDict at _MAX_READY_ENTRIES and shared thread-safe _cancel_task (call_soon_threadsafe) across cancel_location and clear_sync; verified by test_ephemeral_ready_bounded_and_cancel_pulse_location_cross_thread."

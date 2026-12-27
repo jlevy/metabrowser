@@ -5,8 +5,8 @@ title: "Review A A6 (pull request #1134): Use committed_at (%ct) in first_parent
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:24.540Z
-updated_at: 2026-12-20T04:46:58.372Z
+updated_at: 2026-12-27T15:53:59.889Z
 started_at: 2026-12-20T04:36:47.429Z
 closed_at: 2026-12-20T04:46:58.372Z
 close_reason: "Fixed in 86bb5e488: recorded committed_at (%ct) on first_parent_chain and scanned [cutoff, now] in _find_window_base so rebased/cherry-picked commits measure landed net churn; verified by test_churn_window_base_handles_rebased_and_cherry_picked_author_dates."

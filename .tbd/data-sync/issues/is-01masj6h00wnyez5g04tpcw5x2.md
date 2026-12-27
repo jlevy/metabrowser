@@ -5,14 +5,14 @@ title: How to bring the offline work stack up to date with main (40 conflicts fr
 kind: task
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 labels: []
 dependencies: []
 parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
 review: null
 created_at: 2026-12-26T16:16:02.559Z
-updated_at: 2026-12-27T12:45:08.708Z
+updated_at: 2026-12-27T15:51:57.844Z
 closed_at: 2026-12-27T12:45:08.708Z
 close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"
 resolution: null

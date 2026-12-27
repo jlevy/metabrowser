@@ -5,12 +5,13 @@ title: "R5: make the recency filter cacheable via sorted mtimes and binary searc
 kind: feature
 status: open
 priority: 3
-version: 3
+version: 4
+spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
 labels: []
 dependencies: []
 parent_id: is-01m0gfpa3nt74hvrnqbyqhn0ya
 created_at: 2026-08-21T18:42:31.600Z
-updated_at: 2026-11-14T18:43:35.073Z
+updated_at: 2026-12-27T15:43:40.672Z
 ---
 PR #60 review R5 (an opportunity, not a defect), restated against the provider code on main.
 

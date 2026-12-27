@@ -5,8 +5,8 @@ title: "CI overhaul Phase 2: unified Python ci_gate, setup-env composite action,
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1165
@@ -23,7 +23,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T18:11:43.839Z
-updated_at: 2026-12-23T23:00:59.408Z
+updated_at: 2026-12-27T15:52:46.129Z
 started_at: 2026-12-23T22:15:26.547Z
 closed_at: 2026-12-23T23:00:59.408Z
 close_reason: "Merged Phase 2 (unified Python ci_gate.py, setup-env composite action, fast Tier 1/2 ci.yml per D1/D2/D3, retired bash scripts and stack-integration) via PR #1165"

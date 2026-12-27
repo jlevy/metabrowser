@@ -5,8 +5,8 @@ title: "CI overhaul Phase 1: pre-collection file sharding, shared warm Chrome pe
 kind: task
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1157
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T18:11:43.168Z
-updated_at: 2026-12-23T22:15:26.110Z
+updated_at: 2026-12-27T15:52:41.810Z
 started_at: 2026-12-23T19:34:43.498Z
 closed_at: 2026-12-23T22:15:26.110Z
 close_reason: "Merged Phase 1 (pre-collection file sharding, shared warm Chrome per shard, split unit outlier files, optimized Chrome outliers) via PR #1157"

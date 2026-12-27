@@ -5,12 +5,13 @@ title: "Activity: do not say GitHub sources are not loaded yet while nobody is s
 kind: bug
 status: open
 priority: 3
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T17:50:47.836Z
-updated_at: 2026-12-26T17:50:47.836Z
+updated_at: 2026-12-27T15:41:44.352Z
 ---
 From review B of PR 1255 (finding B3, the part left after its fix).
 

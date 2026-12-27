@@ -5,14 +5,14 @@ title: "Address PR #1214 reviews A, B, C, D + P0 mb-374x (issue page auto-fetch,
 kind: task
 status: closed
 priority: 0
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01ma7gvaaaagkbeedp2acjebhh
 review: null
 created_at: 2026-12-25T13:42:16.287Z
-updated_at: 2026-12-26T05:35:37.244Z
+updated_at: 2026-12-27T15:52:01.248Z
 closed_at: 2026-12-26T05:35:37.244Z
 close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"
 resolution: null

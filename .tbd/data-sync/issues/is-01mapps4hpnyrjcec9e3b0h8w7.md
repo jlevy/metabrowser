@@ -5,8 +5,8 @@ title: Clicking an issue shows 'This issue has not been fetched yet' instead of 
 kind: bug
 status: closed
 priority: 0
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-25T13:38:23.413Z
-updated_at: 2026-12-26T05:35:37.219Z
+updated_at: 2026-12-27T15:51:59.141Z
 started_at: 2026-12-25T13:38:24.310Z
 closed_at: 2026-12-26T05:35:37.219Z
 close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"

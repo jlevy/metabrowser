@@ -5,7 +5,8 @@ title: Produce polished Metabrowser GUI demo videos with co-developed Vidtk
 kind: feature
 status: in_progress
 priority: 2
-version: 4
+version: 6
+spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1253
@@ -20,7 +21,7 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:10:07.878Z
-updated_at: 2026-12-26T17:54:42.079Z
+updated_at: 2026-12-27T15:42:12.826Z
 started_at: 2026-12-25T13:10:31.669Z
 ---
 Co-develop Vidtk GUI visual polish (studio framing, floating overlays, 1x auto-hiding cursor, key-hold Shift reveal, smooth scroll) via vendor/vidtk submodule and produce verified end-to-end Metabrowser videos (Hero README + 3 feature clips) with linked PRs in jlevy/vidtk and jlevy/metabrowser.

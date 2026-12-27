@@ -5,8 +5,8 @@ title: CHANGELOG.md conflicts on every merge to main serialize landing
 kind: task
 status: closed
 priority: 2
-version: 13
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 14
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/585
@@ -18,7 +18,7 @@ parent_id: is-01m7wysgm9rg3fdch55nst1wrn
 hold: null
 hold_until: null
 created_at: 2026-11-18T07:00:11.492Z
-updated_at: 2026-11-20T19:16:00.519Z
+updated_at: 2026-12-27T15:55:22.049Z
 started_at: 2026-11-18T22:09:13.346Z
 closed_at: 2026-11-18T23:32:24.969Z
 close_reason: "Merged in #585"

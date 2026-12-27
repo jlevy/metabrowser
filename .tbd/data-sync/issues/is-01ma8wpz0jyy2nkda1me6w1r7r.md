@@ -5,8 +5,8 @@ title: "PR #1135 A7: Validate parsed.port in safe_http_url"
 kind: bug
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-c7077750@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:52:41.617Z
-updated_at: 2026-12-20T05:00:52.898Z
+updated_at: 2026-12-27T15:54:21.821Z
 started_at: 2026-12-20T04:54:35.262Z
 closed_at: 2026-12-20T05:00:52.898Z
 close_reason: "Fixed in c213596b3: validated parsed.port (rejecting invalid/out-of-range/zero ports) in safe_http_url; verified by test_safe_http_url_accepts_only_clean_http_and_https"

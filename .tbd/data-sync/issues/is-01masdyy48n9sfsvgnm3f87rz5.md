@@ -5,12 +5,13 @@ title: "Tidy the SQLite pool's bounded waits: one time per read, none under a sh
 kind: task
 status: open
 priority: 3
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T15:01:59.560Z
-updated_at: 2026-12-26T15:01:59.560Z
+updated_at: 2026-12-27T15:41:44.352Z
 ---
 Left over from mb-52ra (close a database before giving it another slot), found by its independent review on 2026-12-26. None of these loses or damages data. All are in src/metabrowser/cache/local_sqlite.py unless another file is named.
 

@@ -5,8 +5,8 @@ title: Do not run ci-ok on cancelled workflow runs to eliminate phantom PR failu
 kind: bug
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-06T20:07:59.312Z
-updated_at: 2026-12-06T20:27:30.411Z
+updated_at: 2026-12-27T15:54:46.092Z
 started_at: 2026-12-06T20:09:27.545Z
 closed_at: 2026-12-06T20:27:30.411Z
 close_reason: "Merged PR #1109 (head daefb8615, Review A approved, CI 47696801803 green across all 20 jobs including skipped stack-integration)."

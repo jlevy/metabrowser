@@ -5,8 +5,8 @@ title: "CI speed 2.4: add a nightly workflow that runs the serial and Chrome tie
 kind: task
 status: closed
 priority: 2
-version: 7
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 9
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:32.168Z
-updated_at: 2026-11-17T07:52:07.191Z
+updated_at: 2026-12-27T15:54:50.487Z
 started_at: 2026-11-17T07:09:16.579Z
 closed_at: 2026-11-17T07:52:07.191Z
 close_reason: "Implemented in jlevy/metabrowser#504: .github/workflows/nightly.yml (schedule 12:37 UTC and workflow_dispatch, contents: read): make test-serial x5 and the four test-chrome shards x5 on 3.13, then make ci-report --check over ci.yml push runs on main since ci.yml last changed (new ci_report.py --containing). time-limits job alone has actions: read; no issues: write. The workflow_dispatch acceptance run needs the file on main and is in mb-ohsk."

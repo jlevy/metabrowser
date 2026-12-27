@@ -5,8 +5,8 @@ title: "Phase 0B/0C: Fix Blocker and High offline and transient-failure bugs (R1
 kind: bug
 status: closed
 priority: 0
-version: 8
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 9
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1240
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-25T13:53:04.217Z
-updated_at: 2026-12-27T12:45:08.616Z
+updated_at: 2026-12-27T15:51:47.086Z
 started_at: 2026-12-25T19:28:44.131Z
 closed_at: 2026-12-27T12:45:08.616Z
 close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"

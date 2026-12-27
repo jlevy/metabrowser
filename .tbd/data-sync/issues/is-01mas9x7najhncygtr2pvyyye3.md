@@ -5,8 +5,8 @@ title: Unify active/pressed filter chips and toggles onto standard --highlight-b
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 delegate: antigravity-0b744282@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-26T13:51:09.481Z
-updated_at: 2026-12-27T12:45:08.701Z
+updated_at: 2026-12-27T15:51:57.431Z
 started_at: 2026-12-26T13:51:26.322Z
 closed_at: 2026-12-27T12:45:08.701Z
 close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"

@@ -3,10 +3,10 @@ type: is
 id: is-01m9twcn4jcva1ffc97arqxgw6
 title: Repository pulse, contributors, activity feed, and comprehensive overviews
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 51
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 53
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1124
@@ -111,8 +111,13 @@ child_order_hints:
   - is-01mamjydsj214xbaa8bb2p3q67
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-14T18:17:41.766Z
-updated_at: 2026-12-24T18:02:35.155Z
+updated_at: 2026-12-27T15:53:56.592Z
 started_at: 2026-12-15T15:50:54.666Z
+closed_at: 2026-12-27T15:40:38.855Z
+close_reason: All Phases 0-5 (31/31 feature items) merged to main and mb-2xfb closed; spec moved to done/ and cross-cutting pre-release schema task mb-s7nt re-homed under mb-x0ay.
+resolution: null
+duplicate_of: null
 ---
 Approved 5-phase plan (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md, PR #1124): GitHub-parity repository standing in root .view-header (RP-3), expanded Repository Pulse above File Overview and README (RP-1=B), Activity (Y) and Contributors (C) root tabs with cached/refreshed GitHub profiles (RP-2, RP-4, RP-5), and phased read-only GitHub Issues (I, OD-8, superseding mb-9rrc). Builds natively on Object Model Phase 1 (Track Order A, OD-7) and live CATALOG_SCHEMA = 6 WAL + ProviderBlobStore (extending at CATALOG_SCHEMA = 7+).

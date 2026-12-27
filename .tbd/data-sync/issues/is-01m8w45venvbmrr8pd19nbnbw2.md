@@ -5,7 +5,8 @@ title: Remove the vidtk submodule once vidtk is on npm
 kind: task
 status: closed
 priority: 3
-version: 9
+version: 10
+spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-02T19:37:20.082Z
-updated_at: 2026-12-04T00:14:27.107Z
+updated_at: 2026-12-27T15:42:12.137Z
 started_at: 2026-12-03T22:05:39.021Z
 closed_at: 2026-12-04T00:14:27.107Z
 close_reason: null

@@ -5,7 +5,8 @@ title: Fix /pulls status bar margin, remove fake breathing skeletons on newer_ca
 kind: task
 status: closed
 priority: 1
-version: 4
+version: 5
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -13,7 +14,7 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:39:39.447Z
-updated_at: 2026-12-25T16:38:59.433Z
+updated_at: 2026-12-27T15:41:44.352Z
 started_at: 2026-12-25T13:41:00.489Z
 closed_at: 2026-12-25T16:38:59.433Z
 close_reason: Merged to main in https://github.com/jlevy/metabrowser/pull/1231

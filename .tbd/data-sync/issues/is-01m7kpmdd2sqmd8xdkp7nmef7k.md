@@ -5,8 +5,8 @@ title: "CI speed 1.1: add the serial and chrome markers, the --shard option, and
 kind: task
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:50:59.874Z
-updated_at: 2026-11-17T04:33:31.352Z
+updated_at: 2026-12-27T15:54:32.046Z
 started_at: 2026-11-17T04:22:16.720Z
 closed_at: 2026-11-17T04:33:31.352Z
 close_reason: "Committed c830cc74: serial and chrome markers (chrome only from chrome_profile), --shard=I/N after -m, gates in tests/suite_gates.py for require_chrome outside chrome, chrome without chrome_profile, serial without reason, and serial/chrome in ADMITTED_GIT_TESTS; tests in tests/test_suite_tiers.py. Collection at c830cc74: 6648 = 6575 parallel + 34 serial + 39 chrome; shards N=1..5 of each tier disjoint and covering."

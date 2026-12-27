@@ -5,8 +5,8 @@ title: Document end-to-end storage, caching, schemas, and data-flow architecture
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1148
@@ -16,7 +16,7 @@ dependencies: []
 parent_id: is-01m9twcn4jcva1ffc97arqxgw6
 review: null
 created_at: 2026-12-23T13:30:20.961Z
-updated_at: 2026-12-23T15:53:37.526Z
+updated_at: 2026-12-27T15:54:19.617Z
 closed_at: 2026-12-23T15:53:37.526Z
 close_reason: "Merged arch-storage-and-data-flow.md and cross-links in PR #1148"
 resolution: null

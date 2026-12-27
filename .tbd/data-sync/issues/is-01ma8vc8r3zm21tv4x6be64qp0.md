@@ -5,8 +5,8 @@ title: "Review A A2 (pull request #1134): Quantize now_s consistently for ETag/b
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:22.563Z
-updated_at: 2026-12-20T04:46:56.929Z
+updated_at: 2026-12-27T15:53:05.473Z
 started_at: 2026-12-20T04:36:45.919Z
 closed_at: 2026-12-20T04:46:56.929Z
 close_reason: "Fixed in 86bb5e488: quantized omitted now_s to 60s minute boundary for relative windows before get_pulse so ETag and body match, and skipped keep_answer on transient churn failures (too_costly/git_failed); verified by test_relative_window_quantizes_now_for_etag_and_skips_memoizing_transient_churn_failures."

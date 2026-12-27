@@ -5,8 +5,8 @@ title: "Pulse Phase 1 Layer 1: Measurement gate, PulseIndexService, and GET /api
 kind: feature
 status: closed
 priority: 1
-version: 7
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 9
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1134
@@ -24,7 +24,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T01:32:32.903Z
-updated_at: 2026-12-20T20:22:50.269Z
+updated_at: 2026-12-27T15:53:01.303Z
 started_at: 2026-12-20T01:32:49.386Z
 closed_at: 2026-12-20T20:22:50.269Z
 close_reason: "Merged in PR #1134 via Formal Stack #1137 into main (e7f6c55)."

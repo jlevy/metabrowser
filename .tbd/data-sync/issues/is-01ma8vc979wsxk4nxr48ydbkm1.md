@@ -5,8 +5,8 @@ title: "Review A A3 (pull request #1134): Validate refs/replace, info/grafts, an
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:23.049Z
-updated_at: 2026-12-20T04:46:57.286Z
+updated_at: 2026-12-27T15:53:05.931Z
 started_at: 2026-12-20T04:36:46.292Z
 closed_at: 2026-12-20T04:46:57.286Z
 close_reason: "Fixed in 86bb5e488: required graph_clean (non-None shallow_boundary, no info/grafts, no refs/replace/*) via _can_reuse_prior across all prior-default reuse and churn-cache paths; verified by test_prior_default_invalidated_by_replace_grafts_and_unreadable_shallow."

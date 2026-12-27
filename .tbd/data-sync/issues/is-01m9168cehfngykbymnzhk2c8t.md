@@ -5,8 +5,8 @@ title: Render supported Markdown objects inside PR and stack diff views
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md
+version: 8
+spec_path: docs/project/specs/active/plan-2026-12-04-rendered-diff-parity.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1092
@@ -26,7 +26,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-04T18:49:52.336Z
-updated_at: 2026-12-04T20:31:46.239Z
+updated_at: 2026-12-27T15:42:09.532Z
 started_at: 2026-12-04T19:40:11.464Z
 closed_at: 2026-12-04T20:31:46.239Z
 close_reason: "Merged #1092 and #1093 as a5e4d53 with both main and candidate CI green, including macOS app contract validation, and independent senior and security review. The development preview serves the same runtime. Complete-document Full, math, and commit parity remain tracked in their own phase."

@@ -5,13 +5,14 @@ title: Push aggregate deltas over SSE instead of client rollup polling
 kind: feature
 status: deferred
 priority: 3
-version: 6
+version: 7
+spec_path: docs/project/specs/active/plan-2026-08-21-load-time-performance.md
 labels:
   - deferred
 dependencies: []
 parent_id: is-01m0gfpa3nt74hvrnqbyqhn0ya
 created_at: 2026-08-20T21:02:31.121Z
-updated_at: 2026-11-14T18:44:55.960Z
+updated_at: 2026-12-27T15:43:42.777Z
 ---
 The client refetches the whole rollup envelope on every inventory change, on a
 trailing debounce bounded by one window. Entries already work the other way:

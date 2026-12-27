@@ -5,8 +5,8 @@ title: "Phase 3: PR Commits (M) tab (/pull/<n>/commits) and cross-surface commit
 kind: feature
 status: closed
 priority: 2
-version: 14
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 16
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies: []
@@ -24,7 +24,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T17:52:53.553Z
-updated_at: 2026-12-26T05:44:56.441Z
+updated_at: 2026-12-27T15:52:28.922Z
 started_at: 2026-12-24T23:19:47.267Z
 closed_at: 2026-12-26T05:44:56.441Z
 close_reason: "Merged to main in Stack #1221 (#1218-#1220, merge commit c6a991c); all three GitHub Issues & PR Parity stacks (#1205, #1217, #1221) landed on main; deferred follow-ups remain open in mb-14z0, mb-03dc, mb-1w9n"

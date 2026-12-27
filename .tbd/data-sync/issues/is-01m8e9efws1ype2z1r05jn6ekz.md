@@ -5,8 +5,8 @@ title: "CI flake: the free-threaded Chrome shard reaches its job deadline after 
 kind: bug
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/919
@@ -21,7 +21,7 @@ parent_id: is-01m2gb3gpn7vcsw0as4xa243tg
 hold: null
 hold_until: null
 created_at: 2026-11-27T10:40:03.987Z
-updated_at: 2026-11-27T11:22:34.219Z
+updated_at: 2026-12-27T15:55:31.084Z
 started_at: 2026-11-27T10:48:35.626Z
 closed_at: 2026-11-27T11:22:34.218Z
 close_reason: "Main run 45986603208 passed after #918 landed refreshed measured weights and resized the Chrome shards. The independently reviewed duplicate #919 also passed its full matrix and was closed."

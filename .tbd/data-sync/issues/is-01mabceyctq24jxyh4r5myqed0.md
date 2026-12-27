@@ -5,8 +5,8 @@ title: "Check task identity in contributors _on_done before releasing _ACTIVE_LO
 kind: bug
 status: closed
 priority: 3
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-21T04:06:24.921Z
-updated_at: 2026-12-23T21:30:33.035Z
+updated_at: 2026-12-27T15:54:28.830Z
 started_at: 2026-12-23T18:14:59.722Z
 closed_at: 2026-12-23T21:30:33.035Z
 close_reason: "Merged PR #1152"

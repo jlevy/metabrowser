@@ -5,8 +5,8 @@ title: "CI overhaul Phase 0: resilient ci_report, fresh shard weights, macos-app
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1151
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T18:11:42.518Z
-updated_at: 2026-12-23T19:34:42.306Z
+updated_at: 2026-12-27T15:52:38.916Z
 started_at: 2026-12-23T18:12:16.776Z
 closed_at: 2026-12-23T19:34:42.306Z
 close_reason: "Merged PR #1151 to main: resilient ci_report, refreshed shard_weights.json, lightened feature-branch pre_push.py, fixed macos-app.yml concurrency/timeout, deduplicated check_parity in pytest, and committed approved plan spec."

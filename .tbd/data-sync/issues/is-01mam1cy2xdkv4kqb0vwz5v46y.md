@@ -5,8 +5,8 @@ title: Preload and cache Pulse, Activity, and Contributors upfront and eliminate
 kind: feature
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1188
@@ -22,7 +22,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T12:46:14.620Z
-updated_at: 2026-12-24T21:53:08.686Z
+updated_at: 2026-12-27T15:53:52.555Z
 started_at: 2026-12-24T13:55:30.014Z
 closed_at: 2026-12-24T21:53:08.686Z
 close_reason: "Merged to main via Formal Stack #1147 PRs #1188-#1189 (f6b742153)"

@@ -3,10 +3,10 @@ type: is
 id: is-01m82c8bd5hw5cyz98wty5qm63
 title: "Nightly soak time-limits red since 2026-11-19: chrome 1/4, goldens-and-serial 1/2, unit 3.14t 2/2 p90 past 80% of their limits"
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 12
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 14
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/698
@@ -22,11 +22,12 @@ child_order_hints:
   - is-01m82pjfezpdfpc8a6cknpnz2m
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-22T19:38:15.330Z
-updated_at: 2026-11-29T01:21:30.918Z
+updated_at: 2026-12-27T15:55:29.037Z
 started_at: 2026-11-22T19:55:40.236Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-27T15:40:35.651Z
+close_reason: "Completed or superseded on origin/main by #499, #504, #669, #1031, #1151, #1157, #1165, and #1166 (plan-2026-12-23-fast-ci-and-release-engineering.md)."
 resolution: null
 duplicate_of: null
 ---

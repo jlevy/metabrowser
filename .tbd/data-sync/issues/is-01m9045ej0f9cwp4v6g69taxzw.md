@@ -5,7 +5,8 @@ title: Review and land the README demo and Vidtk integration (#1065)
 kind: task
 status: closed
 priority: 1
-version: 7
+version: 8
+spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1065
@@ -20,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-04T08:54:04.607Z
-updated_at: 2026-12-04T09:32:31.968Z
+updated_at: 2026-12-27T15:42:12.137Z
 started_at: 2026-12-04T08:54:20.859Z
 closed_at: 2026-12-04T09:32:31.967Z
 close_reason: "Reviewed, audited, verified and merged in #1065"

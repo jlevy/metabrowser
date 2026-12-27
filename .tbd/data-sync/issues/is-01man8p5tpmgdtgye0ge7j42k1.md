@@ -5,8 +5,8 @@ title: Unify content-body outer margins, flush Overview headers, and tighten not
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-25T00:12:51.925Z
-updated_at: 2026-12-25T12:47:27.294Z
+updated_at: 2026-12-27T15:41:17.319Z
 started_at: 2026-12-25T00:12:59.817Z
 closed_at: 2026-12-25T12:47:27.294Z
 close_reason: "Landed on main in formal Stack #1197 (#1195, #1196, #1198, #1199, #1206, #1207, #1208, #1210, #1211, #1224)"

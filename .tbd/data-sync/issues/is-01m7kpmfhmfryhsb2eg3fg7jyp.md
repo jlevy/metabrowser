@@ -5,8 +5,8 @@ title: "CI speed 1.5: add make ci-report, which prints each CI job's median and 
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 6
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:02.067Z
-updated_at: 2026-11-17T04:52:04.022Z
+updated_at: 2026-12-27T15:54:49.168Z
 started_at: 2026-11-17T04:48:06.066Z
 closed_at: 2026-11-17T04:52:04.022Z
 close_reason: "Committed in the commit after 153fb313 on claude/ci-parallel-tests: devtools/ci_report.py and make ci-report (CI_REPORT_FLAGS): push to green by kind and outcome with runner minutes, per-job median/p90/longest over successful executions counted once, reruns, --steps, --save/--from, --check at CHECK_FRACTION 0.8 of timeout-minutes; tested against recorded JSON and a fake gh."

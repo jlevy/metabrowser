@@ -3,9 +3,9 @@ type: is
 id: is-01m7hhr43k5rc7ytbxg1vx031s
 title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 36
+version: 37
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -63,9 +63,14 @@ child_order_hints:
   - is-01m8jgrweze68w5w297vw5q06j
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-07T04:28:07.033Z
+updated_at: 2026-12-27T15:40:36.092Z
 started_at: 2026-11-29T04:04:10.809Z
+closed_at: 2026-12-27T15:40:36.092Z
+close_reason: "Superseded by two-stage macOS release rollout: unsigned alpha macos-v0.1.0 shipped (mb-hijo closed, 9be96cd39); notarized 0.2.0 tracked by mb-r3gg."
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes

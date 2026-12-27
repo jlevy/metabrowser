@@ -5,8 +5,8 @@ title: "Address senior review A on rendered diff appearance PR #1087"
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md
+version: 5
+spec_path: docs/project/specs/active/plan-2026-12-04-rendered-diff-parity.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-04T19:32:47.635Z
-updated_at: 2026-12-04T19:33:18.901Z
+updated_at: 2026-12-27T15:42:07.560Z
 started_at: 2026-12-04T19:32:50.168Z
 closed_at: 2026-12-04T19:33:18.901Z
 close_reason: "Resolved in 2ea9cdcad, verified with both Chromium harnesses, and disposition posted on #1087. Follow-up round B and CI cover the exact new head."

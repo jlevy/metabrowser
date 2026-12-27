@@ -5,8 +5,8 @@ title: "Address review: PR #496 review A, fast CI plan"
 kind: task
 status: closed
 priority: 1
-version: 13
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 15
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 labels: []
 dependencies: []
 parent_id: is-01m7kh4k0qtd75277xcq14dt1b
@@ -23,7 +23,7 @@ child_order_hints:
   - is-01m7ktygzmban029nam8htwk38
   - is-01m7ktyhc36ze6k86k8ht9wyba
 created_at: 2026-11-17T04:06:21.185Z
-updated_at: 2026-11-17T04:08:34.707Z
+updated_at: 2026-12-27T15:54:33.769Z
 closed_at: 2026-11-17T04:08:34.707Z
 close_reason: "All eleven findings of review A on #496 fixed in 8b4da0cb."
 resolution: null

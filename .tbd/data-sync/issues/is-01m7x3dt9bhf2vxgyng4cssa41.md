@@ -5,8 +5,8 @@ title: "CI: the goldens tier outgrew the goldens-and-serial job's 6-minute cap (
 kind: bug
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@spud10.local
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7wysgm9rg3fdch55nst1wrn
 hold: null
 hold_until: null
 created_at: 2026-11-20T18:27:45.065Z
-updated_at: 2026-11-20T19:13:10.781Z
+updated_at: 2026-12-27T15:54:41.743Z
 started_at: 2026-11-20T18:32:21.049Z
 closed_at: 2026-11-20T18:51:53.662Z
 close_reason: PR 669

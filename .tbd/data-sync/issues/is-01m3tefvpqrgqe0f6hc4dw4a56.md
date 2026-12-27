@@ -5,15 +5,15 @@ title: "Tests: delete redundant and dead source-shape tests, and move the lint-l
 kind: task
 status: open
 priority: 2
-version: 5
-spec_path: docs/project/specs/done/plan-2026-09-23-v012-thin-mirror.md
+version: 6
+spec_path: null
 labels: []
 dependencies:
   - type: blocks
     target: is-01m3tej64v1fg6k1xkw5qd51pd
 parent_id: is-01m3te95dfdnc80j5xywqje9ke
 created_at: 2026-10-01T00:40:35.786Z
-updated_at: 2026-11-14T18:49:41.412Z
+updated_at: 2026-12-27T15:43:46.502Z
 ---
 Part of the test-suite review epic. Survey of a896d8fe, 2026-09-30, read-only. This bead removes source-shape tests that are redundant or dead and moves the lint-like ones into a check. Converting the uncovered ones to sessions is the sibling bead and must come after the deletions here.
 

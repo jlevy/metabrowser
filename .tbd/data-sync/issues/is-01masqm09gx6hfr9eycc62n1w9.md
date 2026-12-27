@@ -5,12 +5,13 @@ title: "Activity: name in an empty feed only the sources that can match the chos
 kind: bug
 status: open
 priority: 3
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T17:50:47.087Z
-updated_at: 2026-12-26T17:50:47.087Z
+updated_at: 2026-12-27T15:41:44.352Z
 ---
 From review B of PR 1255 (suggestion B4).
 

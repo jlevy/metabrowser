@@ -5,8 +5,8 @@ title: "Review A A7 (pull request #1134): Handle unborn HEAD (--orphan) scope=al
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:25.066Z
-updated_at: 2026-12-20T04:46:58.745Z
+updated_at: 2026-12-27T15:54:00.300Z
 started_at: 2026-12-20T04:36:47.798Z
 closed_at: 2026-12-20T04:46:58.745Z
 close_reason: "Fixed in 86bb5e488: routed unborn HEAD scope=all through PulseIndexService when current_history_scope(wants_all=True) has targets and populated commits_all in build_unborn_pulse when other refs exist; verified by test_unborn_orphan_branch_scope_all_and_default_reflect_existing_branches."

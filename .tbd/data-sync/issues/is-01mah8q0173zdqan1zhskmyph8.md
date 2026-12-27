@@ -5,8 +5,8 @@ title: Redesign Activity branches and tags lists using ref-chooser tokens, two-c
 kind: bug
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T10:56:21.030Z
-updated_at: 2026-12-24T21:53:05.111Z
+updated_at: 2026-12-27T15:53:37.746Z
 started_at: 2026-12-23T19:39:53.537Z
 closed_at: 2026-12-24T21:53:05.111Z
 close_reason: "Merged to main via Formal Stack #1147 PR #1162 (d01547c6f)"

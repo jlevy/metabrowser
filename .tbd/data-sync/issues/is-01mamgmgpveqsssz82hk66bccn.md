@@ -5,8 +5,8 @@ title: Right-size PR stack trigger chip (20px) and harmonize GitHub header, Chec
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T17:12:31.706Z
-updated_at: 2026-12-25T12:47:18.754Z
+updated_at: 2026-12-27T15:41:12.449Z
 started_at: 2026-12-24T18:26:34.249Z
 closed_at: 2026-12-25T12:47:18.754Z
 close_reason: "Landed on main in formal Stack #1197 (#1195, #1196, #1198, #1199, #1206, #1207, #1208, #1210, #1211, #1224)"

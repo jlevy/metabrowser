@@ -5,13 +5,13 @@ title: "PR #496 review A1: the serial marker also takes a test off three interpr
 kind: bug
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 3
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 labels: []
 dependencies: []
 parent_id: is-01m7ktycr1m7798eaqhyky3qnr
 created_at: 2026-11-17T04:06:21.657Z
-updated_at: 2026-11-17T04:08:31.225Z
+updated_at: 2026-12-27T15:54:34.209Z
 closed_at: 2026-11-17T04:08:31.225Z
 close_reason: "Fixed in 8b4da0cb: serial and chrome are separate markers; only chrome (from chrome_profile) runs on one interpreter for a pull request; the serial tier runs on all four in the goldens job; gates in mb-a1le."
 resolution: null

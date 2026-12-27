@@ -5,8 +5,8 @@ title: "Pulse Phase 3 Layer 2: GitHub repo_activity WAL schema v9, conditional-E
 kind: feature
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-21T04:08:14.784Z
-updated_at: 2026-12-24T21:53:02.593Z
+updated_at: 2026-12-27T15:54:14.809Z
 started_at: 2026-12-21T04:45:45.458Z
 closed_at: 2026-12-24T21:53:02.593Z
 close_reason: "Merged to main via Formal Stack #1147 PR #1145 (471010b55)"

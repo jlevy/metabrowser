@@ -5,8 +5,8 @@ title: Speed up local pre-push and lint-check (path-aware gate, xdist deadlock f
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 5
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1123
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-15T11:44:35.258Z
-updated_at: 2026-12-15T15:47:43.206Z
+updated_at: 2026-12-27T15:55:33.066Z
 started_at: 2026-12-15T11:46:25.930Z
 closed_at: 2026-12-15T15:47:43.206Z
 close_reason: "Merged PR #1123 (a4b7cacdcde6364fee5b86190b80f74ea730322d): path-aware pre-push gate, stamp-gated install, --max-worker-restart=0, PYTEST_WORKERS=4, local GOLDEN_JOBS cap, narrowed pytest collection, parallel check_parity/lint-check, and optimized public_hygiene/check_goldens."

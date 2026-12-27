@@ -5,8 +5,8 @@ title: "CI speed 2.1: split ci.yml into unit, goldens, and chrome jobs, with no 
 kind: task
 status: closed
 priority: 1
-version: 13
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 15
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -20,7 +20,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:30.714Z
-updated_at: 2026-11-17T09:10:51.486Z
+updated_at: 2026-12-27T15:54:32.905Z
 started_at: 2026-11-17T06:43:46.184Z
 closed_at: 2026-11-17T07:52:06.081Z
 close_reason: "Implemented in jlevy/metabrowser#504 (branch claude/ci-split-jobs, stacked on #499 as stack #505): ci.yml split into plan, unit (two whole-file shards per interpreter), goldens and serial, chrome (plan's chrome-pythons), admitted-git, stack-integration, and ci-ok; no fail-fast, superseded PR runs cancelled and main never, measured time limits; ci_plan.sh and ci_verdict.sh with tests for every state-rule case; the merge procedure in AGENTS.md (Git); the actions: read grant in SUPPLY-CHAIN-SECURITY.md. Run 44038762653 green. After-merge acceptance (20 PR runs, red main, cancellation, deliberate failing shard) is mb-ohsk."

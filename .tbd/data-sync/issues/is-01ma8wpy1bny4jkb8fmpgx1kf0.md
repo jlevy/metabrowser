@@ -5,8 +5,8 @@ title: "PR #1135 A5: Add monotonic observed_at guard in publish_repo_metadata"
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-c7077750@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:52:40.618Z
-updated_at: 2026-12-20T05:00:52.131Z
+updated_at: 2026-12-27T15:54:02.000Z
 started_at: 2026-12-20T04:54:34.537Z
 closed_at: 2026-12-20T05:00:52.131Z
 close_reason: "Fixed in c213596b3: added monotonic observed_at guard inside publish_repo_metadata BEGIN IMMEDIATE for non-rate-limit commits; verified by test_publish_repo_metadata_rejects_older_observed_at_writers"

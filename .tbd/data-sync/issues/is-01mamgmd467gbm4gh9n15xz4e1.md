@@ -5,8 +5,8 @@ title: Fix double-shifted badge/category icons and align badge icons optically t
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies:
@@ -17,7 +17,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T17:12:28.037Z
-updated_at: 2026-12-24T18:22:13.432Z
+updated_at: 2026-12-27T15:41:01.806Z
 started_at: 2026-12-24T17:43:11.078Z
 closed_at: 2026-12-24T18:22:13.432Z
 close_reason: "Merged in Stack #1194 (PR #1192, commit 3316d5a)"

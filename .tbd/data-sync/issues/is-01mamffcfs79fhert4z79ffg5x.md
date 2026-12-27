@@ -5,8 +5,8 @@ title: Integrate repeatable Pulse, Activity, and Contributors visual/frontend/ba
 kind: feature
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1191
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T16:52:14.968Z
-updated_at: 2026-12-24T21:53:09.160Z
+updated_at: 2026-12-27T15:53:54.599Z
 started_at: 2026-12-24T16:52:16.344Z
 closed_at: 2026-12-24T21:53:09.160Z
 close_reason: "Merged to main via Formal Stack #1147 PR #1191 (8d0996571)"

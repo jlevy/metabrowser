@@ -5,14 +5,14 @@ title: "Address PR #1213 reviews A, B, C, D + stack A6/A7 (conversation, rail & 
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01ma7gvaaaagkbeedp2acjebhh
 review: null
 created_at: 2026-12-25T13:42:15.706Z
-updated_at: 2026-12-26T05:35:37.238Z
+updated_at: 2026-12-27T15:52:26.403Z
 closed_at: 2026-12-26T05:35:37.238Z
 close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"
 resolution: null

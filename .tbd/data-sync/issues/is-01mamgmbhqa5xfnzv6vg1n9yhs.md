@@ -5,8 +5,8 @@ title: "Badge, chip, and icon system: optical alignment, size/corner semantics, 
 kind: epic
 status: closed
 priority: 2
-version: 37
-spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
+version: 38
+spec_path: docs/project/specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -42,7 +42,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T17:12:26.419Z
-updated_at: 2026-12-25T12:47:34.824Z
+updated_at: 2026-12-27T15:41:09.853Z
 started_at: 2026-12-24T17:43:10.431Z
 closed_at: 2026-12-25T12:47:34.824Z
 close_reason: "All 10 PRs in formal Stack #1197 merged into main (bf5e123, a7c9323); plan spec moved to done/"

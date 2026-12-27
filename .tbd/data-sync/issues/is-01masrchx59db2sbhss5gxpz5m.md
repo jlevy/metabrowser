@@ -5,12 +5,13 @@ title: Two writers replacing one damaged catalog can remove the first one's new 
 kind: bug
 status: open
 priority: 2
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T18:04:11.557Z
-updated_at: 2026-12-26T18:04:11.557Z
+updated_at: 2026-12-27T15:41:44.352Z
 ---
 Two writers that both meet a catalog SQLite cannot read both replace it, and the second removes the first one's new catalog with the rows the first wrote in it.
 

@@ -5,8 +5,8 @@ title: Fix Overview reconcile() unhiding self-hidden repo.pulse slot on empty .g
 kind: bug
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T20:42:10.964Z
-updated_at: 2026-12-20T21:43:29.960Z
+updated_at: 2026-12-27T15:53:20.417Z
 started_at: 2026-12-20T20:42:12.397Z
 closed_at: 2026-12-20T21:43:29.960Z
 close_reason: "Merged in PR #1138 (51/51 checks green, main-red run=50675364804 head=e7f6c55 tested=yes, Review A Approve)."

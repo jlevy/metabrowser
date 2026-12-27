@@ -5,14 +5,15 @@ title: "gui-demo: experiment 4, window camera cost and cadence against the snaps
 kind: task
 status: closed
 priority: 2
-version: 3
+version: 4
+spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 labels: []
 dependencies:
   - type: blocks
     target: is-01m8q4j9qgexfz4p89pz55607v
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 created_at: 2026-11-30T21:07:47.157Z
-updated_at: 2026-11-30T22:13:18.825Z
+updated_at: 2026-12-27T15:42:12.137Z
 closed_at: 2026-11-30T22:13:18.818Z
 close_reason: "Experiment 4 in results/exp4.json: latency ratio 1.00 (pass), cadence 2 missed in the 180 ms slide at load ~50 (narrow fail), window camera is the macOS default. README table rows 4a-4c."
 resolution: null

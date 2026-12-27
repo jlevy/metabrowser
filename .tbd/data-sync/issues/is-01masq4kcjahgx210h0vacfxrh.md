@@ -5,12 +5,13 @@ title: Fail the test that leaves its stand-in in a module it first imported
 kind: task
 status: open
 priority: 3
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T17:42:22.354Z
-updated_at: 2026-12-26T17:42:22.354Z
+updated_at: 2026-12-27T15:41:44.352Z
 ---
 A test that replaces a function with monkeypatch.setattr while the code under test makes the process's first import of a module that does `from x import f` leaves the stand-in in that module for the rest of the pytest worker. Later tests then fail or pass by which files share a worker (mb-gy3u: two tests, three CI runs).
 

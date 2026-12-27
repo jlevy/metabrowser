@@ -5,8 +5,8 @@ title: "CI speed: under xdist a worker of test (3.12) crashed and the job then h
 kind: bug
 status: closed
 priority: 1
-version: 12
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 14
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/514
@@ -20,7 +20,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-17T07:45:34.269Z
-updated_at: 2026-11-20T19:15:59.681Z
+updated_at: 2026-12-27T15:54:40.893Z
 started_at: 2026-11-17T08:39:11.696Z
 closed_at: 2026-11-17T16:41:29.815Z
 close_reason: "Fixed by #514, merged to main at 4eb299fd1 (2026-11-17)."

@@ -5,8 +5,8 @@ title: "pull request #1136 A2: Wake repo-metadata refresh poll sleep on cancelWo
 kind: bug
 status: closed
 priority: 0
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-7972c022@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T05:03:28.100Z
-updated_at: 2026-12-20T05:22:32.035Z
+updated_at: 2026-12-27T15:52:57.003Z
 started_at: 2026-12-20T05:03:32.602Z
 closed_at: 2026-12-20T05:22:32.035Z
 close_reason: "Fixed in bd828aabb: tracked pollWaiterResolve in repo-metadata refresh() and resolved it immediately inside cancelWork() so refresh() always settles and never wedges proj.inFlight; confirmed by test_repo_metadata_refresh_wakes_on_idle_cancel_mid_poll."

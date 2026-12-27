@@ -5,13 +5,13 @@ title: "PR #496 review B3: the plan does not state that a pull request's own cod
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 3
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 labels: []
 dependencies: []
 parent_id: is-01m7kvt6zsgb9m5xpanazw7prr
 created_at: 2026-11-17T04:21:34.075Z
-updated_at: 2026-11-17T04:23:03.836Z
+updated_at: 2026-12-27T15:55:09.156Z
 closed_at: 2026-11-17T04:23:03.836Z
 close_reason: "Fixed in 008a68b9: Proposed Workflow names the trust boundary and keeps pull_request, never pull_request_target (check_ci.py, mb-to1c); Q5 says the required check names GitHub Actions as its source."
 resolution: null

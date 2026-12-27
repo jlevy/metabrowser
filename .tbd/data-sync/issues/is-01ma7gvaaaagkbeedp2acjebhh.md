@@ -5,8 +5,8 @@ title: "Phase 2: Shared Conversation, metadata rail, /issue/<n> + /pull/<n> deta
 kind: feature
 status: closed
 priority: 1
-version: 19
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 20
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies:
@@ -29,7 +29,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-19T16:06:06.900Z
-updated_at: 2026-12-26T05:35:37.262Z
+updated_at: 2026-12-27T15:52:13.768Z
 started_at: 2026-12-24T20:33:30.731Z
 closed_at: 2026-12-26T05:35:37.261Z
 close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"

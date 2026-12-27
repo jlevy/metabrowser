@@ -5,8 +5,8 @@ title: "CI speed: test_selected_full_wait_returns_the_settled_conditional_read[s
 kind: bug
 status: closed
 priority: 1
-version: 10
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 12
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/515
@@ -20,7 +20,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-17T08:41:00.158Z
-updated_at: 2026-11-20T19:15:59.739Z
+updated_at: 2026-12-27T15:54:41.332Z
 started_at: 2026-11-17T08:43:14.756Z
 closed_at: 2026-11-17T22:23:17.290Z
 close_reason: "Fixed by #515 (reviewed, dispositioned, green), merged to main at e3689d6f7 on 2026-11-17."

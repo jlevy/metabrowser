@@ -5,8 +5,8 @@ title: Separate Releases into its own dedicated Activity section with tally and 
 kind: feature
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies:
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T10:56:22.164Z
-updated_at: 2026-12-24T21:53:04.706Z
+updated_at: 2026-12-27T15:53:39.918Z
 started_at: 2026-12-23T18:15:56.113Z
 closed_at: 2026-12-24T21:53:04.705Z
 close_reason: "Merged to main via Formal Stack #1147 PR #1162 (d01547c6f)"

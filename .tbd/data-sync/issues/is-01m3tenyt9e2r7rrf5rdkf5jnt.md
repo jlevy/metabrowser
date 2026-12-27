@@ -5,13 +5,13 @@ title: "Tooling tests and explorations: drop live-repo re-runs of lint, table-dr
 kind: task
 status: open
 priority: 3
-version: 5
-spec_path: docs/project/specs/done/plan-2026-09-23-v012-thin-mirror.md
+version: 6
+spec_path: null
 labels: []
 dependencies: []
 parent_id: is-01m3te95dfdnc80j5xywqje9ke
 created_at: 2026-10-01T00:43:55.589Z
-updated_at: 2026-11-14T18:49:56.179Z
+updated_at: 2026-12-27T15:43:50.209Z
 ---
 Part of the test-suite review epic. Survey of a896d8fe, 2026-09-30, read-only. Two related clean-ups outside the product's own tests: tests of gate tooling and experiment harnesses, and the experiment records shipped in the repository.
 

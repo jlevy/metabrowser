@@ -5,8 +5,8 @@ title: Preserve diff highlighting through rendered table striping
 kind: bug
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md
+version: 7
+spec_path: docs/project/specs/active/plan-2026-12-04-rendered-diff-parity.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1087
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-04T18:51:22.554Z
-updated_at: 2026-12-04T19:47:15.088Z
+updated_at: 2026-12-27T15:42:09.038Z
 started_at: 2026-12-04T18:51:24.049Z
 closed_at: 2026-12-04T19:47:15.088Z
 close_reason: "Formal stack #1088 merged at d06dd866 after exact paired reviews and CI. Verified continuous rail and transparent table shading against real KPress light and dark themes, including Source and fallback."

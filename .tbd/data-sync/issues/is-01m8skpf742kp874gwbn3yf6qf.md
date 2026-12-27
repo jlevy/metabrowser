@@ -5,7 +5,7 @@ title: "Phase 0: align the contract with fdu's rules on the Python provider, the
 kind: feature
 status: open
 priority: 1
-version: 19
+version: 20
 spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
 delegate: null
 labels: []
@@ -22,10 +22,11 @@ child_order_hints:
   - is-01m8skpgnx13qyh0ccy4ezbm85
   - is-01m1mva0attgkp1h6b4h0d8ymd
   - is-01m8skpfpp7qha42tckd29eyat
+  - is-01m7m8vayaa2b20scmz2ncd7d3
 hold: null
 hold_until: null
 created_at: 2026-12-01T20:10:49.956Z
-updated_at: 2026-12-02T01:39:09.021Z
+updated_at: 2026-12-27T15:40:09.660Z
 started_at: 2026-12-01T23:10:54.319Z
 ---
 Phase 0 of docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md. Started: 0.1 is in progress. Steps 0.1 to 0.7 need nothing from fdu; 0.8 waits for fdu stack #228 (#219 to #235 and #242) to merge into fdu main. One pull request per step; a step waits only for the steps it needs (maintainer decision of 2026-12-02 on review B2): 0.2 before 0.3 and 0.6; 0.3 -> 0.4 -> 0.5; 0.1, 0.7, and 0.8 need no other step. So 0.2 to 0.5 are one stack, 0.6 stacks on 0.2, and 0.1, 0.7, 0.8 start from main.

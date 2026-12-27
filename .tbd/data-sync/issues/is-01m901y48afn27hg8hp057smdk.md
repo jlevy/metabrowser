@@ -5,7 +5,8 @@ title: Replace the README screenshot with the Vidtk demo
 kind: task
 status: closed
 priority: 2
-version: 5
+version: 6
+spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1065
@@ -18,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-04T08:15:07.528Z
-updated_at: 2026-12-04T08:30:48.049Z
+updated_at: 2026-12-27T15:42:12.137Z
 started_at: 2026-12-04T08:15:16.503Z
 closed_at: 2026-12-04T08:30:48.048Z
 close_reason: "README screenshot replaced and linked Vidtk credit added in #1065 at d8825b9f2. All 21 hosted checks passed. Verified GitHub rendering, six scenario checks, four public asset digests, and full MP4 decoding. A fresh release-build recording remains tracked in mb-3fy1."

@@ -5,8 +5,8 @@ title: Test stubs outside test_github_pulls.py still hold a default-executor thr
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 4
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7man9fyy31fp5mmq7xg7ake
 hold: null
 hold_until: null
 created_at: 2026-11-17T09:31:07.949Z
-updated_at: 2026-11-17T16:20:22.826Z
+updated_at: 2026-12-27T15:55:19.944Z
 started_at: 2026-11-17T09:32:16.547Z
 closed_at: 2026-11-17T16:20:22.825Z
 close_reason: "Fixed in jlevy/metabrowser#515 at aaf2556dd: held_until and HELD_POLL_S moved to tests/loop_gate.py (now also takes a threading.Semaphore); all 27 Event.wait sites in 14 modules, plus the two to_thread(release.acquire) semaphore gates in tests/test_github_pulls.py, await held_until with their bound; the unbounded _Beside.refresh hold in tests/test_source_freshness_session.py now waits 30 s. tests/test_suite_gates.py::test_no_test_holds_a_gate_in_a_worker_thread fails on a gate's wait or acquire handed to to_thread or run_in_executor and names tests.loop_gate.held_until; test_a_gate_handed_to_a_worker_thread_is_found checks the detector. On a one-thread server pool the old pulls panel and pull page sessions hang and the new ones pass."

@@ -5,8 +5,8 @@ title: Rich per-commit stacked bars (add/del/merge) with PR and PR-stack hierarc
 kind: feature
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T10:52:48.848Z
-updated_at: 2026-12-24T21:53:06.365Z
+updated_at: 2026-12-27T15:54:19.181Z
 started_at: 2026-12-23T19:32:49.211Z
 closed_at: 2026-12-24T21:53:06.365Z
 close_reason: "Merged to main via Formal Stack #1147 PR #1164 (b0ace4b63)"

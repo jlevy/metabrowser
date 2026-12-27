@@ -5,7 +5,7 @@ title: Refresh the post-load navigation and fetch performance campaign
 kind: epic
 status: open
 priority: 1
-version: 33
+version: 34
 spec_path: docs/project/specs/active/plan-2026-11-26-post-load-performance.md
 refs:
   - kind: pr
@@ -61,10 +61,11 @@ child_order_hints:
   - is-01m8e6h0hx38mtqghzs275jbw9
   - is-01m8edaswj95zwmwj9hz59ntg6
   - is-01m93n3d1r399f5mwhzrm5tmqx
+  - is-01m8svzfs36pjqxkk7h3bwd0t3
 hold: null
 hold_until: null
 created_at: 2026-11-26T20:37:58.326Z
-updated_at: 2026-12-05T17:47:46.615Z
+updated_at: 2026-12-27T15:40:22.422Z
 started_at: 2026-11-26T20:38:34.641Z
 extensions:
   linear:

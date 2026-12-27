@@ -5,7 +5,7 @@ title: Publish and verify the first README demo recording
 kind: task
 status: open
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md
 refs:
   - kind: other
@@ -20,11 +20,11 @@ refs:
 delegate: codex@spud10
 labels: []
 dependencies: []
-parent_id: is-01m8tea5pgdemjy8yegfsy7chm
+parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-12-03T21:29:01.826Z
-updated_at: 2026-12-04T08:25:09.661Z
+updated_at: 2026-12-27T15:40:20.283Z
 started_at: 2026-12-03T21:39:05.805Z
 ---
 Phase 2 after stack #1013 lands. Make a fresh public-material take with the pinned vidtk, pass verification, publish the content-addressed set, and verify the embed on GitHub and for the PyPI package description before committing README and the declaration together. Preserve published sets. The recording is independent of CLI release readiness.

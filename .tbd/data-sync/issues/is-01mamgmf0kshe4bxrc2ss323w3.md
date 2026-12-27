@@ -5,8 +5,8 @@ title: Add Chrome pixel optical-alignment gate and CSS structural gates for badg
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
+version: 7
+spec_path: docs/project/specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies:
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T17:12:29.970Z
-updated_at: 2026-12-24T18:22:14.250Z
+updated_at: 2026-12-27T15:41:05.903Z
 started_at: 2026-12-24T17:43:12.395Z
 closed_at: 2026-12-24T18:22:14.250Z
 close_reason: "Merged in Stack #1194 (PR #1193, commit 3316d5a)"

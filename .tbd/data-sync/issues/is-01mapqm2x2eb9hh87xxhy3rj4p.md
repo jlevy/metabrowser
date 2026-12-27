@@ -5,8 +5,8 @@ title: "Phase 4: Native macOS app NWPathMonitor/wake/mirror-session restore and 
 kind: feature
 status: closed
 priority: 2
-version: 7
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 9
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1244
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-25T13:53:06.465Z
-updated_at: 2026-12-27T12:45:08.723Z
+updated_at: 2026-12-27T15:51:58.719Z
 started_at: 2026-12-26T05:42:53.998Z
 closed_at: 2026-12-27T12:45:08.723Z
 close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"

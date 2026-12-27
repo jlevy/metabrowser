@@ -5,12 +5,13 @@ title: A Pulls view asked for before the list has content is dropped and never s
 kind: bug
 status: closed
 priority: 2
-version: 3
+version: 4
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-25T19:10:59.093Z
-updated_at: 2026-12-25T21:20:55.860Z
+updated_at: 2026-12-27T15:41:44.352Z
 closed_at: 2026-12-25T21:20:55.860Z
 close_reason: An artifact of the prefetch rig's pulls-refresh stub. With the stub answering as the real server does it does not reproduce, and no browser run showed it.
 resolution: null

@@ -5,14 +5,14 @@ title: "Address PR #1203 reviews A, B, C, D + UI beads (shared list UI & Issues 
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01ma7gv981qj12njsytmqckv4s
 review: null
 created_at: 2026-12-25T13:42:13.927Z
-updated_at: 2026-12-26T05:26:13.972Z
+updated_at: 2026-12-27T15:52:25.142Z
 closed_at: 2026-12-26T05:26:13.972Z
 close_reason: "Merged to main in Stack #1205 (#1200-#1204, merge commit 5ab513f274173d28dcd39cd5fe971477f7abd64e)"
 resolution: null

@@ -5,12 +5,13 @@ title: Answer one pull request or issue 503 cache_busy while its catalog is in u
 kind: task
 status: open
 priority: 2
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T16:53:15.803Z
-updated_at: 2026-12-26T16:53:15.803Z
+updated_at: 2026-12-27T15:41:44.352Z
 ---
 From review A, finding A2 (Low), on pull request #1256 (layer 4 of the fixes stack):
 https://github.com/jlevy/metabrowser/pull/1256#pullrequestreview-6515620121

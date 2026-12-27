@@ -5,8 +5,8 @@ title: "Address pull request #1134 review A: Git Pulse backend correctness and r
 kind: task
 status: closed
 priority: 1
-version: 14
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 15
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -27,7 +27,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:21.232Z
-updated_at: 2026-12-20T04:47:00.561Z
+updated_at: 2026-12-27T15:53:02.731Z
 started_at: 2026-12-20T04:29:21.980Z
 closed_at: 2026-12-20T04:47:00.561Z
 close_reason: "All Review A findings (A1-A11) on pull request #1134 addressed in 86bb5e488, verified with make format, make lint-check, 177 pytest tests, and 29 golden tryscripts, and rebased upstack cleanly."

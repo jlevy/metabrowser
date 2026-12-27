@@ -5,8 +5,8 @@ title: "CI speed 2.2: add devtools/check_ci.py to make lint-check, so the workfl
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 8
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -14,7 +14,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:31.199Z
-updated_at: 2026-11-17T07:52:06.446Z
+updated_at: 2026-12-27T15:54:49.595Z
 started_at: 2026-11-17T07:08:53.917Z
 closed_at: 2026-11-17T07:52:06.446Z
 close_reason: "Implemented in jlevy/metabrowser#504: devtools/check_ci.py in make lint and lint-check, with tests/test_check_ci.py breaking each rule on a copy of the real ci.yml: tier targets, every interpreter vs classifiers plus free-threaded, plan PYTHONS and PR_CHROME_PYTHON, chrome matrix from plan, shards 1..N, plan fetch-depth 0, ci-ok needs every job and runs always(), fail-fast off, timeout-minutes everywhere, cancellation only for pull_request, permissions (plan and nightly time-limits only add actions: read), no pull_request_target, persist-credentials false, no event interpolation in run: lines."

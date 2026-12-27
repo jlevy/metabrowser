@@ -5,8 +5,8 @@ title: Fix Work Offline synthetic failures and 30s stuck-offline recovery lag
 kind: bug
 status: closed
 priority: 0
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 delegate: antigravity-0b744282@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-26T13:36:44.339Z
-updated_at: 2026-12-27T12:45:08.625Z
+updated_at: 2026-12-27T15:51:49.113Z
 started_at: 2026-12-26T13:37:04.211Z
 closed_at: 2026-12-27T12:45:08.625Z
 close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"

@@ -5,7 +5,8 @@ title: Header, Activity and Releases do not ask again after a refresh that start
 kind: bug
 status: closed
 priority: 2
-version: 4
+version: 5
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,7 +14,7 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-26T00:52:45.468Z
-updated_at: 2026-12-26T12:05:40.924Z
+updated_at: 2026-12-27T15:41:44.352Z
 started_at: 2026-12-26T01:07:50.985Z
 closed_at: 2026-12-26T12:05:40.924Z
 close_reason: Merged in https://github.com/jlevy/metabrowser/pull/1239

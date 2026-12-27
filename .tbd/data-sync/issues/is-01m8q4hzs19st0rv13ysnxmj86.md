@@ -5,7 +5,8 @@ title: "gui-demo: window camera and optional window frame (ScreenCaptureKit, no 
 kind: task
 status: closed
 priority: 2
-version: 6
+version: 7
+spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 delegate: claude-code@spud10
 labels: []
 dependencies:
@@ -17,7 +18,7 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-11-30T21:07:45.563Z
-updated_at: 2026-11-30T22:13:17.573Z
+updated_at: 2026-12-27T15:42:12.137Z
 started_at: 2026-11-30T21:08:29.015Z
 closed_at: 2026-11-30T22:13:17.559Z
 close_reason: Window camera and optional frame done (a34d3a01b, 9a48814ac). Framed and unframed native quick videos pass all 8 verify checks; frames compared by decoded picture.

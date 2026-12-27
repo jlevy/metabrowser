@@ -5,8 +5,8 @@ title: "Fast CI Phases 1-2: the suite on four processors, and parallel jobs with
 kind: feature
 status: closed
 priority: 2
-version: 7
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 8
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/499
@@ -18,7 +18,7 @@ labels: []
 dependencies: []
 parent_id: is-01m7wysgm9rg3fdch55nst1wrn
 created_at: 2026-11-17T05:37:26.000Z
-updated_at: 2026-11-20T19:16:01.861Z
+updated_at: 2026-12-27T15:55:24.433Z
 closed_at: 2026-11-18T02:27:38.000Z
 close_reason: "Merged as native stack #505: #499 and #504"
 resolution: null

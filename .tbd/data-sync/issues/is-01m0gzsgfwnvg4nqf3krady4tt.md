@@ -5,13 +5,13 @@ title: Surface and retry a failed filesystem watch
 kind: task
 status: open
 priority: 2
-version: 5
-spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
+version: 6
+spec_path: docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md
 labels: []
 dependencies: []
 parent_id: is-01m0r7eg6f4a4xee33ryv8sjfs
 created_at: 2026-08-21T01:43:27.996Z
-updated_at: 2026-12-03T08:07:51.283Z
+updated_at: 2026-12-27T15:42:24.916Z
 ---
 The watcher now announces a failed watch on the event stream as a
 capability.update with backends[].state = "failed", and logs it. Nothing

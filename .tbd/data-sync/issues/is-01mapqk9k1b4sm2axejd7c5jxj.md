@@ -3,10 +3,10 @@ type: is
 id: is-01mapqk9k1b4sm2axejd7c5jxj
 title: "Online performance and offline graceful handling: two-plane connectivity, Refresh status indicator, and fault-injection harness"
 kind: epic
-status: in_progress
+status: closed
 priority: 1
-version: 26
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 28
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1232
@@ -55,8 +55,13 @@ child_order_hints:
   - is-01masj6h00wnyez5g04tpcw5x2
   - is-01masjhzbzf5zeygpcjn4jhzdt
   - is-01masjhztjrcrw39szhgf8tcg3
+review: null
 created_at: 2026-12-25T13:52:40.544Z
-updated_at: 2026-12-26T16:22:18.194Z
+updated_at: 2026-12-27T15:51:51.239Z
+closed_at: 2026-12-27T15:40:38.442Z
+close_reason: "All 7 layers (#1232, #1238, #1240, #1241, #1242, #1243, #1244) merged to main at 0da69c9df and CI passed (52110452224); spec moved to done/ and post-merge P3 bugs mb-gum4/mb-6hxi detached as independent follow-ups."
+resolution: null
+duplicate_of: null
 extensions:
   linear:
     id: 717bbd0e-6067-4953-a622-52b0492e8cc6

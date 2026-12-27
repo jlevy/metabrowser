@@ -5,8 +5,8 @@ title: Replace separate status dot with mirrored status-colored Cloud icon (soli
 kind: feature
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 delegate: antigravity-0b744282@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-26T13:39:13.562Z
-updated_at: 2026-12-27T12:45:08.695Z
+updated_at: 2026-12-27T15:51:57.009Z
 started_at: 2026-12-26T13:39:41.866Z
 closed_at: 2026-12-27T12:45:08.695Z
 close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"

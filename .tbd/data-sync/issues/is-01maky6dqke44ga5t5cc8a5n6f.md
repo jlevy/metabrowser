@@ -5,8 +5,8 @@ title: Show last several releases with ages in Overview Pulse right rail
 kind: feature
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1186
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T11:50:15.538Z
-updated_at: 2026-12-24T21:53:07.693Z
+updated_at: 2026-12-27T15:54:20.037Z
 started_at: 2026-12-24T11:50:32.026Z
 closed_at: 2026-12-24T21:53:07.693Z
 close_reason: "Merged to main via Formal Stack #1147 PR #1186 (8351f373d)"

@@ -5,8 +5,8 @@ title: "Phase 0A: Lightweight three-chokepoint fault-injection and online/offlin
 kind: feature
 status: closed
 priority: 1
-version: 8
-spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1238
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-25T13:53:03.633Z
-updated_at: 2026-12-27T12:45:08.644Z
+updated_at: 2026-12-27T15:51:53.986Z
 started_at: 2026-12-25T19:07:00.524Z
 closed_at: 2026-12-27T12:45:08.644Z
 close_reason: "Merged in Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244; final merge commit 0da69c9dfb4efabc2ede914fd2f438077ba15e01)"

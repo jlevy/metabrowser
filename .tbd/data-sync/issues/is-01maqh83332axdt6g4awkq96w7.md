@@ -5,7 +5,8 @@ title: A view never asks again for contributor identities after its job failed
 kind: bug
 status: closed
 priority: 2
-version: 5
+version: 6
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,7 +14,7 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-25T21:20:56.419Z
-updated_at: 2026-12-26T06:51:31.499Z
+updated_at: 2026-12-27T15:41:44.352Z
 started_at: 2026-12-25T21:27:15.480Z
 closed_at: 2026-12-26T06:51:31.499Z
 close_reason: Merged to main in https://github.com/jlevy/metabrowser/pull/1237 (05df6ab6b), 2026-12-26.

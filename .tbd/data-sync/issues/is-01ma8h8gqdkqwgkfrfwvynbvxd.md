@@ -5,8 +5,8 @@ title: "Pulse Phase 1 Layer 3: Root header standing (RP-3) and Repository Pulse 
 kind: feature
 status: closed
 priority: 1
-version: 8
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1136
@@ -24,7 +24,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T01:32:33.900Z
-updated_at: 2026-12-20T20:22:51.055Z
+updated_at: 2026-12-27T15:53:02.284Z
 started_at: 2026-12-20T02:38:24.621Z
 closed_at: 2026-12-20T20:22:51.055Z
 close_reason: "Merged in PR #1136 via Formal Stack #1137 into main (e7f6c55)."

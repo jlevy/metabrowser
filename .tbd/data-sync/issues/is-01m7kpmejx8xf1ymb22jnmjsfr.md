@@ -5,8 +5,8 @@ title: "CI speed 1.3: add devtools/run_goldens.py and run the tryscript goldens 
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 7
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 delegate: claude-code@vm
 labels: []
 dependencies:
@@ -18,7 +18,7 @@ parent_id: is-01m7kh4k0qtd75277xcq14dt1b
 hold: null
 hold_until: null
 created_at: 2026-11-17T02:51:01.084Z
-updated_at: 2026-11-17T04:43:50.049Z
+updated_at: 2026-12-27T15:54:48.252Z
 started_at: 2026-11-17T04:33:34.637Z
 closed_at: 2026-11-17T04:43:50.049Z
 close_reason: "Committed 9d56a5b9: devtools/run_goldens.py runs one tryscript run per golden from GOLDEN_JOBS workers (default 4), prints each file's output whole and a golden: line, fails on a missing verdict or no match; make test uses it with the Makefile's TRYSCRIPT. Local pair 2026-11-17: 82 files, 457 commands, 307 s at 1 job and 81 s at 4, identical verdicts. The CI runs of the PR repeat the comparison."

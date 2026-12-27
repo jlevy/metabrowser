@@ -5,14 +5,14 @@ title: "Address PR #1216 reviews A, B (URL anchor cap, pin preservation, CLI par
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01ma7gvaaaagkbeedp2acjebhh
 review: null
 created_at: 2026-12-25T13:42:17.489Z
-updated_at: 2026-12-26T05:35:37.255Z
+updated_at: 2026-12-27T15:52:38.246Z
 closed_at: 2026-12-26T05:35:37.255Z
 close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"
 resolution: null

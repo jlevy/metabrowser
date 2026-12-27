@@ -3,9 +3,9 @@ type: is
 id: is-01m0r8xt95921dabcddjjm7csf
 title: Implement and evaluate the fdu inventory provider
 kind: feature
-status: open
+status: closed
 priority: 1
-version: 46
+version: 47
 spec_path: docs/project/specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md
 labels: []
 dependencies: []
@@ -53,8 +53,13 @@ child_order_hints:
   - is-01m8nq57h3ymc9q0ve4zj47vp2
   - is-01m8p7epjgyjj2rxt7cvpxavdr
   - is-01m8pcdv26gh67f9rxq2dkg7k6
+review: null
 created_at: 2026-08-23T21:37:47.300Z
-updated_at: 2026-12-03T08:07:51.283Z
+updated_at: 2026-12-27T15:40:37.851Z
+closed_at: 2026-12-27T15:40:37.851Z
+close_reason: "Superseded by rebuild epic mb-14ro (plan-2026-12-01-swappable-inventory-backend-on-fdu.md) and upstream jlevy/fdu #223/#228; independent Python/host/browser defects reparented to mb-8127."
+resolution: null
+duplicate_of: null
 ---
 Phase 2 of the inventory-provider implementation plan. Prove the real PyO3 seam, implement the fdu Rust library behind the same InventoryHandle contract without mirror state, run the shared parity and reliability suites, measure Python versus fdu at the engine/server/browser layers, and add automatic selection only if the adoption gates pass.
 

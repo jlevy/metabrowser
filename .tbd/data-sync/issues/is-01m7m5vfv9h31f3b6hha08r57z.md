@@ -3,15 +3,20 @@ type: is
 id: is-01m7m5vfv9h31f3b6hha08r57z
 title: "CI speed 2.5: verify Phase 2 after the merge: 20 pull request runs, a red main, cancellation, the stack cases, and the nightly"
 kind: task
-status: open
+status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
+version: 6
+spec_path: docs/project/specs/archive/plan-2026-11-16-fast-ci.md
 labels: []
 dependencies: []
 parent_id: is-01m7wysgm9rg3fdch55nst1wrn
+review: null
 created_at: 2026-11-17T07:17:00.392Z
-updated_at: 2026-11-20T17:18:38.728Z
+updated_at: 2026-12-27T15:55:17.882Z
+closed_at: 2026-12-27T15:40:35.668Z
+close_reason: "Completed or superseded on origin/main by #499, #504, #669, #1031, #1151, #1157, #1165, and #1166 (plan-2026-12-23-fast-ci-and-release-engineering.md)."
+resolution: null
+duplicate_of: null
 ---
 After-merge acceptance of Fast CI Phase 2 (jlevy/metabrowser#504, branch claude/ci-split-jobs), from the accept criteria of mb-oz36, mb-r283, and mb-stg2 that need runs only a merged workflow can produce. plan-2026-11-16-fast-ci.md, Testing Strategy.
 

@@ -5,8 +5,8 @@ title: "Pulse Phase 2 Layer 3: Contributors (C) folder tab, in-app profile panel
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1141
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T20:23:19.903Z
-updated_at: 2026-12-21T04:07:23.298Z
+updated_at: 2026-12-27T15:54:10.502Z
 started_at: 2026-12-20T22:24:33.067Z
 closed_at: 2026-12-21T04:07:23.298Z
 close_reason: "Merged in PR #1141 (Stack #1142, main 59c1538)"

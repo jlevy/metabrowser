@@ -5,8 +5,8 @@ title: "PR #1135 A1: JSON-escaped sizing and pre-stage blob cap for release note
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-c7077750@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:52:38.638Z
-updated_at: 2026-12-20T05:00:50.556Z
+updated_at: 2026-12-27T15:53:09.154Z
 started_at: 2026-12-20T04:54:33.117Z
 closed_at: 2026-12-20T05:00:50.556Z
 close_reason: "Fixed in c213596b3: switched repo_metadata text bounds and spillover to escaped_size/cut_escaped and enforced pre-stage _RELEASE_NOTES_BLOB_MAX_BYTES cap; verified by test_json_escaped_release_notes_bound_spilled_changelog_and_escaped_inline"

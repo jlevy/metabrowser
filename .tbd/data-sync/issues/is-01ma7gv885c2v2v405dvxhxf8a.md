@@ -5,8 +5,8 @@ title: "Repository Pulse Phase 3: Activity (Y) tab and unified GET /api/updates 
 kind: feature
 status: closed
 priority: 2
-version: 10
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 12
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies:
@@ -27,7 +27,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-19T16:06:04.804Z
-updated_at: 2026-12-24T21:53:03.456Z
+updated_at: 2026-12-27T15:53:59.085Z
 started_at: 2026-12-21T04:08:14.194Z
 closed_at: 2026-12-24T21:53:03.456Z
 close_reason: "Merged to main via Formal Stack #1147 PRs #1144-#1146 (186c3fa21)"

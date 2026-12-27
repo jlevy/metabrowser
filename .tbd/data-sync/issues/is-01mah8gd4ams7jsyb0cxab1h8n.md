@@ -5,8 +5,8 @@ title: Design system audit for Pulse/Activity/Contributors headings and sort dro
 kind: bug
 status: closed
 priority: 1
-version: 9
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies:
@@ -23,7 +23,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T10:52:45.065Z
-updated_at: 2026-12-24T21:53:03.887Z
+updated_at: 2026-12-27T15:53:29.023Z
 started_at: 2026-12-23T18:15:01.131Z
 closed_at: 2026-12-24T21:53:03.887Z
 close_reason: "Merged to main via Formal Stack #1147 PR #1160 (aee5b9f66)"

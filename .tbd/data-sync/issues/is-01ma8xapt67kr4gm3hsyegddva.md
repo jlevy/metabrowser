@@ -5,8 +5,8 @@ title: "pull request #1136 A3: Preserve clean idle abort state and resume pollin
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-7972c022@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T05:03:28.581Z
-updated_at: 2026-12-20T05:22:32.397Z
+updated_at: 2026-12-27T15:53:12.795Z
 started_at: 2026-12-20T05:03:32.956Z
 closed_at: 2026-12-20T05:22:32.397Z
 close_reason: "Fixed in bd828aabb: bumped proj.epoch and cleared inFlight before onIdle() on cancel-capable projections, tracked activePostController to reset autoRefreshAttempted on aborted cold POST, and added onResume() to restart unsettled polling/auto-POST on re-acquire; confirmed by test_on_idle_and_reacquire_resumes_all_three_unsettled_states."

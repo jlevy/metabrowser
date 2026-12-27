@@ -5,7 +5,8 @@ title: "gui-demo: clean scenario format and one-command regenerate"
 kind: task
 status: closed
 priority: 2
-version: 5
+version: 6
+spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 labels: []
 dependencies:
   - type: blocks
@@ -14,7 +15,7 @@ dependencies:
     target: is-01m8q4j9qgexfz4p89pz55607v
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 created_at: 2026-11-30T21:07:48.861Z
-updated_at: 2026-11-30T22:13:20.117Z
+updated_at: 2026-12-27T15:42:12.137Z
 closed_at: 2026-11-30T22:13:20.108Z
 close_reason: SoftSchema scenario records, generated schemas with drift check, make.mjs SCENARIO and --check, scenarios/README.md (9a48814ac).
 resolution: null

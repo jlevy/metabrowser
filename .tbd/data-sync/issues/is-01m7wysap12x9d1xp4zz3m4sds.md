@@ -5,7 +5,7 @@ title: Event log and observability
 kind: epic
 status: open
 priority: 2
-version: 11
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-19-structured-event-log.md
 refs:
   - kind: pr
@@ -34,8 +34,10 @@ child_order_hints:
   - is-01m7vcsytb7waf0fmz06bhjxwb
   - is-01m7h0xjthfz5t19t0sydzgvpj
   - is-01m7ts09te3ty0ca6tbbsybgrj
+  - is-01maw1zne9v89rmdtf37w2raka
+  - is-01maw26h88axpm1845p3k0nen1
 created_at: 2026-11-20T17:06:39.418Z
-updated_at: 2026-11-20T19:16:49.155Z
+updated_at: 2026-12-27T15:34:08.902Z
 extensions:
   linear:
     id: 24bfdddd-9196-48e4-b996-08dc29d126cb

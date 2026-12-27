@@ -5,8 +5,8 @@ title: "PR #1135 A2: Scope release-notes blob_meta by reader and prune stale row
 kind: bug
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-c7077750@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:52:39.132Z
-updated_at: 2026-12-20T05:00:50.939Z
+updated_at: 2026-12-27T15:53:09.596Z
 started_at: 2026-12-20T04:54:33.472Z
 closed_at: 2026-12-20T05:00:50.939Z
 close_reason: "Fixed in c213596b3: scoped release-notes blob_meta entity_key by reader via release_notes_entity_key, verified blob_meta.reader in read_release_notes, and pruned stale per-reader rows inside BEGIN IMMEDIATE with Step 3 unlink; verified by test_release_notes_blob_isolation_across_readers_and_stale_pruning"

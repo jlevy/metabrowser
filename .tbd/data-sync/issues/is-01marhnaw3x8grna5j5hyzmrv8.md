@@ -5,12 +5,13 @@ title: Let a page Refresh put the contributor question again for rows past its b
 kind: bug
 status: closed
 priority: 2
-version: 3
+version: 4
+spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
 created_at: 2026-12-26T06:47:24.803Z
-updated_at: 2026-12-26T12:05:42.346Z
+updated_at: 2026-12-27T15:41:44.352Z
 closed_at: 2026-12-26T12:05:42.346Z
 close_reason: Merged in https://github.com/jlevy/metabrowser/pull/1239
 resolution: null

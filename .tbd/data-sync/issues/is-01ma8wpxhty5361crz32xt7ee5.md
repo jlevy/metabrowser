@@ -5,8 +5,8 @@ title: "PR #1135 A4: Include spilled release-notes digests in compute_content_re
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-c7077750@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:52:40.121Z
-updated_at: 2026-12-20T05:00:51.744Z
+updated_at: 2026-12-27T15:54:01.575Z
 started_at: 2026-12-20T04:54:34.183Z
 closed_at: 2026-12-20T05:00:51.744Z
 close_reason: "Fixed in c213596b3: included sorted spilled release-notes SHA-256 digests in compute_content_revision; verified by test_compute_content_revision_changes_when_spilled_notes_change_past_excerpt"

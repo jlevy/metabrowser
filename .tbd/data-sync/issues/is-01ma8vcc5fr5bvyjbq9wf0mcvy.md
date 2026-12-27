@@ -5,8 +5,8 @@ title: "Review A A9 (pull request #1134): Avoid double ref_state walk in api_git
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 delegate: antigravity-0d950d62@192.168.2.128
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-20T04:29:26.062Z
-updated_at: 2026-12-20T04:46:59.478Z
+updated_at: 2026-12-27T15:54:01.156Z
 started_at: 2026-12-20T04:36:48.539Z
 closed_at: 2026-12-20T04:46:59.478Z
 close_reason: "Fixed in 86bb5e488: reused a single owned_ref_state walk in api_git_pulse (falling back to ref_state only if unowned) and returned _git_failure_response on repo_info_for_refs GitError; verified by test_api_git_pulse_single_ref_walk_and_repo_info_for_refs_error_not_masked."

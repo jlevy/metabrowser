@@ -5,8 +5,8 @@ title: "v0.12 test-suite review: maximum coverage, minimum test complexity"
 kind: epic
 status: open
 priority: 2
-version: 38
-spec_path: docs/project/specs/done/plan-2026-09-23-v012-thin-mirror.md
+version: 39
+spec_path: null
 labels:
   - Improvement
 dependencies: []
@@ -37,7 +37,7 @@ child_order_hints:
   - is-01m3vxs7p2jb26ezpn8fez74e0
   - is-01m7vpe4zwhef2vz5br01ykr3a
 created_at: 2026-10-01T00:36:56.339Z
-updated_at: 2026-11-25T03:58:21.856Z
+updated_at: 2026-12-27T15:43:44.838Z
 duplicate_of: null
 extensions:
   linear:

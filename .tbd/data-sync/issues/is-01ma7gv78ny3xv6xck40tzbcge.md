@@ -5,8 +5,8 @@ title: "Repository Pulse Phase 2: Contributors (C) tab, cached/refreshed GitHub 
 kind: feature
 status: closed
 priority: 2
-version: 9
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 11
+spec_path: docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1141
@@ -26,7 +26,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-19T16:06:03.795Z
-updated_at: 2026-12-21T04:07:23.652Z
+updated_at: 2026-12-27T15:53:58.684Z
 started_at: 2026-12-20T20:23:16.664Z
 closed_at: 2026-12-21T04:07:23.652Z
 close_reason: "Merged Formal Stack #1142 (#1139, #1140, #1141) into main at 59c1538"
