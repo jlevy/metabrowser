@@ -78,7 +78,8 @@ $ node tests/dom/chart-theme-behavior.js
     "oklchAlpha": "oklch(70% 0.1 95 / 0.13)",
     "destroyedOnRepaint": 1,
     "repaintedSeries": "light-series",
-    "specTokenPreserved": "var(--chart-series-info)"
+    "specTokenPreserved": "var(--chart-series-info)",
+    "legendBoxSquare": true
   },
   "stagedReplacement": {
     "firstCommitted": true,

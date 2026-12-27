@@ -2409,18 +2409,19 @@ and the interactive **Work offline** toggle at the top so clicking **Work offlin
 never shifts adjacent controls, a full-width 24-bar activity meter (`POPOVER_BAR_COUNT`,
 configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history bars plus 1 unboxed
 regular live bar separated by a clean gap that glides whole into the history belt on
-rollover), a 4-swatch legend (`API`, `Git Sync`, `Local`, `Errors`, with `API` and
-`Git Sync` showing paused state while offline) paired with a fixed-width square
-active/idle status badge (`.network-status-inflight`, `--radius-chrome`) below the bars,
-a rolling telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted totals on
-the left to colored live received (`↓`, `--meter-bw-down-text`) and sent (`↑`,
-`--meter-bw-up-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right with
-hover details, active subsystem summaries, an embedded live event-log minibrowser
-(`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
-`GET /api/event-log/view/*` and streaming new events silently in place on activity
-updates while pausing automatically when scrolled down), a GitHub API summary tab, and a
-minimal footer showing the subtle log folder location beside **Open full logs** (no CLI
-command or raw JSON dump link, and writer status only when paused or unavailable).
+rollover), a 4-swatch legend ([Color Swatches](#color-swatches): `API`, `Git Sync`,
+`Local`, `Errors`, with `API` and `Git Sync` showing paused state while offline) paired
+with a fixed-width square active/idle status badge (`.network-status-inflight`,
+`--radius-chrome`) below the bars, a rolling telemetry row ordered from slower rolling
+`ACTIVITY_WINDOW_S` muted totals on the left to colored live received (`↓`,
+`--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer speeds over
+`ACTIVITY_RATE_WINDOW_S` on the right with hover details, active subsystem summaries, an
+embedded live event-log minibrowser (`mountLiveMinibrowser` in
+`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*` and streaming
+new events silently in place on activity updates while pausing automatically when
+scrolled down), a GitHub API summary tab, and a minimal footer showing the subtle log
+folder location beside **Open full logs** (no CLI command or raw JSON dump link, and
+writer status only when paused or unavailable).
 Inside the compact popover minibrowser, a single row of color-coded multi-select filter
 chips (`API`, `Git Sync`, `Local`, rendered through `metabrowser.filterControls`,
 defaulting to `API` + `Git Sync` active and never allowing zero active categories)
@@ -3568,8 +3569,9 @@ table without coordinating.
 
 The semantic table is the source of exact values, and a compact summary above it is what
 a folder shows first: in the manner of GitHub’s Languages box, a legend of the largest
-families under the population bars, each a dot in its color as tall as the tracks above
-it, its bold name, and its muted share, with one neutral **Other** for the rest.
+families under the population bars, each a square swatch
+([Color Swatches](#color-swatches)) in its color as tall as the tracks above it, its
+bold name, and its muted share, with one neutral **Other** for the rest.
 Which families it names is data, decided on the route by `file_type_legend.py`, whose
 docstring has the rule: the largest families, at most `LEGEND_TYPE_LIMIT`, that are at
 least `LEGEND_MINIMUM_SHARE_PERCENT` of the population, the share below which the table
@@ -3579,20 +3581,19 @@ Nine families and Other are never taken for one another by color: every family h
 color of its own, `MINIMUM_HOUSE_DELTA_E` or more from every other in both themes
 (`devtools/check_file_type_colors.py`), Other’s neutral is several times that from every
 family (`OTHER_CLEARANCE_FLOORS`, in
-`test_other_is_clear_of_every_family_in_both_themes`), and the name beside each dot says
-what the dot’s color does not.
+`test_other_is_clear_of_every_family_in_both_themes`), and the name beside each swatch
+says what the swatch’s color does not.
 A caption naming the population labels the legend and the table for assistive technology
-only.
-Legend items wrap whole: in a pane too narrow for a line of them a dot never ends a
-line with its name on the next, no entry is cut or clipped, and they read in order down
-the lines (`tests/test_overview_label_column_chrome.py`). In the Overview’s wide band,
-where an expanded README’s table of contents becomes a rail, the legend leaves its place
-under the bars for that rail’s track beside File Overview, KPress’s 3rem gap past the
-card and its 15rem width, from the section’s top, one entry to a line with its share at
-the line’s end (`.file-overview-body`, `overview.css`). Inside the track it takes the
-table of contents’ own inset, so the two read as one column: each dot sits on the line
-of the contents’ entry marks, each name starts where a level-1 entry’s text does at any
-root font size, and each share ends where the entries do
+only. Legend items wrap whole: in a pane too narrow for a line of them a swatch never
+ends a line with its name on the next, no entry is cut or clipped, and they read in
+order down the lines (`tests/test_overview_label_column_chrome.py`). In the Overview’s
+wide band, where an expanded README’s table of contents becomes a rail, the legend
+leaves its place under the bars for that rail’s track beside File Overview, KPress’s
+3rem gap past the card and its 15rem width, from the section’s top, one entry to a line
+with its share at the line’s end (`.file-overview-body`, `overview.css`). Inside the
+track it takes the table of contents’ own inset, so the two read as one column: each
+swatch sits on the line of the contents’ entry marks, each name starts where a level-1
+entry’s text does at any root font size, and each share ends where the entries do
 (`tests/test_overview_readme_toc_chrome.py`; `tests/test_kpress_dependency_contract.py`
 pins the KPress values the rail copies).
 The switch follows the pane’s width alone, by the same container query, so in narrower
@@ -3663,14 +3664,14 @@ The hover marks what its handle names.
 A segment names one value, its family’s share of its row, so pointing at it marks that
 segment alone: its tooltip describes that value, and lifting the family’s other marks
 would say it describes them too.
-A family’s legend entry, its dot and its words, names the family, so pointing at it
+A family’s legend entry, its swatch and its words, names the family, so pointing at it
 marks every mark of the family on screen: its segment in each tally row that has one,
 Files, Ignored, and Total, and, while Details is open, its own row’s bar there, not its
 extensions’ rows, which are its parts and other values.
 Details opened or closed under a pointer still on an entry, as a key can, marks or
 unmarks that row as it appears or goes.
 Either way the family’s entry is marked too, so the key answers with what it keys: its
-dot lifts and shimmers as the marks do, and its name takes the family’s ink, the
+swatch lifts and shimmers as the marks do, and its name takes the family’s ink, the
 family’s color mixed toward the text ink by `--mb-distribution-ink-share`, which keeps
 4.5:1 for every family on both pages where the family’s own color would not
 (`test_a_hovered_legend_entrys_ink_reads_for_every_family`). Nothing in the entry moves
@@ -5568,6 +5569,39 @@ Charts must include text labels and usable summaries.
 Color alone cannot distinguish series, thresholds, or success and failure.
 Destroy SDK-created Chart.js instances when their view is disposed so their theme
 subscription is also released.
+
+### Color Swatches
+
+Every data-series, chart, and legend color swatch is a square, keyed to one
+corner-radius token (`--swatch-radius`, aliased to `--radius-chrome`) and one default
+square dimension (`--swatch-size`) in `static/styles.css`. That single shape covers the
+stacked commit legend (`.pulse-commit-swatch` for `Added`, `Removed`, and `Merge` on
+Overview and Pulse), the file-type distribution legend
+(`.file-type-summary-legend-swatch` on File Overview and Treemap, sized to
+`--mb-distribution-track-height` so each swatch matches the bar it keys), the Cloud
+Status activity-meter legend (`.network-status-swatch` for `Local`, `Remote API`, and
+`Error`), and Chart.js canvas legends in `static/charts.js` (equal `boxWidth` and
+`boxHeight`, never circular point styles).
+Hover shimmers on swatches inherit `border-radius` so the highlight follows the square
+edge cleanly.
+
+Circles (`--radius-circle` and SVG `<circle>` vertices) are reserved for semantically
+circular UI elements and never key a data-series color:
+
+- **User and actor avatars** (`.actor-avatar`, `.github-assignee-avatar`);
+- **Commit and timeline graph vertices** (commit-graph lane circles in
+  `static/git-graph.js` and `.github-pull-commit::after` on pull request timelines);
+- **Rotating progress and live-activity spinners** (`.spinner`,
+  `.index-progress-spinner`, `.file-active .tree-item-activity`);
+- **Circular control chrome** (`.table-chip-remove` inside pill-shaped table filter
+  chips and `.tree-folder > .tree-toggle`).
+
+`test_color_swatches_are_square_through_one_radius_token` in
+`tests/test_design_vocabulary.py` enforces `--swatch-radius` and `forced-colors`
+visibility across every host and built-in plugin stylesheet and rejects circular radii
+on swatch and legend subjects; `tests/test_chart_theme_behavior_js.py`
+(`tests/dom/chart-theme-behavior.js`) pins square Chart.js legend boxes on the runtime
+chart configuration.
 
 ### Timelines Name Their Unit and Increments
 
