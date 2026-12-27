@@ -48,6 +48,7 @@ import time
 import weakref
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Final, Literal
 
 from metabrowser import event_log
@@ -421,25 +422,36 @@ def _offline_status(path: str, *, manual: bool) -> GithubStatus:
     )
 
 
-def _offline_mode_state() -> tuple[bool, bool, int]:
+def _offline_mode_state() -> tuple[bool, bool, int, int]:
     manual = is_manual_offline()
     coord = current_connectivity()
     if coord is None:
-        return (manual, False, 0)
+        return (manual, False, 0, 0)
     host = coord.host_state(GITHUB_API_HOST)
-    coord_offline = host.state in {"offline", "manual_offline"}
-    return (manual or coord.manual_offline, coord_offline, host.recovery_epoch)
+    manual_active = manual or coord.manual_offline or host.state == "manual_offline"
+    auto_deferred = (
+        not manual_active
+        and host.state == "offline"
+        and host.next_probe_at is not None
+        and coord.now_epoch() < host.next_probe_at
+    )
+    return (manual_active, auto_deferred, host.recovery_epoch, host.consecutive_failures)
 
 
-async def _check() -> GithubStatus:
-    """Run ``gh auth status`` once and type what it says (local-only when offline)."""
+async def _check(*, retry: bool = False, canary_claimed: bool = False) -> GithubStatus:
+    """Run ``gh auth status`` once and type what it says (local-only when deferred)."""
 
     path = gh_executable()
     if path is None:
         return _refused(None, GhUnavailableError())
-    manual, coord_offline, _epoch = _offline_mode_state()
-    if manual or coord_offline:
-        return _offline_status(path, manual=manual)
+    if is_manual_offline():
+        return _offline_status(path, manual=True)
+    if not canary_claimed:
+        coord = current_connectivity()
+        if coord is not None:
+            deferred = coord.should_defer(GITHUB_API_HOST, retry=retry)
+            if deferred is not None:
+                return _offline_status(path, manual=deferred.state == "manual_offline")
     try:
         account = await gh_active_account(timeout_s=GH_STATUS_TIMEOUT_S)
     except GhError as exc:
@@ -522,16 +534,25 @@ async def _once[T](key: _FlightKey, run: Callable[[], Coroutine[Any, Any, T]]) -
             del tasks[key]
 
 
-async def _sign_in() -> GithubStatus:
+async def _sign_in(*, retry: bool = False, canary_claimed: bool = False) -> GithubStatus:
     global _kept
     key = _key()
     kept = _kept
-    if kept is not None and kept.key == key and time.monotonic() - kept.at < GH_STATUS_TTL_S:
+    if (
+        not retry
+        and not canary_claimed
+        and kept is not None
+        and kept.key == key
+        and time.monotonic() - kept.at < GH_STATUS_TTL_S
+    ):
         return kept.status
     generation = _generation
-    status = await _once(("auth", generation, *key), _check)
+    status = await _once(
+        ("auth", generation, retry, canary_claimed, *key),
+        partial(_check, retry=retry, canary_claimed=canary_claimed),
+    )
     if generation == _generation:
-        _kept = _Kept(key, time.monotonic(), status)
+        _kept = _Kept(_key(), time.monotonic(), status)
     return status
 
 
@@ -553,15 +574,20 @@ async def _version(path: str) -> str | None:
     return version
 
 
-async def github_status(*, version: bool = True) -> GithubStatus:
+async def github_status(
+    *, version: bool = True, retry: bool = False, canary_claimed: bool = False
+) -> GithubStatus:
     """The GitHub status check, from a fresh kept answer or one run of ``gh``.
 
     With *version*, ``gh --version`` is read too, which only the reports need; the checks
     before work leave it out, so they run gh once. A version older than
     :data:`GH_MINIMUM` makes the answer ``gh_too_old`` whatever ``gh auth status`` said.
+    *retry* bypasses auto-detected offline backoff (still honoring explicit manual
+    offline). *canary_claimed* tells the check that its caller already claimed a
+    half-open canary slot on :class:`~metabrowser.connectivity.ConnectivityCoordinator`.
     """
 
-    status = await _sign_in()
+    status = await _sign_in(retry=retry, canary_claimed=canary_claimed)
     if not version or status.gh_path is None:
         return status
     found = await _version(status.gh_path)

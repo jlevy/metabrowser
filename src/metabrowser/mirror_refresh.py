@@ -77,7 +77,17 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, Protocol, TypedDict, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Final,
+    Literal,
+    Protocol,
+    TypedDict,
+    cast,
+    runtime_checkable,
+)
 
 from metabrowser import event_log
 from metabrowser.connectivity import (
@@ -88,6 +98,7 @@ from metabrowser.connectivity import (
     host_port_from_url,
     is_manual_offline,
     jittered_backoff,
+    with_explicit_refresh_retry,
 )
 from metabrowser.git.process import GIT_ACQUISITION_TIMEOUT_S
 from metabrowser.network_cause import NetworkCause, classify
@@ -361,6 +372,10 @@ type RefKind = Literal["branch", "tag", "remote"]
 class OriginProbeError(Exception):
     """The origin could not be asked where a branch is; nothing was learned or changed."""
 
+    def __init__(self, message: str = "", *, connectivity_recorded: bool = False) -> None:
+        super().__init__(message)
+        self.connectivity_recorded: bool = connectivity_recorded
+
 
 @dataclass(frozen=True, slots=True)
 class MirrorRef:
@@ -411,6 +426,7 @@ class RefreshResult:
     outcome: str
     at: str
     swept: tuple[str, ...] = ()
+    connectivity_recorded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -557,6 +573,17 @@ class CompanionRefresh(Protocol):
         that joins while it runs is there when it looks again.
         """
         ...
+
+
+@runtime_checkable
+class _SlotFactoryCompanion(Protocol):
+    """Optional protocol for companions that acquire Tier 3 network slots per network call."""
+
+    async def refresh_with_slot(
+        self,
+        asks: AbstractSet[RefreshAsk],
+        slot_factory: Callable[[], contextlib.AbstractAsyncContextManager[object]] | None,
+    ) -> None: ...
 
 
 class PullRequestSet(Protocol):
@@ -1795,7 +1822,11 @@ class StoreSession:
             self._probe_failed_wall = self._wall_time()
             coord = self._coord()
             host = self._origin_host()
-            if coord is not None and host is not None:
+            if (
+                coord is not None
+                and host is not None
+                and not getattr(exc, "connectivity_recorded", False)
+            ):
                 cause_exc = exc.__cause__
                 detail = str(getattr(cause_exc, "stderr_summary", "") or cause_exc or "")
                 cause = classify(detail) if detail else None
@@ -1893,7 +1924,9 @@ class StoreSession:
         if coord is not None:
 
             def _on_connectivity(event: ConnectivityEvent) -> None:
-                if event.kind not in {"recovered", "wake", "manual_offline", "hint"}:
+                if event.kind not in {"recovered", "wake", "manual_offline"}:
+                    return
+                if event.kind == "manual_offline" and event.state == "manual_offline":
                     return
                 if not loop.is_closed():
                     with contextlib.suppress(RuntimeError):
@@ -1981,8 +2014,10 @@ class StoreSession:
                 if self._follow_elsewhere:
                     baseline = await self._read_baseline()
                 started = _monotonic()
+                retry_refresh = not idle() and not self._quiet_fetch
                 try:
-                    result = await self.mirror.refresh()
+                    with with_explicit_refresh_retry(retry_refresh):
+                        result = await self.mirror.refresh()
                 finally:
                     span.set(refresh_duration_ms=round((_monotonic() - started) * 1000))
         except asyncio.CancelledError:
@@ -2027,7 +2062,7 @@ class StoreSession:
             self._record_failure_hold(now_mono)
             # The fetch a probe started did not run, so it holds no probe of that tip.
             self._probe_fetched = None
-            if coord is not None and host is not None:
+            if coord is not None and host is not None and not result.connectivity_recorded:
                 cause = _OUTCOME_CAUSE.get(result.outcome)
                 if cause is not None:
                     coord.record_failure(host, cause)
@@ -2533,20 +2568,32 @@ class MirrorSession(StoreSession):
 
         outcome: str | None = None
         try:
-            # A background job takes no network slot; one promoted while it waited takes one
-            # as any reader's does, since the slot is asked for once the turn has come.
-            async with (
-                self._store_turn(
-                    lambda: number == self._pull_request,
-                    background=background,
-                    preempt=partial(self._coordinator.cancel, key),
-                ),
-                contextlib.nullcontext() if background() else self._coordinator.slot(),
+            # A background job takes no network slot; a foreground job passes
+            # ``coordinator.slot`` as ``slot_factory`` when supported so cross-process
+            # flock waits release Tier 3 ``NetworkSlots`` (D3, R10).
+            async with self._store_turn(
+                lambda: number == self._pull_request,
+                background=background,
+                preempt=partial(self._coordinator.cancel, key),
             ):
                 # Asked for here, not when the job was started: a job waiting its turn
                 # holds nothing the set's bound could drop.
                 companion = await pulls.companion(number)
-                await companion.refresh(self._coordinator.asks(key))
+                asks = self._coordinator.asks(key)
+
+                def foreground_slot() -> contextlib.AbstractAsyncContextManager[object]:
+                    if asks & {"page", "record"} or getattr(companion, "recovery_pending", False):
+                        return self._coordinator.selected_slot()
+                    return self._coordinator.slot()
+
+                if isinstance(companion, _SlotFactoryCompanion):
+                    await companion.refresh_with_slot(
+                        asks,
+                        None if background() else foreground_slot,
+                    )
+                else:
+                    async with contextlib.nullcontext() if background() else foreground_slot():
+                        await companion.refresh(asks)
                 outcome = await _companion_outcome(companion)
         except asyncio.CancelledError:
             raise

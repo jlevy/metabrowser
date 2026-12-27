@@ -40,6 +40,7 @@ signed-in account and ``reader`` is always ``gh:<login>``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -147,6 +148,7 @@ from metabrowser.cache.pull_refs import (
     BaseUncertainError,
     PullEndpoints,
     PullRefError,
+    SlotFactory,
     comparison_endpoints,
     deepen_until_certain,
     fetch_pull_head,
@@ -933,6 +935,7 @@ async def _with_comparison(
     exact_base: bool = False,
     published_records: list[PullRecord] | None = None,
     optional: bool = False,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord:
     """Compute Files changed and write the record.
 
@@ -966,6 +969,7 @@ async def _with_comparison(
             base_sha=pull.base.sha,
             base_branch=pull.base.ref,
             open_pull=pull.state == "open" and not exact_base,
+            slot_factory=slot_factory,
         )
     except BaseUncertainError as uncertain:
         if optional:
@@ -982,6 +986,7 @@ async def _with_comparison(
                 head=pull.head.sha,
                 base_branch=pull.base.ref,
                 uncertain=uncertain,
+                slot_factory=slot_factory,
             )
         except PullRefError as exc:
             # Why it could not be settled goes to the log. What the reader needs is that
@@ -1012,6 +1017,7 @@ async def prepare_pull_comparison(
     record: PullRecord,
     *,
     optional: bool = False,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord | None:
     """Prepare the cached observation without repeating its GitHub metadata reads.
 
@@ -1028,6 +1034,7 @@ async def prepare_pull_comparison(
                 published,
                 record.number,
                 expected_head=pull.head.sha,
+                slot_factory=slot_factory,
             )
             if fetched != pull.head.sha:
                 return None
@@ -1037,6 +1044,7 @@ async def prepare_pull_comparison(
             expected=record,
             exact_base=True,
             optional=optional,
+            slot_factory=slot_factory,
         )
     except PullRefError as exc:
         raise _fetch_failure(exc) from exc
@@ -1052,33 +1060,38 @@ async def _refresh(
     on_core: Callable[[PullRequest | None, str | None], Awaitable[None]] | None = None,
     observe_reader: Callable[[str], None] | None = None,
     published_records: list[PullRecord] | None = None,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord:
     owner, repo = _owner_and_repo(published)
+    make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
     # An existing full record always retains the original two-check refresh path.
     progress = on_core if not isinstance(cached, PullRecord) else None
     for attempt in range(_READ_ATTEMPTS):
         if progress is not None:
             await progress(None, None)
-        login = await active_account()
-        reader = f"gh:{login}"
-        if observe_reader is not None:
-            observe_reader(reader)
-        previous = cached if isinstance(cached, PullRecord) and cached.reader == reader else None
+        async with make_slot():
+            login = await active_account()
+            reader = f"gh:{login}"
+            if observe_reader is not None:
+                observe_reader(reader)
+            previous = (
+                cached if isinstance(cached, PullRecord) and cached.reader == reader else None
+            )
 
-        async def core_ready(pull: PullRequest, selected_reader: str = reader) -> None:
-            if progress is not None:
-                await progress(pull, selected_reader)
+            async def core_ready(pull: PullRequest, selected_reader: str = reader) -> None:
+                if progress is not None:
+                    await progress(pull, selected_reader)
 
-        record = await _read_api(
-            owner,
-            repo,
-            number,
-            previous=previous,
-            reader=reader,
-            on_core=core_ready if progress is not None else None,
-            observe_reader=observe_reader,
-        )
-        final_login = await active_account()
+            record = await _read_api(
+                owner,
+                repo,
+                number,
+                previous=previous,
+                reader=reader,
+                on_core=core_ready if progress is not None else None,
+                observe_reader=observe_reader,
+            )
+            final_login = await active_account()
         if observe_reader is not None:
             observe_reader(f"gh:{final_login}")
         if final_login != login:
@@ -1095,7 +1108,10 @@ async def _refresh(
         pull = record.pull
         try:
             fetched = await fetch_pull_head(
-                published, number, base_branch=pull.base.ref if pull.state == "open" else None
+                published,
+                number,
+                base_branch=pull.base.ref if pull.state == "open" else None,
+                slot_factory=slot_factory,
             )
         except PullRefError as exc:
             raise _fetch_failure(exc) from exc
@@ -1108,13 +1124,21 @@ async def _refresh(
                 "head_mismatch", "its head kept moving while it was read; open it again"
             )
         return await _with_comparison(
-            published, record, expected=cached, published_records=published_records
+            published,
+            record,
+            expected=cached,
+            published_records=published_records,
+            slot_factory=slot_factory,
         )
     raise AssertionError("unreachable")
 
 
 async def _recover_comparison(
-    published: PublishedSource, number: int, pair: tuple[str, str] | None
+    published: PublishedSource,
+    number: int,
+    pair: tuple[str, str] | None,
+    *,
+    slot_factory: SlotFactory | None = None,
 ) -> None:
     """An explicit retry's displayed selection, or the cached selection for number-only retry."""
     from metabrowser.builtin_plugins.github.pull_manifest import invalidate_pull_manifest
@@ -1146,7 +1170,7 @@ async def _recover_comparison(
                 "cache_unwritable", "the comparison cache could not discard damaged metadata"
             ) from exc
     try:
-        await recover_comparison_objects(published, pair)
+        await recover_comparison_objects(published, pair, slot_factory=slot_factory)
     except PullRefError as exc:
         state: PullDataState
         match exc.state:
@@ -1170,6 +1194,7 @@ async def refresh_pull_request(
     on_core: Callable[[PullRequest | None, str | None], Awaitable[None]] | None = None,
     observe_reader: Callable[[str], None] | None = None,
     adopt_current: bool = False,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord:
     """Read pull request *number* of *published* from GitHub and cache it; see the module.
 
@@ -1199,7 +1224,9 @@ async def refresh_pull_request(
                 read_pull_record, published.home, published.slug, number
             )
             if recover and not isinstance(published, ListedRepository):
-                await _recover_comparison(published, number, recovery_pair)
+                await _recover_comparison(
+                    published, number, recovery_pair, slot_factory=slot_factory
+                )
             started_ns = monotonic_ns()
             answers, measurement = begin_counting()
             try:
@@ -1210,6 +1237,7 @@ async def refresh_pull_request(
                     on_core=on_core,
                     observe_reader=observe_reader,
                     published_records=published_records,
+                    slot_factory=slot_factory,
                 )
             finally:
                 finish_counting(measurement)
@@ -1263,14 +1291,19 @@ async def refresh_pull_request(
         # The prefetch's records, which nobody is looking at, leave it to the page's read:
         # their caps are priced without it (``POINTS_PER_RECORD`` in pull_prefetch.py).
         owner, repo = _owner_and_repo(published)
-        await keep_pull_status(
-            published, owner, repo, number, reader=record.reader, now=lambda: utc_now()
-        )
+        make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
+        async with make_slot():
+            await keep_pull_status(
+                published, owner, repo, number, reader=record.reader, now=lambda: utc_now()
+            )
     return record
 
 
 async def refresh_pull_status(
-    published: PublishedSource | ListedRepository, number: int
+    published: PublishedSource | ListedRepository,
+    number: int,
+    *,
+    slot_factory: SlotFactory | None = None,
 ) -> PullStatus | None:
     """Read pull request *number*'s operational status alone and keep it; the status, or ``None``.
 
@@ -1289,22 +1322,24 @@ async def refresh_pull_status(
 
     owner, repo = _owner_and_repo(published)
     started = utc_now()
-    try:
-        login = await active_account()
-    except PullDataError as exc:
-        await keep_status_failure(
-            published, owner, repo, number, exc, now=lambda: utc_now(), started=started
+    make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
+    async with make_slot():
+        try:
+            login = await active_account()
+        except PullDataError as exc:
+            await keep_status_failure(
+                published, owner, repo, number, exc, now=lambda: utc_now(), started=started
+            )
+            return None
+        return await keep_pull_status(
+            published,
+            owner,
+            repo,
+            number,
+            reader=f"gh:{login}",
+            now=lambda: utc_now(),
+            started=started,
         )
-        return None
-    return await keep_pull_status(
-        published,
-        owner,
-        repo,
-        number,
-        reader=f"gh:{login}",
-        now=lambda: utc_now(),
-        started=started,
-    )
 
 
 # ── Probing ────────────────────────────────────────────────────

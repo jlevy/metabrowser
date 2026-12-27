@@ -1114,8 +1114,9 @@ async def _prepare_foreground(
         # The request raced an idle job's publication, or another server's.
         return "done"
     try:
-        async with coordinator.slot():
-            prepared = await pulls.prepare_pull_comparison(published, record)
+        prepared = await pulls.prepare_pull_comparison(
+            published, record, slot_factory=coordinator.slot
+        )
     except pulls.PullObservationSuperseded as exc:
         _adopt(companion, exc.current)
         return "done" if exc.current.comparison is not None else "refresh_metadata"
@@ -1163,10 +1164,11 @@ async def _run_foreground(
             idle = None
         if prepared == "done" and not companion.recovery_pending:
             return False
-        # A background refresh takes no network slot; a promoted one is a reader's.
-        slot = contextlib.nullcontext() if key in state.background else coordinator.slot()
-        async with slot:
-            await companion.refresh(coordinator.asks(key))
+        # A background refresh takes no network slot; a promoted foreground one acquires
+        # a selected slot per network call via ``slot_factory`` so cross-process flock waits
+        # stay slot-free and background work cannot overtake visible reads.
+        slot_factory = None if key in state.background else coordinator.selected_slot
+        await companion.refresh_with_slot(coordinator.asks(key), slot_factory)
         return key in _COMPARISON_WANTED and state.pulls.git_dir is None
 
 

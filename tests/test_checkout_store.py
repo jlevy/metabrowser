@@ -1435,3 +1435,82 @@ def test_r7_sleep_wake_clears_checkout_store_backoff_and_offline_adopts_cached_r
             # Refresh while manual_offline starts nothing.
             r = _post(client, "/api/source/refresh")
             assert r.status_code == 200 and r.json()["refresh"] == "not_due"
+
+
+def test_a8_checkout_store_ignores_offline_hint_and_avoids_double_record_failure(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A8: CheckoutStore wakes only on recovery events (not hint='offline') and never
+    double-records coord.record_failure() on a pre-connect deferred CheckoutStoreError."""
+
+    from datetime import UTC, datetime
+
+    from metabrowser.cache import acquire
+    from metabrowser.cache.urls import GitSource
+    from metabrowser.checkout_store import CheckoutStore, CheckoutStoreError
+    from metabrowser.connectivity import ConnectivityCoordinator
+    from metabrowser.mirror_refresh import RefreshCoordinator
+    from tests.fault_injector import DualClock
+
+    clock = DualClock(start_wall=datetime(2026, 12, 25, 12, 0, tzinfo=UTC), start_monotonic=500.0)
+    coord = ConnectivityCoordinator(
+        manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+    )
+    https_source = GitSource(
+        transport="https", form="url", normalized="https://github.com/octo/demo"
+    )
+    monkeypatch.setattr(acquire, "remote_url_for", lambda _s: "https://github.com/octo/demo")
+
+    acquires = 0
+
+    async def fail_deferred(*_a: Any, **_kw: Any) -> Any:
+        nonlocal acquires
+        acquires += 1
+        raise CheckoutStoreError(
+            "network_error",
+            "origin is unreachable",
+            remote_state="network_unreachable",
+            cause="dns_failed",
+            connectivity_recorded=True,
+        )
+
+    monkeypatch.setattr(checkout_store, "acquire_checkout_store", fail_deferred)
+
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator()
+        store = CheckoutStore(folder.checkout, coordinator, serving=True, connectivity=coord)
+        try:
+            await store.open()
+            assert store._origin is not None  # pyright: ignore[reportPrivateUsage]
+            store._origin = checkout_store._Origin(  # pyright: ignore[reportPrivateUsage]
+                source=https_source,
+                home=folder.home,
+                address="https://github.com/octo/demo",
+                absent=None,
+            )
+            # 1. Start with hint="offline" -> _subscribe_connectivity ignores hint="offline",
+            # and _keep_fresh defers without starting any doomed acquisition.
+            coord.apply_hint(hint="offline")
+            store._subscribe_connectivity()  # pyright: ignore[reportPrivateUsage]
+            task = asyncio.create_task(store._keep_fresh())  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.05)
+            coord.apply_hint(hint="offline")
+            await asyncio.sleep(0.05)
+            assert acquires == 0
+            assert coord.host_state("github.com").consecutive_failures == 0
+
+            # 2. Direct _acquire() on a pre-connect deferred error (connectivity_recorded=True)
+            # does NOT double-increment consecutive_failures in ConnectivityCoordinator.
+            coord.record_failure("github.com", "dns_failed")
+            assert coord.host_state("github.com").consecutive_failures == 1
+            await store._acquire(https_source, folder.home)  # pyright: ignore[reportPrivateUsage]
+            assert acquires == 1
+            assert coord.host_state("github.com").consecutive_failures == 1
+
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        finally:
+            await store.aclose()
+            await coordinator.aclose()
+
+    asyncio.run(scenario())

@@ -6372,6 +6372,15 @@
         }
         const source = /** @type {ConnectivityProjectionSource} */ (proj.source);
         source.onConnectivityChange?.(online, proj.refs > 0);
+        if (
+          online &&
+          proj.refs > 0 &&
+          !proj.inFlight &&
+          trackedWork(proj) === 0 &&
+          proj.value === undefined
+        ) {
+          void runProjection(proj, false).catch(() => {});
+        }
       }
     }
 
@@ -6805,6 +6814,50 @@
     const hold = readRefreshHold(/** @type {Record<string, unknown>} */ (snapshot).hold);
     const lifted = hold?.retry_at != null && Date.parse(hold.retry_at) <= nowMs;
     return (hold !== null && !lifted) || refreshPaused(snapshot);
+  }
+
+  /**
+   * Whether *snapshot* carries a stale `backoff` hold from a `network_error` refresh that
+   * reconnect recovery (`onConnectivityChange(true)`) should clear immediately instead of
+   * waiting for the pre-reconnect backoff window (`retry_at`). Rate-limit, budget-floor,
+   * self-ceiling, and non-network backoff holds are never cleared here.
+   *
+   * @param {unknown} snapshot
+   * @returns {boolean}
+   */
+  function hasNetworkErrorBackoffHold(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") {
+      return false;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (snapshot);
+    const hold = readRefreshHold(rec.hold);
+    if (hold === null || hold.reason !== "backoff") {
+      return false;
+    }
+    const lastRefresh =
+      rec.last_refresh && typeof rec.last_refresh === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+        : null;
+    return lastRefresh?.outcome === "network_error";
+  }
+
+  /**
+   * Return *snapshot* with a stale `network_error` backoff `hold` cleared, leaving all
+   * other holds (`rate_limit`, `budget_floor`, `self_ceiling`, non-network `backoff`)
+   * untouched.
+   *
+   * @template T
+   * @param {T} snapshot
+   * @returns {T}
+   */
+  function clearNetworkErrorBackoffHold(snapshot) {
+    if (!hasNetworkErrorBackoffHold(snapshot)) {
+      return snapshot;
+    }
+    return /** @type {T} */ ({
+      .../** @type {Record<string, unknown>} */ (snapshot),
+      hold: null,
+    });
   }
 
   /**
@@ -7242,6 +7295,44 @@
           typeof error === "object" &&
           "name" in error &&
           /** @type {{name?: unknown}} */ (error).name === "AbortError",
+      );
+    }
+
+    /**
+     * Re-run a projection's `read()` on connectivity recovery when an initial GET failed
+     * before any snapshot landed (`lastSnapshot === null`), forwarding the result or error
+     * into *controls*.
+     *
+     * @param {ConnectivityProjectionSource} source
+     * @param {MetabrowserProjectionControls | undefined} controls
+     * @param {() => boolean} isDisposed
+     */
+    function recoverInitialRead(source, controls, isDisposed) {
+      trackWork(
+        controls,
+        Promise.resolve()
+          .then(() => source.read())
+          .then(
+            /** @param {unknown} snapshot */
+            (snapshot) => {
+              if (isDisposed() || snapshot === undefined) {
+                return;
+              }
+              const isRefreshing =
+                snapshot &&
+                typeof snapshot === "object" &&
+                /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+              controls?.update(snapshot, {
+                freshness: isRefreshing ? "refreshing" : "current",
+              });
+            },
+            /** @param {unknown} error */
+            (error) => {
+              if (!isDisposed() && !isAbortErr(error)) {
+                controls?.fail?.(error, { freshness: "error" });
+              }
+            },
+          ),
       );
     }
 
@@ -8166,7 +8257,14 @@
             return;
           }
           standingAsk.forget();
+          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
           if (!active || disposed) {
+            return;
+          }
+          if (lastSnapshot === null) {
+            if (activeController === null) {
+              recoverInitialRead(source, controls, () => disposed);
+            }
             return;
           }
           const refreshing =
@@ -9217,7 +9315,14 @@
             return;
           }
           standingAsk.forget();
+          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
           if (!active || disposed) {
+            return;
+          }
+          if (lastSnapshot === null) {
+            if (activeController === null) {
+              recoverInitialRead(source, controls, () => disposed);
+            }
             return;
           }
           const refreshing =
@@ -10016,7 +10121,14 @@
           }
           standingAsk.forget();
           autoRefreshWasSpeculative = false;
+          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
           if (!active || disposed) {
+            return;
+          }
+          if (lastSnapshot === null) {
+            if (activeController === null) {
+              recoverInitialRead(source, controls, () => disposed);
+            }
             return;
           }
           const refreshing =
@@ -10757,7 +10869,14 @@
           }
           standingAsk.forget();
           autoRefreshWasSpeculative = false;
+          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
           if (!active || disposed) {
+            return;
+          }
+          if (lastSnapshot === null) {
+            if (activeController === null) {
+              recoverInitialRead(source, controls, () => disposed);
+            }
             return;
           }
           if (lastSnapshot?.refreshing === true) {

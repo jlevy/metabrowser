@@ -954,9 +954,12 @@ def _start_due(
     )
     if trigger is None:
         return None
-    # Capture triggers present before the scan starts and clear ONLY after a successful
-    # walk so offline/502 failures never permanently drop pending triggers (R25).
+    # Consume triggers present before the scan starts so fresh triggers arriving while
+    # ``run_scan()`` is in flight stay pending for a follow-up walk; ``_scan_job``
+    # restores ``consumed_pending`` whenever the walk defers, fails, or is cancelled (R25).
     consumed_pending = frozenset(scan.pending) if trigger != "settle" else frozenset()
+    if consumed_pending:
+        scan.pending.clear()
     work = partial(
         _scan_job,
         repository,
@@ -971,8 +974,16 @@ def _start_due(
     # A reader's Refresh serves the lane that asked; anything else reads every open pull
     # request's status on the scan's own clock, for no one page (:mod:`.gh_lanes`).
     lane = gh_lanes.current_lane() if trigger == "retry" else "background"
-    with gh_budget.readers_own() if retry else contextlib.nullcontext(), gh_lanes.serving(lane):
-        return coordinator.start(scan.key, work, network=False)
+    try:
+        with gh_budget.readers_own() if retry else contextlib.nullcontext(), gh_lanes.serving(lane):
+            started = coordinator.start(scan.key, work, network=False)
+    except Exception:
+        if consumed_pending:
+            scan.pending.update(consumed_pending)
+        raise
+    if started != "started" and consumed_pending:
+        scan.pending.update(consumed_pending)
+    return started
 
 
 def _look_due(
@@ -1035,20 +1046,24 @@ async def _scan_job(
     git_dir: Path | None,
     consumed_pending: frozenset[Literal["changed", "base_moved"]] = frozenset(),
 ) -> None:
-    if gh_budget.connectivity_defer(retry=trigger == "retry"):
-        return
-    tips = None if git_dir is None else partial(scan.mirror_tips, git_dir)
-    result = await run_scan(
-        repository,
-        trigger,
-        reader=reader,
-        previous=previous,
-        slot=coordinator.slot(),
-        tips=tips,
-        remember=scan.remember,
-    )
-    if trigger != "settle" and result.outcome == "succeeded" and consumed_pending:
-        scan.pending.difference_update(consumed_pending)
+    succeeded = False
+    try:
+        if gh_budget.connectivity_defer(retry=trigger == "retry"):
+            return
+        tips = None if git_dir is None else partial(scan.mirror_tips, git_dir)
+        result = await run_scan(
+            repository,
+            trigger,
+            reader=reader,
+            previous=previous,
+            slot=coordinator.slot(),
+            tips=tips,
+            remember=scan.remember,
+        )
+        succeeded = result.outcome == "succeeded"
+    finally:
+        if not succeeded and consumed_pending:
+            scan.pending.update(consumed_pending)
 
 
 __all__ = [

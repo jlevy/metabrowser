@@ -29,6 +29,7 @@ has a store treats a record explicitly marked no_store as stale whatever its age
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from metabrowser.builtin_plugins.github.pull_freshness import RecordFreshness
     from metabrowser.builtin_plugins.github.pull_status import PullStatus
     from metabrowser.cache.acquire import PublishedSource
+    from metabrowser.cache.pull_refs import SlotFactory
 
 log = logging.getLogger(__name__)
 
@@ -481,6 +483,9 @@ class ServedPull:
     # adopts it.
     full_read_at: str | None = field(default=None, repr=False)
     _full_attempt: datetime | None = field(default=None, repr=False)
+    # Active shared rate-limit deadline observed off-loop from ``rate-hold.json`` (R24).
+    _persisted_hold_until: str | None = field(default=None, repr=False)
+    _probe_failed_is_network: bool = field(default=False, repr=False)
 
     def note_comparison(self, pair: tuple[str, str], *, displayed: bool = False) -> None:
         """Remember a comparison this PR issued; metadata cannot evict the displayed pair."""
@@ -575,7 +580,14 @@ class ServedPull:
         unserved = self.without_store and not isinstance(self.published, ListedRepository)
         last = self.last
         held = self._held(now)
-        attempted_within = self._last_attempt is not None and now - self._last_attempt <= window
+        recovered_network = last is not None and gh_budget.network_error_recovered(
+            last["outcome"], last["at"]
+        )
+        attempted_within = (
+            self._last_attempt is not None
+            and now - self._last_attempt <= window
+            and not recovered_network
+        )
         # A probe found GitHub changed the pull request since this record: due until an
         # attempt follows.
         if (
@@ -602,7 +614,7 @@ class ServedPull:
             # refresh, which fetches the head into its store, has not been tried.
             return True
         spare = not self.below_floor(now)
-        return spare and (self._last_attempt is None or now - self._last_attempt > window)
+        return spare and not attempted_within
 
     def status_due(self, now: datetime) -> bool:
         """Whether a read of the status alone is due at *now* (:func:`.pulls.refresh_pull_status`).
@@ -633,16 +645,26 @@ class ServedPull:
         within = attempted is not None and now - attempted <= timedelta(seconds=FRESHNESS_WINDOW_S)
         return not within and not self.status_below_floor(now)
 
+    def note_persisted_hold(self, reset_at: str | None) -> None:
+        """Record the active shared persisted rate-limit deadline read off-loop."""
+
+        self._persisted_hold_until = reset_at
+
     def _held(self, now: datetime) -> bool:
         """Whether GitHub's rate limit holds an automatic read of this record at *now*."""
 
         last = self.last
+        persisted = self._persisted_hold_until
         return (
-            last is not None
-            and last["outcome"] == "rate_limited"
-            and last["reset_at"] is not None
-            and now < _parse_stamp(last["reset_at"])
-        ) or gh_budget.held_until(now) is not None
+            (
+                last is not None
+                and last["outcome"] == "rate_limited"
+                and last["reset_at"] is not None
+                and now < _parse_stamp(last["reset_at"])
+            )
+            or (persisted is not None and now < _parse_stamp(persisted))
+            or gh_budget.held_until(now) is not None
+        )
 
     def below_floor(self, now: datetime) -> bool:
         """Whether a budget a refresh spends is at or below the background floor at *now*.
@@ -718,6 +740,8 @@ class ServedPull:
         waits.
         """
 
+        if gh_budget.connectivity_would_defer(retry=False):
+            return None
         window = self.record_window(now)
         if (
             gh_budget.over_ceiling(now)
@@ -770,12 +794,20 @@ class ServedPull:
         """Whether the last refresh failed and was tried within a freshness window."""
 
         last = self.last
-        return (
-            last is not None
-            and last["outcome"] != "succeeded"
-            and self._last_attempt is not None
-            and now - self._last_attempt <= timedelta(seconds=FRESHNESS_WINDOW_S)
-        )
+        if last is None or last["outcome"] == "succeeded" or self._last_attempt is None:
+            return False
+        if gh_budget.network_error_recovered(last["outcome"], last["at"]):
+            return False
+        return now - self._last_attempt <= timedelta(seconds=FRESHNESS_WINDOW_S)
+
+    def _probe_failed_holds(self, now: datetime) -> bool:
+        if self._probe_failed is None:
+            return False
+        if self._probe_failed_is_network and gh_budget.network_error_recovered(
+            "network_error", _stamp(self._probe_failed)
+        ):
+            return False
+        return now - self._probe_failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
 
     def probe_due(self, now: datetime) -> bool:
         """Whether a probe of the record held may start at *now*.
@@ -789,14 +821,14 @@ class ServedPull:
         remembers this ask when it refuses it).
         """
 
-        window = timedelta(seconds=FRESHNESS_WINDOW_S)
         return not (
             self.fetched_at is None
             or self._refreshing
             or (self._probe_task is not None and not self._probe_task.done())
+            or gh_budget.connectivity_would_defer(retry=False)
             or self._held(now)
             or self._failed_recently(now)
-            or (self._probe_failed is not None and now - self._probe_failed <= window)
+            or self._probe_failed_holds(now)
             or (
                 self._probe_attempt is not None
                 and now - self._probe_attempt
@@ -863,6 +895,8 @@ class ServedPull:
         self, record: PullRecord, status: PullStatus | None, probes: CheckProbes | None
     ) -> None:
         now = pulls.utc_now()
+        if gh_budget.connectivity_defer(retry=False) or self._held(now):
+            return
         self._probe_attempt = now
         # A pull request whose status has not settled its mergeability has the pull asked
         # too, for MERGEABLE_SETTLE_S from the first probe that found this head's unknown. A
@@ -920,6 +954,9 @@ class ServedPull:
             # where a raised error would answer each 5 s ask with a 500 and no backoff.
             if self.fetched_at == record.fetched_at:
                 self._probe_failed = now
+                self._probe_failed_is_network = (
+                    isinstance(exc, pulls.PullDataError) and exc.state == "network_error"
+                )
             if mergeability:
                 # A failed probe holds the next for longer than the settle wait lasts, and
                 # may not have reached the pull: the wait starts over when probes resume.
@@ -938,6 +975,7 @@ class ServedPull:
             # A newer record arrived while it ran; what it found is about the older one.
             return
         self._probe_failed = None
+        self._probe_failed_is_network = False
         self._probe_etags.update(found.etags)
         if found.outcome in ("unchanged", "checks_changed") and vouches:
             # The issue is as the record has it, so the record is GitHub's; a change a
@@ -986,6 +1024,7 @@ class ServedPull:
         self._probe_saw = self._probe_saw_at = None
         self._probe_saw_updated = None
         self._probe_failed = None
+        self._probe_failed_is_network = False
         # ``_checks_probe_attempt`` is kept: the checks probes keep their own cadence across
         # the records read meanwhile, rather than starting afresh after each one.
 
@@ -1088,8 +1127,25 @@ class ServedPull:
             self._full_waiter = None
         return True
 
+    async def refresh_with_slot(
+        self,
+        asks: AbstractSet[RefreshAsk],
+        slot_factory: SlotFactory | None,
+    ) -> None:
+        """Run :meth:`refresh` acquiring Tier 3 network slots via *slot_factory* per call."""
+
+        if type(self).refresh is _ORIGINAL_SERVED_PULL_REFRESH and "refresh" not in self.__dict__:
+            await self.refresh(asks, slot_factory=slot_factory)
+            return
+        async with slot_factory() if slot_factory is not None else contextlib.nullcontext():
+            await self.refresh(asks)
+
     async def refresh(
-        self, asks: AbstractSet[RefreshAsk], *, unattached: ListedRepository | None = None
+        self,
+        asks: AbstractSet[RefreshAsk],
+        *,
+        unattached: ListedRepository | None = None,
+        slot_factory: SlotFactory | None = None,
     ) -> None:
         """Read what *asks*, why its job was started or joined, need, consuming explicit
         recovery requests before the ordinary PR fetch.
@@ -1108,19 +1164,34 @@ class ServedPull:
         started = pulls.utc_now()
         self._refreshing = True
         try:
+            retry = bool(self._recoveries) or "record" in asks
+            persisted = await asyncio.to_thread(
+                gh_budget.read_persisted_rate_hold,
+                self.published.home,
+                self.published.slug,
+                now=started,
+            )
+            if persisted is not None:
+                self._persisted_hold_until = persisted.reset_at
             reads = self._reads(started, asks)
             if reads is None:
                 return
+            if gh_budget.connectivity_defer(retry=retry):
+                if self._recoveries:
+                    self._recoveries.clear()
+                return
             if reads == "status":
                 with gh_lanes.serving(self._lane(asks)):
-                    await self._refresh_status(started)
+                    await self._refresh_status(started, slot_factory=slot_factory)
                 if not self._recoveries and "record" not in asks:
                     return
                 # A reader's own refresh, or another ask for the record, joined while the
                 # status was read: it reads all.
                 started = pulls.utc_now()
             with gh_lanes.serving(self._lane(asks)):
-                await self._refresh_record(started, unattached=unattached)
+                await self._refresh_record(
+                    started, unattached=unattached, slot_factory=slot_factory
+                )
         finally:
             self.display_core = None
             self._clear_core_preview()
@@ -1170,7 +1241,9 @@ class ServedPull:
             return "status"
         return None
 
-    async def _refresh_status(self, started: datetime) -> None:
+    async def _refresh_status(
+        self, started: datetime, *, slot_factory: SlotFactory | None = None
+    ) -> None:
         """Read and keep the status alone; a failure is the status's, kept beside it.
 
         The read publishes no record, so one adopted while it ran (:meth:`saw_record`) is
@@ -1181,7 +1254,12 @@ class ServedPull:
         previous, self._status_attempt = self._status_attempt, started
         held = self.fetched_at
         try:
-            await pulls.refresh_pull_status(self.published, self.number)
+            if slot_factory is not None:
+                await pulls.refresh_pull_status(
+                    self.published, self.number, slot_factory=slot_factory
+                )
+            else:
+                await pulls.refresh_pull_status(self.published, self.number)
         except asyncio.CancelledError:
             self._status_attempt = previous
             raise
@@ -1192,7 +1270,11 @@ class ServedPull:
                 self.full_read_at = self.fetched_at
 
     async def _refresh_record(
-        self, started: datetime, *, unattached: ListedRepository | None = None
+        self,
+        started: datetime,
+        *,
+        unattached: ListedRepository | None = None,
+        slot_factory: SlotFactory | None = None,
     ) -> None:
         """Read the record, and its status after it, consuming each recovery request."""
 
@@ -1264,7 +1346,11 @@ class ServedPull:
                 progress = stage_core if self._core_requested and self.fetched_at is None else None
                 self._full_attempt = started
                 try:
-                    if progress is not None or self._source_pulls is not None:
+                    if (
+                        progress is not None
+                        or self._source_pulls is not None
+                        or slot_factory is not None
+                    ):
                         record = await pulls.refresh_pull_request(
                             published,
                             self.number,
@@ -1273,6 +1359,7 @@ class ServedPull:
                             on_core=progress,
                             observe_reader=observe_reader,
                             adopt_current=False,
+                            **({"slot_factory": slot_factory} if slot_factory is not None else {}),
                         )
                     else:
                         record = (
@@ -1333,6 +1420,9 @@ class ServedPull:
             raise
 
 
+_ORIGINAL_SERVED_PULL_REFRESH: Final = ServedPull.refresh
+
+
 def served_pull(published: PublishedSource | ListedRepository, number: int) -> ServedPull:
     """One pull request, knowing when its cached record was fetched, if it was.
 
@@ -1350,6 +1440,10 @@ def served_pull(published: PublishedSource | ListedRepository, number: int) -> S
     # How the status's last read ended, in any process, so a failing one waits its window.
     read = read_status_outcome(published.home, published.slug, number)
     status_attempt = None if read is None else _parse_stamp(read.at)
+    persisted = gh_budget.read_persisted_rate_hold(
+        published.home, published.slug, now=pulls.utc_now()
+    )
+    persisted_until = persisted.reset_at if persisted is not None else None
     if last is None:
         return ServedPull(
             published=published,
@@ -1358,6 +1452,7 @@ def served_pull(published: PublishedSource | ListedRepository, number: int) -> S
             without_store=without_store,
             _status_attempt=status_attempt,
             _issued=issued,
+            _persisted_hold_until=persisted_until,
         )
     return ServedPull(
         published=published,
@@ -1368,6 +1463,7 @@ def served_pull(published: PublishedSource | ListedRepository, number: int) -> S
         _last_attempt=_parse_stamp(last["at"]),
         _status_attempt=status_attempt,
         _issued=issued,
+        _persisted_hold_until=persisted_until,
     )
 
 

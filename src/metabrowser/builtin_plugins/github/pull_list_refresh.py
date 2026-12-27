@@ -85,6 +85,7 @@ from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, cut
 from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
@@ -376,6 +377,8 @@ def backfill_admitted() -> bool:
     hours.
     """
 
+    if gh_budget.connectivity_would_defer(retry=False):
+        return False
     return gh_budget.admission(("graphql",), now=pull_list.utc_now(), speculative=True).admitted
 
 
@@ -485,6 +488,7 @@ async def refresh_pull_list(
     reader: str | None = None
     last_refresh: PullRefreshStamp | None = None
     source_claimed = False
+    stopped_at_persisted_hold = False
     try:
         repository = await claim_source(repository)
         source_claimed = True
@@ -492,6 +496,21 @@ async def refresh_pull_list(
         await _write_catalog(repository, partial(bear_store, repository))
         await _stop_at_kept_catalog(repository)
         await _write_catalog(repository, partial(upgrade_catalog, repository))
+        if is_manual_offline():
+            raise PullDataError("network_error", "offline mode is active")
+        persisted_hold = await asyncio.to_thread(
+            gh_budget.read_persisted_rate_hold,
+            repository.home,
+            repository.slug,
+            now=pull_list.utc_now(),
+        )
+        if persisted_hold is not None:
+            stopped_at_persisted_hold = True
+            raise PullDataError(
+                "rate_limited",
+                "GitHub's API rate limit is exhausted",
+                reset_at=persisted_hold.reset_at,
+            )
         initial_retry = retry or (take_retry() if take_retry else False)
         if initial_retry:
             login = await active_account()
@@ -556,15 +575,29 @@ async def refresh_pull_list(
                     cursor = state.cursors[scan]
             try:
                 async with slot if slot is not None else contextlib.nullcontext():
+                    now_check = pull_list.utc_now()
                     last_refresh = await asyncio.to_thread(
                         read_list_refresh, repository.home, repository.slug, "all"
                     )
-                    if rate_limit_holds(last_refresh, now=pull_list.utc_now()):
+                    if rate_limit_holds(last_refresh, now=now_check):
                         assert last_refresh is not None
                         raise PullDataError(
                             "rate_limited",
                             "GitHub's API rate limit is exhausted",
                             reset_at=last_refresh.reset_at,
+                        )
+                    persisted_page_hold = await asyncio.to_thread(
+                        gh_budget.read_persisted_rate_hold,
+                        repository.home,
+                        repository.slug,
+                        now=now_check,
+                    )
+                    if persisted_page_hold is not None:
+                        stopped_at_persisted_hold = True
+                        raise PullDataError(
+                            "rate_limited",
+                            "GitHub's API rate limit is exhausted",
+                            reset_at=persisted_page_hold.reset_at,
                         )
                     if backfill and not backfill_admitted():
                         # Paused, not failed: the next ask resumes from the saved cursor.
@@ -723,6 +756,16 @@ async def refresh_pull_list(
             span.set(status=exc.__cause__.status)
         if failed.reset_at is not None:
             span.set(reset_at=failed.reset_at)
+        if outcome == "rate_limited" and source_claimed and not stopped_at_persisted_hold:
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="graphql",
+                reset_at=failed.reset_at,
+                observed_at=failed.at,
+                unknown_reset=exc.reset_at is None,
+            )
         await run_lock_section(
             partial(
                 write_list_refresh,

@@ -252,11 +252,21 @@ class RemoteAccessError(AcquisitionError):
     """Git could not reach or read an https origin; ``state`` names why.
 
     The message names the source URL and the state, never Git's own error text.
+    ``connectivity_recorded`` is true when :class:`~metabrowser.connectivity.ConnectivityCoordinator`
+    already recorded or deferred this failure so callers do not double-record it.
     """
 
-    def __init__(self, state: RemoteFailureState, source_url: str, *, detail: str = "") -> None:
+    def __init__(
+        self,
+        state: RemoteFailureState,
+        source_url: str,
+        *,
+        detail: str = "",
+        connectivity_recorded: bool = False,
+    ) -> None:
         super().__init__(describe_remote_failure(state, source_url, detail=detail))
         self.state: RemoteFailureState = state
+        self.connectivity_recorded: bool = connectivity_recorded
 
 
 class RepositoryTooLargeError(RemoteAccessError):
@@ -1274,6 +1284,7 @@ async def acquire_source(
                 "network_unreachable",
                 source.normalized,
                 detail="offline mode is active",
+                connectivity_recorded=True,
             )
         coord = current_connectivity()
         remote_url = remote_url_for(source)
@@ -1290,6 +1301,7 @@ async def acquire_source(
                     _remote_state_for_cause(status.cause),
                     source.normalized,
                     detail=detail,
+                    connectivity_recorded=True,
                 )
     lender = await _lender_for_miss(
         source, checkout, on_note, allow_clone_fallback=allow_clone_fallback

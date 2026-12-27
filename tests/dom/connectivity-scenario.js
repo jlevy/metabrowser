@@ -4678,7 +4678,7 @@ async function scenarioSseWatchdogWakeAndStreamRecovery() {
     },
     METABROWSER_SOURCE_KIND: "filesystem",
     METABROWSER_SETTINGS: {
-      sse_heartbeat_interval_ms: 15_000,
+      SSE_HEARTBEAT_INTERVAL_MS: 15_000,
       STATUS_REQUEST_TIMEOUT_MS: 10_000,
       INDEX_PROGRESS_POLL_MS: 1_000,
     },
@@ -4758,7 +4758,7 @@ async function scenarioSseWatchdogWakeAndStreamRecovery() {
       "_sseStateListeners",
     ].map((name) => liftDecl(new RegExp(`^var ${name} = [^\\n]*;$`, "m"), `var ${name}`)),
     liftDecl(
-      /^if \(typeof window !== "undefined"\) \{\n\s*\/\*\* @type \{Record<string, unknown>\}[\s\S]*?^\}/m,
+      /^if \(typeof window !== "undefined"\) \{\n\s*window\.__mbSubscribeSseState =[\s\S]*?^\}/m,
       "__mbSubscribeSseState",
     ),
     ...[
@@ -4789,6 +4789,16 @@ async function scenarioSseWatchdogWakeAndStreamRecovery() {
   vm.runInContext(extracted, ctx, { filename: "app.js:sse-watchdog" });
 
   const unsubState = ctx.__mbSubscribeSseState((/** @type {string} */ s) => sseStates.push(s));
+
+  // A5: _esSilenceTimeoutMs() reads METABROWSER_SETTINGS.SSE_HEARTBEAT_INTERVAL_MS (not lowercase).
+  assert.equal(ctx._esSilenceTimeoutMs(), 35_000);
+  ctx.METABROWSER_SETTINGS.SSE_HEARTBEAT_INTERVAL_MS = 5_000;
+  assert.equal(
+    ctx._esSilenceTimeoutMs(),
+    15_000,
+    "A5: non-default SSE_HEARTBEAT_INTERVAL_MS honored",
+  );
+  ctx.METABROWSER_SETTINGS.SSE_HEARTBEAT_INTERVAL_MS = 15_000;
 
   harness.onRoute("GET /api/index/progress", () => {
     indexProgressFetches += 1;
@@ -5793,6 +5803,180 @@ async function scenarioProjectionStoreConnectivityAndVisibility() {
   assert.equal(pHung.freshness(), "error", "R32: hung projection GET times out at deadline");
   pHung.release();
 
+  // 6. A2: Stale network_error backoff holds clear immediately on notifyConnectivity(true)
+  // across all 4 GitHub projections, while rate_limit holds remain respected, and failed
+  // initial GETs (lastSnapshot === null) recover on reconnect.
+  const backoffRetryAt = new Date(harness.nowMs() + 300_000).toISOString();
+  const networkErrAt = new Date(harness.nowMs() - 5_000).toISOString();
+  const backoffEnvelope = {
+    last_refresh: { outcome: "network_error", at: networkErrAt, message: "offline" },
+    hold: { reason: "backoff", retry_at: backoffRetryAt },
+  };
+  let failInitialMetaGet = false;
+  let rateLimitMeta = false;
+  harness.onRoute("GET /api/plugin/github/repo-metadata", () => {
+    if (failInitialMetaGet) {
+      return { status: 503, body: { error: "offline", code: "network_error" } };
+    }
+    if (rateLimitMeta) {
+      return {
+        status: 200,
+        body: {
+          state: "absent",
+          refreshing: false,
+          last_refresh: { outcome: "rate_limited", at: networkErrAt, reset_at: backoffRetryAt },
+          hold: { reason: "rate_limit", retry_at: backoffRetryAt },
+          repository: null,
+          releases: [],
+        },
+      };
+    }
+    return {
+      status: 200,
+      body: {
+        state: "absent",
+        refreshing: false,
+        ...backoffEnvelope,
+        repository: null,
+        releases: [],
+      },
+    };
+  });
+  harness.onRoute("GET /api/plugin/github/contributors", () => ({
+    status: 200,
+    body: { state: "absent", refreshing: false, profiles: {}, ...backoffEnvelope },
+  }));
+  harness.onRoute("GET /api/plugin/github/activity", () => ({
+    status: 200,
+    body: { state: "absent", refreshing: false, releases: [], ...backoffEnvelope },
+  }));
+  harness.onRoute("GET /api/plugin/github/releases", () => ({
+    status: 200,
+    body: {
+      state: "absent",
+      backing: "releases",
+      refreshing: false,
+      rows: [],
+      complete: false,
+      ...backoffEnvelope,
+    },
+  }));
+
+  harness.setPlaneB("offline");
+  harness.setNavigatorOnLine(false);
+  const recoveryStore = createObjectStore({
+    getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+    isOnline: () => harness.navigator.onLine,
+    isVisible: () => true,
+  });
+  registerPulseProjections(recoveryStore, {
+    fetch: harness.fetch,
+    setTimeout: harness.setTimeout,
+    clearTimeout: harness.clearTimeout,
+    maxPolls: 3,
+  });
+  const rMeta = recoveryStore.projection({ name: "repo-metadata" });
+  const rContribs = recoveryStore.projection({
+    name: "github-contributors",
+    params: { login: "octocat" },
+  });
+  const rActivity = recoveryStore.projection({ name: "github-activity" });
+  const rReleases = recoveryStore.projection({ name: "github-releases" });
+  await harness.settle();
+  harness.takeRequests();
+
+  // Reconnect online: all 4 GitHub projections clear the stale network_error backoff hold immediately!
+  harness.setPlaneB("online");
+  harness.setNavigatorOnLine(true);
+  recoveryStore.notifyConnectivity(true);
+  await harness.settle();
+  const recoveredPosts = new Set(
+    harness
+      .takeRequests()
+      .filter((r) => r.plane === "planeBUpstream")
+      .map((r) => r.pathname),
+  );
+  for (const route of [
+    "/api/plugin/github/repo-metadata-refresh",
+    "/api/plugin/github/contributors-refresh",
+    "/api/plugin/github/activity-refresh",
+    "/api/plugin/github/releases-refresh",
+  ]) {
+    assert.ok(
+      recoveredPosts.has(route),
+      `A2: reconnect cleared stale network_error backoff hold for ${route}`,
+    );
+  }
+  rMeta.release();
+  rContribs.release();
+  rActivity.release();
+  rReleases.release();
+
+  // Rate-limit holds are NOT cleared by reconnect.
+  rateLimitMeta = true;
+  harness.setPlaneB("offline");
+  harness.setNavigatorOnLine(false);
+  const rlStore = createObjectStore({
+    getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+    isOnline: () => harness.navigator.onLine,
+    isVisible: () => true,
+  });
+  registerPulseProjections(rlStore, {
+    fetch: harness.fetch,
+    setTimeout: harness.setTimeout,
+    clearTimeout: harness.clearTimeout,
+    maxPolls: 3,
+  });
+  const pRateLimited = rlStore.projection({ name: "repo-metadata" });
+  await harness.settle();
+  harness.takeRequests();
+  harness.setPlaneB("online");
+  harness.setNavigatorOnLine(true);
+  rlStore.notifyConnectivity(true);
+  await harness.settle();
+  assert.equal(
+    harness.takeRequests().filter((r) => r.plane === "planeBUpstream").length,
+    0,
+    "A2: reconnect must preserve rate_limit holds",
+  );
+  pRateLimited.release();
+  rateLimitMeta = false;
+
+  // Failed initial GET (lastSnapshot === null) recovers via fresh GET + POST on reconnect!
+  failInitialMetaGet = true;
+  harness.setPlaneB("offline");
+  harness.setNavigatorOnLine(false);
+  const nullSnapStore = createObjectStore({
+    getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+    isOnline: () => harness.navigator.onLine,
+    isVisible: () => true,
+  });
+  registerPulseProjections(nullSnapStore, {
+    fetch: harness.fetch,
+    setTimeout: harness.setTimeout,
+    clearTimeout: harness.clearTimeout,
+    maxPolls: 3,
+  });
+  const pNullSnap = nullSnapStore.projection({ name: "repo-metadata" });
+  await harness.settle();
+  assert.equal(pNullSnap.freshness(), "error");
+  harness.takeRequests();
+  failInitialMetaGet = false;
+  harness.setPlaneB("online");
+  harness.setNavigatorOnLine(true);
+  nullSnapStore.notifyConnectivity(true);
+  await harness.settle();
+  assert.equal(
+    pNullSnap.get()?.state,
+    "absent",
+    "A2: reconnect re-reads when initial GET failed (lastSnapshot === null)",
+  );
+  pNullSnap.release();
+
+  // Clear any revalidation timers left by held projections before final assertion.
+  recoveryStore.invalidateScope("repository");
+  rlStore.invalidateScope("repository");
+  nullSnapStore.invalidateScope("repository");
   assert.deepEqual(harness.timerDelays(), []);
 
   return {

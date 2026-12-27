@@ -219,12 +219,14 @@ class CheckoutStoreError(Exception):
         hint: str | None = None,
         remote_state: RemoteFailureState | None = None,
         cause: NetworkCause | None = None,
+        connectivity_recorded: bool = False,
     ) -> None:
         super().__init__(message)
         self.code: AcquisitionFailure = code
         self.hint = hint
         self.remote_state: RemoteFailureState | None = remote_state
         self.cause: NetworkCause | None = cause
+        self.connectivity_recorded: bool = connectivity_recorded
 
 
 # Held weakly: a turn lives while anything holds it, a session, the GitHub plugin's
@@ -309,6 +311,7 @@ async def acquire_checkout_store(
                 hint=hint,
                 remote_state=exc.state,
                 cause=cause,
+                connectivity_recorded=exc.connectivity_recorded,
             ) from exc
         if exc.state == "timed_out":
             raise CheckoutStoreError(
@@ -316,12 +319,14 @@ async def acquire_checkout_store(
                 unreadable,
                 remote_state=exc.state,
                 cause=cause or "connect_timeout",
+                connectivity_recorded=exc.connectivity_recorded,
             ) from exc
         raise CheckoutStoreError(
             "network_error",
             unreadable,
             remote_state=exc.state,
             cause=cause or _cause_for_remote_state(exc.state),
+            connectivity_recorded=exc.connectivity_recorded,
         ) from exc
     except GitTimeoutError as exc:
         raise CheckoutStoreError(
@@ -537,6 +542,33 @@ class CheckoutStore:
             return coord.manual_offline
         return is_manual_offline()
 
+    def _origin_host(self) -> str | None:
+        origin = self._origin
+        if origin is None or origin.source is None or origin.source.transport != "https":
+            return None
+        from metabrowser.cache import acquire
+
+        host_port = host_port_from_url(acquire.remote_url_for(origin.source))
+        return host_port[0] if host_port is not None else None
+
+    def _should_defer_auto(self) -> bool:
+        if self._is_manual_offline():
+            return True
+        coord = self._coord()
+        host = self._origin_host()
+        if coord is None or host is None:
+            return False
+        # Non-mutating check so ``acquire_source()`` claims the single half-open canary
+        # via ``ensure_reachable()`` once the backoff expires.
+        state = coord.host_state(host)
+        if state.state == "manual_offline":
+            return True
+        return (
+            state.state == "offline"
+            and state.next_probe_at is not None
+            and coord.now_epoch() < state.next_probe_at
+        )
+
     def _subscribe_connectivity(self) -> None:
         if self._unsubscribe_connectivity is not None:
             return
@@ -546,7 +578,9 @@ class CheckoutStore:
         loop = asyncio.get_running_loop()
 
         def _on_event(event: ConnectivityEvent) -> None:
-            if event.kind not in {"recovered", "wake", "manual_offline", "hint"}:
+            if event.kind not in {"recovered", "wake", "manual_offline"}:
+                return
+            if event.kind == "manual_offline" and event.state == "manual_offline":
                 return
             if not loop.is_closed():
                 with contextlib.suppress(RuntimeError):
@@ -659,7 +693,7 @@ class CheckoutStore:
             return
         self._subscribe_connectivity()
         if (
-            not self._is_manual_offline()
+            not self._should_defer_auto()
             and self.session is None
             and self._absent not in _NOT_RETRIED_UNASKED
         ):
@@ -781,7 +815,12 @@ class CheckoutStore:
                 published = await acquire_checkout_store(source, home=home, checkout=self.root)
         except CheckoutStoreError as exc:
             log.info("the checkout's store was not acquired: %s", exc.code)
-            if coord is not None and host_port is not None and exc.cause is not None:
+            if (
+                coord is not None
+                and host_port is not None
+                and exc.cause is not None
+                and not exc.connectivity_recorded
+            ):
                 coord.record_failure(host_port[0], exc.cause)
             self._failed(exc.code, exc.hint)
             return
@@ -907,6 +946,7 @@ class CheckoutStore:
                 not self._pending
                 and self._failed_at is None
                 and self._absent not in _NOT_RETRIED_UNASKED
+                and not self._should_defer_auto()
             ):
                 try:
                     self.request_acquisition()
@@ -924,7 +964,7 @@ class CheckoutStore:
                 # A try that ended in the same loop iteration as the timeout, one a page's
                 # own ask started, still times the wait out: its end moved when the next
                 # is due, so that is worked out again before anything starts.
-                if self._settled.is_set() or self._is_manual_offline():
+                if self._settled.is_set() or self._should_defer_auto():
                     continue
                 if self.session is None:
                     try:
@@ -933,12 +973,12 @@ class CheckoutStore:
                         return
             else:
                 # Woken by _settled (either an attempt ended or ConnectivityCoordinator
-                # signaled wake/recovery/manual_offline change): if now immediately due,
+                # signaled wake/recovery/manual_offline cleared): if now immediately due,
                 # start the retry without waiting another full idle interval.
                 if (
                     self.session is None
                     and not self._pending
-                    and not self._is_manual_offline()
+                    and not self._should_defer_auto()
                     and self._absent not in _NOT_RETRIED_UNASKED
                     and (self._failed_at is None or self.retry_due_in() == 0.0)
                 ):

@@ -3837,7 +3837,8 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
 
     from uuid import UUID
 
-    from metabrowser.builtin_plugins.github import pull_files_refresh
+    from metabrowser.builtin_plugins.github import gh_budget, pull_files_refresh
+    from metabrowser.cache.paths import source_pulls_directory
     from metabrowser.cli.app import run_cli as _run_cli
 
     halted = CAPPED_PULL - 1
@@ -3881,6 +3882,15 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
         except SystemExit as exc:
             if (exc.code in (0, None)) != succeeds:
                 raise
+        if number == halted:
+            # The halted run simulates a 403 rate limit far in the future; clear the
+            # repository-wide persisted rate-hold before seeding the next independent entry.
+            (
+                directory
+                / "home"
+                / source_pulls_directory(_source_slug())
+                / gh_budget.RATE_HOLD_FILENAME
+            ).unlink(missing_ok=True)
     os.environ.update(install_fake_gh(directory, answers))
     request.unlink()
     home, slug = directory / "home", _source_slug()

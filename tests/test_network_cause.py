@@ -426,9 +426,10 @@ def test_probe_host_honors_all_proxy_for_git_and_ranks_verdicts_deterministicall
     assert network_cause.rank_probe_verdict((failed, unreachable)) == "network_unreachable"
     assert network_cause.rank_probe_verdict(()) == "dns_failed"
 
-    # Dedicated bounded DNS executor never grows past DNS_PROBE_MAX_WORKERS (2).
-    assert network_cause.DNS_PROBE_MAX_WORKERS == 2
-    assert network_cause._dns_executor()._max_workers == 2  # pyright: ignore[reportPrivateUsage]
+    # Dedicated bounded DNS executor has room beyond one target + control-host cycle (>= 4)
+    # and never grows past DNS_PROBE_MAX_WORKERS.
+    assert network_cause.DNS_PROBE_MAX_WORKERS >= 4
+    assert network_cause._dns_executor()._max_workers == network_cause.DNS_PROBE_MAX_WORKERS  # pyright: ignore[reportPrivateUsage]
 
 
 # ── gh, with a stand-in ────────────────────────────────────────────────────

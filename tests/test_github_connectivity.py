@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import stat
 import threading
 import time
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -891,3 +893,349 @@ def test_stacks_and_labels_refresh_handlers_tag_non_retry_as_background_lane(
         ("labels", "background"),
         ("labels", "visible"),
     ]
+
+
+# ── Review A regressions: A1, A4, A7, A9 ─────────────────────────────────────
+
+
+def test_a1_auto_offline_half_open_canary_recovers_in_github_status_and_check_first_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A1: Auto-detected offline must NOT deadlock half-open canary recovery in
+    gh_status.github_status() or GithubProvider.check_first_clone()."""
+
+    clock = DualClock(start_wall=FETCHED_AT)
+    coord = _coordinator(clock, manual_offline=False)
+    _install_gh(
+        tmp_path,
+        monkeypatch,
+        {"repos/octo/demo": ok("repos/octo/demo", {"size": 123})},
+    )
+    gh_status.forget_github_status()
+
+    with fault_injection(monkeypatch, clock=clock) as fi, bind_connectivity(coord):
+        # 1. Auto-offline within backoff defers with zero gh spawns.
+        coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+        assert coord.host_state(network_cause.GITHUB_API_HOST).state == "offline"
+
+        deferred_status = asyncio.run(gh_status.github_status(version=False))
+        assert deferred_status.state == "network_error"
+        with pytest.raises(RemoteAccessError):
+            asyncio.run(GithubProvider().check_first_clone(GITHUB_SOURCE, free_bytes=10**9))
+        fi.assert_zero_spawns("gh")
+
+        # 2. Advance past 5 s backoff -> check_first_clone() grants single canary, runs gh,
+        # and heals ConnectivityCoordinator back to "online"!
+        clock.advance(10.0)
+        asyncio.run(GithubProvider().check_first_clone(GITHUB_SOURCE, free_bytes=10**9))
+        assert coord.host_state(network_cause.GITHUB_API_HOST).state == "online"
+
+        # 3. Direct github_status() also probes and heals once auto-offline backoff expires.
+        coord.record_failure(network_cause.GITHUB_API_HOST, "connect_timeout")
+        assert coord.host_state(network_cause.GITHUB_API_HOST).state == "offline"
+        clock.advance(10.0)
+        healed_status = asyncio.run(gh_status.github_status(version=False))
+        assert healed_status.state == "ok"
+        assert coord.host_state(network_cause.GITHUB_API_HOST).state == "online"
+
+
+def test_a7_gh_rate_limited_rest_and_graphql_body_transition_coordinator_to_degraded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A7: REST 429 and GraphQL 200-body RATE_LIMITED transition api.github.com to 'degraded'
+    with cause='rate_limited' without flipping to 'offline' from a stale probe."""
+
+    clock = DualClock(start_wall=FETCHED_AT)
+    reset_epoch = str(int((FETCHED_AT + timedelta(minutes=15)).timestamp()))
+    _install_gh(
+        tmp_path,
+        monkeypatch,
+        {
+            "user": {
+                "status": 429,
+                "headers": {
+                    "x-ratelimit-remaining": "0",
+                    "x-ratelimit-limit": "5000",
+                    "x-ratelimit-reset": reset_epoch,
+                    "x-ratelimit-resource": "core",
+                },
+                "body": {"message": "API rate limit exceeded"},
+            },
+            "graphql:repo-metadata": {
+                "status": 200,
+                "headers": {
+                    "x-ratelimit-remaining": "0",
+                    "x-ratelimit-limit": "5000",
+                    "x-ratelimit-reset": reset_epoch,
+                    "x-ratelimit-resource": "graphql",
+                },
+                "body": {
+                    "data": {"rateLimit": {"cost": 1}},
+                    "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}],
+                },
+            },
+        },
+    )
+    stale_unreachable = network_cause.ProbeResult(
+        host="api.github.com",
+        port=443,
+        via_proxy=False,
+        verdict="dns_failed",
+        dns_ms=5.0,
+        attempts=(),
+        timeout_s=3.0,
+        control=None,
+        at=time.monotonic(),
+        at_wall=utc_stamp(clock.now()),
+    )
+    monkeypatch.setattr(network_cause, "recent_probe", lambda: stale_unreachable)
+
+    # REST 429 -> degraded (not offline, not online).
+    coord_rest = _coordinator(clock)
+    with bind_connectivity(coord_rest):
+        with pytest.raises(gh.GhError) as rest_err:
+            asyncio.run(gh.gh_api("user", now=clock.now()))
+        assert rest_err.value.state == "rate_limited"
+        host_rest = coord_rest.host_state(network_cause.GITHUB_API_HOST)
+        assert host_rest.state == "degraded"
+        assert host_rest.cause == "rate_limited"
+
+    # GraphQL 200-body RATE_LIMITED -> degraded (not offline, not online).
+    coord_gql = _coordinator(clock)
+    with bind_connectivity(coord_gql):
+        with pytest.raises(gh.GhError) as gql_err:
+            asyncio.run(
+                gh.gh_graphql(
+                    repo_metadata.REPO_PULSE_META_QUERY,
+                    {"owner": "octo", "name": "demo"},
+                    now=clock.now(),
+                )
+            )
+        assert gql_err.value.state == "rate_limited"
+        assert gql_err.value.cause == "rate_limited"
+        host_gql = coord_gql.host_state(network_cause.GITHUB_API_HOST)
+        assert host_gql.state == "degraded"
+        assert host_gql.cause == "rate_limited"
+
+
+def test_a9_status_scan_preserves_mid_scan_triggers_while_clearing_consumed_on_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A9: A fresh 'changed' or 'base_moved' trigger arriving while run_scan() is in flight
+    must survive after run_scan() succeeds."""
+
+    clock = DualClock(start_wall=FETCHED_AT)
+    repo = _make_repo(tmp_path, monkeypatch, clock=clock)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def fake_run_scan(
+        _repo: Any,
+        trigger: Any,
+        *,
+        reader: str,
+        previous: Any = None,
+        slot: Any = None,
+        tips: Any = None,
+        remember: Any = None,
+    ) -> pull_status_scan.ScanStamp:
+        nonlocal runs
+        del trigger, previous, slot, tips
+        runs += 1
+        if runs == 1:
+            entered.set()
+            await release.wait()
+        now_stamp = utc_stamp(clock.now())
+        stamp = pull_status_scan.ScanStamp(
+            outcome="succeeded",
+            at=now_stamp,
+            started_at=now_stamp,
+            reader=reader,
+            trigger="changed",
+            pages=1,
+            rows=0,
+            cost=1,
+            unknown=0,
+            next_at=now_stamp,
+        )
+        if remember is not None:
+            remember(stamp)
+        return stamp
+
+    monkeypatch.setattr(pull_status_scan, "run_scan", fake_run_scan)
+
+    async def scenario_run() -> None:
+        rc = RefreshCoordinator(limit=1)
+        try:
+            started = await pull_status_scan.ask_status_scan(
+                repo, rc, reader=f"gh:{READER}", git_dir=None, changed=True
+            )
+            assert started == "started"
+            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            scan = pull_status_scan.status_scan(rc, repo.source)
+            # Trigger consumed at start, so mid-scan trigger is distinct and preserved!
+            assert "changed" not in scan.pending
+            scan.pending.add("changed")
+            scan.pending.add("base_moved")
+            release.set()
+            await rc.drain(timeout_s=5.0)
+            assert scan.pending == {"changed", "base_moved"}
+        finally:
+            await rc.aclose()
+
+    asyncio.run(scenario_run())
+
+
+def test_a4_core_pr_catalog_prefetch_cores_files_commits_honor_connectivity_and_rate_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A4: Pull list, list probe, ServedPull, prefetch, cores, files, and commits all defer
+    under offline/rate-hold.json and recover from network_error stamps after sleep/wake."""
+
+    from metabrowser.builtin_plugins.github import (
+        pull_commits_refresh,
+        pull_commits_route,
+        pull_cores,
+        pull_files_route,
+        pull_list_probe,
+        pull_list_refresh,
+        pull_list_route,
+        pull_prefetch,
+        served_pull,
+    )
+
+    clock = DualClock(start_wall=FETCHED_AT)
+    repo = _make_repo(tmp_path, monkeypatch, clock=clock)
+    item = head_item(7, "topic", "Demo pull request")
+    item["created_at"] = utc_stamp(clock.now())
+    item["updated_at"] = utc_stamp(clock.now())
+    seed_catalog(repo, [item], reader=READER, fetched_at=utc_stamp(clock.now()), complete=True)
+
+    coord = _coordinator(clock, manual_offline=False)
+    rc = RefreshCoordinator(limit=1)
+    try:
+        with bind_connectivity(coord):
+            probe = pull_list_probe.ListProbe()
+            list_view = pull_list_route.ListView(repo, rc, False, probe=probe)
+            served_set = ServedPulls(repo)
+            sp = served_pull.ServedPull(
+                published=repo,
+                number=7,
+                fetched_at=utc_stamp(clock.now() - timedelta(minutes=10)),
+            )
+            files_view = pull_files_route.FilesView(7, repo, rc, False, None)
+            commits_view = pull_commits_route.PullCommitsView(7, repo, rc, False, None, None)
+
+            # 1. Auto-detected offline defers all automatic scheduling predicates.
+            coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+            assert (
+                pull_list_route.refresh_wanted(
+                    list_view, pull_list_route.RefreshRequest("all", retry=False)
+                )
+                is False
+            )
+            assert pull_list_refresh.backfill_admitted() is False
+            assert probe.due(clock.now()) is False
+            assert sp.probe_due(clock.now()) is False
+            assert sp.automatic_due(clock.now()) is None
+            verdict = asyncio.run(pull_prefetch._governor(served_set))  # pyright: ignore[reportPrivateUsage]
+            assert verdict.admitted is False and verdict.reason == "offline"
+            wanted_files, _ = pull_files_route.files_refresh_wanted(
+                files_view, pull_files_route.FilesRefreshRequest(7, retry=False)
+            )
+            assert wanted_files is False
+            wanted_commits, _, _ = pull_commits_route.commits_refresh_wanted(
+                commits_view, pull_commits_route.CommitsRefreshRequest(7, retry=False)
+            )
+            assert wanted_commits is False
+
+            # 2. Wake clears 60 s network_error stamps across catalog, probe, ServedPull, files,
+            # commits, cores, and prefetch heads hold.
+            net_stamp = PullRefreshStamp(
+                outcome="network_error",
+                at=utc_stamp(clock.now()),
+                reader=f"gh:{READER}",
+                message="offline",
+            )
+            pull_list.write_list_refresh(repo.home, repo.slug, "all", net_stamp)
+            pull_list.write_files_refresh(repo.home, repo.slug, 7, net_stamp)
+            probe._failed = clock.now()  # pyright: ignore[reportPrivateUsage]
+            probe._failed_is_network = True  # pyright: ignore[reportPrivateUsage]
+            sp.last = {
+                "outcome": "network_error",
+                "message": "offline",
+                "reset_at": None,
+                "at": utc_stamp(clock.now()),
+            }
+            sp._last_attempt = clock.now()  # pyright: ignore[reportPrivateUsage]
+            served_set.core_failure = net_stamp
+
+            clock.sleep_wake(3600.0)
+            assert coord.check_wake() is True
+            assert (
+                pull_list_route.refresh_wanted(
+                    list_view, pull_list_route.RefreshRequest("all", retry=False)
+                )
+                is True
+            )
+            assert probe.due(clock.now()) is True
+            assert sp.automatic_due(clock.now()) is not None
+            assert pull_cores.failure_held(served_set) is False
+            wanted_files_after, _ = pull_files_route.files_refresh_wanted(
+                files_view, pull_files_route.FilesRefreshRequest(7, retry=False)
+            )
+            assert wanted_files_after is True
+
+            # 3. Shared persisted rate-hold.json holds catalog, prefetch, cores, files, commits,
+            # and ServedPull without spawning gh.
+            reset_at = utc_stamp(clock.now() + timedelta(minutes=15))
+            gh_budget.write_persisted_rate_hold(
+                repo.home,
+                repo.slug,
+                resource="core",
+                reset_at=reset_at,
+                observed_at=clock.now(),
+            )
+            assert (
+                pull_list_route.refresh_wanted(
+                    list_view, pull_list_route.RefreshRequest("all", retry=True)
+                )
+                is False
+            )
+            verdict_rl = asyncio.run(pull_prefetch._governor(served_set))  # pyright: ignore[reportPrivateUsage]
+            assert verdict_rl.admitted is False and verdict_rl.reason == "rate_hold"
+            sp_reloaded = served_pull.served_pull(repo, 7)
+            assert sp_reloaded._held(clock.now()) is True  # pyright: ignore[reportPrivateUsage]
+            wanted_files_rl, _ = pull_files_route.files_refresh_wanted(
+                files_view, pull_files_route.FilesRefreshRequest(7, retry=True)
+            )
+            assert wanted_files_rl is False
+            wanted_commits_rl, _, _ = pull_commits_route.commits_refresh_wanted(
+                commits_view, pull_commits_route.CommitsRefreshRequest(7, retry=True)
+            )
+            assert wanted_commits_rl is False
+
+            # Direct refresh_pull_commits also respects persisted rate-hold.json with 0 gh spawns.
+            with fault_injection(monkeypatch, clock=clock) as fi:
+
+                @contextlib.asynccontextmanager
+                async def noop_slot() -> AsyncGenerator[None]:
+                    yield
+
+                stamp_rl = asyncio.run(
+                    pull_commits_refresh.refresh_pull_commits(
+                        repo,
+                        7,
+                        git_dir=None,
+                        comparison=None,
+                        known_head=None,
+                        retry=True,
+                        slot=noop_slot,
+                    )
+                )
+                assert stamp_rl.outcome == "rate_limited"
+                assert stamp_rl.reset_at == reset_at
+                fi.assert_zero_spawns("gh")
+    finally:
+        asyncio.run(rc.aclose())

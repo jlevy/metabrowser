@@ -365,8 +365,10 @@ _NO_PROXY_VARIABLES: Final = ("NO_PROXY", "no_proxy")
 _UNREACHABLE_ERRNOS: Final = frozenset({errno.ENETUNREACH, errno.EHOSTUNREACH})
 
 # Dedicated bounded executor for blocking ``socket.getaddrinfo`` calls inside probes so
-# timed-out DNS lookups never leak threads into the default loop executor.
-DNS_PROBE_MAX_WORKERS: Final = 2
+# timed-out DNS lookups never leak threads into the default loop executor. Sized at 4
+# (above the 2 threads one target + macOS control-host blackhole cycle can pin until the
+# OS resolver returns) so a blackholed probe cannot starve wake/recovery canary probes.
+DNS_PROBE_MAX_WORKERS: Final = 4
 _dns_executor_lock = threading.Lock()
 _dns_pool: ThreadPoolExecutor | None = None
 

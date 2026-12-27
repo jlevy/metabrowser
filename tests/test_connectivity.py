@@ -629,3 +629,284 @@ def test_cli_offline_flag_wiring_and_refusals(tmp_path: Path) -> None:
     assert remote_res.exit_code != 0
     assert isinstance(remote_res.exception, CLIError)
     assert "--offline is not valid with `metab remote`" in str(remote_res.exception)
+
+
+# ── Review A regressions: A3, A4 (mirror/origin_tip), A6, A12 ────────────────
+
+
+def test_a6_coordinator_aclose_cancels_shielded_in_flight_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A6: aclose() cancels both _canary_tasks and shielded _in_flight_probes tasks."""
+
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def hung_probe(
+        host: str,
+        port: int = 443,
+        *,
+        timeout_s: float = 3.0,
+        honor_all_proxy: bool = False,
+        bypass_cache: bool = False,
+    ) -> network_cause.ProbeResult | None:
+        del host, port, timeout_s, honor_all_proxy, bypass_cache
+        started.set()
+        await never.wait()
+        return None
+
+    monkeypatch.setattr(network_cause, "probe_target_for", lambda h, p, **_kw: (h, p, False))
+    monkeypatch.setattr(network_cause, "probe_host", hung_probe)
+
+    async def scenario() -> None:
+        coord = ConnectivityCoordinator(manual_offline=False)
+        assert coord.schedule_canary_probes(["api.github.com"]) == 1
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        assert len(coord._in_flight_probes) == 1  # pyright: ignore[reportPrivateUsage]
+        inner_task = next(iter(coord._in_flight_probes.values()))  # pyright: ignore[reportPrivateUsage]
+        assert not inner_task.done()
+
+        await coord.aclose()
+        assert coord._canary_tasks == set()  # pyright: ignore[reportPrivateUsage]
+        assert coord._in_flight_probes == {}  # pyright: ignore[reportPrivateUsage]
+        assert inner_task.done() and inner_task.cancelled()
+
+    asyncio.run(scenario())
+
+
+def test_a12_schedule_canary_probes_preserves_per_host_port_and_proxy_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A12: schedule_canary_probes() reuses remembered (port, honor_all_proxy) per host."""
+
+    seen: list[tuple[str, int, bool]] = []
+
+    async def spy_probe(
+        host: str,
+        port: int = 443,
+        *,
+        timeout_s: float = 3.0,
+        honor_all_proxy: bool = False,
+        bypass_cache: bool = False,
+    ) -> network_cause.ProbeResult:
+        del timeout_s, bypass_cache
+        seen.append((host, port, honor_all_proxy))
+        return network_cause.ProbeResult(
+            host=host,
+            port=port,
+            via_proxy=False,
+            verdict="connect_timeout",
+            dns_ms=1.0,
+            attempts=(),
+            timeout_s=3.0,
+            control=None,
+            at=time.monotonic(),
+            at_wall="2026-12-25T12:00:00Z",
+        )
+
+    monkeypatch.setattr(network_cause, "probe_target_for", lambda h, p, **_kw: (h, p, False))
+    monkeypatch.setattr(network_cause, "probe_host", spy_probe)
+
+    async def scenario() -> None:
+        clock = _start_clock()
+        coord = ConnectivityCoordinator(
+            manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+        )
+        try:
+            status = await coord.ensure_reachable("git.example.com", 8443, honor_all_proxy=True)
+            assert status.state == "offline"
+            seen.clear()
+            assert coord.schedule_canary_probes(["git.example.com"]) == 1
+            tasks = list(coord._canary_tasks)  # pyright: ignore[reportPrivateUsage]
+            await asyncio.gather(*tasks)
+            assert seen == [("git.example.com", 8443, True)]
+        finally:
+            await coord.aclose()
+
+    asyncio.run(scenario())
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only cache required")
+def test_a4_update_store_and_origin_tip_pre_connect_gate_fail_fast(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A4: update_store() and StoreMirror.origin_tip() gate https:// origins via
+    is_manual_offline() and ensure_reachable(..., honor_all_proxy=True) with zero git spawns."""
+
+    from metabrowser.cache.served_mirror import StoreMirror
+    from metabrowser.cache.update import RefreshOutcome, update_store
+    from metabrowser.mirror_refresh import PROBED_REF_PREFIX, OriginProbeError
+
+    _patch_acquisition_git(monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "main")
+    (work / "README.md").write_text("hello\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "first")
+    origin = tmp_path / "origin.git"
+    _git(work, "clone", "-q", "--bare", "--template=", "--", str(work), str(origin))
+    home = tmp_path / "home"
+    published = asyncio.run(acquire_source(_file_source(origin), home=home))
+    https_source = classify_root_argument("https://github.com/octo/demo")
+    assert isinstance(https_source, GitSource)
+    https_published = replace(published, source=https_source)
+    mirror = StoreMirror.from_published(https_published)
+    monkeypatch.setattr(acquire, "remote_url_for", lambda _s: "https://github.com/octo/demo")
+
+    # 1. Blackhole fails fast via ensure_reachable (<= 3 s) with zero git spawns.
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+    )
+    with fault_injection(monkeypatch, clock=clock) as fi, bind_connectivity(coord):
+        fi.blackhole(delay_s=0.05)
+        upd = asyncio.run(
+            update_store(home, published.store_key, remote_url="https://github.com/octo/demo")
+        )
+        assert upd.outcome is RefreshOutcome.timed_out
+        assert upd.connectivity_recorded is True
+        fi.assert_zero_spawns("git")
+
+        with pytest.raises(OriginProbeError) as probe_err:
+            asyncio.run(mirror.origin_tip(f"{PROBED_REF_PREFIX}main"))
+        assert probe_err.value.connectivity_recorded is True
+        fi.assert_zero_spawns("git")
+
+    # 2. Manual offline fails fast with zero git spawns even on explicit retry=True.
+    offline_coord = ConnectivityCoordinator(manual_offline=True)
+    with fault_injection(monkeypatch, clock=clock) as fi, bind_connectivity(offline_coord):
+        upd_offline = asyncio.run(
+            update_store(
+                home, published.store_key, remote_url="https://github.com/octo/demo", retry=True
+            )
+        )
+        assert upd_offline.outcome is RefreshOutcome.network_unreachable
+        assert upd_offline.connectivity_recorded is True
+        with pytest.raises(OriginProbeError) as probe_offline:
+            asyncio.run(mirror.origin_tip(f"{PROBED_REF_PREFIX}main"))
+        assert probe_offline.value.connectivity_recorded is True
+        fi.assert_zero_spawns("git")
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only cache required")
+def test_a3_foreground_comparison_releases_network_slot_during_external_flock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A3: pulls.prepare_pull_comparison(..., slot_factory=rc.slot) waits on a busy external
+    store_fetch_lock OUTSIDE Tier 3 NetworkSlots so peer jobs can still acquire the slot."""
+
+    import subprocess
+    import threading
+
+    from metabrowser.builtin_plugins.github import pulls
+    from metabrowser.builtin_plugins.github.pull_record import (
+        PULL_RECORD_PROJECTION,
+        PULL_RECORD_SCHEMA,
+        PullRecord,
+        PullRequest,
+        PullSide,
+        Truncation,
+    )
+    from metabrowser.mirror_refresh import RefreshCoordinator
+
+    _patch_acquisition_git(monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "main")
+    (work / "README.md").write_text("v1\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "base")
+    base_sha = subprocess.check_output(
+        ["git", "-C", str(work), "rev-parse", "HEAD"], text=True
+    ).strip()
+    origin = tmp_path / "origin.git"
+    _git(work, "clone", "-q", "--bare", "--template=", "--", str(work), str(origin))
+
+    home = tmp_path / "home"
+    published = asyncio.run(acquire_source(_file_source(origin), home=home))
+
+    # Add a PR head commit only in origin so fetch_pull_head must fetch into the store.
+    (work / "README.md").write_text("v2\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "pr change")
+    head_sha = subprocess.check_output(
+        ["git", "-C", str(work), "rev-parse", "HEAD"], text=True
+    ).strip()
+    _git(work, "push", "-q", str(origin), "HEAD:refs/pull/7/head")
+
+    record = PullRecord(
+        schema_version=PULL_RECORD_SCHEMA,
+        projection_version=PULL_RECORD_PROJECTION,
+        source="https://github.com/octo/demo",
+        number=7,
+        fetched_at="2026-12-25T12:00:00Z",
+        reader="gh:octo",
+        etags={},
+        pull=PullRequest(
+            number=7,
+            title="Test PR",
+            body="",
+            body_truncated=False,
+            state="open",
+            draft=False,
+            merged=False,
+            merged_by=None,
+            commits=1,
+            merge_commit_sha=None,
+            labels=(),
+            author="octo",
+            created_at="2026-12-25T11:00:00Z",
+            updated_at="2026-12-25T12:00:00Z",
+            merged_at=None,
+            closed_at=None,
+            base=PullSide(ref="main", sha=base_sha, repository=None),
+            head=PullSide(ref="topic", sha=head_sha, repository=None),
+            html_url="https://github.com/octo/demo/pull/7",
+        ),
+        issue_comments=(),
+        reviews=(),
+        review_comments=(),
+        comparison=None,
+        unavailable={"comparison": "no_store"},
+        truncated=Truncation(
+            issue_comments=False, reviews=False, review_comments=False, text=False
+        ),
+    )
+    pulls.write_pull_record(published.home, published.slug, record)
+
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_external_lock() -> None:
+        with store_fetch_lock(published.home, published.store_key):
+            held.set()
+            release.wait(timeout=10.0)
+
+    async def scenario() -> None:
+        rc = RefreshCoordinator(limit=1)
+        holder = threading.Thread(target=hold_external_lock, daemon=True)
+        holder.start()
+        assert held.wait(timeout=5.0)
+        try:
+            task = asyncio.create_task(
+                pulls.prepare_pull_comparison(published, record, slot_factory=rc.slot)
+            )
+            await asyncio.sleep(0.15)
+            # External flock is still held -> Tier 3 NetworkSlots MUST remain free!
+            assert not task.done()
+            assert not rc.slot().locked()
+            async with asyncio.timeout(1.0), rc.slot():
+                pass
+            release.set()
+            prepared = await asyncio.wait_for(task, timeout=10.0)
+            assert prepared is not None and prepared.comparison is not None
+            assert prepared.comparison.head == head_sha
+        finally:
+            release.set()
+            holder.join(timeout=5.0)
+            await rc.aclose()
+
+    asyncio.run(scenario())

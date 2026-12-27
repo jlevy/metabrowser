@@ -1975,7 +1975,7 @@ async def status_handler(request: Request) -> JSONResponse:
         return _invalid_request("a status request names only fresh, true or false")
     if fresh:
         forget_github_status()
-    status = await github_status()
+    status = await github_status(retry=fresh)
     return JSONResponse(status.to_json(), headers=_NO_STORE)
 
 

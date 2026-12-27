@@ -20,7 +20,7 @@ from typing import Any, Final
 
 from pydantic import ValidationError
 
-from metabrowser.builtin_plugins.github import gh
+from metabrowser.builtin_plugins.github import gh, gh_budget, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh_lists import (
@@ -62,6 +62,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
     RecordTooLargeError,
 )
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 
 log = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ class KnownCommitHead:
 
 
 def _now_iso() -> str:
-    return utc_stamp(datetime.now(UTC))
+    return utc_stamp(pull_list.utc_now())
 
 
 def _commit_page_path(repository: ListedRepository, number: int, page: int) -> str:
@@ -278,7 +279,7 @@ async def refresh_pull_commits(
 ) -> PullRefreshStamp:
     """Refresh *number*'s commit list from local Git first, or GitHub REST fallback."""
 
-    now = datetime.now(UTC)
+    now = pull_list.utc_now()
     now_iso = utc_stamp(now)
     try:
         repository = await claim_source(repository)
@@ -327,17 +328,48 @@ async def refresh_pull_commits(
     # An active provider rate-limit hold applies to every REST attempt, including retry=True.
     if active_hold_reset is not None and last_stamp is not None:
         return last_stamp
+    persisted_hold = await asyncio.to_thread(
+        gh_budget.read_persisted_rate_hold, repository.home, repository.slug, now=now
+    )
+    if persisted_hold is not None:
+        return PullRefreshStamp(
+            at=now_iso,
+            outcome="rate_limited",
+            message="GitHub's API rate limit is exhausted",
+            reset_at=persisted_hold.reset_at,
+        )
+    if gh_budget.connectivity_defer(retry=retry):
+        if last_stamp is not None:
+            return last_stamp
+        return PullRefreshStamp(
+            at=now_iso,
+            outcome="network_error",
+            message="offline mode is active"
+            if is_manual_offline()
+            else "GitHub is currently unreachable",
+        )
 
     try:
         async with slot():
             login = await active_account()
     except PullDataError as exc:
+        outcome = refresh_outcome_for_error(exc)
         stamp = PullRefreshStamp(
             at=_now_iso(),
-            outcome=refresh_outcome_for_error(exc),
+            outcome=outcome,
             message=str(exc)[:_MESSAGE_CHARS],
             reset_at=exc.reset_at,
         )
+        if outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=exc.reset_at is None,
+            )
         await asyncio.to_thread(
             write_commits_refresh, repository.home, repository.slug, number, stamp, persist=True
         )
@@ -438,13 +470,24 @@ async def refresh_pull_commits(
                     "complete; open the commits again",
                 )
     except PullDataError as exc:
+        outcome = refresh_outcome_for_error(exc)
         stamp = PullRefreshStamp(
             at=_now_iso(),
-            outcome=refresh_outcome_for_error(exc),
+            outcome=outcome,
             message=str(exc)[:_MESSAGE_CHARS],
             reset_at=exc.reset_at,
             reader=reader,
         )
+        if outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=exc.reset_at is None,
+            )
         await asyncio.to_thread(
             write_commits_refresh, repository.home, repository.slug, number, stamp, persist=True
         )
@@ -459,6 +502,16 @@ async def refresh_pull_commits(
             reset_at=exc.reset_at,
             reader=reader,
         )
+        if outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=exc.reset_at is None,
+            )
         await asyncio.to_thread(
             write_commits_refresh, repository.home, repository.slug, number, stamp, persist=True
         )

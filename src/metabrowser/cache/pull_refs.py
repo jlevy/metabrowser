@@ -34,6 +34,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
+from metabrowser import event_log
 from metabrowser.cache import acquire
 from metabrowser.cache.atomic import RecordError
 from metabrowser.cache.lender import (
@@ -330,32 +331,36 @@ async def fetch_into_store(
     remote_url = acquire.remote_url_for(published.source)
     make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
     deadline = time.monotonic() + FETCH_LOCK_WAIT_S
-    while True:
-        if slot_factory is not None:
-            await wait_for_fetch_lock_idle(published, deadline)
-        async with make_slot():
-            try:
-                lock = await try_claim_fetch_lock(published)
-            except LockBusyError:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise
-                if slot_factory is None:
-                    await asyncio.sleep(min(FETCH_LOCK_RETRY_S, remaining))
-                # Release NetworkSlots before sleeping and retrying.
-                continue
-            try:
-                return await _fetch_under_lock(
-                    published,
-                    specs,
-                    remote_url=remote_url,
-                    lock=lock,
-                    deepen=deepen,
-                    timeout_s=timeout_s,
-                    exact=exact,
-                )
-            finally:
-                lock.release()
+    # Isolate Git fetch slot waits in a child span so ``NetworkSlots`` ``queued_ms`` for
+    # Git fetches never accumulates on a parent pull-request job span and shifts later
+    # ``gh`` calls' inferred ``asked`` timestamps backwards (``gh_requests._waits``).
+    with event_log.span("job", "git.fetch_into_store", attrs={"network": True}):
+        while True:
+            if slot_factory is not None:
+                await wait_for_fetch_lock_idle(published, deadline)
+            async with make_slot():
+                try:
+                    lock = await try_claim_fetch_lock(published)
+                except LockBusyError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise
+                    if slot_factory is None:
+                        await asyncio.sleep(min(FETCH_LOCK_RETRY_S, remaining))
+                    # Release NetworkSlots before sleeping and retrying.
+                    continue
+                try:
+                    return await _fetch_under_lock(
+                        published,
+                        specs,
+                        remote_url=remote_url,
+                        lock=lock,
+                        deepen=deepen,
+                        timeout_s=timeout_s,
+                        exact=exact,
+                    )
+                finally:
+                    lock.release()
 
 
 async def _fetch_under_lock(
@@ -757,6 +762,7 @@ async def comparison_endpoints(
     base_sha: str,
     base_branch: str | None,
     open_pull: bool,
+    slot_factory: SlotFactory | None = None,
 ) -> PullEndpoints:
     """Files changed as GitHub shows it: ``merge-base(base, head)..head``.
 
@@ -773,7 +779,7 @@ async def comparison_endpoints(
             base_from = "base_branch"
     if base_commit is None:
         if not await has_commit(published, base_sha):
-            await fetch_commit(published, base_sha)
+            await fetch_commit(published, base_sha, slot_factory=slot_factory)
         base_commit = base_sha
     return await _endpoints_from(published, head, base_commit, base_from)
 

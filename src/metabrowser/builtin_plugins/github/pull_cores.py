@@ -264,15 +264,17 @@ def _eligible(window: CoreWindow) -> tuple[CatalogState | None, dict[int, Catalo
     ask = window.ask
     catalog, members = catalog_members(home, slug, ask.state, ask.numbers)
     stamp = read_list_refresh(home, slug, "all")
+    now = pulls.utc_now()
     if (
         catalog is None
         or catalog.source != source
         or catalog.generation(ask.state) != ask.generation
         or members.keys() != set(ask.numbers)
+        or gh_budget.read_persisted_rate_hold(home, slug, now=now) is not None
         or (
             stamp is not None
             and stamp.reader in {None, catalog.reader}
-            and rate_limit_holds(stamp, now=pulls.utc_now())
+            and rate_limit_holds(stamp, now=now)
         )
     ):
         return None, {}
@@ -372,6 +374,8 @@ def failure_held(pulls_set: ServedPulls) -> bool:
     now = pulls.utc_now()
     if failure.outcome == "rate_limited" and failure.reset_at is not None:
         return now < parse_stamp(failure.reset_at)
+    if gh_budget.network_error_recovered(failure.outcome, failure.at):
+        return False
     return now < parse_stamp(failure.at) + timedelta(seconds=FRESHNESS_WINDOW_S)
 
 
@@ -477,6 +481,8 @@ async def _prepare(
         variables: dict[str, str | int] = {"owner": owner, "name": repo}
         variables.update({f"n{i}": number for i, number in enumerate(numbers)})
         # No await separates the locked check from acquiring the free permit.
+        if gh_budget.connectivity_defer(retry=False):
+            return
         async with slot:
             retry_at = time.monotonic() + FRESHNESS_WINDOW_S
             pulls_set.core_attempts.update(dict.fromkeys(attempts.values(), retry_at))
@@ -572,6 +578,16 @@ async def _prepare(
             pulls_set.core_failure = window.failure
             if reset_at is not None:
                 pulls_set.core_hold_until = parse_stamp(reset_at)
+            if exc.state == "rate_limited":
+                await asyncio.to_thread(
+                    gh_budget.write_persisted_rate_hold,
+                    publication.home,
+                    publication.slug,
+                    resource="graphql",
+                    reset_at=reset_at,
+                    observed_at=window.failure.at,
+                    unknown_reset=exc.reset_at is None,
+                )
             if catalog is not None:
                 with suppress(
                     OSError,
@@ -682,9 +698,16 @@ async def request_preparation(
     ready, skipped = cached
     if len(ready) + len(skipped) == len(ask.numbers):
         return "ready"
-    persisted, listed = await asyncio.gather(
+    now_check = pulls.utc_now()
+    persisted, listed, shared_hold = await asyncio.gather(
         asyncio.to_thread(read_core_failure, pulls_set.home, pulls_set.slug),
         asyncio.to_thread(read_list_refresh, pulls_set.home, pulls_set.slug, "all"),
+        asyncio.to_thread(
+            gh_budget.read_persisted_rate_hold,
+            pulls_set.home,
+            pulls_set.slug,
+            now=now_check,
+        ),
     )
     for failure in (persisted, listed):
         if (
@@ -709,6 +732,8 @@ async def request_preparation(
             if current is not None and current.ask == ask and current.failure is not None
             else "held"
         )
+    if shared_hold is not None or gh_budget.connectivity_would_defer(retry=False):
+        return "held"
     now = pulls.utc_now()
     if ask.lane == "visible":
         # Rows on screen: the floor is a reserve for the reader, and these are what the

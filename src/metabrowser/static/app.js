@@ -8732,14 +8732,10 @@ var _sseStateListeners = new Set();
 
 /** @param {"ok" | "reconnecting" | "unreachable"} state */
 function notifySseState(state) {
-  if (typeof window === "undefined") {
+  if (typeof window === "undefined" || window.__mbSseState === state) {
     return;
   }
-  var host = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (window));
-  if (host.__mbSseState === state) {
-    return;
-  }
-  host.__mbSseState = state;
+  window.__mbSseState = state;
   for (var listener of [..._sseStateListeners]) {
     try {
       listener(state);
@@ -8750,32 +8746,20 @@ function notifySseState(state) {
 }
 
 if (typeof window !== "undefined") {
-  /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (window)).__mbSubscribeSseState = (
-    /** @type {(state: "ok" | "reconnecting" | "unreachable") => void} */ listener,
-  ) => {
+  window.__mbSubscribeSseState = (listener) => {
     _sseStateListeners.add(listener);
     return () => _sseStateListeners.delete(listener);
   };
 }
 
 function _esSilenceTimeoutMs() {
-  var settings =
-    typeof window !== "undefined"
-      ? /** @type {Record<string, unknown> | undefined} */ (
-          /** @type {unknown} */ (window.METABROWSER_SETTINGS)
-        )
-      : undefined;
-  var heartbeatMs =
-    Number(settings?.sse_heartbeat_interval_ms) ||
-    (Number(settings?.SSE_HEARTBEAT_INTERVAL_S) || 15) * 1000;
-  return 2 * heartbeatMs + 5000;
+  var s = typeof window !== "undefined" ? window.METABROWSER_SETTINGS : undefined;
+  return 2 * (Number(s?.SSE_HEARTBEAT_INTERVAL_MS) || 15000) + 5000;
 }
 
 function _cancelEsSilenceWatchdog() {
-  if (_esSilenceTimer !== null) {
-    clearTimeout(_esSilenceTimer);
-    _esSilenceTimer = null;
-  }
+  clearTimeout(_esSilenceTimer);
+  _esSilenceTimer = null;
 }
 
 function _resetEsCircuitBreaker() {
@@ -8803,14 +8787,10 @@ function _scheduleEsStableReset() {
 function _reconnectInventoryNow() {
   _cancelEsStableReset();
   _cancelEsSilenceWatchdog();
-  if (_esReconnectTimer !== null) {
-    clearTimeout(_esReconnectTimer);
-    _esReconnectTimer = null;
-  }
-  if (inventoryEventSource) {
-    inventoryEventSource.close();
-    inventoryEventSource = null;
-  }
+  clearTimeout(_esReconnectTimer);
+  _esReconnectTimer = null;
+  inventoryEventSource?.close();
+  inventoryEventSource = null;
   catalogFeedCanStart = false;
   _resetEsCircuitBreaker();
   notifySseState("reconnecting");
@@ -8854,11 +8834,11 @@ function _bindEsLifecycleListeners() {
     return;
   }
   _esLifecycleBound = true;
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("online", _wakeInventoryEventStream);
+  if (typeof window !== "undefined") {
+    window.addEventListener?.("online", _wakeInventoryEventStream);
   }
-  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-    document.addEventListener("visibilitychange", () => {
+  if (typeof document !== "undefined") {
+    document.addEventListener?.("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         _wakeInventoryEventStream();
       }
@@ -8869,16 +8849,11 @@ function _bindEsLifecycleListeners() {
 function _scheduleInventoryReconnect() {
   _cancelEsStableReset();
   _cancelEsSilenceWatchdog();
-  var holder = /** @type {{ _nextState?: "unreachable" | "reconnecting" | null }} */ (
-    /** @type {unknown} */ (_scheduleInventoryReconnect)
+  notifySseState(
+    _esConsecutiveErrors >= _ES_MAX_CONSECUTIVE_ERRORS ? "unreachable" : "reconnecting",
   );
-  var state = holder._nextState || "reconnecting";
-  holder._nextState = null;
-  notifySseState(state);
-  if (inventoryEventSource) {
-    inventoryEventSource.close();
-    inventoryEventSource = null;
-  }
+  inventoryEventSource?.close();
+  inventoryEventSource = null;
   catalogFeedCanStart = false;
   if (_esReconnectTimer !== null) {
     return;
@@ -8927,15 +8902,11 @@ function _createInventoryEventSource() {
     inventoryEventSource = scopedEventSource("/api/events?scope=root-depth-2");
   } catch (_e) {
     inventoryEventSource = null;
-    /** @type {{ _nextState?: string | null }} */ (
-      /** @type {unknown} */ (_scheduleInventoryReconnect)
-    )._nextState = "unreachable";
+    _esConsecutiveErrors = _ES_MAX_CONSECUTIVE_ERRORS;
     _scheduleInventoryReconnect();
     return;
   }
-  inventoryEventSource.addEventListener("heartbeat", () => {
-    _noteEsActivity();
-  });
+  inventoryEventSource.addEventListener("heartbeat", _noteEsActivity);
   inventoryEventSource.addEventListener("fs.snapshot", (e) => {
     _noteEsActivity();
     try {
@@ -9079,9 +9050,6 @@ function _createInventoryEventSource() {
     _cancelEsStableReset();
     _esConsecutiveErrors += 1;
     if (_esConsecutiveErrors >= _ES_MAX_CONSECUTIVE_ERRORS) {
-      /** @type {{ _nextState?: string | null }} */ (
-        /** @type {unknown} */ (_scheduleInventoryReconnect)
-      )._nextState = "unreachable";
       _scheduleInventoryReconnect();
     } else {
       notifySseState("reconnecting");

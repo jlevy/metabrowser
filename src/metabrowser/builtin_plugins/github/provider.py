@@ -270,10 +270,15 @@ class GithubProvider:
         # GitHub is unreachable (R21).
         if is_manual_offline():
             raise RemoteAccessError(
-                "network_unreachable", source.normalized, detail="offline mode is active"
+                "network_unreachable",
+                source.normalized,
+                detail="offline mode is active",
+                connectivity_recorded=True,
             )
         coord = current_connectivity()
+        canary_claimed = False
         if coord is not None:
+            host_before = coord.host_state(network_cause.GITHUB_API_HOST)
             deferred = coord.should_defer(network_cause.GITHUB_API_HOST)
             if deferred is not None and deferred.state in {"offline", "manual_offline"}:
                 raise RemoteAccessError(
@@ -282,11 +287,13 @@ class GithubProvider:
                     detail="offline mode is active"
                     if deferred.state == "manual_offline"
                     else "origin is unreachable",
+                    connectivity_recorded=True,
                 )
+            canary_claimed = host_before.state == "offline"
         # The GitHub status check comes first, and its answer is kept for the hint a
         # failed clone adds. A public repository clones without gh, so only a pull
         # request, which gh alone can read, stops here.
-        status = await github_status(version=False)
+        status = await github_status(version=False, canary_claimed=canary_claimed)
         selection = source.selection
         number = selection.pull_request if selection is not None else None
         if number is not None and status.stops_github_work:

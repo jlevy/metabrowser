@@ -238,6 +238,7 @@ class ConnectivityCoordinator:
         self._recovery_epoch: int = 0
         self._recovered_at: datetime | None = None
         self._hosts: dict[str, HostConnectivity] = {}
+        self._host_probe_targets: dict[str, tuple[int, bool]] = {}
         self._listeners: list[ConnectivityListener] = []
 
         # Event-loop-only state: never accessed under ``self._lock``.
@@ -674,6 +675,11 @@ class ConnectivityCoordinator:
             self._notify(wake)
         return needs
 
+    def _remember_probe_target(self, host: str, port: int, honor_all_proxy: bool) -> None:
+        norm = normalize_host(host)
+        with self._lock:
+            self._host_probe_targets[norm] = (port, honor_all_proxy)
+
     async def probe_host(
         self,
         host: str,
@@ -685,9 +691,10 @@ class ConnectivityCoordinator:
     ) -> ProbeResult | None:
         """Run a single-flight coalesced TCP/DNS probe of *host*:*port* and update state."""
 
+        norm = normalize_host(host)
+        self._remember_probe_target(norm, port, honor_all_proxy)
         if self.manual_offline:
             return None
-        norm = normalize_host(host)
         loop_id = id(asyncio.get_running_loop())
         key = (loop_id, norm, port)
         task = self._in_flight_probes.get(key)
@@ -734,6 +741,7 @@ class ConnectivityCoordinator:
         to turn 300 s blackhole hangs into fast typed failures.
         """
 
+        self._remember_probe_target(host, port, honor_all_proxy)
         deferred = self.should_defer(host, retry=retry)
         if deferred is not None:
             return deferred
@@ -897,9 +905,18 @@ class ConnectivityCoordinator:
             )
 
     def schedule_canary_probes(
-        self, hosts: Iterable[str], *, port: int = 443, honor_all_proxy: bool = False
+        self,
+        hosts: Iterable[str],
+        *,
+        port: int | None = None,
+        honor_all_proxy: bool | None = None,
     ) -> int:
-        """Schedule one coalesced background canary probe per host in *hosts*."""
+        """Schedule one coalesced background canary probe per host in *hosts*.
+
+        When *port* or *honor_all_proxy* is omitted, reuses each host's last observed
+        ``(port, honor_all_proxy)`` from :meth:`ensure_reachable` / :meth:`probe_host`
+        (defaulting to ``(443, False)``).
+        """
 
         if self.manual_offline:
             return 0
@@ -907,13 +924,21 @@ class ConnectivityCoordinator:
             asyncio.get_running_loop()
         except RuntimeError:
             return 0
+        with self._lock:
+            remembered = dict(self._host_probe_targets)
         scheduled = 0
         for host in dict.fromkeys(normalize_host(h) for h in hosts if h.strip()):
-            if network_cause.probe_target_for(host, port, honor_all_proxy=honor_all_proxy) is None:
+            saved_port, saved_proxy = remembered.get(host, (443, False))
+            target_port = saved_port if port is None else port
+            target_proxy = saved_proxy if honor_all_proxy is None else honor_all_proxy
+            if (
+                network_cause.probe_target_for(host, target_port, honor_all_proxy=target_proxy)
+                is None
+            ):
                 continue
             task = asyncio.create_task(
-                self.probe_host(host, port, honor_all_proxy=honor_all_proxy, bypass_cache=True),
-                name=f"metab-canary-probe:{host}:{port}",
+                self.probe_host(host, target_port, honor_all_proxy=target_proxy, bypass_cache=True),
+                name=f"metab-canary-probe:{host}:{target_port}",
             )
             self._canary_tasks.add(task)
             task.add_done_callback(self._canary_tasks.discard)
@@ -956,10 +981,18 @@ class ConnectivityCoordinator:
         return snap
 
     async def aclose(self) -> None:
-        """Cancel any pending background canary probes owned by this coordinator."""
+        """Cancel any pending background canary and shielded in-flight probes on this loop."""
 
-        tasks = list(self._canary_tasks)
+        loop_id = id(asyncio.get_running_loop())
+        canary_tasks = list(self._canary_tasks)
         self._canary_tasks.clear()
+        probe_keys = [key for key in list(self._in_flight_probes) if key[0] == loop_id]
+        probe_tasks: list[asyncio.Task[ProbeResult | None]] = []
+        for key in probe_keys:
+            task = self._in_flight_probes.pop(key, None)
+            if task is not None:
+                probe_tasks.append(task)
+        tasks = [*canary_tasks, *probe_tasks]
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -983,6 +1016,26 @@ def _resolve_effective_cause(
 _CURRENT_CONNECTIVITY: ContextVar[ConnectivityCoordinator | None] = ContextVar(
     "metabrowser_connectivity", default=None
 )
+_EXPLICIT_REFRESH_RETRY: ContextVar[bool] = ContextVar(
+    "metabrowser_explicit_refresh_retry", default=False
+)
+
+
+def explicit_refresh_retry() -> bool:
+    """Whether the current refresh task is an explicit reader retry."""
+
+    return _EXPLICIT_REFRESH_RETRY.get()
+
+
+@contextlib.contextmanager
+def with_explicit_refresh_retry(retry: bool) -> Generator[None]:
+    """Bind explicit reader-retry intent for pre-connect gates inside ``mirror.refresh()``."""
+
+    token = _EXPLICIT_REFRESH_RETRY.set(retry)
+    try:
+        yield
+    finally:
+        _EXPLICIT_REFRESH_RETRY.reset(token)
 
 
 def current_connectivity() -> ConnectivityCoordinator | None:
@@ -1063,10 +1116,12 @@ __all__ = [
     "bind_connectivity",
     "connectivity_coordinator",
     "current_connectivity",
+    "explicit_refresh_retry",
     "host_port_from_url",
     "is_manual_offline",
     "is_offline_env",
     "jittered_backoff",
     "lifespan_connectivity",
     "normalize_host",
+    "with_explicit_refresh_retry",
 ]

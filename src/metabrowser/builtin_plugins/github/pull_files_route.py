@@ -678,7 +678,11 @@ def files_refresh_wanted(
         local = prepared
     now = pull_list.utc_now()
     stamp = read_files_refresh(home, slug, view.number)
-    if local is None and rate_limit_holds(stamp, now=now):
+    if local is None and (
+        rate_limit_holds(stamp, now=now)
+        or gh_budget.read_persisted_rate_hold(home, slug, now=now) is not None
+        or gh_budget.connectivity_would_defer(retry=ask.retry)
+    ):
         return False, local
     if ask.retry:
         return True, local
@@ -706,6 +710,8 @@ def files_refresh_wanted(
             seconds=FRESHNESS_WINDOW_S
         )
         return due, local
+    if stamp is not None and gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return True, local
     if isinstance(listed, PullFileList) and listed.complete and stamp is not None:
         # A whole list from GitHub, read again because it aged or its pull request changed
         # with its head where it was: automatic work, admitted as background work is, and
@@ -775,7 +781,7 @@ def start_files_refresh(
 
         admits = joined_or_asked
     slot: _Slot = _no_slot if background else coordinator.slot
-    work = partial(_run_files_refresh, repository, ask.number, local, slot, admits)
+    work = partial(_run_files_refresh, repository, ask.number, local, slot, admits, retry=ask.retry)
     return coordinator.start(key, work, network=False)
 
 
@@ -796,6 +802,8 @@ async def _run_files_refresh(
     local: LocalComparison | None,
     slot: _Slot,
     fallback: Callable[[], Awaitable[bool]] | None = None,
+    *,
+    retry: bool = False,
 ) -> None:
     # Here, not at the top: answering from the cache starts no gh, and loads none of it.
     from metabrowser.builtin_plugins.github.pull_files_refresh import (
@@ -811,6 +819,7 @@ async def _run_files_refresh(
             slot=slot,
             known_head=partial(known_head, repository.home, repository.slug, number),
             fallback=fallback,
+            retry=retry,
         )
     except PullDataError:
         # Its stamp says how it ended, and the route reports that.

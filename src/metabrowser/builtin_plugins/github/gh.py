@@ -348,16 +348,17 @@ def _record_gh_failure(exc: GhError, *, probe: network_cause.ProbeResult | None 
     coord = current_connectivity()
     if coord is None or coord.manual_offline:
         return
-    if not (isinstance(exc, GhServerError) or exc.state == "network_error"):
+    if not (isinstance(exc, GhServerError) or exc.state in {"network_error", "rate_limited"}):
         return
-    # Server errors confirm the host answered over TCP/TLS, so never attach an older
-    # unreachable probe that would flip degraded -> offline.
+    # Server errors and rate-limit responses confirm the host answered over TCP/TLS,
+    # so never attach an older unreachable probe that would flip degraded -> offline.
     effective_probe = (
         None
-        if isinstance(exc, GhServerError)
+        if isinstance(exc, GhServerError) or exc.state == "rate_limited"
         else (probe if probe is not None else network_cause.recent_probe())
     )
-    coord.record_failure(network_cause.GITHUB_API_HOST, exc.cause, probe=effective_probe)
+    cause = exc.cause or ("rate_limited" if exc.state == "rate_limited" else None)
+    coord.record_failure(network_cause.GITHUB_API_HOST, cause, probe=effective_probe)
 
 
 def _fast_retry_delay_s() -> float:
@@ -1149,11 +1150,14 @@ async def gh_graphql(
                 )
                 reset_at = None if reset == "unknown" else reset
                 gh_budget.hold(reset_at, now=moment)
-                raise GhError(
+                rate_exc = GhError(
                     "GitHub's API rate limit is exhausted",
                     state="rate_limited",
                     reset_at=reset_at,
+                    cause="rate_limited",
                 )
+                _record_gh_failure(rate_exc)
+                raise rate_exc
             if any(
                 isinstance(error, dict)
                 and (
