@@ -6094,7 +6094,8 @@ def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> 
 
     # No non-interactive status display in `#network-status-panel` or `event_log/styles.css`
     # may use pill rounding (`--radius-pill` is reserved for clickable buttons/chips and
-    # decorative circular dots).
+    # decorative circular dots), and the shell's direct-child clickable-chip rules must
+    # exclude multi-part row buttons (e.g. `.event-log-row-head > .event-log-kind`).
     for sheet in (styles_path, event_log_css_path):
         for selector, decls in _rules_of(sheet):
             if decls.get("border-radius") != "var(--radius-pill)":
@@ -6102,6 +6103,10 @@ def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> 
             if any(token in selector for token in (".network-status-", ".event-log-")):
                 assert "::before" in selector or ".chip" in selector or ".btn" in selector, (
                     f"{sheet.name} {selector} uses --radius-pill on a non-button static display"
+                )
+            if "> :is(.file-header-badge" in selector:
+                assert re.search(r":not\(\s*:has\(>\s*:not\(", selector), (
+                    f"direct-child clickable-chip rule must guard against multi-part rows: {selector}"
                 )
 
     # Fixed-width Cloud Status badge reuses `.file-header-badge-slot` + sizers for every

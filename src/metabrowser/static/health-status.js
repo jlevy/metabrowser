@@ -762,6 +762,10 @@
    * honoring `METABROWSER_SETTINGS.ACTIVITY_METER.barSliceMode` (or `bar_slice_mode`)
    * and defaulting to `ACTIVITY_METER_CONFIG.barSliceMode` (`"fixed"`).
    *
+   * `"fixed"` is the sole implemented brick-sizing mode today; `"bytes"` and `"latency"`
+   * are reserved configuration values kept on the settings seam for future sizing modes
+   * and currently plan fixed-height bricks.
+   *
    * @param {Record<string, unknown> | null | undefined} [settingsOverride]
    * @returns {ActivityBarSliceMode}
    */
@@ -780,20 +784,18 @@
    * Each bucket is `[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]`.
    * Returns exactly `barCount` entries, left-padded with idle zeros when fewer buckets are
    * present. Completely idle buckets produce height `0` (rendered as a 1 px hairline).
-   * Under the default `"fixed"` slice mode, `height` grows linearly in request count up to
-   * `POPOVER_MAX_DISCRETE_TICKS` (12) and byte-only buckets occupy 1 fixed `local` brick.
+   * Height grows linearly in fixed request bricks up to `POPOVER_MAX_DISCRETE_TICKS` (12)
+   * and byte-only buckets occupy 1 fixed `local` brick.
    *
    * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
    * @param {number} [barCount]
-   * @param {Record<string, unknown> | null | undefined} [options]
    * @returns {ScaledActivityBar[]}
    */
-  function scaleActivityBars(buckets, barCount = HEADER_BAR_COUNT, options = null) {
+  function scaleActivityBars(buckets, barCount = HEADER_BAR_COUNT) {
     const count =
       typeof barCount === "number" && Number.isFinite(barCount) && barCount > 0
         ? Math.floor(barCount)
         : HEADER_BAR_COUNT;
-    const sliceMode = resolveActivityBarSliceMode(options);
     const source = Array.isArray(buckets) ? buckets.slice(-count) : [];
     const padCount = Math.max(0, count - source.length);
     /** @type {ScaledActivityBar[]} */
@@ -819,19 +821,7 @@
       const kind =
         errorCount > 0 ? "error" : apiOk > 0 ? "api" : gitSyncOk > 0 ? "git_sync" : "local";
       const units = totalOps > 0 ? totalOps : 1;
-      const minStep = Number((1 / POPOVER_MAX_DISCRETE_TICKS).toFixed(3));
-      const height =
-        sliceMode === "bytes"
-          ? Math.min(
-              1,
-              Math.max(
-                minStep,
-                totalBytes > 0
-                  ? Number((Math.log1p(totalBytes / 1024) / Math.log1p(1024)).toFixed(3))
-                  : minStep,
-              ),
-            )
-          : Math.min(1, Number((units / POPOVER_MAX_DISCRETE_TICKS).toFixed(3)));
+      const height = Math.min(1, Number((units / POPOVER_MAX_DISCRETE_TICKS).toFixed(3)));
       /** @type {Readonly<ActivityBarShares>} */
       const shares =
         totalOps > 0
@@ -3615,19 +3605,6 @@
           ? /** @type {Record<string, unknown>} */ (settingsMeter)
           : null;
       const intervals = resolveActivityIntervals(snap.serverHealth?.activity, settingsMeterObj);
-      const nextSliceMode = resolveActivityBarSliceMode(settingsMeterObj);
-      if (headerMeterView.tickConfig.sliceMode !== nextSliceMode) {
-        headerMeterView.tickConfig = Object.freeze({
-          ...headerMeterView.tickConfig,
-          sliceMode: nextSliceMode,
-        });
-      }
-      if (wideMeterView.tickConfig.sliceMode !== nextSliceMode) {
-        wideMeterView.tickConfig = Object.freeze({
-          ...wideMeterView.tickConfig,
-          sliceMode: nextSliceMode,
-        });
-      }
       wideMeter.setAttribute(
         "aria-label",
         `Recent ${POPOVER_BAR_COUNT * intervals.bucketSeconds}-second activity meter`,

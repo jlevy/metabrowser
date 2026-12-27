@@ -9568,13 +9568,23 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* A clickable chip holds the layer its hover lays over it. Static badges stay square
    (--radius-chrome), clickable button-like badges and image chips take full pills
    (--radius-pill), and branch/ref chips (.git-ref) keep softly rounded corners
-   (--radius-tag). */
-:where(a:any-link, button:enabled) > :is(.file-header-badge, .git-ref, .mb-image-fallback),
+   (--radius-tag). Guard direct-child rules so a chip embedded inside a multi-part row or
+   disclosure button (e.g. `.event-log-row-head > .event-log-kind`) stays static while a
+   control whose sole visible content is the chip (e.g. `.github-pull-readiness-link` with
+   an `aria-hidden="true"` compact icon sibling, or `a > .mb-image-fallback`) remains
+   clickable. */
+:where(a:any-link, button:enabled):not(
+    :has(> :not(.file-header-badge, .git-ref, .mb-image-fallback, [aria-hidden="true"], .sr-only))
+  )
+  > :is(.file-header-badge, .git-ref, .mb-image-fallback),
 :is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled) {
   position: relative;
   cursor: pointer;
 }
-:where(a:any-link, button:enabled) > :is(.file-header-badge, .mb-image-fallback),
+:where(a:any-link, button:enabled):not(
+    :has(> :not(.file-header-badge, .mb-image-fallback, [aria-hidden="true"], .sr-only))
+  )
+  > :is(.file-header-badge, .mb-image-fallback),
 :is(.file-header-badge, .mb-image-fallback):is(a:any-link, button:enabled) {
   border-radius: var(--radius-pill);
 }
@@ -9582,7 +9592,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
    it darkens together, or in the dark theme lightens, so the ink keeps its contrast on any
    fill (the token's comment has the figures). It fills the chip inside its border, within
    the chip's corners (below), and a tag's `clip-path` clips it to the tag's notch. */
-:where(a:any-link, button:enabled):not([aria-disabled="true"]):hover
+:where(a:any-link, button:enabled):not(
+    [aria-disabled="true"],
+    :has(> :not(.file-header-badge, .git-ref, .mb-image-fallback, [aria-hidden="true"], .sr-only))
+  ):hover
   > :is(.file-header-badge, .git-ref, .mb-image-fallback)::after,
 :is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled):not(
   [aria-disabled="true"]
@@ -9598,7 +9611,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
    their own (`overflow: hidden`), and a tag its notch, which no rule here may reshape
    ("One Size"). tests/dom/chip-affordance-chrome.mjs holds every hover layer inside its
    chip's shape. */
-:where(a:any-link, button:enabled):hover > .file-header-badge::after,
+:where(a:any-link, button:enabled):not(
+    :has(> :not(.file-header-badge, [aria-hidden="true"], .sr-only))
+  ):hover
+  > .file-header-badge::after,
 .file-header-badge:is(a:any-link, button:enabled):hover::after {
   border-radius: inherit;
 }
@@ -9606,12 +9622,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
    reader sees: an inline link's own box is its line's, not the chip's. The user agent's
    ring on the control goes; a context that rings its links draws that ring on the same box
    where the link is the chip's box, as the readiness badge's is. */
-:where(a:any-link, button):focus-visible > :is(.file-header-badge, .git-ref, .mb-image-fallback) {
+:where(a:any-link, button):not(
+    :has(> :not(.file-header-badge, .git-ref, .mb-image-fallback, [aria-hidden="true"], .sr-only))
+  ):focus-visible
+  > :is(.file-header-badge, .git-ref, .mb-image-fallback) {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
 :where(
-  :is(a:any-link, button):has(> :is(.file-header-badge, .git-ref, .mb-image-fallback)):focus-visible
+  :is(a:any-link, button):has(> :is(.file-header-badge, .git-ref, .mb-image-fallback)):not(
+    :has(> :not(.file-header-badge, .git-ref, .mb-image-fallback, [aria-hidden="true"], .sr-only))
+  ):focus-visible
 ) {
   outline: none;
 }
@@ -10597,7 +10618,11 @@ th.network-status-gh-cell:nth-child(5) {
   .network-status-meter-wide[data-offline="true"] .nav-network-seg-local {
     --meter-seg-fill: CanvasText;
   }
+  /* W3C Forced Colors Mode strips `box-shadow` to `none` unless `forced-color-adjust: none`
+     is opted in; child `.nav-network-tick` elements keep explicit `CanvasText` fills and
+     transparent gaps while restoring the 1 px top overflow cue. */
   .nav-network-bar[data-overflow="true"] {
+    forced-color-adjust: none;
     box-shadow: 0 -1px 0 0 CanvasText;
   }
   .nav-network-tick,

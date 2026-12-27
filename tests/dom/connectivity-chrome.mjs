@@ -1651,6 +1651,61 @@ try {
     narrowAudit,
   );
 
+  // C2: Verify embedded `.event-log-kind` badges inside multi-part `.event-log-row-head`
+  // disclosure buttons stay square (`0px`), carry no clickable-chip `::after` hover layer,
+  // and draw no duplicate focus ring when the row button receives keyboard focus.
+  await send("DOM.enable");
+  await send("CSS.enable");
+  await evaluate(`(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const panel = document.getElementById("network-status-panel");
+    const localChip = panel.querySelector(".event-log-traffic-chip-local");
+    if (localChip?.getAttribute("aria-pressed") !== "true") {
+      localChip?.click();
+      await raf();
+    }
+  })()`);
+  const rowHeadDoc = await send("DOM.getDocument", { depth: 0 });
+  const rowHeadQuery = await send("DOM.querySelector", {
+    nodeId: rowHeadDoc.root.nodeId,
+    selector: "#network-status-panel .event-log-row-head",
+  });
+  let eventLogKindAudit = null;
+  if (rowHeadQuery.nodeId) {
+    await send("CSS.forcePseudoState", {
+      nodeId: rowHeadQuery.nodeId,
+      forcedPseudoClasses: ["hover", "focus", "focus-visible"],
+    });
+    eventLogKindAudit = await evaluate(`(() => {
+      const panel = document.getElementById("network-status-panel");
+      const head = panel.querySelector(".event-log-row-head");
+      const kind = head?.querySelector(".event-log-kind");
+      if (!head || !kind) return null;
+      const headCs = getComputedStyle(head);
+      const kindCs = getComputedStyle(kind);
+      const afterCs = getComputedStyle(kind, "::after");
+      return {
+        borderRadius: kindCs.borderRadius,
+        afterContent: afterCs.content,
+        kindOutlineStyle: kindCs.outlineStyle,
+        headOutlineStyle: headCs.outlineStyle,
+      };
+    })()`);
+    await send("CSS.forcePseudoState", {
+      nodeId: rowHeadQuery.nodeId,
+      forcedPseudoClasses: [],
+    });
+  }
+  check(
+    "static .event-log-kind inside multi-part .event-log-row-head stays square (0px) with no clickable-chip hover overlay or duplicate focus ring",
+    eventLogKindAudit !== null &&
+      eventLogKindAudit.borderRadius === "0px" &&
+      (eventLogKindAudit.afterContent === "none" || eventLogKindAudit.afterContent === "normal") &&
+      eventLogKindAudit.kindOutlineStyle === "none" &&
+      eventLogKindAudit.headOutlineStyle === "solid",
+    eventLogKindAudit,
+  );
+
   // A3: Toggling category chips in "Open full logs" syncs back to the mounted popover on reopen.
   const fullOverlaySync = await evaluate(`(async () => {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -1826,7 +1881,9 @@ try {
     await raf();
     const panel = document.getElementById("network-status-panel");
     const wideMeter = panel.querySelector(".network-status-meter-wide");
+    const headerMeter = document.querySelector("#nav-network-btn .nav-network-meter");
     const bars = wideMeter.querySelectorAll(".nav-network-tape .nav-network-bar");
+    const headerOverflowBar = headerMeter?.querySelector('.nav-network-bar[data-overflow="true"]');
     const overflowTicks = bars[21]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
     const discreteTick = bars[22]?.querySelector(".nav-network-seg-local .nav-network-tick");
     const offlineSwatch = panel.querySelector(".network-status-swatch-local");
@@ -1838,6 +1895,10 @@ try {
       overflowMode: bars[21]?.dataset.ticks ?? null,
       overflowFlag: bars[21]?.dataset.overflow ?? null,
       overflowTickCount: overflowTicks.length,
+      overflowBoxShadow: bars[21] ? getComputedStyle(bars[21]).boxShadow : null,
+      headerOverflowBoxShadow: headerOverflowBar
+        ? getComputedStyle(headerOverflowBar).boxShadow
+        : null,
       discreteMode: bars[22]?.dataset.ticks ?? null,
       bodyBg,
       bodyText,
@@ -1848,12 +1909,18 @@ try {
   })()`);
   await send("Emulation.setEmulatedMedia", { features: [] });
   check(
-    "forced-colors offline: saturated overflow bricks, unsaturated discrete bricks, and offline local swatch all render in CanvasText (visible against Canvas)",
+    "forced-colors offline: saturated overflow bricks, top overflow box-shadow cue, unsaturated discrete bricks, and offline local swatch all render in CanvasText (visible against Canvas)",
     forcedColorsOffline.forcedColorsMatches &&
       forcedColorsOffline.wideOffline === "true" &&
       forcedColorsOffline.overflowMode === "discrete" &&
       forcedColorsOffline.overflowFlag === "true" &&
       forcedColorsOffline.overflowTickCount === 12 &&
+      forcedColorsOffline.overflowBoxShadow !== null &&
+      forcedColorsOffline.overflowBoxShadow !== "none" &&
+      forcedColorsOffline.overflowBoxShadow.includes(forcedColorsOffline.bodyText) &&
+      forcedColorsOffline.headerOverflowBoxShadow !== null &&
+      forcedColorsOffline.headerOverflowBoxShadow !== "none" &&
+      forcedColorsOffline.headerOverflowBoxShadow.includes(forcedColorsOffline.bodyText) &&
       forcedColorsOffline.discreteMode === "discrete" &&
       forcedColorsOffline.overflowTickBg === forcedColorsOffline.bodyText &&
       forcedColorsOffline.overflowTickBg !== forcedColorsOffline.bodyBg &&
