@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 92
+version: 93
 spec_path: docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md
 labels: []
 dependencies: []
@@ -81,7 +81,7 @@ child_order_hints:
   - is-01mavxb3h8t46680b1phtr9rrq
   - is-01mahg5jdjevkfs5a8v9s985s6
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-27T15:56:22.274Z
+updated_at: 2026-12-27T16:53:04.210Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -113,4 +113,4 @@ The offline work stack was brought up to date with main (8737b7963) by its own s
 Record of the work before the stack: https://github.com/jlevy/metabrowser/pull/1246 (closed 2026-12-26, all of it is in layer 1) and local work/* branches. mb-xums and mb-ejjm are paused (local work/refresh-3).
 Reviews through the tbd workflow (mb-vsbi), done 2026-12-26: a senior review of every layer, a correctness review of all but layer 2, one assessment of the whole stack, and a follow-up of layers 4 and 5. No Blocker or High. Every finding is fixed or has a bead; the dispositions are on the pull requests. All five are marked ready for review.
 
-STATE 2026-12-27 14:55 UTC: on main 0da69c9df; heads 1 4df5eaf58, 2 0db11b52c, 3 955b3dc49, 4 1826c3d77, 5 4487f57c6. Another session fixed the review findings of 13:08 to 13:15 UTC, one commit per layer on top of the existing ones, and answered them on the pull requests; mb-r8wx and mb-4bjm are filed for later. CI is green on all five, ci-ok included, and all are mergeable. That session owns the fixes; this one only keeps the branches current.
+STATE 2026-12-27 16:55 UTC: all five layers (pull requests 1251, 1254, 1255, 1256, 1257) were merged into main at 16:04 UTC and every head is in main; CI on main right after them (ed1b6733b) passed. The hourly upkeep is stopped. What is left of this epic is its open child beads.
