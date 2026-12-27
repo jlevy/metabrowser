@@ -55,16 +55,25 @@ struct StatusView: View {
                     finderRecovery: status.finderRecovery)
             case .waitingForSelection:
                 VStack(spacing: 12) {
-                    Text("Metabrowser opens \(folderName) when you bring it forward.").font(.headline)
+                    Text("Metabrowser opens \(folderName) when you bring it forward.")
+                        .font(SettingsTypography.heading)
                     Text("macOS can ask your permission before an app reads this location.")
-                    Text(folderPath).font(.callout).foregroundStyle(.secondary)
+                        .font(SettingsTypography.body)
+                        .foregroundStyle(.secondary)
+                    Text(folderPath)
+                        .font(SettingsTypography.body)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(32)
             case .waitingForRuntime:
                 VStack(spacing: 12) {
-                    Text("Metabrowser opens \(folderName) once it has a metab it can run.").font(.headline)
+                    Text("Metabrowser opens \(folderName) once it has a metab it can run.")
+                        .font(SettingsTypography.heading)
                     Button("Open Settings…", action: showSettings)
-                    Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
+                    ExternalLink(
+                        "Installation and troubleshooting on GitHub",
+                        destination: ProjectLinks.installationGuide,
+                        font: SettingsTypography.bodyNSFont)
                 }
                 .padding(32)
             case .reloading:
@@ -77,7 +86,8 @@ struct StatusView: View {
 
 /// Anchors the spinner, primary status headline, and target path at a stable vertical
 /// position while variable waiting and clone-progress details appear and wrap below them
-/// without shifting the header (`docs/design-system.md`, "Native macOS App").
+/// without shifting the header (`docs/design-system.md`, "Native macOS App"). Every
+/// secondary message under the headline uses one shared body font and muted ink.
 private struct StartingView: View {
     let folderName: String
     let folderPath: String
@@ -90,11 +100,11 @@ private struct StartingView: View {
             VStack(spacing: 12) {
                 DelayedSpinner()
                 Text("Starting Metabrowser for \(folderName)…")
-                    .font(.headline)
+                    .font(SettingsTypography.heading)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(folderPath)
-                    .font(.callout)
+                    .font(SettingsTypography.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -117,6 +127,8 @@ private struct StartingView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        .font(SettingsTypography.body)
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: 520)
                         .padding(.top, 16)
                         .padding(.horizontal, 32)
@@ -168,7 +180,10 @@ private struct FailureView: View {
                     .font(.title3.weight(.semibold))
                     .symbolRenderingMode(.multicolor)
                 Text(failure.summary)
-                Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
+                ExternalLink(
+                    "Installation and troubleshooting on GitHub",
+                    destination: ProjectLinks.installationGuide,
+                    font: SettingsTypography.bodyNSFont)
                 if !failure.recentOutput.isEmpty {
                     DisclosureGroup {
                         RecentOutput(lines: failure.recentOutput)
@@ -194,7 +209,7 @@ private struct FailureView: View {
                     .foregroundStyle(.secondary)
                 HStack {
                     Text(finderRecovery.location.path(percentEncoded: false))
-                        .font(.callout)
+                        .font(SettingsTypography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Reveal in Finder", action: finderRecovery.reveal)

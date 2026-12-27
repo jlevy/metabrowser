@@ -808,6 +808,53 @@ import Testing
         #expect(webPaneLabels.allSatisfy { $0.isSelectable })
     }
 
+    /// mb-3v6v: Bare SwiftUI `Link(...)` views on macOS show no hover underline, pointing
+    /// cursor, or outward-arrow icon. Every external link in native SwiftUI views must go
+    /// through `ExternalLink`, and Settings' GitHub link must expose link accessibility and
+    /// its destination tooltip.
+    @Test func nativeExternalLinksUseSharedExternalLinkPrimitiveWithArrowAndTooltip() async throws {
+        let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appSources = packageRoot.appending(path: "Sources/Metabrowser")
+        let files = FileManager.default.enumerator(at: appSources, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        let bareLinkPattern = try Regex(#"\bLink\s*\("#)
+        let offenders = files.filter { file in
+            file.lastPathComponent != "ExternalLink.swift"
+                && ((try? String(contentsOf: file, encoding: .utf8))?.contains(bareLinkPattern) == true)
+        }
+        #expect(offenders.isEmpty, "use ExternalLink instead of bare Link in \(offenders.map(\.lastPathComponent))")
+
+        let fixture = await fixture()
+        let window = fixture.window
+        fixture.controller.show(.setup)
+        defer { window.orderOut(nil) }
+        let linkTitle = "Installation and troubleshooting on GitHub"
+        try #require(await eventually(within: .seconds(10)) {
+            views(ExternalLinkButton.self, in: window.contentView).contains { $0.linkTitle == linkTitle }
+        })
+        let link = try #require(
+            views(ExternalLinkButton.self, in: window.contentView).first { $0.linkTitle == linkTitle })
+        #expect(link.image != nil)
+        #expect(link.imagePosition == .imageTrailing)
+        #expect(link.toolTip == ProjectLinks.installationGuide.absoluteString)
+        #expect(link.accessibilityRole() == .link)
+
+        func underlineStyle(of button: ExternalLinkButton) -> Int {
+            button.attributedTitle.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int ?? 0
+        }
+        #expect(underlineStyle(of: link) == 0, "resting external link is not underlined")
+        link.setHovered(true)
+        #expect(underlineStyle(of: link) == NSUnderlineStyle.single.rawValue, "hover underlines the link")
+        link.setHovered(false)
+        #expect(underlineStyle(of: link) == 0)
+
+        let opened = Recorder<URL>()
+        link.openURL = { opened.append($0) }
+        link.performClick(nil)
+        #expect(opened.all == [ProjectLinks.installationGuide])
+    }
+
     /// mb-3v6v: About previously reported only the native macOS app version without naming
     /// the connected `metab` CLI backend version.
     @Test func aboutPanelIncludesConnectedMetabCLIVersionAndOmitsItWhenDisconnected() async throws {
@@ -858,6 +905,13 @@ import Testing
         let creditsView = try #require(
             views(NSTextView.self, in: secondPanel.contentView).first { $0.string.contains("metab CLI v0.19.0") })
         #expect(creditsView.isSelectable)
+        // Both version lines in the standard About panel share the same font size and ink.
+        let cliFont = try #require(
+            creditsView.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        let cliColor = try #require(
+            creditsView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+        #expect(cliFont.pointSize == versionLine.font?.pointSize)
+        #expect(cliColor == versionLine.textColor)
     }
 
     /// mb-3v6v: `StartingView` previously centered the entire VStack, so appearing or
@@ -932,10 +986,38 @@ import Testing
         #expect(abs(withWaitAndProgress.headline.midY - baseline.headline.midY) <= 0.5)
         #expect(abs(withWaitAndProgress.path.midY - baseline.path.midY) <= 0.5)
 
+        let pathField = try #require(
+            views(NSTextField.self, in: window.contentView).first { $0.stringValue == folderPath })
+        let waitField = try #require(
+            views(NSTextField.self, in: window.contentView).first {
+                $0.stringValue.contains("another repository has finished starting")
+            })
         let progressField = try #require(
             views(NSTextField.self, in: window.contentView).first { $0.stringValue == longProgress })
         #expect(progressField.isSelectable)
         #expect(progressField.convert(progressField.bounds, to: nil).maxY <= baseline.path.minY)
+        // Every secondary message below the loading headline shares one font size and
+        // rendered color (no off-scale `.callout` size or intermixed primary/secondary ink).
+        func resolvedSRGB(_ color: NSColor?) -> NSColor? {
+            var resolved: NSColor?
+            window.effectiveAppearance.performAsCurrentDrawingAppearance {
+                resolved = color?.usingColorSpace(.sRGB)
+            }
+            return resolved
+        }
+        func effectiveInk(of field: NSTextField) -> NSColor? {
+            let attr = field.attributedStringValue.length > 0
+                ? field.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+                : nil
+            return resolvedSRGB(attr ?? field.textColor)
+        }
+        let expectedSecondary = try #require(resolvedSRGB(.secondaryLabelColor))
+        let pathInk = try #require(effectiveInk(of: pathField))
+        #expect(pathInk == expectedSecondary)
+        for field in [pathField, waitField, progressField] {
+            #expect(field.font?.pointSize == NSFont.systemFontSize)
+            #expect(effectiveInk(of: field) == pathInk)
+        }
 
         // Verify the anchor also holds steady at the minimum folder window size (480 × 320).
         status.waitsForAnotherStart = false

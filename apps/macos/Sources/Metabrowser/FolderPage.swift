@@ -293,7 +293,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         guard showing else { return }
         let badge = NSHostingView(rootView: HStack(spacing: 8) {
             ProgressView().controlSize(.small).accessibilityHidden(true)
-            Text("Opening GitHub link…").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            Text("Opening GitHub link…").font(SettingsTypography.small).foregroundStyle(.secondary).textSelection(.enabled)
         }
         .padding(8)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)))

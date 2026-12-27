@@ -62,8 +62,7 @@ struct RuntimeView: View {
                     Button("Refresh", action: actions.refresh).disabled(model.isSearching)
                     Button("Choose metab…", action: actions.choose)
                 }
-                Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
-                    .font(SettingsTypography.small)
+                ExternalLink("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
                 Divider()
                 foldersSection
                 Divider()

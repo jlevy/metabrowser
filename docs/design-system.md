@@ -6197,11 +6197,14 @@ adds rules specific to macOS chrome and native views:
   the user—Settings panes, About, status and error views, Open URL prompts and examples,
   and web-pane headers and error overlays—keeps its text selectable and copyable
   ([Text Selection](#text-selection)).
-- **Anchored loading chrome:** Full-window loading states (`StartingView` in
-  `apps/macos/Sources/Metabrowser/StatusView.swift`) anchor the spinner, primary status
-  line, and target path at a stable vertical position so variable details (queue notices
-  and clone progress) appear and wrap below without shifting the header
-  ([Regions Keep Their Boxes](#regions-keep-their-boxes)).
+- **Anchored loading chrome and consistent status typography:** Full-window loading
+  states (`StartingView` in `apps/macos/Sources/Metabrowser/StatusView.swift`) anchor
+  the spinner, primary status line, and target path at a stable vertical position so
+  variable details (queue notices and clone progress) appear and wrap below without
+  shifting the header ([Regions Keep Their Boxes](#regions-keep-their-boxes)). Every
+  secondary status line beneath the headline uses one shared body font
+  (`SettingsTypography.body`) and one muted secondary ink rather than mixing `.callout`
+  sizes or alternating primary and secondary text colors.
 - **Title-bar drag space and fixed navigation slots:** `NavigationTitleBar` reserves a
   fixed chooser slot bounded by `NavigationTitleBar.maxChooserSlotWidth` so the Back and
   Forward arrows keep the same horizontal position regardless of repository name length.
@@ -6210,9 +6213,18 @@ adds rules specific to macOS chrome and native views:
   (`preferredWidth(maxWidth:)`) so empty space between a short name and Back stays
   outside the non-draggable control and drags or zooms the window like the rest of the
   title bar.
+- **External links:** Native SwiftUI links that open a URL in the default browser use
+  `ExternalLink` (`apps/macos/Sources/Metabrowser/ExternalLink.swift`, backed by
+  AppKit’s `ExternalLinkButton`) rather than a bare SwiftUI `Link`: system link color,
+  trailing `arrow.up.right` icon, hover underline, native pointing-hand cursor,
+  destination URL tooltip, and link accessibility so every click activates navigation
+  cleanly inside selectable panes.
 - **About and Settings:** About reports both the native macOS app version and, when a
   verified CLI backend is connected, the `metab` CLI version
   (`AppIdentity.aboutCLIVersionLine`), leaving exact executable paths to Settings.
+  About’s connected CLI line and credit lines match AppKit’s standard About version-line
+  font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
+  lines share one type size and color.
   Settings panes use the two plain-text sizes in `SettingsTypography`, keep one vertical
   scroller per pane, and leave window sizing to AppKit.
 

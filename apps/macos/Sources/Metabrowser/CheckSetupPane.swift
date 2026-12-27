@@ -137,7 +137,7 @@ struct CheckSetupView: View {
                 }
                 if model.isRunning { ProgressView().controlSize(.small) }
                 Spacer()
-                Link("Setup Help", destination: ProjectLinks.setupHelp)
+                ExternalLink("Setup Help", destination: ProjectLinks.setupHelp, font: SettingsTypography.bodyNSFont)
             }
             if !model.hasRuntime {
                 Button("Open Setup", action: openSetup)
@@ -299,7 +299,7 @@ struct DoctorCheckRow: View {
                         Button("Copy Fix") { CheckSetupView.copy(command) }
                     }
                 }
-                if let url = remedy.url { Link("Open Help", destination: url).font(SettingsTypography.small) }
+                if let url = remedy.url { ExternalLink("Open Help", destination: url) }
             }
         }
         .textSelection(.enabled)

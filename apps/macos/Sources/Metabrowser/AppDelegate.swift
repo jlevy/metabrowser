@@ -1426,10 +1426,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) -> [NSApplication.AboutPanelOptionKey: Any] {
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
-        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        // Match AppKit's standard About panel version line (`NSFont.labelFontSize`,
+        // `NSColor.controlTextColor`) so both version lines and the credits share one
+        // font size and ink (`docs/design-system.md`, "Native macOS App").
+        let font = NSFont.systemFont(ofSize: NSFont.labelFontSize)
+        let ink = NSColor.controlTextColor
         let credit: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: NSColor.labelColor,
+            .foregroundColor: ink,
             .paragraphStyle: centered,
         ]
         let credits = NSMutableAttributedString()
@@ -1439,7 +1443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cliParagraph.paragraphSpacing = 6
             credits.append(NSAttributedString(string: "\(cliLine)\n", attributes: [
                 .font: font,
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .foregroundColor: ink,
                 .paragraphStyle: cliParagraph,
             ]))
         }
