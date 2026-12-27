@@ -47,7 +47,7 @@ import {
   renderTimelineCaption,
 } from "./pulse-timeline-chart.js";
 
-// Bounded Overview digest row counts (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md).
+// Bounded Overview digest row counts (docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md).
 // One shared preview cap keeps every Overview summary list balanced so README stays visible on first paint.
 export const OVERVIEW_PREVIEW_LIMIT = 4;
 export const OVERVIEW_TOP_CONTRIBUTORS = OVERVIEW_PREVIEW_LIMIT;

@@ -28,6 +28,7 @@ from metabrowser.builtin_plugins.github import (
     pull_list,
 )
 from metabrowser.builtin_plugins.github.avatars import avatar_of
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, as_a_write
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     GhCursorError,
@@ -388,9 +389,10 @@ def _next_scan(
     return None, False
 
 
-async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]) -> T:
+async def _at_catalog[T](repository: ListedRepository, step: Callable[[], T]) -> T:
+    """:func:`.pull_list_refresh._at_catalog`, for the list of issues."""
     try:
-        return await run_lock_section(write)
+        return await as_a_write(step)
     except NewerCatalogError as exc:
         raise newer_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
@@ -399,7 +401,13 @@ async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]
         raise unknown_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
         ) from exc
-    except (PrivateStorageError, OSError, sqlite3.Error, CatalogUnusableError) as exc:
+    except (
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        CatalogUnusableError,
+        CatalogBusyError,
+    ) as exc:
         log.warning(
             "the issue catalog of %s could not be written: %s",
             repository.source,
@@ -418,14 +426,16 @@ async def _publish(
     *,
     clear_rows: bool = False,
 ) -> bool:
-    return await _write_catalog(
+    return await _at_catalog(
         repository,
         partial(publish_issue_page, repository, previous, proposed, rows, clear_rows=clear_rows),
     )
 
 
 async def _stop_at_kept_catalog(repository: ListedRepository) -> None:
-    refusal = await asyncio.to_thread(catalog_refusal, repository.home, repository.slug)
+    refusal = await _at_catalog(
+        repository, partial(catalog_refusal, repository.home, repository.slug)
+    )
     if refusal is None:
         return
     kind, why = refusal
@@ -468,9 +478,9 @@ async def refresh_issue_list(
     try:
         repository = await claim_source(repository)
         source_claimed = True
-        await _write_catalog(repository, partial(bear_store, repository))
+        await _at_catalog(repository, partial(bear_store, repository))
         await _stop_at_kept_catalog(repository)
-        await _write_catalog(repository, partial(upgrade_catalog, repository))
+        await _at_catalog(repository, partial(upgrade_catalog, repository))
         initial_retry = retry or (take_retry() if take_retry else False)
         if initial_retry:
             login = await active_account()
@@ -485,7 +495,9 @@ async def refresh_issue_list(
         asked_lane = gh_lanes.current_lane()
         delta_asked = False
         while True:
-            previous = await asyncio.to_thread(read_issue_catalog, repository.home, repository.slug)
+            previous = await _at_catalog(
+                repository, partial(read_issue_catalog, repository.home, repository.slug)
+            )
             state = (
                 previous
                 if previous is not None
@@ -531,8 +543,9 @@ async def refresh_issue_list(
                     cursor = state.cursors[scan]
             try:
                 async with slot if slot is not None else contextlib.nullcontext():
-                    last_refresh = await asyncio.to_thread(
-                        read_issue_list_refresh, repository.home, repository.slug, "all"
+                    last_refresh = await _at_catalog(
+                        repository,
+                        partial(read_issue_list_refresh, repository.home, repository.slug, "all"),
                     )
                     if rate_limit_holds(last_refresh, now=pull_list.utc_now()):
                         assert last_refresh is not None

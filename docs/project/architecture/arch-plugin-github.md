@@ -123,7 +123,8 @@ page asks for, so it cannot take that part between a page’s asks.
 It also waits while the backfill has pages the budget admits
 (`pull_cores._backfill_first`). The backfill past every reader’s prefix reserves
 nothing, since Quick Search across every state and the ref chooser’s pull requests by
-branch are complete only once it is, and it costs a point a page once per catalog epoch.
+branch are complete only once it is, and it costs a point a page once per catalog epoch,
+and once more for a list an earlier version filled.
 What is on screen is never refused for the share, so it keeps the rest of the ceiling.
 `GET pulls-prefetch` reports the REST `core` ceiling and share alongside the cores
 walk’s GraphQL hour spend under `governor.ceiling`, beside the governor’s other state.
@@ -678,14 +679,33 @@ GraphQL errors, including partial data with HTTP 200, never advance a checkpoint
 Each page commits its rows, extracted scalar columns, `pulls_fts` updates, counts, and
 cursor in one short `BEGIN IMMEDIATE` WAL transaction, a checkpoint revision rejects a
 superseded publisher, and no network work runs inside the transaction.
-Once a descending-order backfill completes (`done["all"]`) with at least
-`POST_BACKFILL_VACUUM_MIN_ROWS` cached rows, `pull_list_refresh.py` calls
+Once the descending-order backfill has no page left to read (`backfill_due`) with at
+least `POST_BACKFILL_VACUUM_MIN_ROWS` cached rows, `pull_list_refresh.py` calls
 `vacuum_catalog_after_backfill` (`pull_catalog.py`) to run a one-shot `VACUUM` and
 `TRUNCATE` checkpoint under the source’s maintenance `DirLock`, reclaiming left-side
 B-tree split bloat and recording the vacuumed epoch in `repo_ops`
 (`CATALOG_VACUUM_OP_KEY`) without touching `checkpoint` or repeating for that epoch.
 A pull request’s [status](#operational-status) is written the same way, into a table of
 its own, and moves no row, checkpoint, or generation.
+
+**Rows an earlier version saved.** A row holds the fields its projection read
+(`CATALOG_PROJECTION` in `pull_catalog.py`), so the rows of a catalog that is carried or
+upgraded from an earlier version, which **Admission** below describes, lack every field
+a later projection added.
+The backfill reads such a list again, once, from its first page.
+That pass is background work with the budget, lane, and saved cursor of any other
+backfill, so a refresh that stops or is killed part way resumes where it stood, and a
+list the earlier version left part way is completed first and then read again.
+No pull request is missing meanwhile, so `done` stands, `complete` stays true, and
+whatever reads only fields that every projection held is answered as before.
+A query of a field the rows lack is not answered from them, since a filter for a value
+would match none of them and a filter for none would match them all.
+`CatalogState.rows_projection` tells from the checkpoint alone which projection every
+row is known to have, and `unanswered` in `catalog_query.py` holds, for each parameter,
+the projection that first read its field.
+A parameter for a field that a later projection adds belongs there too:
+`tests/test_github_pull_list.py` answers every parameter from an earlier version’s rows
+and from the same list read again, and fails one that differs without saying so.
 
 **Probing.** `pull_list_probe.py` asks GitHub whether the catalog is behind with one
 conditional request for the issue or pull request updated last (`probe_path`), which
@@ -751,7 +771,8 @@ holds a row these models refuse, is passed over and never touched, and the build
 as for a repository first visited and fetches its own list
 (`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). One that
 cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same files each time, is
-passed over too, so no earlier store keeps this build out of its own for good.
+passed over too, so no earlier store keeps this build out of its own for good; a try
+that ended only with the wait it was in, as one late in an answer, does not count.
 While the store cannot be born, in a cache that cannot be written, on a disk with no
 room for the copy, or while another process holds the store’s lock, a read answers from
 the best earlier catalog where it stands and writes nothing (`stand_in`), a page that
@@ -759,6 +780,14 @@ needs a payload reads as not cached, and a refresh ends `cache_unwritable` befor
 asks GitHub for a page of the list (`bear_store`;
 `cli-github-pulls-read-where-kept.txt`). A check of the cache (`metab doctor` and the
 cache commands) reads each store as it stands and carries nothing.
+
+A refresh waits for another thread of the process that is at the earlier store, or at
+this build’s own, as long as its writes wait for the store’s lock
+(`DIR_LOCK_TIMEOUT_S`), for what it reads as for what it writes.
+One that waited that out, or met the earlier store’s owner writing it, ends
+`cache_unwritable` too, with advice to retry and no command that clears the cache, since
+the use ends by itself (`_WAITED` in `gh_lists.py`).
+
 Inside its own store the checks below answer a file that damage or another program
 changed. A catalog that declares a newer version, in `user_version` (checked in the
 SQLite file header before opening), the checkpoint’s schema, or a row’s projection, is
@@ -783,8 +812,10 @@ while un-upgraded v6 and v7 caches remain read-only searchable on `GET` with zer
 mutations. Only a file SQLite cannot read as a database (it is empty, is no SQLite file,
 or SQLite reports it damaged) is replaced with an empty catalog, under the catalog’s
 `DirLock`, and its list is fetched again.
-The module docstring gives each case, and `tests/test_github_pull_list.py` pins the
-shape each version names.
+If another program makes a file at the catalog’s name while it is replaced, the write
+stops there and answers `cache_unwritable` with the command that clears the cache
+(`_replacing_damage`). The module docstring gives each case, and
+`tests/test_github_pull_list.py` pins the shape each version names.
 
 **Reading.** `GET pulls` answers an indexed window of up to `MAX_WINDOW` rows below the
 `after` row, each projected by `project_pull_list_row` (`pull_list.py`) to the canonical
@@ -798,6 +829,15 @@ return its row and its zero-based position in All, capped at `limit`. A per-filt
 `generation` changes when existing content or the leading prefix changes, not when older
 pages are appended, so a client replaces a held window only after collecting one under a
 single source, reader, and generation.
+
+A query that filters or sorts (`catalog_query.py`) answers a window of the cached rows
+that match it, and in `matched` how many of them do, which is how many exist only when
+the list is whole (`complete`). Where an earlier version’s rows cannot answer it,
+`matched` is `null`, which is not zero, `unknown` names the parameters, and no row is
+returned; a facet those rows cannot list is `null`, which is not empty.
+`cli-github-pulls-earlier-rows.txt` shows both through `metab api`, before and after the
+list is read again.
+
 With `q`, the same route is Quick Search’s completion list across every state
 (`catalog_search`): a number uses the number index, `#` alone lists the newest, and text
 queries `pulls_fts` in native descending `rowid` order with escaped token-prefix syntax
@@ -810,6 +850,46 @@ revisions from a bounded process-local warm RAM overlay (`_WARM_OVERLAY_MAX_ENTR
 `_WARM_OVERLAY_MAX_ROWS` in `pull_catalog.py`) keyed on
 `(home_dev, home_ino, slug, cache_use_epoch, epoch, revision)` and cleared on
 `clear_pulls`, `cache_use_scope` teardown, and fork.
+
+**A catalog in use.** A catalog is in use while another thread of a process that has yet
+to write it is at it, or while its owner writes it on every try a read makes.
+A process that has written it is in its own way only while it closes its connections to
+it, as a clear does.
+Each ends by itself, and says nothing of what is saved.
+Only what ends by itself counts.
+A store that a write has to recover first, as one a killed process left with a rollback
+journal, reads as one with nothing saved, and so does an earlier version’s that its
+owner holds locked past SQLite’s busy timeout.
+A refresh is then due, and it recovers what the store held, passes the store over, or
+says why it could do neither.
+The answer about the list of pull requests recovers this build’s own store too
+(`upgrade_catalog`).
+
+`catalog_wait.py` has how long a reader waits for a catalog in use.
+The reads that make one answer about a list share one wait, which ends before the page’s
+own deadline (`ANSWER_WAIT_S`), and the write that upgrades or recovers the store for
+them is in it too. When one could not be made by then (`CatalogBusyError`), `GET pulls`
+and `GET issues` answer `503 cache_busy`, and so do `POST pulls-refresh` and
+`POST issues-refresh`, which start no job.
+SQLite’s own wait for a lock that another process holds is part of the shared wait, and
+`_busy_wait_s` in `cache/local_sqlite.py` cuts it to the time left.
+Core shows a plugin’s `5xx` as `plugin_error` ([Plugin System](arch-plugin-system.md)),
+which is no envelope, so a page keeps its rows, says the list could not be loaded, asks
+GitHub nothing, and reads again at its next poll (`cli-github-pulls-in-use.txt`).
+
+Every other read of the catalog, Quick Search’s among them, waits by itself, so an
+answer made of several can wait several times.
+It then answers as for none, and leaves a line in the log (`_read`). An ask that read it
+so may start a job for what the cache holds.
+So the jobs for a repository’s metadata, activity, releases, stacks, labels, and
+contributors, and for a pull request’s files, commits, and timeline, decide again what
+is due before they ask GitHub, and wait for the catalog as long as a write does
+(`decide_again`). A job for one pull request’s record or one issue’s does not: it reads
+the record from GitHub where a use kept it from being found.
+
+A page’s HTML asks the catalog whether its repository has Issues.
+It does not wait for one in use, and draws the tab unless it was told that there are
+none (`_issues_tab_drawn` in `server.py`).
 
 **By head branch.** The ref chooser lists a branch’s pull requests on its row, and its
 filter finds a branch by them (`GET /api/source/refs`,
@@ -1071,6 +1151,11 @@ Verified partial prefixes from early pagination failures persist with `retryable
 instead of being dropped, and upgrades replace them atomically when pagination later
 completes; it asks for no patch or Git object, and the page triggers refreshes only
 while online after the selected Conversation paints and any metadata refresh settles.
+
+What is linked under Development comes from the timeline for a pull request, and for an
+issue from the read that enriches its record.
+Until that read is in, `describeMetadataRail` keeps the section and says the links are
+not fetched; with none it leaves the section out, as it does every empty one.
 
 ## Native Stacks
 
@@ -1470,11 +1555,14 @@ null when nothing names it.
   failure with Retry, while rows wait for an answer and none shows one
   (`describeContributorsView`). Both take the envelope’s stamp and say its time as the
   reader’s clock does (`nextAttemptTime`), so no surface formats it or prints the ISO
-  string. `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold,
-  and only an automatic one: the server alone judges a reader’s own ask, the first
-  lookup of a contributor’s own page among them.
-  What that page asks again by itself stops at the gate too, because the server would
-  let a `selected` lookup through the `backoff` its last failure left.
+  string. `mb.autoRefreshHeld` is the gate that stops an automatic POST under a hold, and
+  only an automatic one: the server alone judges a reader’s own ask, the first lookup of
+  a contributor’s own page among them.
+  What that page asks again by itself is a `selected` lookup too, which the server would
+  let through the `backoff` its last failure left, so it waits for as long as an
+  envelope names any hold.
+  The gate would not do for it: it goes by the caller’s clock, and one ahead of the
+  server’s (`metab remote`) finds a hold’s time passed as soon as it is named.
 - **A hold is read again when it lifts.** `autoRefreshHeld` counts a hold only until its
   `retry_at` on the caller’s clock (the sources’ injectable `now`). Each GitHub source
   names its snapshot’s `revalidateAt` (`holdLiftsAt`), and the object store reads it
@@ -1491,28 +1579,40 @@ null when nothing names it.
   that says the job ended.
   That envelope must be read while the `backoff` stands, since one read after the lift
   names no hold. So the page does not ask again after a failure it first reads of later
-  than that, as when the reader was elsewhere meanwhile, nor after a job it stopped
-  following, one that outlasted the polls (`PROJECTION_MAX_POLLS`) or was lost with the
-  server; there it takes a Retry or a reload.
+  than that, as when the reader was elsewhere or the page hidden meanwhile, nor after a
+  job it stopped following, one that outlasted the polls (`PROJECTION_MAX_POLLS`) or was
+  lost with the server.
+  Nor does it after a failure to reach GitHub: while `connectivity_would_defer` keeps
+  work from being sent there, `snapshot_verdict` answers `not_due` and names no hold, so
+  no lift follows. In each of these it takes a Retry, a reload, or a connection of the
+  browser’s that comes back.
   The same answer names the same hold, so the answer to one POST never starts the next,
   and a server that goes on naming a hold the page’s clock has passed is read again and
   not asked again. An ask is judged by its own request alone: one aborted before its
   answer is forgotten, one whose request failed stays asked for the hold it was sent
   under, and nothing is sent because a request settled.
-  So a server that cannot answer is read again only as the store retries a read that was
-  due ([Revalidation](arch-object-model.md#revalidation)), at a widening interval, and
-  is asked nothing until a read succeeds.
-  A view’s ask for its rows’ GitHub identities is the view’s own
-  ([Contributors](#contributors)).
+  So a server that cannot answer is not asked in a loop: only a read that was due
+  ([Revalidation](arch-object-model.md#revalidation)) or that follows a running job is
+  tried again, after a wait that widens.
+  An ask that got no answer was not refused, though, and is due once more when a surface
+  takes a projection that every surface had let go.
+  Nothing is due while the browser is offline.
+  A connection that comes back makes whatever was judged before it due once more and
+  clears a `backoff` hold left by a `network_error` (`clearNetworkErrorBackoffHold`); it
+  passes no other hold (`rate_limit`, `budget_floor`, `self_ceiling`, or a non-network
+  `backoff`), and an ask on its way or a job still followed goes on to its own end
+  (`cli-ui-github-refresh-reconnects.tryscript.md`). A view’s ask for its rows’ GitHub
+  identities is the view’s own ([Contributors](#contributors)).
 - **Every request of a source has a deadline.** Each read and each ask of the four
   sources is sent through `githubRequest` (`static/plugin-sdk-views.js`), which gives it
   `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` over `errors.withRequestDeadline`, the body
-  included. A request the server never answers therefore ends as a failed one: the
-  surface says a failure with Retry in place of work on its way, and what follows is
-  what follows a refused connection, nothing by itself and a read that was due retried
-  at the store’s widening interval.
-  The deadline rejects with a `TimeoutError`, which the store takes for a failure and
-  shows as one: the run ends `failed`, and a view’s ask given up there stays asked
+  included. A request the server never answers therefore ends as a failed one, and what
+  follows is what follows a refused connection.
+  In place of work on its way, the surface says a failure with Retry where it has
+  nothing else to show, and Cloud Status says it where it has
+  ([Reader Messages](../../design-system-messages.md#where-the-detail-goes)). The
+  deadline rejects with a `TimeoutError`, which the store takes for a failure and shows
+  as one: the run ends `failed`, and a view’s ask given up there stays asked
   ([Contributors](#contributors)). An abort leaves no error on the projection, so a
   deadline that aborted would end with nothing said on the page.
   A surface that goes still ends its request at once.
@@ -1523,9 +1623,130 @@ null when nothing names it.
   `tests/dom/github-source-deadline-session.js`
   (`cli-ui-github-source-deadline.tryscript.md`) leaves each kind of request unanswered
   on a recorded clock.
-  The Git projections registered beside these sources send their requests with no
-  deadline of the page’s: their routes run Git, each command under the server’s own
-  timeout.
+  The projections registered beside these sources, Git’s and the updates feed, have the
+  shorter `PROJECTION_REQUEST_TIMEOUT_MS`.
+- **Work offline starts no Issues job.** In manual offline mode the Issues list and an
+  issue answer every ask `not_due`, a reader’s own included
+  (`gh_budget.connectivity_would_defer`), so a view that goes on asking leaves no
+  attempt behind that failed.
+  While `ConnectivityCoordinator` holds `api.github.com` offline, an automatic ask waits
+  for its next probe and a reader’s own goes through.
+  The issue prefetch lane drops its queue in both (`deferred:offline`).
+
+## Unanswered Requests
+
+The Issues list, an issue’s page, and a pull request’s Commits tab read their own routes
+instead of an object-store projection, so what a request of theirs that brings no answer
+means is decided in their controllers.
+
+- **What was not read is not said to be empty.** The Issues list
+  (`createIssuesController` in `issues-panel.js`, one for the `/issues` page and one for
+  the panel) counts a list, or says it has no issues, only from an answer that has one:
+  `matched` is null until then, since the zero the server sends beside no list is one
+  nobody counted, and a saved list that holds none of the issues GitHub counts, as when
+  the closed ones wait for the budget, says they are not saved yet, under a filter too.
+  What a filter matches among the saved issues is all it matches only once they are
+  every issue of the state GitHub counts (`fetched` against `total`), as for the Pulls
+  page’s filtered rows (`describeFilteredPulls`): until then `/issues` counts its
+  matches as a lower bound, `3+ matching issues`, and says that none fetched so far
+  match. A read that was refused, answered with an error, or never answered, and an ask
+  that could not start, are the model’s `error`. Both views say it as their operational
+  status with Retry, in the Pulls tab’s words, and the next request that is answered
+  clears it. What a read could not read is kept apart from it (`unread`), and only a read
+  that is answered, or clearing the saved data, clears that.
+  Retry reads again what was not read, and asks GitHub only as a first read’s answer
+  does; after any other failure it is the reader’s own ask.
+  Load more that brought no answer (`readMore`) is such a read: the rows and the cursor
+  stay, and the window after them is what Retry, and then the list itself, reads again.
+  Rows stay under a failure while they answer the chosen filter: those of another, whose
+  own read ended without an answer, are not shown under it until that read is answered,
+  whatever else is answered meanwhile.
+  Once a read has failed, a job the answer before it named is not taken to run until an
+  ask or a read is answered.
+  Clearing the saved data ends the list’s requests, which is no failure.
+  An issue’s page says that a read of it failed, with an issue to show or without, and
+  has one button, which reads again then and asks GitHub after a refresh that failed
+  (`remedy` in `describeIssue`). Its ask is answered with the issue as a read is, so it
+  replaces any read on its way and no read is sent while one is on its way.
+  The Commits tab (`mountPullCommitsView` in `pull-commits-view.js`) says whether its
+  read or its ask failed, and its Retry makes that request again.
+- **A route that raised is a request with no answer.** The dispatcher answers such a
+  route, and one that refuses with a 5xx, with HTTP 200 and a `plugin_error` body
+  ([Data Hooks](arch-plugin-system.md#data-hooks-and-plugin-files)). `routeStatus` in
+  `operational-requests.js` makes it a 500 for the views that go by the status: the
+  lists and what else sends through `request` in `pulls-panel.js`, an issue’s page, and
+  the Commits tab. A guide’s read rejects on it (`isPluginError`), and a pull request’s
+  and a stack’s page take only an answer of the shape they asked for.
+- **An unanswered read is read again, ever less often.** Every read of the list ends by
+  arming the next it waits for (`scheduleRead`), so a poll that failed does not end the
+  polling, and a list whose job ended meanwhile is current soon after the server can say
+  so. A read on its way holds the next one off, so no poll cuts off Load more.
+  Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS` (`nextReadMs` in
+  `operational-requests.js`): a server that cannot answer is met no more often than an
+  idle issue’s or pull request’s page reads one that can (`ISSUE_SLOW_POLL_MS`,
+  `SLOW_POLL_MS`), and is asked nothing until a read is answered.
+  An idle Issues list reads nothing at all.
+  An answer to anything, a reader’s Refresh included, starts the waits afresh, and Retry
+  makes the read the timer would have made.
+  A list nobody looks at, on a hidden page or behind another tab, reads nothing and
+  reads at once when it is looked at again.
+  An issue’s page puts its next read off by the same waits (`schedulePoll`). The Commits
+  tab reads by the same rule (its own `scheduleRead`), and reads a job until it ends:
+  past `QUICK_POLLS` reads, every `UNANSWERED_READ_MAX_MS`, for a job that fetches
+  GitHub’s pages can outlast them.
+- **An ask that brought nothing is made again in time.** A pull request’s page and an
+  issue’s page each ask by themselves for a record that has gone stale, and the Issues
+  list for the refresh it is owed: from its opening, and from its reader’s Refresh,
+  until an answer calls it current and names no failure (`refreshOwed`). Their envelopes
+  name no hold. `automatic-asks.js` is the one rule for when each asks again
+  (`nextAskAt`): a freshness window (`fresh_for_s`) after the later of its last ask and
+  the last attempt that failed, within which the server starts no other; after a rate
+  limit, once it lifts (`rateLimitLifts`); and after a failure only the reader can mend,
+  not before their own Refresh (`asksHeldUntil`). The list and an issue’s page leave to
+  their reader every failure the SDK’s policies pause a watch for
+  (`shouldPauseRefreshWatch`), a repository GitHub does not show among them.
+  Each decides it on a read that was answered, a `304` too, since an ask that failed may
+  leave nothing in the answer to change.
+  So nothing is sent because a request ended, a server that cannot answer is asked
+  nothing, and a first read that failed does not lose the first ask.
+  A list that goes stale once it has been current is its reader’s to refresh.
+  An issue’s page forgets its last ask once that has brought a current issue or another
+  revision of it, and asks at once for what goes stale after.
+  The events beside an issue (`loadTimeline`) that did not come, or came in part, are
+  asked for again on an answered read too, after the wait their answer names or a
+  window, and those on show stay until others are in.
+  `issue_timeline.py` says which failures time may mend (`_TIME_MENDS`). An issue that
+  is not saved is fetched by the page that opened it: an attempt that failed leaves the
+  next to the reader’s Fetch, as on a pull request’s page, and an ask that left no
+  attempt behind is made again.
+  The Commits tab asks by itself once for each head it shows, and an ask that failed
+  leaves the next to the reader’s Retry.
+- **A late answer undoes nothing.** The list has one read on its way at a time, each in
+  place of the one before (`activeRead`), so a poll never puts the first rows back over
+  those Load more has brought.
+  A read sent before an ask was answered, and answered after, knows of no job the ask
+  started and no failure it found: the list keeps what the read brought and reads again
+  (`answeredAsks`). An ask that started nothing leaves the rows Load more has brought.
+  An issue’s page lets such a read go, for the answer to its ask holds all a read’s
+  would. It too has one read on its way at a time (`inflight`) and arms the next at its
+  end, so a server slower than the page’s fast poll is waited for.
+- **Every request has a deadline that ends it.** The list’s views send theirs through
+  `issuesRequest`, under the plugin’s allowance for metadata
+  (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), and an issue’s page its
+  own through `issueRequest`, under the record’s (`RECORD_RESPONSE_TIMEOUT_MS`), each
+  with the body included.
+  The Commits tab’s (`COMMITS_RESPONSE_TIMEOUT_MS`) is longer, for the server may first
+  run Git to list a pull request it holds locally.
+  The deadline ends the request itself, so one the server never answers gives its
+  connection back, and what waits for its end goes on.
+
+`tests/dom/github-issues-unanswered-session.js`
+(`cli-ui-github-issues-unanswered.tryscript.md` and
+`cli-ui-github-issues-again.tryscript.md`),
+`tests/dom/github-issue-unanswered-session.js`
+(`cli-ui-github-issue-unanswered.tryscript.md`), and the part `unanswered` of
+`tests/dom/github-pull-commits-session.js` (`cli-ui-github-pull-commits.tryscript.md`)
+tell each case on a recorded clock.
 
 ## Background Prefetch
 
@@ -1704,6 +1925,11 @@ The one entry it leaves is the record that it ran, `format.json` (`StoreBirth` i
 A store with that record is born and empty, so nothing is carried into it again, and a
 list fetched before the latest Reset any store of the source records is carried into no
 store: what a reader cleared is fetched from GitHub, in this version and in a later one.
+The catalog goes first, and what else is in the store is listed after it.
+A writer takes no lock the clear holds, so a clear can stop halfway, as when a payload
+is written into a folder it is removing; it then leaves payloads nothing names, and
+never a catalog without its log, which a process that has it open would damage.
+The next clear removes the rest.
 What another version of Metabrowser saved for the repository stays, in `pulls/` or in
 another format’s store, as do the source’s own records, its Git store, and that store’s
 manifest bank.
@@ -1711,7 +1937,20 @@ A Reset run in another version likewise clears that version’s store alone,
 and does not reach one this build has already carried into.
 The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
 command to paste (`cache_clear_command` in `gh_lists.py`), and so does the remedy
-`metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`).
+`metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`). A
+`cache_unwritable` for a wait that ends by itself names none (`cache_unwritable` in
+`gh_lists.py`).
+
+A clear waits for this process’s own uses of the store’s databases and for the store’s
+`DirLock`, both by one time, `DIR_LOCK_TIMEOUT_S` after it began.
+Each wait for those uses also ends at `SLOT_WAIT_S`, after which a use is stuck, since
+every other use of the store waits for the clear meanwhile.
+One that could not wait them out has removed nothing and answers `409 cache_busy`, and
+the same request is the remedy.
+One the storage refused, or that stopped halfway, answers `409 cache_unwritable` with
+the reason. Neither is a `5xx`, which core would answer with a `200` of its own
+([Plugin System](arch-plugin-system.md)) and the page would take for a clear that was
+made (`cli-github-pulls-in-use.txt`).
 
 In the browser, **Reset saved data** is the page’s one reset,
 `window.metabrowser.savedGitHubData` (`createSavedDataReset` in

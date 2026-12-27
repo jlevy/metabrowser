@@ -16,10 +16,9 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Literal, TypedDict
 
-from metabrowser.builtin_plugins.github import pull_labels
+from metabrowser.builtin_plugins.github import pull_labels, pull_list_route
 from metabrowser.builtin_plugins.github.pull_labels import LabelEntry
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
 
@@ -48,7 +47,7 @@ class LabelView:
 
 
 def label_view(app: Any) -> LabelView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     return LabelView(
         repository,
         coordinator,

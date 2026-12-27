@@ -8,6 +8,7 @@ second process does not.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import stat
@@ -44,6 +45,7 @@ from metabrowser.home import (
     open_private_file,
 )
 from tests.child_io import read_line
+from tests.full_of_open_files import run_full_of_open_files
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="cache locks are BSD flock locks")
 fcntl = pytest.importorskip("fcntl")
@@ -529,6 +531,35 @@ def test_a_refused_home_is_probed_again_next_time(
         with pytest.raises(PrivateStorageError):
             probe.probe_application_cache(home, force=True)
     assert probe.probe_application_cache(home).no_replace_rename in {True, False}
+
+
+# Whatever the probe opens in a process full of open files, its pipe to the second
+# process among them, has a number ``select`` refuses.
+_PROBES_THE_HOME = r"""
+import json, sys
+from pathlib import Path
+from metabrowser.cache import probe
+
+report = probe.probe_application_cache(Path(sys.argv[1]), force=True)
+print(json.dumps({"no_replace_rename": report.no_replace_rename}))
+"""
+
+
+def test_a_process_with_more_files_open_than_select_can_wait_on_passes_the_probe(
+    home: Path,
+) -> None:
+    """The probe's wait for its second process has no ceiling on the descriptor's number.
+
+    A server opens the cache with whatever it already holds open. With every number
+    ``select`` accepts taken, a wait through ``select`` raised ``ValueError`` out of the
+    probe, which remembered nothing, so each later open of the cache failed the same way.
+    Such a process is answered as this one is, which has few files open.
+    """
+
+    done = run_full_of_open_files(_PROBES_THE_HOME, str(home))
+    assert done.returncode == 0, done.stderr
+    here = probe.probe_application_cache(home, force=True)
+    assert json.loads(done.stdout) == {"no_replace_rename": here.no_replace_rename}
 
 
 def test_lock_open_retries_when_entry_is_replaced_during_verification(

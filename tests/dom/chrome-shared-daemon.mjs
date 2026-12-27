@@ -1,6 +1,6 @@
 // One warm headless Chrome daemon kept alive for a pytest shard so each standard Chrome
 // test attaches via CDP Target.createBrowserContext instead of spawning a new browser
-// process (docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md).
+// process (docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md).
 //
 //   CHROME_BIN=/path/to/chrome CHROME_PROFILES=/dir/the/caller/removes \
 //     node tests/dom/chrome-shared-daemon.mjs BOUND_MS

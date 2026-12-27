@@ -1,15 +1,20 @@
 # Plan: Cache Format Isolation and Seamless Refetch
 
-**Date:** 2026-12-25
+**Date:** 2026-12-25 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phases 1 and 2 are implemented, and the later phases are a plan.
-Spec bead `mb-3wyd`, implementation bead `mb-9oao`, epic `mb-x0ay`; the loading audit
-`mb-bpx2` takes its contract from the [State Table](#state-table).
+**Status:** Active under epic `mb-x0ay` (implementation bead `mb-9oao`; spec bead
+`mb-3wyd` and loading audit `mb-bpx2` closed).
+Phases 1 and 2 shipped on `main` in pull request #1236 (`19312d51b`; `mb-al2p` and
+`mb-ktdy` closed), and follow-up provider-store and refresh-recovery fixes in formal
+stack #1245 (#1251 and #1254–#1257; `ed1b6733b`) merged to `main` on 2026-12-27. Phases
+3–7 (`mb-tqjx`, `mb-g4x2`, `mb-f6f6`, and `mb-6f7f`, with Phase 7 unblocked since Issues
+pull requests #1200–#1204, #1212–#1216, and #1218–#1220 merged on 2026-12-26) and
+tentative decisions T2, T4–T7, and T10 (`mb-kju1`) remain open.
 [Phase 1](#phase-1-format-keyed-paths) gives each provider format a store of its own,
 and [Phase 2](#phase-2-birth-and-carry) fills a new store from the one before it.
-The two land together, so an upgrade keeps what the earlier version saved.
+The two landed together, so an upgrade keeps what the earlier version saved.
 [What an Upgrade Still Loses](#what-an-upgrade-still-loses) names every case where
 someone is worse off than before this plan.
 The choices under [Tentative Decisions](#tentative-decisions) each carry a
@@ -168,11 +173,13 @@ layout.
 
 ### The Issues Stack
 
-Pull requests 1200 to 1220 add issues to the GitHub plugin and are owned elsewhere.
-The stack sets `CATALOG_SCHEMA` to 9 with an upgrade step from 8, and raises
-`CATALOG_PROJECTION` and `PULL_RECORD_PROJECTION` in layers that do not change the
-schema number. It adds version constants in three new modules (`issue_catalog.py`,
-`issue_record.py`, and `pull_commits.py`) and callers of the path helpers there.
+Pull requests #1200–#1204, #1212–#1216, and #1218–#1220 added issues to the GitHub
+plugin (merged on `main` on 2026-12-26 after pull request #1236, unblocking Phase 7
+dead-path cleanup `mb-6f7f`). The stack sets `CATALOG_SCHEMA` to 9 with an upgrade step
+from 8, and raises `CATALOG_PROJECTION` and `PULL_RECORD_PROJECTION` in layers that do
+not change the schema number.
+It adds version constants in three new modules (`issue_catalog.py`, `issue_record.py`,
+and `pull_commits.py`) and callers of the path helpers there.
 It does not touch `cache/paths.py`, `cache/local_sqlite.py`, `storage_lease.py`,
 `cache/locks.py`, `cache/compatibility.py`, the cache commands, or the catalog’s path,
 initialize, replace, refusal, and write-transaction functions.
@@ -403,10 +410,11 @@ Invariants 8 and 9 are those of the lease and of collection, which are not built
    Its catalog file, write-ahead log, journal, and blobs are byte-identical afterward,
    no entry of its directory is created or removed, no permission there is changed, and
    no lock is taken there, unless another process did so.
-   SQLite makes two exceptions, in files that hold no saved data: it may move a reader
-   mark in a `-shm` index that a live process already has open, and it can leave an
-   empty `-wal` and a `-shm` beside a catalog whose owner closed at that moment
-   ([The Race with a Closing Owner](#the-race-with-a-closing-owner)).
+   SQLite makes three exceptions, in files that hold no saved data: it may move a reader
+   mark in a `-shm` index that a live process already has open, it can leave an empty
+   `-wal` and a `-shm` beside a catalog whose owner closed at that moment
+   ([The Race with a Closing Owner](#the-race-with-a-closing-owner)), and run as root it
+   sets the owner of each `-wal` and `-shm` it opens, which moves their status times.
 8. **Lease before access:** A process holds the shared lease of a format before it opens
    or creates anything in a store of that format: its own from its first provider access
    until it releases the cache-use lease, a carried store’s for the length of the copy.
@@ -548,19 +556,24 @@ Properties of this protocol:
   No lock is taken in its directory and nothing there is opened for writing, which is
   why this needs no lease: a lease is what collection will need, to know that nobody is
   reading a store it removes.
-  SQLite itself writes beside a candidate in two cases, and in neither does it touch
+  SQLite itself writes beside a candidate in three cases, and in none does it touch
   saved data. A read of a log that a live owner has open may move a reader mark in the
-  `-shm` index. And a read-only connection to a catalog in write-ahead-log mode creates
-  an empty `-wal`, and unless it is told not to write the index a `-shm`, beside a
-  catalog whose owner removed them at that moment
-  ([The Race with a Closing Owner](#the-race-with-a-closing-owner)).
+  `-shm` index. A read-only connection to a catalog in write-ahead-log mode creates an
+  empty `-wal`, and unless it is told not to write the index a `-shm`, beside a catalog
+  whose owner removed them at that moment
+  ([The Race with a Closing Owner](#the-race-with-a-closing-owner)). And run as root,
+  SQLite calls `fchown` on each `-wal` and `-shm` it opens, a connection that only reads
+  among them, to give them the catalog’s owner: no byte changes, and their status times
+  move. The tests that hold a store to an equal snapshot across such a read skip as root
+  for that reason (`require_no_fchown_by_sqlite` in `tests/provider_store_support.py`).
 - **One thread at a time reads a candidate:** Closing any descriptor of a file drops
   every POSIX lock the process holds on it, SQLite’s read lock among them, and each cold
   look at a database opens and closes its files.
   Two threads at one candidate could so let its owner checkpoint under a copy being
   made, and that copy would be kept.
-  `_alone_at` in `pull_catalog.py` gives each candidate one reader at a time within the
-  process, and records the measurement.
+  The pool gives every database its process has not written one reader at a time within
+  the process, a candidate among them (`_Turn` in `cache/local_sqlite.py`, which records
+  the measurements).
 - **A judgment passes a candidate over; a moment does not:** A candidate is refused only
   for what it is: newer, not a database, damaged, too large, not this build’s shape, or
   cleared. A refused candidate is remembered for the process by its files’ identity,
@@ -605,12 +618,18 @@ each is handled to leave a reader with no less of the list than that version sho
   the candidate was being read is `CandidateBusyError`. One of writing the copy is this
   build’s own, since `LocalSqlitePool.copy_database` says which side failed: no room on
   the disk is `CarryDeferredError`, and a wait for the store’s lock that runs out is
-  `DirLockTimeoutError`.
-- **The wait for a candidate is bounded:** An owner at work changes its files.
-  A candidate that cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same
-  files each time, has no owner at work and will not become readable, so it is refused
-  as it stands, with one warning, and the next best is carried or the store begins
-  empty. A write makes those tries in its one call.
+  `DirLockTimeoutError`. A wait for another thread of this process to be done with the
+  candidate that runs out is `CarryWaitsError`, which `CandidateBusyError` is a kind of:
+  both end with nobody doing anything, and a write waits for that thread as long as for
+  the store’s lock.
+- **The wait for a candidate is bounded:** An owner that gets on with its write changes
+  its files. A candidate that cannot be read on `SEED_ATTEMPTS` tries in a row, and is
+  the same files each time, has no owner or one that is stalled: a server frozen inside
+  a transaction was given up on so in review, and from outside the two look the same.
+  Neither is waited for longer, so the candidate is refused as it stands, with one
+  warning, and the next best is carried or the store begins empty.
+  It is looked at again only if its files change while the store is still unborn.
+  A write makes those tries in its one call.
   A read makes one, and reads leave the store alone for `SEED_RETRY_AFTER_S` between
   them. Without the bound such a candidate kept every write out of this build’s store
   until a Reset. A failure of this build’s side is never counted, so a full disk or a
@@ -623,8 +642,10 @@ each is handled to leave a reader with no less of the list than that version sho
   an index it builds in its own memory (`in_place` of
   `LocalSqlitePool.read_connection`). So the read writes nothing, copies nothing, and
   needs no room, on a full disk as in a cache that cannot be written.
-  It admits what a read of this build’s own catalog admits, which is narrower than what
-  a carry upgrades, and it reads no payload: a page that needs one reads as not cached.
+  The one call that is not a read is SQLite’s own `fchown` of the log and its index when
+  the process is root ([Birth and Carry](#birth-and-carry)). It admits what a read of
+  this build’s own catalog admits, which is narrower than what a carry upgrades, and it
+  reads no payload: a page that needs one reads as not cached.
   Nothing is written and nothing is settled, so the store is still unborn and is carried
   into when it can be.
   A candidate this build would not carry does not stand in, and neither does any once
@@ -714,6 +735,8 @@ These are the cases where someone is worse off than with one shared catalog:
   neither damage nor a moment’s, such as an I/O error, ends with the candidate passed
   over after the bounded wait and the list fetched from GitHub.
   The version that owns the store meets the same error where it stands.
+  A candidate whose owner stays stalled inside a write for longer than that wait is
+  passed over the same way.
   A catalog whose writer died inside a transaction is not such a case.
   The releases before `v0.18.0` kept the catalog with a rollback journal, and the copy
   rolls the journal back as that version’s next start would (`_copy_with_journal` in
@@ -725,8 +748,15 @@ These are the cases where someone is worse off than with one shared catalog:
   the earlier store where it stands, and the carry is made once that has passed.
   The store shown meanwhile is the best that can be read at that moment, which is a
   lesser one while the best is being written.
-  A refresh in that time ends `cache_unwritable`. A reader who follows that notice’s
-  advice and resets gets the list from GitHub instead.
+  Where none can be read because the best is in use, by its owner writing it on every
+  try or by another thread, the lists of pull requests and of issues say so and are read
+  again, and do not answer as for a repository never fetched (`CatalogBusyError`). One
+  its owner holds locked past the busy timeout may stay so for good, so it reads as
+  nothing saved, and a refresh is due.
+  A refresh in that time ends `cache_unwritable`. Where what it waited for ends by
+  itself, the notice says to retry and names no command.
+  Otherwise a reader who follows that notice’s advice and resets gets the list from
+  GitHub instead.
 - **A Reset in another version:** Reset clears the store of the version that runs it.
   One pressed in a released version, which keeps `pulls/`, does not reach a store this
   build has already carried into, and this build’s Reset leaves `pulls/` as it is, so

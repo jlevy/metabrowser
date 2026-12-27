@@ -58,8 +58,15 @@ from pydantic import (
 )
 
 from metabrowser import kpress_adapter
-from metabrowser.builtin_plugins.github import gh_budget, provider_format, pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import (
+    gh_budget,
+    provider_format,
+    pull_list,
+    pull_list_route,
+    repo_metadata,
+)
 from metabrowser.builtin_plugins.github.avatars import avatar_url
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
 from metabrowser.builtin_plugins.github.contributors import (
     ContributorProfile,
@@ -85,7 +92,7 @@ from metabrowser.builtin_plugins.github.issue_catalog import (
     IssueCatalogState,
     select_issue_catalog,
 )
-from metabrowser.builtin_plugins.github.issue_list import IssueListRow
+from metabrowser.builtin_plugins.github.issue_list import ISSUE_LIST_REFRESH_ALL_KEY, IssueListRow
 from metabrowser.builtin_plugins.github.pull_catalog import (
     CatalogState,
     NewerCatalogError,
@@ -97,7 +104,6 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     upsert_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
-from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key, served_repository
 from metabrowser.builtin_plugins.github.pull_readiness import readiness
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
@@ -413,6 +419,8 @@ class ActivitySnapshot:
     issues_overflow_updated_at: str | None = None
     issue_rows: tuple[IssueListRow, ...] = ()
     catalog_stamp: PullRefreshStamp | None = None
+    # How the Issues catalog's last refresh ended, as `catalog_stamp` says the Pulls one's.
+    issue_list_stamp: PullRefreshStamp | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1176,8 +1184,10 @@ def _active_rate_hold(
     return _pick_longest_active_hold(candidates, now=now)
 
 
-def _read_list_refresh_in_tx(db: sqlite3.Connection) -> PullRefreshStamp | None:
-    row = select_repo_op(db, _LIST_REFRESH_ALL_KEY)
+def _read_list_refresh_in_tx(
+    db: sqlite3.Connection, key: str = _LIST_REFRESH_ALL_KEY
+) -> PullRefreshStamp | None:
+    row = select_repo_op(db, key)
     if row is None:
         return None
     try:
@@ -1381,6 +1391,9 @@ def _read_snapshot_in_tx(
         catalog_stamp
         if catalog_stamp is not None and pull_list.rate_limit_holds(catalog_stamp, now=now_dt)
         else None
+    )
+    issue_list_stamp = (
+        _read_list_refresh_in_tx(db, ISSUE_LIST_REFRESH_ALL_KEY) if version >= 5 else None
     )
 
     active_hold = _active_durable_hold(all_rows, now=now_dt)
@@ -1642,6 +1655,7 @@ def _read_snapshot_in_tx(
         issues_overflow_updated_at=issues_overflow_updated_at,
         issue_rows=tuple(issue_rows),
         catalog_stamp=catalog_stamp,
+        issue_list_stamp=issue_list_stamp,
     )
 
 
@@ -2020,8 +2034,8 @@ async def refresh_repo_activity(
     speculative: bool = False,
 ) -> None:
     """Refresh repository ``/activity`` and ``/events`` via conditional-ETag REST calls."""
-    if not await asyncio.to_thread(
-        refresh_wanted, repository, retry=retry, speculative=speculative
+    if not await decide_again(
+        partial(refresh_wanted, repository, retry=retry, speculative=speculative)
     ):
         return
     if gh_budget.connectivity_defer(retry=retry):
@@ -2250,7 +2264,7 @@ def _project_release_wire(release: ReleaseSummary) -> dict[str, Any]:
 
 
 def activity_view(app: Any) -> ActivityView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     refreshing = bool(
         repository is not None
         and coordinator is not None
@@ -2259,7 +2273,7 @@ def activity_view(app: Any) -> ActivityView:
     catalog_refreshing = bool(
         repository is not None
         and coordinator is not None
-        and coordinator.running(catalog_job_key(repository.source))
+        and coordinator.running(pull_list_route.catalog_job_key(repository.source))
     )
     return ActivityView(repository, coordinator, refreshing, catalog_refreshing)
 
@@ -2935,9 +2949,9 @@ def _read_catalog_cache_token(
                     act_rows.append(parsed_row)
 
             op_keys = (
-                (_LIST_REFRESH_ALL_KEY, STATUSES_SCAN_OP_KEY)
+                (_LIST_REFRESH_ALL_KEY, ISSUE_LIST_REFRESH_ALL_KEY, STATUSES_SCAN_OP_KEY)
                 if include_open_health
-                else (_LIST_REFRESH_ALL_KEY,)
+                else (_LIST_REFRESH_ALL_KEY, ISSUE_LIST_REFRESH_ALL_KEY)
             )
             placeholders = ",".join("?" for _ in op_keys)
             for op_key, op_ver, op_upd, body_len, op_body in db.execute(
@@ -4367,6 +4381,15 @@ class IssuesUpdateSource:
                 memoizable=False,
             )
         if not snap.issues_available or snap.issues_checkpoint is None:
+            stamp = snap.issue_list_stamp
+            if stamp is not None and stamp.outcome != "succeeded":
+                # Nothing is saved, and the last refresh failed: not on its way to loading.
+                return UpdateSourceResult(
+                    coverage=SourceCoverage(id=self.id, state="failed", reason=stamp.outcome),
+                    token=f"failed:{stamp.outcome}:{actor_token}",
+                    actor_map=snap.actor_map,
+                    actor_aliases=snap.actor_aliases,
+                )
             return UpdateSourceResult(
                 coverage=SourceCoverage(id=self.id, state="pending", reason="not_cached"),
                 token=f"pending:{actor_token}",
@@ -4464,7 +4487,7 @@ class IssuesUpdateSource:
 async def github_update_sources(app: Any) -> tuple[UpdateSource, ...]:
     """Return ``(PullRequestsUpdateSource, IssuesUpdateSource, GithubActivityUpdateSource)``."""
     await ensure_resolved(app)
-    repository = served_repository(app)
+    repository = pull_list_route.served_repository(app)
     if repository is None:
         return ()
     shared = _SharedUpdatesSnapshot(repository)

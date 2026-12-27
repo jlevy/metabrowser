@@ -118,8 +118,8 @@ async function unanswered(deadlineMs) {
         handle.release();
       }
 
-      // 2. The source's own ask. It is not sent again by itself, nor when the reader
-      // leaves and comes back, as an ask whose connection was refused is not.
+      // 2. The source's own ask. It is not sent again by itself. A reader who leaves and
+      // comes back sends it once more, as after a connection that was refused.
       {
         const world = deadlineWorld();
         world.server.unanswered = ({ method }) => method === "POST" && how;
@@ -153,7 +153,8 @@ async function unanswered(deadlineMs) {
       }
     }
 
-    // 3. A read while a job runs: the wait for that job ends with the read.
+    // 3. A read while a job runs. The surface says a failure at the deadline, and the job
+    // is read again, so its end is seen once the server answers.
     {
       const world = deadlineWorld();
       world.server.runningReads = 3;
@@ -167,8 +168,6 @@ async function unanswered(deadlineMs) {
       const at = see(world, handle);
       world.server.unanswered = null;
       await world.clock.moveTo(T0 + deadlineMs + HOUR);
-      const later = see(world, handle);
-      await pressAndWait(handle);
       stories.push({
         story: "a read while a job runs ends at its deadline",
         name,
@@ -176,8 +175,7 @@ async function unanswered(deadlineMs) {
         sent,
         before,
         at,
-        later,
-        retried: see(world, handle),
+        later: see(world, handle),
       });
       handle.release();
     }

@@ -1,6 +1,7 @@
 // Drive the same navigation used by the Guided Review tab, with a manually settled route.
 const assert = require("node:assert/strict");
 const { setImmediate: settle } = require("node:timers/promises");
+const { pluginError } = require("./unanswered-requests.js");
 
 async function main() {
   const { createGuideNavigation } = await import(
@@ -414,6 +415,18 @@ async function main() {
   back.show("cites", false);
   assert.deepEqual(headRead, ["1", "1", "1", "1"], "and kept once all it cites is read");
   back.dispose();
+  // A route that raised is answered with no guide, which is a read that failed, not a guide
+  // written for another revision, and it is read again the next time it is opened.
+  const raised = mountHead("its route raised");
+  raised.show("raised", false);
+  await deliverHead(pluginError("guided-review"));
+  assert.equal(headStates.at(-1), "its route raised overview: error (read 1 1 1 1 1)");
+  raised.dispose();
+  const reopened = mountHead("opened again");
+  reopened.show("raised", false);
+  await deliverHead(only("raised"));
+  assert.equal(headStates.at(-1), "opened again overview: ready step 1 (read 1 1 1 1 1 1)");
+  reopened.dispose();
   console.log(
     JSON.stringify(
       {

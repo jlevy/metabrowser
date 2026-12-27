@@ -38,8 +38,14 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, provider_format, pull_list
+from metabrowser.builtin_plugins.github import (
+    gh_budget,
+    provider_format,
+    pull_list,
+    pull_list_route,
+)
 from metabrowser.builtin_plugins.github.avatars import avatar_url
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     gh_graphql,
@@ -63,7 +69,6 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     read_catalog,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
     cut_escaped,
@@ -1344,7 +1349,7 @@ async def refresh_repo_metadata(
     retry: bool = False,
 ) -> None:
     """Refresh repository standing and recent releases via one 1-point GraphQL query."""
-    if not await asyncio.to_thread(refresh_wanted, repository, retry=retry):
+    if not await decide_again(partial(refresh_wanted, repository, retry=retry)):
         return
     if gh_budget.connectivity_defer(retry=retry):
         return
@@ -1418,7 +1423,7 @@ async def refresh_repo_metadata(
 
 
 def repo_metadata_view(app: Any) -> RepoMetadataView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     return RepoMetadataView(
         repository,
         coordinator,

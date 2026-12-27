@@ -30,6 +30,7 @@ from metabrowser.builtin_plugins.github.catalog_query import (
     empty_facets,
     query_issues_catalog,
 )
+from metabrowser.builtin_plugins.github.catalog_wait import one_wait
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.issue_catalog import (
     IssueCatalogState,
@@ -190,10 +191,16 @@ class IssueListFound:
     refresh_timing: CatalogRefreshTiming | None = None
 
 
+@one_wait()
 def read_issue_catalog_window(
     view: IssueListView, query: CatalogFilterQuery
 ) -> IssueListFound | None:
-    """Read one filtered/sorted Issues window strictly read-only with zero disk writes."""
+    """Read one filtered/sorted Issues window strictly read-only with zero disk writes.
+
+    :class:`~.catalog_wait.CatalogBusyError` when the catalog was in use for as long as
+    an answer waits, as the pull requests' :func:`~.pull_list_route.read_catalog_window`
+    raises it.
+    """
     repository = view.repository
     if repository is None:
         return None
@@ -438,8 +445,17 @@ def scan_is_due(stamp: PullRefreshStamp | None, probe: ListProbe | None, *, now:
     ) > timedelta(seconds=window)
 
 
+@one_wait()
 def refresh_wanted(view: IssueListView, ask: RefreshRequest) -> ListRefreshWanted:
-    """Decide whether an Issues catalog job or shared probe is due. Never contacts GitHub."""
+    """Decide whether an Issues catalog job or shared probe is due. Never contacts GitHub.
+
+    Nothing is while manual offline mode is active, a reader's own *retry* included, or while
+    GitHub's limit holds. An automatic ask defers when
+    :class:`~metabrowser.connectivity.ConnectivityCoordinator` holds ``api.github.com`` offline.
+
+    Raises :class:`~.catalog_wait.CatalogBusyError` for a catalog in use that was not
+    read, as the pull requests' :func:`~.pull_list_route.refresh_wanted` does.
+    """
     repository = view.repository
     if repository is None:
         return True

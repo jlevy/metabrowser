@@ -36,6 +36,7 @@ from typing import Any, Final, Literal
 
 from metabrowser import event_log
 from metabrowser.commit_ids import short_commit
+from metabrowser.git import shallow
 from metabrowser.git.file_ages import (
     AgeLimits,
     FileAgesUnavailableError,
@@ -45,7 +46,6 @@ from metabrowser.git.file_ages import (
     nearest_ancestor,
 )
 from metabrowser.git.process import GitCommandError, RepositoryStoreTarget
-from metabrowser.git.shallow import read_boundary
 from metabrowser.settings import (
     GIT_AGES_CACHE_REVISIONS,
     GIT_AGES_CUT_RETRY_AFTER_S,
@@ -237,7 +237,7 @@ class FileAgesService:
                     self._fail(key, "too_many_files")
                     return
                 span.set(files=len(names))
-                boundary = await asyncio.to_thread(read_boundary, target.git_dir)
+                boundary = await asyncio.to_thread(shallow.read_boundary, target.git_dir)
                 candidates = [
                     answer for (git_dir, _), answer in self._answers.items() if git_dir == key[0]
                 ]

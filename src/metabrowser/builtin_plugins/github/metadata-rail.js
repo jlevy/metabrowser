@@ -58,6 +58,9 @@ function railEntityLink(kind, entity) {
  * @typedef {{number: number, title: string, state: string, state_reason?: string | null, repository?: string | null, href?: string | null}} RailLinkedEntity
  * @typedef {{total: number, completed: number, percent_completed?: number}} SubIssuesSummary
  *
+ * What a rail is drawn from. `development` is null while nobody has read what is linked,
+ * which the rail says apart from none.
+ *
  * @typedef {{
  *   kind: MetadataRailKind,
  *   reviewers?: RailReviewer[],
@@ -69,7 +72,7 @@ function railEntityLink(kind, entity) {
  *   parentIssue?: RailLinkedEntity | null,
  *   subIssues?: RailLinkedEntity[],
  *   subIssuesSummary?: SubIssuesSummary | null,
- *   development?: RailLinkedEntity[],
+ *   development?: RailLinkedEntity[] | null,
  *   participants?: RailActor[],
  *   locked?: boolean,
  *   activeLockReason?: string | null,
@@ -79,6 +82,7 @@ function railEntityLink(kind, entity) {
  *   id: "reviewers" | "assignees" | "type" | "projects" | "milestone" | "relationships" | "development" | "participants" | "lock",
  *   heading: string,
  *   count: number,
+ *   note?: string,
  * }} MetadataRailSectionSummary
  *
  * @typedef {{
@@ -92,6 +96,7 @@ function railEntityLink(kind, entity) {
 /**
  * Pure description of which populated metadata rail sections appear, in GitHub's order,
  * and their counts. Empty sections are omitted (read-only pages do not show edit prompts),
+ * except one whose content nobody has read, which says so in its `note`,
  * and Labels live canonically in `.github-pull-header`. Used by browserless tests and by
  * `renderMetadataRail`.
  *
@@ -165,11 +170,13 @@ export function describeMetadataRail(input) {
     });
   }
 
-  if (development.length > 0) {
+  // Links nobody has read are said to be so: an omitted section would say there are none.
+  if (development.length > 0 || input.development === null) {
     sections.push({
       id: "development",
       heading: "Development",
       count: development.length,
+      ...(input.development === null ? { note: "Not fetched yet" } : {}),
     });
   }
 
@@ -434,6 +441,10 @@ export function renderMetadataRail(input, deps) {
         break;
       }
       case "development": {
+        if (spec.note !== undefined) {
+          bodyChildren.push(h("p", { class: "github-rail-note" }, [spec.note]));
+          break;
+        }
         const list = h("ul", { class: "github-rail-list" });
         const targetKind = input.kind === "pull" ? "issue" : "pull";
         for (const item of development) {
@@ -480,7 +491,7 @@ export function renderMetadataRail(input, deps) {
         const detail = input.activeLockReason
           ? `Locked as ${input.activeLockReason}; conversation is limited to collaborators.`
           : "This conversation is locked and limited to collaborators.";
-        bodyChildren.push(h("p", { class: "github-rail-lock-note" }, [detail]));
+        bodyChildren.push(h("p", { class: "github-rail-note" }, [detail]));
         break;
       }
     }

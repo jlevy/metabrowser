@@ -255,8 +255,12 @@ class _Child:
             stdin.flush()
         except OSError as error:
             raise _ProbeFailed("the process verifying its file locks exited early") from error
-        ready, _, _ = select.select([stdout], [], [], _REPLY_TIMEOUT_SECONDS)
-        if not ready:
+        # poll has no FD_SETSIZE ceiling. The pipe takes whatever descriptor number is
+        # free, and select raises ValueError for one past that ceiling, which a process
+        # with that many files open, as a server can have, would meet on every probe.
+        watcher = select.poll()
+        watcher.register(stdout, select.POLLIN)
+        if not watcher.poll(_REPLY_TIMEOUT_SECONDS * 1000):
             raise _ProbeFailed("the process verifying its file locks did not answer")
         return stdout.readline().decode(errors="replace").strip()
 

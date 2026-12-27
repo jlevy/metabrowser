@@ -33,9 +33,11 @@ from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
 from metabrowser.builtin_plugins.github.catalog_query import (
     CatalogFacets,
     CatalogFilterQuery,
+    UnansweredQuery,
     empty_facets,
     query_pulls_catalog,
 )
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
 from metabrowser.builtin_plugins.github.checkout import served_checkout
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_catalog import (
@@ -138,7 +140,15 @@ class PullListEnvelope(TypedDict):
     truncated: bool
     limit: int
     next_after: str | int | None
-    matched: int
+    # How many cached rows the query matches, or ``None`` with ``unknown``: the count is
+    # not known, which is not a count of none.
+    matched: int | None
+    # The query's parameters that the catalog's rows cannot answer yet, present only when
+    # there is one (``catalog_query.unanswered``). The rows were saved by a version that
+    # did not read what those parameters filter or sort by, and the list is read again
+    # once, by the next refresh. Every other query of the catalog is answered meanwhile,
+    # and ``complete`` stays as it was, since no pull request is missing from the list.
+    unknown: NotRequired[list[str]]
     facets: NotRequired[CatalogFacets]
     rows: list[dict[str, Any]]
     position: NotRequired[int | None]
@@ -354,16 +364,21 @@ class ListFound:
     listed: CatalogState | None
     rows: list[dict[str, Any]]
     following: str | int | None
-    matched: int = 0
+    matched: int | None = 0
     facets: CatalogFacets | None = None
     position: int | None = None
     refresh_timing: CatalogRefreshTiming | None = None
+    unknown: tuple[str, ...] = ()
 
 
+@one_wait()
 def read_catalog_window(view: ListView, window: ListWindow) -> ListFound | None:
     """What *view*'s envelope for *window* is built from, or ``None`` with no repository.
 
     Blocking: the stamp and one indexed window, preparing a legacy index on first use.
+    :class:`~.catalog_wait.CatalogBusyError` when the catalog was in use for as long as
+    an answer waits: what a list holds is not known then, and a window with no rows would
+    say it holds none.
     """
 
     repository = view.repository
@@ -384,6 +399,17 @@ def read_catalog_window(view: ListView, window: ListWindow) -> ListFound | None:
     timing = read_catalog_refresh_timing(repository.home, repository.slug)
     if timing is not None and timing.epoch != listed.epoch:
         timing = None
+    if isinstance(result, UnansweredQuery):
+        return ListFound(
+            stamp,
+            listed,
+            [],
+            None,
+            matched=None,
+            facets=result.facets,
+            refresh_timing=timing,
+            unknown=result.unknown,
+        )
     if query.at is not None:
         return ListFound(
             stamp,
@@ -505,6 +531,8 @@ def list_envelope(view: ListView, found: ListFound | None, window: ListWindow) -
         "matched": found.matched,
         "rows": found.rows,
     }
+    if found.unknown:
+        envelope["unknown"] = list(found.unknown)
     if window.limit > 0:
         envelope["facets"] = found.facets if found.facets is not None else empty_facets("pull")
     return envelope
@@ -627,6 +655,7 @@ def scan_is_due(stamp: PullRefreshStamp | None, probe: ListProbe | None, *, now:
     ) > timedelta(seconds=window)
 
 
+@one_wait()
 def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     """What *ask* is due to start. Blocking and bounded; never contacts GitHub.
 
@@ -634,6 +663,9 @@ def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     a probe found GitHub ahead of the catalog, ``scan`` for the job when only its delta scan
     is due by age, ``backfill`` when only the backfill past every reader's prefix is, ``probe``
     when only a list probe is due, which the route then runs, and ``False`` for nothing.
+
+    Raises :class:`~.catalog_wait.CatalogBusyError` for a catalog in use that was not
+    read: one that read as no catalog would make the job due, for a list the cache holds.
     """
 
     repository = view.repository
@@ -675,7 +707,7 @@ def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     # it stops.
     admitted = gh_budget.admission(("graphql", "core"), now=now, ceiling=False).admitted
     scan_due = admitted and scan_is_due(stamp, probe, now=now)
-    if not listed.done["all"]:
+    if listed.backfill_due:
         from metabrowser.builtin_plugins.github.pull_list_refresh import (
             backfill_admitted,
             prefix_wanted,
@@ -721,6 +753,7 @@ async def probe_list(view: ListView) -> ListRefreshWanted:
     return "changed" if probe.saw is not None else False
 
 
+@one_wait()
 def _attended_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     repository = view.repository
     assert repository is not None
@@ -742,6 +775,9 @@ async def _attend(view: ListView) -> None:
                 wanted = await probe_list(view)
             if wanted:
                 start_refresh(view, ask, wanted=wanted)
+    except CatalogBusyError:
+        # In use and not read, which the read logged: the page's next ask attends again.
+        return
     except Exception:
         # Nothing waits on this but the catalog's freshness, and the page's own ask must
         # still be answered.

@@ -1,21 +1,22 @@
 # Plan for Publishing the macOS App
 
-**Date:** 2026-11-16
+**Date:** 2026-11-16 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Phase 1 tooling, Phase 2 CI release workflow (`mb-3ey5`, `mb-yqrs`,
-`mb-mww5`), and CLI 0.17.0 qualification (`#1058`) are implemented.
-On 2026-12-08 the owner chose a two-stage alpha rollout: first cut `macos-v0.1.0` end to
-end through `.github/workflows/macos-release.yml` with signing and notarization
-explicitly stubbed (`MACOS_RELEASE_SIGNING_MODE=unsigned-alpha`, tracked by `mb-hijo`)
-to validate the tag, build, attestation, draft, and user-facing unnotarized install
-instructions; then enable Developer ID signing and Apple notarization in `macos-v0.2.0`
-(`mb-r3gg`) by completing O4/O5 and flipping `MACOS_RELEASE_SIGNING_MODE` to
-`notarized`. Bead `mb-hl2i`, under the release epic `mb-wzsl`, tracks this design; each
-agent-implementable step below is a bead under it.
-It details the open items of `mb-e9fm` (Developer ID signing, notarization, a DMG, and a
-Homebrew cask) in the [native macOS app plan](plan-2026-11-10-native-macos-app.md).
+`mb-mww5`), CLI 0.17.0 qualification (`#1058`), and the `make macos-test` release gate
+and rehearsal workflow (`#1167`, `macos-release-rehearsal.yml`) are implemented.
+Following the owner’s two-stage alpha rollout decision of 2026-12-08, unsigned alpha
+`macos-v0.1.0` was published through `.github/workflows/macos-release.yml`
+(`MACOS_RELEASE_SIGNING_MODE=unsigned-alpha`, `mb-hijo` closed, `9be96cd39`) to validate
+the tag, build, attestation, draft, and unnotarized install instructions.
+Enabling Developer ID signing and Apple notarization for `macos-v0.2.0` (`mb-r3gg`) by
+completing O4/O5 and switching `MACOS_RELEASE_SIGNING_MODE` to `notarized`, plus CI cask
+lint (`mb-eoez`) and CI dev-app launch testing (`mb-epgm`), remain open.
+Design bead `mb-hl2i` (under `mb-wzsl`) is closed; this plan details the open items of
+`mb-e9fm` (Developer ID signing, notarization, a DMG, and a Homebrew cask) in the
+[native macOS app plan](plan-2026-11-10-native-macos-app.md).
 The owner answered Q1, Q2, Q3, and Q5 on 2026-11-16 and Q6, Q7, and Q8 on 2026-11-17; Q4
 is open ([Open Questions](#open-questions)). No Developer ID build has been made yet, so
 the runbook’s signing-session checks remain to be confirmed with `mb-r3gg`.
@@ -633,7 +634,7 @@ and replace what was revoked (O2 to O4, O9).
 Everything here works without secrets, and makes the first release safe to build on the
 owner’s Mac.
 
-- [ ] **`mb-qu6j` A signing doctor and the release keychain.** It lands first, alone,
+- [x] **`mb-qu6j` A signing doctor and the release keychain.** It lands first, alone,
   and runs on the build Mac before O1 to O3, so its report directs them.
   `scripts/check-signing.sh`, run by `make macos-signing-check`, is read-only and never
   unlocks a keychain or prompts.
@@ -657,7 +658,7 @@ owner’s Mac.
   `make-dmg.sh` pass `codesign --keychain "$SIGN_KEYCHAIN"`, makes `notarize.sh` pass
   `--keychain` with the profile, and has `release.sh`’s preflight call the doctor.
 
-- [ ] **`mb-4hwg` Gatekeeper checks in `check-dmg.sh`.** For a Developer ID build: the
+- [x] **`mb-4hwg` Gatekeeper checks in `check-dmg.sh`.** For a Developer ID build: the
   hardened runtime flag (`flags=…(runtime)` in `codesign -dvvv`), a secure timestamp,
   the Team ID matching `EXPECTED_TEAM_ID` when set, the full chain
   (`Developer ID Application`, `Developer ID Certification Authority`, `Apple Root CA`),
@@ -671,7 +672,7 @@ owner’s Mac.
   `make-dmg.sh` builds at `hdiutil`’s default zlib level instead of level 9, after
   measuring both, and says why beside the command.
 
-- [ ] **`mb-tfap` Check before submitting, and read the notary log.** Before each
+- [x] **`mb-tfap` Check before submitting, and read the notary log.** Before each
   submission, `notarize.sh` runs `syspolicy_check notary-submission` on the app, or on
   the app inside the image, and stops on a failure, so a rejection costs no round trip
   against the daily limit.
@@ -680,7 +681,7 @@ owner’s Mac.
   the submission ID, status, and counts in one line for the release record.
   Under `NOTARIZE=1`, a log it could not fetch or parse is fatal.
 
-- [ ] **`mb-xd4o` A release-download check.** `scripts/check-release.sh`, run by
+- [x] **`mb-xd4o` A release-download check.** `scripts/check-release.sh`, run by
   `make macos-check-release TAG=… BUILT=local|ci EXPECTED_TEAM_ID=…`, for a draft or
   published release:
   - downloads the assets with `gh release download` into a scratch folder;
@@ -699,7 +700,7 @@ owner’s Mac.
   The build kind is an input, not inferred, so a CI build that lost its attestation
   cannot pass as a local one.
 
-- [ ] **`mb-u36j` Launch a downloaded release, translocated.** `LAUNCH=1` on the same
+- [x] **`mb-u36j` Launch a downloaded release, translocated.** `LAUNCH=1` on the same
   target, after the download check passes, copies the app out of the image into a
   scratch Downloads folder, still quarantined, opens it, waits for the person at the Mac
   to answer Gatekeeper, checks that the process runs from an `/AppTranslocation/` path
@@ -712,7 +713,7 @@ owner’s Mac.
   recent-documents list, and unregisters each scratch copy with `lsregister -u`, as
   `check-setup-flows.sh` does; on a VM or a separate account it needs none of that.
 
-- [ ] **`mb-63cx` The release runbook.** `apps/macos/README.md` Building a Release: the
+- [x] **`mb-63cx` The release runbook.** `apps/macos/README.md` Building a Release: the
   owner steps O1 to O9 and the leak step, the signing prompts a release brings (two for
   a local release) and the lock that can lapse during the notarization wait, the doctor,
   the checks, the test matrix (fresh, upgrade, duplicate, another account, moved and not

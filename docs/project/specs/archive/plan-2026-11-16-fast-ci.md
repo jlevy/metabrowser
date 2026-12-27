@@ -1,16 +1,17 @@
 # Plan for Fast CI
 
-**Date:** 2026-11-16
+**Date:** 2026-11-16 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phases 1 and 2 shipped in #499 and #504. Later work delivered measured
-sharding and path checks in #554, #698, #700, and #955, and #1039 restored Chrome job
-headroom. Follow-up CI speed, simplification, Nightly matrix, and release-engineering
-work is superseded by
-[Plan: Fast Two-Minute CI and Release Engineering Overhaul](plan-2026-12-23-fast-ci-and-release-engineering.md)
-under `mb-3mqe`. [Decisions and Open Questions](#decisions-and-open-questions) records
-the decisions on Q1 through Q6 and the open Q7 through Q9.
+**Status:** Superseded by
+[Plan: Fast Two-Minute CI and Release Engineering Overhaul](../done/plan-2026-12-23-fast-ci-and-release-engineering.md),
+whose five phases merged to `main` in #1151, #1157, #1165, #1166, and #1167. Earlier
+phases of this plan shipped in #499 and #504 (Phases 1 and 2), with measured sharding,
+path checks, and Chrome headroom following in #554, #698, #700, #955, and #1039.
+Remaining CI maintenance follow-ups stay tracked under epic `mb-3mqe`.
+[Decisions and Open Questions](#decisions-and-open-questions) records the historical
+decisions on Q1 through Q6 and Q7 through Q9.
 
 Bead `mb-h8zb` tracked the original implementation.
 Phase 1 is implemented by jlevy/metabrowser#499: the tier targets, the golden runner,
@@ -815,9 +816,9 @@ jobs split in two. The owner approved these workflow changes on 2026-11-16 (Q1).
 - [x] `mb-r283`: Run `stack-integration` by tree identity, as split jobs.
 - [x] `mb-stg2`: Add the nightly workflow: the serial and Chrome tiers five times on
   `main`, and the time-limit report.
-- [ ] `mb-ohsk`: Verify Phase 2 after the merge: the rows of
-  [Testing Strategy](#testing-strategy) that need a merged workflow, and each new job’s
-  limit again, from more runs than the two that set it.
+- Superseded (`mb-ohsk`): post-merge verification of Phase 2 (#504) was overtaken by the
+  four-tier overhaul in
+  [Plan: Fast Two-Minute CI and Release Engineering Overhaul](../done/plan-2026-12-23-fast-ci-and-release-engineering.md).
 
 #### Phase 2 Measurements
 
@@ -879,19 +880,19 @@ time.
 
 ### Phase 3: Flakes, Slow Tests, and Path Classes
 
-- [ ] `mb-nx36`: Fix “Chrome wrote no DevTools port” in `tests/dom/chrome-session.mjs`,
-  which failed `test_changed_file_rows_chrome.py` twice.
-- [ ] `mb-v719`: Fix the stall at `phase keys` in `test_github_pulls_stacks_chrome.py`,
+- [x] `mb-nx36`: Fix “Chrome wrote no DevTools port” in `tests/dom/chrome-session.mjs`,
+  which failed `test_changed_file_rows_chrome.py` twice (#554).
+- [x] `mb-v719`: Fix the stall at `phase keys` in `test_github_pulls_stacks_chrome.py`,
   seen twice, once on `main`.
 - [ ] `mb-6nn3`: Reproduce and fix the three flakes seen once: the metadata line in
   `test_nav_metadata_chrome.py`, the `gh` stop in `test_github_pulls.py`, and
   `PrivateStorageError` in `test_github_pull_files.py`.
-- [ ] `mb-551m` and `mb-zv5s`, which exist: the navigation reveal and the Chrome session
-  that outlives its result.
+- [x] `mb-551m` and `mb-zv5s`, which exist: the navigation reveal (#556) and the Chrome
+  session that outlives its result.
 - [ ] `mb-37dw`: Cut the Chrome tier’s fixed waits, starting with the three pull-header
   cases at 10.2 seconds each and the 124 seconds of `test_transitions_instrument.py`.
-- [ ] `mb-pvyg`: Path classes for documentation-only and macOS-only pull requests, if
-  the owner wants them.
+- [x] `mb-pvyg`: Path classes for documentation-only and macOS-only pull requests
+  (#1165, `devtools/ci_gate.py`).
 
 ## Testing Strategy
 

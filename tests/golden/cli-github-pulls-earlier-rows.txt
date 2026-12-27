@@ -1,0 +1,194 @@
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 120 cached PRs
+--- stderr ---
+cloning https://github.com/octo/demo into <HOME>
+cloned https://github.com/octo/demo in 0.0 s
+--- body ---
+{}
+--- gh ---
+gh auth status
+gh api repos/octo/demo --jq .size
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=open cursor=open-100
+gh api graphql catalog state=all cursor=start
+gh api graphql catalog state=all cursor=all-100
+## The list above now stands where an earlier version kept it, in that version's rows: they hold no milestone, assignee, review decision, or count of comments or reactions. This build has never opened the repository. GitHub cannot be reached.
+## The clock moves on 3600 s, to 2026-09-17T13:00:00Z.
+## The list is whole, and answers every query of what its rows hold. Its assignee and milestone facets are null: not known, where an empty list would say none.
+# metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=2
+status: 200
+{"state": "stale", "complete": true, "total": 120, "fetched": 120, "matched": 120, "next_after": 119, "rows": [120, 119], "facets": {"authors": ["contributor"], "labels": ["bug"], "assignees": null, "milestones": null}}
+--- stderr ---
+--- gh ---
+# metab api '/api/plugin/github/pulls?label=bug&limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?label=bug&limit=2
+status: 200
+{"state": "stale", "complete": true, "total": 120, "fetched": 120, "matched": 4, "next_after": "v1:<CATALOG_EPOCH_1>:0:updated:desc:2026-09-17T09:30:00Z:90", "rows": [120, 90], "facets": {"authors": ["contributor"], "labels": ["bug"], "assignees": null, "milestones": null}}
+--- stderr ---
+--- gh ---
+## A filter on a milestone has no answer from these rows, for a title or for none, and says so. The list is no less whole for it.
+# metab api '/api/plugin/github/pulls?milestone=v1.3&limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?milestone=v1.3&limit=2
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:octo-reader",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  },
+  "total": 120,
+  "repository_total": 120,
+  "filter_totals": {
+    "all": 120,
+    "open": 120,
+    "closed": 0
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 120,
+  "generation": "<CATALOG_EPOCH_1>:0",
+  "fetched": 120,
+  "complete": true,
+  "truncated": false,
+  "limit": 2,
+  "next_after": null,
+  "matched": null,
+  "rows": [],
+  "facets": {
+    "authors": [
+      "contributor"
+    ],
+    "labels": [
+      {
+        "name": "bug",
+        "color": null,
+        "description": null
+      }
+    ],
+    "assignees": null,
+    "milestones": null
+  },
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 5,
+    "response_body_bytes": 147743
+  },
+  "unknown": [
+    "milestone"
+  ]
+}
+--- stderr ---
+--- gh ---
+# metab api '/api/plugin/github/pulls?milestone=none&limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?milestone=none&limit=2
+status: 200
+{"state": "stale", "complete": true, "total": 120, "fetched": 120, "matched": null, "unknown": ["milestone"], "next_after": null, "rows": [], "facets": {"authors": ["contributor"], "labels": ["bug"], "assignees": null, "milestones": null}}
+--- stderr ---
+--- gh ---
+## Each parameter the rows cannot answer is named, an order among them.
+# metab api '/api/plugin/github/pulls?assignee=maintainer&label=bug&review=approved&sort=comments&limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?assignee=maintainer&label=bug&review=approved&sort=comments&limit=2
+status: 200
+{"state": "stale", "complete": true, "total": 120, "fetched": 120, "matched": null, "unknown": ["assignee", "review", "sort"], "next_after": null, "rows": [], "facets": {"authors": ["contributor"], "labels": ["bug"], "assignees": null, "milestones": null}}
+--- stderr ---
+--- gh ---
+## A refresh cannot reach GitHub, so those filters stay unknown.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 1
+--- stdout ---
+status: 202 started
+status: 200 network_error, 120 cached PRs
+--- stderr ---
+Error: the refresh ended with network_error
+--- body ---
+{"retry": true}
+--- gh ---
+gh api user
+gh api graphql statuses cursor=start
+# metab api '/api/plugin/github/pulls?milestone=v1.3&limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?milestone=v1.3&limit=2
+status: 200
+{"state": "stale", "complete": true, "total": 120, "fetched": 120, "matched": null, "unknown": ["milestone"], "next_after": null, "rows": [], "facets": {"authors": ["contributor"], "labels": ["bug"], "assignees": null, "milestones": null}}
+--- stderr ---
+--- gh ---
+## GitHub answers again. The refresh reads what changed, and then the whole list again, and every filter is answered.
+## The clock moves on 61 s, to 2026-09-17T13:01:01Z.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 120 cached PRs
+--- stderr ---
+--- body ---
+{"retry": true}
+--- gh ---
+gh api user
+gh api graphql catalog state=updated cursor=start
+gh api graphql catalog state=all cursor=start
+gh api graphql catalog state=all cursor=all-100
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
+# metab api '/api/plugin/github/pulls?milestone=v1.3&limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?milestone=v1.3&limit=2
+status: 200
+{"state": "current", "complete": true, "total": 120, "fetched": 120, "matched": 3, "next_after": "v1:<CATALOG_EPOCH_1>:2:updated:desc:2026-09-17T09:20:00Z:80", "rows": [120, 80], "facets": {"authors": ["contributor"], "labels": ["bug"], "assignees": ["maintainer"], "milestones": ["v1.3"]}}
+--- stderr ---
+--- gh ---
+# metab api '/api/plugin/github/pulls?milestone=none&limit=0' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?milestone=none&limit=0
+status: 200
+{"state": "current", "complete": true, "total": 120, "fetched": 120, "matched": 117, "next_after": null, "rows": []}
+--- stderr ---
+--- gh ---
+## It is read again once: the next refresh reads only what changed.
+## The clock moves on 61 s, to 2026-09-17T13:02:02Z.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 120 cached PRs
+--- stderr ---
+--- body ---
+{"retry": true}
+--- gh ---
+gh api user
+gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75

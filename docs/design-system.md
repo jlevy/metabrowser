@@ -3361,8 +3361,13 @@ stop, because each is an independent control.
 ### Filters Say What They Do Not Know
 
 A filter that prunes rows must not imply the result is complete when it is not.
-Where a surface can only judge what it has loaded, it renders a `.filter-note` saying
-so. Missing data is never treated as a non-match: a pending size, an absent mtime, or an
+Where a surface can only judge what it has loaded, it says so, and a filter, a search,
+and a count of what a list did in a window follow one rule: “none” is said only of a
+whole list. From a part of one, a count is a lower bound, “34+”, a zero is left out, and
+an empty result is pending while the rest loads and otherwise says that the match may
+not have been fetched yet
+([a filtered Pull requests page](project/architecture/arch-plugin-github-interface.md#the-pulls-wide-row-page)).
+Missing data is never treated as a non-match: a pending size, an absent mtime, or an
 unclassified path leaves a row in place rather than making it flicker as filtered.
 
 ## File Types
@@ -4320,8 +4325,8 @@ Right-placed companion surfaces belong to one of three explicit layout families:
     for key/value facets, `.section-heading` without a rule for drill-down lists),
     badge, actor identity, and weight from the shared design tokens, on `--bg` with
     whitespace separation and zero inter-section horizontal rules.
-    Empty read-only rail sections are omitted, and `Labels` stay canonically in
-    `.github-pull-header`.
+    Empty read-only rail sections are omitted, except one whose content has not been
+    read, which says so; `Labels` stay canonically in `.github-pull-header`.
   - **Narrow panes:** below the wide band, a collapsible metadata rail sits at the top
     of the body band (aligned to `--content-padding-x`) as a flat, borderless disclosure
     on `--bg` with `.section-disclosure-trigger` (no shaded box or duplicate native

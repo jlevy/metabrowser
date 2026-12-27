@@ -21,6 +21,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ValidationError
 
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError
 from metabrowser.builtin_plugins.github.gh import (
     GhError,
     GhOutputTooLargeError,
@@ -29,6 +30,7 @@ from metabrowser.builtin_plugins.github.gh import (
     gh_account,
     gh_api,
 )
+from metabrowser.builtin_plugins.github.provider_seed import CarryWaitsError
 from metabrowser.builtin_plugins.github.pull_record import (
     API_PAGE_SIZE,
     MAX_REFRESH_MESSAGE_CHARS,
@@ -37,6 +39,12 @@ from metabrowser.builtin_plugins.github.pull_record import (
     PullDataState,
     RefreshFailureOutcome,
     RefreshOutcome,
+)
+from metabrowser.cache.local_sqlite import (
+    DirLockTimeoutError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
 )
 
 log = logging.getLogger(__name__)
@@ -96,14 +104,30 @@ def _run_clear(source: str, *, checkout: bool) -> str:
     return f"run `{cache_clear_command(source, checkout=checkout)}`{where}"
 
 
+# What the pool raises for a use of the saved data that a read, a write, a close, or a
+# maintenance lock waited out: another process's or this one's own. The use ends by
+# itself.
+_IN_USE: Final = (
+    DirLockTimeoutError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
+)
+
+
 def cache_failure_reason(exc: BaseException) -> str:
     """Why the cache refused, in words that name no path.
 
     A home refusal's own sentence already names no path and says what to do, as SQLite's
     and a cache record's do. An ``OSError`` gives only the system's ``strerror``: its other
     text can carry a file name, which below the home can be a private repository's slug.
+    One that gave up on data in use (:data:`_IN_USE`) says it in the pool's own terms, as
+    which connection was open or why a read's last try failed, which tell a reader
+    nothing, so it is said in a sentence of its own.
     """
 
+    if isinstance(exc, _IN_USE):
+        return "the saved data stayed in use"
     if isinstance(exc, OSError):
         return exc.strerror or "the file system refused it"
     return str(exc).rstrip(".") or type(exc).__name__
@@ -131,18 +155,34 @@ def _with_instructions(head: str, diagnostic: str, tail: str) -> str:
     return head + told + tail
 
 
+# What a write, or a read it goes on from, raises that waited its time for a use of the
+# cache which ends by itself: one of what an earlier version saved, or one of this
+# build's own catalog, by this process or by another that kept writing it.
+_WAITED: Final = (CarryWaitsError, CatalogBusyError, *_IN_USE)
+
+
 def cache_unwritable(
     what: str, exc: BaseException, *, source: str, checkout: bool
 ) -> PullDataError:
-    """``cache_unwritable`` for *what*, saying why and the command that clears the cache."""
+    """``cache_unwritable`` for *what*, saying why and the command that clears the cache.
 
+    A write that waited for a use of the cache (:data:`_WAITED`) names no command: the
+    wait ends by itself, and clearing would throw away what is saved for nothing. A
+    cache cleared meanwhile is never carried into either, so a list the write was
+    waiting to carry would be fetched from GitHub instead.
+    """
+
+    if isinstance(exc, _WAITED):
+        tail = ". Retry in a moment"
+    else:
+        tail = (
+            f". To clear the GitHub cache of {_name(source)}, "
+            f"{_run_clear(source, checkout=checkout)}, then retry"
+        )
     return PullDataError(
         "cache_unwritable",
         _with_instructions(
-            f"{what} could not be written to the cache: ",
-            cache_failure_reason(exc),
-            f". To clear the GitHub cache of {_name(source)}, "
-            f"{_run_clear(source, checkout=checkout)}, then retry",
+            f"{what} could not be written to the cache: ", cache_failure_reason(exc), tail
         ),
     )
 

@@ -5745,16 +5745,20 @@
     }
 
     /**
-     * The freshness a handle reports: a settled snapshot whose source still has work in
-     * flight (`controls.track`) reads `refreshing`, so no view sees a gap between a read
-     * and the request it starts.
+     * The freshness a handle reports: any projection whose source has tracked work in flight
+     * (`controls.track`) reads `refreshing` (when a snapshot is cached) or `pending` (when
+     * absent), matching `runProjection` so views never see stale failure state while a
+     * remount or reconnect retry is on the wire.
      *
      * @param {ActiveProjection} proj
      * @returns {MetabrowserFreshness}
      */
     function reportedFreshness(proj) {
       const freshness = OBJECT_VALID_FRESHNESS.has(proj.freshness) ? proj.freshness : "absent";
-      return freshness === "current" && trackedWork(proj) > 0 ? "refreshing" : freshness;
+      if (trackedWork(proj) > 0) {
+        return proj.value !== undefined ? "refreshing" : "pending";
+      }
+      return freshness;
     }
 
     /**
@@ -6066,10 +6070,15 @@
             }
             const owner = target;
             const before = reportedFreshness(owner);
+            const hadError = owner.error !== null;
             const epoch = owner.epoch;
+            if (hadError || owner.freshness === "error") {
+              owner.error = null;
+              owner.freshness = owner.value !== undefined ? "stale" : "absent";
+            }
             owner.tracked = trackedWork(owner) + 1;
             owner.trackedEpoch = epoch;
-            if (reportedFreshness(owner) !== before) {
+            if (reportedFreshness(owner) !== before || hadError) {
               notifyProjection(owner);
             }
             const settle = () => {
@@ -6963,15 +6972,16 @@
   }
 
   /**
-   * The refresh a GitHub source asks for of its own accord, and when it is due again: once
-   * for each hold its answers name. The four sources share this one rule for when an ask
-   * is spent, a reader's Retry and a view's ask through the source among its asks.
+   * The refresh a GitHub source asks for of its own accord, and the one place that says
+   * when it is due again. The four sources share it, a reader's Retry and a view's ask
+   * through the source among its asks.
    *
    * The source decides whether asking is worth it at all: the data is stale, no job runs,
    * and no hold stands by its clock (`autoRefreshHeld`). `due` then says whether the ask
-   * is still unanswered for the hold the snapshot names, `begin` records the ask that is
-   * sent, and the request that carried it says what came of it:
+   * may go, `begin` records the ask that is sent, and the request that carried it says
+   * what came of it:
    *
+   * - Nothing is due while the browser is offline.
    * - An ask is due when none is on record, or when the snapshot names another hold than
    *   the last answer did: the backoff a failed job left has lifted, or a held ask is free
    *   to go. A flag set as the ask was sent and freed only by an answer that named a hold
@@ -6988,31 +6998,68 @@
    *   answer says so as it does (`abandon`), and that ask is forgotten and due again. A
    *   request that failed stays asked for the hold it was sent under, so a server that
    *   cannot answer is not asked in a loop, and nothing here sends when a request settles.
+   * - A request that got no answer was not refused, so its ask is due again once every
+   *   surface has let the projection go and one takes it again (`released`).
+   * - A connection that comes back makes what was judged before it due once more, whatever
+   *   the snapshot names (`reconnected`). An ask on its way, or a job still followed, goes
+   *   on to its own end.
+   * - A warm-up's ask is held to a share of its own, so what came of it says nothing of an
+   *   ask for a surface a reader looks at, which is due.
+   *
+   * @param {{isOnline: () => boolean}} options
    */
-  function createStandingAsk() {
-    /** @type {{hold: string | null, state: "sent" | "running" | "answered"} | null} */
+  function createStandingAsk({ isOnline }) {
+    /**
+     * The last ask: the hold its answer named, or until then the one it was sent under
+     * (undefined, which no snapshot names, once a reconnect makes it due); how far it has
+     * come; and whether it was a warm-up's.
+     *
+     * @type {{
+     *   hold: string | null | undefined,
+     *   state: "sent" | "running" | "answered" | "unanswered",
+     *   speculative: boolean,
+     * } | null}
+     */
     let last = null;
+    // Whether the server has answered at least one ask for this projection (including a
+    // refusal such as HTTP 400 or 409, or a running job that ended). Kept separate from
+    // `last` so a transport-failed first lookup stays unanswered across reconnect/remount,
+    // while an aborted or transport-failed Retry after an answered lookup never resets
+    // `asked()` back to false.
+    let answeredOnce = false;
     return Object.freeze({
       /**
-       * Whether the ask is unanswered for the hold *snapshot* names.
+       * Whether an ask may be sent now for *snapshot*, *speculative* when it would be a
+       * warm-up's.
        *
        * @param {unknown} snapshot
+       * @param {boolean} [speculative]
        */
-      due(snapshot) {
-        return last === null || (last.state === "answered" && last.hold !== holdNamed(snapshot));
+      due(snapshot, speculative = false) {
+        if (!isOnline()) {
+          return false;
+        }
+        if (last === null || (last.speculative && !speculative)) {
+          return true;
+        }
+        const judged = last.state === "answered" || last.state === "unanswered";
+        return judged && last.hold !== holdNamed(snapshot);
       },
       /**
        * Record that the ask is being sent while *snapshot* is what the source holds.
        *
        * @param {unknown} snapshot
+       * @param {boolean} [speculative]
        */
-      begin(snapshot) {
+      begin(snapshot, speculative = false) {
         /** @type {NonNullable<typeof last>} */
-        const mine = { hold: holdNamed(snapshot), state: "sent" };
+        const mine = { hold: holdNamed(snapshot), state: "sent", speculative };
         last = mine;
         return Object.freeze({
           /**
-           * The server answered with *envelope*: judged now, or once the job it reports ends.
+           * The server answered with *envelope*: judged now, or once the job it reports
+           * ends. An answer without one, as a refusal is, stays asked for the hold it was
+           * sent under.
            *
            * @param {unknown} envelope
            */
@@ -7020,21 +7067,32 @@
             if (last !== mine) {
               return;
             }
-            if (
-              envelope &&
-              typeof envelope === "object" &&
-              /** @type {Record<string, unknown>} */ (envelope).refreshing === true
-            ) {
+            answeredOnce = true;
+            const rec =
+              envelope && typeof envelope === "object"
+                ? /** @type {Record<string, unknown>} */ (envelope)
+                : null;
+            if (rec?.refreshing === true) {
               mine.state = "running";
-            } else {
-              mine.hold = holdNamed(envelope);
-              mine.state = "answered";
+              return;
             }
+            if (rec !== null) {
+              mine.hold = holdNamed(rec);
+            }
+            mine.state = "answered";
           },
-          /** The request ended with no answer: it stays asked for the hold it was sent under. */
-          failed() {
+          /**
+           * The request failed: it stays asked for the hold it was sent under. *unanswered*
+           * says that no answer came at all.
+           *
+           * @param {boolean} unanswered
+           */
+          failed(unanswered) {
             if (last === mine && mine.state === "sent") {
-              mine.state = "answered";
+              if (!unanswered) {
+                answeredOnce = true;
+              }
+              mine.state = unanswered ? "unanswered" : "answered";
             }
           },
         });
@@ -7051,6 +7109,7 @@
           typeof envelope === "object" &&
           /** @type {Record<string, unknown>} */ (envelope).refreshing !== true
         ) {
+          answeredOnce = true;
           last.hold = holdNamed(envelope);
           last.state = "answered";
         }
@@ -7061,13 +7120,36 @@
           last = null;
         }
       },
-      /** Whether an ask is on record, so that the next is the page's own, not a reader's. */
+      /** No surface holds the projection any more: an ask that got no answer is forgotten. */
+      released() {
+        if (last?.state === "unanswered") {
+          last = null;
+        }
+      },
+      /** The connection came back, and the source follows no job: what was judged is due. */
+      reconnected() {
+        if (last === null || last.state === "sent") {
+          return;
+        }
+        if (last.state === "unanswered") {
+          last = null;
+          return;
+        }
+        last.state = "answered";
+        last.hold = undefined;
+      },
+      /** Whether the server has answered an ask, so the next is the page's own, not a first lookup. */
       asked() {
-        return last !== null;
+        return answeredOnce;
+      },
+      /** Whether the ask on record is a warm-up's. */
+      warmed() {
+        return last?.speculative === true;
       },
       /** Forget what was asked, so the ask is due again. */
       forget() {
         last = null;
+        answeredOnce = false;
       },
     });
   }
@@ -7232,8 +7314,19 @@
   const GIT_PULSE_POLL_INTERVAL_MS = 200;
   const REPO_METADATA_POLL_INTERVAL_MS = 250;
   const PROJECTION_MAX_POLLS = 120;
-  const GITHUB_SOURCE_REQUEST_TIMEOUT_MS = 30_000;
   const PROJECTION_REQUEST_TIMEOUT_MS = 15_000;
+  // How long a GitHub source waits for one answer of its routes: a read of saved data, or
+  // the acknowledgement of an ask, which admits a job and does not wait for it. The bound
+  // is what the server can take with nothing lost, so that a slow answer is taken and only
+  // a lost one ends here. A request that finds this build's store unborn waits for
+  // another's carry into it (`SEED_READ_WAIT_S`, builtin_plugins/github/provider_seed.py)
+  // or carries the earlier catalog itself, which took a few seconds at the store's bounds
+  // (measured beside that constant), and any read can then wait out SQLite's busy timeout
+  // behind a writer (`BUSY_TIMEOUT_MS`, cache/local_sqlite.py). Those two waits alone come
+  // to the bound of the other projections. `tests/test_github_source_deadline.py` takes
+  // the wait from each route's own first request to such a store and holds this above the
+  // two together; what is left is for the carry, a loaded machine, and the transfer.
+  const GITHUB_SOURCE_REQUEST_TIMEOUT_MS = 30_000;
   const PROJECTION_POLL_BACKOFF_BASE_MS = 1_000;
   const PROJECTION_POLL_BACKOFF_CAP_MS = 30_000;
 
@@ -7294,6 +7387,7 @@
     // The clock a hold lifts by (`autoRefreshHeld`).
     const now = typeof deps.now === "function" ? deps.now : () => Date.now();
     const requestTimeoutMs = deps.requestTimeoutMs ?? PROJECTION_REQUEST_TIMEOUT_MS;
+    const githubTimeoutMs = deps.requestTimeoutMs ?? GITHUB_SOURCE_REQUEST_TIMEOUT_MS;
     const isOnline =
       typeof deps.isOnline === "function"
         ? deps.isOnline
@@ -7454,6 +7548,31 @@
     }
 
     /**
+     * One request of a GitHub source, bounded by what the server can take to answer it
+     * (`GITHUB_SOURCE_REQUEST_TIMEOUT_MS`). Every request the four GitHub sources send
+     * goes through here. A request given up on may still be answered, so what a source
+     * does with the answer stays outside *decode*.
+     *
+     * @template T
+     * @param {string} route
+     * @param {RequestInit} init
+     * @param {(response: Response) => Promise<T>} decode
+     * @returns {Promise<T>}
+     */
+    function githubRequest(route, init, decode) {
+      return fetchWithDeadline(route, init, decode, githubTimeoutMs);
+    }
+
+    /** Whether *snapshot* says that the server's job runs. @param {unknown} snapshot */
+    function isRefreshing(snapshot) {
+      return Boolean(
+        snapshot &&
+          typeof snapshot === "object" &&
+          /** @type {Record<string, unknown>} */ (snapshot).refreshing === true,
+      );
+    }
+
+    /**
      * Centralized poller shared by all 9 pulse/activity/releases/contributors projections.
      * Pauses scheduled polls while hidden without burning `maxPolls`, resumes when visible,
      * and applies bounded exponential backoff on transient poll read errors instead of
@@ -7482,6 +7601,23 @@
       let errorStreak = 0;
       let paused = false;
       let pausedToken = 0;
+      /** @type {number | null} */
+      let stepToken = null;
+      /** @type {number | null} */
+      let waitToken = null;
+      /** @type {number | null} */
+      let loopToken = null;
+
+      function isPending() {
+        const current = config.getToken();
+        return (
+          pollTimer !== null ||
+          (paused && pausedToken === current) ||
+          stepToken === current ||
+          waitToken === current ||
+          loopToken === current
+        );
+      }
 
       function cancel() {
         if (pollTimer !== null) {
@@ -7505,11 +7641,14 @@
         pollCount = 0;
         errorStreak = 0;
         paused = false;
+        stepToken = null;
+        waitToken = null;
+        loopToken = null;
       }
 
       /** @param {number} token @param {number} [delayOverrideMs] */
       function schedule(token, delayOverrideMs) {
-        if (config.isDisposed() || token !== config.getToken() || pollTimer !== null) {
+        if (config.isDisposed() || token !== config.getToken() || isPending()) {
           return;
         }
         if (!isVisible()) {
@@ -7535,28 +7674,40 @@
             pausedToken = token;
             return;
           }
+          stepToken = token;
+          let stepDone = true;
+          /** @type {number | undefined} */
+          let nextDelayMs;
           try {
             const done = await config.onStep(token);
             if (config.isDisposed() || token !== config.getToken()) {
               return;
             }
             errorStreak = 0;
-            if (!done) {
-              schedule(token);
-            }
+            stepDone = done;
           } catch (error) {
             if (config.isDisposed() || token !== config.getToken() || isAbortErr(error)) {
               return;
             }
             config.onError(error);
+            if (config.isDisposed() || token !== config.getToken()) {
+              return;
+            }
             if (isTransportError(error)) {
-              const backoffMs = Math.min(
+              nextDelayMs = Math.min(
                 PROJECTION_POLL_BACKOFF_CAP_MS,
                 PROJECTION_POLL_BACKOFF_BASE_MS * 2 ** errorStreak,
               );
               errorStreak += 1;
-              schedule(token, backoffMs);
+              stepDone = false;
             }
+          } finally {
+            if (stepToken === token) {
+              stepToken = null;
+            }
+          }
+          if (!stepDone) {
+            schedule(token, nextDelayMs);
           }
         }, delayMs);
       }
@@ -7569,48 +7720,81 @@
        * @returns {Promise<boolean>}
        */
       async function waitStep(token) {
-        while (!config.isDisposed() && token === config.getToken()) {
-          if (!isVisible()) {
-            await new Promise((resolve) => {
-              visibleResolve = () => {
-                visibleResolve = null;
-                resolve(undefined);
-              };
-            });
-            continue;
-          }
-          if (pollCount >= config.maxPolls) {
-            return false;
-          }
-          pollCount += 1;
-          const slept = await new Promise((resolve) => {
-            let settled = false;
-            const finish = (/** @type {boolean} */ ok) => {
-              if (settled) {
-                return;
-              }
-              settled = true;
-              if (waitResolve === finish) {
-                waitResolve = null;
-              }
-              resolve(ok);
-            };
-            waitResolve = finish;
-            waitTimer = setTimer(() => {
-              waitTimer = null;
-              finish(true);
-            }, config.pollMs);
-          });
-          if (!slept) {
-            if (config.isDisposed() || token !== config.getToken()) {
+        if (config.isDisposed() || token !== config.getToken()) {
+          return false;
+        }
+        waitToken = token;
+        try {
+          while (!config.isDisposed() && token === config.getToken()) {
+            if (!isVisible()) {
+              await new Promise((resolve) => {
+                visibleResolve = () => {
+                  visibleResolve = null;
+                  resolve(undefined);
+                };
+              });
+              continue;
+            }
+            if (pollCount >= config.maxPolls) {
               return false;
             }
-            // Interrupted because the tab became hidden: loop to await visibility.
-            continue;
+            pollCount += 1;
+            const slept = await new Promise((resolve) => {
+              let settled = false;
+              const finish = (/** @type {boolean} */ ok) => {
+                if (settled) {
+                  return;
+                }
+                settled = true;
+                if (waitResolve === finish) {
+                  waitResolve = null;
+                }
+                resolve(ok);
+              };
+              waitResolve = finish;
+              waitTimer = setTimer(() => {
+                waitTimer = null;
+                finish(true);
+              }, config.pollMs);
+            });
+            if (!slept) {
+              if (config.isDisposed() || token !== config.getToken()) {
+                return false;
+              }
+              // Interrupted because the tab became hidden: loop to await visibility.
+              continue;
+            }
+            return !config.isDisposed() && token === config.getToken();
           }
-          return !config.isDisposed() && token === config.getToken();
+          return false;
+        } finally {
+          if (waitToken === token) {
+            waitToken = null;
+          }
         }
-        return false;
+      }
+
+      /**
+       * Own the poller across an explicit `refresh()` wait loop so neither `schedule()` nor
+       * reconnect recovery can interleave during `waitStep` sleeps or between iterations.
+       *
+       * @template T
+       * @param {number} token
+       * @param {() => Promise<T>} fn
+       * @returns {Promise<T>}
+       */
+      async function withWaitLoop(token, fn) {
+        if (config.isDisposed() || token !== config.getToken()) {
+          return fn();
+        }
+        loopToken = token;
+        try {
+          return await fn();
+        } finally {
+          if (loopToken === token) {
+            loopToken = null;
+          }
+        }
       }
 
       /** @param {boolean} visible */
@@ -7650,46 +7834,86 @@
       return Object.freeze({
         schedule,
         waitStep,
+        withWaitLoop,
         onVisibilityChange,
         cancel,
-        isPending: () => pollTimer !== null || paused,
+        isPending,
       });
     }
 
-    // What a source reads of an ask the server refused with 409 for another reason than a
-    // changed pin: no answer to take, which no JSON body can be mistaken for.
-    const REFUSED = Symbol("refused");
+    /**
+     * Build the abort error for an aborted `AbortSignal`, safe across VM realms where a host
+     * `DOMException` may not satisfy `instanceof Error`.
+     *
+     * @param {AbortSignal} signal
+     * @returns {unknown}
+     */
+    function signalAbortError(signal) {
+      if (isAbortErr(signal.reason)) {
+        return signal.reason;
+      }
+      const err = new Error("The operation was aborted.");
+      err.name = "AbortError";
+      return err;
+    }
 
     /**
-     * One request of a GitHub source: *route*'s answer as *read* decodes it, within
-     * `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` or failed. Every request the four GitHub sources
-     * send goes through here, so none waits for good.
+     * Shared `onConnectivityChange` lifecycle for the four GitHub projections (`repo-metadata`,
+     * `github-contributors`, `github-activity`, `github-releases`).
      *
-     * *read* is given the response and returns what the source uses of it, body decoded,
-     * so the deadline covers the body. What the source then does with the answer stays
-     * outside *read*: a request given up on may still be answered. *owner* is the signal
-     * of the run that sent the request, whose abort ends it as an abort. A request past
-     * its deadline rejects with the deadline's `TimeoutError`, which is no abort, so the
-     * run fails as it does when the connection is refused.
+     * Going offline cancels only an in-flight upstream `POST` (leaving Plane A local `GET`s and
+     * active pollers intact) and abandons that unjudged ask without poisoning the projection.
+     * Coming online marks judged asks due once no job or `POST` is active, clears any stale
+     * `network_error` backoff hold, and resumes `follow` or `recoverInitialRead` only when the
+     * source is idle — never racing an in-flight `read()`, poll step, `POST`, or explicit
+     * `refresh()` wait loop.
      *
-     * @template T
-     * @param {AbortSignal} owner
-     * @param {string} route
-     * @param {{method: "GET" | "POST", headers: Record<string, string>, body?: string}} init
-     * @param {(response: Response) => T | Promise<T>} read
-     * @returns {Promise<T>}
+     * @param {{
+     *   isDisposed: () => boolean,
+     *   isBusy: () => boolean,
+     *   isPollerPending: () => boolean,
+     *   hasActivePost: () => boolean,
+     *   abortActivePost: () => void,
+     *   standingAsk: ReturnType<typeof createStandingAsk>,
+     *   clearSnapshotBackoff: () => void,
+     *   getSnapshot: () => unknown,
+     *   followSnapshot: (snapshot: unknown) => void,
+     *   recoverInitial: () => void,
+     *   markReconnectedDuringRead: () => void,
+     * }} config
+     * @returns {(online: boolean, active?: boolean) => void}
      */
-    function githubRequest(owner, route, init, read) {
-      const deadline =
-        deps.withRequestDeadline ?? global.MetabrowserRequestErrors?.withRequestDeadline;
-      const timeoutMs = deps.requestTimeoutMs ?? GITHUB_SOURCE_REQUEST_TIMEOUT_MS;
-      if (typeof deadline === "function") {
-        return deadline(
-          async (signal) => read(await fetchImpl(route, { ...init, cache: "no-store", signal })),
-          { owner, timeoutMs },
-        );
-      }
-      return fetchImpl(route, { ...init, cache: "no-store", signal: owner }).then(read);
+    function createGitHubConnectivityHandler(config) {
+      return (online, active = true) => {
+        if (!online) {
+          if (config.hasActivePost()) {
+            config.standingAsk.abandon();
+            config.abortActivePost();
+          }
+          return;
+        }
+        const pollerPending = config.isPollerPending();
+        const hasPost = config.hasActivePost();
+        if (!pollerPending && !hasPost) {
+          config.standingAsk.reconnected();
+        }
+        config.clearSnapshotBackoff();
+        if (!active || config.isDisposed()) {
+          return;
+        }
+        if (config.isBusy()) {
+          if (!pollerPending && !hasPost) {
+            config.markReconnectedDuringRead();
+          }
+          return;
+        }
+        const snapshot = config.getSnapshot();
+        if (snapshot !== null) {
+          config.followSnapshot(snapshot);
+        } else {
+          config.recoverInitial();
+        }
+      };
     }
 
     store.registerType("repository", { scope: "repository" });
@@ -8008,9 +8232,10 @@
       /** @type {AbortController | null} */
       let activePostController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let disposed = false;
       // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
-      const standingAsk = createStandingAsk();
+      const standingAsk = createStandingAsk({ isOnline });
       /** @type {unknown} */
       let lastSnapshot = null;
 
@@ -8033,9 +8258,13 @@
         activeController = controller;
         try {
           const payload = await githubRequest(
-            controller.signal,
             GET_ROUTE,
-            { method: "GET", headers: { Accept: "application/json" } },
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
             async (response) => {
               if (!response.ok) {
                 const code = await readResponseCode(response);
@@ -8058,12 +8287,10 @@
       /** @param {number} token @param {boolean} retry */
       async function postRefresh(token, retry) {
         const controller = new AbortController();
-        activeController = controller;
         activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
           const payload = await githubRequest(
-            controller.signal,
             POST_ROUTE,
             {
               method: "POST",
@@ -8071,7 +8298,9 @@
                 Accept: "application/json",
                 "content-type": "application/json",
               },
+              cache: "no-store",
               body: JSON.stringify(retry ? { retry: true } : {}),
+              signal: controller.signal,
             },
             async (response) => {
               if (response.status === 409) {
@@ -8079,7 +8308,7 @@
                 if (servedPin !== null) {
                   throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
                 }
-                return REFUSED;
+                return null;
               }
               if (!response.ok) {
                 const code = await readResponseCode(response);
@@ -8088,8 +8317,11 @@
               return response.json();
             },
           );
-          if (payload === REFUSED || disposed || token !== runToken) {
+          if (disposed || token !== runToken) {
             return null;
+          }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
           }
           const answer =
             payload && typeof payload === "object"
@@ -8097,14 +8329,14 @@
               : null;
           asked.answer(answer?.repo_metadata);
           return answer;
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
+          throw error;
         } finally {
-          // No answer of its own: the request failed, unless its run ended and forgot it.
-          asked.failed();
           if (activePostController === controller) {
             activePostController = null;
-          }
-          if (activeController === controller) {
-            activeController = null;
           }
         }
       }
@@ -8153,6 +8385,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         poller.cancel();
         if (activeController !== null) {
           activeController.abort();
@@ -8181,11 +8414,27 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           // Surface non-abort cold POST failures so standing clears pending and panel offers Retry.
           controls?.fail?.(error, { freshness: hasStanding(lastSnapshot) ? "stale" : "error" });
+        }
+      }
+
+      /**
+       * What *snapshot* calls for: its running job is followed to its end, or the ask it
+       * warrants is sent if one is due. A read, a surface's return, and a reconnect all
+       * end here.
+       *
+       * @param {unknown} snapshot
+       */
+      function follow(snapshot) {
+        const token = runToken;
+        if (isRefreshing(snapshot)) {
+          poller.schedule(token);
+        } else if (standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
+          trackWork(controls, startBackgroundRefresh(token));
         }
       }
 
@@ -8197,20 +8446,16 @@
         async read() {
           cancelWork();
           const token = runToken;
-          const snapshot = await fetchStatus(token);
+          let snapshot = await fetchStatus(token);
           if (disposed || token !== runToken) {
             return snapshot;
           }
-          lastSnapshot = snapshot;
-          const refreshing =
-            snapshot &&
-            typeof snapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          if (refreshing) {
-            poller.schedule(token);
-          } else if (isOnline() && standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
-            trackWork(controls, startBackgroundRefresh(token));
+          if (reconnectedReadToken === token) {
+            reconnectedReadToken = -1;
+            snapshot = clearNetworkErrorBackoffHold(snapshot);
           }
+          lastSnapshot = snapshot;
+          follow(snapshot);
           return snapshot;
         },
         async refresh() {
@@ -8234,23 +8479,25 @@
           }
           controls?.update(env, { freshness: "refreshing" });
           // Poll until settled so explicit callers awaiting refresh() see the updated state.
-          let latest = env;
-          while (await poller.waitStep(token)) {
-            const next = await fetchStatus(token);
-            if (disposed || token !== runToken) {
-              return latest;
+          return poller.withWaitLoop(token, async () => {
+            let latest = env;
+            while (await poller.waitStep(token)) {
+              const next = await fetchStatus(token);
+              if (disposed || token !== runToken) {
+                return latest;
+              }
+              latest = /** @type {Record<string, unknown>} */ (next);
+              lastSnapshot = latest;
+              if (latest.refreshing !== true) {
+                return latest;
+              }
+              controls?.update(latest, { freshness: "refreshing" });
             }
-            latest = /** @type {Record<string, unknown>} */ (next);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
+            if (!disposed && token === runToken && latest.refreshing === true) {
+              throw new Error("Repository metadata refresh timed out.");
             }
-            controls?.update(latest, { freshness: "refreshing" });
-          }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("Repository metadata refresh timed out.");
-          }
-          return latest;
+            return latest;
+          });
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {
@@ -8297,53 +8544,37 @@
         },
         onIdle() {
           cancelWork();
+          standingAsk.released();
         },
         onResume(snapshot) {
           if (disposed) {
             return;
           }
           lastSnapshot = snapshot;
-          const refreshing =
-            snapshot &&
-            typeof snapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const token = runToken;
-          if (refreshing) {
-            poller.schedule(token);
-          } else if (isOnline() && standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
-            trackWork(controls, startBackgroundRefresh(token));
-          }
+          follow(snapshot);
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-            }
-            return;
-          }
-          standingAsk.forget();
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot === null) {
-            if (activeController === null) {
-              recoverInitialRead(source, controls, () => disposed);
-            }
-            return;
-          }
-          const refreshing =
-            lastSnapshot &&
-            typeof lastSnapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
-          if (refreshing) {
-            poller.schedule(runToken);
-          } else if (shouldAutoRefresh(lastSnapshot)) {
-            trackWork(controls, startBackgroundRefresh(runToken));
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
@@ -8809,10 +9040,11 @@
       /** @type {AbortController | null} */
       let activePostController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let disposed = false;
       // The refresh this source asks for, among its asks every one a view or a reader
       // sends through it (`postRefresh`): the server's one job answers them all.
-      const standingAsk = createStandingAsk();
+      const standingAsk = createStandingAsk({ isOnline });
       /** @type {unknown} */
       let lastSnapshot = null;
 
@@ -8835,15 +9067,14 @@
         }
         const rec = /** @type {Record<string, unknown>} */ (snapshot);
         // A contributor's own page first asks as the reader who opened it, which the server
-        // alone judges. What it asks again by itself waits for every hold, as an automatic
-        // ask does: sent as the reader's own too (`asSent`), it would pass the backoff that
-        // the failure before it left.
-        if (
-          rec.refreshing === true ||
-          (targetLogin && !standingAsk.asked()
-            ? refreshPaused(rec)
-            : autoRefreshHeld(rec, { nowMs: now() }))
-        ) {
+        // alone judges. What it asks again by itself is the reader's own too (`asSent`), so
+        // it would pass the backoff that the failure before it left. It waits until the
+        // envelope names no hold at all: whether one has lifted is the server's clock to
+        // say, which a browser on another machine can be ahead of.
+        const held = targetLogin
+          ? refreshPaused(rec) || (standingAsk.asked() && holdNamed(rec) !== null)
+          : autoRefreshHeld(rec, { nowMs: now() });
+        if (rec.refreshing === true || held) {
           return null;
         }
         const profiles =
@@ -9001,9 +9232,13 @@
         activeController = controller;
         try {
           const payload = await githubRequest(
-            controller.signal,
             GET_ROUTE,
-            { method: "GET", headers: { Accept: "application/json" } },
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
             async (response) => {
               if (!response.ok) {
                 const code = await readResponseCode(response);
@@ -9048,12 +9283,10 @@
        */
       async function postRefresh(token, body) {
         const controller = new AbortController();
-        activeController = controller;
         activePostController = controller;
-        const asked = standingAsk.begin(lastSnapshot);
+        const asked = standingAsk.begin(lastSnapshot, body.speculative === true);
         try {
           const payload = await githubRequest(
-            controller.signal,
             POST_ROUTE,
             {
               method: "POST",
@@ -9061,7 +9294,9 @@
                 Accept: "application/json",
                 "content-type": "application/json",
               },
+              cache: "no-store",
               body: JSON.stringify(asSent(body)),
+              signal: controller.signal,
             },
             async (response) => {
               if (response.status === 409) {
@@ -9069,7 +9304,7 @@
                 if (servedPin !== null) {
                   throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
                 }
-                return REFUSED;
+                return null;
               }
               if (!response.ok) {
                 const code = await readResponseCode(response);
@@ -9078,8 +9313,11 @@
               return response.json();
             },
           );
-          if (payload === REFUSED || disposed || token !== runToken) {
+          if (disposed || token !== runToken) {
             return null;
+          }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
           }
           const answer =
             payload && typeof payload === "object"
@@ -9087,14 +9325,14 @@
               : null;
           asked.answer(answer?.contributors);
           return answer;
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
+          throw error;
         } finally {
-          // No answer of its own: the request failed, unless its run ended and forgot it.
-          asked.failed();
           if (activePostController === controller) {
             activePostController = null;
-          }
-          if (activeController === controller) {
-            activeController = null;
           }
         }
       }
@@ -9131,6 +9369,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         poller.cancel();
         if (activeController !== null) {
           activeController.abort();
@@ -9158,6 +9397,15 @@
           const refreshing = env.refreshing === true;
           if (targetLogin) {
             if (refreshing) {
+              if (lastSnapshot && typeof lastSnapshot === "object") {
+                const marked = {
+                  .../** @type {Record<string, unknown>} */ (lastSnapshot),
+                  refreshing: true,
+                  hold: null,
+                };
+                lastSnapshot = marked;
+                controls?.update(marked, { freshness: "refreshing" });
+              }
               poller.schedule(token);
             } else {
               const targeted = await fetchStatus(token);
@@ -9174,7 +9422,7 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           controls?.fail?.(error, {
@@ -9196,24 +9444,53 @@
         if (!targetLogin) {
           lastSnapshot = env;
           controls?.update(env, { freshness: "refreshing" });
+        } else if (lastSnapshot && typeof lastSnapshot === "object") {
+          const marked = {
+            .../** @type {Record<string, unknown>} */ (lastSnapshot),
+            refreshing: true,
+            hold: null,
+          };
+          lastSnapshot = marked;
+          controls?.update(marked, { freshness: "refreshing" });
         }
-        let latest = env;
-        while (await poller.waitStep(token)) {
-          const next = await fetchStatus(token);
-          if (disposed || token !== runToken) {
-            return latest;
+        return poller.withWaitLoop(token, async () => {
+          let latest = env;
+          while (await poller.waitStep(token)) {
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            latest = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = latest;
+            if (latest.refreshing !== true) {
+              return latest;
+            }
+            controls?.update(latest, { freshness: "refreshing" });
           }
-          latest = /** @type {Record<string, unknown>} */ (next);
-          lastSnapshot = latest;
-          if (latest.refreshing !== true) {
-            return latest;
+          if (!disposed && token === runToken && latest.refreshing === true) {
+            throw new Error("GitHub contributor refresh timed out.");
           }
-          controls?.update(latest, { freshness: "refreshing" });
+          return latest;
+        });
+      }
+
+      /**
+       * What *snapshot* calls for: its running job is followed to its end, or the ask it
+       * warrants is sent if one is due. A read, a surface's return, and a reconnect all
+       * end here.
+       *
+       * @param {unknown} snapshot
+       */
+      function follow(snapshot) {
+        const token = runToken;
+        if (isRefreshing(snapshot)) {
+          poller.schedule(token);
+          return;
         }
-        if (!disposed && token === runToken && latest.refreshing === true) {
-          throw new Error("GitHub contributor refresh timed out.");
+        const targets = autoRefreshTargets(snapshot);
+        if (targets && standingAsk.due(snapshot, targets.speculative === true)) {
+          trackWork(controls, startBackgroundRefresh(token, targets));
         }
-        return latest;
       }
 
       /** @type {ConnectivityProjectionSource} */
@@ -9224,23 +9501,16 @@
         async read() {
           cancelWork();
           const token = runToken;
-          const snapshot = await fetchStatus(token);
+          let snapshot = await fetchStatus(token);
           if (disposed || token !== runToken) {
             return snapshot;
           }
-          lastSnapshot = snapshot;
-          const refreshing =
-            snapshot &&
-            typeof snapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          if (refreshing) {
-            poller.schedule(token);
-          } else if (isOnline() && standingAsk.due(snapshot)) {
-            const targets = autoRefreshTargets(snapshot);
-            if (targets) {
-              trackWork(controls, startBackgroundRefresh(token, targets));
-            }
+          if (reconnectedReadToken === token) {
+            reconnectedReadToken = -1;
+            snapshot = clearNetworkErrorBackoffHold(snapshot);
           }
+          lastSnapshot = snapshot;
+          follow(snapshot);
           return snapshot;
         },
         async refresh(options) {
@@ -9352,59 +9622,37 @@
         },
         onIdle() {
           cancelWork();
+          standingAsk.released();
         },
         onResume(snapshot) {
           if (disposed) {
             return;
           }
           lastSnapshot = snapshot;
-          const refreshing =
-            snapshot &&
-            typeof snapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const token = runToken;
-          if (refreshing) {
-            poller.schedule(token);
-          } else if (isOnline() && standingAsk.due(snapshot)) {
-            const targets = autoRefreshTargets(snapshot);
-            if (targets) {
-              trackWork(controls, startBackgroundRefresh(token, targets));
-            }
-          }
+          follow(snapshot);
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-            }
-            return;
-          }
-          standingAsk.forget();
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot === null) {
-            if (activeController === null) {
-              recoverInitialRead(source, controls, () => disposed);
-            }
-            return;
-          }
-          const refreshing =
-            lastSnapshot &&
-            typeof lastSnapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
-          if (refreshing) {
-            poller.schedule(runToken);
-          } else {
-            const targets = autoRefreshTargets(lastSnapshot);
-            if (targets) {
-              trackWork(controls, startBackgroundRefresh(runToken, targets));
-            }
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
@@ -9753,11 +10001,10 @@
       /** @type {AbortController | null} */
       let activePostController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let disposed = false;
-      // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`),
-      // and whether the last it sent by itself was a warm-up's.
-      const standingAsk = createStandingAsk();
-      let autoRefreshWasSpeculative = false;
+      // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
+      const standingAsk = createStandingAsk({ isOnline });
       /** @type {unknown} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -9803,9 +10050,13 @@
         }
         try {
           const answer = await githubRequest(
-            controller.signal,
             GET_ROUTE,
-            { method: "GET", headers },
+            {
+              method: "GET",
+              headers,
+              cache: "no-store",
+              signal: controller.signal,
+            },
             async (response) => {
               const etag = readResponseEtag(response);
               if (response.status === 304) {
@@ -9818,19 +10069,18 @@
               return { notModified: false, etag, payload: await response.json() };
             },
           );
+          const own = !disposed && token === runToken;
           if (answer.notModified) {
-            if (!disposed && token === runToken && answer.etag !== null) {
+            if (own && answer.etag !== null) {
               lastEtag = answer.etag;
             }
             return { notModified: true, snapshot: lastSnapshot };
           }
-          const payload = answer.payload;
-          if (disposed || token !== runToken) {
-            return { notModified: false, snapshot: payload };
+          if (own) {
+            lastEtag = answer.etag;
+            standingAsk.seen(answer.payload);
           }
-          lastEtag = answer.etag;
-          standingAsk.seen(payload);
-          return { notModified: false, snapshot: payload };
+          return { notModified: false, snapshot: answer.payload };
         } finally {
           if (activeController === controller) {
             activeController = null;
@@ -9844,12 +10094,10 @@
        */
       async function postRefresh(token, body) {
         const controller = new AbortController();
-        activeController = controller;
         activePostController = controller;
-        const asked = standingAsk.begin(lastSnapshot);
+        const asked = standingAsk.begin(lastSnapshot, body.speculative === true);
         try {
           const payload = await githubRequest(
-            controller.signal,
             POST_ROUTE,
             {
               method: "POST",
@@ -9857,7 +10105,9 @@
                 Accept: "application/json",
                 "content-type": "application/json",
               },
+              cache: "no-store",
               body: JSON.stringify(body),
+              signal: controller.signal,
             },
             async (response) => {
               if (response.status === 409) {
@@ -9865,7 +10115,7 @@
                 if (servedPin !== null) {
                   throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
                 }
-                return REFUSED;
+                return null;
               }
               if (!response.ok) {
                 const code = await readResponseCode(response);
@@ -9874,8 +10124,11 @@
               return response.json();
             },
           );
-          if (payload === REFUSED || disposed || token !== runToken) {
+          if (disposed || token !== runToken) {
             return null;
+          }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
           }
           const answer =
             payload && typeof payload === "object"
@@ -9883,14 +10136,14 @@
               : null;
           asked.answer(answer?.activity);
           return answer;
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
+          throw error;
         } finally {
-          // No answer of its own: the request failed, unless its run ended and forgot it.
-          asked.failed();
           if (activePostController === controller) {
             activePostController = null;
-          }
-          if (activeController === controller) {
-            activeController = null;
           }
         }
       }
@@ -9935,6 +10188,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         poller.cancel();
         if (activeController !== null) {
           activeController.abort();
@@ -9971,6 +10225,7 @@
                 const marked = {
                   .../** @type {Record<string, unknown>} */ (lastSnapshot),
                   refreshing: true,
+                  hold: null,
                 };
                 lastSnapshot = marked;
                 controls?.update(marked, { freshness: "refreshing" });
@@ -9991,12 +10246,32 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           controls?.fail?.(error, {
             freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
           });
+        }
+      }
+
+      /**
+       * What *snapshot* calls for: its running job is followed to its end, or the ask it
+       * warrants is sent if one is due. A read, a surface's return, and a reconnect all
+       * end here.
+       *
+       * @param {unknown} snapshot
+       * @param {boolean} speculative whether every surface that wants it is a warm-up
+       */
+      function follow(snapshot, speculative) {
+        const token = runToken;
+        if (isRefreshing(snapshot)) {
+          poller.schedule(token);
+        } else if (standingAsk.due(snapshot, speculative) && shouldAutoRefresh(snapshot)) {
+          trackWork(
+            controls,
+            startBackgroundRefresh(token, speculative ? { speculative: true } : {}),
+          );
         }
       }
 
@@ -10008,30 +10283,20 @@
         async read() {
           cancelWork();
           const token = runToken;
-          const snapshot = (await fetchStatus(token)).snapshot;
+          let snapshot = (await fetchStatus(token)).snapshot;
           if (disposed || token !== runToken) {
             return snapshot;
           }
-          lastSnapshot = snapshot;
-          const refreshing =
-            snapshot &&
-            typeof snapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          if (refreshing) {
-            poller.schedule(token);
-          } else if (isOnline() && standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
-            const speculative = controls?.speculative?.() === true;
-            autoRefreshWasSpeculative = speculative;
-            trackWork(
-              controls,
-              startBackgroundRefresh(token, speculative ? { speculative: true } : {}),
-            );
+          if (reconnectedReadToken === token) {
+            reconnectedReadToken = -1;
+            snapshot = clearNetworkErrorBackoffHold(snapshot);
           }
+          lastSnapshot = snapshot;
+          follow(snapshot, controls?.speculative?.() === true);
           return snapshot;
         },
         async refresh(options) {
           cancelWork();
-          autoRefreshWasSpeculative = false;
           const token = runToken;
           const opts =
             options && typeof options === "object"
@@ -10080,31 +10345,34 @@
             const marked = {
               .../** @type {Record<string, unknown>} */ (lastSnapshot),
               refreshing: true,
+              hold: null,
             };
             lastSnapshot = marked;
             controls?.update(marked, { freshness: "refreshing" });
           }
           // Poll until settled so explicit callers awaiting refresh() see updated data.
-          let latest = env;
-          while (await poller.waitStep(token)) {
-            const fetched = await fetchStatus(token, { conditional: true });
-            if (disposed || token !== runToken) {
-              return latest;
+          return poller.withWaitLoop(token, async () => {
+            let latest = env;
+            while (await poller.waitStep(token)) {
+              const fetched = await fetchStatus(token, { conditional: true });
+              if (disposed || token !== runToken) {
+                return latest;
+              }
+              if (fetched.notModified) {
+                continue;
+              }
+              latest = /** @type {Record<string, unknown>} */ (fetched.snapshot);
+              lastSnapshot = latest;
+              if (latest.refreshing !== true) {
+                return latest;
+              }
+              controls?.update(latest, { freshness: "refreshing" });
             }
-            if (fetched.notModified) {
-              continue;
+            if (!disposed && token === runToken && latest.refreshing === true) {
+              throw new Error("GitHub activity refresh timed out.");
             }
-            latest = /** @type {Record<string, unknown>} */ (fetched.snapshot);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
-            }
-            controls?.update(latest, { freshness: "refreshing" });
-          }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("GitHub activity refresh timed out.");
-          }
-          return latest;
+            return latest;
+          });
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {
@@ -10125,6 +10393,7 @@
         },
         onIdle() {
           cancelWork();
+          standingAsk.released();
         },
         /**
          * @param {unknown} snapshot
@@ -10135,88 +10404,48 @@
             return;
           }
           lastSnapshot = snapshot;
-          const refreshing =
-            snapshot &&
-            typeof snapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const speculative = acquireOptions?.speculative === true;
-          if (refreshing) {
-            poller.schedule(runToken);
-          } else if (
-            isOnline() &&
-            (standingAsk.due(snapshot) || (!speculative && autoRefreshWasSpeculative)) &&
-            shouldAutoRefresh(snapshot)
-          ) {
-            cancelWork();
-            autoRefreshWasSpeculative = speculative;
-            trackWork(
-              controls,
-              startBackgroundRefresh(runToken, speculative ? { speculative: true } : {}),
-            );
-          }
+          follow(snapshot, acquireOptions?.speculative === true);
         },
         /**
          * @param {unknown} snapshot
          * @param {MetabrowserProjectionAcquireOptions} [acquireOptions]
          */
         onAcquire(snapshot, acquireOptions) {
-          if (disposed || acquireOptions?.speculative === true) {
+          if (disposed || acquireOptions?.speculative === true || !standingAsk.warmed()) {
             return;
           }
+          // Only a warm-up asked: the surface a reader looks at asks in its place.
           const currentSnap = snapshot ?? lastSnapshot;
-          if (!standingAsk.due(currentSnap) && autoRefreshWasSpeculative) {
-            autoRefreshWasSpeculative = false;
-            if (!isOnline()) {
-              standingAsk.forget();
-              return;
-            }
-            if (shouldAutoRefresh(currentSnap)) {
-              cancelWork();
-              trackWork(controls, startBackgroundRefresh(runToken, {}));
-            }
+          if (standingAsk.due(currentSnap) && shouldAutoRefresh(currentSnap)) {
+            cancelWork();
+            trackWork(controls, startBackgroundRefresh(runToken, {}));
           }
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-              autoRefreshWasSpeculative = false;
-            }
-            return;
-          }
-          standingAsk.forget();
-          autoRefreshWasSpeculative = false;
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot === null) {
-            if (activeController === null) {
-              recoverInitialRead(source, controls, () => disposed);
-            }
-            return;
-          }
-          const refreshing =
-            lastSnapshot &&
-            typeof lastSnapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
-          if (refreshing) {
-            poller.schedule(runToken);
-          } else if (shouldAutoRefresh(lastSnapshot)) {
-            const speculative = controls?.speculative?.() === true;
-            autoRefreshWasSpeculative = speculative;
-            trackWork(
-              controls,
-              startBackgroundRefresh(runToken, speculative ? { speculative: true } : {}),
-            );
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot, controls?.speculative?.() === true),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
-          autoRefreshWasSpeculative = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
@@ -10268,12 +10497,11 @@
       /** @type {AbortController | null} */
       let activePageController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let pageToken = 0;
       let disposed = false;
-      // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`),
-      // and whether the last it sent by itself was a warm-up's.
-      const standingAsk = createStandingAsk();
-      let autoRefreshWasSpeculative = false;
+      // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
+      const standingAsk = createStandingAsk({ isOnline });
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -10370,9 +10598,13 @@
         }
         try {
           const answer = await githubRequest(
-            controller.signal,
             route,
-            { method: "GET", headers },
+            {
+              method: "GET",
+              headers,
+              cache: "no-store",
+              signal: controller.signal,
+            },
             async (response) => {
               const etag = readResponseEtag(response);
               if (response.status === 304) {
@@ -10385,21 +10617,18 @@
               return { notModified: false, etag, payload: await response.json() };
             },
           );
+          const own = !disposed && token === runToken && after === null;
           if (answer.notModified) {
-            if (!disposed && token === runToken && after === null && answer.etag !== null) {
+            if (own && answer.etag !== null) {
               lastEtag = answer.etag;
             }
             return { notModified: true, snapshot: lastSnapshot };
           }
-          const payload = answer.payload;
-          if (disposed || token !== runToken) {
-            return { notModified: false, snapshot: payload };
-          }
-          if (after === null) {
+          if (own) {
             lastEtag = answer.etag;
-            standingAsk.seen(payload);
+            standingAsk.seen(answer.payload);
           }
-          return { notModified: false, snapshot: payload };
+          return { notModified: false, snapshot: answer.payload };
         } finally {
           if (activeController === controller) {
             activeController = null;
@@ -10418,9 +10647,13 @@
         activePageController = controller;
         try {
           return await githubRequest(
-            controller.signal,
             route,
-            { method: "GET", headers: { Accept: "application/json" } },
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
             async (response) => {
               if (!response.ok) {
                 const code = await readResponseCode(response);
@@ -10443,10 +10676,9 @@
       async function postRefresh(token, body) {
         const controller = new AbortController();
         activePostController = controller;
-        const asked = standingAsk.begin(lastSnapshot);
+        const asked = standingAsk.begin(lastSnapshot, body.speculative === true);
         try {
           const payload = await githubRequest(
-            controller.signal,
             POST_ROUTE,
             {
               method: "POST",
@@ -10454,7 +10686,9 @@
                 Accept: "application/json",
                 "content-type": "application/json",
               },
+              cache: "no-store",
               body: JSON.stringify(body),
+              signal: controller.signal,
             },
             async (response) => {
               if (response.status === 409) {
@@ -10462,7 +10696,7 @@
                 if (servedPin !== null) {
                   throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
                 }
-                return REFUSED;
+                return null;
               }
               if (!response.ok) {
                 const code = await readResponseCode(response);
@@ -10471,8 +10705,11 @@
               return response.json();
             },
           );
-          if (payload === REFUSED || disposed || token !== runToken) {
+          if (disposed || token !== runToken) {
             return null;
+          }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
           }
           const answer =
             payload && typeof payload === "object"
@@ -10480,9 +10717,12 @@
               : null;
           asked.answer(answer?.releases);
           return answer;
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
+          throw error;
         } finally {
-          // No answer of its own: the request failed, unless its run ended and forgot it.
-          asked.failed();
           if (activePostController === controller) {
             activePostController = null;
           }
@@ -10527,6 +10767,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         pageToken += 1;
         poller.cancel();
         if (activeController !== null) {
@@ -10569,7 +10810,7 @@
           if (hasCustomLimit) {
             if (refreshing) {
               if (lastSnapshot && typeof lastSnapshot === "object") {
-                const marked = { ...lastSnapshot, refreshing: true };
+                const marked = { ...lastSnapshot, refreshing: true, hold: null };
                 lastSnapshot = marked;
                 controls?.update(marked, { freshness: "refreshing" });
               }
@@ -10595,7 +10836,7 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           controls?.fail?.(error, {
@@ -10604,30 +10845,43 @@
         }
       }
 
+      /**
+       * What *snapshot* calls for: its running job is followed to its end, or the ask it
+       * warrants is sent if one is due. A read, a surface's return, and a reconnect all
+       * end here.
+       *
+       * @param {unknown} snapshot
+       * @param {boolean} speculative whether every surface that wants it is a warm-up
+       */
+      function follow(snapshot, speculative) {
+        const token = runToken;
+        if (isRefreshing(snapshot)) {
+          poller.schedule(token);
+          return;
+        }
+        // Topping up the list the repository's metadata holds is a warm-up's ask whoever
+        // wants it, so a surface a reader looks at does not send it twice.
+        const body = autoRefreshBody(snapshot, speculative);
+        if (body !== null && standingAsk.due(snapshot, body.speculative === true)) {
+          trackWork(controls, startBackgroundRefresh(token, body));
+        }
+      }
+
       async function readOnce() {
         cancelWork();
         const token = runToken;
-        const snapshot = (await fetchPage(token, null)).snapshot;
+        let snapshot = (await fetchPage(token, null)).snapshot;
         if (disposed || token !== runToken) {
           return snapshot;
+        }
+        if (reconnectedReadToken === token) {
+          reconnectedReadToken = -1;
+          snapshot = clearNetworkErrorBackoffHold(snapshot);
         }
         if (snapshot && typeof snapshot === "object") {
           lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
         }
-        const refreshing =
-          snapshot &&
-          typeof snapshot === "object" &&
-          /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-        if (refreshing) {
-          poller.schedule(token);
-        } else if (isOnline() && standingAsk.due(snapshot)) {
-          const speculative = controls?.speculative?.() === true;
-          const body = autoRefreshBody(snapshot, speculative);
-          if (body !== null) {
-            autoRefreshWasSpeculative = speculative;
-            trackWork(controls, startBackgroundRefresh(token, body));
-          }
-        }
+        follow(snapshot, controls?.speculative?.() === true);
         return snapshot;
       }
 
@@ -10728,7 +10982,6 @@
           }
 
           cancelWork();
-          autoRefreshWasSpeculative = false;
           const token = runToken;
           const startPageToken = pageToken;
           /** @type {{retry?: boolean, speculative?: boolean}} */
@@ -10808,40 +11061,47 @@
               lastSnapshot = effectiveEnv;
               controls?.update(effectiveEnv, { freshness: "refreshing" });
             } else if (lastSnapshot && typeof lastSnapshot === "object") {
-              const marked = { ...lastSnapshot, refreshing: true };
+              const marked = { ...lastSnapshot, refreshing: true, hold: null };
               latest = marked;
               lastSnapshot = marked;
               controls?.update(marked, { freshness: "refreshing" });
             }
-            while (await poller.waitStep(token)) {
-              const fetched = await fetchPage(token, null, { conditional: true });
-              if (disposed || token !== runToken) {
-                return latest;
-              }
-              if (fetched.notModified) {
-                continue;
-              }
-              latest = /** @type {Record<string, unknown>} */ (
-                mergePreservingPaginated(lastSnapshot, fetched.snapshot)
-              );
-              lastSnapshot = latest;
-              if (latest.refreshing !== true) {
-                if (pageToken !== startPageToken) {
-                  controls?.update(latest, { freshness: "current" });
+            return await poller.withWaitLoop(token, async () => {
+              while (await poller.waitStep(token)) {
+                const fetched = await fetchPage(token, null, { conditional: true });
+                if (disposed || token !== runToken) {
+                  return latest;
                 }
-                return latest;
+                if (fetched.notModified) {
+                  continue;
+                }
+                latest = /** @type {Record<string, unknown>} */ (
+                  mergePreservingPaginated(lastSnapshot, fetched.snapshot)
+                );
+                lastSnapshot = latest;
+                if (latest.refreshing !== true) {
+                  if (pageToken !== startPageToken) {
+                    controls?.update(latest, { freshness: "current" });
+                  }
+                  return latest;
+                }
+                controls?.update(latest, { freshness: "refreshing" });
               }
-              controls?.update(latest, { freshness: "refreshing" });
-            }
-            if (!disposed && token === runToken && latest.refreshing === true) {
-              throw new Error("GitHub releases refresh timed out.");
-            }
-            if (!disposed && token === runToken && pageToken !== startPageToken) {
-              controls?.update(latest, { freshness: "current" });
-            }
-            return latest;
+              if (!disposed && token === runToken && latest.refreshing === true) {
+                throw new Error("GitHub releases refresh timed out.");
+              }
+              if (!disposed && token === runToken && pageToken !== startPageToken) {
+                controls?.update(latest, { freshness: "current" });
+              }
+              return latest;
+            });
           } catch (error) {
-            if (!disposed && token === runToken && pageToken !== startPageToken) {
+            if (
+              !disposed &&
+              token === runToken &&
+              pageToken !== startPageToken &&
+              !isAbortErr(error)
+            ) {
               controls?.fail?.(error, {
                 freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
               });
@@ -10868,6 +11128,7 @@
         },
         onIdle() {
           cancelWork();
+          standingAsk.released();
         },
         /**
          * @param {unknown} snapshot
@@ -10880,87 +11141,50 @@
           if (snapshot && typeof snapshot === "object") {
             lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
           }
-          const refreshing =
-            snapshot &&
-            typeof snapshot === "object" &&
-            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const speculative = acquireOptions?.speculative === true;
-          if (refreshing) {
-            poller.schedule(runToken);
-          } else if (isOnline() && standingAsk.due(snapshot)) {
-            const body = autoRefreshBody(snapshot, speculative);
-            if (body !== null) {
-              autoRefreshWasSpeculative = speculative;
-              trackWork(controls, startBackgroundRefresh(runToken, body));
-            }
-          } else if (isOnline() && !speculative && autoRefreshWasSpeculative) {
-            const body = autoRefreshBody(snapshot, false);
-            autoRefreshWasSpeculative = false;
-            if (body !== null && body.speculative !== true) {
-              cancelWork();
-              trackWork(controls, startBackgroundRefresh(runToken, body));
-            }
-          }
+          follow(snapshot, acquireOptions?.speculative === true);
         },
         /**
          * @param {unknown} snapshot
          * @param {MetabrowserProjectionAcquireOptions} [acquireOptions]
          */
         onAcquire(snapshot, acquireOptions) {
-          if (disposed || acquireOptions?.speculative === true) {
+          if (disposed || acquireOptions?.speculative === true || !standingAsk.warmed()) {
             return;
           }
+          // Only a warm-up asked: the surface a reader looks at asks in its place, unless
+          // it would ask as a warm-up does (`follow`).
           const currentSnap = snapshot ?? lastSnapshot;
-          if (!standingAsk.due(currentSnap) && autoRefreshWasSpeculative) {
-            const body = autoRefreshBody(currentSnap, false);
-            autoRefreshWasSpeculative = false;
-            if (!isOnline()) {
-              standingAsk.forget();
-              return;
-            }
-            if (body !== null && body.speculative !== true) {
-              cancelWork();
-              trackWork(controls, startBackgroundRefresh(runToken, body));
-            }
+          const body = autoRefreshBody(currentSnap, false);
+          if (body !== null && body.speculative !== true && standingAsk.due(currentSnap)) {
+            cancelWork();
+            trackWork(controls, startBackgroundRefresh(runToken, body));
           }
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-              autoRefreshWasSpeculative = false;
-            }
-            return;
-          }
-          standingAsk.forget();
-          autoRefreshWasSpeculative = false;
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot === null) {
-            if (activeController === null) {
-              recoverInitialRead(source, controls, () => disposed);
-            }
-            return;
-          }
-          if (lastSnapshot?.refreshing === true) {
-            poller.schedule(runToken);
-          } else {
-            const speculative = controls?.speculative?.() === true;
-            const body = autoRefreshBody(lastSnapshot, speculative);
-            if (body !== null) {
-              autoRefreshWasSpeculative = speculative;
-              trackWork(controls, startBackgroundRefresh(runToken, body));
-            }
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot, controls?.speculative?.() === true),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
-          autoRefreshWasSpeculative = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();

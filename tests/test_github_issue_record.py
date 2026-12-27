@@ -21,6 +21,7 @@ from metabrowser.builtin_plugins.github import (
     pull_timeline,
     pulls,
 )
+from metabrowser.builtin_plugins.github.gh import GhError, GhFailureState
 from metabrowser.builtin_plugins.github.issue_freshness import issue_record_freshness
 from metabrowser.builtin_plugins.github.issue_record import (
     ISSUE_RECORD_PROJECTION,
@@ -935,6 +936,31 @@ def test_pull_timeline_discussion_revision_reactions_and_clock_seam(
         )
     )
     assert seen_now == [fixed_clock]
+
+
+@pytest.mark.parametrize(
+    ("state", "asked_again"),
+    [("network_error", True), ("rate_limited", True), ("not_logged_in", None), ("gh_failed", None)],
+)
+def test_an_issue_timeline_says_whether_asking_again_may_bring_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    state: GhFailureState,
+    asked_again: bool | None,
+) -> None:
+    """A rate limit lifts, and until then the budget holds the next ask, at no cost to GitHub."""
+    record = _sample_issue_record()
+    monkeypatch.setattr(issue_timeline, "_snapshot", lambda *_: (record, None))
+    monkeypatch.setattr(issue_timeline, "read_issue_catalog", lambda *_: None)
+
+    async def refused(*_: object, **__: object) -> dict[str, Any]:
+        raise GhError("no answer", state=state)
+
+    monkeypatch.setattr(issue_timeline, "gh_graphql", refused)
+    ask = issue_timeline.IssueTimelineRequest(number=101, record_revision="a" * 64)
+    repository = ListedRepository(tmp_path, "octo--demo", "octo", "demo")
+    timeline = asyncio.run(issue_timeline.read_issue_timeline(repository, ask, asyncio.Lock()))
+    assert (timeline.state, timeline.retryable) == ("unavailable", asked_again)
 
 
 def test_issue_probe_error_sets_cooldown_and_skips_metadata_when_catalog_present(

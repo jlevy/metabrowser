@@ -4,11 +4,25 @@
 // resolution, diff-plugin mounting against `/api/plugin/github/pull-commit-comparison`, absent
 // auto-refresh, and clean disposal.
 //
-// Pinned by tests/golden/cli-ui-github-pull-commits.tryscript.md.
+// The part `unanswered` tells what the view does when a request of its own brings no answer,
+// against a recorded server on a recorded clock, which is the view's timers and each
+// request's deadline. Every scene prints the requests since the one before, each at the
+// second it was sent or given up, counted from the story's start, or, for a long wait, when
+// each was sent; then what the view shows.
+//
+// Pinned by tests/golden/cli-ui-github-pull-commits.tryscript.md, one console block a part,
+// and held to its invariants by tests/test_github_pull_commits_session.py.
+//
+//   node tests/dom/github-pull-commits-session.js
+//   node tests/dom/github-pull-commits-session.js unanswered
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { createClock, settleTurns: settle } = require("./github-refresh-recorded-server.js");
+const { clockDeadlines } = require("./request-deadlines.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
+const { FAULTS, recordRequests, response, UNFINISHED } = require("./unanswered-requests.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const githubDir = path.join(repoRoot, "src/metabrowser/builtin_plugins/github");
@@ -213,6 +227,7 @@ function makeFakeDom() {
     }
   };
   globalThis.document = {
+    hidden: false,
     createElement: (tag) => new FakeNode(tag),
     importNode: (node) => node.cloneNode(),
     querySelector: () => null,
@@ -231,6 +246,13 @@ function makeFakeDom() {
         },
         { once: true },
       );
+    },
+    /** The page goes behind another tab of the browser, or comes back. */
+    hide(hidden) {
+      this.hidden = hidden;
+      for (const fn of [...(docListeners.get("visibilitychange") ?? [])]) {
+        fn();
+      }
     },
     dispatchKeydown(key) {
       let prevented = false;
@@ -255,6 +277,7 @@ function makeFakeDom() {
 
 function makeSdk(diffEvents, mountedComparisons = []) {
   return {
+    errors: window.metabrowser.errors,
     icons: { copy: "<svg></svg>" },
     pulseGlyph: (name) => `<svg data-glyph="${name}"></svg>`,
     shortCommit: (sha) => String(sha).slice(0, 7),
@@ -307,14 +330,9 @@ function makeSdk(diffEvents, mountedComparisons = []) {
   };
 }
 
-async function settle() {
-  for (let i = 0; i < 8; i += 1) {
-    await Promise.resolve();
-  }
-}
-
-async function main() {
+async function view() {
   const domStats = makeFakeDom();
+  globalThis.window = createSdkSandbox();
   const mod = await import(pathToFileURL(path.join(githubDir, "pull-commits-view.js")).href);
 
   // 1. Pure day grouping, detail-mode skip, failure mapping, and prefix resolution.
@@ -650,7 +668,286 @@ async function main() {
     },
     absentRequests,
   };
-  process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+  return summary;
+}
+
+/** Past an answer that comes at once. */
+const ANSWERED_S = 1;
+/** Past the deadline of a request never answered (`COMMITS_RESPONSE_TIMEOUT_MS`). */
+const GIVEN_UP_S = 61;
+/** Past the longest a view waits to read again (`UNANSWERED_READ_MAX_MS`). */
+const NEXT_READ_S = 31;
+const MINUTES = 60;
+
+/**
+ * The recorded server, as `pull_commits_route.py` answers: a list that is not saved is
+ * `absent`, or `pending` while the job that will save it runs, for `jobS` seconds. An ask by
+ * itself for a list that is current starts none.
+ */
+function createServer({ clock, bounded }) {
+  const server = Object.assign(recordRequests({ clock, bounded }), {
+    /** @type {"absent" | "stale" | "current"} */
+    saved: "absent",
+    jobS: 2,
+  });
+  let running = false;
+
+  const envelope = () => ({
+    ...SAMPLE_ENVELOPE,
+    ...(server.saved === "absent"
+      ? { state: running ? "pending" : "absent", reason: running ? null : "not_cached" }
+      : { state: server.saved }),
+    ...(server.saved === "absent" ? { commits: [], total: 0, head_checks: null } : {}),
+    refreshing: running,
+    last_refresh: null,
+  });
+
+  async function fetch(url, init = {}) {
+    const { method, signal } = init;
+    const asReader = method === "POST" && JSON.parse(String(init.body)).retry === true;
+    const what = method === "GET" ? "read" : asReader ? "ask, as the reader" : "ask by itself";
+    const none = server.unanswered({ method }, what, signal);
+    if (none !== null) {
+      return none;
+    }
+    assert.match(String(url), method === "GET" ? /pull-commits\?number=7$/ : /commits-refresh$/);
+    if (method === "POST") {
+      const joined = running;
+      if (!joined && (asReader || server.saved !== "current")) {
+        running = true;
+        clock.after(server.jobS * 1000, () => {
+          running = false;
+          server.saved = "current";
+        });
+      }
+      const refresh = joined ? "joined" : running ? "started" : "not_due";
+      server.sent(what, signal, refresh);
+      return response(running ? 202 : 200, { refresh, commits: envelope() });
+    }
+    const answer = envelope();
+    const etag = JSON.stringify([answer.state, answer.refreshing]);
+    const same = init.headers["if-none-match"] === etag;
+    server.sent(what, signal, same ? "304" : answer.state);
+    return same ? response(304, null, { etag }) : response(200, answer, { etag });
+  }
+
+  return Object.assign(server, { fetch });
+}
+
+/** What the view asks for and says when a request of its own brings no answer. */
+async function unanswered() {
+  makeFakeDom();
+  const clock = createClock({ settled: settle });
+  const deadlines = clockDeadlines(clock);
+  globalThis.window = createSdkSandbox({
+    AbortSignal: deadlines.signals,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  });
+  const mod = await import(pathToFileURL(path.join(githubDir, "pull-commits-view.js")).href);
+
+  /** Open the tab, or *sha*'s page, over a server that *prepare* makes what a story needs. */
+  async function open(prepare, sha = "") {
+    const server = createServer({ clock, bounded: deadlines.bounds });
+    prepare(server);
+    globalThis.fetch = server.fetch;
+    const host = new FakeNode("div");
+    const mounted = mod.mountPullCommitsView(host, {
+      number: 7,
+      mb: makeSdk([]),
+      initialCommitSha: sha,
+      locale: "en-US",
+      timeZone: "UTC",
+    });
+    await settle();
+    const all = (name) => host.findAll((n) => n.className.split(" ").includes(name));
+    const button = () => all("github-pull-notice")[0]?.findAll((n) => n.tag === "button")[0];
+    const shows = () => {
+      const label = button()?.textContent;
+      return {
+        progress: all("loading-progress")[0]?.textContent,
+        says: all("github-pull-notice")[0]
+          ?.textContent.replace(label ?? "", "")
+          .trim(),
+        button: label,
+        rows: all("github-commit-row").length || undefined,
+        commit: all("github-commit-detail-title")[0]?.textContent,
+      };
+    };
+    return {
+      server,
+      /** What the view shows now, and each request since the story last looked. */
+      look: () => ({ asked: server.log.splice(0).map(({ line }) => line), ...shows() }),
+      /** The same of a long wait: the second each read and each ask was sent. */
+      sum() {
+        const sent = server.log.splice(0).filter(({ line }) => !line.includes("given up"));
+        const at = (kind) =>
+          sent
+            .filter(({ line }) => line.includes(` s ${kind}`))
+            .map((entry) => entry.at)
+            .join(" ");
+        return { reads_at_s: at("read"), asks_at_s: at("ask"), ...shows() };
+      },
+      pass: (seconds) => clock.moveTo(clock.now() + seconds * 1000),
+      async press() {
+        button().click();
+        await settle();
+      },
+      async hidePage(hidden) {
+        document.hide(hidden);
+        await settle();
+      },
+      close: () => mounted.dispose(),
+    };
+  }
+
+  const ends = (fault) => (fault.startsWith("never") ? GIVEN_UP_S : ANSWERED_S);
+  const ofEach = async (faults, story) => {
+    const stories = [];
+    for (const fault of faults) {
+      stories.push({ fault, ...(await story(fault)) });
+    }
+    return stories;
+  };
+
+  return {
+    "the first read brings no answer": await ofEach([...FAULTS, UNFINISHED], async (fault) => {
+      const told = await open((server) => {
+        server.saved = "current";
+        server.fault = fault;
+      });
+      await told.pass(ends(fault));
+      const opened = told.look();
+      await told.pass(5 * MINUTES);
+      const while_it_cannot = told.sum();
+      told.server.fault = null;
+      await told.pass(NEXT_READ_S + ends(fault));
+      const at_last = told.sum();
+      told.close();
+      return { opened, while_it_cannot, at_last };
+    }),
+    "Retry is pressed after a read": await (async () => {
+      const told = await open((server) => {
+        server.saved = "current";
+        server.fault = "never answered";
+      });
+      await told.pass(GIVEN_UP_S - 1);
+      const failed = told.look();
+      await told.press();
+      const pressed = told.look();
+      await told.pass(GIVEN_UP_S - 1);
+      const waited_for = told.look();
+      told.server.fault = null;
+      await told.press();
+      const answered = told.look();
+      told.close();
+      return { failed, pressed, waited_for, answered };
+    })(),
+    "a commit's page is opened": await (async () => {
+      const told = await open((server) => {
+        server.saved = "current";
+        server.fault = "refused";
+      }, SHA_2);
+      const opened = told.look();
+      told.server.fault = null;
+      await told.press();
+      const pressed = told.look();
+      told.close();
+      return { opened, pressed };
+    })(),
+    "the ask brings no answer": await ofEach([...FAULTS, UNFINISHED], async (fault) => {
+      const told = await open((server) => {
+        server.fault = fault;
+        server.faulty = ({ method }) => method === "POST";
+      });
+      const asking = told.look();
+      await told.pass(ends(fault));
+      const failed = told.look();
+      await told.pass(5 * MINUTES);
+      const five_minutes = told.sum();
+      told.server.fault = null;
+      await told.press();
+      await told.pass(told.server.jobS + ANSWERED_S);
+      const pressed = told.look();
+      told.close();
+      return { asking, failed, five_minutes, pressed };
+    }),
+    "the ask for a newer list is refused": await (async () => {
+      const told = await open((server) => {
+        server.saved = "stale";
+        server.fault = "refused";
+        server.faulty = ({ method }) => method === "POST";
+      });
+      const failed = told.look();
+      told.close();
+      return { failed };
+    })(),
+    "the job's reads bring no answer": await ofEach([...FAULTS, UNFINISHED], async (fault) => {
+      const told = await open(() => {});
+      told.server.fault = fault;
+      await told.pass(5 * MINUTES);
+      const while_it_cannot = told.sum();
+      told.server.fault = null;
+      await told.pass(NEXT_READ_S + ends(fault));
+      const at_last = told.sum();
+      told.close();
+      return { while_it_cannot, at_last };
+    }),
+    "a job runs for five minutes": await (async () => {
+      const told = await open((server) => {
+        server.jobS = 5 * MINUTES;
+      });
+      await told.pass(5 * MINUTES);
+      const while_it_runs = told.sum();
+      await told.pass(NEXT_READ_S);
+      const at_last = told.sum();
+      told.close();
+      return { while_it_runs, at_last };
+    })(),
+    "the page is hidden while a job runs": await (async () => {
+      const stories = [];
+      for (const its_read of ["waits for its time", "is on its way"]) {
+        const told = await open(() => {});
+        if (its_read === "is on its way") {
+          told.server.fault = "never answered";
+          await told.pass(ANSWERED_S);
+        }
+        told.look();
+        await told.hidePage(true);
+        await told.hidePage(false);
+        const shown_at_once = told.look();
+        await told.hidePage(true);
+        await told.pass(10 * MINUTES);
+        const hidden = told.look();
+        told.server.fault = null;
+        await told.hidePage(false);
+        const shown = told.look();
+        told.close();
+        stories.push({ its_read, shown_at_once, hidden, shown });
+      }
+      return stories;
+    })(),
+    "nothing is awaited": await (async () => {
+      const told = await open((server) => {
+        server.saved = "current";
+      });
+      const opened = told.look();
+      await told.pass(10 * MINUTES);
+      const ten_minutes = told.look();
+      told.close();
+      return { opened, ten_minutes };
+    })(),
+  };
+}
+
+const PARTS = { view, unanswered };
+
+async function main() {
+  const tell = PARTS[process.argv[2] ?? "view"];
+  if (tell === undefined) {
+    throw new Error(`no such part: ${process.argv[2]}`);
+  }
+  process.stdout.write(`${JSON.stringify(await tell(), null, 2)}\n`);
 }
 
 main().catch((err) => {
