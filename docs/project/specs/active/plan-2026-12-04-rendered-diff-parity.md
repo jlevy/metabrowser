@@ -19,7 +19,7 @@ The image layer binds embedded raster assets to their original comparison side.
 Its API tests compare distinct old and new bytes and exercise renamed and deleted
 documents. Complete Full Documents, math, and commit parity remain follow-ups.
 
-**Date:** 2026-12-04
+**Date:** 2026-12-04 (last updated 2026-12-27)
 
 **Author:** Metabrowser maintainers with agent assistance
 

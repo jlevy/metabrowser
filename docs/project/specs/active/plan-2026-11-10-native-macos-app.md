@@ -579,7 +579,8 @@ The owner asked, on 2026-11-18:
   jlevy/metabrowser#560).
 - [x] Restore repository windows with the saved session: cached mirror session restore
   with async cache gating landed in #1244 (`mb-twfd`, `e69b738fa`,
-  `SavedSession.swift`).
+  `SavedSession.swift`); pin-preserving saved-tab restore review stays in open bead
+  `mb-682q`.
 
 This replaces the “persist recent and added roots in `metab`” half of `mb-a5ru`. What is
 left of that bead is the route below and which roots skip Phase 3’s confirmation.

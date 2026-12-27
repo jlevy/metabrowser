@@ -104,9 +104,10 @@ Implementation, review, and measurement work currently tracked.
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
   active plan under epic `mb-x0ay` (implementation `mb-9oao`; spec `mb-3wyd` and loading
   audit `mb-bpx2` closed) giving each GitHub provider format its own directory named by
-  derived format id; Phases 1 and 2 shipped in #1236, a five-layer fixes stack (#1251,
-  #1254–#1257) is open for review, and Phases 3–7 (lease, inventory, collection,
-  carry-over, and dead-path cleanup) plus tentative decisions (`mb-kju1`) remain open
+  derived format id; Phases 1 and 2 shipped in #1236, the five-layer fixes stack (#1251
+  and #1254–#1257; formal stack #1245, `ed1b6733b`) merged to `main` on 2026-12-27, and
+  Phases 3–7 (lease, inventory, collection, carry-over, and dead-path cleanup) plus
+  tentative decisions (`mb-kju1`) remain open
 - [Rich rendered comparisons and persistent change cues](specs/active/plan-2026-12-04-rendered-diff-parity.md):
   Layers 1–3 (added-file rails, translucent table fills, isolated Mermaid, and
   side-bound images) shipped in #1087, #1092, and #1093; complete Full Documents, shared
@@ -287,11 +288,11 @@ Delivered work. A plan can name separate follow-up beads.
 
 - [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/done/plan-2026-12-14-repository-pulse-and-overview.md):
   all phases merged to `main` (`CATALOG_SCHEMA = 9`, `mb-6xlj` closed): Object Model
-  Phase 1 (`mb-ihv9`), Phase 0 SQLite WAL (#1126–#1129), Phase 1 (#1134–#1136, #1138),
-  Phase 2 (#1139–#1141), Phase 3 (#1144–#1146), Phase 3.5 (#1160–#1164, #1143), Phase
-  3.6 (#1185–#1186), Phase 3.7 (#1188, #1189, #1191), and Phases 4–5 Issues (#1200–#1204
-  and #1212–#1216). Pre-release `CATALOG_SCHEMA` consolidation remains tracked
-  separately in `mb-s7nt` (and `mb-6f7f`).
+  Phase 1 (`mb-ihv9`), Phase 0 SQLite WAL (#1126, #1127, #1129), Phase 1 (#1134–#1136,
+  #1138), Phase 2 (#1139–#1141), Phase 3 (#1144–#1146), Phase 3.5 (#1160–#1164, #1143),
+  Phase 3.6 (#1185–#1186), Phase 3.7 (#1188, #1189, #1191), and Phases 4–5 Issues
+  (#1200–#1204 and #1212–#1216). Pre-release `CATALOG_SCHEMA` consolidation remains
+  tracked separately in `mb-s7nt` (and `mb-6f7f`).
 
 - [Automatic live updates by construction](specs/done/plan-2026-12-14-automatic-live-updates.md):
   shared SDK primitives, structural vocabulary guardrails, and automatic in-place

@@ -7,11 +7,11 @@
 **Status:** Active under epic `mb-x0ay` (implementation bead `mb-9oao`; spec bead
 `mb-3wyd` and loading audit `mb-bpx2` closed).
 Phases 1 and 2 shipped on `main` in pull request #1236 (`19312d51b`; `mb-al2p` and
-`mb-ktdy` closed). Follow-up provider-store and refresh-recovery fixes are in a
-five-layer stack (#1251, #1254, #1255, #1256, and #1257) open for review under
-`mb-x0ay`. Phases 3–7 (`mb-tqjx`, `mb-g4x2`, `mb-f6f6`, and `mb-6f7f`, with Phase 7
-unblocked since Issues pull requests #1200–#1220 merged on 2026-12-26) and tentative
-decisions T2, T4–T7, and T10 (`mb-kju1`) remain open.
+`mb-ktdy` closed), and follow-up provider-store and refresh-recovery fixes in formal
+stack #1245 (#1251 and #1254–#1257; `ed1b6733b`) merged to `main` on 2026-12-27. Phases
+3–7 (`mb-tqjx`, `mb-g4x2`, `mb-f6f6`, and `mb-6f7f`, with Phase 7 unblocked since Issues
+pull requests #1200–#1204, #1212–#1216, and #1218–#1220 merged on 2026-12-26) and
+tentative decisions T2, T4–T7, and T10 (`mb-kju1`) remain open.
 [Phase 1](#phase-1-format-keyed-paths) gives each provider format a store of its own,
 and [Phase 2](#phase-2-birth-and-carry) fills a new store from the one before it.
 The two landed together, so an upgrade keeps what the earlier version saved.
@@ -173,12 +173,13 @@ layout.
 
 ### The Issues Stack
 
-Pull requests 1200 to 1220 added issues to the GitHub plugin (merged on `main` on
-2026-12-26 after pull request #1236, unblocking Phase 7 dead-path cleanup `mb-6f7f`).
-The stack sets `CATALOG_SCHEMA` to 9 with an upgrade step from 8, and raises
-`CATALOG_PROJECTION` and `PULL_RECORD_PROJECTION` in layers that do not change the
-schema number. It adds version constants in three new modules (`issue_catalog.py`,
-`issue_record.py`, and `pull_commits.py`) and callers of the path helpers there.
+Pull requests #1200–#1204, #1212–#1216, and #1218–#1220 added issues to the GitHub
+plugin (merged on `main` on 2026-12-26 after pull request #1236, unblocking Phase 7
+dead-path cleanup `mb-6f7f`). The stack sets `CATALOG_SCHEMA` to 9 with an upgrade step
+from 8, and raises `CATALOG_PROJECTION` and `PULL_RECORD_PROJECTION` in layers that do
+not change the schema number.
+It adds version constants in three new modules (`issue_catalog.py`, `issue_record.py`,
+and `pull_commits.py`) and callers of the path helpers there.
 It does not touch `cache/paths.py`, `cache/local_sqlite.py`, `storage_lease.py`,
 `cache/locks.py`, `cache/compatibility.py`, the cache commands, or the catalog’s path,
 initialize, replace, refusal, and write-transaction functions.
