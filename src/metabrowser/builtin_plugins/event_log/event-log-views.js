@@ -39,6 +39,78 @@ import {
 /** @typedef {import("./event-log-model.js").Order} Order */
 /** @typedef {import("./event-log-model.js").Shared} Shared */
 /** @typedef {"timeline" | "latency" | "kinds" | "errors"} ViewName */
+/** @typedef {"network" | "all"} LiveEventLogFilter */
+/**
+ * @typedef {MetabrowserPublicRenderContext & {
+ *   liveEventLog?: boolean,
+ *   liveFilter?: LiveEventLogFilter,
+ *   liveLimit?: number,
+ *   liveKey?: string,
+ *   liveOrder?: Order,
+ *   onOrderChange?: (order: Order) => void,
+ *   onShowInTimeline?: (key: string) => void,
+ *   readLiveView?: (
+ *     route: string,
+ *     params: Record<string, string>,
+ *     signal: AbortSignal,
+ *   ) => Promise<Record<string, unknown>>,
+ * }} EventLogRenderContext
+ */
+/**
+ * @typedef {{
+ *   view?: ViewName | "slowest",
+ *   filter?: LiveEventLogFilter,
+ *   limit?: number,
+ *   showFilterToggle?: boolean,
+ *   readLiveView?: (
+ *     route: string,
+ *     params: Record<string, string>,
+ *     signal: AbortSignal,
+ *   ) => Promise<Record<string, unknown>>,
+ *   onViewChange?: (view: ViewName) => void,
+ *   onFilterChange?: (filter: LiveEventLogFilter) => void,
+ * }} LiveMinibrowserOptions
+ */
+
+const LIVE_FILTER_KEY = "event-log-live-filter";
+let liveMinibrowserSerial = 0;
+
+/**
+ * Read one view of the server's live event log via `GET /api/event-log/view/{route}`.
+ *
+ * @param {string} route
+ * @param {Record<string, string>} params
+ * @param {AbortSignal} signal
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function fetchLiveEventLogView(route, params, signal) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") {
+      query.set(key, value);
+    }
+  }
+  const qs = query.toString();
+  const url = `/api/event-log/view/${encodeURIComponent(route)}${qs ? `?${qs}` : ""}`;
+  const response = await fetch(url, {
+    headers: { accept: "application/json" },
+    signal,
+  });
+  /** @type {unknown} */
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    throw Object.assign(new Error(`live event log ${route}: ${response.status}`), {
+      status: response.status,
+      payload,
+    });
+  }
+  return record(payload);
+}
 
 // The least width a span's bar is drawn, as a fraction of the log's whole time axis: a
 // request of a few milliseconds in a log of minutes is a hairline, and a bar that is not
@@ -52,6 +124,7 @@ const FILTER_ORDER = "event-log-order";
  * @typedef {Object} Mount One view mounted in one container.
  * @property {AbortController} abort
  * @property {number} generation Bumped by each render, so an answer to an old one is dropped.
+ * @property {() => void} [refresh] Silent in-place refresh for live event-log streaming.
  * @property {() => void} [stop] Ends what the mount subscribed to.
  */
 
@@ -557,7 +630,7 @@ function showFailure(parts, error) {
  * Mount a view: the frame at once, then the answer to the route it reads.
  *
  * @param {HTMLElement} container
- * @param {MetabrowserPublicRenderContext} ctx
+ * @param {EventLogRenderContext} ctx
  * @param {MetabrowserPublicSdk} mb
  * @param {ViewName} view
  */
@@ -567,7 +640,9 @@ export function mountEventLogView(container, ctx, mb, view) {
   const mount = { abort: new AbortController(), generation: 0 };
   mounts.set(container, mount);
   const path = ctx.path ?? "";
-  const shared = acquireShared(path);
+  const live = ctx.liveEventLog === true || typeof ctx.readLiveView === "function";
+  const sharedKey = live ? (ctx.liveKey ?? "__live_event_log__") : path;
+  const shared = acquireShared(sharedKey);
   const filterable = view !== "errors";
   const parts = frame(container, filterable);
   // The views of one file choose their filters together: this object is theirs, and
@@ -578,7 +653,7 @@ export function mountEventLogView(container, ctx, mb, view) {
   /** @type {{kinds: string[], outcomes: string[], edges: number[]}} */
   let vocabulary = { kinds: [], outcomes: [], edges: [] };
   /** @type {Order} */
-  let order = "oldest";
+  let order = ctx.liveOrder ?? (live ? "newest" : "oldest");
   /** @type {TimelineState} */
   let timeline = createTimeline(order);
   /** @type {Record<string, unknown>} */
@@ -608,6 +683,11 @@ export function mountEventLogView(container, ctx, mb, view) {
    */
   const showInTimeline = async (key) => {
     shared.focus = key;
+    if (live && typeof ctx.onShowInTimeline === "function") {
+      ctx.onShowInTimeline(key);
+      shared.reveal?.();
+      return;
+    }
     try {
       await mb.navigation.open({ path }, { viewId: "timeline" });
     } catch {
@@ -619,8 +699,33 @@ export function mountEventLogView(container, ctx, mb, view) {
   };
 
   /** @param {string} route @param {Record<string, string>} extra */
-  const read = (route, extra) =>
-    mb.fetchPluginData("event-log", route, { path, ...extra }, { signal: mount.abort.signal });
+  const read = (route, extra) => {
+    if (!live) {
+      return mb.fetchPluginData(
+        "event-log",
+        route,
+        { path, ...extra },
+        { signal: mount.abort.signal },
+      );
+    }
+    /** @type {Record<string, string>} */
+    const liveParams = { ...extra };
+    if (ctx.liveFilter && !Object.hasOwn(liveParams, "filter")) {
+      liveParams.filter = ctx.liveFilter;
+    }
+    if (
+      typeof ctx.liveLimit === "number" &&
+      Number.isFinite(ctx.liveLimit) &&
+      ctx.liveLimit > 0 &&
+      !Object.hasOwn(liveParams, "limit")
+    ) {
+      liveParams.limit = String(Math.floor(ctx.liveLimit));
+    }
+    if (typeof ctx.readLiveView === "function") {
+      return ctx.readLiveView(route, liveParams, mount.abort.signal);
+    }
+    return fetchLiveEventLogView(route, liveParams, mount.abort.signal);
+  };
 
   const current = () => mounts.get(container) === mount;
 
@@ -682,7 +787,11 @@ export function mountEventLogView(container, ctx, mb, view) {
   const lineIdentity = (line) => {
     if (line.kind === "row") {
       const row = line.row;
-      return [`row:${row.key}`, `${line.depth}|${row.matched}|${row.children}|${row.below}`];
+      const liveElapsed = row.state === "unfinished" ? Math.round(row.elapsed_ms ?? 0) : "";
+      return [
+        `row:${row.key}`,
+        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}`,
+      ];
     }
     if (line.kind === "more") {
       return [`more:${line.parent ?? ""}`, `${line.depth}|${line.remaining}|${line.loading}`];
@@ -1354,6 +1463,129 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
   };
 
+  let silentInFlight = false;
+  let silentQueued = false;
+
+  /**
+   * Silently refresh the mounted live view in place without flashing a loading spinner,
+   * wiping unchanged DOM nodes, collapsing expanded rows, or replacing already-rendered
+   * content on a transient fetch failure.
+   */
+  const silentRefresh = async () => {
+    if (!current() || mount.abort.signal.aborted) {
+      return;
+    }
+    if (head.records === undefined) {
+      await startReading();
+      return;
+    }
+    if (silentInFlight) {
+      silentQueued = true;
+      return;
+    }
+    silentInFlight = true;
+    const generation = mount.generation;
+    try {
+      if (view === "timeline") {
+        const defaultLimit =
+          typeof ctx.liveLimit === "number" && Number.isFinite(ctx.liveLimit) && ctx.liveLimit > 0
+            ? Math.floor(ctx.liveLimit)
+            : 40;
+        const heldRoot = timeline.levels.get("")?.rows.length ?? 0;
+        const rootLimit = Math.max(1, Math.min(maxLimit, Math.max(defaultLimit, heldRoot)));
+        const rootParams = {
+          ...pageParams(createTimeline(order), null, filters),
+          limit: String(rootLimit),
+        };
+        const openParents = [...timeline.open].filter((key) => {
+          const level = timeline.levels.get(key);
+          return level !== undefined && level.rows.length > 0;
+        });
+        const refreshedParents = openParents.slice(0, 6);
+        const rootPromise = read("timeline", rootParams);
+        const childPromises = refreshedParents.map((parentKey) => {
+          const heldChild = timeline.levels.get(parentKey)?.rows.length ?? 0;
+          const childLimit = Math.max(1, Math.min(maxLimit, Math.max(defaultLimit, heldChild)));
+          return read("timeline", {
+            ...pageParams(createTimeline(order), parentKey, filters),
+            limit: String(childLimit),
+          });
+        });
+        const [rootAnswer, childResults] = await Promise.all([
+          rootPromise,
+          Promise.allSettled(childPromises),
+        ]);
+        if (!current() || generation !== mount.generation || mount.abort.signal.aborted) {
+          return;
+        }
+        takeHead(record(rootAnswer.log));
+        maxLimit = count(rootAnswer.max_limit) || maxLimit;
+        const nextTimeline = createTimeline(order);
+        for (const key of timeline.open) {
+          nextTimeline.open.add(key);
+        }
+        for (const [key, level] of timeline.levels.entries()) {
+          if (key !== "") {
+            nextTimeline.levels.set(key, level);
+          }
+        }
+        beginPage(nextTimeline, null);
+        takePage(nextTimeline, null, {
+          rows: /** @type {EventRow[]} */ (list(rootAnswer.rows)),
+          total: count(rootAnswer.total),
+          offset: count(rootAnswer.offset),
+          limit: count(rootAnswer.limit),
+          has_more: rootAnswer.has_more === true,
+        });
+        refreshedParents.forEach((parentKey, index) => {
+          const settledChild = childResults[index];
+          if (settledChild && settledChild.status === "fulfilled") {
+            const childAnswer = settledChild.value;
+            nextTimeline.levels.delete(parentKey);
+            beginPage(nextTimeline, parentKey);
+            takePage(nextTimeline, parentKey, {
+              rows: /** @type {EventRow[]} */ (list(childAnswer.rows)),
+              total: count(childAnswer.total),
+              offset: count(childAnswer.offset),
+              limit: count(childAnswer.limit),
+              has_more: childAnswer.has_more === true,
+            });
+          }
+        });
+        timeline = nextTimeline;
+        paintTimeline();
+      } else {
+        const extra = view === "errors" ? {} : filterParams(filters);
+        const answer = await read(view === "latency" ? "slowest" : view, extra);
+        if (!current() || generation !== mount.generation || mount.abort.signal.aborted) {
+          return;
+        }
+        takeHead(record(answer.log));
+        if (view === "latency") {
+          paintLatency(answer);
+        } else if (view === "kinds") {
+          paintKinds(answer);
+        } else {
+          paintErrors(answer);
+        }
+      }
+    } catch {
+      // Preserve last good rows during transient offline/fetch errors on live polls.
+    } finally {
+      silentInFlight = false;
+      if (silentQueued && current() && !mount.abort.signal.aborted) {
+        silentQueued = false;
+        void silentRefresh();
+      } else {
+        silentQueued = false;
+      }
+    }
+  };
+
+  mount.refresh = () => {
+    void silentRefresh();
+  };
+
   const filtersChanged = () => {
     paintFilters();
     void startReading();
@@ -1364,6 +1596,7 @@ export function mountEventLogView(container, ctx, mb, view) {
       onChange(key, value) {
         if (key === FILTER_ORDER && view === "timeline") {
           order = value === "newest" ? "newest" : "oldest";
+          ctx.onOrderChange?.(order);
           filtersChanged();
           return;
         }
@@ -1395,7 +1628,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     if (shared.reveal === showAsked) {
       shared.reveal = null;
     }
-    releaseShared(path);
+    releaseShared(sharedKey);
   };
   void startReading();
   showAsked();
@@ -1410,4 +1643,174 @@ export function disposeEventLogView(container) {
   mount.abort.abort();
   mount.stop?.();
   mounts.delete(container);
+}
+
+/**
+ * Normalize a requested view name for the live minibrowser.
+ *
+ * @param {string | undefined} value
+ * @returns {ViewName}
+ */
+function normalizeLiveView(value) {
+  if (value === "slowest" || value === "latency") {
+    return "latency";
+  }
+  if (value === "timeline" || value === "kinds" || value === "errors") {
+    return value;
+  }
+  return "errors";
+}
+
+/**
+ * Mount a live event-log minibrowser inside *container* (for the Cloud Status popover
+ * or full-viewport log overlay), switching between `errors`, `timeline`, `latency`
+ * (`slowest`), and `kinds` and toggling between `network` and `all` activity.
+ *
+ * @param {HTMLElement} container
+ * @param {LiveMinibrowserOptions | undefined} options
+ * @param {MetabrowserPublicSdk} mb
+ */
+export function createLiveMinibrowser(container, options, mb) {
+  const opts = options ?? {};
+  const liveKey = `__live_event_log__:${++liveMinibrowserSerial}`;
+  const limit =
+    typeof opts.limit === "number" && Number.isFinite(opts.limit) && opts.limit > 0
+      ? Math.floor(opts.limit)
+      : 40;
+  /** @type {ViewName} */
+  let currentView = normalizeLiveView(opts.view);
+  /** @type {LiveEventLogFilter} */
+  let currentFilter = opts.filter === "all" ? "all" : "network";
+  /** @type {Order} */
+  let currentOrder = "newest";
+  let disposed = false;
+  // Hold one reference to the shared state for the minibrowser's whole lifetime so
+  // switching tabs, toggling Network only / All activity, refreshing, or clicking
+  // "Show in timeline" never drops active Kind/Outcome/At-least filters or focus.
+  acquireShared(liveKey);
+
+  const showFilterToggle = opts.showFilterToggle !== false;
+  const bar = showFilterToggle ? make("div", "event-log-live-bar") : null;
+  const host = make("div", "event-log-live-host");
+  container.replaceChildren(...(bar ? [bar] : []), host);
+
+  const paintFilterBar = () => {
+    if (!bar || !mb.filterControls) {
+      return;
+    }
+    const restore = mb.filterControls.keepFocus(bar);
+    bar.innerHTML = mb.filterControls.groupHtml({
+      key: LIVE_FILTER_KEY,
+      select: "one",
+      layout: "joined",
+      label: "Activity scope",
+      options: [
+        { value: "network", label: "Network only" },
+        { value: "all", label: "All activity" },
+      ],
+      value: currentFilter,
+    });
+    restore();
+  };
+
+  const renderCurrent = () => {
+    if (disposed) {
+      return;
+    }
+    /** @type {EventLogRenderContext} */
+    const liveCtx = {
+      liveEventLog: true,
+      liveFilter: currentFilter,
+      liveLimit: limit,
+      liveKey,
+      liveOrder: currentOrder,
+      onOrderChange: (nextOrder) => {
+        currentOrder = nextOrder;
+      },
+      readLiveView: opts.readLiveView,
+      onShowInTimeline: () => {
+        if (currentView !== "timeline") {
+          currentView = "timeline";
+          opts.onViewChange?.("timeline");
+          renderCurrent();
+        }
+      },
+    };
+    mountEventLogView(host, liveCtx, mb, currentView);
+  };
+
+  /** @param {LiveEventLogFilter} nextFilter */
+  const setFilter = (nextFilter) => {
+    if (disposed) {
+      return;
+    }
+    const normalized = nextFilter === "all" ? "all" : "network";
+    if (normalized === currentFilter) {
+      return;
+    }
+    currentFilter = normalized;
+    paintFilterBar();
+    opts.onFilterChange?.(currentFilter);
+    renderCurrent();
+  };
+
+  /** @param {ViewName | "slowest"} nextView */
+  const setView = (nextView) => {
+    if (disposed) {
+      return;
+    }
+    const normalized = normalizeLiveView(nextView);
+    if (normalized === currentView) {
+      return;
+    }
+    currentView = normalized;
+    opts.onViewChange?.(currentView);
+    renderCurrent();
+  };
+
+  const unbindFilter =
+    bar && mb.filterControls
+      ? mb.filterControls.bind(bar, {
+          onChange(key, value) {
+            if (key === LIVE_FILTER_KEY) {
+              setFilter(value === "all" ? "all" : "network");
+            }
+          },
+        })
+      : null;
+
+  paintFilterBar();
+  renderCurrent();
+
+  return Object.freeze({
+    refresh() {
+      if (disposed) {
+        return;
+      }
+      const mounted = mounts.get(host);
+      if (mounted?.refresh) {
+        mounted.refresh();
+        return;
+      }
+      renderCurrent();
+    },
+    setView,
+    setFilter,
+    getView() {
+      return currentView;
+    },
+    getFilter() {
+      return currentFilter;
+    },
+    dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      unbindFilter?.();
+      disposeEventLogView(host);
+      releaseShared(liveKey);
+      container.replaceChildren();
+    },
+  });
 }

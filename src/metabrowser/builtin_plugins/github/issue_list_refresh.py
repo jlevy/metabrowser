@@ -90,6 +90,7 @@ from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, cut
 from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
@@ -802,16 +803,17 @@ async def refresh_issue_list(
             span.set(status=exc.__cause__.status)
         if failed.reset_at is not None:
             span.set(reset_at=failed.reset_at)
-        await run_lock_section(
-            partial(
-                write_issue_list_refresh,
-                repository.home,
-                repository.slug,
-                "all",
-                failed,
-                persist=source_claimed,
+        if not (is_manual_offline() and outcome == "network_error"):
+            await run_lock_section(
+                partial(
+                    write_issue_list_refresh,
+                    repository.home,
+                    repository.slug,
+                    "all",
+                    failed,
+                    persist=source_claimed,
+                )
             )
-        )
         if outcome != exc.state:
             raise PullDataError(outcome, message, reset_at=reset_at) from exc
         raise

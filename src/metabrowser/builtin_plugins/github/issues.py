@@ -111,6 +111,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
 from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
 from metabrowser.cache.locks import run_lock_section
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 from metabrowser.objects.common import (
     IssueState,
@@ -744,13 +745,15 @@ async def refresh_issue(
             return exc.current
         raise
     except PullDataError as exc:
-        stamp = {
-            "outcome": refresh_outcome_for_error(exc),
-            "message": str(exc)[:1000],
-            "reset_at": exc.reset_at,
-            "at": utc_stamp(utc_now()),
-        }
-        await run_lock_section(partial(_keep_issue_stamp, published, number, stamp, cached))
+        outcome = refresh_outcome_for_error(exc)
+        if not (is_manual_offline() and outcome == "network_error"):
+            stamp = {
+                "outcome": outcome,
+                "message": str(exc)[:1000],
+                "reset_at": exc.reset_at,
+                "at": utc_stamp(utc_now()),
+            }
+            await run_lock_section(partial(_keep_issue_stamp, published, number, stamp, cached))
         raise
 
     succeeded = {"outcome": "succeeded", "at": written.fetched_at}

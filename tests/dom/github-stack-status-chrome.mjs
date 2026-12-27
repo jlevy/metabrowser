@@ -421,10 +421,10 @@ try {
     "[...document.querySelectorAll('.github-pull-status .notice-row > button')].map(b => b.textContent.trim())",
   );
   check(
-    "Retry and Details precede Show earlier comparison in actual DOM order",
-    autoControls[0]?.includes("Retry") &&
-      autoControls[1]?.includes("Details") &&
-      autoControls[2]?.includes("Show earlier comparison"),
+    "Retry precedes Show earlier comparison in actual DOM order (no inline Details)",
+    autoControls.length === 2 &&
+      autoControls[0]?.includes("Retry") &&
+      autoControls[1]?.includes("Show earlier comparison"),
     JSON.stringify(autoControls),
   );
   await evaluate("document.querySelector('.github-pull-stack-take').click()");
@@ -448,10 +448,10 @@ try {
     "[...document.querySelectorAll('.github-pull-status .notice-row > button')].map(b => b.textContent.trim())",
   );
   check(
-    "Retry and Details precede Take in actual DOM order",
-    controls[0]?.includes("Retry") &&
-      controls[1]?.includes("Details") &&
-      controls[2]?.includes("Show the new comparison"),
+    "Retry precedes Take in actual DOM order (no inline Details)",
+    controls.length === 2 &&
+      controls[0]?.includes("Retry") &&
+      controls[1]?.includes("Show the new comparison"),
     JSON.stringify(controls),
   );
   check(

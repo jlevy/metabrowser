@@ -100,6 +100,14 @@ LATENCY_EDGES_MS: Final[tuple[float, ...]] = (
 # view of one log shares its table.
 MAX_TABLES_KEPT: Final = 3
 
+# Kinds that are unconditionally network/connectivity telemetry on ``filter=network`` live
+# views (``/api/event-log/view/*``). Mechanism kinds that carry both local and remote work
+# (``subprocess``, ``job``, ``browser``, ``request``) are classified individually by
+# :func:`filter_network` using :func:`event_log.is_network_subprocess` and
+# :func:`event_log.is_network_job` so local ``git`` CLI commands and local background jobs
+# never leak into ``filter=network``.
+ALWAYS_NETWORK_KINDS: Final[frozenset[str]] = frozenset({"probe", "connectivity"})
+
 # The longest time a record may claim, in milliseconds: a year. A duration is a span's own
 # length, and a file the log did not write can say anything (1e300), which would put a start
 # before the calendar's first year. A longer one is read as this.
@@ -384,6 +392,7 @@ def _link(
     last: float,
     pids: list[int],
     size: int,
+    mark_orphans: bool = True,
 ) -> Table:
     for item in span_items:
         if item.parent is None:
@@ -393,7 +402,7 @@ def _link(
             continue
         if above in spans:
             item.parent_key = above
-        else:
+        elif mark_orphans:
             item.orphan = True
     _break_circles(span_items, spans)
     depth = _depths(span_items, spans)
@@ -413,6 +422,116 @@ def _link(
         size,
         depth,
         {point.key: point for point in points},
+    )
+
+
+def _is_network_browser_report(item: Item) -> bool:
+    """Whether a ``browser`` report belongs in ``filter=network``.
+
+    Excludes purely local UI main-thread freezes (``render ...``), rate-limit marks
+    (``browser.*``), and completed healthy local fetches (e.g. ``fetch /api/tree`` with
+    ``outcome == "ok"``); keeps failed, never-completed, or still-open fetches and late
+    page waits (``wait ...``).
+    """
+
+    if item.name.startswith("render ") or item.name.startswith("browser."):
+        return False
+    return item.outcome in FAILURE_OUTCOMES or item.event == "open" or item.name.startswith("wait ")
+
+
+def _is_network_item(item: Item, network_ancestors: set[str]) -> bool:
+    """Whether *item* belongs in the ``filter=network`` view."""
+
+    if item.kind in ALWAYS_NETWORK_KINDS:
+        return True
+    if item.kind == "subprocess":
+        return event_log.is_network_subprocess(item.name, item.attrs)
+    if item.kind == "job":
+        return (
+            event_log.is_network_job(item.name, item.attrs)
+            or item.key in network_ancestors
+            or item.outcome in FAILURE_OUTCOMES
+            or item.unfinished
+        )
+    if item.kind == "browser":
+        return _is_network_browser_report(item)
+    if item.kind == "request":
+        return item.outcome in FAILURE_OUTCOMES or item.unfinished
+    return False
+
+
+def filter_network(table: Table) -> Table:
+    """Return a derived table keeping upstream/network activity and failed/unfinished work.
+
+    Uses :func:`event_log.is_network_subprocess` and :func:`event_log.is_network_job` so
+    local ``git`` CLI subprocesses (``git diff``, ``git rev-parse``, ``git cat-file``,
+    etc.), healthy local background jobs (``git.pulse_prepare``, ``file_ages.read``,
+    ``comparison_cache.manifest``), and local browser UI freezes are excluded while any
+    job wrapping an upstream subprocess or probe stays nested cleanly.
+
+    Preserves parent-child nesting among the kept spans without mutating *table*. A span
+    whose parent was an ordinary ``ok`` request becomes a normal root rather than an orphan.
+    """
+
+    # Any ancestor span above a probe, connectivity event, or upstream subprocess stays
+    # kept if it is a job so ad-hoc wrappers around gh/git fetch keep their nesting.
+    network_ancestors: set[str] = set()
+    for item in table.items:
+        if item.kind in ALWAYS_NETWORK_KINDS or (
+            item.kind == "subprocess" and event_log.is_network_subprocess(item.name, item.attrs)
+        ):
+            above = item.parent_key
+            while above is not None and above not in network_ancestors:
+                network_ancestors.add(above)
+                parent = table.spans.get(above)
+                above = parent.parent_key if parent is not None else None
+
+    kept_spans: dict[str, Item] = {}
+    kept_points: list[Item] = []
+    for item in table.items:
+        if not _is_network_item(item, network_ancestors):
+            continue
+        cloned = Item(
+            type=item.type,
+            key=item.key,
+            kind=item.kind,
+            name=item.name,
+            start=item.start,
+            pid=item.pid,
+            line=item.line,
+            event=item.event,
+            span=item.span,
+            parent=item.parent,
+            client=item.client,
+            dur_ms=item.dur_ms,
+            outcome=item.outcome,
+            attrs=dict(item.attrs),
+            opens=item.opens,
+            ended=item.ended,
+            parent_key=None,
+            orphan=False,
+            record=item.record,
+            start_rank=item.start_rank,
+        )
+        if cloned.type == "span":
+            kept_spans[cloned.key] = cloned
+        else:
+            kept_points.append(cloned)
+    all_kept = [*kept_spans.values(), *kept_points]
+    first = min((item.start for item in all_kept), default=table.first)
+    last = table.last if all_kept else first
+    pids = list(dict.fromkeys(item.pid for item in all_kept))
+    return _link(
+        list(kept_spans.values()),
+        kept_points,
+        kept_spans,
+        records=table.records,
+        skipped=table.skipped,
+        first=first,
+        last=last,
+        pids=pids,
+        size=table.size,
+        mark_orphans=False,
     )
 
 
@@ -990,6 +1109,7 @@ def parse_page(params: dict[str, str], *, default_limit: int) -> tuple[int, int]
 
 
 __all__ = [
+    "ALWAYS_NETWORK_KINDS",
     "DEFAULT_SLOWEST_ROWS",
     "DEFAULT_TIMELINE_ROWS",
     "LATENCY_EDGES_MS",
@@ -1004,6 +1124,7 @@ __all__ = [
     "by_kind",
     "describe_filter",
     "errors",
+    "filter_network",
     "log_summary",
     "parse_filter",
     "parse_kinds",

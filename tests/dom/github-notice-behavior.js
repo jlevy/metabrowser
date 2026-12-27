@@ -18,7 +18,13 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 async function main() {
   // The notice's words for its offer come from the page's one reset.
   globalThis.window = { metabrowser: createSdkSandbox().metabrowser };
-  const { createGitHubNoticePainter, noticeOffer, retryWith } = await import(
+  const {
+    createFolderHealthReporter,
+    createGitHubNoticePainter,
+    describeFolderGitHubState,
+    noticeOffer,
+    retryWith,
+  } = await import(
     pathToFileURL(
       path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/folder/github-notice.js"),
     ).href
@@ -128,6 +134,112 @@ async function main() {
   savedData.answer(true);
   await settle();
   assert.equal(focused.slot.hidden, true);
+
+  // Rate-limit holds stay quiet over cached GitHub data (`hasCachedData: true`), explain why
+  // GitHub data is missing when `hasCachedData: false` (matching test_refresh_hold_notices.py),
+  // and always surface `"degraded"` health in Cloud Status.
+  const nowMs = Date.parse("2026-12-27T10:00:00Z");
+  const rateHold = { reason: "rate_limit", retry_at: "2026-12-27T10:15:00Z" };
+  const cachedRateHold = describeFolderGitHubState(
+    { refreshing: false },
+    {
+      isGithub: true,
+      hasLocalData: true,
+      hasCachedData: true,
+      hold: rateHold,
+      fallbackText: "Could not refresh GitHub data.",
+      nowMs,
+    },
+  );
+  assert.equal(
+    cachedRateHold.notice.show,
+    false,
+    "rate_limit hold stays quiet when cached GitHub data is already shown",
+  );
+  assert.equal(cachedRateHold.health?.level, "degraded");
+  assert.equal(cachedRateHold.health?.resetAt, rateHold.retry_at);
+
+  const absentGitHubRateHold = describeFolderGitHubState(
+    { refreshing: false },
+    {
+      isGithub: true,
+      hasLocalData: true,
+      hasCachedData: false,
+      hold: rateHold,
+      fallbackText: "Could not refresh GitHub data.",
+      nowMs,
+    },
+  );
+  assert.equal(
+    absentGitHubRateHold.notice.show,
+    true,
+    "rate_limit hold shows inline notice when GitHub data is absent",
+  );
+  assert.equal(absentGitHubRateHold.health?.level, "degraded");
+
+  const emptyRateHold = describeFolderGitHubState(
+    { refreshing: false },
+    {
+      isGithub: true,
+      hasLocalData: false,
+      hasCachedData: false,
+      hold: rateHold,
+      fallbackText: "Could not refresh GitHub data.",
+      nowMs,
+    },
+  );
+  assert.equal(emptyRateHold.notice.show, true, "rate_limit hold shows inline notice when empty");
+  assert.equal(emptyRateHold.health?.level, "degraded");
+
+  const budgetHold = { reason: "budget_floor", retry_at: "2026-12-27T10:15:00Z" };
+  const overridableHold = describeFolderGitHubState(
+    { refreshing: false },
+    {
+      isGithub: true,
+      hasLocalData: true,
+      hasCachedData: false,
+      hold: budgetHold,
+      fallbackText: "Could not refresh GitHub data.",
+      nowMs,
+    },
+  );
+  assert.equal(overridableHold.notice.show, true, "overridable budget_floor hold stays visible");
+
+  // A8: createFolderHealthReporter.update replaces the registered provider without an
+  // intermediate unregister gap (provider never drops out, emit fires once per transition).
+  const providers = new Map();
+  let emitCount = 0;
+  let sawMissingProvider = false;
+  const reporterMb = {
+    objects: {
+      registerHealthProvider(partId, fn) {
+        providers.set(partId, fn);
+        emitCount += 1;
+        return () => {
+          if (providers.get(partId) === fn) {
+            providers.delete(partId);
+            emitCount += 1;
+            sawMissingProvider = true;
+          }
+        };
+      },
+    },
+  };
+  const reporter = createFolderHealthReporter(reporterMb, "folder.activity");
+  reporter.update(
+    { level: "degraded", summary: "GitHub rate limit reached.", resetAt: null, refreshing: false },
+    { isGithub: true },
+  );
+  reporter.update(
+    { level: "offline", summary: "Could not reach GitHub.", resetAt: null, refreshing: false },
+    { isGithub: true },
+  );
+  reporter.update(null, { isGithub: true });
+  assert.equal(sawMissingProvider, false, "provider never drops during in-place update");
+  assert.equal(emitCount, 3, "exactly one emit per state transition");
+  assert.equal(providers.get("folder.activity")?.().level, "online");
+  reporter.dispose();
+  assert.equal(providers.has("folder.activity"), false);
 }
 
 main().catch((error) => {

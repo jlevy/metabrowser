@@ -2213,7 +2213,6 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
     "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
-    "source-freshness.js": ('"btn source-freshness-details-toggle disclosure-toggle"',),
     "source-ref-selector.js": (
         '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
     ),
@@ -2300,6 +2299,7 @@ _NOT_TOGGLES: dict[str, str] = {
     "search-palette.js": "the search field is a combobox, and its text stays editable",
     "shell-keymap.js": "reads which filter dropdown is open, for its rows' letters",
     "nav-collapse.js": "reflects aria-expanded on the chevron server.py writes and app.js draws",
+    "health-status.js": "reflects aria-expanded on the Cloud Status trigger server.py writes",
     "table/table-view.js": "the Columns button and a header's menu button open dialogs, not disclosures",
 }
 # Each chevron and `summary` a source builds, in source order, with the builder whose
@@ -5170,6 +5170,18 @@ def test_every_border_radius_is_a_radius_token() -> None:
                 continue
             problems.append(f"{_sheet_name(sheet)} {selector}: {value}")
     assert not problems, "\n".join(problems)
+
+
+def test_buttons_share_the_button_radius_token() -> None:
+    """`.btn` takes `--radius-button` defined on `:root`, decoupled from static chrome."""
+
+    root = _root_rule(STATIC / "styles.css")
+    assert "--radius-button" in root, "--radius-button must be defined on :root"
+    assert root["--radius-button"] != "var(--radius-chrome)", (
+        "--radius-button must stay decoupled from square static chrome"
+    )
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    assert shell[".btn"]["border-radius"] == "var(--radius-button)"
 
 
 _FIELD_CONSUMERS = (".menu-select", ".menu-number", ".source-ref-selector-filter")

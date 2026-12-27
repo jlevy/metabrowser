@@ -1239,3 +1239,169 @@ def test_a4_core_pr_catalog_prefetch_cores_files_commits_honor_connectivity_and_
                 fi.assert_zero_spawns("gh")
     finally:
         asyncio.run(rc.aclose())
+
+
+# ── 10. Work Offline synthetic failure suppression & instant recovery (mb-ggdp) ─
+
+
+def test_manual_offline_skips_pull_and_list_probes_without_poisoning_health_or_stamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from metabrowser.builtin_plugins.github import (
+        issue_list_route,
+        pull_list_probe,
+        pull_list_route,
+        served_pull,
+    )
+    from metabrowser.builtin_plugins.github.provider import GithubProvider
+    from metabrowser.cache.providers import ProviderHealthContext
+
+    clock = DualClock(start_wall=FETCHED_AT)
+    repo = _make_repo(tmp_path, monkeypatch, clock=clock)
+    coord = _coordinator(clock, manual_offline=True)
+    refresh_coord = RefreshCoordinator(limit=1)
+    probe = pull_list_probe.list_probe(refresh_coord, repo.source)
+    sp = served_pull.ServedPull(published=repo, number=7, fetched_at=utc_stamp(clock.now()))
+    pulls_view = pull_list_route.ListView(repo, refresh_coord, False, probe, None)
+    issues_view = issue_list_route.IssueListView(repo, refresh_coord, False, probe, None)
+
+    try:
+        with fault_injection(monkeypatch, clock=clock) as fi, bind_connectivity(coord):
+            now = clock.now()
+            assert sp.automatic_due(now) is None
+            assert not sp.probe_due(now)
+            assert not probe.due(now)
+            assert not probe.issue_due(now)
+            assert not pull_list_route.refresh_wanted(
+                pulls_view, pull_list_route.RefreshRequest("all")
+            )
+            assert not issue_list_route.refresh_wanted(
+                issues_view, pull_list_route.RefreshRequest("all")
+            )
+            assert (
+                pull_list_route.start_refresh(
+                    pulls_view, pull_list_route.RefreshRequest("all"), wanted=True
+                )
+                == "not_due"
+            )
+            assert (
+                issue_list_route.start_refresh(
+                    issues_view, pull_list_route.RefreshRequest("all"), wanted=True
+                )
+                == "not_due"
+            )
+            # Even if invoked directly during manual_offline, probes must not poison state.
+            asyncio.run(probe._run(repo))  # pyright: ignore[reportPrivateUsage]
+            assert probe.last_probe_outcome is None
+            assert sp.last_probe_outcome is None
+            fi.assert_zero_spawns("gh")
+
+            # Turning manual_offline OFF immediately returns GitHub health to online.
+            coord.set_manual_offline(False)
+            app = SimpleNamespace(
+                state=SimpleNamespace(
+                    source_mirror=None,
+                    refresh_jobs=refresh_coord,
+                )
+            )
+            row = GithubProvider().health_summary(
+                ProviderHealthContext(
+                    app=app,
+                    connectivity=coord,
+                    mode="mirror",
+                    repository_url=repo.source,
+                )
+            )
+            assert row is not None
+            assert row["level"] == "online"
+    finally:
+        asyncio.run(refresh_coord.aclose())
+
+
+def test_leaving_manual_offline_immediately_supersedes_pre_recovery_probe_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from metabrowser.builtin_plugins.github import (
+        pull_list_probe,
+        pull_list_route,
+        served_pull,
+    )
+    from metabrowser.builtin_plugins.github.provider import GithubProvider
+    from metabrowser.cache.providers import ProviderHealthContext
+
+    clock = DualClock(start_wall=FETCHED_AT)
+    repo = _make_repo(tmp_path, monkeypatch, clock=clock)
+    coord = _coordinator(clock, manual_offline=False)
+    refresh_coord = RefreshCoordinator(limit=1)
+    probe = pull_list_probe.list_probe(refresh_coord, repo.source)
+    sp = served_pull.ServedPull(
+        published=repo,
+        number=7,
+        fetched_at=utc_stamp(clock.now() - timedelta(minutes=10)),
+    )
+
+    try:
+        # Simulate real pre-recovery probe & refresh failures at recovery_epoch=0.
+        now = clock.now()
+        stamp_now = utc_stamp(now)
+        probe.last_probe_outcome = "failed"
+        probe.last_probe_cause = "network_unreachable"
+        probe.last_probe_at = stamp_now
+        probe.last_probe_epoch = coord.recovery_epoch
+        probe._failed = now  # pyright: ignore[reportPrivateUsage]
+        sp.last_probe_outcome = "failed"
+        sp.last_probe_cause = "network_unreachable"
+        sp.last_probe_at = stamp_now
+        sp.last_probe_epoch = coord.recovery_epoch
+        sp._probe_failed = now  # pyright: ignore[reportPrivateUsage]
+        sp.last = {
+            "outcome": "network_error",
+            "message": "offline",
+            "reset_at": None,
+            "at": stamp_now,
+        }
+        sp._last_attempt = now  # pyright: ignore[reportPrivateUsage]
+        pull_list.write_list_refresh(
+            repo.home,
+            repo.slug,
+            "all",
+            PullRefreshStamp(outcome="network_error", at=stamp_now, message="offline"),
+        )
+
+        with bind_connectivity(coord):
+            # Before recovery: probe failures hold probes and mark GitHub offline.
+            assert not probe.due(now)
+            assert not sp.probe_due(now)
+
+            # Toggle manual_offline ON then OFF -> instant recovery (even 1 s later, not 60 s).
+            coord.set_manual_offline(True)
+            clock.advance(1)
+            coord.set_manual_offline(False)
+            after = clock.now()
+
+            app = SimpleNamespace(
+                state=SimpleNamespace(
+                    source_mirror=None,
+                    refresh_jobs=refresh_coord,
+                )
+            )
+            row = GithubProvider().health_summary(
+                ProviderHealthContext(
+                    app=app,
+                    connectivity=coord,
+                    mode="mirror",
+                    repository_url=repo.source,
+                )
+            )
+            assert row is not None
+            assert row["level"] == "online"
+            assert probe.due(after)
+            assert sp.probe_due(after)
+            pulls_view = pull_list_route.ListView(repo, refresh_coord, False, probe, None)
+            assert pull_list_route.refresh_wanted(pulls_view, pull_list_route.RefreshRequest("all"))
+    finally:
+        asyncio.run(refresh_coord.aclose())

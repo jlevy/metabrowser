@@ -372,8 +372,15 @@ type RefKind = Literal["branch", "tag", "remote"]
 class OriginProbeError(Exception):
     """The origin could not be asked where a branch is; nothing was learned or changed."""
 
-    def __init__(self, message: str = "", *, connectivity_recorded: bool = False) -> None:
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        cause: NetworkCause | None = None,
+        connectivity_recorded: bool = False,
+    ) -> None:
         super().__init__(message)
+        self.cause: NetworkCause | None = cause
         self.connectivity_recorded: bool = connectivity_recorded
 
 
@@ -1433,6 +1440,10 @@ class StoreSession:
         self._probe_failed: float | None = None
         self._probe_failed_wall: float | None = None
         self._probe_fetched: tuple[str | None, float] | None = None
+        # R9 probe telemetry surfaced in ``GET /api/health`` so outages appear in seconds.
+        self.last_probe_outcome: Literal["ok", "failed"] | None = None
+        self.last_probe_cause: NetworkCause | None = None
+        self.last_probe_at: str | None = None
         # When a fetch of the mirror last ended, when one last failed, and the current
         # failure backoff duration (exponential with jitter on repeated failures, R25).
         self._fetch_ended: float | None = None
@@ -1483,6 +1494,15 @@ class StoreSession:
         self._consecutive_failures = 0
         self._probe_failed = None
         self._probe_failed_wall = None
+        if self.last_probe_outcome == "failed":
+            self.last_probe_outcome = None
+            self.last_probe_cause = None
+
+    @property
+    def consecutive_failures(self) -> int:
+        """Consecutive failed refreshes or probes since the last healthy contact."""
+
+        return self._consecutive_failures
 
     def _sync_connectivity(self) -> None:
         coord = self._coord()
@@ -1813,6 +1833,9 @@ class StoreSession:
         try:
             tip = await self.mirror.origin_tip(ref)
         except Exception as exc:
+            if self._is_manual_offline():
+                log.debug("skipped origin probe failure for %s in offline mode", ref)
+                return "held"
             # Nothing waits on a probe but the page's freshness, so any failure only holds
             # the next one for a window.
             log.debug("could not probe %s at the origin", ref, exc_info=True)
@@ -1820,6 +1843,18 @@ class StoreSession:
             # otherwise use up half the hold before it was set.
             self._probe_failed = _monotonic()
             self._probe_failed_wall = self._wall_time()
+            cause = exc.cause if isinstance(exc, OriginProbeError) else None
+            if cause is None:
+                cause_exc = exc.__cause__
+                if isinstance(cause_exc, TimeoutError):
+                    cause = "connect_timeout"
+                else:
+                    detail = str(getattr(cause_exc, "stderr_summary", "") or cause_exc or "")
+                    cause = classify(detail) if detail else None
+            effective_cause: NetworkCause = cause or "connect_failed"
+            self.last_probe_outcome = "failed"
+            self.last_probe_cause = effective_cause
+            self.last_probe_at = _utc_timestamp()
             coord = self._coord()
             host = self._origin_host()
             if (
@@ -1827,13 +1862,13 @@ class StoreSession:
                 and host is not None
                 and not getattr(exc, "connectivity_recorded", False)
             ):
-                cause_exc = exc.__cause__
-                detail = str(getattr(cause_exc, "stderr_summary", "") or cause_exc or "")
-                cause = classify(detail) if detail else None
-                coord.record_failure(host, cause or "connect_failed")
+                coord.record_failure(host, effective_cause)
             return "failed"
         self._probe_failed = None
         self._probe_failed_wall = None
+        self.last_probe_outcome = "ok"
+        self.last_probe_cause = None
+        self.last_probe_at = _utc_timestamp()
         coord = self._coord()
         host = self._origin_host()
         if coord is not None and host is not None:
@@ -2578,6 +2613,8 @@ class MirrorSession(StoreSession):
             ):
                 # Asked for here, not when the job was started: a job waiting its turn
                 # holds nothing the set's bound could drop.
+                if self._is_manual_offline():
+                    return
                 companion = await pulls.companion(number)
                 asks = self._coordinator.asks(key)
 

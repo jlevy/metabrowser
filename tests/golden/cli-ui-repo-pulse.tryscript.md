@@ -226,10 +226,11 @@ $ node tests/dom/repo-pulse-session.js
         ]
       },
       "failureNotice": {
-        "showNotice": true,
-        "severity": "error",
-        "actionLabel": "Retry",
-        "noticeText": "Could not reach GitHub."
+        "showNotice": false,
+        "level": "offline",
+        "summary": "Could not reach GitHub.",
+        "withoutLocalShow": true,
+        "withoutLocalAction": "Retry"
       },
       "signedOutNotice": false,
       "newerCacheNotice": {

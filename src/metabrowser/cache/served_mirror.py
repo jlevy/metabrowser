@@ -57,7 +57,9 @@ from metabrowser.connectivity import (
 )
 from metabrowser.git.process import (
     ACQUISITION_POLICY,
+    GitCommandError,
     GitError,
+    GitTimeoutError,
     RepositoryStoreTarget,
     repository_store_target,
     run_git,
@@ -75,6 +77,7 @@ from metabrowser.mirror_refresh import (
     RefreshResult,
     probes_origin,
 )
+from metabrowser.network_cause import NetworkCause, classify
 from metabrowser.paths_safe import tilde_path
 from metabrowser.repository_context import RepositoryContext
 
@@ -309,6 +312,13 @@ class StoreMirror:
                 policy=ACQUISITION_POLICY,
                 timeout_s=REMOTE_PROBE_TIMEOUT_S,
             )
+        except GitTimeoutError as exc:
+            raise OriginProbeError(
+                "the origin did not answer the probe", cause="connect_timeout"
+            ) from exc
+        except GitCommandError as exc:
+            cause: NetworkCause | None = classify(exc.stderr_summary)
+            raise OriginProbeError("the origin did not answer the probe", cause=cause) from exc
         except GitError as exc:
             raise OriginProbeError("the origin did not answer the probe") from exc
         if coord is not None and host_port is not None:

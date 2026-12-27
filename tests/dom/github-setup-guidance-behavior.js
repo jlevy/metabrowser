@@ -174,20 +174,61 @@ globalThis.window = {
       more: false,
       error: null,
     });
-    assert(panelModel.operation !== null, `pulls-panel missing operation for ${outcome}`);
+    const isAmbient = catalog.AMBIENT_PULLS_OUTCOMES.has(outcome);
     assert.equal(
-      panelModel.operation.details?.at,
+      panelModel.connection.failureAt,
       stampAt,
-      `pulls-panel details.at for ${outcome}`,
+      `pulls-panel connection.failureAt for ${outcome}`,
     );
     assert(
-      !panelModel.operation.text.includes(RAW_SECRET),
+      !panelModel.connection.text.includes(RAW_SECRET),
       `pulls-panel leaked raw msg: ${outcome}`,
     );
-    if (outcome === "rate_limited") {
+    const panelHealth = catalog.describePullsHealth(panelModel, listEnv);
+    assert.notEqual(panelHealth.level, "online", `pulls-panel health degraded for ${outcome}`);
+    assert(!panelHealth.summary.includes(RAW_SECRET), `pulls-panel health leaked raw: ${outcome}`);
+    if (isAmbient) {
+      // Tier 1: ambient connectivity/rate-limit issues are suppressed inline over cached rows.
+      assert.equal(
+        panelModel.operation,
+        null,
+        `pulls-panel must suppress inline operation over cached rows for ${outcome}`,
+      );
+      // Tier 2: when no rows are cached yet, the inline operational notice still renders.
+      const emptyModel = catalog.describePulls(
+        { ...listEnv, state: "absent", fetched: 0, complete: false, total: null },
+        {
+          filter: "all",
+          rows: [],
+          rowsVersion: 1,
+          nowMs: Date.parse("2026-09-17T12:01:30Z"),
+          formatCount: String,
+          more: false,
+          error: null,
+        },
+      );
+      assert(emptyModel.operation !== null, `pulls-panel empty-list operation for ${outcome}`);
+      assert.equal(
+        emptyModel.operation.details,
+        null,
+        `pulls-panel omits inline Details: ${outcome}`,
+      );
+      if (outcome === "rate_limited") {
+        assert(
+          saysLift(panelHealth.summary) && saysLift(emptyModel.operation.text),
+          `pulls-panel must say when a rate limit lifts, got: ${panelHealth.summary}`,
+        );
+      }
+    } else {
+      assert(panelModel.operation !== null, `pulls-panel missing operation for ${outcome}`);
+      assert.equal(
+        panelModel.operation.details,
+        null,
+        `pulls-panel omits inline Details for ${outcome}`,
+      );
       assert(
-        saysLift(panelModel.operation.text),
-        `pulls-panel must say when a rate limit lifts, got: ${panelModel.operation.text}`,
+        !panelModel.operation.text.includes(RAW_SECRET),
+        `pulls-panel leaked raw msg: ${outcome}`,
       );
     }
     if (policy.action === "reset_data") {

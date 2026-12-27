@@ -638,6 +638,9 @@
   --radius-chrome: 0;
   --radius-document: 0;
   --radius-pill: 999px;
+  /* Labelled action buttons (`.btn`) take `--radius-button`, decoupled from square static
+     chrome (`--radius-chrome`), so changing one token retunes every button consistently. */
+  --radius-button: var(--radius-pill);
   --radius-circle: 50%;
   /* Space between independently bounded chips in a wrapping cluster. */
   --chip-cluster-gap: 4px;
@@ -1320,6 +1323,26 @@
   --status-info: oklch(62.8% 0.167 259.5);
   --status-info-bg: oklch(93.46% 0.0305 255.11);
   --status-info-text: oklch(50% 0.163 265.7);
+  /* Cloud Status MenuMeters activity telemetry palette (three memorable bar categories +
+     distinct download/upload speed inks + unmistakable offline shift). All graphic bars
+     clear >= 3:1 contrast on header, popover, and hover grounds in both themes; text inks
+     clear >= 4.5:1 on --viz-surface-raised.
+       - --meter-local (hue 252, calm low-chroma slate): local work recedes quietly.
+       - --meter-api (hue 296, vivid upstream purple aligned with --status-merged & upload
+         ink): high contrast against local slate so remote API traffic pops immediately.
+       - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out calls.
+       - --meter-bw-down-text (hue 220) / --meter-bw-up-text (hue 296): live transfer
+         speed accents (received teal vs sent purple).
+       - --meter-offline-* (hue 68, warm ochre-amber aligned with file-age/warning):
+         shifts the whole meter family at a glance when operating local-only offline. */
+  --meter-idle: oklch(86% 0.008 252);
+  --meter-local: oklch(60% 0.016 252);
+  --meter-api: oklch(47% 0.22 296);
+  --meter-error: oklch(55% 0.2 27.2);
+  --meter-bw-down-text: oklch(45% 0.13 220);
+  --meter-bw-up-text: oklch(46% 0.18 296);
+  --meter-offline-local: oklch(53% 0.115 68);
+  --meter-offline-text: oklch(47% 0.12 68);
   /* Merged state (merged pull requests, merge commits): defined in the host stylesheet
      at GitHub's merged purple hue (296) so folder/core views and stacked commit timelines
      (`--chart-series-merge`) never depend on the lazy GitHub plugin stylesheet. */
@@ -1756,6 +1779,15 @@
   --status-success-text: oklch(72% 0.16 149.18);
   --status-warning-text: oklch(78% 0.15 50);
   --status-error-text: oklch(72% 0.18 27.2);
+  /* Cloud Status MenuMeters dark stops — calm receding slate vs bright upstream purple. */
+  --meter-idle: oklch(40% 0.016 252);
+  --meter-local: oklch(61% 0.018 252);
+  --meter-api: oklch(76% 0.18 296);
+  --meter-error: oklch(72% 0.18 27.2);
+  --meter-bw-down-text: oklch(76% 0.12 220);
+  --meter-bw-up-text: oklch(78% 0.15 296);
+  --meter-offline-local: oklch(76% 0.115 68);
+  --meter-offline-text: oklch(78% 0.12 68);
   --badge-failed-bg: oklch(31% 0.07 12.1);
   --badge-failed-text: oklch(85% 0.11 19.9);
   --badge-running-bg: oklch(33% 0.07 93.1);
@@ -1947,11 +1979,18 @@ body {
   width: 100%;
   height: 100%;
 }
-/* The row's end: the navigation's Refresh, then the Metabrowser menu, two icon buttons at
-   the row's gap, both on every page from the first paint (server.py). Refresh takes the auto
-   margin. */
+/* The row's end: Cloud Status, Refresh, and the Metabrowser menu sit tightly grouped on
+   the right (2 px between buttons) so narrow navigation columns keep room for the root
+   title while keeping all three utility controls visually connected. */
+.app-header > .nav-network-btn {
+  margin-left: auto;
+}
 .app-header > .nav-refresh {
   margin-left: auto;
+}
+.app-header > .nav-network-btn + .nav-refresh,
+.app-header > .nav-refresh + .settings-toggle {
+  margin-left: -6px;
 }
 .nav-refresh:not([data-refreshing]) > .nav-refresh-spinner,
 .nav-refresh[data-refreshing] > svg {
@@ -2061,8 +2100,8 @@ body {
   border: var(--btn-border-width) solid var(--border);
   background: var(--bg);
   color: var(--text);
-  border-radius: var(--radius-chrome);
-  padding: var(--btn-padding-y) 8px;
+  border-radius: var(--radius-button);
+  padding: var(--btn-padding-y) 10px;
   font: inherit;
   font-size: var(--ui-small-font-size);
   cursor: pointer;
@@ -3596,9 +3635,6 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.operational-status-details {
-  flex: 1 0 100%;
-}
 .source-freshness {
   flex: 0 0 auto;
   display: flex;
@@ -3630,16 +3666,6 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 }
 .source-freshness-error {
   color: var(--status-error-text);
-}
-.source-freshness-details-toggle {
-  flex: none;
-  white-space: nowrap;
-}
-.source-freshness-details {
-  flex: 1 0 100%;
-}
-.source-freshness-details[hidden] {
-  display: none;
 }
 
 /* ── Resize handle ───────────────────────────────────────────── */
@@ -4452,10 +4478,10 @@ a.tab-btn {
                                         keep individual pill borders
      .chip-toggle                   a standalone boolean chip
 
-   The accent-versus-neutral fill is the only cue that separates
-   single- from multi-select before a click, so it is load-bearing:
-   it matches .menu-seg[aria-checked], which already means "one of
-   these" elsewhere in the app. */
+   Shape and layout (`joined` segmented vs `wrap` independent pills)
+   carry single- vs multi-select, while `--highlight-bg` + `--link`
+   universally means active/selected/pressed across every chip variant
+   and `--hover-bg` stays strictly hover. */
 .chip {
   font: inherit;
   font-size: var(--ui-small-font-size);
@@ -4528,9 +4554,11 @@ a.tab-btn {
 .chip-group > .chip:hover {
   background: var(--hover-bg);
 }
-/* Single-select: accent fill, the .menu-seg[aria-checked] treatment. */
+/* Single-select: standard active/selected vocabulary (`--highlight-bg` + `--link`),
+   matching `.menu-seg[aria-checked="true"]`. */
 .chip-group[data-select="one"] > .chip[aria-checked="true"] {
   background: var(--highlight-bg);
+  border-color: var(--link);
   color: var(--link);
   font-weight: var(--weight-medium);
 }
@@ -4545,19 +4573,15 @@ a.tab-btn {
   cursor: default;
   opacity: var(--dimmed-content-opacity);
 }
-/* Multi-select: neutral fill plus its own inset frame, so a row of
-   them reads as several independent switches rather than one
-   exclusive choice. The frame is doing real work — --hover-bg alone
-   is nearly invisible on the light theme's white surface, and a
-   pressed toggle has to be unmistakable when several siblings are
-   also pressed. It also keeps the accent reserved for "one of
-   these", per the fill convention above. */
+/* Multi-select and standalone toggles share the exact same active/selected vocabulary
+   (`--highlight-bg` + `--link`) so every active filter or toggle reads unmistakably
+   selected, while `--hover-bg` remains strictly hover. */
 .chip-group[data-select="many"] > .chip[aria-pressed="true"],
 .chip-toggle[aria-pressed="true"] {
-  background: var(--hover-bg);
-  color: var(--text);
+  background: var(--highlight-bg);
+  border-color: var(--link);
+  color: var(--link);
   font-weight: var(--weight-medium);
-  box-shadow: inset 0 0 0 1px var(--viz-border-strong);
 }
 /* ── Multi-select dropdown ───────────────────────────────────────
    A chip trigger over the shared .menu surface, with
@@ -4575,10 +4599,9 @@ a.tab-btn {
   align-items: center;
   gap: 4px;
 }
-/* A trigger holding a value, or an active dismissible filter chip, carries the accent so a
-   set filter is visible without reading the label. This is the same "one of these is
-   chosen" signal the selected single-select segment uses; at chip level it means "this
-   dimension is constrained", which is the thing worth seeing across the bar at a glance. */
+/* A trigger holding a value, or an active dismissible filter chip, shares the same
+   `--highlight-bg` + `--link` active vocabulary as checked segments and pressed toggles so
+   every active constraint across the bar reads identically at a glance. */
 .chip-menu-trigger[data-active="true"],
 .chip[data-active="true"] {
   background: var(--highlight-bg);
@@ -9806,4 +9829,633 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .mb-object-empty {
   padding: 24px var(--content-padding-x);
   color: var(--muted);
+}
+
+/* ── Inline notice link + Cloud Status & Activity popover ───── */
+.notice-inline-link {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.notice-inline-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.nav-network-btn {
+  width: auto;
+  /* Reserve the mounted width (border + padding + 35 px 12-bar header meter + gap +
+     sculpted status cloud icon) so lazy health-status.js mounting never shifts the
+     header icons horizontally. */
+  min-width: calc(var(--icon-glyph) + 49px);
+  padding: 0 4px;
+  gap: 4px;
+  flex: none;
+  position: relative;
+}
+.nav-network-btn[aria-expanded="true"] {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+/* Status-colored sculpted 3-puff Cloud icon (replaces a separate status dot).
+   Distinct by BOTH color and shape/fill/stroke/slash across all 5 states, >= 4.5:1
+   contrast against --bg, --sidebar-bg/--header-bg, and --hover-bg in both themes:
+     - online: solid green cloud
+     - degraded: solid yellow/amber cloud
+     - passive offline: hollow red cloud (no slash)
+     - active manual offline: hollow red cloud with diagonal slash
+     - server disconnected (Plane A): dashed hollow red cloud (no slash) */
+.nav-network-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  color: var(--status-success-text);
+}
+.nav-network-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.nav-network-cloud-body {
+  fill: currentColor;
+  stroke: currentColor;
+}
+.nav-network-cloud-slash {
+  display: none;
+  stroke: currentColor;
+}
+[data-health="online"] > .nav-network-icon {
+  color: var(--status-success-text);
+}
+[data-health="online"] > .nav-network-icon .nav-network-cloud-body {
+  fill: currentColor;
+  stroke: currentColor;
+}
+[data-health="degraded"] > .nav-network-icon {
+  color: var(--status-warning-text);
+}
+[data-health="degraded"] > .nav-network-icon .nav-network-cloud-body {
+  fill: currentColor;
+  stroke: currentColor;
+}
+[data-health="offline"] > .nav-network-icon {
+  color: var(--status-error-text);
+}
+[data-health="offline"] > .nav-network-icon .nav-network-cloud-body {
+  fill: none;
+  stroke: currentColor;
+}
+[data-health="offline"][data-manual-offline="true"] > .nav-network-icon .nav-network-cloud-slash {
+  display: block;
+}
+[data-health="disconnected"] > .nav-network-icon {
+  color: var(--status-error-text);
+}
+[data-health="disconnected"] > .nav-network-icon .nav-network-cloud-body {
+  fill: none;
+  stroke: currentColor;
+  stroke-dasharray: 2.5 2;
+}
+
+.nav-network-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 14px;
+  pointer-events: none;
+}
+.nav-network-meter[data-conveyor="true"] {
+  gap: 0;
+  align-items: stretch;
+}
+.network-status-meter-wide {
+  --meter-history-count: 23;
+  --meter-gap: 2px;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 26px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-block: 3px;
+}
+.nav-network-tape-viewport {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  height: 100%;
+  box-sizing: border-box;
+}
+.nav-network-meter > .nav-network-tape-viewport {
+  width: 35px;
+  flex: none;
+  padding-block: 2px;
+}
+.network-status-meter-wide > .nav-network-tape-viewport {
+  /* Basis = 22 internal 2 px gaps so the 23 history bars and 1 separated live bar share
+     the exact same pixel width at every popover width. */
+  flex: 23 1 calc((var(--meter-history-count) - 1) * var(--meter-gap));
+  min-width: 0;
+}
+.nav-network-tape {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  width: 100%;
+  flex: none;
+  will-change: transform;
+  transform: translate3d(0px, 0, 0);
+}
+.nav-network-meter .nav-network-tape {
+  width: 35px;
+  gap: 1px;
+}
+.network-status-meter-wide .nav-network-tape {
+  width: 100%;
+  gap: var(--meter-gap);
+}
+/* Unboxed layout holder for the popover's rightmost live accumulating bar — no outline,
+   border, background, or pulsing chrome, separated from the history tape by gap alone. */
+.nav-network-bar-live-slot {
+  display: flex;
+  align-items: flex-end;
+  flex: 1 1 0px;
+  min-width: 0;
+  height: 100%;
+}
+/* Overlay stage allowing a just-completed live bar to glide whole across the 8 px gap
+   into the open right slot of the history belt without being clipped or sliced. */
+.nav-network-bar-handoff-layer {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline: 0;
+  pointer-events: none;
+}
+.nav-network-bar-handoff {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  visibility: hidden;
+  will-change: transform;
+}
+
+/* Completed history bars carry ZERO height transition so finished buckets keep their
+   exact stacked shape while gliding leftward at constant velocity. */
+.nav-network-bar {
+  display: flex;
+  flex-direction: column-reverse;
+  width: 2px;
+  flex: none;
+  height: max(1px, calc(var(--nav-network-bar-level, 0) * 100%));
+  background: var(--meter-idle);
+  overflow: hidden;
+  border-radius: var(--radius-chrome);
+}
+.nav-network-bar[data-kind="local"],
+.nav-network-bar[data-kind="upstream"],
+.nav-network-bar[data-kind="error"] {
+  background: transparent;
+}
+.network-status-meter-wide .nav-network-tape > .nav-network-bar {
+  flex: 1 0 0;
+  width: auto;
+  min-width: 0;
+}
+.network-status-meter-wide .nav-network-bar-live {
+  width: 100%;
+  flex: none;
+}
+/* ONLY the popover's separated live accumulating bar animates height upward within the
+   current ACTIVITY_BUCKET_S bucket; rollover frames snap cleanly so no ghost bar lingers. */
+.nav-network-bar-live {
+  transition: height 140ms ease-out;
+}
+.nav-network-bar-live[data-rollover="true"] {
+  transition: none;
+}
+
+/* Stacked telemetry segments inside each bar (bottom -> top: Local -> Remote API -> Error). */
+.nav-network-seg {
+  display: none;
+  width: 100%;
+  flex: var(--nav-network-seg-share, 0) 1 0;
+  min-height: 0;
+}
+.nav-network-seg[data-active="true"] {
+  display: block;
+}
+.nav-network-seg-local {
+  background: var(--meter-local);
+}
+.nav-network-seg-upstream {
+  background: var(--meter-api);
+}
+.nav-network-seg-upstream[data-active="true"] {
+  min-height: 2px;
+}
+.nav-network-seg-error {
+  background: var(--meter-error);
+}
+.nav-network-seg-error[data-active="true"] {
+  min-height: 2px;
+}
+
+/* Offline palette shift: warm ochre-amber local bars so local-only offline operation is
+   unmistakable at a glance in both themes. */
+.nav-network-meter[data-offline="true"] .nav-network-seg-local,
+.network-status-meter-wide[data-offline="true"] .nav-network-seg-local {
+  background: var(--meter-offline-local);
+}
+
+.network-status-panel {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  font-size: var(--nav-font-size);
+  font-weight: var(--weight-normal);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
+}
+.network-status-panel[hidden],
+.network-status-panel [hidden] {
+  display: none;
+}
+.network-status-header {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--viz-surface-raised);
+}
+.network-status-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.network-status-status-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.network-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--hover-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.network-status-badge[data-health="degraded"] {
+  color: var(--status-warning-text);
+}
+.network-status-badge[data-health="offline"],
+.network-status-badge[data-health="disconnected"] {
+  color: var(--status-error-text);
+}
+.network-status-summary {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.network-status-meter-row {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+}
+.network-status-meter-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: var(--label-font-size);
+  color: var(--muted);
+  line-height: 1.3;
+}
+.network-status-legend-items {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.network-status-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.network-status-swatch {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border-radius: var(--radius-chrome);
+}
+.network-status-swatch-local {
+  background: var(--meter-local);
+}
+.network-status-swatch-upstream {
+  background: var(--meter-api);
+}
+.network-status-swatch-error {
+  background: var(--meter-error);
+}
+.network-status-meter-legend[data-offline="true"] .network-status-swatch-local {
+  background: var(--meter-offline-local);
+}
+.network-status-legend-item[data-paused="true"] .network-status-swatch-upstream {
+  background: transparent;
+  border: 1px dashed var(--muted);
+}
+.network-status-legend-item[data-paused="true"] .network-status-legend-label {
+  text-decoration: line-through;
+}
+/* Fixed-width activity badge sits below the bar row so transitions between Idle,
+   Refreshing, and N active never shift either the bars or neighboring text. */
+.network-status-inflight {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 10.5ch;
+  box-sizing: border-box;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: var(--label-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.network-status-inflight[data-active="true"] {
+  background: var(--highlight-bg);
+  border-color: var(--highlight-bg);
+  color: var(--link);
+  font-weight: var(--weight-medium);
+}
+.network-status-meter-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: var(--label-font-size);
+  color: var(--muted);
+  line-height: 1.3;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.network-status-legend-summary {
+  white-space: nowrap;
+}
+.network-status-summary-offline {
+  color: var(--meter-offline-text);
+  font-weight: var(--weight-medium);
+}
+.network-status-summary-error {
+  color: var(--status-error-text);
+  font-weight: var(--weight-medium);
+}
+/* Live bandwidth tallies reserve fixed inline widths with tabular numerals so changing
+   values never shift neighboring icons, arrows, or labels horizontally. */
+.network-status-bandwidth {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+  margin-inline-start: auto;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.network-status-bw-down,
+.network-status-bw-up {
+  display: inline-block;
+  inline-size: 10.5ch;
+  text-align: end;
+  font-weight: var(--weight-medium);
+}
+.network-status-bw-down {
+  color: var(--meter-bw-down-text);
+}
+.network-status-bw-up {
+  color: var(--meter-bw-up-text);
+}
+.network-status-bw-down[data-zero="true"],
+.network-status-bw-up[data-zero="true"] {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+.network-status-bw-totals {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+.network-status-bw-total-down,
+.network-status-bw-total-up {
+  display: inline-block;
+  inline-size: 8.5ch;
+  text-align: end;
+}
+.network-status-subsystems {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.network-status-subsystem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+}
+.network-status-subsystem-name {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.network-status-nav {
+  flex: none;
+  padding: 0 12px;
+  background: var(--viz-surface-raised);
+}
+.network-status-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: var(--bg);
+  container-type: inline-size;
+  overscroll-behavior: contain;
+}
+.network-status-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--viz-surface-raised);
+}
+.network-status-footer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.network-status-writer-status {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--label-font-size);
+  white-space: nowrap;
+}
+.network-status-log-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--label-font-size);
+}
+.network-status-log-path-text {
+  font-size: var(--label-font-size);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.network-status-path-copy {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+  color: var(--muted);
+}
+.network-status-footer-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.network-status-gh-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-document);
+}
+.network-status-gh-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.network-status-gh-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  text-transform: var(--label-text-transform);
+  letter-spacing: var(--label-letter-spacing);
+  color: var(--muted);
+}
+.network-status-gh-value {
+  font-weight: var(--weight-bold);
+  font-variant-numeric: var(--tabular-numerals);
+}
+.network-status-gh-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.network-status-gh-cell {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  font-variant-numeric: var(--tabular-numerals);
+}
+th.network-status-gh-cell {
+  color: var(--muted);
+  font-weight: var(--label-font-weight);
+}
+.network-status-gh-num {
+  text-align: end;
+  white-space: nowrap;
+}
+.network-status-full-modal {
+  width: min(92vw, 72rem);
+  max-height: 88vh;
+}
+.network-status-full-host {
+  padding-top: 10px;
+}
+.event-log-live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+@media (forced-colors: active) {
+  .nav-network-icon {
+    color: CanvasText;
+  }
+  .nav-network-bar {
+    background: GrayText;
+  }
+  .nav-network-bar[data-kind="local"],
+  .nav-network-bar[data-kind="upstream"],
+  .nav-network-bar[data-kind="error"] {
+    background: transparent;
+  }
+  .nav-network-seg-local,
+  .nav-network-seg-upstream,
+  .nav-network-seg-error,
+  .network-status-swatch-local,
+  .network-status-swatch-upstream,
+  .network-status-swatch-error {
+    background: CanvasText;
+  }
+  .network-status-bw-down,
+  .network-status-bw-up {
+    color: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-network-bar,
+  .nav-network-bar-live {
+    transition: none;
+  }
+  .nav-network-tape {
+    will-change: auto;
+  }
 }

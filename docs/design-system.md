@@ -675,9 +675,9 @@ so a browser’s minimum font preference gives every row and wrapped ref the sam
 envelope. A label or ref chip keeps its own size inside that envelope.
 The small measurement context stops at the header: its content children default to body
 type through a zero-specificity rule, so explicit title, label, and control roles still
-win. Agent Session facts and family links and an open Pull error’s Details retain their
-reading size. Header summary controls fill the envelope so opening their children keeps
-the toggle on its metadata baseline.
+win. Agent Session facts and family links retain their reading size.
+Header summary controls fill the envelope so opening their children keeps the toggle on
+its metadata baseline.
 The same `--page-header-line-gap` separates every pair of metadata rows, including the
 size line, and each header keeps the content inset below its summary.
 Wrapped commit refs keep that row envelope and gap on every continuation; a failure
@@ -1488,8 +1488,9 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands just before the Metabrowser menu’s gear
-  on every page, as a circular arrow named Refresh.
+  header, where the navigation’s Refresh stands between the **Cloud Status** control
+  (`#nav-network-btn`) and the Metabrowser menu’s gear on every page, as a circular
+  arrow named Refresh.
   The server writes it into the page, glyph and all, so nothing in the header appears or
   moves after the first paint.
   While a refresh is running, the button stays in place with `aria-disabled` and a
@@ -1793,10 +1794,12 @@ is static by having no rule.
 
 - **Semantic corner radius.** Static status badges, non-clickable pull-request labels,
   `Required`, repository topics, and ref-chooser tags stay square (`--radius-chrome`).
-  Clickable button-like badges (such as the pull-request Checks readiness link), the
-  pull-request stack trigger, clickable table refs, image fallback chips, filter pills,
-  and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are an
-  explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
+  Labelled text buttons (`.btn`) take `--radius-button` (pointing to `--radius-pill` on
+  `:root` so button rounding stays decoupled from static chrome and tunable in one
+  place). Clickable button-like badges (such as the pull-request Checks readiness link),
+  the pull-request stack trigger, clickable table refs, image fallback chips, filter
+  pills, and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are
+  an explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
 - **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
   darkens a chip’s fill and its ink together in the light theme and lightens both in the
   dark. So it works over any fill, a status tint, a label’s color, every ref chip’s solid
@@ -2328,6 +2331,9 @@ box fill.
 
 Build a partial-content notice through `mb.partialNoticeHtml` rather than by hand, so a
 new view gets the markup, the severity, and the placement together.
+Build an inline recovery or empty-state notice through `mb.renderInlineNotice`
+(`static/plugin-sdk-views.js`), which draws a `.notice-row` holding one calm `.notice`
+sentence and at most one primary `.btn` action.
 
 What a notice, an empty state, or an error may say, and where the detail it leaves out
 goes, is the subject of [Reader Messages](design-system-messages.md): one statement in
@@ -2336,22 +2342,70 @@ exception’s text.
 
 ### Operational Status
 
-Navigation operations report their state in the shared status area below the scrollable
-list (`pulls-panel.js`), while main-pane collection views such as `/pulls` place it
-directly below the view header and above the scrollable list (`pulls-page.js`). The area
-uses the navigation’s text size and spacing and keeps pull request counts, freshness,
-and the rows in place.
-It appears while an operation needs attention and clears when that operation recovers or
-the reader changes scope.
+Operational health and error display follow a **Two-Tier Error UX Grammar** that keeps
+ambient network noise off healthy views while preserving honest recovery when content is
+missing:
 
-Use the shared delayed progress indicator when work takes time.
-Pair a failure with one available action in the same status area (such as **Retry**, or
-**Reset saved data** on `newer_cache` and `unknown_cache` outcomes) and the mandatory
-built-in **Details** disclosure so structured failure context stays one click away.
-**Reset saved data** recovers every view at once, whichever view it was pressed in, and
-a reset that fails says one fixed sentence, never the server’s words.
-The renderer owns the live announcement and keeps focus reachable when the action goes
-away. Content advisories keep the bordered notice beside the affected text or object.
+- **Tier 1 (healthy local or cached content already renders):** Ambient connectivity,
+  transient upstream, and rate-limit failures (`offline`, `network_error`,
+  `rate_limited`, `github_unavailable`, `timeout`, and transient HTTP errors) do not
+  interrupt usable local Git or cached GitHub views with inline banners.
+  Surfaces report their degraded or offline state through
+  `mb.objects.registerHealthProvider` (`static/plugin-sdk-views.js`) and unregister on
+  disposal, surfacing the exact subsystem state in the header’s **Cloud Status** control
+  instead.
+- **Tier 2 (no content to show, corrupt saved data, or required setup):** Views with no
+  local or cached content to display, saved data that needs **Reset saved data**
+  (`newer_cache` and `unknown_cache`), or missing authentication show one calm inline
+  notice (`mb.renderInlineNotice` or the surface’s shared notice slot) with at most one
+  primary action. **Reset saved data** recovers every view at once, whichever view it was
+  pressed in, and a reset that fails says one fixed sentence, never the server’s words.
+
+Navigation operations report Tier 2 state in the status area below the scrollable list
+(`pulls-panel.js`), while main-pane collection views such as `/pulls` place it directly
+below the view header and above the scrollable list (`pulls-page.js`). The area uses the
+navigation’s text size and spacing, keeps pull request counts, freshness, and rows in
+place, announces state changes politely, and restores focus cleanly when its action
+retires. Content advisories keep the bordered notice beside the affected text or object.
+
+**Cloud Status control and popover.** The shell header places `#nav-network-btn`
+(`static/health-status.js`, loaded on demand in `shell-tools`) tightly beside
+`#nav-refresh` and `#settings-control` at the right edge of the narrow navigation
+column. Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
+(`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
+newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
+the left of a sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in
+`shell_glyphs.py`). The Cloud glyph encodes connectivity by both color and shape/fill
+using the WCAG-verified OKLCH status inks: solid green (`--status-success-text`) when
+online, solid amber (`--status-warning-text`) when degraded, hollow red
+(`--status-error-text`) when passively offline, hollow red with a diagonal slash when
+**Work offline** is active, and dashed hollow red when the local server is disconnected,
+with `forced-colors: active` rules.
+Activity bars stack calm slate Local (`--meter-local`), high-contrast upstream purple
+Remote API (`--meter-api`), and Error (`--meter-error`) segments, and shift to warm
+amber-ochre (`--meter-offline-*`) while offline.
+Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
+opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
+nearly full viewport height consistently across all tabs, pairing the status badge and
+**Work offline** toggle at the top, a full-width 24-bar activity meter
+(`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S` = 5 s per bar: 23 gliding
+completed history bars plus 1 unboxed regular live bar separated by a clean gap that
+glides whole into the history belt on rollover), a 3-swatch legend paired with a
+fixed-width active/idle pill below the bars, a rolling telemetry row ordered from slower
+rolling `ACTIVITY_WINDOW_S` (120 s / 2m) muted totals on the left to colored live
+received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer
+speeds over `ACTIVITY_RATE_WINDOW_S` (10 s) on the right with hover details, active
+subsystem summaries, an embedded live event-log minibrowser (`mountLiveMinibrowser` in
+`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*` and streaming
+new events silently in place on activity updates while pausing automatically when
+scrolled down), a GitHub API summary tab, and a minimal footer showing the subtle log
+folder location beside **Open full logs** (no CLI command or raw JSON dump link, and
+writer status only when paused or unavailable).
+Live-updating readouts — active-task badges, transfer speeds, and rolling totals —
+reserve fixed inline widths with tabular numerals (`--tabular-numerals`) so changing
+values never shift neighboring icons or labels.
+Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
+rather than inline **Details** disclosures injected into content headers or footers.
 
 ### Continuing Partial Content
 
@@ -3239,18 +3293,21 @@ compete with the selected-state mark instead of helping anyone scan the list.
 
 ### Selection Kind Is Visible Before the Click
 
-A group declares its kind in `data-select`, and the two kinds look different:
+A group declares its kind in `data-select`, and shape/layout communicates single- versus
+multi-select before a click, while every active, selected, or pressed chip shares one
+consistent selected vocabulary (`--highlight-bg` fill with `--link` border and ink) so
+`--hover-bg` stays strictly hover:
 
-| Kind | ARIA | Selected fill |
+| Kind | Layout & ARIA | Active / selected fill |
 | --- | --- | --- |
-| `data-select="one"`: exclusive | `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
-| `data-select="many"`: additive | `role="group"`, `aria-pressed` | `--hover-bg` / `--text` |
+| `data-select="one"`: exclusive | Joined segmented control (`data-layout="joined"`), `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
+| `data-select="many"`: additive | Independent pill cluster (`data-layout="wrap"`), `role="group"`, `aria-pressed` | `--highlight-bg` / `--link` |
+| `.chip-toggle`: standalone boolean | Independent pill, `aria-pressed` | `--highlight-bg` / `--link` |
+| `.chip-menu-trigger[data-active="true"]` / `.chip[data-active="true"]` | Independent pill | `--highlight-bg` / `--link` |
 
-The accent fill for exclusive choices is the same treatment `.menu-seg[aria-checked]`
-uses for the theme and font pickers, so “accent means one of these” already means that
-elsewhere in the app.
-A user should never have to click a group to learn whether picking a second value
-replaces the first or adds to it.
+Using `--highlight-bg` and `--link` across every active chip variant matches
+`.menu-seg[aria-checked="true"]` and avoids subtle gray active pills that blend into
+hover or resting surfaces.
 
 Because the stylesheet keys off those ARIA attributes, correct ARIA and correct
 appearance are the same thing here: a group with the wrong role renders wrong, not just

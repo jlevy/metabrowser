@@ -589,7 +589,10 @@ function isEnvelope(value) {
 export function createStackController(deps) {
   const requests = deps.requests ?? browserRequests;
   const online = () =>
-    deps.isOnline !== undefined ? deps.isOnline() : globalThis.navigator?.onLine !== false;
+    deps.isOnline !== undefined
+      ? deps.isOnline()
+      : globalThis.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (globalThis).__mbManualOffline !== true;
   /** @type {StackEnvelope | null} */
   let envelope = null;
   let index = createStackIndex(null);
@@ -869,7 +872,9 @@ export function watchStacks(notify, shown = true, ahead = false, requests = brow
     schedule: (callback, delay) => window.setTimeout(callback, delay),
     cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
     isVisible: () => document.visibilityState === "visible",
-    isOnline: () => window.navigator?.onLine !== false,
+    isOnline: () =>
+      window.navigator?.onLine !== false &&
+      /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
   });
   if (watching++ === 0) {
     const changed = () => shared?.visibilityChanged();
@@ -877,10 +882,12 @@ export function watchStacks(notify, shown = true, ahead = false, requests = brow
     document.addEventListener("visibilitychange", changed);
     window.addEventListener?.("online", connectivity);
     window.addEventListener?.("offline", connectivity);
+    window.addEventListener?.("metabrowser:connectivity", connectivity);
     unwatch = () => {
       document.removeEventListener?.("visibilitychange", changed);
       window.removeEventListener?.("online", connectivity);
       window.removeEventListener?.("offline", connectivity);
+      window.removeEventListener?.("metabrowser:connectivity", connectivity);
     };
   }
   const reader = shared.watch(notify, shown, ahead);

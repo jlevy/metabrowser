@@ -329,6 +329,22 @@
       }
     }
 
+    const networkStatus = () =>
+      /** @type {{
+       *   checkNow?: () => Promise<unknown>,
+       *   monitor?: {
+       *     snapshot?: () => {
+       *       level?: string,
+       *       manualOffline?: boolean,
+       *       connectivity?: { state?: string },
+       *     },
+       *     notifyRefresh?: (active: boolean) => void,
+       *   },
+       * } | undefined} */ (
+        /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (window))
+          .MetabrowserNetworkStatus
+      );
+
     const plan = createPlan({
       shown: (id) => isShown(id, view()),
       waiting(on) {
@@ -336,6 +352,7 @@
           button.removeAttribute("aria-disabled");
           finishFeedback();
           paintTooltip();
+          networkStatus()?.monitor?.notifyRefresh?.(false);
         }
       },
       failed: (id, error) => console.error(`Refresh of ${id} failed`, error),
@@ -375,6 +392,39 @@
         plan.provide("origin", () => chooser()?.fetchOrigin());
       }
     }
+    /**
+     * When Plane B is offline or degraded, ask the server to probe connectivity alongside
+     * local rereads so an explicit Refresh never becomes a silent 240 ms spinner no-op.
+     */
+    const probeConnectivityIfOffline = async () => {
+      const net = networkStatus();
+      const snap = net?.monitor?.snapshot?.();
+      const browserOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+      const offlineOrDeferred =
+        snap?.level === "offline" ||
+        snap?.level === "degraded" ||
+        snap?.connectivity?.state === "offline" ||
+        snap?.connectivity?.state === "degraded" ||
+        browserOffline;
+      if (!offlineOrDeferred) {
+        return;
+      }
+      if (typeof net?.checkNow === "function") {
+        await net.checkNow().catch((error) => {
+          console.error("Refresh connectivity check failed", error);
+        });
+        return;
+      }
+      if (typeof fetch === "function" && document.getElementById("nav-network-btn") !== null) {
+        await fetch("/api/source/connectivity", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ hint: "online", reason: "user_refresh" }),
+        }).catch((error) => {
+          console.error("Refresh connectivity check failed", error);
+        });
+      }
+    };
     const press = async () => {
       if (preparing || plan.waiting()) {
         return false;
@@ -388,11 +438,14 @@
       feedbackStarted = window.performance.now();
       button.dataset.refreshing = "true";
       window.MetabrowserTooltip?.hide(button);
+      networkStatus()?.monitor?.notifyRefresh?.(true);
       try {
         await askSource();
+        await probeConnectivityIfOffline();
       } catch (error) {
         button.removeAttribute("aria-disabled");
         finishFeedback();
+        networkStatus()?.monitor?.notifyRefresh?.(false);
         throw error;
       } finally {
         preparing = false;

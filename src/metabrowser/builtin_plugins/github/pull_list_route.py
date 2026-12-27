@@ -65,6 +65,7 @@ from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import (
@@ -786,7 +787,7 @@ def start_refresh(
             # The running job's next page is then the delta scan, whoever asked.
             _DEMANDS[_demand_key(repository, coordinator)].retry = True
         return "joined"
-    if not wanted:
+    if not wanted or is_manual_offline():
         return "not_due"
     reconnect = wanted == "reconnect"
     if reconnect:

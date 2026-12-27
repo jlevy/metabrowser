@@ -58,6 +58,7 @@ from starlette.routing import Route
 
 from metabrowser.active_tracker import run_active_tracker
 from metabrowser.capabilities import get_capabilities
+from metabrowser.connectivity import ConnectivityEvent, connectivity_coordinator
 from metabrowser.events import (
     CapabilityUpdate,
     CatalogChange,
@@ -180,6 +181,18 @@ VALID_SCOPES: tuple[str, ...] = (
 )
 
 
+@dataclass(slots=True, frozen=True)
+class HealthUpdate:
+    """Connectivity state transition broadcast over ``/api/events`` as ``health.update``."""
+
+    level: str
+    state: str
+    recovery_epoch: int
+    host: str | None = None
+    cause: str | None = None
+    type: Literal["health.update"] = "health.update"
+
+
 # ── Lifespan hook ────────────────────────────────────────────
 
 
@@ -209,6 +222,7 @@ async def build_lifespan(
     root = root_provider()
     active_task: asyncio.Task[None] | None = None
     bus: _EventBus | None = None
+    unsubscribe_connectivity: Callable[[], None] | None = None
     try:
         git_subject = _git_revision_subject()
         if git_subject is not None:
@@ -229,6 +243,24 @@ async def build_lifespan(
             bus = _EventBus(runtime.coordinator, config=config, generation_of=worktree_generation)
             app.state.inventory_event_bus = bus
             await bus.start(after=cursor)
+            coord = connectivity_coordinator(app)
+            if coord is not None:
+                active_bus = bus
+
+                def _on_connectivity(event: ConnectivityEvent) -> None:
+                    if loop.is_closed():
+                        return
+                    frame = HealthUpdate(
+                        level=coord.overall_state(),
+                        state=event.state,
+                        recovery_epoch=event.recovery_epoch,
+                        host=event.host,
+                        cause=event.cause,
+                    )
+                    with contextlib.suppress(RuntimeError):
+                        loop.call_soon_threadsafe(active_bus.publish, cast(StreamEvent, frame))
+
+                unsubscribe_connectivity = coord.subscribe(_on_connectivity)
             active_task = asyncio.create_task(
                 run_active_tracker(
                     coordinator=runtime.coordinator,
@@ -239,6 +271,8 @@ async def build_lifespan(
             )
         yield
     finally:
+        if unsubscribe_connectivity is not None:
+            unsubscribe_connectivity()
         for t in (active_task,):
             if t is not None and not t.done():
                 t.cancel()

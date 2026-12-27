@@ -77,6 +77,7 @@ function refHelpers(document) {
     decorateExternalLink: sandbox.metabrowser.decorateExternalLink,
     createLoadingProgress: sandbox.metabrowser.createLoadingProgress,
     renderIndexProgress: sandbox.metabrowser.renderIndexProgress,
+    renderInlineNotice: sandbox.metabrowser.renderInlineNotice,
     mountOperationalStatus: sandbox.metabrowser.mountOperationalStatus,
     refChip: sandbox.metabrowser.refChip,
     refChipHtml: sandbox.metabrowser.refChipHtml,

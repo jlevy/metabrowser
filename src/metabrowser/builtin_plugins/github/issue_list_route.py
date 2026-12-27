@@ -64,6 +64,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import cached_has_issues_e
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import (
     FRESHNESS_WINDOW_S,
@@ -442,6 +443,8 @@ def refresh_wanted(view: IssueListView, ask: RefreshRequest) -> ListRefreshWante
     repository = view.repository
     if repository is None:
         return True
+    if gh_budget.connectivity_would_defer(retry=ask.retry):
+        return False
     now = pull_list.utc_now()
     stamp = read_issue_list_refresh(repository.home, repository.slug, "all")
     if rate_limit_holds(stamp, now=now) or (
@@ -454,6 +457,8 @@ def refresh_wanted(view: IssueListView, ask: RefreshRequest) -> ListRefreshWante
     if ask.retry:
         return True
     if stamp is not None and stamp.outcome != "succeeded":
+        if gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+            return True
         if refresh_is_due(stamp, now=now):
             return True
         return "reconnect" if ask.reconnect and stamp.outcome == "network_error" else False
@@ -519,7 +524,7 @@ def start_refresh(
         if changed:
             _DEMANDS[_demand_key(repository, coordinator)].retry = True
         return "joined"
-    if not wanted:
+    if not wanted or is_manual_offline():
         return "not_due"
     reconnect = wanted == "reconnect"
     if reconnect:

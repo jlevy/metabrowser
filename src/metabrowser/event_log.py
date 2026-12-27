@@ -81,13 +81,23 @@ log = logging.getLogger(__name__)
 # rather than guess; a change to a field's meaning, or a field removed, raises it.
 SCHEMA_VERSION: Final = 1
 
-Kind = Literal["request", "job", "subprocess", "browser", "lifecycle", "loop", "probe"]
+Kind = Literal[
+    "request",
+    "job",
+    "subprocess",
+    "browser",
+    "lifecycle",
+    "loop",
+    "probe",
+    "connectivity",
+]
 EventType = Literal["start", "end", "open", "mark"]
 Outcome = Literal["ok", "failed", "timeout", "cancelled", "abandoned", "never_completed"]
 ProcessRole = Literal["served", "one_shot"]
 Policy = Literal["enabled", "disabled", "suppressed", "startup_failed"]
 PolicySource = Literal["default", "environment", "served_directory", "startup"]
 WriterState = Literal["recording", "paused", "unavailable", "not_started"]
+ActivityCategory = Literal["upstream", "local"]
 KINDS: Final[tuple[str, ...]] = (
     "request",
     "job",
@@ -96,6 +106,7 @@ KINDS: Final[tuple[str, ...]] = (
     "lifecycle",
     "loop",
     "probe",
+    "connectivity",
 )
 EVENT_TYPES: Final[tuple[str, ...]] = ("start", "end", "open", "mark")
 OUTCOMES: Final[tuple[str, ...]] = (
@@ -222,11 +233,353 @@ def stderr_tail(data: bytes) -> str:
     return redact(data[-4 * MAX_TEXT_CHARS :].decode("utf-8", errors="replace"))
 
 
+# Rolling window & rate settings for the in-memory activity meter served by ``GET /api/health``:
+# 24 five-second buckets (120 s / 2 m total window, matching the 24-bar popover meter 1:1)
+# and a 10 s rolling transfer-speed window (2 buckets), zero disk I/O, always active even
+# when the JSONL log is off. Keeping bucket, speed, and total intervals as explicit
+# constants lets future UI settings tune them cleanly.
+ACTIVITY_BUCKET_S: Final[int] = 5
+ACTIVITY_RATE_WINDOW_S: Final[int] = 10
+ACTIVITY_WINDOW_S: Final[int] = 120
+ACTIVITY_IN_FLIGHT_NAMES_LIMIT: Final[int] = 8
+# Git subprocess names that always perform upstream network I/O rather than local repository reads.
+_UPSTREAM_GIT_NAMES: Final[frozenset[str]] = frozenset(
+    {"git fetch", "git ls-remote", "git clone", "git pull", "git push"}
+)
+# Subcommands of ``git remote`` that contact the remote server (as opposed to local
+# metadata reads/writes such as ``get-url``, ``set-url``, ``add``, ``remove``, or ``-v``).
+_UPSTREAM_GIT_REMOTE_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"prune", "update", "show"})
+# Request path prefixes excluded from request-span logging and ActivityMeter counting so
+# polling health or inspecting live logs never creates self-observation feedback loops.
+_QUIET_HEALTH_PREFIXES: Final[tuple[str, ...]] = (
+    "/api/health",
+    "/api/event-log/view",
+)
+
+
+def _nonneg_int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _is_upstream_git_remote(attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``git remote`` subprocess contacts the remote server.
+
+    ``git remote prune``, ``git remote update``, and ``git remote show`` (without ``-n``)
+    hit the remote; ``git remote -v``, ``get-url``, ``set-url``, ``add``, ``remove``,
+    ``rename``, and bare ``git remote`` only read or edit local config. When ``args`` is
+    absent (e.g. a synthetic span), treat it as upstream.
+    """
+
+    args = attrs.get("args")
+    if not isinstance(args, list):
+        return True
+    rest = [a for a in args[1:] if isinstance(a, str)]
+    sub = next((a for a in rest if not a.startswith("-")), None)
+    if sub not in _UPSTREAM_GIT_REMOTE_SUBCOMMANDS:
+        return False
+    return not (sub == "show" and ("-n" in rest or "--no-query" in rest))
+
+
+def is_network_subprocess(name: str, attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``subprocess`` span performs upstream network I/O rather than local CLI work.
+
+    Single source of truth shared by :class:`ActivityMeter` and
+    :func:`metabrowser.event_log_views.filter_network` so local ``git`` reads
+    (``git diff``, ``git rev-parse``, ``git cat-file``, ``git for-each-ref``, etc.) never
+    leak into upstream meters or ``filter=network`` views.
+    """
+
+    if attrs.get("network") is True:
+        return True
+    host = attrs.get("host")
+    if isinstance(host, str) and host:
+        return True
+    if name == "gh" or name.startswith("gh ") or name in _UPSTREAM_GIT_NAMES:
+        return True
+    if name == "git remote":
+        return _is_upstream_git_remote(attrs)
+    return False
+
+
+def is_network_job(name: str, attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``job`` span belongs to an origin/remote refresh workflow.
+
+    ``RefreshCoordinator`` tags every origin/GitHub refresh job with ``"network"`` in
+    *attrs* (where ``False`` means the job acquires a concurrency slot lazily or runs a
+    short conditional probe, not that it is a local-only job). Purely local background
+    jobs (such as ``git.pulse_prepare``, ``file_ages.read``, or
+    ``comparison_cache.manifest``) carry neither ``"network"`` nor ``"host"``.
+    """
+
+    del name
+    if "network" in attrs:
+        return True
+    host = attrs.get("host")
+    return isinstance(host, str) and bool(host)
+
+
+def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> ActivityCategory | None:
+    """Classify a span for :class:`ActivityMeter`, avoiding double-counting parent jobs."""
+
+    if kind == "request":
+        return "local"
+    if kind == "probe":
+        return "upstream"
+    if kind == "subprocess" and is_network_subprocess(name, attrs):
+        return "upstream"
+    return None
+
+
+def _span_bytes(category: ActivityCategory, attrs: Mapping[str, Any]) -> tuple[int, int]:
+    """Extract ``(bytes_in, bytes_out)`` from a span's recorded attributes."""
+
+    if category == "local":
+        bytes_in = _nonneg_int(attrs.get("req_bytes")) or _nonneg_int(attrs.get("request_bytes"))
+        bytes_out = _nonneg_int(attrs.get("bytes")) or _nonneg_int(attrs.get("response_body_bytes"))
+        return bytes_in, bytes_out
+    if "response_body_bytes" in attrs:
+        bytes_in = _nonneg_int(attrs.get("response_body_bytes"))
+    elif "stdout_bytes" in attrs:
+        bytes_in = _nonneg_int(attrs.get("stdout_bytes"))
+    else:
+        bytes_in = _nonneg_int(attrs.get("bytes"))
+    bytes_out = (
+        _nonneg_int(attrs.get("request_bytes"))
+        or _nonneg_int(attrs.get("req_bytes"))
+        or _nonneg_int(attrs.get("stdin_bytes"))
+    )
+    return bytes_in, bytes_out
+
+
+class ActivityMeter:
+    """In-memory rolling bucket counter (:data:`ACTIVITY_WINDOW_S` / :data:`ACTIVITY_BUCKET_S`)
+    for upstream and local server activity.
+
+    Uses a Tier 5 leaf :class:`threading.Lock` (never held across ``await`` or I/O),
+    performs zero disk writes, and stays active even when ``METABROWSER_EVENT_LOG=0``.
+    Each bucket holds ``[upstream_ok, upstream_err, local_req, bytes_in, bytes_out]``.
+    """
+
+    def __init__(
+        self,
+        *,
+        window_s: int = ACTIVITY_WINDOW_S,
+        bucket_s: int = ACTIVITY_BUCKET_S,
+        rate_window_s: int = ACTIVITY_RATE_WINDOW_S,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if bucket_s <= 0 or window_s <= 0 or window_s % bucket_s != 0:
+            raise ValueError("window_s must be a positive multiple of bucket_s")
+        if rate_window_s <= 0 or rate_window_s > window_s:
+            raise ValueError("rate_window_s must be positive and <= window_s")
+        self._lock = threading.Lock()
+        self._bucket_s = bucket_s
+        self._rate_window_s = rate_window_s
+        self._window_s = window_s
+        self._count = window_s // bucket_s
+        self._clock = clock
+        self._buckets: list[list[int]] = [[0, 0, 0, 0, 0] for _ in range(self._count)]
+        self._head_slot: int | None = None
+        self._next_token = 1
+        self._in_flight: dict[int, tuple[ActivityCategory, str]] = {}
+
+    def _advance_locked(self, slot: int) -> None:
+        if self._head_slot is None:
+            self._head_slot = slot
+            return
+        delta = slot - self._head_slot
+        if delta <= 0:
+            return
+        if delta >= self._count:
+            self._buckets = [[0, 0, 0, 0, 0] for _ in range(self._count)]
+        else:
+            del self._buckets[:delta]
+            self._buckets.extend([0, 0, 0, 0, 0] for _ in range(delta))
+        self._head_slot = slot
+
+    def _record_locked(
+        self,
+        category: ActivityCategory,
+        *,
+        outcome: str,
+        bytes_in: int,
+        bytes_out: int,
+    ) -> None:
+        slot = int(self._clock() // self._bucket_s)
+        self._advance_locked(slot)
+        bucket = self._buckets[-1]
+        if category == "upstream":
+            if outcome == "ok":
+                bucket[0] += 1
+            else:
+                bucket[1] += 1
+        else:
+            bucket[2] += 1
+        if bytes_in > 0:
+            bucket[3] += bytes_in
+        if bytes_out > 0:
+            bucket[4] += bytes_out
+
+    def enter(self, category: ActivityCategory, name: str) -> int:
+        """Mark one *category* operation named *name* as in flight; returns its token."""
+
+        with self._lock:
+            token = self._next_token
+            self._next_token += 1
+            self._in_flight[token] = (category, name)
+            return token
+
+    def leave(
+        self,
+        token: int,
+        *,
+        outcome: str = "ok",
+        bytes_in: int = 0,
+        bytes_out: int = 0,
+    ) -> None:
+        """Complete an in-flight operation and increment the current :data:`ACTIVITY_BUCKET_S` bucket."""
+
+        with self._lock:
+            entry = self._in_flight.pop(token, None)
+            if entry is None:
+                return
+            self._record_locked(
+                entry[0],
+                outcome=outcome,
+                bytes_in=max(0, bytes_in),
+                bytes_out=max(0, bytes_out),
+            )
+
+    def record(
+        self,
+        category: ActivityCategory,
+        *,
+        outcome: str = "ok",
+        bytes_in: int = 0,
+        bytes_out: int = 0,
+    ) -> None:
+        """Record a completed operation that was not entered as in flight."""
+
+        with self._lock:
+            self._record_locked(
+                category,
+                outcome=outcome,
+                bytes_in=max(0, bytes_in),
+                bytes_out=max(0, bytes_out),
+            )
+
+    def snapshot_with_clock(self) -> tuple[dict[str, Any], int, int]:
+        """Return ``(snapshot, head_slot, slot_offset_ms)`` under one lock acquisition."""
+
+        with self._lock:
+            now = self._clock()
+            slot = int(now // self._bucket_s)
+            offset_ms = round((now - slot * self._bucket_s) * 1000)
+            offset_ms = max(0, min(self._bucket_s * 1000 - 1, offset_ms))
+            self._advance_locked(slot)
+            buckets = [list(bucket) for bucket in self._buckets]
+            upstream_names = [name for cat, name in self._in_flight.values() if cat == "upstream"]
+            local_names = [name for cat, name in self._in_flight.values() if cat == "local"]
+            names = [*upstream_names, *local_names][:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]
+            snap = {
+                "bucket_s": self._bucket_s,
+                "rate_window_s": self._rate_window_s,
+                "window_s": self._window_s,
+                "in_flight": {
+                    "upstream": len(upstream_names),
+                    "local": len(local_names),
+                    "names": names,
+                },
+                "buckets": buckets,
+            }
+            return snap, slot, offset_ms
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return the JSON-serializable activity ring snapshot, oldest bucket first."""
+
+        return self.snapshot_with_clock()[0]
+
+    def reset(self, *, clock: Callable[[], float] | None = None) -> None:
+        """Reset all buckets and in-flight state (for tests)."""
+
+        with self._lock:
+            if clock is not None:
+                self._clock = clock
+            self._buckets = [[0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._head_slot = None
+            self._in_flight.clear()
+
+
+_activity_meter: ActivityMeter = ActivityMeter()
+
+
+def activity_snapshot() -> dict[str, Any]:
+    """Current rolling activity snapshot from the process-wide :class:`ActivityMeter`."""
+
+    return _activity_meter.snapshot()
+
+
+def activity_snapshot_with_clock() -> tuple[dict[str, Any], int, int]:
+    """Current rolling activity snapshot plus ``(head_slot, slot_offset_ms)``."""
+
+    return _activity_meter.snapshot_with_clock()
+
+
+def enter_activity(category: ActivityCategory, name: str) -> int:
+    """Register an in-flight activity directly on the process-wide :class:`ActivityMeter`."""
+
+    return _activity_meter.enter(category, name)
+
+
+def leave_activity(
+    token: int,
+    *,
+    outcome: str = "ok",
+    bytes_in: int = 0,
+    bytes_out: int = 0,
+) -> None:
+    """Complete a direct :func:`enter_activity` token on the process-wide meter."""
+
+    _activity_meter.leave(token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+
+
+def reset_activity_meter(*, clock: Callable[[], float] | None = None) -> ActivityMeter:
+    """Reset the process-wide :class:`ActivityMeter` (optionally replacing its clock for tests)."""
+
+    _activity_meter.reset(clock=clock)
+    return _activity_meter
+
+
+def _start_meter_span(target: Span) -> None:
+    category = _span_category(target.kind, target.name, target.attrs)
+    if category is not None:
+        target._meter_category = category
+        target._meter_token = _activity_meter.enter(category, target.name)
+
+
+def _finish_meter_span(target: Span, outcome: Outcome) -> None:
+    token = target._meter_token
+    category = target._meter_category or _span_category(target.kind, target.name, target.attrs)
+    target._meter_token = None
+    target._meter_category = None
+    if category is None:
+        if token is not None:
+            _activity_meter.leave(token, outcome=outcome)
+        return
+    bytes_in, bytes_out = _span_bytes(category, target.attrs)
+    if token is not None:
+        _activity_meter.leave(token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+    else:
+        _activity_meter.record(category, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+
+
 class Span:
     """One unit of work being timed. Ended once; a second end changes nothing."""
 
     __slots__ = (
         "_ended",
+        "_meter_category",
+        "_meter_token",
         "_next_open_ms",
         "_stopped",
         "attrs",
@@ -263,6 +616,8 @@ class Span:
         self._next_open_ms = OPEN_AFTER_MS
         self._stopped: float | None = None
         self._ended = False
+        self._meter_category: ActivityCategory | None = None
+        self._meter_token: int | None = None
 
     @property
     def ended(self) -> bool:
@@ -308,8 +663,10 @@ class Span:
             self.attrs.update(attrs)
         if outcome == "ok" and "failure" in self.attrs:
             outcome = "failed"
-        if sink is not None:
+        if sink is not None and self.id:
             sink.finish(self, outcome)
+        else:
+            _finish_meter_span(self, outcome)
 
 
 class _NullSpan(Span):
@@ -415,7 +772,27 @@ def span(
     """
 
     if _sink is None:
-        yield NULL_SPAN
+        meter_span = Span(
+            0,
+            None,
+            kind,
+            name,
+            dict(attrs) if attrs else {},
+            client=None,
+            min_ms=min_ms,
+        )
+        _start_meter_span(meter_span)
+        token = _CURRENT.set(meter_span)
+        try:
+            yield meter_span
+        except BaseException as exc:
+            outcome, extra = _outcome_of(exc)
+            meter_span.end(outcome, **extra)
+            raise
+        else:
+            meter_span.end("ok")
+        finally:
+            _CURRENT.reset(token)
         return
     started = begin(kind, name, attrs=attrs, announce=announce, min_ms=min_ms)
     token = _CURRENT.set(started)
@@ -897,6 +1274,7 @@ class EventLog:
     # ── spans ───────────────────────────────────────────────────
 
     def started(self, span: Span, *, announce: bool) -> None:
+        _start_meter_span(span)
         with self._open_lock:
             self._open[span.id] = span
         if announce:
@@ -912,6 +1290,7 @@ class EventLog:
             )
 
     def finish(self, span: Span, outcome: Outcome) -> None:
+        _finish_meter_span(span, outcome)
         cause = span.attrs.get("cause")
         if outcome != "ok" and isinstance(cause, str):
             host, address = span.attrs.get("host"), span.attrs.get("address")
@@ -1179,7 +1558,11 @@ def health() -> HealthSnapshot:
 
 
 def quiet_request(path: str, query: str) -> bool:
-    """Whether a request is for something inside the events directory, so it is not recorded.
+    """Whether a request should be excluded from request-span logging and ActivityMeter.
+
+    Health polling (``/api/health``) and live log inspection (``/api/event-log/view/*``)
+    are always excluded so polling the activity chart or opening the network popover never
+    creates self-observation feedback loops.
 
     A server whose folder holds the events directory (``metab ~``, the folder above the
     state directory) shows the log as it shows any file. Recording each request for a
@@ -1189,6 +1572,8 @@ def quiet_request(path: str, query: str) -> bool:
     is recorded as usual. Only a server in that position pays for the lookup.
     """
 
+    if any(path == prefix or path.startswith(f"{prefix}/") for prefix in _QUIET_HEALTH_PREFIXES):
+        return True
     quiet = _quiet
     if quiet is None:
         return False
@@ -1498,6 +1883,10 @@ def parse_lines(data: bytes) -> Iterable[dict[str, Any]]:
 
 
 __all__ = [
+    "ACTIVITY_BUCKET_S",
+    "ACTIVITY_IN_FLIGHT_NAMES_LIMIT",
+    "ACTIVITY_RATE_WINDOW_S",
+    "ACTIVITY_WINDOW_S",
     "CLIENT_HEADER",
     "ENABLE_ENV",
     "EVENTS_DIRECTORY",
@@ -1517,6 +1906,8 @@ __all__ = [
     "RETRY_MAX_S",
     "SCHEMA_VERSION",
     "WATCH_INTERVAL_S",
+    "ActivityCategory",
+    "ActivityMeter",
     "EventLog",
     "HealthSnapshot",
     "LogFile",
@@ -1528,6 +1919,8 @@ __all__ = [
     "RecentFailure",
     "Span",
     "WriterState",
+    "activity_snapshot",
+    "activity_snapshot_with_clock",
     "begin",
     "client_id",
     "close_log",
@@ -1536,7 +1929,11 @@ __all__ = [
     "describe_error",
     "enabled",
     "enabled_by_environment",
+    "enter_activity",
     "health",
+    "is_network_job",
+    "is_network_subprocess",
+    "leave_activity",
     "off_reason",
     "quiet_request",
     "installed",
@@ -1548,6 +1945,7 @@ __all__ = [
     "recent_failed_addresses",
     "recent_failures",
     "report",
+    "reset_activity_meter",
     "open_log",
     "open_spans",
     "parse_file_name",

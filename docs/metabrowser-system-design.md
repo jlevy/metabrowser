@@ -155,9 +155,23 @@ assets live on disk.
 
 Never let an upstream outage wipe mounted views, wedge interactive controls, or block
 local reads, search, and diffs.
-Surface connectivity health directly on the Refresh control (online, degraded, or
-offline, with hover details explaining what is current and when data was last fetched)
-so the reader always knows whether they are seeing live or locally saved state.
+Surface connectivity health and live server activity through the header’s unified
+**Cloud Status** control (`#nav-network-btn`, placed left of **Refresh** and the menu
+gear): a smooth MenuMeters-style stacked activity meter paired with a sculpted
+status-colored cloud glyph (online, degraded, passive offline, manual offline, or server
+disconnected) backed by memory-only `GET /api/health`. Clicking Cloud Status opens a
+scrollable popover (`#network-status-panel`) with the **Work offline** toggle,
+per-subsystem health summaries, and an embedded live JSONL event-log minibrowser
+(Timeline, Errors, By kind, Latency, and GitHub API) so transport diagnostics and slow
+operations stay one click away without cluttering content views.
+
+Error presentation follows a **Two-Tier Error UX Grammar**: ambient connectivity,
+transient, and rate-limit degradations stay out of healthy local Git and cached content
+views and surface in Cloud Status instead, while empty, unfetched, or recovery-required
+states (such as corrupt saved data offering **Reset saved data**, or missing GitHub
+authentication) render a single calm inline notice with at most one primary action.
+See [Operational Status](design-system.md#operational-status) and
+[Reader Messages](design-system-messages.md).
 Ongoing work to coordinate connectivity, refresh health telemetry, and online/offline
 fault simulation is tracked in the
 [online/offline graceful handling plan](project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md),
