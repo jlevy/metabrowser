@@ -6031,6 +6031,590 @@ async function scenarioProjectionStoreConnectivityAndVisibility() {
   };
 }
 
+/**
+ * Focused regression invariants for GitHub projection reconnect races, offline POST aborts,
+ * contributor targetLogin polling across leave/return, standingAsk first-lookup/backoff
+ * state, and tracked retry freshness promotion across all four GitHub projections.
+ */
+async function scenarioGitHubRefreshReconnectAndStandingAskInvariants() {
+  const harness = createConnectivityHarness({
+    nowMs: Date.parse("2026-12-25T12:00:00Z"),
+    planeA: "ok",
+    planeB: "online",
+  });
+  const sdk = loadProductionSdkStack(harness);
+  const { createObjectStore, registerPulseProjections } = sdk.MetabrowserObjectStore;
+  const mb = sdk.metabrowser;
+
+  const specs = [
+    {
+      name: "repo-metadata",
+      ref: { name: "repo-metadata" },
+      getRoute: "GET /api/plugin/github/repo-metadata",
+      postRoute: "POST /api/plugin/github/repo-metadata-refresh",
+      postPath: "/api/plugin/github/repo-metadata-refresh",
+      getPath: "/api/plugin/github/repo-metadata",
+      key: "repo_metadata",
+      envelope: (opts = {}) => ({
+        state: opts.fresh ? "current" : (opts.state ?? "stale"),
+        refreshing: opts.refreshing === true,
+        hold: opts.refreshing ? null : (opts.hold ?? null),
+        revision: opts.fresh ? "rev-fresh" : "rev-stale",
+        repository: opts.uncached ? null : { standing: { stars: opts.fresh ? 99 : 42 } },
+        releases: [],
+        last_refresh: opts.last_refresh ?? null,
+      }),
+    },
+    {
+      name: "github-contributors",
+      ref: { name: "github-contributors" },
+      getRoute: "GET /api/plugin/github/contributors",
+      postRoute: "POST /api/plugin/github/contributors-refresh",
+      postPath: "/api/plugin/github/contributors-refresh",
+      getPath: "/api/plugin/github/contributors",
+      key: "contributors",
+      envelope: (opts = {}) => ({
+        state: opts.fresh ? "current" : (opts.state ?? "stale"),
+        refreshing: opts.refreshing === true,
+        hold: opts.refreshing ? null : (opts.hold ?? null),
+        revision: opts.fresh ? "rev-fresh" : "rev-stale",
+        profiles: { octocat: { login: "octocat", stale: !opts.fresh } },
+        attributions_by_oid: {},
+        last_refresh: opts.last_refresh ?? null,
+      }),
+    },
+    {
+      name: "github-contributors:octocat",
+      ref: { name: "github-contributors", params: { login: "octocat" } },
+      getRoute: "GET /api/plugin/github/contributors",
+      postRoute: "POST /api/plugin/github/contributors-refresh",
+      postPath: "/api/plugin/github/contributors-refresh",
+      getPath: "/api/plugin/github/contributors",
+      key: "contributors",
+      envelope: (opts = {}) => ({
+        state: opts.fresh ? "current" : (opts.state ?? "stale"),
+        refreshing: opts.refreshing === true,
+        hold: opts.refreshing ? null : (opts.hold ?? null),
+        revision: opts.fresh ? "rev-fresh" : "rev-stale",
+        profiles: { octocat: { login: "octocat", stale: !opts.fresh } },
+        attributions_by_oid: {},
+        last_refresh: opts.last_refresh ?? null,
+      }),
+    },
+    {
+      name: "github-activity",
+      ref: { name: "github-activity" },
+      getRoute: "GET /api/plugin/github/activity",
+      postRoute: "POST /api/plugin/github/activity-refresh",
+      postPath: "/api/plugin/github/activity-refresh",
+      getPath: "/api/plugin/github/activity",
+      key: "activity",
+      envelope: (opts = {}) => ({
+        state: opts.fresh ? "current" : (opts.state ?? "stale"),
+        refreshing: opts.refreshing === true,
+        hold: opts.refreshing ? null : (opts.hold ?? null),
+        revision: opts.fresh ? "rev-fresh" : "rev-stale",
+        activity_items: [],
+        event_items: [],
+        releases: [],
+        last_refresh: opts.last_refresh ?? null,
+      }),
+    },
+    {
+      name: "github-releases",
+      ref: { name: "github-releases" },
+      getRoute: "GET /api/plugin/github/releases",
+      postRoute: "POST /api/plugin/github/releases-refresh",
+      postPath: "/api/plugin/github/releases-refresh",
+      getPath: "/api/plugin/github/releases",
+      key: "releases",
+      envelope: (opts = {}) => ({
+        state: opts.fresh ? "current" : (opts.state ?? "stale"),
+        backing: "releases",
+        generation: "g-1",
+        refreshing: opts.refreshing === true,
+        hold: opts.refreshing ? null : (opts.hold ?? null),
+        revision: opts.fresh ? "rev-fresh" : "rev-stale",
+        rows: [],
+        complete: opts.fresh === true,
+        last_refresh: opts.last_refresh ?? null,
+      }),
+    },
+  ];
+
+  const makeStore = (nowFn = () => harness.nowMs()) => {
+    const store = createObjectStore({
+      getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+      now: nowFn,
+      setTimeout: harness.setTimeout,
+      clearTimeout: harness.clearTimeout,
+      isOnline: () => harness.navigator.onLine,
+      isVisible: () => true,
+    });
+    registerPulseProjections(store, {
+      fetch: harness.fetch,
+      now: nowFn,
+      setTimeout: harness.setTimeout,
+      clearTimeout: harness.clearTimeout,
+      maxPolls: 5,
+    });
+    return store;
+  };
+
+  // 1. Reconnect during an in-flight poll onStep GET across all 5 projections.
+  for (const spec of specs) {
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const pastBackoff = {
+      reason: "backoff",
+      retry_at: new Date(harness.nowMs() - 60_000).toISOString(),
+    };
+    const store = makeStore();
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope() });
+    harness.enqueueRoute(spec.postRoute, {
+      status: 202,
+      body: { refresh: "started", [spec.key]: spec.envelope({ refreshing: true }) },
+    });
+    harness.enqueueRoute(spec.getRoute, { hold: true });
+
+    const handle = store.projection(spec.ref);
+    await harness.settle();
+    assert.deepEqual(harness.timerDelays(), [250], `${spec.name}: poll timer armed`);
+    await harness.advance(250);
+    assert.equal(harness.inFlightCount(), 1, `${spec.name}: poll onStep GET in flight`);
+    assert.deepEqual(harness.timerDelays(), [], `${spec.name}: no extra timer during step`);
+
+    // Reconnect while poll GET is on the wire: must NOT arm a duplicate poll or send a second POST.
+    store.notifyConnectivity(true);
+    await harness.settle();
+    assert.deepEqual(
+      harness.timerDelays(),
+      [],
+      `${spec.name}: reconnect during onStep arms no duplicate poll`,
+    );
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      1,
+      `${spec.name}: reconnect during onStep sends no duplicate POST`,
+    );
+
+    // Resolve the poll GET with refreshing:false and a clock-ahead backoff hold; remount must not double-POST.
+    harness.releaseHeld({ status: 200, body: spec.envelope({ hold: pastBackoff }) });
+    await harness.settle();
+    handle.release();
+    harness.enqueueRoute(spec.getRoute, {
+      status: 200,
+      body: spec.envelope({ hold: pastBackoff }),
+    });
+    const returned = store.projection(spec.ref);
+    await harness.settle();
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      1,
+      `${spec.name}: backoff hold recorded by poll onStep survives reconnect`,
+    );
+    returned.release();
+    store.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // 2. Reconnect during explicit refresh() waitStep sleep and poll GET across all 5 projections.
+  for (const spec of specs) {
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const store = makeStore();
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope({ fresh: true }) });
+    const handle = store.projection(spec.ref);
+    await harness.settle();
+
+    harness.enqueueRoute(spec.postRoute, {
+      status: 202,
+      body: { refresh: "started", [spec.key]: spec.envelope({ refreshing: true }) },
+    });
+    harness.enqueueRoute(spec.getRoute, { hold: true });
+
+    const refreshPromise = handle.refresh();
+    await harness.settle();
+    assert.deepEqual(harness.timerDelays(), [250], `${spec.name}: waitStep timer armed`);
+
+    // Reconnect during waitStep sleep must not arm a second poller or send a duplicate POST.
+    store.notifyConnectivity(true);
+    await harness.settle();
+    assert.deepEqual(
+      harness.timerDelays(),
+      [250],
+      `${spec.name}: reconnect during waitStep adds no parallel poller`,
+    );
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      1,
+      `${spec.name}: reconnect during waitStep sends no duplicate POST`,
+    );
+
+    // Advance into explicit refresh()'s poll GET and reconnect while that GET is in flight.
+    await harness.advance(250);
+    assert.equal(harness.inFlightCount(), 1, `${spec.name}: refresh poll GET in flight`);
+    store.notifyConnectivity(true);
+    await harness.settle();
+    assert.deepEqual(
+      harness.timerDelays(),
+      [],
+      `${spec.name}: reconnect during refresh poll GET adds no parallel poller`,
+    );
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      1,
+      `${spec.name}: reconnect during refresh poll GET sends no duplicate POST`,
+    );
+
+    harness.releaseHeld({ status: 200, body: spec.envelope({ fresh: true }) });
+    await refreshPromise;
+    handle.release();
+    store.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // 3. Reconnect during slow revalidation GET across all 4 base sources (no concurrent POST, no leaked AbortController).
+  for (const spec of specs.filter((s) => s.name !== "github-contributors:octocat")) {
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const store = makeStore();
+    const liftIn = 5_000;
+    const hold = { reason: "backoff", retry_at: new Date(harness.nowMs() + liftIn).toISOString() };
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope({ hold }) });
+    const handle = store.projection(spec.ref);
+    await harness.settle();
+
+    harness.enqueueRoute(spec.getRoute, { hold: true });
+    await harness.advance(liftIn);
+    assert.equal(harness.inFlightCount(), 1, `${spec.name}: revalidation GET held`);
+
+    store.notifyConnectivity(true);
+    await harness.settle();
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      0,
+      `${spec.name}: reconnect during revalidation GET must not start concurrent POST`,
+    );
+
+    // Releasing must abort the in-flight GET (proving its AbortController was never overwritten/leaked).
+    handle.release();
+    await harness.settle();
+    assert.equal(
+      harness.inFlightCount(),
+      0,
+      `${spec.name}: release aborts slow revalidation GET cleanly`,
+    );
+    const getReqs = harness.peekRequests().filter((r) => r.method === "GET");
+    assert.equal(getReqs[getReqs.length - 1]?.aborted, true, `${spec.name}: GET aborted`);
+    store.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+
+    // Second pass: resolving the slow GET runs exactly one POST afterward.
+    harness.resetRequests();
+    const store2 = makeStore();
+    const hold2 = { reason: "backoff", retry_at: new Date(harness.nowMs() + liftIn).toISOString() };
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope({ hold: hold2 }) });
+    const handle2 = store2.projection(spec.ref);
+    await harness.settle();
+    harness.enqueueRoute(spec.getRoute, { hold: true });
+    await harness.advance(liftIn);
+    store2.notifyConnectivity(true);
+    await harness.settle();
+    assert.equal(harness.peekRequests().filter((r) => r.method === "POST").length, 0);
+    harness.enqueueRoute(spec.postRoute, {
+      status: 202,
+      body: { refresh: "started", [spec.key]: spec.envelope({ fresh: true }) },
+    });
+    harness.releaseHeld({ status: 200, body: spec.envelope({ hold: null }) });
+    await harness.settle();
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      1,
+      `${spec.name}: slow GET resolution triggers one POST`,
+    );
+    handle2.release();
+    store2.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // 4. github-releases initial GET failed + explicit Retry POST in flight + reconnect must not abort Retry.
+  {
+    const spec = specs.find((s) => s.name === "github-releases");
+    assert.ok(spec);
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const store = makeStore();
+    harness.enqueueRoute(spec.getRoute, { status: 503, body: { error: "unavailable" } });
+    const handle = store.projection(spec.ref);
+    await harness.settle();
+    assert.equal(handle.freshness(), "error", "github-releases: initial GET failed");
+
+    harness.enqueueRoute(spec.postRoute, { hold: true });
+    const runPromise = handle.refreshRun();
+    await harness.settle();
+    assert.equal(harness.inFlightCount(), 1, "github-releases: explicit Retry POST in flight");
+
+    const getsBefore = harness.peekRequests().filter((r) => r.method === "GET").length;
+    store.notifyConnectivity(true);
+    await harness.settle();
+    assert.equal(
+      harness.inFlightCount(),
+      1,
+      "github-releases: reconnect does not abort Retry POST",
+    );
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "GET").length,
+      getsBefore,
+      "github-releases: reconnect does not call recoverInitialRead while Retry POST is in flight",
+    );
+
+    harness.releaseHeld({
+      status: 202,
+      body: { refresh: "started", releases: spec.envelope({ fresh: true }) },
+    });
+    const run = await runPromise;
+    assert.equal(run.ended, "applied", "github-releases: explicit Retry completes as applied");
+    handle.release();
+    store.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // 5. Offline abort of automatic POST never poisons work to failed across all 5 projections.
+  for (const spec of specs) {
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const store = makeStore();
+    harness.enqueueRoute(spec.getRoute, {
+      status: 200,
+      body: spec.envelope({ state: "absent", uncached: true }),
+    });
+    harness.enqueueRoute(spec.postRoute, { hold: true });
+    const handle = store.projection(spec.ref);
+    await harness.settle();
+    assert.equal(harness.inFlightCount(), 1, `${spec.name}: auto POST in flight`);
+
+    harness.setNavigatorOnLine(false);
+    harness.setPlaneB("offline");
+    store.notifyConnectivity(false);
+    await harness.settle();
+    const postReq = harness.peekRequests().find((r) => r.method === "POST");
+    assert.equal(postReq?.aborted, true, `${spec.name}: auto POST aborted offline`);
+    assert.equal(handle.error(), null, `${spec.name}: no AbortError on projection`);
+    assert.notEqual(handle.freshness(), "error", `${spec.name}: freshness not error`);
+    assert.notEqual(
+      mb.refreshWork(handle).state,
+      "failed",
+      `${spec.name}: refreshWork not failed while offline`,
+    );
+    handle.release();
+    store.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // 6. github-contributors targetLogin marks refreshing:true on job start (auto & explicit refresh) and resumes polling on leave/return.
+  {
+    const spec = specs.find((s) => s.name === "github-contributors:octocat");
+    assert.ok(spec);
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const store = makeStore();
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope() });
+    harness.enqueueRoute(spec.postRoute, {
+      status: 202,
+      body: { refresh: "started", contributors: spec.envelope({ refreshing: true }) },
+    });
+    const h1 = store.projection(spec.ref);
+    await harness.settle();
+    assert.equal(h1.get()?.refreshing, true, "targetLogin: auto POST marks refreshing:true");
+    assert.equal(h1.freshness(), "refreshing", "targetLogin: freshness is refreshing");
+    assert.equal(mb.refreshWork(h1).state, "in_flight", "targetLogin: refreshWork is in_flight");
+
+    // Leave before poll 1 lands and return -> must resume polling cleanly to completion without double-POSTing.
+    h1.release();
+    assert.deepEqual(harness.timerDelays(), [], "targetLogin: release cancels poller");
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope({ fresh: true }) });
+    const h2 = store.projection(spec.ref);
+    await harness.settle();
+    assert.deepEqual(harness.timerDelays(), [250], "targetLogin: return resumes poller");
+    await harness.advance(250);
+    assert.equal(mb.refreshWork(h2).state, "idle", "targetLogin: resumed poll completes to idle");
+    assert.equal(h2.get()?.profiles?.octocat?.stale, false, "targetLogin: profile refreshed");
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      1,
+      "targetLogin: no duplicate POST on return",
+    );
+
+    // Explicit refresh() pollUntilSettled also marks targetLogin refreshing:true immediately.
+    harness.enqueueRoute(spec.postRoute, {
+      status: 202,
+      body: { refresh: "started", contributors: spec.envelope({ refreshing: true }) },
+    });
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope({ fresh: true }) });
+    const pExplicit = h2.refresh();
+    await harness.settle();
+    assert.equal(h2.get()?.refreshing, true, "targetLogin: explicit refresh marks refreshing:true");
+    assert.equal(
+      mb.refreshWork(h2).state,
+      "in_flight",
+      "targetLogin: explicit refresh reports in_flight",
+    );
+    await harness.advance(250);
+    await pExplicit;
+    h2.release();
+    store.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // 7. standingAsk.asked() keeps lost first lookup retryable under budget_floor and keeps aborted/503 Retry held under backoff.
+  {
+    const spec = specs.find((s) => s.name === "github-contributors:octocat");
+    assert.ok(spec);
+    const budgetHold = {
+      reason: "budget_floor",
+      retry_at: new Date(harness.nowMs() + 2 * 3_600_000).toISOString(),
+    };
+    const backoffHold = {
+      reason: "backoff",
+      retry_at: new Date(harness.nowMs() + 180_000).toISOString(),
+    };
+
+    // First lookup gets 503 under budget_floor -> reconnect retries selected:true.
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const s1 = makeStore();
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope({ hold: budgetHold }) });
+    harness.enqueueRoute(spec.postRoute, { status: 503, body: { error: "unavailable" } });
+    const h1 = s1.projection(spec.ref);
+    await harness.settle();
+    assert.equal(harness.peekRequests().filter((r) => r.method === "POST").length, 1);
+    harness.enqueueRoute(spec.postRoute, {
+      status: 202,
+      body: { refresh: "started", contributors: spec.envelope({ fresh: true, hold: budgetHold }) },
+    });
+    harness.enqueueRoute(spec.getRoute, {
+      status: 200,
+      body: spec.envelope({ fresh: true, hold: budgetHold }),
+    });
+    s1.notifyConnectivity(false);
+    s1.notifyConnectivity(true);
+    await harness.settle();
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      2,
+      "standingAsk: reconnect retries unanswered first lookup through budget_floor hold",
+    );
+    h1.release();
+    s1.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+
+    // Aborted manual Retry under standing backoff does not reset asked() on reconnect.
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const s2 = makeStore();
+    harness.enqueueRoute(spec.getRoute, { status: 200, body: spec.envelope() });
+    harness.enqueueRoute(spec.postRoute, {
+      status: 202,
+      body: { refresh: "started", contributors: spec.envelope({ refreshing: true }) },
+    });
+    harness.enqueueRoute(spec.getRoute, {
+      status: 200,
+      body: spec.envelope({ hold: backoffHold }),
+    });
+    const h2 = s2.projection(spec.ref);
+    await harness.settle();
+    await harness.advance(250);
+    assert.equal(mb.refreshWork(h2).state, "held", "standingAsk: standing backoff active");
+
+    harness.enqueueRoute(spec.postRoute, { hold: true });
+    const retryRun = h2.refreshRun();
+    await harness.settle();
+    harness.setNavigatorOnLine(false);
+    s2.notifyConnectivity(false);
+    const outcome = await retryRun;
+    assert.equal(outcome.ended, "aborted", "standingAsk: manual Retry aborted by offline");
+
+    harness.setNavigatorOnLine(true);
+    s2.notifyConnectivity(true);
+    await harness.settle();
+    assert.equal(
+      harness.peekRequests().filter((r) => r.method === "POST").length,
+      2,
+      "standingAsk: reconnect after aborted Retry does not punch through standing backoff",
+    );
+    h2.release();
+    s2.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // 8. reportedFreshness promotes refreshWork out of failed while retry POST is in flight and 409 clears stale error.
+  for (const spec of specs.filter((s) => s.name !== "github-contributors:octocat")) {
+    harness.setNavigatorOnLine(true);
+    harness.setPlaneB("online");
+    harness.resetRequests();
+    const store = makeStore();
+    harness.enqueueRoute(spec.getRoute, {
+      status: 200,
+      body: spec.envelope({ state: "absent", uncached: true }),
+    });
+    harness.enqueueRoute(spec.postRoute, { status: 500, body: { error: "boom" } });
+    const handle = store.projection(spec.ref);
+    await harness.settle();
+    assert.equal(handle.freshness(), "error", `${spec.name}: initial POST 500 sets error`);
+    assert.equal(mb.refreshWork(handle).state, "failed", `${spec.name}: refreshWork failed`);
+
+    harness.enqueueRoute(spec.postRoute, { hold: true });
+    store.notifyConnectivity(false);
+    store.notifyConnectivity(true);
+    await harness.settle();
+    assert.equal(
+      handle.freshness(),
+      "refreshing",
+      `${spec.name}: in-flight reconnect retry promotes freshness to refreshing`,
+    );
+    assert.equal(
+      mb.refreshWork(handle).state,
+      "in_flight",
+      `${spec.name}: in-flight reconnect retry promotes refreshWork to in_flight`,
+    );
+    assert.equal(handle.error(), null, `${spec.name}: tracked retry clears stale error`);
+
+    // 409 with no envelope must leave handle idle with no stale 500 error stuck on it.
+    harness.releaseHeld({ status: 409, body: { error: "conflict" } });
+    await harness.settle();
+    assert.equal(handle.error(), null, `${spec.name}: 409 leaves no stale 500 error`);
+    assert.equal(mb.refreshWork(handle).state, "idle", `${spec.name}: 409 leaves refreshWork idle`);
+    handle.release();
+    store.invalidateScope("repository");
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  return {
+    name: "github_refresh_reconnect_and_standing_ask_invariants",
+    passed: true,
+    modules: ["static/plugin-sdk-views.js"],
+    metrics: {
+      inFlightPollReconnectChecked: specs.length,
+      waitStepReconnectChecked: specs.length,
+      revalidationGetReconnectChecked: 4,
+      releasesRetryReconnectChecked: true,
+      offlineAbortChecked: specs.length,
+      contributorLeaveReturnChecked: true,
+      standingAskHoldInvariantsChecked: true,
+      trackedRetryFreshnessChecked: 4,
+    },
+  };
+}
+
 /** Run every baseline self-test scenario and return a structured report. */
 async function runBaselineScenarios() {
   const started = performance.now();
@@ -6050,6 +6634,7 @@ async function runBaselineScenarios() {
       await scenarioSseWatchdogWakeAndStreamRecovery(),
       await scenarioClientDeadlinesAndWatchCatalogRecovery(),
       await scenarioProjectionStoreConnectivityAndVisibility(),
+      await scenarioGitHubRefreshReconnectAndStandingAskInvariants(),
     ];
     const durationMs = Math.round((performance.now() - started) * 100) / 100;
     return {

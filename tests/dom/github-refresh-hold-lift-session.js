@@ -810,7 +810,8 @@ async function reconnects() {
       const sent = world.look(handle).asked;
       world.connection(false);
       await settle();
-      const lost = world.look(handle).asked;
+      const lost = world.look(handle);
+      const lostError = handle.error() !== null;
       world.server.unanswered = null;
       await world.clock.moveTo(T0 + 3_600_000);
       const hourLater = world.look(handle).asked;
@@ -821,7 +822,9 @@ async function reconnects() {
         story: "an ask the connection took with it is sent once it is back",
         ...told,
         sent,
-        lost,
+        lost: lost.asked,
+        lostWork: lost.work,
+        lostError,
         hourLater,
         back: back.asked,
         work: back.work,
@@ -979,6 +982,213 @@ async function reconnects() {
       });
       handle.release();
     }
+  }
+
+  // 25b. A contributor's own page marks its snapshot refreshing when a job starts, so
+  // leaving before the first poll lands and returning resumes polling cleanly to completion.
+  {
+    const ref = { name: "github-contributors", params: { login: "octocat" } };
+    const world = createWorld();
+    world.server.runningReads = 1;
+    world.server.answerAfterMs = 1000;
+    const handle = world.store.projection(ref);
+    await settle();
+    await world.clock.moveTo(T0 + 2000);
+    const whileRunning = world.work(handle);
+    const markedRefreshing = handle.get()?.refreshing === true;
+    const opened = world.look(handle).asked;
+    handle.release();
+    await settle();
+    const left = world.look(handle).asked;
+    world.server.answerAfterMs = 0;
+    await world.clock.moveTo(T0 + 5000);
+    const back = world.store.projection(ref);
+    await settle();
+    await world.clock.moveTo(T0 + 10_000);
+    const returned = world.look(back);
+    stories.push({
+      story: "a contributor's own page resumes following a running job when a reader returns",
+      name: ref.name,
+      login: ref.params.login,
+      whileRunning,
+      markedRefreshing,
+      opened,
+      left,
+      returned: returned.asked,
+      work: returned.work,
+      stale: back.get()?.profiles?.octocat?.stale === true,
+    });
+    back.release();
+  }
+
+  // 25c. A contributor's own first lookup that got a transport error (503) stays unanswered,
+  // so reconnect and remount both retry it through a budget_floor hold.
+  {
+    const ref = { name: "github-contributors", params: { login: "octocat" } };
+    const onReconnect = createWorld();
+    onReconnect.server.holdUntil = T0 + 2 * 3_600_000;
+    onReconnect.server.fail = { method: "POST", status: 503 };
+    const h1 = onReconnect.store.projection(ref);
+    await settle();
+    const openedReconnect = onReconnect.look(h1).asked;
+    await onReconnect.clock.moveTo(T0 + 60_000);
+    onReconnect.server.fail = null;
+    onReconnect.connection(false);
+    await settle();
+    onReconnect.connection(true);
+    await settle();
+    const back = onReconnect.look(h1);
+    h1.release();
+
+    const onRemount = createWorld();
+    onRemount.server.holdUntil = T0 + 2 * 3_600_000;
+    onRemount.server.fail = { method: "POST", status: 503 };
+    const h2 = onRemount.store.projection(ref);
+    await settle();
+    const openedRemount = onRemount.look(h2).asked;
+    h2.release();
+    await onRemount.clock.moveTo(T0 + 60_000);
+    onRemount.server.fail = null;
+    const h3 = onRemount.store.projection(ref);
+    await settle();
+    const returned = onRemount.look(h3);
+    h3.release();
+
+    stories.push({
+      story:
+        "a contributor's own unanswered first lookup retries through a hold on reconnect and return",
+      name: ref.name,
+      login: ref.params.login,
+      openedReconnect,
+      back: back.asked,
+      openedRemount,
+      returned: returned.asked,
+    });
+  }
+
+  // 25d. Once a contributor's own page has been answered and sits under a standing backoff,
+  // an aborted or 503 manual Retry never resets it back to "first lookup": reconnect and
+  // remount both wait out the backoff and ask once at its lift.
+  {
+    const ref = { name: "github-contributors", params: { login: "octocat" } };
+    const abortedWorld = createWorld();
+    abortedWorld.server.jobsFail = true;
+    const h1 = abortedWorld.store.projection(ref);
+    await settle();
+    abortedWorld.look(h1);
+    abortedWorld.server.jobsFail = false;
+    await abortedWorld.clock.moveTo(T0 + 60_000);
+    abortedWorld.server.unanswered = ({ method }) => method === "POST";
+    let ended = null;
+    void h1.refreshRun().then((run) => {
+      ended = run.ended;
+    });
+    await settle();
+    abortedWorld.connection(false);
+    await settle();
+    abortedWorld.server.unanswered = null;
+    const abortedRetry = abortedWorld.look(h1).asked;
+    abortedWorld.connection(true);
+    await settle();
+    const afterReconnect = abortedWorld.look(h1).asked;
+    await abortedWorld.clock.moveTo(T0 + BACKOFF_MS);
+    const liftedAfterReconnect = abortedWorld.look(h1);
+    h1.release();
+
+    const failedRetryWorld = createWorld();
+    failedRetryWorld.server.jobsFail = true;
+    const h2 = failedRetryWorld.store.projection(ref);
+    await settle();
+    failedRetryWorld.look(h2);
+    failedRetryWorld.server.jobsFail = false;
+    await failedRetryWorld.clock.moveTo(T0 + 60_000);
+    failedRetryWorld.server.fail = { method: "POST", status: 503 };
+    await h2.refresh().catch(() => {});
+    await settle();
+    const failedRetry = failedRetryWorld.look(h2).asked;
+    h2.release();
+    failedRetryWorld.server.fail = null;
+    await failedRetryWorld.clock.moveTo(T0 + 90_000);
+    const h3 = failedRetryWorld.store.projection(ref);
+    await settle();
+    const afterReturn = failedRetryWorld.look(h3).asked;
+    await failedRetryWorld.clock.moveTo(T0 + BACKOFF_MS);
+    const liftedAfterReturn = failedRetryWorld.look(h3);
+    h3.release();
+
+    stories.push({
+      story:
+        "an aborted or unanswered Retry on a contributor's own page still waits out a standing backoff",
+      name: ref.name,
+      login: ref.params.login,
+      ended,
+      abortedRetry,
+      afterReconnect,
+      liftedAfterReconnect: liftedAfterReconnect.asked,
+      failedRetry,
+      afterReturn,
+      liftedAfterReturn: liftedAfterReturn.asked,
+    });
+  }
+
+  // 25e. A retry on reconnect or return promotes refreshWork out of failed while its POST is
+  // in flight, and a 409 answer with no envelope clears the prior 500 error cleanly.
+  {
+    const reconnectWorld = createWorld();
+    reconnectWorld.server.fail = { method: "POST", status: 500 };
+    const h1 = reconnectWorld.store.projection({ name: "repo-metadata" });
+    await settle();
+    const failedWork = reconnectWorld.work(h1);
+    reconnectWorld.look(h1);
+    reconnectWorld.server.fail = null;
+    reconnectWorld.server.unanswered = ({ method }) => method === "POST";
+    await reconnectWorld.clock.moveTo(T0 + 60_000);
+    reconnectWorld.connection(false);
+    await settle();
+    reconnectWorld.connection(true);
+    await settle();
+    const onReconnectWork = reconnectWorld.work(h1);
+    const onReconnectFreshness = h1.freshness();
+    h1.release();
+
+    const remountWorld = createWorld();
+    remountWorld.server.fail = { method: "POST", status: 500 };
+    const h2 = remountWorld.store.projection({ name: "repo-metadata" });
+    await settle();
+    h2.release();
+    remountWorld.server.fail = null;
+    remountWorld.server.unanswered = ({ method }) => method === "POST";
+    await remountWorld.clock.moveTo(T0 + 60_000);
+    const h3 = remountWorld.store.projection({ name: "repo-metadata" });
+    await settle();
+    const onReturnWork = remountWorld.work(h3);
+    const onReturnFreshness = h3.freshness();
+    h3.release();
+
+    const clearWorld = createWorld();
+    clearWorld.server.fail = { method: "POST", status: 500 };
+    const h4 = clearWorld.store.projection({ name: "repo-metadata" });
+    await settle();
+    h4.release();
+    clearWorld.server.fail = { method: "POST", status: 409 };
+    await clearWorld.clock.moveTo(T0 + 60_000);
+    const h5 = clearWorld.store.projection({ name: "repo-metadata" });
+    await settle();
+    const after409Work = clearWorld.work(h5);
+    const after409Error = h5.error() !== null;
+    h5.release();
+
+    stories.push({
+      story: "a retry on reconnect or return shows work in flight and clears a prior failure",
+      name: "repo-metadata",
+      failedWork,
+      onReconnectWork,
+      onReconnectFreshness,
+      onReturnWork,
+      onReturnFreshness,
+      after409Work,
+      after409Error,
+    });
   }
 
   return stories;

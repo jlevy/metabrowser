@@ -1541,8 +1541,10 @@ null when nothing names it.
   An ask that got no answer was not refused, though, and is due once more when a surface
   takes a projection that every surface had let go.
   Nothing is due while the browser is offline.
-  A connection that comes back makes whatever was judged before it due once more; it
-  passes no hold, and an ask on its way or a job still followed goes on to its own end
+  A connection that comes back makes whatever was judged before it due once more and
+  clears a `backoff` hold left by a `network_error` (`clearNetworkErrorBackoffHold`); it
+  passes no other hold (`rate_limit`, `budget_floor`, `self_ceiling`, or a non-network
+  `backoff`), and an ask on its way or a job still followed goes on to its own end
   (`cli-ui-github-refresh-reconnects.tryscript.md`). A view’s ask for its rows’ GitHub
   identities is the view’s own ([Contributors](#contributors)).
 - **Every request of a source has a deadline.** Each read and each ask of the four

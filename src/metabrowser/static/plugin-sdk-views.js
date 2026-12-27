@@ -5745,16 +5745,20 @@
     }
 
     /**
-     * The freshness a handle reports: a settled snapshot whose source still has work in
-     * flight (`controls.track`) reads `refreshing`, so no view sees a gap between a read
-     * and the request it starts.
+     * The freshness a handle reports: any projection whose source has tracked work in flight
+     * (`controls.track`) reads `refreshing` (when a snapshot is cached) or `pending` (when
+     * absent), matching `runProjection` so views never see stale failure state while a
+     * remount or reconnect retry is on the wire.
      *
      * @param {ActiveProjection} proj
      * @returns {MetabrowserFreshness}
      */
     function reportedFreshness(proj) {
       const freshness = OBJECT_VALID_FRESHNESS.has(proj.freshness) ? proj.freshness : "absent";
-      return freshness === "current" && trackedWork(proj) > 0 ? "refreshing" : freshness;
+      if (trackedWork(proj) > 0) {
+        return proj.value !== undefined ? "refreshing" : "pending";
+      }
+      return freshness;
     }
 
     /**
@@ -6066,10 +6070,15 @@
             }
             const owner = target;
             const before = reportedFreshness(owner);
+            const hadError = owner.error !== null;
             const epoch = owner.epoch;
+            if (hadError || owner.freshness === "error") {
+              owner.error = null;
+              owner.freshness = owner.value !== undefined ? "stale" : "absent";
+            }
             owner.tracked = trackedWork(owner) + 1;
             owner.trackedEpoch = epoch;
-            if (reportedFreshness(owner) !== before) {
+            if (reportedFreshness(owner) !== before || hadError) {
               notifyProjection(owner);
             }
             const settle = () => {
@@ -7012,6 +7021,12 @@
      * } | null}
      */
     let last = null;
+    // Whether the server has answered at least one ask for this projection (including a
+    // refusal such as HTTP 400 or 409, or a running job that ended). Kept separate from
+    // `last` so a transport-failed first lookup stays unanswered across reconnect/remount,
+    // while an aborted or transport-failed Retry after an answered lookup never resets
+    // `asked()` back to false.
+    let answeredOnce = false;
     return Object.freeze({
       /**
        * Whether an ask may be sent now for *snapshot*, *speculative* when it would be a
@@ -7052,6 +7067,7 @@
             if (last !== mine) {
               return;
             }
+            answeredOnce = true;
             const rec =
               envelope && typeof envelope === "object"
                 ? /** @type {Record<string, unknown>} */ (envelope)
@@ -7073,6 +7089,9 @@
            */
           failed(unanswered) {
             if (last === mine && mine.state === "sent") {
+              if (!unanswered) {
+                answeredOnce = true;
+              }
               mine.state = unanswered ? "unanswered" : "answered";
             }
           },
@@ -7090,6 +7109,7 @@
           typeof envelope === "object" &&
           /** @type {Record<string, unknown>} */ (envelope).refreshing !== true
         ) {
+          answeredOnce = true;
           last.hold = holdNamed(envelope);
           last.state = "answered";
         }
@@ -7108,14 +7128,19 @@
       },
       /** The connection came back, and the source follows no job: what was judged is due. */
       reconnected() {
-        if (last !== null && last.state !== "sent") {
-          last.state = "answered";
-          last.hold = undefined;
+        if (last === null || last.state === "sent") {
+          return;
         }
+        if (last.state === "unanswered") {
+          last = null;
+          return;
+        }
+        last.state = "answered";
+        last.hold = undefined;
       },
-      /** Whether an ask is on record, so that the next is the page's own, not a reader's. */
+      /** Whether the server has answered an ask, so the next is the page's own, not a first lookup. */
       asked() {
-        return last !== null;
+        return answeredOnce;
       },
       /** Whether the ask on record is a warm-up's. */
       warmed() {
@@ -7124,6 +7149,7 @@
       /** Forget what was asked, so the ask is due again. */
       forget() {
         last = null;
+        answeredOnce = false;
       },
     });
   }
@@ -7575,6 +7601,23 @@
       let errorStreak = 0;
       let paused = false;
       let pausedToken = 0;
+      /** @type {number | null} */
+      let stepToken = null;
+      /** @type {number | null} */
+      let waitToken = null;
+      /** @type {number | null} */
+      let loopToken = null;
+
+      function isPending() {
+        const current = config.getToken();
+        return (
+          pollTimer !== null ||
+          (paused && pausedToken === current) ||
+          stepToken === current ||
+          waitToken === current ||
+          loopToken === current
+        );
+      }
 
       function cancel() {
         if (pollTimer !== null) {
@@ -7598,11 +7641,14 @@
         pollCount = 0;
         errorStreak = 0;
         paused = false;
+        stepToken = null;
+        waitToken = null;
+        loopToken = null;
       }
 
       /** @param {number} token @param {number} [delayOverrideMs] */
       function schedule(token, delayOverrideMs) {
-        if (config.isDisposed() || token !== config.getToken() || pollTimer !== null) {
+        if (config.isDisposed() || token !== config.getToken() || isPending()) {
           return;
         }
         if (!isVisible()) {
@@ -7628,28 +7674,40 @@
             pausedToken = token;
             return;
           }
+          stepToken = token;
+          let stepDone = true;
+          /** @type {number | undefined} */
+          let nextDelayMs;
           try {
             const done = await config.onStep(token);
             if (config.isDisposed() || token !== config.getToken()) {
               return;
             }
             errorStreak = 0;
-            if (!done) {
-              schedule(token);
-            }
+            stepDone = done;
           } catch (error) {
             if (config.isDisposed() || token !== config.getToken() || isAbortErr(error)) {
               return;
             }
             config.onError(error);
+            if (config.isDisposed() || token !== config.getToken()) {
+              return;
+            }
             if (isTransportError(error)) {
-              const backoffMs = Math.min(
+              nextDelayMs = Math.min(
                 PROJECTION_POLL_BACKOFF_CAP_MS,
                 PROJECTION_POLL_BACKOFF_BASE_MS * 2 ** errorStreak,
               );
               errorStreak += 1;
-              schedule(token, backoffMs);
+              stepDone = false;
             }
+          } finally {
+            if (stepToken === token) {
+              stepToken = null;
+            }
+          }
+          if (!stepDone) {
+            schedule(token, nextDelayMs);
           }
         }, delayMs);
       }
@@ -7662,48 +7720,81 @@
        * @returns {Promise<boolean>}
        */
       async function waitStep(token) {
-        while (!config.isDisposed() && token === config.getToken()) {
-          if (!isVisible()) {
-            await new Promise((resolve) => {
-              visibleResolve = () => {
-                visibleResolve = null;
-                resolve(undefined);
-              };
-            });
-            continue;
-          }
-          if (pollCount >= config.maxPolls) {
-            return false;
-          }
-          pollCount += 1;
-          const slept = await new Promise((resolve) => {
-            let settled = false;
-            const finish = (/** @type {boolean} */ ok) => {
-              if (settled) {
-                return;
-              }
-              settled = true;
-              if (waitResolve === finish) {
-                waitResolve = null;
-              }
-              resolve(ok);
-            };
-            waitResolve = finish;
-            waitTimer = setTimer(() => {
-              waitTimer = null;
-              finish(true);
-            }, config.pollMs);
-          });
-          if (!slept) {
-            if (config.isDisposed() || token !== config.getToken()) {
+        if (config.isDisposed() || token !== config.getToken()) {
+          return false;
+        }
+        waitToken = token;
+        try {
+          while (!config.isDisposed() && token === config.getToken()) {
+            if (!isVisible()) {
+              await new Promise((resolve) => {
+                visibleResolve = () => {
+                  visibleResolve = null;
+                  resolve(undefined);
+                };
+              });
+              continue;
+            }
+            if (pollCount >= config.maxPolls) {
               return false;
             }
-            // Interrupted because the tab became hidden: loop to await visibility.
-            continue;
+            pollCount += 1;
+            const slept = await new Promise((resolve) => {
+              let settled = false;
+              const finish = (/** @type {boolean} */ ok) => {
+                if (settled) {
+                  return;
+                }
+                settled = true;
+                if (waitResolve === finish) {
+                  waitResolve = null;
+                }
+                resolve(ok);
+              };
+              waitResolve = finish;
+              waitTimer = setTimer(() => {
+                waitTimer = null;
+                finish(true);
+              }, config.pollMs);
+            });
+            if (!slept) {
+              if (config.isDisposed() || token !== config.getToken()) {
+                return false;
+              }
+              // Interrupted because the tab became hidden: loop to await visibility.
+              continue;
+            }
+            return !config.isDisposed() && token === config.getToken();
           }
-          return !config.isDisposed() && token === config.getToken();
+          return false;
+        } finally {
+          if (waitToken === token) {
+            waitToken = null;
+          }
         }
-        return false;
+      }
+
+      /**
+       * Own the poller across an explicit `refresh()` wait loop so neither `schedule()` nor
+       * reconnect recovery can interleave during `waitStep` sleeps or between iterations.
+       *
+       * @template T
+       * @param {number} token
+       * @param {() => Promise<T>} fn
+       * @returns {Promise<T>}
+       */
+      async function withWaitLoop(token, fn) {
+        if (config.isDisposed() || token !== config.getToken()) {
+          return fn();
+        }
+        loopToken = token;
+        try {
+          return await fn();
+        } finally {
+          if (loopToken === token) {
+            loopToken = null;
+          }
+        }
       }
 
       /** @param {boolean} visible */
@@ -7743,10 +7834,86 @@
       return Object.freeze({
         schedule,
         waitStep,
+        withWaitLoop,
         onVisibilityChange,
         cancel,
-        isPending: () => pollTimer !== null || paused,
+        isPending,
       });
+    }
+
+    /**
+     * Build the abort error for an aborted `AbortSignal`, safe across VM realms where a host
+     * `DOMException` may not satisfy `instanceof Error`.
+     *
+     * @param {AbortSignal} signal
+     * @returns {unknown}
+     */
+    function signalAbortError(signal) {
+      if (isAbortErr(signal.reason)) {
+        return signal.reason;
+      }
+      const err = new Error("The operation was aborted.");
+      err.name = "AbortError";
+      return err;
+    }
+
+    /**
+     * Shared `onConnectivityChange` lifecycle for the four GitHub projections (`repo-metadata`,
+     * `github-contributors`, `github-activity`, `github-releases`).
+     *
+     * Going offline cancels only an in-flight upstream `POST` (leaving Plane A local `GET`s and
+     * active pollers intact) and abandons that unjudged ask without poisoning the projection.
+     * Coming online marks judged asks due once no job or `POST` is active, clears any stale
+     * `network_error` backoff hold, and resumes `follow` or `recoverInitialRead` only when the
+     * source is idle — never racing an in-flight `read()`, poll step, `POST`, or explicit
+     * `refresh()` wait loop.
+     *
+     * @param {{
+     *   isDisposed: () => boolean,
+     *   isBusy: () => boolean,
+     *   isPollerPending: () => boolean,
+     *   hasActivePost: () => boolean,
+     *   abortActivePost: () => void,
+     *   standingAsk: ReturnType<typeof createStandingAsk>,
+     *   clearSnapshotBackoff: () => void,
+     *   getSnapshot: () => unknown,
+     *   followSnapshot: (snapshot: unknown) => void,
+     *   recoverInitial: () => void,
+     *   markReconnectedDuringRead: () => void,
+     * }} config
+     * @returns {(online: boolean, active?: boolean) => void}
+     */
+    function createGitHubConnectivityHandler(config) {
+      return (online, active = true) => {
+        if (!online) {
+          if (config.hasActivePost()) {
+            config.standingAsk.abandon();
+            config.abortActivePost();
+          }
+          return;
+        }
+        const pollerPending = config.isPollerPending();
+        const hasPost = config.hasActivePost();
+        if (!pollerPending && !hasPost) {
+          config.standingAsk.reconnected();
+        }
+        config.clearSnapshotBackoff();
+        if (!active || config.isDisposed()) {
+          return;
+        }
+        if (config.isBusy()) {
+          if (!pollerPending && !hasPost) {
+            config.markReconnectedDuringRead();
+          }
+          return;
+        }
+        const snapshot = config.getSnapshot();
+        if (snapshot !== null) {
+          config.followSnapshot(snapshot);
+        } else {
+          config.recoverInitial();
+        }
+      };
     }
 
     store.registerType("repository", { scope: "repository" });
@@ -8065,6 +8232,7 @@
       /** @type {AbortController | null} */
       let activePostController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let disposed = false;
       // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
       const standingAsk = createStandingAsk({ isOnline });
@@ -8119,7 +8287,6 @@
       /** @param {number} token @param {boolean} retry */
       async function postRefresh(token, retry) {
         const controller = new AbortController();
-        activeController = controller;
         activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
@@ -8153,6 +8320,9 @@
           if (disposed || token !== runToken) {
             return null;
           }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
+          }
           const answer =
             payload && typeof payload === "object"
               ? /** @type {{refresh?: string, repo_metadata?: unknown}} */ (payload)
@@ -8160,14 +8330,13 @@
           asked.answer(answer?.repo_metadata);
           return answer;
         } catch (error) {
-          asked.failed(isTransportError(error));
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
           throw error;
         } finally {
           if (activePostController === controller) {
             activePostController = null;
-          }
-          if (activeController === controller) {
-            activeController = null;
           }
         }
       }
@@ -8216,6 +8385,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         poller.cancel();
         if (activeController !== null) {
           activeController.abort();
@@ -8244,7 +8414,7 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           // Surface non-abort cold POST failures so standing clears pending and panel offers Retry.
@@ -8276,9 +8446,13 @@
         async read() {
           cancelWork();
           const token = runToken;
-          const snapshot = await fetchStatus(token);
+          let snapshot = await fetchStatus(token);
           if (disposed || token !== runToken) {
             return snapshot;
+          }
+          if (reconnectedReadToken === token) {
+            reconnectedReadToken = -1;
+            snapshot = clearNetworkErrorBackoffHold(snapshot);
           }
           lastSnapshot = snapshot;
           follow(snapshot);
@@ -8305,23 +8479,25 @@
           }
           controls?.update(env, { freshness: "refreshing" });
           // Poll until settled so explicit callers awaiting refresh() see the updated state.
-          let latest = env;
-          while (await poller.waitStep(token)) {
-            const next = await fetchStatus(token);
-            if (disposed || token !== runToken) {
-              return latest;
+          return poller.withWaitLoop(token, async () => {
+            let latest = env;
+            while (await poller.waitStep(token)) {
+              const next = await fetchStatus(token);
+              if (disposed || token !== runToken) {
+                return latest;
+              }
+              latest = /** @type {Record<string, unknown>} */ (next);
+              lastSnapshot = latest;
+              if (latest.refreshing !== true) {
+                return latest;
+              }
+              controls?.update(latest, { freshness: "refreshing" });
             }
-            latest = /** @type {Record<string, unknown>} */ (next);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
+            if (!disposed && token === runToken && latest.refreshing === true) {
+              throw new Error("Repository metadata refresh timed out.");
             }
-            controls?.update(latest, { freshness: "refreshing" });
-          }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("Repository metadata refresh timed out.");
-          }
-          return latest;
+            return latest;
+          });
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {
@@ -8377,28 +8553,28 @@
           lastSnapshot = snapshot;
           follow(snapshot);
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-            }
-            return;
-          }
-          if (!poller.isPending()) {
-            standingAsk.reconnected();
-          }
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot !== null) {
-            follow(lastSnapshot);
-          } else if (activeController === null) {
-            recoverInitialRead(source, controls, () => disposed);
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
@@ -8864,6 +9040,7 @@
       /** @type {AbortController | null} */
       let activePostController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let disposed = false;
       // The refresh this source asks for, among its asks every one a view or a reader
       // sends through it (`postRefresh`): the server's one job answers them all.
@@ -9106,7 +9283,6 @@
        */
       async function postRefresh(token, body) {
         const controller = new AbortController();
-        activeController = controller;
         activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot, body.speculative === true);
         try {
@@ -9140,6 +9316,9 @@
           if (disposed || token !== runToken) {
             return null;
           }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
+          }
           const answer =
             payload && typeof payload === "object"
               ? /** @type {{refresh?: string, contributors?: unknown}} */ (payload)
@@ -9147,14 +9326,13 @@
           asked.answer(answer?.contributors);
           return answer;
         } catch (error) {
-          asked.failed(isTransportError(error));
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
           throw error;
         } finally {
           if (activePostController === controller) {
             activePostController = null;
-          }
-          if (activeController === controller) {
-            activeController = null;
           }
         }
       }
@@ -9191,6 +9369,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         poller.cancel();
         if (activeController !== null) {
           activeController.abort();
@@ -9218,6 +9397,15 @@
           const refreshing = env.refreshing === true;
           if (targetLogin) {
             if (refreshing) {
+              if (lastSnapshot && typeof lastSnapshot === "object") {
+                const marked = {
+                  .../** @type {Record<string, unknown>} */ (lastSnapshot),
+                  refreshing: true,
+                  hold: null,
+                };
+                lastSnapshot = marked;
+                controls?.update(marked, { freshness: "refreshing" });
+              }
               poller.schedule(token);
             } else {
               const targeted = await fetchStatus(token);
@@ -9234,7 +9422,7 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           controls?.fail?.(error, {
@@ -9256,24 +9444,34 @@
         if (!targetLogin) {
           lastSnapshot = env;
           controls?.update(env, { freshness: "refreshing" });
+        } else if (lastSnapshot && typeof lastSnapshot === "object") {
+          const marked = {
+            .../** @type {Record<string, unknown>} */ (lastSnapshot),
+            refreshing: true,
+            hold: null,
+          };
+          lastSnapshot = marked;
+          controls?.update(marked, { freshness: "refreshing" });
         }
-        let latest = env;
-        while (await poller.waitStep(token)) {
-          const next = await fetchStatus(token);
-          if (disposed || token !== runToken) {
-            return latest;
+        return poller.withWaitLoop(token, async () => {
+          let latest = env;
+          while (await poller.waitStep(token)) {
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            latest = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = latest;
+            if (latest.refreshing !== true) {
+              return latest;
+            }
+            controls?.update(latest, { freshness: "refreshing" });
           }
-          latest = /** @type {Record<string, unknown>} */ (next);
-          lastSnapshot = latest;
-          if (latest.refreshing !== true) {
-            return latest;
+          if (!disposed && token === runToken && latest.refreshing === true) {
+            throw new Error("GitHub contributor refresh timed out.");
           }
-          controls?.update(latest, { freshness: "refreshing" });
-        }
-        if (!disposed && token === runToken && latest.refreshing === true) {
-          throw new Error("GitHub contributor refresh timed out.");
-        }
-        return latest;
+          return latest;
+        });
       }
 
       /**
@@ -9303,9 +9501,13 @@
         async read() {
           cancelWork();
           const token = runToken;
-          const snapshot = await fetchStatus(token);
+          let snapshot = await fetchStatus(token);
           if (disposed || token !== runToken) {
             return snapshot;
+          }
+          if (reconnectedReadToken === token) {
+            reconnectedReadToken = -1;
+            snapshot = clearNetworkErrorBackoffHold(snapshot);
           }
           lastSnapshot = snapshot;
           follow(snapshot);
@@ -9429,28 +9631,28 @@
           lastSnapshot = snapshot;
           follow(snapshot);
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-            }
-            return;
-          }
-          if (!poller.isPending()) {
-            standingAsk.reconnected();
-          }
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot !== null) {
-            follow(lastSnapshot);
-          } else if (activeController === null) {
-            recoverInitialRead(source, controls, () => disposed);
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
@@ -9799,6 +10001,7 @@
       /** @type {AbortController | null} */
       let activePostController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let disposed = false;
       // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
       const standingAsk = createStandingAsk({ isOnline });
@@ -9891,7 +10094,6 @@
        */
       async function postRefresh(token, body) {
         const controller = new AbortController();
-        activeController = controller;
         activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot, body.speculative === true);
         try {
@@ -9925,6 +10127,9 @@
           if (disposed || token !== runToken) {
             return null;
           }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
+          }
           const answer =
             payload && typeof payload === "object"
               ? /** @type {{refresh?: string, activity?: unknown}} */ (payload)
@@ -9932,14 +10137,13 @@
           asked.answer(answer?.activity);
           return answer;
         } catch (error) {
-          asked.failed(isTransportError(error));
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
           throw error;
         } finally {
           if (activePostController === controller) {
             activePostController = null;
-          }
-          if (activeController === controller) {
-            activeController = null;
           }
         }
       }
@@ -9984,6 +10188,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         poller.cancel();
         if (activeController !== null) {
           activeController.abort();
@@ -10020,6 +10225,7 @@
                 const marked = {
                   .../** @type {Record<string, unknown>} */ (lastSnapshot),
                   refreshing: true,
+                  hold: null,
                 };
                 lastSnapshot = marked;
                 controls?.update(marked, { freshness: "refreshing" });
@@ -10040,7 +10246,7 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           controls?.fail?.(error, {
@@ -10077,9 +10283,13 @@
         async read() {
           cancelWork();
           const token = runToken;
-          const snapshot = (await fetchStatus(token)).snapshot;
+          let snapshot = (await fetchStatus(token)).snapshot;
           if (disposed || token !== runToken) {
             return snapshot;
+          }
+          if (reconnectedReadToken === token) {
+            reconnectedReadToken = -1;
+            snapshot = clearNetworkErrorBackoffHold(snapshot);
           }
           lastSnapshot = snapshot;
           follow(snapshot, controls?.speculative?.() === true);
@@ -10135,31 +10345,34 @@
             const marked = {
               .../** @type {Record<string, unknown>} */ (lastSnapshot),
               refreshing: true,
+              hold: null,
             };
             lastSnapshot = marked;
             controls?.update(marked, { freshness: "refreshing" });
           }
           // Poll until settled so explicit callers awaiting refresh() see updated data.
-          let latest = env;
-          while (await poller.waitStep(token)) {
-            const fetched = await fetchStatus(token, { conditional: true });
-            if (disposed || token !== runToken) {
-              return latest;
+          return poller.withWaitLoop(token, async () => {
+            let latest = env;
+            while (await poller.waitStep(token)) {
+              const fetched = await fetchStatus(token, { conditional: true });
+              if (disposed || token !== runToken) {
+                return latest;
+              }
+              if (fetched.notModified) {
+                continue;
+              }
+              latest = /** @type {Record<string, unknown>} */ (fetched.snapshot);
+              lastSnapshot = latest;
+              if (latest.refreshing !== true) {
+                return latest;
+              }
+              controls?.update(latest, { freshness: "refreshing" });
             }
-            if (fetched.notModified) {
-              continue;
+            if (!disposed && token === runToken && latest.refreshing === true) {
+              throw new Error("GitHub activity refresh timed out.");
             }
-            latest = /** @type {Record<string, unknown>} */ (fetched.snapshot);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
-            }
-            controls?.update(latest, { freshness: "refreshing" });
-          }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("GitHub activity refresh timed out.");
-          }
-          return latest;
+            return latest;
+          });
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {
@@ -10208,28 +10421,28 @@
             trackWork(controls, startBackgroundRefresh(runToken, {}));
           }
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-            }
-            return;
-          }
-          if (!poller.isPending()) {
-            standingAsk.reconnected();
-          }
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot !== null) {
-            follow(lastSnapshot, controls?.speculative?.() === true);
-          } else if (activeController === null) {
-            recoverInitialRead(source, controls, () => disposed);
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot, controls?.speculative?.() === true),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
@@ -10284,6 +10497,7 @@
       /** @type {AbortController | null} */
       let activePageController = null;
       let runToken = 0;
+      let reconnectedReadToken = -1;
       let pageToken = 0;
       let disposed = false;
       // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
@@ -10494,6 +10708,9 @@
           if (disposed || token !== runToken) {
             return null;
           }
+          if (controller.signal.aborted) {
+            throw signalAbortError(controller.signal);
+          }
           const answer =
             payload && typeof payload === "object"
               ? /** @type {{refresh?: string, releases?: unknown}} */ (payload)
@@ -10501,7 +10718,9 @@
           asked.answer(answer?.releases);
           return answer;
         } catch (error) {
-          asked.failed(isTransportError(error));
+          if (!controller.signal.aborted) {
+            asked.failed(isTransportError(error));
+          }
           throw error;
         } finally {
           if (activePostController === controller) {
@@ -10548,6 +10767,7 @@
 
       function cancelWork() {
         runToken += 1;
+        reconnectedReadToken = -1;
         pageToken += 1;
         poller.cancel();
         if (activeController !== null) {
@@ -10590,7 +10810,7 @@
           if (hasCustomLimit) {
             if (refreshing) {
               if (lastSnapshot && typeof lastSnapshot === "object") {
-                const marked = { ...lastSnapshot, refreshing: true };
+                const marked = { ...lastSnapshot, refreshing: true, hold: null };
                 lastSnapshot = marked;
                 controls?.update(marked, { freshness: "refreshing" });
               }
@@ -10616,7 +10836,7 @@
             poller.schedule(token);
           }
         } catch (error) {
-          if (disposed || token !== runToken) {
+          if (disposed || token !== runToken || isAbortErr(error)) {
             return;
           }
           controls?.fail?.(error, {
@@ -10650,9 +10870,13 @@
       async function readOnce() {
         cancelWork();
         const token = runToken;
-        const snapshot = (await fetchPage(token, null)).snapshot;
+        let snapshot = (await fetchPage(token, null)).snapshot;
         if (disposed || token !== runToken) {
           return snapshot;
+        }
+        if (reconnectedReadToken === token) {
+          reconnectedReadToken = -1;
+          snapshot = clearNetworkErrorBackoffHold(snapshot);
         }
         if (snapshot && typeof snapshot === "object") {
           lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
@@ -10837,40 +11061,47 @@
               lastSnapshot = effectiveEnv;
               controls?.update(effectiveEnv, { freshness: "refreshing" });
             } else if (lastSnapshot && typeof lastSnapshot === "object") {
-              const marked = { ...lastSnapshot, refreshing: true };
+              const marked = { ...lastSnapshot, refreshing: true, hold: null };
               latest = marked;
               lastSnapshot = marked;
               controls?.update(marked, { freshness: "refreshing" });
             }
-            while (await poller.waitStep(token)) {
-              const fetched = await fetchPage(token, null, { conditional: true });
-              if (disposed || token !== runToken) {
-                return latest;
-              }
-              if (fetched.notModified) {
-                continue;
-              }
-              latest = /** @type {Record<string, unknown>} */ (
-                mergePreservingPaginated(lastSnapshot, fetched.snapshot)
-              );
-              lastSnapshot = latest;
-              if (latest.refreshing !== true) {
-                if (pageToken !== startPageToken) {
-                  controls?.update(latest, { freshness: "current" });
+            return await poller.withWaitLoop(token, async () => {
+              while (await poller.waitStep(token)) {
+                const fetched = await fetchPage(token, null, { conditional: true });
+                if (disposed || token !== runToken) {
+                  return latest;
                 }
-                return latest;
+                if (fetched.notModified) {
+                  continue;
+                }
+                latest = /** @type {Record<string, unknown>} */ (
+                  mergePreservingPaginated(lastSnapshot, fetched.snapshot)
+                );
+                lastSnapshot = latest;
+                if (latest.refreshing !== true) {
+                  if (pageToken !== startPageToken) {
+                    controls?.update(latest, { freshness: "current" });
+                  }
+                  return latest;
+                }
+                controls?.update(latest, { freshness: "refreshing" });
               }
-              controls?.update(latest, { freshness: "refreshing" });
-            }
-            if (!disposed && token === runToken && latest.refreshing === true) {
-              throw new Error("GitHub releases refresh timed out.");
-            }
-            if (!disposed && token === runToken && pageToken !== startPageToken) {
-              controls?.update(latest, { freshness: "current" });
-            }
-            return latest;
+              if (!disposed && token === runToken && latest.refreshing === true) {
+                throw new Error("GitHub releases refresh timed out.");
+              }
+              if (!disposed && token === runToken && pageToken !== startPageToken) {
+                controls?.update(latest, { freshness: "current" });
+              }
+              return latest;
+            });
           } catch (error) {
-            if (!disposed && token === runToken && pageToken !== startPageToken) {
+            if (
+              !disposed &&
+              token === runToken &&
+              pageToken !== startPageToken &&
+              !isAbortErr(error)
+            ) {
               controls?.fail?.(error, {
                 freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
               });
@@ -10929,28 +11160,28 @@
             trackWork(controls, startBackgroundRefresh(runToken, body));
           }
         },
-        onConnectivityChange(online, active = true) {
-          if (!online) {
-            if (activePostController !== null) {
-              activePostController.abort();
-              activePostController = null;
-              standingAsk.abandon();
-            }
-            return;
-          }
-          if (!poller.isPending()) {
-            standingAsk.reconnected();
-          }
-          lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
-          if (!active || disposed) {
-            return;
-          }
-          if (lastSnapshot !== null) {
-            follow(lastSnapshot, controls?.speculative?.() === true);
-          } else if (activeController === null) {
-            recoverInitialRead(source, controls, () => disposed);
-          }
-        },
+        onConnectivityChange: createGitHubConnectivityHandler({
+          isDisposed: () => disposed,
+          isBusy: () =>
+            activeController !== null || activePostController !== null || poller.isPending(),
+          isPollerPending: () => poller.isPending(),
+          hasActivePost: () => activePostController !== null,
+          abortActivePost: () => {
+            const controller = activePostController;
+            activePostController = null;
+            controller?.abort();
+          },
+          standingAsk,
+          clearSnapshotBackoff: () => {
+            lastSnapshot = clearNetworkErrorBackoffHold(lastSnapshot);
+          },
+          getSnapshot: () => lastSnapshot,
+          followSnapshot: (snapshot) => follow(snapshot, controls?.speculative?.() === true),
+          recoverInitial: () => recoverInitialRead(source, controls, () => disposed),
+          markReconnectedDuringRead: () => {
+            reconnectedReadToken = runToken;
+          },
+        }),
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();

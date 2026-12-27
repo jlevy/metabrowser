@@ -11,18 +11,23 @@ same recorded server and clock, in a transcript of its own so that each stays sh
 enough to review. The server can be on the reader’s own machine, and then answers
 throughout, or on another one, and then its requests fail while the connection is gone.
 
-An ask on its way as the connection goes is given up, nothing is sent while it is gone,
-and the ask is sent once when it is back.
-The lookup a contributor’s own page lost is still its first, which no hold stops.
-So is one that got no answer, once for each time the connection comes back.
-A reader’s press on its way ends `aborted`, with no failure said and nothing sent in its
-place.
-A connection that comes back passes no hold: a failed job’s backoff is waited out,
-on a contributor’s own page as elsewhere, and asked at when it lifts.
-Where the lift and the connection come in the same instant, one ask is answered: the
-read a lift is owed can take the place of the ask the connection sent, which is then
-given up and sent again after the read.
-A job the connection was lost under is followed to its end, and nothing is asked.
+An ask on its way as the connection goes is given up without poisoning the projection to
+`failed`, nothing is sent while it is gone, and the ask is sent once when it is back.
+The lookup a contributor’s own page lost (aborted or answered with a transport error) is
+still its first, which a non-rate-limit hold does not stop.
+So is one that got no answer, once for each time the connection comes back, showing work
+in flight while the retry is on the wire and clearing any prior failure if a 409 carries
+no envelope.
+A reader’s press on its way ends `aborted`, with no failure said and nothing
+sent in its place, and never resets an answered contributor page back to a first lookup.
+A connection that comes back clears a `network_error` backoff hold
+(`clearNetworkErrorBackoffHold`) and passes no other hold: a non-network failed job’s
+backoff is waited out, on a contributor’s own page as elsewhere, and asked at when it
+lifts. Where the lift and the connection come in the same instant, one ask is answered:
+an in-flight read finishes before asking, and a read a lift is owed can take the place
+of an ask the connection sent first.
+A job the connection was lost under, or one a contributor’s own page started before the
+reader left and returned, is followed to its end, and nothing is asked.
 
 ```console
 $ node tests/dom/github-refresh-hold-lift-session.js reconnects
@@ -39,6 +44,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "lost": [
         "15:00:00 given up POST /api/plugin/github/repo-metadata-refresh {}: AbortError"
       ],
+      "lostWork": "idle",
+      "lostError": false,
       "hourLater": [],
       "back": [
         "16:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
@@ -102,11 +109,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "first": "the lift",
       "asked": [
         "15:03:00 GET /api/plugin/github/repo-metadata -> takes 1 s",
-        "15:03:00 POST /api/plugin/github/repo-metadata-refresh {} -> takes 1 s",
         "15:03:01 answered GET /api/plugin/github/repo-metadata",
-        "15:03:01 answered POST /api/plugin/github/repo-metadata-refresh {} -> started",
-        "15:03:01 GET /api/plugin/github/repo-metadata -> takes 1 s",
-        "15:03:02 answered GET /api/plugin/github/repo-metadata"
+        "15:03:01 POST /api/plugin/github/repo-metadata-refresh {} -> takes 1 s",
+        "15:03:02 answered POST /api/plugin/github/repo-metadata-refresh {} -> started",
+        "15:03:02 GET /api/plugin/github/repo-metadata -> takes 1 s",
+        "15:03:03 answered GET /api/plugin/github/repo-metadata"
       ],
       "work": "idle",
       "armed": []
@@ -172,6 +179,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "lost": [
         "15:00:00 given up POST /api/plugin/github/activity-refresh {}: AbortError"
       ],
+      "lostWork": "idle",
+      "lostError": false,
       "hourLater": [],
       "back": [
         "16:00:00 POST /api/plugin/github/activity-refresh {} -> started",
@@ -235,11 +244,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "first": "the lift",
       "asked": [
         "15:03:00 GET /api/plugin/github/activity -> takes 1 s",
-        "15:03:00 POST /api/plugin/github/activity-refresh {} -> takes 1 s",
         "15:03:01 answered GET /api/plugin/github/activity",
-        "15:03:01 answered POST /api/plugin/github/activity-refresh {} -> started",
-        "15:03:01 GET /api/plugin/github/activity -> takes 1 s",
-        "15:03:02 answered GET /api/plugin/github/activity"
+        "15:03:01 POST /api/plugin/github/activity-refresh {} -> takes 1 s",
+        "15:03:02 answered POST /api/plugin/github/activity-refresh {} -> started",
+        "15:03:02 GET /api/plugin/github/activity -> takes 1 s",
+        "15:03:03 answered GET /api/plugin/github/activity"
       ],
       "work": "idle",
       "armed": []
@@ -305,6 +314,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "lost": [
         "15:00:00 given up POST /api/plugin/github/releases-refresh {}: AbortError"
       ],
+      "lostWork": "idle",
+      "lostError": false,
       "hourLater": [],
       "back": [
         "16:00:00 POST /api/plugin/github/releases-refresh {} -> started",
@@ -368,11 +379,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "first": "the lift",
       "asked": [
         "15:03:00 GET /api/plugin/github/releases -> takes 1 s",
-        "15:03:00 POST /api/plugin/github/releases-refresh {} -> takes 1 s",
         "15:03:01 answered GET /api/plugin/github/releases",
-        "15:03:01 answered POST /api/plugin/github/releases-refresh {} -> started",
-        "15:03:01 GET /api/plugin/github/releases -> takes 1 s",
-        "15:03:02 answered GET /api/plugin/github/releases"
+        "15:03:01 POST /api/plugin/github/releases-refresh {} -> takes 1 s",
+        "15:03:02 answered POST /api/plugin/github/releases-refresh {} -> started",
+        "15:03:02 GET /api/plugin/github/releases -> takes 1 s",
+        "15:03:03 answered GET /api/plugin/github/releases"
       ],
       "work": "idle",
       "armed": []
@@ -438,6 +449,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "lost": [
         "15:00:00 given up POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true}: AbortError"
       ],
+      "lostWork": "idle",
+      "lostError": false,
       "hourLater": [],
       "back": [
         "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
@@ -501,11 +514,11 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "first": "the lift",
       "asked": [
         "15:03:00 GET /api/plugin/github/contributors -> takes 1 s",
-        "15:03:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> takes 1 s",
         "15:03:01 answered GET /api/plugin/github/contributors",
-        "15:03:01 answered POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
-        "15:03:01 GET /api/plugin/github/contributors -> takes 1 s",
-        "15:03:02 answered GET /api/plugin/github/contributors"
+        "15:03:01 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> takes 1 s",
+        "15:03:02 answered POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+        "15:03:02 GET /api/plugin/github/contributors -> takes 1 s",
+        "15:03:03 answered GET /api/plugin/github/contributors"
       ],
       "work": "idle",
       "armed": []
@@ -571,6 +584,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       "lost": [
         "15:00:00 given up POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true}: AbortError"
       ],
+      "lostWork": "held",
+      "lostError": false,
       "hourLater": [],
       "back": [
         "16:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
@@ -690,6 +705,89 @@ $ node tests/dom/github-refresh-hold-lift-session.js reconnects
       },
       "work": "idle",
       "armed": []
+    },
+    {
+      "story": "a contributor's own page resumes following a running job when a reader returns",
+      "name": "github-contributors",
+      "login": "octocat",
+      "whileRunning": "in_flight",
+      "markedRefreshing": true,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/contributors -> takes 1 s",
+        "15:00:01 answered GET /api/plugin/github/contributors",
+        "15:00:01 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> takes 1 s",
+        "15:00:02 answered POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+        "15:00:02 GET /api/plugin/github/contributors -> takes 1 s"
+      ],
+      "left": [
+        "15:00:02 given up GET /api/plugin/github/contributors: AbortError"
+      ],
+      "returned": [
+        "15:00:05 GET /api/plugin/github/contributors -> running",
+        "15:00:05 GET /api/plugin/github/contributors"
+      ],
+      "work": "idle",
+      "stale": false
+    },
+    {
+      "story": "a contributor's own unanswered first lookup retries through a hold on reconnect and return",
+      "name": "github-contributors",
+      "login": "octocat",
+      "openedReconnect": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> 503"
+      ],
+      "back": [
+        "15:01:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+        "15:01:00 GET /api/plugin/github/contributors"
+      ],
+      "openedRemount": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> 503"
+      ],
+      "returned": [
+        "15:01:00 GET /api/plugin/github/contributors",
+        "15:01:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+        "15:01:00 GET /api/plugin/github/contributors"
+      ]
+    },
+    {
+      "story": "an aborted or unanswered Retry on a contributor's own page still waits out a standing backoff",
+      "name": "github-contributors",
+      "login": "octocat",
+      "ended": "aborted",
+      "abortedRetry": [
+        "15:01:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true} -> never answered",
+        "15:01:00 given up POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true}: AbortError"
+      ],
+      "afterReconnect": [],
+      "liftedAfterReconnect": [
+        "15:03:00 GET /api/plugin/github/contributors",
+        "15:03:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+        "15:03:00 GET /api/plugin/github/contributors"
+      ],
+      "failedRetry": [
+        "15:01:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true} -> 503"
+      ],
+      "afterReturn": [
+        "15:01:30 GET /api/plugin/github/contributors"
+      ],
+      "liftedAfterReturn": [
+        "15:03:00 GET /api/plugin/github/contributors",
+        "15:03:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+        "15:03:00 GET /api/plugin/github/contributors"
+      ]
+    },
+    {
+      "story": "a retry on reconnect or return shows work in flight and clears a prior failure",
+      "name": "repo-metadata",
+      "failedWork": "failed",
+      "onReconnectWork": "in_flight",
+      "onReconnectFreshness": "refreshing",
+      "onReturnWork": "in_flight",
+      "onReturnFreshness": "refreshing",
+      "after409Work": "idle",
+      "after409Error": false
     }
   ]
 }

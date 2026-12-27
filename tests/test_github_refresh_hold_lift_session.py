@@ -632,9 +632,12 @@ def test_an_ask_the_connection_took_with_it_is_sent_once_it_is_back(
         reconnects, "an ask the connection took with it is sent once it is back"
     ):
         (own,) = _posts(entry["sent"])
-        # It is given up as the connection goes, and nothing is sent while it is gone.
+        # It is given up as the connection goes, without poisoning the projection to failed,
+        # and nothing is sent while it is gone.
         (given_up,) = entry["lost"]
         assert "given up POST" in given_up and given_up.endswith(": AbortError"), entry
+        assert entry["lostWork"] == ("held" if entry["login"] else "idle"), entry
+        assert entry["lostError"] is False, entry
         assert entry["hourLater"] == [], entry
         # A contributor's own page is held here, as its first lookup goes whatever the hold.
         (again,) = _posts(entry["back"])
@@ -704,6 +707,64 @@ def test_a_job_the_connection_was_lost_under_is_followed_to_its_end(
         assert answered.endswith("-> started") and "-> running" not in str(entry["opened"]), entry
         assert entry["gone"]["asks"] == entry["back"]["asks"] == 0 < entry["back"]["reads"], entry
         assert entry["work"] == "idle" and entry["armed"] == [], entry
+
+
+def test_a_contributors_own_page_resumes_following_a_running_job_on_return(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "a contributor's own page resumes following a running job when a reader returns",
+    )
+    assert entry["whileRunning"] == "in_flight" and entry["markedRefreshing"] is True, entry
+    # Leaving cancels the poll; returning resumes polling without sending a second POST.
+    assert _posts(entry["returned"]) == [] and len(_gets(entry["returned"])) >= 1, entry
+    assert entry["work"] == "idle" and entry["stale"] is False, entry
+
+
+def test_a_contributors_own_unanswered_first_lookup_retries_through_a_hold(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "a contributor's own unanswered first lookup retries through a hold on reconnect and return",
+    )
+    assert _answers(entry["openedReconnect"]) == ["503"], entry
+    assert _answers(entry["back"]) == ["started"], entry
+    assert _body(_posts(entry["back"])[0]) == {"logins": ["octocat"], "selected": True}, entry
+    assert _answers(entry["openedRemount"]) == ["503"], entry
+    assert _answers(entry["returned"]) == ["started"], entry
+    assert _body(_posts(entry["returned"])[0]) == {"logins": ["octocat"], "selected": True}, entry
+
+
+def test_aborted_or_unanswered_retry_on_contributors_page_waits_out_backoff(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "an aborted or unanswered Retry on a contributor's own page still waits out a standing backoff",
+    )
+    assert entry["ended"] == "aborted" and entry["afterReconnect"] == [], entry
+    assert _answers(entry["liftedAfterReconnect"]) == ["started"], entry
+    assert _answers(entry["failedRetry"]) == ["503"], entry
+    assert _posts(entry["afterReturn"]) == [], entry
+    assert _answers(entry["liftedAfterReturn"]) == ["started"], entry
+
+
+def test_retry_on_reconnect_or_return_shows_work_in_flight_and_clears_prior_failure(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "a retry on reconnect or return shows work in flight and clears a prior failure",
+    )
+    assert entry["failedWork"] == "failed", entry
+    assert (entry["onReconnectWork"], entry["onReconnectFreshness"]) == (
+        "in_flight",
+        "refreshing",
+    ), entry
+    assert (entry["onReturnWork"], entry["onReturnFreshness"]) == ("in_flight", "refreshing"), entry
+    assert entry["after409Work"] == "idle" and entry["after409Error"] is False, entry
 
 
 def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(

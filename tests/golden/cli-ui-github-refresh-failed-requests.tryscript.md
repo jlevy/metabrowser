@@ -1048,9 +1048,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ],
       "shown": [
         "in_flight",
-        "idle",
         "held",
-        "failed"
+        "failed",
+        "idle"
       ]
     },
     {
@@ -1155,9 +1155,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       ],
       "shown": [
         "in_flight",
-        "idle",
         "held",
-        "failed"
+        "failed",
+        "idle"
       ]
     },
     {
