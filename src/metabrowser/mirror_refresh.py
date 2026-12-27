@@ -1752,6 +1752,9 @@ class StoreSession:
     async def _after_fetch(self, outcome: str) -> None:
         """A refresh ended with *outcome*, this process's or one it followed."""
 
+    def _finish_fetch(self, outcome: str) -> None:
+        """Record a refresh's completion synchronously as the job exits (no awaits after)."""
+
     def _beside_refreshing(self) -> bool:
         """Whether data served beside the store is refreshing, which is never quiet."""
 
@@ -2323,6 +2326,11 @@ class StoreSession:
             self._coordinator.start(
                 self._elsewhere_key, partial(self._follow, result, baseline), network=False
             )
+        else:
+            # Recorded synchronously as the job's final step (no await after this) so
+            # no caller that joins a still-running job can capture a post-increment
+            # counter and then miss the completion edge.
+            self._finish_fetch(result.outcome)
 
     async def _read_baseline(self) -> RecordedFreshness | None:
         try:
@@ -2375,6 +2383,7 @@ class StoreSession:
         await self._after_fetch(outcome)
         if ended and self._last_result is busy:
             self._last_result = None
+        self._finish_fetch(outcome)
 
 
 class MirrorSession(StoreSession):
@@ -2854,13 +2863,16 @@ class MirrorSession(StoreSession):
             log.exception("refreshing the data served beside the mirror failed")
         finally:
             self._background_pulls.discard(key)
-        if outcome is not None:
-            self._record_pull_job_outcome(key, outcome)
         try:
             # Its fetch moves the pull request's head, which a pin served under it follows.
             await self.observe()
         except Exception:
             log.warning("could not observe the mirror after a refresh", exc_info=True)
+        # Recorded synchronously as the job's final step (no await after this) so a
+        # caller joining while ``observe()`` runs cannot capture a post-increment
+        # generation and miss this job's failure outcome.
+        if outcome is not None:
+            self._record_pull_job_outcome(key, outcome)
 
     def _pull_job_generation(self, key: str) -> int:
         recorded = self._pull_job_outcomes.get(key)
@@ -2887,7 +2899,7 @@ class MirrorSession(StoreSession):
         return None
 
     async def _after_fetch(self, outcome: str) -> None:
-        """Serve a waiting URL selection if the fetch brought it, and count the fetch.
+        """Serve a waiting URL selection if the fetch brought it.
 
         A fetch that did not run (*outcome* is not a fetched one) says nothing about the
         selection, so it stays waiting as ``fetch_failed`` for the next refresh.
@@ -2902,10 +2914,13 @@ class MirrorSession(StoreSession):
         except Exception:
             self._selection_state = "not_found"
             log.warning("could not open the requested selection after a refresh", exc_info=True)
-        finally:
-            self._fetches_ran += int(ran)
-            self._last_fetch_outcome = outcome
-            self._refreshes_ended += 1
+
+    def _finish_fetch(self, outcome: str) -> None:
+        """Count the ended refresh synchronously as the job exits, after ``observe()``."""
+
+        self._fetches_ran += int(outcome in _FETCHED_OUTCOMES)
+        self._last_fetch_outcome = outcome
+        self._refreshes_ended += 1
 
     async def _open_pending_selection(self) -> None:
         """After the fetch a URL selection waited for: serve it, or say it is not there.
@@ -3109,11 +3124,13 @@ class MirrorSession(StoreSession):
         self._link_misses.pop(key, None)
 
     def link_miss_pending(self, key: Hashable) -> bool:
-        """Whether a recorded link miss is still waiting on a running pull-request job."""
+        """Whether a recorded link miss is still waiting on its mirror or pull-request job."""
 
         seen = self._link_misses.get(key)
         if seen is None:
             return False
+        if self.refreshing() and seen.refreshes_ended == self._refreshes_ended:
+            return True
         return any(self._coordinator.running(job) for job in seen.pull_jobs)
 
     def link_miss_fetch_failed(self, key: Hashable) -> str | None:
