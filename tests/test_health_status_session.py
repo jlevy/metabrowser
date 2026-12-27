@@ -378,6 +378,7 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
     assert compact["chipValues"] == ["api", "git_sync", "local"]
     assert compact["chipLabels"] == ["API", "Git Sync", "Local"]
     assert compact["summaryIsCompactGrid"] is True
+    assert compact["summaryCoversNodeReused"] is True
     assert [s["label"] for s in compact["summaryStats"]] == [
         "Records",
         "Spans",
@@ -386,6 +387,13 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
     ]
     assert compact["summaryStats"][2]["zero"] == "false"
     assert compact["summaryStats"][3]["tip"] == "From 2026-12-25 10:00:00 UTC"
+    assert compact["summaryStatsAfterInPlaceRefresh"][2] == {
+        "label": "Unfinished",
+        "value": "0",
+        "zero": "true",
+        "tip": None,
+    }
+    assert compact["summaryStatsAfterInPlaceRefresh"][3]["tip"] == "From 2026-12-25 10:00:00 UTC"
     assert [s["label"] for s in compact["summaryStatsZeroUnfinished"]] == [
         "Records",
         "Spans",
@@ -404,19 +412,47 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
     assert compact["categoriesAfterFinalToggle"] == ["api", "git_sync", "local"]
     assert compact["compactRequests"] == [
         {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
+        {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
         {"route": "timeline", "params": {"order": "newest", "traffic": "api", "limit": "40"}},
         {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
         {"route": "timeline", "params": {"order": "newest", "filter": "all", "limit": "40"}},
     ]
 
-    # Full-page Event Log renames Outcome -> Status with human-readable labels.
+    # Full-page Event Log renames Outcome -> Status with distinct Never completed and In progress chips.
     assert step["fullStatusChips"] == {
         "label": "Status",
-        "options": ["Succeeded", "Failed", "Timed out", "Cancelled", "Abandoned", "In progress"],
+        "values": [
+            "ok",
+            "failed",
+            "timeout",
+            "cancelled",
+            "abandoned",
+            "never_completed",
+            "in_progress",
+        ],
+        "options": [
+            "Succeeded",
+            "Failed",
+            "Timed out",
+            "Cancelled",
+            "Abandoned",
+            "Never completed",
+            "In progress",
+        ],
     }
 
     assert step["liveRequests"] == [
         {"route": "errors", "params": {"filter": "network", "limit": "40"}},
+        {"route": "slowest", "params": {"filter": "network", "limit": "40"}},
+        {
+            "route": "slowest",
+            "params": {"outcome": "in_progress", "filter": "network", "limit": "40"},
+        },
+        {"route": "slowest", "params": {"filter": "network", "limit": "40"}},
+        {
+            "route": "slowest",
+            "params": {"outcome": "never_completed", "filter": "network", "limit": "40"},
+        },
         {"route": "slowest", "params": {"filter": "network", "limit": "40"}},
         {"route": "slowest", "params": {"kind": "probe", "filter": "network", "limit": "40"}},
         {"route": "slowest", "params": {"kind": "probe", "filter": "all", "limit": "40"}},
@@ -492,8 +528,12 @@ def test_full_logs_overlay_tracks_lazy_tab_click_and_keyboard_navigation(
         {"action": "setView", "view": "timeline"},
         {"action": "setView", "view": "latency"},
         {"action": "setView", "view": "kinds"},
+        {"action": "mount", "view": "timeline"},
+        {"action": "popoverSetCategories", "categories": ["api", "git_sync", "local"]},
     ]
     assert step["selectedAfterKeys"] == ["By kind"]
+    assert step["popoverCategoriesInitial"] == ["api", "git_sync"]
+    assert step["popoverCategoriesAfterOverlaySync"] == ["api", "git_sync", "local"]
 
 
 def test_stack_page_honors_manual_offline_in_header_and_health_provider() -> None:

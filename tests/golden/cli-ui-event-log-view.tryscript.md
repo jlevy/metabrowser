@@ -70,6 +70,7 @@ $ node tests/dom/event-log-view-session.js
       "Timed out",
       "Cancelled",
       "Abandoned",
+      "Never completed",
       "In progress"
     ],
     "minimum choices": [

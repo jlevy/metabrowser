@@ -662,6 +662,145 @@ def test_classify_traffic_and_multi_category_live_view_filtering(
         sink.close()
 
 
+def test_activity_meter_honors_explicit_traffic_service_and_excludes_cancelled_from_errors() -> (
+    None
+):
+    """A4: ``ActivityMeter`` honors explicit ``attrs["traffic"]`` / ``attrs["service"]``
+    on non-subprocess spans (matching ``classify_traffic``), never double-counts untagged
+    ``RefreshCoordinator`` parent jobs, and excludes ``cancelled``/``abandoned`` from Red
+    Errors across every traffic category."""
+
+    now = [300.0]
+    event_log.reset_activity_meter(clock=lambda: now[0])
+
+    # Non-subprocess API spans carrying explicit service/traffic attrs MUST meter in API.
+    with event_log.span("job", "linear.issues.fetch", attrs={"service": "linear"}) as linear_span:
+        during = event_log.activity_snapshot()
+        assert during["in_flight"]["api"] == 1
+        assert "linear.issues.fetch" in during["in_flight"]["names"]
+        linear_span.set(response_body_bytes=400, request_bytes=60)
+
+    with event_log.span("job", "forgejo.api", attrs={"traffic": "api"}) as forgejo_span:
+        forgejo_span.set(response_body_bytes=120)
+
+    with event_log.span("request", "GET /custom", attrs={"traffic": "api"}) as custom_req:
+        custom_req.set(response_body_bytes=80)
+
+    # Untagged RefreshCoordinator parent job wrapping gh api MUST NOT double-count API.
+    with (
+        event_log.span(
+            "job",
+            "pull_prefetch._run",
+            attrs={"key": "demo:prefetch", "network": True},
+        ),
+        event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}),
+    ):
+        pass
+
+    after_ok = event_log.activity_snapshot()
+    # 3 explicit API spans + 1 gh api subprocess = 4 API ok (parent job not double-counted).
+    assert after_ok["buckets"][-1] == [4, 0, 0, 0, 600, 60]
+
+    # Cancelled and abandoned spans across api, git_sync, link, and local NEVER count as Red Errors.
+    now[0] = 305.0
+    for outcome in ("cancelled", "abandoned"):
+        with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
+            sp.end(outcome)
+        with event_log.span("subprocess", "git fetch", attrs={"args": ["fetch", "origin"]}) as sp:
+            sp.end(outcome)
+        with event_log.span("probe", "probe api.github.com:443") as sp:
+            sp.end(outcome)
+        with event_log.span("request", "GET /api/tree") as sp:
+            sp.end(outcome)
+
+    after_quiet = event_log.activity_snapshot()
+    # bucket[2] (Red Errors) MUST be 0; only the 2 quiet local requests accrue in bucket[3].
+    assert after_quiet["buckets"][-1] == [0, 0, 0, 2, 0, 0]
+
+    # Actual failures (failed, timeout, never_completed) still surface in Red Errors.
+    now[0] = 310.0
+    for outcome in ("failed", "timeout", "never_completed"):
+        with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
+            sp.end(outcome)
+    after_err = event_log.activity_snapshot()
+    assert after_err["buckets"][-1][2] == 3
+
+
+def test_live_views_in_progress_vs_never_completed_and_early_failed_refresh_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A1 & A6 live route verification: ``outcome=in_progress`` vs ``outcome=never_completed``
+    are disjoint on ``/api/event-log/view/timeline``, and in-flight/early-failed remote
+    refresh jobs stay visible under ``traffic=api`` / ``traffic=git_sync``."""
+
+    root = tmp_path / "folder"
+    root.mkdir()
+    state, directory = _state_dir(tmp_path)
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(state))
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+
+    sink = event_log.EventLog(directory, state)
+    try:
+        with event_log.installed(sink), TestClient(server.app) as client:
+            event_log.report(
+                "end",
+                "fetch /api/plugin/github/pulls",
+                client="page1-1",
+                dur_ms=4000.0,
+                outcome="never_completed",
+                attrs={"path": "/pull/7"},
+            )
+            with event_log.span(
+                "job",
+                "mirror_refresh.StoreSession._refresh_job",
+                attrs={"key": "demo:mirror", "network": False},
+            ) as early_fail:
+                early_fail.end("failed", error="offline")
+
+            live_api = event_log.begin(
+                "job",
+                "pull_prefetch._run",
+                attrs={"key": "demo:prefetch", "network": True},
+            )
+            try:
+                in_prog = client.get("/api/event-log/view/timeline?filter=all&outcome=in_progress")
+                assert in_prog.status_code == 200
+                in_prog_rows = in_prog.json()["rows"]
+                assert [r["name"] for r in in_prog_rows] == ["pull_prefetch._run"]
+                assert in_prog_rows[0]["outcome"] is None
+                assert in_prog_rows[0]["traffic"] == "api"
+
+                never = client.get(
+                    "/api/event-log/view/timeline?filter=all&outcome=never_completed"
+                )
+                assert never.status_code == 200
+                never_rows = never.json()["rows"]
+                assert [r["name"] for r in never_rows] == ["fetch /api/plugin/github/pulls"]
+                assert never_rows[0]["outcome"] == "never_completed"
+
+                api_rows = client.get("/api/event-log/view/timeline?traffic=api").json()["rows"]
+                assert any(
+                    r["name"] == "pull_prefetch._run" and r["traffic"] == "api" for r in api_rows
+                )
+                git_rows = client.get("/api/event-log/view/timeline?traffic=git_sync").json()[
+                    "rows"
+                ]
+                assert any(
+                    r["name"] == "mirror_refresh.StoreSession._refresh_job"
+                    and r["traffic"] == "git_sync"
+                    for r in git_rows
+                )
+                local_rows = client.get("/api/event-log/view/timeline?traffic=local").json()["rows"]
+                assert not any(
+                    r["name"] in {"pull_prefetch._run", "mirror_refresh.StoreSession._refresh_job"}
+                    for r in local_rows
+                )
+            finally:
+                live_api.end("ok")
+    finally:
+        sink.close()
+
+
 # ── R9 Probe Telemetry (StoreSession, ServedPull, ListProbe) ─────
 
 

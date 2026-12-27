@@ -328,8 +328,9 @@ async def api_event_log(request: Request) -> JSONResponse:
 
 # The outcomes a failure summary counts: work that failed or gave up. ``abandoned`` (a
 # server that stopped) and ``cancelled`` (a client that left) are not failures of the
-# work.
-FAILURE_OUTCOMES: Final = ("failed", "timeout", "never_completed")
+# work. Defined once in :mod:`metabrowser.event_log` so ``ActivityMeter`` and failure
+# views agree by construction.
+FAILURE_OUTCOMES: Final = event_log.FAILURE_OUTCOMES
 # The most segments a summary reads: every segment the directory can hold at
 # event_log.MAX_TOTAL_BYTES, segments of event_log.MAX_FILE_BYTES each.
 _MAX_SEGMENTS: Final = event_log.MAX_TOTAL_BYTES // event_log.MAX_FILE_BYTES

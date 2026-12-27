@@ -1592,8 +1592,9 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
 
   // 2. Verify live event-log minibrowser (builtin_plugins/event_log/event-log-views.js)
   //    in BOTH compact popover mode (3 color-coded category chips, no raw Kind/Status bar,
-  //    semantic traffic row badges, omitted "ok", fixed 4-column summary strip) AND full
-  //    engineering mode (Status labels: Succeeded/Failed/Timed out/Cancelled/Abandoned/In progress).
+  //    semantic traffic row badges, omitted "ok", fixed 4-column summary strip updated in
+  //    place) AND full engineering mode (Status labels: Succeeded/Failed/Timed out/
+  //    Cancelled/Abandoned/Never completed/In progress).
   const eventDoc = createTestDocument();
   const prevDoc = globalThis.document;
   globalThis.document = eventDoc;
@@ -1754,7 +1755,15 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
           started: "2026-12-25T10:00:00.000Z",
           extent_ms: 500,
           kinds: ["probe", "job", "subprocess"],
-          outcomes: ["ok", "failed", "timeout", "cancelled", "abandoned", "never_completed"],
+          outcomes: [
+            "ok",
+            "failed",
+            "timeout",
+            "cancelled",
+            "abandoned",
+            "never_completed",
+            "in_progress",
+          ],
           traffic: ["api", "git_sync", "local", "link"],
           edges_ms: [10, 100],
         },
@@ -1792,12 +1801,28 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       zero: cell.querySelector(".event-log-stat-value")?.dataset.zero ?? null,
       tip: cell.dataset.tipText ?? null,
     }));
+    // A10: silentRefresh updates the 4-column compact summary strip in place so Covers DOM
+    // identity (and any active pointer tooltip) is never dropped during live ticks.
+    const coversCellBefore = compactHost.querySelectorAll(".event-log-stat")[3] ?? null;
     const compactRowsBefore = compactHost.querySelectorAll(".event-log-row").map((row) => ({
       key: row.getAttribute("data-key"),
       badge: row.querySelector(".event-log-kind")?.textContent,
       traffic: row.querySelector(".event-log-kind")?.dataset.traffic,
       outcome: row.querySelector(".event-log-outcome")?.textContent,
     }));
+    compactHandle.refresh();
+    await settle();
+    const coversCellAfter = compactHost.querySelectorAll(".event-log-stat")[3] ?? null;
+    const summaryCoversNodeReused =
+      coversCellBefore !== null && coversCellBefore === coversCellAfter;
+    const summaryStatsAfterInPlaceRefresh = compactHost
+      .querySelectorAll(".event-log-stat")
+      .map((cell) => ({
+        label: cell.querySelector(".event-log-stat-label")?.textContent,
+        value: cell.querySelector(".event-log-stat-value")?.textContent,
+        zero: cell.querySelector(".event-log-stat-value")?.dataset.zero ?? null,
+        tip: cell.dataset.tipText ?? null,
+      }));
     // Toggle Git Sync off -> isolates API (`traffic=api`).
     boundHandlers.get(compactBar).onChange("event-log-traffic", "git_sync", "many");
     await settle();
@@ -1821,7 +1846,9 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       chipValues: compactTrafficSpec?.options?.map((o) => o.value) ?? [],
       chipLabels: compactTrafficSpec?.options?.map((o) => o.label) ?? [],
       summaryIsCompactGrid: compactHost.querySelector(".event-log-summary-compact") !== null,
+      summaryCoversNodeReused,
       summaryStats,
+      summaryStatsAfterInPlaceRefresh,
       summaryStatsZeroUnfinished,
       compactRowsBefore,
       categoriesAfterFinalToggle: compactHandle.getCategories(),
@@ -1887,7 +1914,15 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
               unfinished: 0,
               extent_ms: 500,
               kinds: ["probe"],
-              outcomes: ["ok", "failed", "timeout", "cancelled", "abandoned", "never_completed"],
+              outcomes: [
+                "ok",
+                "failed",
+                "timeout",
+                "cancelled",
+                "abandoned",
+                "never_completed",
+                "in_progress",
+              ],
               edges_ms: [10, 100],
             },
             items: [],
@@ -1909,11 +1944,22 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     const statusSpec = drawnFilterSpecs.get("event-log-outcome");
     fullStatusChips = {
       label: statusSpec?.label ?? null,
+      values: statusSpec?.options?.map((o) => o.value) ?? [],
       options: statusSpec?.options?.map((o) => o.label) ?? [],
     };
+    // A1: clicking "In progress" queries outcome=in_progress (NOT never_completed),
+    // and clicking "Never completed" queries outcome=never_completed.
+    const filtersHost = host.querySelector(".event-log-filters");
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "in_progress", "many");
+    await settle();
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "in_progress", "many");
+    await settle();
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "never_completed", "many");
+    await settle();
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "never_completed", "many");
+    await settle();
     // Pick a Kind filter on Latency, enable Local chip (API + Git Sync + Local = all), and
     // switch to Timeline: shared filters must survive re-mounts (regression guard for acquireShared).
-    const filtersHost = host.querySelector(".event-log-filters");
     boundHandlers.get(filtersHost).onChange("event-log-kind", "probe", "many");
     await settle();
     const fullBar = host.querySelector(".event-log-live-bar");
@@ -2298,6 +2344,8 @@ async function stepFullOverlayTabRaceAndKeys() {
 
   let resolvePlugin = null;
   const fullEvents = [];
+  let popoverMiniCategories = [];
+  let fullMiniCallbacks = null;
   const monitor = ctx.MetabrowserHealthStatus.createHealthMonitor({
     fetch: async () =>
       makeFakeResponse(200, {
@@ -2330,17 +2378,44 @@ async function stepFullOverlayTabRaceAndKeys() {
         resolvePlugin = () =>
           resolve({
             mountLiveMinibrowser(_container, options) {
-              fullEvents.push({ action: "mount", view: options?.view });
+              const isCompact = options?.compact === true;
               let view = options?.view ?? "timeline";
+              let categories = [...(options?.categories ?? ["api", "git_sync"])];
+              let filter = options?.filter ?? "network";
+              if (isCompact) {
+                popoverMiniCategories = [...categories];
+              } else {
+                fullEvents.push({ action: "mount", view: options?.view });
+                fullMiniCallbacks = options ?? null;
+              }
               return {
-                refresh() {},
+                refresh() {
+                  if (isCompact) {
+                    fullEvents.push({ action: "popoverRefresh", categories: [...categories] });
+                  }
+                },
                 setView(nextView) {
                   view = nextView;
-                  fullEvents.push({ action: "setView", view });
+                  if (!isCompact) {
+                    fullEvents.push({ action: "setView", view });
+                  }
                 },
-                setFilter() {},
+                setCategories(nextCategories) {
+                  categories = [...nextCategories];
+                  if (isCompact) {
+                    popoverMiniCategories = [...categories];
+                    fullEvents.push({
+                      action: "popoverSetCategories",
+                      categories: [...categories],
+                    });
+                  }
+                },
+                getCategories: () => [...categories],
+                setFilter(nextFilter) {
+                  filter = nextFilter;
+                },
                 getView: () => view,
-                getFilter: () => options?.filter ?? "network",
+                getFilter: () => filter,
                 dispose() {},
               };
             },
@@ -2370,6 +2445,22 @@ async function stepFullOverlayTabRaceAndKeys() {
     .map((b) => b.textContent);
 
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
+
+  // A3: Mount popover minibrowser, open full logs, change categories in full logs
+  // (including filter mode -> "all"), close full logs, and reopen popover: mounted
+  // popover minibrowser MUST sync its categories back to ["api", "git_sync", "local"].
+  controller.open("timeline");
+  await settle();
+  const popoverCategoriesInitial = [...popoverMiniCategories];
+  controller.panel.querySelector(".network-status-full-btn").click();
+  await settle();
+  fullMiniCallbacks?.onCategoriesChange?.(["api", "git_sync", "local"]);
+  fullMiniCallbacks?.onFilterChange?.("all");
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  controller.open("timeline");
+  await settle();
+  const popoverCategoriesAfterOverlaySync = [...popoverMiniCategories];
+
   controller.dispose();
   monitor.dispose();
 
@@ -2377,6 +2468,8 @@ async function stepFullOverlayTabRaceAndKeys() {
     step: "openFullLogsOverlay tracks tab selection during lazy load and supports tablist keyboard navigation",
     fullEvents,
     selectedAfterKeys,
+    popoverCategoriesInitial,
+    popoverCategoriesAfterOverlaySync,
   };
 }
 

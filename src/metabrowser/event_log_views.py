@@ -42,7 +42,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
@@ -405,9 +405,12 @@ def _compute_traffic(
         item.key: event_log.classify_traffic(item.kind, item.name, item.attrs) for item in ordered
     }
     for span in sorted(spans.values(), key=lambda s: depth.get(s.key, 0), reverse=True):
-        if span.kind != "job" or traffic[span.key] != "local":
+        if span.kind != "job":
             continue
         if "traffic" in span.attrs:
+            continue
+        service = span.attrs.get("service")
+        if isinstance(service, str) and service:
             continue
         child_remote = {
             traffic[child.key]
@@ -690,18 +693,27 @@ def remember(identity: str, fingerprint: str, table: Table) -> None:
 # ── Filters and rows ─────────────────────────────────────────────────────────────────
 
 
+# Status filter choices offered by the event-log views: every terminal record outcome plus
+# ``in_progress`` for genuinely unfinished spans (``state == "unfinished"``, ``outcome is None``)
+# and still-open browser reports (``type == "report"``, ``event == "open"``).
+VIEW_OUTCOMES: Final[tuple[str, ...]] = (*event_log.OUTCOMES, "in_progress")
+
+
 def parse_filter(params: dict[str, str]) -> Query:
-    """The filters among *params*, as ``/api/event-log`` takes them, or a ``ViewError``."""
+    """The filters among *params*, as ``/api/event-log`` takes them (plus ``in_progress``
+    for unfinished spans and open browser reports), or a ``ViewError``."""
 
     filters = {
-        key: params[key]
-        for key in ("kind", "outcome", "name", "client", "cause", "min_ms")
-        if key in params
+        key: params[key] for key in ("kind", "name", "client", "cause", "min_ms") if key in params
     }
     try:
-        return parse_query(filters)
+        query = parse_query(filters)
+        outcomes = choices(params.get("outcome"), VIEW_OUTCOMES, "outcome")
     except QueryError as exc:
         raise ViewError(str(exc), "invalid_query") from exc
+    if not outcomes:
+        return query
+    return replace(query, outcomes=outcomes)
 
 
 def describe_filter(query: Query) -> dict[str, Any]:
@@ -726,12 +738,21 @@ def _filtering(query: Query) -> bool:
     )
 
 
+def _effective_status(item: Item) -> str | None:
+    """Status filter value for *item*: ``"in_progress"`` for genuinely unfinished spans
+    and still-open browser reports (``outcome is None``), otherwise its terminal ``outcome``."""
+
+    if item.unfinished or (item.type == "report" and item.event == "open"):
+        return "in_progress"
+    return item.outcome
+
+
 def _matches(query: Query, table: Table, item: Item) -> bool:
     return query.matches(
         {
             "kind": item.kind,
             "name": item.name,
-            "outcome": item.outcome,
+            "outcome": _effective_status(item),
             "client": item.client,
             "attrs": item.attrs,
             "dur_ms": table.elapsed_ms(item),
@@ -800,9 +821,10 @@ def log_summary(table: Table) -> dict[str, Any]:
 
     return {
         "schema_version": event_log.SCHEMA_VERSION,
-        # The words a filter chooses among: the writer's, so a page names none of its own.
+        # The words a filter chooses among: the writer's, plus ``in_progress`` for
+        # genuinely unfinished spans and open browser reports, so a page names none of its own.
         "kinds": list(event_log.KINDS),
-        "outcomes": list(event_log.OUTCOMES),
+        "outcomes": list(VIEW_OUTCOMES),
         "traffic": list(event_log.TRAFFIC_CATEGORIES),
         # Where the distribution of times is cut, which the page offers as the least times.
         "edges_ms": list(LATENCY_EDGES_MS),
@@ -1228,6 +1250,7 @@ __all__ = [
     "MAX_TABLES_KEPT",
     "MAX_VIEW_BYTES",
     "ORDERS",
+    "VIEW_OUTCOMES",
     "Item",
     "Table",
     "ViewError",

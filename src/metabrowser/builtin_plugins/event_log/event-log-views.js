@@ -342,6 +342,62 @@ function summaryStrip(log, mb, compact = false) {
 }
 
 /**
+ * Update an already-mounted compact 4-column summary strip in place so live streaming
+ * refreshes never recreate `.event-log-stat` nodes or dismiss an open `Covers` tooltip.
+ *
+ * @param {HTMLElement} strip
+ * @param {Record<string, unknown>} log
+ * @param {MetabrowserPublicSdk} mb
+ * @returns {boolean} True when updated in place; false if the strip should be rebuilt.
+ */
+function updateCompactSummaryStrip(strip, log, mb) {
+  const cells = strip.querySelectorAll(".event-log-stat");
+  if (cells.length !== 4) {
+    return false;
+  }
+  const unfinished = count(log.unfinished);
+  const started = text(log.started);
+  const startedLabel = started ? `From ${started.slice(0, 19).replace("T", " ")} UTC` : "";
+  /** @type {Array<[string, string, { zero?: boolean, tip?: string }]>} */
+  const specs = [
+    ["Records", mb.formatInteger(count(log.records)), {}],
+    ["Spans", mb.formatInteger(count(log.spans)), {}],
+    [
+      log.continues === true ? "No end here" : "Unfinished",
+      mb.formatInteger(unfinished),
+      { zero: unfinished === 0 },
+    ],
+    ["Covers", formatDuration(figure(log.extent_ms)) || "0 ms", { tip: startedLabel || undefined }],
+  ];
+  for (let i = 0; i < specs.length; i += 1) {
+    const cell = /** @type {HTMLElement} */ (cells[i]);
+    const labelEl = cell.querySelector(".event-log-stat-label");
+    const valEl = /** @type {HTMLElement | null} */ (cell.querySelector(".event-log-stat-value"));
+    if (!labelEl || !valEl) {
+      return false;
+    }
+    const [label, value, opts] = specs[i];
+    if (labelEl.textContent !== label) {
+      labelEl.textContent = label;
+    }
+    if (valEl.textContent !== value) {
+      valEl.textContent = value;
+    }
+    if (typeof opts.zero === "boolean") {
+      valEl.dataset.zero = String(opts.zero);
+    }
+    if (opts.tip) {
+      if (cell.dataset.tipText !== opts.tip) {
+        cell.dataset.tipText = opts.tip;
+      }
+    } else if (i === 3) {
+      delete cell.dataset.tipText;
+    }
+  }
+  return true;
+}
+
+/**
  * The line that says the file held lines it did not read.
  *
  * @param {Record<string, unknown>} log
@@ -841,8 +897,24 @@ export function mountEventLogView(container, ctx, mb, view) {
       outcomes: list(log.outcomes).map(text),
       edges: list(log.edges_ms).map(count),
     };
-    parts.summary.replaceChildren(summaryStrip(log, mb, compact));
+    const existingStrip = /** @type {HTMLElement | null} */ (parts.summary.firstElementChild);
+    const updatedInPlace =
+      compact &&
+      Boolean(existingStrip?.classList.contains("event-log-summary-compact")) &&
+      updateCompactSummaryStrip(/** @type {HTMLElement} */ (existingStrip), log, mb);
     const skipped = skippedNotice(log, mb);
+    if (updatedInPlace) {
+      const existingNotice = parts.summary.querySelector(".event-log-notice");
+      if (skipped === null) {
+        existingNotice?.remove();
+      } else if (existingNotice) {
+        existingNotice.textContent = skipped.textContent;
+      } else {
+        parts.summary.append(skipped);
+      }
+      return;
+    }
+    parts.summary.replaceChildren(summaryStrip(log, mb, compact));
     if (skipped) {
       parts.summary.append(skipped);
     }

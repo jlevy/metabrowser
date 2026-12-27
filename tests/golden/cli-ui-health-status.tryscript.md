@@ -856,6 +856,7 @@ $ node tests/dom/health-status-session.js
           "Local"
         ],
         "summaryIsCompactGrid": true,
+        "summaryCoversNodeReused": true,
         "summaryStats": [
           {
             "label": "Records",
@@ -882,10 +883,36 @@ $ node tests/dom/health-status-session.js
             "tip": "From 2026-12-25 10:00:00 UTC"
           }
         ],
+        "summaryStatsAfterInPlaceRefresh": [
+          {
+            "label": "Records",
+            "value": "5",
+            "zero": null,
+            "tip": null
+          },
+          {
+            "label": "Spans",
+            "value": "3",
+            "zero": null,
+            "tip": null
+          },
+          {
+            "label": "Unfinished",
+            "value": "0",
+            "zero": "true",
+            "tip": null
+          },
+          {
+            "label": "Covers",
+            "value": "500 ms",
+            "zero": null,
+            "tip": "From 2026-12-25 10:00:00 UTC"
+          }
+        ],
         "summaryStatsZeroUnfinished": [
           {
             "label": "Records",
-            "value": "7",
+            "value": "8",
             "zero": null
           },
           {
@@ -936,6 +963,14 @@ $ node tests/dom/health-status-session.js
             "route": "timeline",
             "params": {
               "order": "newest",
+              "limit": "40",
+              "filter": "network"
+            }
+          },
+          {
+            "route": "timeline",
+            "params": {
+              "order": "newest",
               "traffic": "api",
               "limit": "40"
             }
@@ -960,12 +995,22 @@ $ node tests/dom/health-status-session.js
       },
       "fullStatusChips": {
         "label": "Status",
+        "values": [
+          "ok",
+          "failed",
+          "timeout",
+          "cancelled",
+          "abandoned",
+          "never_completed",
+          "in_progress"
+        ],
         "options": [
           "Succeeded",
           "Failed",
           "Timed out",
           "Cancelled",
           "Abandoned",
+          "Never completed",
           "In progress"
         ]
       },
@@ -973,6 +1018,36 @@ $ node tests/dom/health-status-session.js
         {
           "route": "errors",
           "params": {
+            "filter": "network",
+            "limit": "40"
+          }
+        },
+        {
+          "route": "slowest",
+          "params": {
+            "filter": "network",
+            "limit": "40"
+          }
+        },
+        {
+          "route": "slowest",
+          "params": {
+            "outcome": "in_progress",
+            "filter": "network",
+            "limit": "40"
+          }
+        },
+        {
+          "route": "slowest",
+          "params": {
+            "filter": "network",
+            "limit": "40"
+          }
+        },
+        {
+          "route": "slowest",
+          "params": {
+            "outcome": "never_completed",
             "filter": "network",
             "limit": "40"
           }
@@ -1126,10 +1201,31 @@ $ node tests/dom/health-status-session.js
         {
           "action": "setView",
           "view": "kinds"
+        },
+        {
+          "action": "mount",
+          "view": "timeline"
+        },
+        {
+          "action": "popoverSetCategories",
+          "categories": [
+            "api",
+            "git_sync",
+            "local"
+          ]
         }
       ],
       "selectedAfterKeys": [
         "By kind"
+      ],
+      "popoverCategoriesInitial": [
+        "api",
+        "git_sync"
+      ],
+      "popoverCategoriesAfterOverlaySync": [
+        "api",
+        "git_sync",
+        "local"
       ]
     }
   ]

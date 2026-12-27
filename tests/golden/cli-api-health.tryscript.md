@@ -571,7 +571,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -695,7 +696,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -828,7 +830,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -990,7 +993,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -1152,7 +1156,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",

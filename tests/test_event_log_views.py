@@ -609,8 +609,149 @@ def test_the_table_cache_is_keyed_on_what_the_content_is() -> None:
 def test_the_views_vocabulary_is_the_writers(story: event_log_views.Table) -> None:
     log = event_log_views.log_summary(story)
     assert log["kinds"] == list(event_log.KINDS)
-    assert log["outcomes"] == list(event_log.OUTCOMES)
+    assert log["outcomes"] == list(event_log_views.VIEW_OUTCOMES)
+    assert "never_completed" in log["outcomes"]
+    assert "in_progress" in log["outcomes"]
     assert log["traffic"] == list(event_log.TRAFFIC_CATEGORIES)
+
+
+def test_in_progress_and_never_completed_filters_are_strictly_disjoint() -> None:
+    """A1: ``outcome=in_progress`` matches genuinely unfinished spans and open browser
+    reports (``outcome=None``) and excludes terminal ``never_completed`` failures and
+    instantaneous marks; ``outcome=never_completed`` does the exact inverse."""
+
+    table = _table(
+        _line(1, "mark", "lifecycle", "server.start"),
+        _line(2, "start", "job", "active.sync", span=2, attrs={"network": True}),
+        _line(3, "open", "job", "active.sync", span=2, dur_ms=4200.0, attrs={"network": True}),
+        _line(
+            4,
+            "open",
+            "browser",
+            "wait githubPull:refresh",
+            client="abcd1234",
+            dur_ms=11000.0,
+            attrs={"path": "/pull/1"},
+        ),
+        _line(
+            5,
+            "end",
+            "browser",
+            "fetch /api/plugin/github/pulls",
+            client="abcd1234-1",
+            dur_ms=5200.0,
+            outcome="never_completed",
+            attrs={"path": "/pull/1"},
+        ),
+        _line(6, "end", "request", "GET /api/tree", span=6, dur_ms=12.0, outcome="ok"),
+    )
+
+    in_prog_q = event_log_views.parse_filter({"outcome": "in_progress"})
+    never_q = event_log_views.parse_filter({"outcome": "never_completed"})
+
+    in_prog_timeline = event_log_views.timeline(table, in_prog_q, parent=None, offset=0, limit=20)[
+        "rows"
+    ]
+    assert {(r["name"], r["outcome"], r["state"]) for r in in_prog_timeline} == {
+        ("active.sync", None, "unfinished"),
+        ("wait githubPull:refresh", None, "report"),
+    }
+    assert all(r["outcome"] != "never_completed" for r in in_prog_timeline)
+
+    never_timeline = event_log_views.timeline(table, never_q, parent=None, offset=0, limit=20)[
+        "rows"
+    ]
+    assert [(r["name"], r["outcome"]) for r in never_timeline] == [
+        ("fetch /api/plugin/github/pulls", "never_completed"),
+    ]
+
+    # Slowest ranks items with elapsed_ms: unfinished spans qualify; open browser reports
+    # have elapsed_ms=None until their end record arrives, so only active.sync appears here.
+    in_prog_slowest = event_log_views.slowest(table, in_prog_q, limit=20)["items"]
+    assert [r["name"] for r in in_prog_slowest] == ["active.sync"]
+    never_slowest = event_log_views.slowest(table, never_q, limit=20)["items"]
+    assert [r["name"] for r in never_slowest] == ["fetch /api/plugin/github/pulls"]
+
+    in_prog_kinds = event_log_views.by_kind(table, in_prog_q)["kinds"]
+    assert {entry["name"] for g in in_prog_kinds for entry in g["names"]} == {
+        "active.sync",
+        "wait githubPull:refresh",
+    }
+    never_kinds = event_log_views.by_kind(table, never_q)["kinds"]
+    assert [entry["name"] for g in never_kinds for entry in g["names"]] == [
+        "fetch /api/plugin/github/pulls"
+    ]
+
+
+def test_untagged_remote_refresh_jobs_classify_before_child_subprocesses_spawn() -> None:
+    """A6: In-flight or early-failed ``RefreshCoordinator`` jobs classify as remote
+    (``api`` or ``git_sync``) without waiting for a child subprocess, while local
+    background jobs and local ``.observe`` stay ``local``."""
+
+    table = _table(
+        _line(
+            1, "start", "job", "pull_prefetch._run", span=1, attrs={"key": "p:1", "network": True}
+        ),
+        _line(
+            2,
+            "end",
+            "job",
+            "mirror_refresh.StoreSession._refresh_job",
+            span=2,
+            dur_ms=4.0,
+            outcome="failed",
+            attrs={"key": "m:1", "network": False},
+        ),
+        _line(
+            3,
+            "start",
+            "job",
+            "checkout_store.CheckoutStore._acquire_job",
+            span=3,
+            attrs={"key": "c:1", "network": False},
+        ),
+        _line(
+            4,
+            "end",
+            "job",
+            "mirror_refresh.MirrorSession.observe",
+            span=4,
+            dur_ms=2.0,
+            outcome="ok",
+            attrs={"key": "m:1:observe", "network": False},
+        ),
+        _line(
+            5,
+            "end",
+            "job",
+            "git.pulse_prepare",
+            span=5,
+            dur_ms=8.0,
+            outcome="ok",
+            attrs={"key": "d"},
+        ),
+    )
+
+    rows = {r["name"]: r["traffic"] for r in _roots(table)["rows"]}
+    assert rows["pull_prefetch._run"] == "api"
+    assert rows["mirror_refresh.StoreSession._refresh_job"] == "git_sync"
+    assert rows["checkout_store.CheckoutStore._acquire_job"] == "git_sync"
+    assert rows["mirror_refresh.MirrorSession.observe"] == "local"
+    assert rows["git.pulse_prepare"] == "local"
+
+    api_names = {r["name"] for r in _roots(event_log_views.filter_traffic(table, ("api",)))["rows"]}
+    assert api_names == {"pull_prefetch._run"}
+    git_names = {
+        r["name"] for r in _roots(event_log_views.filter_traffic(table, ("git_sync",)))["rows"]
+    }
+    assert git_names == {
+        "mirror_refresh.StoreSession._refresh_job",
+        "checkout_store.CheckoutStore._acquire_job",
+    }
+    local_names = {
+        r["name"] for r in _roots(event_log_views.filter_traffic(table, ("local",)))["rows"]
+    }
+    assert local_names == {"mirror_refresh.MirrorSession.observe", "git.pulse_prepare"}
 
 
 def test_rows_emit_semantic_traffic_and_provider_and_jobs_inherit_remote_children(

@@ -10323,7 +10323,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-bw-totals-window {
   display: inline-block;
-  inline-size: 3ch;
+  inline-size: 4.5ch;
   text-align: start;
 }
 .network-status-bw-down,
@@ -10362,9 +10362,26 @@ pre.metabrowser-source-lines.source-excerpt > code {
   text-overflow: ellipsis;
 }
 @media (max-width: 440px) {
+  .network-status-meter-legend {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .network-status-legend-items {
+    flex-wrap: wrap;
+  }
   .network-status-meter-totals {
     flex-wrap: wrap;
     gap: 4px 10px;
+  }
+  .network-status-legend-summary {
+    flex: 1 1 100%;
+  }
+  .network-status-bandwidth {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-inline-start: 0;
+    gap: 2px 6px;
   }
 }
 .network-status-subsystems {
@@ -10465,8 +10482,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-gh-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px 12px;
-  padding: 8px 12px;
+  gap: 8px 10px;
+  padding: 8px 10px;
   margin-bottom: 10px;
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
@@ -10513,21 +10530,47 @@ th.network-status-gh-cell {
   color: var(--muted);
   font-weight: var(--label-font-weight);
 }
+th.network-status-gh-cell:nth-child(1) {
+  width: 32%;
+}
 th.network-status-gh-cell:nth-child(2) {
-  width: 5.5rem;
+  width: 19%;
 }
 th.network-status-gh-cell:nth-child(3) {
-  width: 4.5rem;
+  width: 15%;
 }
 th.network-status-gh-cell:nth-child(4) {
-  width: 4rem;
+  width: 14%;
 }
 th.network-status-gh-cell:nth-child(5) {
-  width: 5.5rem;
+  width: 20%;
 }
 .network-status-gh-num {
   text-align: end;
   white-space: nowrap;
+}
+@container (max-width: 380px) {
+  .network-status-gh-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .network-status-gh-cell {
+    padding: 4px;
+  }
+  th.network-status-gh-cell:nth-child(1) {
+    width: 30%;
+  }
+  th.network-status-gh-cell:nth-child(2) {
+    width: 20%;
+  }
+  th.network-status-gh-cell:nth-child(3) {
+    width: 15%;
+  }
+  th.network-status-gh-cell:nth-child(4) {
+    width: 14%;
+  }
+  th.network-status-gh-cell:nth-child(5) {
+    width: 21%;
+  }
 }
 .network-status-full-modal {
   width: min(92vw, 72rem);
@@ -10561,9 +10604,11 @@ th.network-status-gh-cell:nth-child(5) {
   .nav-network-seg-local,
   .nav-network-seg-git-sync,
   .nav-network-seg-api,
-  .nav-network-seg-error {
+  .nav-network-seg-error,
+  .nav-network-meter[data-offline="true"] .nav-network-seg-local,
+  .network-status-meter-wide[data-offline="true"] .nav-network-seg-local {
     --meter-seg-fill: CanvasText;
-    background: var(--meter-seg-fill);
+    background: CanvasText;
   }
   .nav-network-bar[data-ticks="discrete"] .nav-network-seg[data-active="true"] {
     background: transparent;
@@ -10572,7 +10617,8 @@ th.network-status-gh-cell:nth-child(5) {
   .network-status-swatch-local,
   .network-status-swatch-git-sync,
   .network-status-swatch-api,
-  .network-status-swatch-error {
+  .network-status-swatch-error,
+  .network-status-meter-legend[data-offline="true"] .network-status-swatch-local {
     background: CanvasText;
   }
   .network-status-bw-down,

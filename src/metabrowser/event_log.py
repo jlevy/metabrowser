@@ -118,6 +118,10 @@ OUTCOMES: Final[tuple[str, ...]] = (
     "abandoned",
     "never_completed",
 )
+# Terminal outcomes that represent a failure of the work itself (as opposed to ``cancelled``
+# when a caller left or ``abandoned`` when the server stopped). Shared by ``ActivityMeter``,
+# ``event_log_route.FailureTally``, and ``event_log_views``.
+FAILURE_OUTCOMES: Final[tuple[str, ...]] = ("failed", "timeout", "never_completed")
 
 # A span still open this long after it began writes an ``open`` record: the slow-request
 # warning's threshold (``SLOW_OPERATION_LOG_SECONDS``), so "slow" means one thing in the
@@ -250,6 +254,24 @@ _UPSTREAM_GIT_NAMES: Final[frozenset[str]] = frozenset(
 # Subcommands of ``git remote`` that contact the remote server (as opposed to local
 # metadata reads/writes such as ``get-url``, ``set-url``, ``add``, ``remove``, or ``-v``).
 _UPSTREAM_GIT_REMOTE_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"prune", "update", "show"})
+# Background job names / method suffixes that drive remote Git wire transport (``git fetch`` /
+# mirror store sync) so they classify as ``"git_sync"`` even while queued or failed before
+# spawning a child ``git`` subprocess.
+_GIT_SYNC_JOB_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "git.fetch_into_store",
+        "checkout_store.CheckoutStore._acquire_job",
+        "mirror_refresh.StoreSession._refresh_job",
+        "mirror_refresh.MirrorSession._refresh_job",
+        "mirror_refresh.StoreSession._follow",
+        "mirror_refresh.MirrorSession._follow",
+    }
+)
+_GIT_SYNC_JOB_SUFFIXES: Final[tuple[str, ...]] = (
+    "._refresh_job",
+    "._acquire_job",
+    "._follow",
+)
 # Request path prefixes excluded from request-span logging and ActivityMeter counting so
 # polling health or inspecting live logs never creates self-observation feedback loops.
 _QUIET_HEALTH_PREFIXES: Final[tuple[str, ...]] = (
@@ -334,8 +356,20 @@ def classify_traffic(
         ):
             return "api"
         return "local"
-    if kind == "job" and name == "git.fetch_into_store":
-        return "git_sync"
+    if kind == "job":
+        if (
+            name in _GIT_SYNC_JOB_NAMES
+            or name.endswith(_GIT_SYNC_JOB_SUFFIXES)
+            or (name.startswith("git.") and "network" in meta)
+        ):
+            return "git_sync"
+        if meta.get("network") is True:
+            return "api"
+        if "network" in meta and not name.endswith(".observe"):
+            return "api"
+        host = meta.get("host")
+        if isinstance(host, str) and host:
+            return "api"
     return "local"
 
 
@@ -381,32 +415,40 @@ def is_network_subprocess(name: str, attrs: Mapping[str, Any]) -> bool:
 def is_network_job(name: str, attrs: Mapping[str, Any]) -> bool:
     """Whether a ``job`` span belongs to an origin/remote refresh workflow.
 
-    ``RefreshCoordinator`` tags every origin/GitHub refresh job with ``"network"`` in
-    *attrs* (where ``False`` means the job acquires a concurrency slot lazily or runs a
-    short conditional probe, not that it is a local-only job). Purely local background
-    jobs (such as ``git.pulse_prepare``, ``file_ages.read``, or
-    ``comparison_cache.manifest``) carry neither ``"network"`` nor ``"host"``.
+    Delegates to :func:`classify_traffic` so :mod:`metabrowser.event_log_views` agrees
+    with ``traffic=`` filtering and ``filter=network`` on every remote refresh job.
     """
 
-    if classify_traffic("job", name, attrs) in ("api", "git_sync"):
+    return classify_traffic("job", name, attrs) in ("api", "git_sync")
+
+
+def _has_explicit_traffic_or_service(attrs: Mapping[str, Any]) -> bool:
+    explicit = attrs.get("traffic")
+    if explicit in TRAFFIC_CATEGORIES:
         return True
-    if "network" in attrs:
-        return True
-    host = attrs.get("host")
-    return isinstance(host, str) and bool(host)
+    service = attrs.get("service")
+    return isinstance(service, str) and bool(service)
 
 
 def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> TrafficCategory | None:
-    """Classify a span for :class:`ActivityMeter`, avoiding double-counting parent jobs."""
+    """Classify a span for :class:`ActivityMeter` through :func:`classify_traffic`.
 
+    Honors explicit ``attrs["traffic"]`` and ``attrs["service"]`` on every span kind so
+    non-subprocess API plugins (e.g. HTTP clients) plug directly into MenuMeters, while
+    keeping untagged parent ``job`` wrappers (``RefreshCoordinator`` and
+    ``git.fetch_into_store``) and local ``subprocess`` reads returning ``None`` so leaf
+    subprocesses are never double-counted and local ``git`` reads stay out of remote bars.
+    """
+
+    traffic = classify_traffic(kind, name, attrs)
+    if _has_explicit_traffic_or_service(attrs):
+        return traffic
     if kind == "request":
-        return "local"
+        return traffic
     if kind == "probe":
-        return "link"
+        return traffic
     if kind == "subprocess":
-        traffic = classify_traffic(kind, name, attrs)
-        if traffic in ("api", "git_sync"):
-            return traffic
+        return traffic if traffic in ("api", "git_sync") else None
     return None
 
 
@@ -488,23 +530,25 @@ class ActivityMeter:
         slot = int(self._clock() // self._bucket_s)
         self._advance_locked(slot)
         bucket = self._buckets[-1]
+        is_failure = outcome in FAILURE_OUTCOMES
         if category == "api":
             if outcome == "ok":
                 bucket[0] += 1
-            else:
+            elif is_failure:
                 bucket[2] += 1
         elif category == "git_sync":
             if outcome == "ok":
                 bucket[1] += 1
-            else:
+            elif is_failure:
                 bucket[2] += 1
         elif category == "link":
             # Healthy connectivity probes do not invent a 4th steady-traffic bar color;
-            # failed or timed-out probes surface in Red Errors.
-            if outcome != "ok":
+            # failed or timed-out probes surface in Red Errors. Cancelled/abandoned
+            # probes are not failures.
+            if is_failure:
                 bucket[2] += 1
         else:
-            if outcome in ("failed", "timeout", "never_completed"):
+            if is_failure:
                 bucket[2] += 1
             else:
                 bucket[3] += 1
@@ -1986,6 +2030,7 @@ __all__ = [
     "ENABLE_ENV",
     "EVENTS_DIRECTORY",
     "EVENT_TYPES",
+    "FAILURE_OUTCOMES",
     "KINDS",
     "MAX_FILE_BYTES",
     "MAX_LINE_BYTES",

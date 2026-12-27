@@ -570,8 +570,23 @@ export function classifyRowTraffic(row) {
       return "api";
     }
   }
-  if (row.kind === "job" && row.name === "git.fetch_into_store") {
-    return "git_sync";
+  if (row.kind === "job") {
+    if (
+      row.name === "git.fetch_into_store" ||
+      row.name.endsWith("._refresh_job") ||
+      row.name.endsWith("._acquire_job") ||
+      row.name.endsWith("._follow") ||
+      (row.name.startsWith("git.") && Object.hasOwn(attrs, "network"))
+    ) {
+      return "git_sync";
+    }
+    if (
+      attrs.network === true ||
+      (Object.hasOwn(attrs, "network") && !row.name.endsWith(".observe")) ||
+      (typeof attrs.host === "string" && attrs.host)
+    ) {
+      return "api";
+    }
   }
   return "local";
 }
@@ -614,6 +629,8 @@ export function statusFilterLabel(outcome) {
     case "abandoned":
       return "Abandoned";
     case "never_completed":
+      return "Never completed";
+    case "in_progress":
       return "In progress";
     default:
       return outcome.replace(/_/g, " ");

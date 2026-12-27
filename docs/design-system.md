@@ -2421,16 +2421,16 @@ outcomes on healthy rows, and the summary strip locks onto a fixed 4-column tabu
 UTC timestamp in a pointer tooltip) so live ticks and tab switches never shift widths or
 wrap columns. The full-page event-log views (`Open full logs` and saved `events-*.jsonl`
 files) retain the full engineering filter bar with human-readable `Status` labels
-(`Succeeded`, `Failed`, `Timed out`, `Cancelled`, `Abandoned`, `In progress`).
-Live-updating readouts and every popover tab stay layout-stable during streaming updates
-and tab switches: `#network-status-panel` locks consistent outer dimensions with
-`scrollbar-gutter: stable` on `.network-status-body`, tab labels stay single-line,
-active-task badges and transfer speed/total cells reserve fixed inline widths with
-tabular numerals (`--tabular-numerals`) on a non-wrapping telemetry strip, summary and
-GitHub API stat strips lock onto fixed 4-column grids, narrow Timeline/Latency/Errors
-rows use fixed trailing column widths, and `By kind` and `GitHub API` tables use
-`table-layout: fixed` with explicit numeric column widths so changing counts and
-durations never shift neighboring controls or columns.
+(`Succeeded`, `Failed`, `Timed out`, `Cancelled`, `Abandoned`, `Never completed`,
+`In progress`). Live-updating readouts and every popover tab stay layout-stable during
+streaming updates and tab switches: `#network-status-panel` locks consistent outer
+dimensions with `scrollbar-gutter: stable` on `.network-status-body`, tab labels stay
+single-line, active-task badges and transfer speed/total cells reserve fixed inline
+widths with tabular numerals (`--tabular-numerals`) on a non-wrapping telemetry strip,
+summary and GitHub API stat strips lock onto fixed 4-column grids, narrow
+Timeline/Latency/Errors rows use fixed trailing column widths, and `By kind` and
+`GitHub API` tables use `table-layout: fixed` with explicit numeric column widths so
+changing counts and durations never shift neighboring controls or columns.
 Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
 rather than inline **Details** disclosures injected into content headers or footers.
 

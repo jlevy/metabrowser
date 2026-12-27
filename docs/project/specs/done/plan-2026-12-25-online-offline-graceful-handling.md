@@ -179,8 +179,9 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   `mb.objects.registerHealthProvider` registrations queued before `shell-tools` mounts),
   an embedded live JSONL event-log minibrowser lazily mounted via `mountLiveMinibrowser`
   (`src/metabrowser/builtin_plugins/event_log/index.js`) over
-  `GET /api/event-log/view/{timeline,errors,kinds,slowest}` (with `filter_network` and
-  `ALWAYS_NETWORK_KINDS` filtering in `src/metabrowser/event_log_views.py`, shared
+  `GET /api/event-log/view/{timeline,errors,kinds,slowest}` (with `filter_network`,
+  `filter_traffic` / `traffic=`, and `ALWAYS_NETWORK_KINDS` filtering in
+  `src/metabrowser/event_log_views.py`, shared `classify_traffic` /
   `is_network_subprocess` / `is_network_job` classification in
   `src/metabrowser/event_log.py`, and the published record schema
   `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`), a GitHub API
@@ -278,8 +279,9 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   4): Memory-only, ETag-validated health and rolling `ActivityMeter` summary (`level`,
   `mode`, `connectivity`, `subsystems`, `activity`, `event_log`) backed by
   `RepositoryProvider.health_summary` and `CheckoutStore` state, `health.update` SSE
-  frames when `/api/events` is active, and live server event-log views (with
-  `filter=network` scoping via `filter_network` / `ALWAYS_NETWORK_KINDS`) conforming to
+  `health.update` SSE frames when `/api/events` is active, and live server event-log
+  views (with `filter=network` and `traffic=` scoping via `classify_traffic` /
+  `filter_network` / `filter_traffic` / `ALWAYS_NETWORK_KINDS`) conforming to
   `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`. Registered in
   `arch-parity-registry.md` with goldens.
 - `GET /api/plugin/github/pull-timeline` +

@@ -107,6 +107,13 @@
   background: var(--meter-offline-local);
 }
 
+@media (forced-colors: active) {
+  .chip.event-log-traffic-chip::before,
+  .network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
+    background: CanvasText;
+  }
+}
+
 .event-log-filters {
   display: flex;
   flex-wrap: wrap;
@@ -524,18 +531,88 @@ th.event-log-cell:nth-child(7) {
     padding: 4px;
   }
 
+  /* Percentage column shares under table-layout: fixed keep Name readable (~160 px at
+     540 px desktop popover width so short routes like "GET /api/tree" fit cleanly) with
+     zero layout shift and zero horizontal overflow across compact widths. */
+  th.event-log-cell:nth-child(1) {
+    width: 32%;
+  }
+
   th.event-log-cell:nth-child(2),
   th.event-log-cell:nth-child(3) {
-    width: 3.6rem;
+    width: 10%;
+  }
+
+  th.event-log-cell:nth-child(4) {
+    width: 12%;
+  }
+
+  th.event-log-cell:nth-child(5) {
+    width: 11%;
+  }
+
+  th.event-log-cell:nth-child(6) {
+    width: 13%;
+  }
+
+  th.event-log-cell:nth-child(7) {
+    width: 12%;
+  }
+}
+
+/* Narrow popover widths (<= 420 px viewport): drop secondary percentile columns (95th,
+   Longest) so Name and primary metrics never collapse or overflow. */
+@container (max-width: 400px) {
+  .event-log-cell {
+    padding: 4px 3px;
+  }
+
+  .event-log-table th.event-log-cell:nth-child(5),
+  .event-log-table td.event-log-cell:nth-child(5),
+  .event-log-table th.event-log-cell:nth-child(6),
+  .event-log-table td.event-log-cell:nth-child(6) {
+    display: none;
+  }
+
+  th.event-log-cell:nth-child(1) {
+    width: 38%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 15%;
   }
 
   th.event-log-cell:nth-child(4),
-  th.event-log-cell:nth-child(5) {
-    width: 4.4rem;
+  th.event-log-cell:nth-child(7) {
+    width: 16%;
+  }
+}
+
+/* Very narrow viewports (<= 320 px): keep Name, Count, Failed, Median readable and
+   reflow the 4-cell compact summary strip to 2x2 so labels never clip. */
+@container (max-width: 340px) {
+  .event-log-summary-compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 310px) {
+  .event-log-table th.event-log-cell:nth-child(7),
+  .event-log-table td.event-log-cell:nth-child(7) {
+    display: none;
   }
 
-  th.event-log-cell:nth-child(6),
-  th.event-log-cell:nth-child(7) {
-    width: 4.6rem;
+  th.event-log-cell:nth-child(1) {
+    width: 46%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 17%;
+  }
+
+  th.event-log-cell:nth-child(4) {
+    width: 20%;
   }
 }

@@ -208,7 +208,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -336,7 +337,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -489,7 +491,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -622,7 +625,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -809,7 +813,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -984,7 +989,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -1191,7 +1197,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -1524,7 +1531,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -1606,7 +1614,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -1725,7 +1734,8 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
     ],
     "traffic": [
       "api",
@@ -1808,98 +1818,12 @@ status: 200
 ```
 
 ```console
-$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999' -C root
-api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999
-status: 200
-{
-  "view": "timeline",
-  "log": {
-    "schema_version": 1,
-    "kinds": [
-      "request",
-      "job",
-      "subprocess",
-      "browser",
-      "lifecycle",
-      "loop",
-      "probe",
-      "connectivity"
-    ],
-    "outcomes": [
-      "ok",
-      "failed",
-      "timeout",
-      "cancelled",
-      "abandoned",
-      "never_completed"
-    ],
-    "traffic": [
-      "api",
-      "git_sync",
-      "local",
-      "link"
-    ],
-    "edges_ms": [
-      1.0,
-      10.0,
-      100.0,
-      500.0,
-      2000.0,
-      10000.0
-    ],
-    "bytes": 14917,
-    "records": 58,
-    "skipped": 2,
-    "spans": 46,
-    "unfinished": 2,
-    "started": "2026-11-19T22:00:00.100Z",
-    "ended": "2026-11-19T22:03:50.003Z",
-    "extent_ms": 229903.0,
-    "pids": [
-      7007
-    ],
-    "continues": false
-  },
-  "query": {
-    "kind": [],
-    "outcome": [],
-    "name": null,
-    "client": null,
-    "cause": null,
-    "min_ms": null
-  },
-  "order": "oldest",
-  "parent": null,
-  "total": 44,
-  "offset": 0,
-  "limit": 1,
-  "max_limit": 1000,
-  "has_more": true,
-  "rows": [
-    {
-      "type": "mark",
-      "key": "7007@1",
-      "kind": "lifecycle",
-      "traffic": "local",
-      "name": "server.start",
-      "start_ms": 0.0,
-      "dur_ms": null,
-      "outcome": null,
-      "state": "mark",
-      "client": null,
-      "pid": 7007,
-      "span": null,
-      "parent": null,
-      "attrs": {
-        "served": "https://github.com/octo/demo",
-        "version": "0.13.0"
-      },
-      "elapsed_ms": null,
-      "children": 0,
-      "below": 0,
-      "matched": true
-    }
-  ],
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999' -C root > focus-missing.txt
+? 0
+```
+
+```console
+$ sed -n '/^  "focus":/,$p' focus-missing.txt
   "focus": {
     "key": "7007:999",
     "found": false,

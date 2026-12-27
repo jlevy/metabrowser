@@ -2171,14 +2171,20 @@
     }
 
     const strip = makeEl(doc, "div", "network-status-gh-strip");
-    /** @param {string} label @param {string} value */
-    const addStat = (label, value) => {
-      strip.append(
-        makeEl(doc, "div", "network-status-gh-stat", [
-          makeEl(doc, "span", "network-status-gh-label", [label]),
-          makeEl(doc, "span", "network-status-gh-value", [value]),
-        ]),
-      );
+    /**
+     * @param {string} label
+     * @param {string} value
+     * @param {string} [tip]
+     */
+    const addStat = (label, value, tip) => {
+      const stat = makeEl(doc, "div", "network-status-gh-stat", [
+        makeEl(doc, "span", "network-status-gh-label", [label]),
+        makeEl(doc, "span", "network-status-gh-value", [value]),
+      ]);
+      if (tip) {
+        stat.dataset.tipText = tip;
+      }
+      strip.append(stat);
     };
     addStat("Requests", String(totalCount));
     addStat("REST calls", String(coreCost));
@@ -2186,7 +2192,7 @@
     addStat("Unchanged (304)", formatPercent(share304));
     addStat("Median", formatMs(p50));
     addStat("95th", formatMs(p95));
-    addStat("Peak concurrent", String(peakInFlight));
+    addStat("Peak", String(peakInFlight), "Peak concurrent requests");
 
     const lanesRaw = asRecord(payload.lanes);
     const laneNames = [
@@ -2204,8 +2210,10 @@
         continue;
       }
       const rowLatency = asRecord(row.latency);
+      const priorityCell = makeEl(doc, "td", "network-status-gh-cell", [label]);
+      priorityCell.dataset.tipText = label;
       const tr = makeEl(doc, "tr", "", [
-        makeEl(doc, "td", "network-status-gh-cell", [label]),
+        priorityCell,
         makeEl(doc, "td", "network-status-gh-cell network-status-gh-num", [String(count)]),
         makeEl(doc, "td", "network-status-gh-cell network-status-gh-num", [
           String(nonNegative(row.core)),
@@ -2954,9 +2962,17 @@
       /** @type {{ forceRefresh?: boolean }} */ options = {},
     ) {
       if (minibrowser) {
+        const beforeCats = minibrowser.getCategories?.() ?? null;
+        const categoriesChanged =
+          beforeCats !== null &&
+          (beforeCats.length !== liveCategories.length ||
+            beforeCats.some((value, idx) => value !== liveCategories[idx]));
+        if (categoriesChanged) {
+          minibrowser.setCategories?.(liveCategories);
+        }
         if (minibrowser.getView() !== view) {
           minibrowser.setView(view);
-        } else if (options.forceRefresh) {
+        } else if (!categoriesChanged && options.forceRefresh) {
           minibrowser.refresh();
         }
         return;
@@ -3716,6 +3732,9 @@
           onCategoriesChange(nextCategories) {
             liveCategories = nextCategories;
           },
+          onFilterChange(nextFilter) {
+            liveFilter = nextFilter;
+          },
         });
         activeFullMini = fullMini;
       } catch (error) {
@@ -3910,6 +3929,7 @@
     formatActivitySummary,
     formatActivityBarTooltip,
     renderHealthTooltipHtml,
+    renderGithubSummary,
     createHealthMonitor,
     mountNetworkStatusControl,
   });
