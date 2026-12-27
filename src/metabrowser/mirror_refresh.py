@@ -871,17 +871,34 @@ _FETCHED_OUTCOMES: Final = frozenset({"succeeded", "default_branch_unknown"})
 
 
 @dataclass(slots=True)
+class _RefreshWait:
+    """Completion state of one mirror-refresh cycle (``_refresh_job`` and any ``_follow``
+    it hands off to).
+
+    Kept as a per-cycle object rather than a single session-wide counter so an earlier
+    ``_follow`` exiting while a newer ``_refresh_job`` is in flight cannot prematurely
+    satisfy or overwrite the outcome of misses waiting on that newer job.
+    """
+
+    done: bool = False
+    outcome: str | None = None
+
+
+@dataclass(slots=True)
 class _Miss:
     """A selection the mirror did not have, and how things stood when it was found missing.
 
     A later count of refreshes ended means a refresh ended since, and a later count of
-    fetches ran that one fetched. ``pull_jobs`` are the keys of the pull-request jobs asked
-    for on its account, which may bring it; a job is waited for whichever pull request is
-    attended by the time it ends. ``pull_job_refused`` is set while the last ask for the
-    attended one's job found the queue full, so that job has not run.
-    ``pull_job_generations`` records each waited job's finished-outcome generation when the
-    miss began waiting for it, so only a failure from a job that ended after the miss
-    counts.
+    fetches ran that one fetched. ``refresh_wait`` tracks the specific mirror-refresh
+    cycle (``_refresh_job`` and any ``_follow`` it hands off to) the miss waited on, and
+    ``mirror_fetched`` remembers that a waited mirror fetch already succeeded across
+    retries while a pull-request job was still running or refused. ``pull_jobs`` are the
+    keys of the pull-request jobs asked for on its account, which may bring it; a job is
+    waited for whichever pull request is attended by the time it ends. ``pull_job_refused``
+    is set while the last ask for the attended one's job found the queue full, so that job
+    has not run. ``pull_job_generations`` records each waited job's finished-outcome
+    generation when the miss began waiting for it, so only a job at that generation counts
+    as still pending and only a failure from a job that ended after the miss counts.
     """
 
     refreshes_ended: int
@@ -889,6 +906,8 @@ class _Miss:
     pull_jobs: set[str] = field(default_factory=set[str])
     pull_job_refused: bool = False
     pull_job_generations: dict[str, int] = field(default_factory=dict[str, int])
+    refresh_wait: _RefreshWait | None = None
+    mirror_fetched: bool = False
 
 
 async def _companion_outcome(companion: CompanionRefresh) -> str | None:
@@ -1583,7 +1602,8 @@ class StoreSession:
 
     :class:`MirrorSession` adds what is served from the store, through the hooks here:
     :meth:`_observe_pin`, :meth:`_probed_branch`, :meth:`_observed_tip`,
-    :meth:`_fetch_asked`, :meth:`_after_fetch`, and :meth:`_beside_refreshing`.
+    :meth:`_fetch_asked`, :meth:`_after_fetch`, :meth:`_handoff_to_follow`,
+    :meth:`_finish_fetch`, :meth:`_cancel_fetch`, and :meth:`_beside_refreshing`.
 
     *store_turn* is the turn this store's fetches take, when something else in the server
     fetches into the same store and made it first; without one the session makes its own.
@@ -1751,6 +1771,15 @@ class StoreSession:
 
     async def _after_fetch(self, outcome: str) -> None:
         """A refresh ended with *outcome*, this process's or one it followed."""
+
+    def _handoff_to_follow(self) -> None:
+        """Record synchronously that the mirror's refresh job handed off to ``_follow``."""
+
+    def _finish_fetch(self, outcome: str, *, followed: bool = False) -> None:
+        """Record a refresh's completion synchronously as the job exits (no awaits after)."""
+
+    def _cancel_fetch(self, *, followed: bool = False) -> None:
+        """Drop wait state for a cancelled refresh job that will not be restarted."""
 
     def _beside_refreshing(self) -> bool:
         """Whether data served beside the store is refreshing, which is never quiet."""
@@ -2277,6 +2306,8 @@ class StoreSession:
                 self._fetch_ended = _monotonic()
                 self._fetch_ended_wall = self._wall_time()
                 self._set_result(cancelled)
+            if not self._coordinator.restarting(self.mirror.key):
+                self._cancel_fetch(followed=False)
             raise
         except Exception as exc:
             log.exception("refreshing the served mirror failed")
@@ -2323,6 +2354,12 @@ class StoreSession:
             self._coordinator.start(
                 self._elsewhere_key, partial(self._follow, result, baseline), network=False
             )
+            self._handoff_to_follow()
+        else:
+            # Recorded synchronously as the job's final step (no await after this) so
+            # no caller that joins a still-running job can capture a post-increment
+            # counter and then miss the completion edge.
+            self._finish_fetch(result.outcome)
 
     async def _read_baseline(self) -> RecordedFreshness | None:
         try:
@@ -2341,40 +2378,47 @@ class StoreSession:
         wrote nothing.
         """
 
-        waited = 0.0
-        ended = False
-        while waited < ELSEWHERE_WAIT_S:
-            await asyncio.sleep(ELSEWHERE_POLL_S)
-            waited += ELSEWHERE_POLL_S
-            if not await self.mirror.refresh_running_elsewhere():
-                ended = True
-                break
         try:
-            await self.observe()
-        except Exception:
-            log.warning("could not observe the mirror after another refresh", exc_info=True)
-        outcome = followed_outcome(self._recorded, baseline=baseline, since=busy.at, ended=ended)
-        now_mono = _monotonic()
-        self._fetch_ended = now_mono
-        self._fetch_ended_wall = self._wall_time()
-        coord = self._coord()
-        host = self._origin_host()
-        if outcome in _FETCHED_OUTCOMES:
-            self._clear_failure_holds()
-            if coord is not None and host is not None:
-                coord.record_success(host)
-        elif outcome in _UNHELD_OUTCOMES:
-            self._fetch_failed = None
-            self._fetch_failed_wall = None
-        else:
-            self._record_failure_hold(now_mono)
-            if coord is not None and host is not None:
-                cause = _OUTCOME_CAUSE.get(outcome)
-                if cause is not None:
-                    coord.record_failure(host, cause)
-        await self._after_fetch(outcome)
-        if ended and self._last_result is busy:
-            self._last_result = None
+            waited = 0.0
+            ended = False
+            while waited < ELSEWHERE_WAIT_S:
+                await asyncio.sleep(ELSEWHERE_POLL_S)
+                waited += ELSEWHERE_POLL_S
+                if not await self.mirror.refresh_running_elsewhere():
+                    ended = True
+                    break
+            try:
+                await self.observe()
+            except Exception:
+                log.warning("could not observe the mirror after another refresh", exc_info=True)
+            outcome = followed_outcome(
+                self._recorded, baseline=baseline, since=busy.at, ended=ended
+            )
+            now_mono = _monotonic()
+            self._fetch_ended = now_mono
+            self._fetch_ended_wall = self._wall_time()
+            coord = self._coord()
+            host = self._origin_host()
+            if outcome in _FETCHED_OUTCOMES:
+                self._clear_failure_holds()
+                if coord is not None and host is not None:
+                    coord.record_success(host)
+            elif outcome in _UNHELD_OUTCOMES:
+                self._fetch_failed = None
+                self._fetch_failed_wall = None
+            else:
+                self._record_failure_hold(now_mono)
+                if coord is not None and host is not None:
+                    cause = _OUTCOME_CAUSE.get(outcome)
+                    if cause is not None:
+                        coord.record_failure(host, cause)
+            await self._after_fetch(outcome)
+            if ended and self._last_result is busy:
+                self._last_result = None
+            self._finish_fetch(outcome, followed=True)
+        except asyncio.CancelledError:
+            self._cancel_fetch(followed=True)
+            raise
 
 
 class MirrorSession(StoreSession):
@@ -2425,11 +2469,16 @@ class MirrorSession(StoreSession):
         # Refresh jobs that have ended, and for each missing selection the count when it
         # was found missing: a later count means a fetch ran since.
         self._refreshes_ended = 0
+        # Per-cycle wait objects for the live ``_refresh_job`` and ``_follow`` jobs so
+        # overlapping ``_follow`` and ``_refresh_job`` executions never cross-contaminate
+        # completion state or outcomes.
+        self._mirror_wait: _RefreshWait | None = None
+        self._follow_waits: list[_RefreshWait] = []
         self._misses: dict[tuple[str | None, str | None], _Miss] = {}
         self._link_misses: dict[Hashable, _Miss] = {}
         # Finished pull-request companion outcomes, keyed by pull job key with a monotonic
         # generation so misses distinguish a new failure from an older one.
-        self._pull_job_outcomes: dict[str, tuple[int, str]] = {}
+        self._pull_job_outcomes: dict[str, tuple[int, str | None]] = {}
         self._pull_jobs_ended = 0
         self._tip: tuple[str, str | None] | None = None
         # The ref last served, kept while a commit pinned by ID is served under none.
@@ -2725,11 +2774,16 @@ class MirrorSession(StoreSession):
     def companion_refreshing(self) -> bool:
         return self.companion is not None and self._coordinator.running(self.companion.key)
 
+    def _pull_job_pending(self, seen: _Miss, job: str) -> bool:
+        return self._coordinator.running(job) and self._pull_job_generation(
+            job
+        ) == seen.pull_job_generations.get(job, 0)
+
     def link_miss_refreshing(self) -> bool:
         """Whether any pull-request job waited on by a recorded link miss is still running."""
 
         return any(
-            self._coordinator.running(job)
+            self._pull_job_pending(seen, job)
             for seen in self._link_misses.values()
             for job in seen.pull_jobs
         )
@@ -2854,19 +2908,21 @@ class MirrorSession(StoreSession):
             log.exception("refreshing the data served beside the mirror failed")
         finally:
             self._background_pulls.discard(key)
-        if outcome is not None:
-            self._record_pull_job_outcome(key, outcome)
         try:
             # Its fetch moves the pull request's head, which a pin served under it follows.
             await self.observe()
         except Exception:
             log.warning("could not observe the mirror after a refresh", exc_info=True)
+        # Recorded synchronously as the job's final step (no await after this) so a
+        # caller joining while ``observe()`` runs cannot capture a post-increment
+        # generation and miss this job's failure outcome.
+        self._record_pull_job_outcome(key, outcome)
 
     def _pull_job_generation(self, key: str) -> int:
         recorded = self._pull_job_outcomes.get(key)
         return 0 if recorded is None else recorded[0]
 
-    def _record_pull_job_outcome(self, key: str, outcome: str) -> None:
+    def _record_pull_job_outcome(self, key: str, outcome: str | None) -> None:
         self._pull_jobs_ended += 1
         self._pull_job_outcomes.pop(key, None)
         if len(self._pull_job_outcomes) >= MAX_REMEMBERED_MISSES:
@@ -2881,13 +2937,14 @@ class MirrorSession(StoreSession):
             ended_gen, outcome = recorded
             if (
                 ended_gen > seen.pull_job_generations.get(job_key, 0)
+                and outcome is not None
                 and outcome not in _FETCHED_OUTCOMES
             ):
                 return outcome
         return None
 
     async def _after_fetch(self, outcome: str) -> None:
-        """Serve a waiting URL selection if the fetch brought it, and count the fetch.
+        """Serve a waiting URL selection if the fetch brought it.
 
         A fetch that did not run (*outcome* is not a fetched one) says nothing about the
         selection, so it stays waiting as ``fetch_failed`` for the next refresh.
@@ -2902,10 +2959,77 @@ class MirrorSession(StoreSession):
         except Exception:
             self._selection_state = "not_found"
             log.warning("could not open the requested selection after a refresh", exc_info=True)
-        finally:
-            self._fetches_ran += int(ran)
-            self._last_fetch_outcome = outcome
-            self._refreshes_ended += 1
+
+    def _handoff_to_follow(self) -> None:
+        wait, self._mirror_wait = self._mirror_wait, None
+        if wait is not None:
+            self._follow_waits.append(wait)
+
+    def _cancel_fetch(self, *, followed: bool = False) -> None:
+        if followed:
+            self._follow_waits.clear()
+        else:
+            self._mirror_wait = None
+
+    def _finish_fetch(self, outcome: str, *, followed: bool = False) -> None:
+        """Count the ended refresh synchronously as the job exits, after ``observe()``."""
+
+        if followed:
+            waits, self._follow_waits = self._follow_waits, []
+            for wait in waits:
+                wait.done = True
+                wait.outcome = outcome
+            # An earlier ``_follow`` ending while a newer ``_refresh_job`` is still in
+            # flight must not advance the mirror-refresh counters that misses on that newer
+            # job read.
+            if self._coordinator.running(self.mirror.key) or self._coordinator.restarting(
+                self.mirror.key
+            ):
+                return
+        else:
+            wait, self._mirror_wait = self._mirror_wait, None
+            if wait is not None:
+                wait.done = True
+                wait.outcome = outcome
+        self._fetches_ran += int(outcome in _FETCHED_OUTCOMES)
+        self._last_fetch_outcome = outcome
+        self._refreshes_ended += 1
+
+    def _attach_refresh_wait(self) -> _RefreshWait | None:
+        if self._coordinator.running(self.mirror.key) or self._coordinator.restarting(
+            self.mirror.key
+        ):
+            if self._mirror_wait is None:
+                self._mirror_wait = _RefreshWait()
+            return self._mirror_wait
+        if self._coordinator.running(self._elsewhere_key):
+            if not self._follow_waits:
+                self._follow_waits.append(_RefreshWait())
+            return self._follow_waits[-1]
+        return None
+
+    def _refresh_wait_pending(self, wait: _RefreshWait | None) -> bool:
+        if wait is None or wait.done:
+            return False
+        if wait is self._mirror_wait:
+            return self._coordinator.running(self.mirror.key) or self._coordinator.restarting(
+                self.mirror.key
+            )
+        if wait in self._follow_waits:
+            return self._coordinator.running(self._elsewhere_key)
+        return False
+
+    def _mirror_miss_done(self, seen: _Miss) -> bool:
+        if seen.refresh_wait is not None:
+            return seen.refresh_wait.done
+        return seen.refreshes_ended < self._refreshes_ended
+
+    def _mirror_miss_fetched(self, seen: _Miss) -> bool:
+        if seen.mirror_fetched:
+            return True
+        if seen.refresh_wait is not None:
+            return seen.refresh_wait.done and seen.refresh_wait.outcome in _FETCHED_OUTCOMES
+        return seen.fetches_ran < self._fetches_ran
 
     async def _open_pending_selection(self) -> None:
         """After the fetch a URL selection waited for: serve it, or say it is not there.
@@ -3041,14 +3165,21 @@ class MirrorSession(StoreSession):
         if (
             seen is not None
             and not seen.pull_job_refused
-            and seen.refreshes_ended < self._refreshes_ended
+            and self._mirror_miss_done(seen)
+            and not self._refresh_wait_pending(seen.refresh_wait)
             and not self.refreshing()
-            and not any(self._coordinator.running(job) for job in seen.pull_jobs)
+            and not any(self._pull_job_pending(seen, job) for job in seen.pull_jobs)
         ):
             del self._misses[key]
             # Not found only if a fetch ran to the end since the miss, not merely ended.
-            if self._fetches_ran == seen.fetches_ran:
-                return SelectionFetchFailedError(self._last_fetch_outcome)
+            if not self._mirror_miss_fetched(seen):
+                wait = seen.refresh_wait
+                outcome = (
+                    wait.outcome
+                    if wait is not None and wait.outcome is not None
+                    else self._last_fetch_outcome
+                )
+                return SelectionFetchFailedError(outcome)
             companion_failure = self._failed_pull_job_outcome(seen)
             if companion_failure is not None:
                 return SelectionFetchFailedError(companion_failure)
@@ -3059,8 +3190,14 @@ class MirrorSession(StoreSession):
             seen = self._misses[key] = _Miss(self._refreshes_ended, self._fetches_ran)
         # While the pull request's job is refused, a fetch of the mirror that ran since the
         # miss has brought all a fetch of it can, so only that job is asked for again.
-        mirror_done = seen.pull_job_refused and seen.fetches_ran < self._fetches_ran
-        started = "joined" if mirror_done else self._refresh_mirror(companion_stale=False)
+        mirror_done = seen.pull_job_refused and self._mirror_miss_fetched(seen)
+        if mirror_done:
+            started: StartedOrJoined = "joined"
+        else:
+            if self._mirror_miss_fetched(seen):
+                seen.mirror_fetched = True
+            started = self._refresh_mirror(companion_stale=False)
+            seen.refresh_wait = self._attach_refresh_wait()
         # A commit the mirror lacks may be a newer one of the attended pull request, which
         # only that refresh fetches; a branch or tag never is. Another number may be attended
         # by the time its job ends, so the miss remembers the job. One a full queue refused
@@ -3098,6 +3235,8 @@ class MirrorSession(StoreSession):
         else:
             seen.refreshes_ended = self._refreshes_ended
             seen.fetches_ran = self._fetches_ran
+            seen.mirror_fetched = False
+        seen.refresh_wait = self._attach_refresh_wait()
         seen.pull_job_refused = pull_job_refused
         if pull_job is not None:
             seen.pull_jobs.add(pull_job)
@@ -3109,12 +3248,14 @@ class MirrorSession(StoreSession):
         self._link_misses.pop(key, None)
 
     def link_miss_pending(self, key: Hashable) -> bool:
-        """Whether a recorded link miss is still waiting on a running pull-request job."""
+        """Whether a recorded link miss is still waiting on its mirror or pull-request job."""
 
         seen = self._link_misses.get(key)
         if seen is None:
             return False
-        return any(self._coordinator.running(job) for job in seen.pull_jobs)
+        if self._refresh_wait_pending(seen.refresh_wait):
+            return True
+        return any(self._pull_job_pending(seen, job) for job in seen.pull_jobs)
 
     def link_miss_fetch_failed(self, key: Hashable) -> str | None:
         """The failure outcome of the refresh a link miss waited for, or ``None``.
@@ -3132,8 +3273,11 @@ class MirrorSession(StoreSession):
 
         seen = self._link_misses.pop(key, None)
         if seen is not None:
-            if seen.refreshes_ended < self._refreshes_ended:
-                if self._fetches_ran == seen.fetches_ran:
+            if self._mirror_miss_done(seen):
+                if not self._mirror_miss_fetched(seen):
+                    wait = seen.refresh_wait
+                    if wait is not None and wait.outcome is not None:
+                        return wait.outcome
                     return self._last_fetch_outcome
                 if seen.pull_job_refused:
                     return "too_many"
