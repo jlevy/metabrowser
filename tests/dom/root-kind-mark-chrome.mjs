@@ -105,9 +105,16 @@ const READ = `(() => {
   const capBox = rect(cap);
   const capMid = (capBox.top + capBox.bottom) / 2;
   cap.remove();
+  const header = document.querySelector(".app-header");
+  const headerBox = rect(header);
+  const headerBorderBottom = parseFloat(getComputedStyle(header).borderBottomWidth) || 0;
+  const headerCenter = (headerBox.top + headerBox.bottom - headerBorderBottom) / 2;
+  const gearSvg = document.querySelector("#settings-btn svg");
   return {
     capMid,
     capHeight: capBox.height,
+    headerCenter,
+    gearInkMiddle: gearSvg ? inkMiddle(gearSvg) : null,
     infoInkMiddle: inkMiddle(document.querySelector("#root-details > button svg")),
     markInkMiddle: inkMiddle(svg),
     kind: mark.dataset.rootKind,
@@ -353,16 +360,20 @@ for (const theme of ["light", "dark"]) {
         Math.abs(at.svgBox.height - at.glyphPx) <= TOLERANCE_PX,
       JSON.stringify({ glyphPx: at.glyphPx, box: at.box, svg: at.svgBox }),
     );
-    const markMiddle = (at.svgBox.top + at.svgBox.bottom) / 2;
     check(
-      `${where}: the source glyph centers on the name’s capital-height band`,
-      at.capHeight > 0 && Math.abs(markMiddle - at.capMid) <= 1,
-      JSON.stringify({ markMiddle, capMid: at.capMid }),
-    );
-    check(
-      `${where}: the source and Info ink share a centerline`,
-      Math.abs(at.markInkMiddle - at.infoInkMiddle) <= TOLERANCE_PX / 2,
-      JSON.stringify({ source: at.markInkMiddle, info: at.infoInkMiddle }),
+      `${where}: the source mark, Info, and Settings gear ink share the header centerline`,
+      at.gearInkMiddle !== null &&
+        Math.abs(at.markInkMiddle - at.headerCenter) <= TOLERANCE_PX / 2 &&
+        Math.abs(at.infoInkMiddle - at.headerCenter) <= TOLERANCE_PX / 2 &&
+        Math.abs(at.gearInkMiddle - at.headerCenter) <= TOLERANCE_PX / 2 &&
+        Math.abs(at.markInkMiddle - at.infoInkMiddle) <= TOLERANCE_PX / 2 &&
+        Math.abs(at.infoInkMiddle - at.gearInkMiddle) <= TOLERANCE_PX / 2,
+      JSON.stringify({
+        headerCenter: at.headerCenter,
+        source: at.markInkMiddle,
+        info: at.infoInkMiddle,
+        gear: at.gearInkMiddle,
+      }),
     );
     check(
       `${where}: the glyph is the one the server wrote for the kind, in the muted ink`,

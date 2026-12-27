@@ -211,6 +211,30 @@ edge. The Pulls sidebar uses the same age spacing after the diff toggle on pull 
 and after the pull count on stack headings.
 The readiness icon and PR number anchor the right edge of a pull request’s summary line.
 
+## Latency
+
+Operation latencies share one OKLCH spectrum across Event Log rows, detail facts, By
+kind latency summaries, and Cloud Status GitHub API latency metrics, mirroring
+[File Age](#file-age) and file sizes.
+One helper owns the tier mapping — `latencyClass()` and `LATENCY_TIERS` in
+`static/plugin-sdk-views.js` (exposed on `window.metabrowser.latencyClass` with zero
+eager startup bytes) — and four shared classes in `static/styles.css` (`.latency-fast`,
+`.latency-normal`, `.latency-moderate`, `.latency-slow`) bind the themed `--latency-*`
+tokens and tabular numerals:
+
+- Faster durations read lighter and greener (`--latency-fast`, `--latency-normal`) at
+  normal weight.
+- Mid-range durations shift into warm yellow (`--latency-moderate`).
+- Slow durations take a darker golden yellow (`--latency-slow`) at bold weight
+  (`--weight-bold`), never red (red is reserved for errors).
+
+Active in-progress work (`running` / `unfinished` / `still waiting`) uses its own warm
+orange-ish yellow status pair (`--status-running` and `--status-running-text`, well
+separated from `--status-error`) paired with the standard inline progress spinner
+(`.spinner.spinner-sm`, stopped under `prefers-reduced-motion: reduce`).
+`tests/test_design_vocabulary.py` holds WCAG AA contrast for every `--latency-*` and
+`--status-running*` token in both themes.
+
 ## Typography
 
 The shell uses a compact UI face for chrome, a monospaced face for rendered content, and
@@ -2381,22 +2405,30 @@ online, solid amber (`--status-warning-text`) when degraded, hollow red
 (`--status-error-text`) when passively offline, hollow red with a diagonal slash when
 **Work offline** is active, and dashed hollow red when the local server is disconnected,
 with `forced-colors: active` rules.
-Activity bars stack bottom-to-top in four provider-agnostic traffic and outcome
-channels: calm teal Local (`--meter-local`, shifting to warm amber-ochre
-`--meter-offline-local` while offline), blue Git Sync (`--meter-git-sync`), purple API
-(`--meter-api`), and top-stacked red Errors (`--meter-error`), with connectivity probes
-(`link`) contributing only to Errors when failed rather than adding a fifth bar color.
+Activity bars stack bottom-to-top in four color-blind-safe provider-agnostic traffic and
+outcome channels: blue-leaning teal Local (`--meter-local`, well separated in hue from
+the green Cloud glyph `--status-success-text`, shifting to warm amber-ochre
+`--meter-offline-local` while offline), purple Git Sync (`--meter-git-sync`, aligned
+with `--status-merged`), vivid warm orange API (`--meter-api`), and top-stacked red
+Errors (`--meter-error`), with connectivity probes (`link`) contributing only to Errors
+when failed rather than adding a fifth bar color.
 Within each bucket, individual requests stack additively as fixed-height bricks
 (`--meter-brick-height`, configurable via `ACTIVITY_METER_CONFIG.barSliceMode`
-defaulting to `"fixed"`, separated by transparent surface gaps `--meter-tick-gap`) up to
-each meter’s track capacity (`HEADER_MAX_DISCRETE_TICKS` in the header thumbnail and
-`POPOVER_MAX_DISCRETE_TICKS` in the popover chart, `planActivityBarTicks` in
-`static/health-status.js`), so earlier bricks never shrink or squeeze as more requests
-accumulate. Saturated bursts never collapse into unsubdivided solid slabs: they fill all
-capacity bricks proportionally across every present category via largest-remainder with
-a guaranteed minimum of one brick per present category
-(`error -> api -> gitSync -> local` tie-break priority) and mark `data-overflow="true"`
-with a crisp top hairline cue while hover tooltips retain exact full counts.
+defaulting to `"fixed"`) up to each meter’s track capacity (`HEADER_MAX_DISCRETE_TICKS`
+in the header thumbnail and `POPOVER_MAX_DISCRETE_TICKS` in the popover chart,
+`planActivityBarTicks` in `static/health-status.js`), so earlier bricks never shrink or
+squeeze as more requests accumulate.
+The taller popover chart separates bricks with transparent surface gaps
+(`--meter-tick-gap` / `ACTIVITY_METER_CONFIG.tickGapPx`), whereas the compact header
+thumbnail drops vertical slice gaps (`ACTIVITY_METER_CONFIG.headerTickGapPx` /
+`.nav-network-meter .nav-network-bar`) so its narrow micro-bars paint as pure contiguous
+stacked bars and snaps horizontal glide to physical device pixels
+(`window.devicePixelRatio`) to avoid subpixel aliasing.
+Saturated bursts never collapse into unsubdivided solid slabs: they fill all capacity
+bricks proportionally across every present category via largest-remainder with a
+guaranteed minimum of one brick per present category (`error -> api -> gitSync -> local`
+tie-break priority) and mark `data-overflow="true"` with a crisp top hairline cue while
+hover tooltips retain exact full counts.
 Every wide popover column shares an exact integer pixel width (`--meter-bar-width`) so
 the conveyor glides with zero horizontal width wobble.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
@@ -3068,12 +3100,12 @@ shipped fonts, including ordinary navigation beside KPress prose, enlarged text,
 and PR titles, and PR rows.
 The test checks inline position against the text baseline and the effect of moving
 centered glyphs without repositioning slots or labels.
-In the sidebar heading, `--heading-icon-offset-y` places the source mark on the name’s
-capital-height band.
-Info uses the source mark’s ink center as its reference.
-The folder variants have slightly different ink bounds inside their shared 24-unit SVG
-box, so `--source-mark-ink-offset-y` carries that difference to Info at the current icon
-size.
+In the sidebar header (`.app-header`), the source mark’s ink, the Info button, Cloud
+Status, Refresh, and the Settings gear all share the header’s single flex centerline.
+The folder and Git source-kind glyphs carry small SVG-only ink offsets inside their
+shared 24-unit boxes (`.header-root-kind[data-root-kind="folder"] > svg` and
+`[data-root-kind="git"] > svg`) so their ink aligns with Info and the right-hand utility
+icons without displacing any button or its hit target.
 
 A tree row’s leading slot is the glyph’s own width, `--tree-icon-slot`, which is
 `--icon-glyph`: a folder’s or a container’s chevron, a file’s type icon, a change

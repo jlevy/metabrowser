@@ -140,9 +140,10 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert step["liveTip"].startswith("Now (live 5s):")
     assert "↓ " in step["liveTip"] and "↑ " in step["liveTip"]
 
-    # Additive fixed-height request brick planning (2 px brick + 1 px gap; cap 5 in header,
-    # 12 in popover). Saturated bursts NEVER collapse into an unsubdivided solid slab — they
-    # fill all `cap` bricks via largest-remainder with >= 1 brick per present category
+    # Additive fixed-height request brick planning (2 px brick; 0 px gap and cap 7 in the
+    # compact header thumbnail for pure contiguous bars, 1 px gap and cap 12 in the popover).
+    # Saturated bursts NEVER collapse into an unsubdivided solid slab — they fill all `cap`
+    # bricks via largest-remainder with >= 1 brick per present category
     # (tie-break: error -> api -> gitSync -> local) and mark `overflow: True`.
     plans = step["tickPlans"]
     assert plans["idle"]["header"]["mode"] == "idle"
@@ -166,15 +167,39 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "totalOps": 3,
         "bricks": 3,
         "overflow": False,
+        "heightPx": 6,
+        "local": 1,
+        "gitSync": 0,
+        "api": 2,
+        "error": 0,
+    }
+    assert plans["3-req-mixed"]["popover"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 3,
+        "bricks": 3,
+        "overflow": False,
         "heightPx": 8,
         "local": 1,
         "gitSync": 0,
         "api": 2,
         "error": 0,
     }
-    assert plans["3-req-mixed"]["popover"] == plans["3-req-mixed"]["header"]
-    # 5 requests fill the 14 px header track cleanly regardless of bytes (identical additive bricks).
+    # 5 requests stack as 5 contiguous 2 px bricks (10 px) in the 14 px header track and
+    # 5 spaced bricks (14 px) in the popover, independent of byte volume.
     assert plans["5-req-low-bytes"]["header"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 5,
+        "bricks": 5,
+        "overflow": False,
+        "heightPx": 10,
+        "local": 2,
+        "gitSync": 0,
+        "api": 3,
+        "error": 0,
+    }
+    assert plans["5-req-low-bytes"]["popover"] == {
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 5,
@@ -186,19 +211,18 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "api": 3,
         "error": 0,
     }
-    assert plans["5-req-low-bytes"]["popover"] == plans["5-req-low-bytes"]["header"]
     assert plans["5-req-high-bytes"]["header"] == plans["5-req-low-bytes"]["header"]
-    # 12 requests saturate the 5-brick header (overflow=True, >= 1 per present cat) and fit
-    # exact 1:1 in the 12-brick popover (35 px, overflow=False).
+    # 12 requests saturate the 7-brick header (14 px, overflow=True, >= 1 per present cat) and
+    # fit exact 1:1 in the 12-brick popover (35 px, overflow=False).
     assert plans["12-req-all-cats"]["header"] == {
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 12,
-        "bricks": 5,
+        "bricks": 7,
         "overflow": True,
         "heightPx": 14,
-        "local": 1,
-        "gitSync": 1,
+        "local": 2,
+        "gitSync": 2,
         "api": 2,
         "error": 1,
     }
@@ -219,12 +243,12 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 25,
-        "bricks": 5,
+        "bricks": 7,
         "overflow": True,
         "heightPx": 14,
         "local": 1,
-        "gitSync": 1,
-        "api": 3,
+        "gitSync": 2,
+        "api": 4,
         "error": 0,
     }
     assert plans["25-req-burst"]["popover"] == {
@@ -245,10 +269,10 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 30,
-        "bricks": 5,
+        "bricks": 7,
         "overflow": True,
         "heightPx": 14,
-        "local": 2,
+        "local": 4,
         "gitSync": 1,
         "api": 1,
         "error": 1,
@@ -492,6 +516,10 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "dispose",
     ]
     assert step["githubHasTotals"] is True
+    assert step["githubLatencyClasses"] == {
+        "statValues": ["latency-normal", "latency-moderate"],
+        "laneMedians": ["latency-normal", "latency-normal"],
+    }
     assert step["fullOverlay"] == {"opened": True, "closedOnEscape": True}
 
 
@@ -543,8 +571,22 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         "zero": "true",
     }
     assert compact["compactRowsBefore"] == [
-        {"key": "1:10", "badge": "api", "traffic": "api", "outcome": "running"},
-        {"key": "1:9", "badge": "api", "traffic": "api", "outcome": ""},
+        {
+            "key": "1:10",
+            "badge": "api",
+            "traffic": "api",
+            "latencyClass": "latency-normal",
+            "outcome": "running",
+            "runningSpinner": True,
+        },
+        {
+            "key": "1:9",
+            "badge": "api",
+            "traffic": "api",
+            "latencyClass": "latency-fast",
+            "outcome": "",
+            "runningSpinner": False,
+        },
     ]
     assert compact["categoriesAfterFinalToggle"] == ["api", "git_sync", "local"]
     assert compact["compactRequests"] == [
@@ -610,6 +652,8 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         "unchangedRowDomReused": True,
         "runningToneBefore": "unfinished",
         "runningToneAfter": "ok",
+        "runningSpinnerBefore": True,
+        "runningSpinnerAfter": False,
     }
     # A3: silentRefresh preserves > 40 rows loaded via "Load more" at both root and expanded parent.
     assert step["paginationCheck"] == {

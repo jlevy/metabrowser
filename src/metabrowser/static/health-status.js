@@ -23,9 +23,9 @@
 
   // Centralized activity-meter timing and fixed-brick settings so bucket quantization,
   // live speed window, rolling totals window, and additive brick capacities stay in one
-  // place. Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px ->
-  // 5 bricks = 14 px; `.network-status-meter-wide` 40 px - 4 px padding = 36 px ->
-  // 12 bricks = 35 px + 1 px top overflow cue).
+  // place. Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px with
+  // 0 px slice gaps -> 7 contiguous 2 px bricks = 14 px; `.network-status-meter-wide`
+  // 40 px - 4 px padding = 36 px with 1 px slice gaps -> 12 bricks = 35 px + 1 px top cue).
   const ACTIVITY_METER_CONFIG = Object.freeze({
     bucketSeconds: 5,
     rateWindowSeconds: 10,
@@ -33,11 +33,12 @@
     barSliceMode: /** @type {ActivityBarSliceMode} */ ("fixed"),
     headerBarCount: 12,
     popoverBarCount: 24,
-    headerMaxDiscreteTicks: 5,
+    headerMaxDiscreteTicks: 7,
     popoverMaxDiscreteTicks: 12,
     headerTrackHeightPx: 14,
     popoverTrackHeightPx: 36,
     brickHeightPx: 2,
+    headerTickGapPx: 0,
     tickGapPx: 1,
     handoffDurationMs: 240,
   });
@@ -67,6 +68,7 @@
   const HEADER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.headerTrackHeightPx;
   const POPOVER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.popoverTrackHeightPx;
   const METER_BRICK_HEIGHT_PX = ACTIVITY_METER_CONFIG.brickHeightPx;
+  const HEADER_TICK_GAP_PX = ACTIVITY_METER_CONFIG.headerTickGapPx;
   const METER_TICK_GAP_PX = ACTIVITY_METER_CONFIG.tickGapPx;
   const DEFAULT_BUCKET_S = ACTIVITY_METER_CONFIG.bucketSeconds;
   const DEFAULT_BUCKET_MS = DEFAULT_BUCKET_S * 1000;
@@ -2318,19 +2320,26 @@
       return;
     }
 
+    const latencyClass =
+      typeof window !== "undefined" && typeof window.metabrowser?.latencyClass === "function"
+        ? window.metabrowser.latencyClass
+        : null;
     const strip = makeEl(doc, "div", "network-status-gh-strip");
     /**
      * @param {string} label
      * @param {string} value
-     * @param {string} [tip]
+     * @param {{ tip?: string, valueClass?: string }} [opts]
      */
-    const addStat = (label, value, tip) => {
+    const addStat = (label, value, opts = {}) => {
+      const valClass = opts.valueClass
+        ? `network-status-gh-value ${opts.valueClass}`
+        : "network-status-gh-value";
       const stat = makeEl(doc, "div", "network-status-gh-stat", [
         makeEl(doc, "span", "network-status-gh-label", [label]),
-        makeEl(doc, "span", "network-status-gh-value", [value]),
+        makeEl(doc, "span", valClass, [value]),
       ]);
-      if (tip) {
-        stat.dataset.tipText = tip;
+      if (opts.tip) {
+        stat.dataset.tipText = opts.tip;
       }
       strip.append(stat);
     };
@@ -2338,9 +2347,9 @@
     addStat("REST calls", String(coreCost));
     addStat("GraphQL points", String(graphqlPoints));
     addStat("Unchanged (304)", formatPercent(share304));
-    addStat("Median", formatMs(p50));
-    addStat("95th", formatMs(p95));
-    addStat("Peak", String(peakInFlight), "Peak concurrent requests");
+    addStat("Median", formatMs(p50), { valueClass: latencyClass?.(p50) || undefined });
+    addStat("95th", formatMs(p95), { valueClass: latencyClass?.(p95) || undefined });
+    addStat("Peak", String(peakInFlight), { tip: "Peak concurrent requests" });
 
     const lanesRaw = asRecord(payload.lanes);
     const laneNames = [
@@ -2358,6 +2367,8 @@
         continue;
       }
       const rowLatency = asRecord(row.latency);
+      const laneP50 = typeof rowLatency.p50_ms === "number" ? rowLatency.p50_ms : null;
+      const laneLatencyClass = latencyClass?.(laneP50) || "";
       const priorityCell = makeEl(doc, "td", "network-status-gh-cell", [label]);
       priorityCell.dataset.tipText = label;
       const tr = makeEl(doc, "tr", "", [
@@ -2369,9 +2380,14 @@
         makeEl(doc, "td", "network-status-gh-cell network-status-gh-num", [
           formatPercent(typeof row.share_304 === "number" ? row.share_304 : null),
         ]),
-        makeEl(doc, "td", "network-status-gh-cell network-status-gh-num", [
-          formatMs(typeof rowLatency.p50_ms === "number" ? rowLatency.p50_ms : null),
-        ]),
+        makeEl(
+          doc,
+          "td",
+          laneLatencyClass
+            ? `network-status-gh-cell network-status-gh-num ${laneLatencyClass}`
+            : "network-status-gh-cell network-status-gh-num",
+          [formatMs(laneP50)],
+        ),
       ]);
       tableBody.append(tr);
     }
@@ -2498,6 +2514,7 @@
    * @param {number} visibleHistoryCount
    * @param {{
    *   gapPx: number,
+   *   tickGapPx?: number,
    *   minLiveGapPx?: number,
    *   fallbackPitchPx: number,
    *   withTips: boolean,
@@ -2562,7 +2579,7 @@
         maxDiscreteTicks: config.maxDiscreteTicks,
         trackHeightPx: config.trackHeightPx,
         brickHeightPx: METER_BRICK_HEIGHT_PX,
-        gapPx: METER_TICK_GAP_PX,
+        gapPx: config.tickGapPx ?? METER_TICK_GAP_PX,
         sliceMode: config.sliceMode ?? ACTIVITY_METER_CONFIG.barSliceMode,
       }),
       lastPaintedSlot: null,
@@ -2763,6 +2780,7 @@
     }
     const headerMeterView = buildMeterConveyorView(doc, headerMeter, HEADER_BAR_COUNT, {
       gapPx: 1,
+      tickGapPx: HEADER_TICK_GAP_PX,
       fallbackPitchPx: 3,
       withTips: false,
       showLiveSlot: false,
@@ -2824,6 +2842,7 @@
     );
     const wideMeterView = buildMeterConveyorView(doc, wideMeter, POPOVER_BAR_COUNT - 1, {
       gapPx: 2,
+      tickGapPx: METER_TICK_GAP_PX,
       fallbackPitchPx: 10,
       withTips: true,
       showLiveSlot: true,
@@ -3262,10 +3281,18 @@
         githubSlot.replaceChildren(loadingNode);
       }
       try {
-        const response = await fetchImpl(GH_REQUESTS_ROUTE, {
-          headers: { accept: "application/json" },
-          signal,
-        });
+        const sdkReady =
+          typeof win.metabrowser?.latencyClass === "function"
+            ? Promise.resolve()
+            : (win.MetabrowserAssets?.ensureAsset?.("sdk-views")?.catch(() => undefined) ??
+              Promise.resolve());
+        const [response] = await Promise.all([
+          fetchImpl(GH_REQUESTS_ROUTE, {
+            headers: { accept: "application/json" },
+            signal,
+          }),
+          sdkReady,
+        ]);
         if (signal.aborted || disposed) {
           return;
         }
@@ -3355,7 +3382,14 @@
         syncWideMeterBarWidth(meter);
       }
       const pitch = measureMeterPitch(meter);
-      const offsetPx = frame.phase * pitch;
+      const rawOffsetPx = frame.phase * pitch;
+      // Snap compact 2 px header bars to physical device pixels so horizontal glide never
+      // blurs vertical edges across fractional device pixels.
+      const dpr =
+        !meter.showLiveSlot && typeof win.devicePixelRatio === "number" && win.devicePixelRatio > 0
+          ? win.devicePixelRatio
+          : 0;
+      const offsetPx = dpr > 0 ? Math.round(rawOffsetPx * dpr) / dpr : rawOffsetPx;
       meter.tape.style.transform =
         offsetPx > 0 ? `translate3d(-${offsetPx.toFixed(3)}px, 0, 0)` : "translate3d(0px, 0, 0)";
 

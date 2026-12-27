@@ -1327,31 +1327,36 @@
      outcome bar colors + distinct download/upload speed inks + unmistakable offline shift).
      All graphic bars clear >= 3:1 contrast on header, popover, and hover grounds in both
      themes; text inks clear >= 4.5:1 on --viz-surface-raised and badge tints.
-       - --meter-local (hue 192, crisp teal): loopback /api/* requests and local work.
-       - --meter-git-sync (hue 255, design-system blue aligned with --status-info): remote
-         Git wire transport (fetch, clone, ls-remote, pull, push).
-       - --meter-api (hue 296, vivid upstream purple aligned with --status-merged & upload
-         ink): remote forge/service API calls (gh, glab, service plugins).
+       - --meter-local (hue 218, blue-leaning teal — 68.8° away from the green Cloud icon
+         --status-success-text at hue 149.18 so local bars are never confused with green):
+         loopback /api/* requests and local work.
+       - --meter-git-sync (hue 296, purple aligned with --status-merged): remote Git wire
+         transport (fetch, clone, ls-remote, pull, push).
+       - --meter-api (hue 55, vivid warm orange): remote forge/service API calls (gh, glab,
+         service plugins).
        - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out spans.
        - --meter-bw-down-text (hue 220) / --meter-bw-up-text (hue 296): live transfer
          speed accents (received vs sent).
        - --meter-offline-* (hue 68, warm ochre-amber aligned with file-age/warning):
          shifts local activity at a glance when operating local-only offline. */
   --meter-idle: oklch(86% 0.008 252);
-  --meter-local: oklch(55% 0.09 192);
-  --meter-git-sync: oklch(54% 0.165 255);
-  --meter-api: oklch(47% 0.22 296);
+  --meter-local: oklch(52% 0.115 218);
+  --meter-git-sync: oklch(47% 0.22 296);
+  --meter-api: oklch(59% 0.175 55);
   --meter-error: oklch(55% 0.2 27.2);
-  --meter-local-bg: oklch(94% 0.025 192);
-  --meter-local-text: oklch(42% 0.072 192);
-  --meter-git-sync-bg: var(--status-info-bg);
-  --meter-git-sync-text: var(--status-info-text);
-  --meter-api-bg: var(--status-merged-bg);
-  --meter-api-text: var(--status-merged-text);
+  --meter-local-bg: oklch(94% 0.025 218);
+  --meter-local-text: oklch(42% 0.095 218);
+  --meter-git-sync-bg: var(--status-merged-bg);
+  --meter-git-sync-text: var(--status-merged-text);
+  --meter-api-bg: oklch(94.8% 0.038 55);
+  --meter-api-text: oklch(47% 0.145 55);
   --meter-bw-down-text: oklch(45% 0.13 220);
   --meter-bw-up-text: oklch(46% 0.18 296);
   --meter-offline-local: oklch(53% 0.115 68);
   --meter-offline-text: oklch(47% 0.12 68);
+  /* Running / in-progress status — warm orange-ish yellow (hue 82, 54.8° away from
+     --status-error at hue 27.2 so active work never reads as an error). */
+  --status-running: oklch(62% 0.145 82);
   /* Merged state (merged pull requests, merge commits): defined in the host stylesheet
      at GitHub's merged purple hue (296) so folder/core views and stacked commit timelines
      (`--chart-series-merge`) never depend on the lazy GitHub plugin stylesheet. */
@@ -1363,7 +1368,19 @@
      of these, themed and held to 4.5:1 on --bg by tests/test_design_vocabulary.py. */
   --status-success-text: oklch(51% 0.15 149.18);
   --status-warning-text: oklch(54% 0.17 50);
+  --status-running-text: oklch(50% 0.125 82);
   --status-error-text: oklch(55% 0.2 27.2);
+
+  /* Latency spectrum — shared duration color coding (.latency-fast through .latency-slow,
+     applied via metabrowser.latencyClass() in plugin-sdk-views.js). Fast work (< 50 ms)
+     reads lighter and greener; slower tiers move through yellow-green and warm yellow to
+     bold darker golden yellow (>= 1 s), never red (red is reserved for errors). Every stop
+     clears >= 4.5:1 on --bg, --sidebar-bg, --hover-bg, and --viz-surface-raised in both
+     themes (held by tests/test_design_vocabulary.py). */
+  --latency-fast: oklch(52% 0.115 152);
+  --latency-normal: oklch(50% 0.11 124);
+  --latency-moderate: oklch(49% 0.11 94);
+  --latency-slow: oklch(44% 0.115 80);
   /* The tint behind an added or removed line, in a diff or beside one. */
   --diff-add-row-bg: color-mix(in srgb, var(--status-success) 9%, transparent);
   --diff-del-row-bg: color-mix(in srgb, var(--status-error) 9%, transparent);
@@ -1782,20 +1799,28 @@
   --status-success-soft-text: oklch(84% 0.13 147.4);
   --status-info-bg: oklch(32% 0.07 255.11);
   --status-info-text: oklch(78% 0.13 265.7);
+  --status-running: oklch(79% 0.155 82);
   --status-merged: oklch(68.8% 0.178 296);
   --status-merged-bg: oklch(31% 0.075 296);
   --status-merged-text: oklch(76% 0.155 296);
   --status-success-text: oklch(72% 0.16 149.18);
   --status-warning-text: oklch(78% 0.15 50);
+  --status-running-text: oklch(83% 0.15 82);
   --status-error-text: oklch(72% 0.18 27.2);
-  /* Cloud Status MenuMeters dark stops — teal local, blue git sync, purple API, red errors. */
+  --latency-fast: oklch(75% 0.13 152);
+  --latency-normal: oklch(78% 0.135 124);
+  --latency-moderate: oklch(81% 0.14 94);
+  --latency-slow: oklch(82% 0.16 80);
+  /* Cloud Status MenuMeters dark stops — blue-teal local, purple git sync, orange API, red errors. */
   --meter-idle: oklch(40% 0.016 252);
-  --meter-local: oklch(72% 0.11 192);
-  --meter-git-sync: oklch(70% 0.15 255);
-  --meter-api: oklch(76% 0.18 296);
+  --meter-local: oklch(73% 0.115 218);
+  --meter-git-sync: oklch(76% 0.18 296);
+  --meter-api: oklch(73% 0.165 55);
   --meter-error: oklch(72% 0.18 27.2);
-  --meter-local-bg: oklch(31% 0.045 192);
-  --meter-local-text: oklch(82% 0.09 192);
+  --meter-local-bg: oklch(31% 0.048 218);
+  --meter-local-text: oklch(83% 0.095 218);
+  --meter-api-bg: oklch(33% 0.068 55);
+  --meter-api-text: oklch(83% 0.135 55);
   --meter-bw-down-text: oklch(76% 0.12 220);
   --meter-bw-up-text: oklch(78% 0.15 296);
   --meter-offline-local: oklch(76% 0.115 68);
@@ -1987,9 +2012,18 @@ body {
   color: var(--muted);
 }
 .header-root-kind > svg {
-  translate: 0 var(--heading-icon-offset-y);
   width: 100%;
   height: 100%;
+}
+/* Center each source mark's own SVG ink onto the .app-header flex centerline so the
+   source mark, Info button, Cloud Status, Refresh, and Settings gear all share one
+   horizontal axis. In the shared 24-unit SVG box, the folder's ink sits half a unit up,
+   Git's half a unit down, and the mirror's on the center. */
+.header-root-kind[data-root-kind="folder"] > svg {
+  translate: 0 calc(var(--icon-glyph) / 48);
+}
+.header-root-kind[data-root-kind="git"] > svg {
+  translate: 0 calc(var(--icon-glyph) / -48);
 }
 /* The row's end: Cloud Status, Refresh, and the Metabrowser menu sit tightly grouped on
    the right (2 px between buttons) so narrow navigation columns keep room for the root
@@ -2049,15 +2083,8 @@ body {
   letter-spacing: normal;
   text-transform: none;
 }
-/* Center the button directly on the heading's flex axis, then align Info's ink
-   with the source mark. In the shared 24-unit SVG box, the folder's ink sits
-   half a unit up, Git's half a unit down, and the mirror's on the center. */
-.header-path:has(> [data-root-kind="folder"]) ~ .root-details {
-  --source-mark-ink-offset-y: calc(var(--icon-glyph) / -48);
-}
-.header-path:has(> [data-root-kind="git"]) ~ .root-details {
-  --source-mark-ink-offset-y: calc(var(--icon-glyph) / 48);
-}
+/* Center the Info icon on the .app-header flex axis alongside Cloud Status, Refresh,
+   and the Settings gear rather than offsetting its SVG inside the button box. */
 .root-details-trigger[aria-expanded="true"] {
   background: var(--hover-bg);
   color: var(--text);
@@ -2068,7 +2095,6 @@ body {
 }
 .root-details-trigger svg {
   display: block;
-  translate: 0 calc(var(--heading-icon-offset-y) + var(--source-mark-ink-offset-y, 0px));
 }
 .root-details-panel {
   position: absolute;
@@ -4191,6 +4217,30 @@ html[data-prose-font="sans"] .kpress-prose h2,
 }
 .count-large {
   color: var(--size-color-bold);
+  font-weight: var(--weight-bold);
+}
+/* Shared latency spectrum — every duration readout in Event Log views and Cloud Status
+   routes through `metabrowser.latencyClass(ms)` in plugin-sdk-views.js. Fast durations
+   (< 50 ms) read lighter and greener; slower tiers move through yellow-green and warm
+   yellow to bold darker golden yellow (>= 1 s). */
+.latency-fast {
+  color: var(--latency-fast);
+  font-variant-numeric: var(--tabular-numerals);
+  font-weight: var(--weight-normal);
+}
+.latency-normal {
+  color: var(--latency-normal);
+  font-variant-numeric: var(--tabular-numerals);
+  font-weight: var(--weight-normal);
+}
+.latency-moderate {
+  color: var(--latency-moderate);
+  font-variant-numeric: var(--tabular-numerals);
+  font-weight: var(--weight-normal);
+}
+.latency-slow {
+  color: var(--latency-slow);
+  font-variant-numeric: var(--tabular-numerals);
   font-weight: var(--weight-bold);
 }
 /* File-age primitive. The text color is the sole age hue signal. */
@@ -10068,6 +10118,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
   background: var(--meter-idle);
   overflow: hidden;
   border-radius: var(--radius-chrome);
+}
+/* Compact header thumbnail: drop vertical slice gaps so 2 px-wide micro-bars paint as
+   pure contiguous stacked bars with zero gap aliasing, while keeping crisp 1 px brick
+   dividers in the taller popover chart. */
+.nav-network-meter .nav-network-bar {
+  --meter-tick-gap: 0px;
 }
 .nav-network-bar[data-kind="local"],
 .nav-network-bar[data-kind="git_sync"],

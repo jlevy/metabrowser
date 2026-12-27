@@ -253,11 +253,24 @@ try {
     };
   })()`);
 
-  // Sample tape transform again after 180 ms to verify smooth GPU leftward glide while active.
-  await pause(180);
-  const tapeTransformAfter = await evaluate(
-    `getComputedStyle(document.querySelector("#nav-network-btn .nav-network-tape")).transform`,
-  );
+  // Wait up to 2.5 s for at least one physical-pixel (1 / dpr) glide step on the compact
+  // 3 px / 5 s header tape, proving active GPU leftward glide with device-pixel snapping.
+  const tapeGlide = await evaluate(`(async () => {
+    const tape = document.querySelector("#nav-network-btn .nav-network-tape");
+    const before = ${JSON.stringify(headerLayout?.tapeTransformBefore ?? "")};
+    const dpr = window.devicePixelRatio || 1;
+    const deadline = Date.now() + 2600;
+    let after = getComputedStyle(tape).transform;
+    while (after === before && Date.now() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r));
+      after = getComputedStyle(tape).transform;
+    }
+    const match = /^matrix\\([^,]+,[^,]+,[^,]+,[^,]+,\\s*([^,]+),/.exec(after);
+    const tx = match ? Number(match[1]) : NaN;
+    const snapped = Number.isFinite(tx) && Math.abs(tx * dpr - Math.round(tx * dpr)) <= 0.01;
+    return { after, tx, dpr, snapped };
+  })()`);
+  const tapeTransformAfter = tapeGlide.after;
 
   check(
     "header: #nav-network-btn sits left of #nav-refresh and #settings-control in DOM order",
@@ -332,13 +345,17 @@ try {
     },
   );
   check(
-    "MenuMeters: live local traffic activates at least one bar and glides tape smoothly via GPU transform",
+    "MenuMeters: live local traffic activates at least one bar and glides tape via device-pixel-snapped GPU transform",
     Boolean(headerLayout?.bars.some((bar) => bar.kind !== "idle" && bar.level > 0)) &&
       headerLayout.tapeTransformBefore !== tapeTransformAfter &&
-      tapeTransformAfter.startsWith("matrix("),
+      tapeTransformAfter.startsWith("matrix(") &&
+      tapeGlide.snapped === true,
     {
       before: headerLayout?.tapeTransformBefore,
       after: tapeTransformAfter,
+      tx: tapeGlide.tx,
+      dpr: tapeGlide.dpr,
+      snapped: tapeGlide.snapped,
       trailing: headerLayout?.bars?.slice(-4),
     },
   );
@@ -1155,12 +1172,18 @@ try {
     return result;
   })()`);
   const BRICK_TOL_PX = 0.1;
-  const fixed2pxBricks = (bar, expectedCount, expectedOverflow, expectedColors) => {
-    const expectedHeight = expectedCount * 2 + (expectedCount - 1) * 1;
+  const fixed2pxBricks = (
+    bar,
+    expectedCount,
+    expectedOverflow,
+    expectedColors,
+    expectedGap = 1,
+  ) => {
+    const expectedHeight = expectedCount * 2 + (expectedCount - 1) * expectedGap;
     const gapsOk =
       expectedCount <= 1 ||
       (bar.tickGaps.length === expectedCount - 1 &&
-        bar.tickGaps.every((g) => Math.abs(g - 1) <= BRICK_TOL_PX));
+        bar.tickGaps.every((g) => Math.abs(g - expectedGap) <= BRICK_TOL_PX));
     return (
       bar.mode === "discrete" &&
       bar.overflow === (expectedOverflow ? "true" : "false") &&
@@ -1178,25 +1201,155 @@ try {
       tickVerification.wideColumnWidths.count === 24 &&
       tickVerification.wideColumnWidths.allIntegers &&
       tickVerification.wideColumnWidths.maxW - tickVerification.wideColumnWidths.minW === 0 &&
-      fixed2pxBricks(tickVerification.popover.bytesOnly, 1, false, 1) &&
-      fixed2pxBricks(tickVerification.popover.req1, 1, false, 1) &&
-      fixed2pxBricks(tickVerification.popover.req3, 3, false, 2) &&
-      fixed2pxBricks(tickVerification.popover.req7, 7, false, 3) &&
-      fixed2pxBricks(tickVerification.popover.req12, 12, false, 4) &&
-      fixed2pxBricks(tickVerification.popover.req30, 12, true, 4) &&
-      fixed2pxBricks(tickVerification.popover.live5, 5, false, 2),
+      fixed2pxBricks(tickVerification.popover.bytesOnly, 1, false, 1, 1) &&
+      fixed2pxBricks(tickVerification.popover.req1, 1, false, 1, 1) &&
+      fixed2pxBricks(tickVerification.popover.req3, 3, false, 2, 1) &&
+      fixed2pxBricks(tickVerification.popover.req7, 7, false, 3, 1) &&
+      fixed2pxBricks(tickVerification.popover.req12, 12, false, 4, 1) &&
+      fixed2pxBricks(tickVerification.popover.req30, 12, true, 4, 1) &&
+      fixed2pxBricks(tickVerification.popover.live5, 5, false, 2, 1),
     tickVerification,
   );
   check(
-    "MenuMeters fixed bricks (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars all render exact 2.0 px bricks with 1.0 px gaps and cap at 5 bricks (data-overflow on 7/12/30-req)",
+    "MenuMeters contiguous bars (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars render pure contiguous 2.0 px slices with 0.0 px vertical gaps and cap at 7 slices (data-overflow on 12/30-req)",
     Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
-      fixed2pxBricks(tickVerification.header.bytesOnly, 1, false, 1) &&
-      fixed2pxBricks(tickVerification.header.req1, 1, false, 1) &&
-      fixed2pxBricks(tickVerification.header.req3, 3, false, 2) &&
-      fixed2pxBricks(tickVerification.header.req7, 5, true, 3) &&
-      fixed2pxBricks(tickVerification.header.req12, 5, true, 4) &&
-      fixed2pxBricks(tickVerification.header.req30, 5, true, 4),
+      fixed2pxBricks(tickVerification.header.bytesOnly, 1, false, 1, 0) &&
+      fixed2pxBricks(tickVerification.header.req1, 1, false, 1, 0) &&
+      fixed2pxBricks(tickVerification.header.req3, 3, false, 2, 0) &&
+      fixed2pxBricks(tickVerification.header.req7, 7, false, 3, 0) &&
+      fixed2pxBricks(tickVerification.header.req12, 7, true, 4, 0) &&
+      fixed2pxBricks(tickVerification.header.req30, 7, true, 4, 0),
     tickVerification.header,
+  );
+
+  // Verify popover row chip-to-divider spacing, latency color spectrum, running amber+spinner,
+  // and nav header Info (i) vs Settings gear centerline alignment (`mb-d924`).
+  const polishChecks = await evaluate(`(async () => {
+    const panel = document.getElementById("network-status-panel");
+    const rows = [...panel.querySelectorAll(".event-log-row")];
+    const chipClearances = rows
+      .map((row) => {
+        const kind = row.querySelector(".event-log-kind");
+        if (!kind) return null;
+        const rr = row.getBoundingClientRect();
+        const kr = kind.getBoundingClientRect();
+        const borderBottom = parseFloat(getComputedStyle(row).borderBottomWidth) || 0;
+        return Math.round((rr.bottom - borderBottom - kr.bottom) * 100) / 100;
+      })
+      .filter((v) => v !== null);
+
+    // Check latency class styles in live Chrome across all 4 tiers.
+    const probeHost = document.createElement("div");
+    probeHost.style.cssText = "position:fixed;left:-9999px;top:0";
+    const tiers = ["latency-fast", "latency-normal", "latency-moderate", "latency-slow"];
+    const latencyStyles = {};
+    for (const cls of tiers) {
+      const span = document.createElement("span");
+      span.className = cls;
+      span.textContent = "1.2 s";
+      probeHost.append(span);
+    }
+    const runningProbe = document.createElement("span");
+    runningProbe.style.color = "var(--status-running-text)";
+    const errorProbe = document.createElement("span");
+    errorProbe.style.color = "var(--status-error-text)";
+    probeHost.append(runningProbe, errorProbe);
+    document.body.append(probeHost);
+    for (const cls of tiers) {
+      const cs = getComputedStyle(probeHost.querySelector("." + cls));
+      latencyStyles[cls] = { color: cs.color, fontWeight: Number(cs.fontWeight) };
+    }
+    const runningColor = getComputedStyle(runningProbe).color;
+    const errorColor = getComputedStyle(errorProbe).color;
+    probeHost.remove();
+
+    // Check GitHub API tab latency classes painted by renderGithubSummary.
+    const ghSlot = panel.querySelector(".network-status-github");
+    const prevGhHidden = ghSlot.hidden;
+    ghSlot.hidden = false;
+    window.MetabrowserHealthStatus.renderGithubSummary(document, ghSlot, {
+      requests: {
+        requests: 4,
+        core: 4,
+        graphql_points: 0,
+        share_304: 0.25,
+        peak_in_flight: 1,
+        latency: { p50_ms: 25, p95_ms: 1450 },
+      },
+      lanes: {
+        visible: { requests: 2, core: 2, share_304: 0.5, latency: { p50_ms: 18 } },
+        background: { requests: 2, core: 2, share_304: 0, latency: { p50_ms: 1320 } },
+      },
+    });
+    const ghStatValues = [...ghSlot.querySelectorAll(".network-status-gh-value")];
+    const ghMedianFast = ghStatValues.some((el) => el.classList.contains("latency-fast"));
+    const ghP95Slow = ghStatValues.some((el) => el.classList.contains("latency-slow"));
+    const ghLaneCells = [...ghSlot.querySelectorAll("tbody tr td:last-child")];
+    const ghLaneFast = ghLaneCells.some((el) => el.classList.contains("latency-fast"));
+    const ghLaneSlow = ghLaneCells.some(
+      (el) => el.classList.contains("latency-slow") && Number(getComputedStyle(el).fontWeight) >= 700,
+    );
+    ghSlot.replaceChildren();
+    ghSlot.hidden = prevGhHidden;
+
+    // Check Event Log row duration carries a latency-* class.
+    const durClasses = [...panel.querySelectorAll(".event-log-dur")].map(
+      (el) => [...el.classList].find((c) => c.startsWith("latency-")) || "",
+    );
+
+    // Check nav header Info (i) and Settings gear share one vertical centerline.
+    const inkMid = (svg) => {
+      if (!svg) return null;
+      const box = svg.getBoundingClientRect();
+      const ink = svg.getBBox();
+      const vb = svg.viewBox.baseVal;
+      return Math.round((box.top + ((ink.y + ink.height / 2 - vb.y) * box.height) / vb.height) * 100) / 100;
+    };
+    const infoMid = inkMid(document.querySelector("#root-details > button svg"));
+    const gearMid = inkMid(document.querySelector("#settings-btn svg"));
+
+    return {
+      minChipClearancePx: chipClearances.length > 0 ? Math.min(...chipClearances) : -1,
+      latencyStyles,
+      runningColor,
+      errorColor,
+      ghLatency: { ghMedianFast, ghP95Slow, ghLaneFast, ghLaneSlow },
+      anyRowHasLatencyClass: durClasses.some((c) => c.startsWith("latency-")),
+      infoMid,
+      gearMid,
+      headerDeltaPx:
+        infoMid !== null && gearMid !== null
+          ? Math.round(Math.abs(infoMid - gearMid) * 100) / 100
+          : 999,
+    };
+  })()`);
+  check(
+    "popover row spacing: event-type chips keep >= 4 px vertical clearance above row divider lines",
+    polishChecks.minChipClearancePx >= 4,
+    polishChecks.minChipClearancePx,
+  );
+  check(
+    "latency spectrum & running hue: fast (< 50 ms) normal green, slow (>= 1 s) bold darker yellow, applied to Event Log & GitHub API latencies; running hue distinct from error red",
+    polishChecks.latencyStyles["latency-fast"].fontWeight === 400 &&
+      polishChecks.latencyStyles["latency-slow"].fontWeight >= 700 &&
+      polishChecks.latencyStyles["latency-fast"].color !==
+        polishChecks.latencyStyles["latency-slow"].color &&
+      polishChecks.runningColor !== polishChecks.errorColor &&
+      polishChecks.anyRowHasLatencyClass &&
+      polishChecks.ghLatency.ghMedianFast &&
+      polishChecks.ghLatency.ghP95Slow &&
+      polishChecks.ghLatency.ghLaneFast &&
+      polishChecks.ghLatency.ghLaneSlow,
+    polishChecks,
+  );
+  check(
+    "nav header icon alignment: Info (i) and Settings gear share the same vertical centerline (<= 0.5 px)",
+    polishChecks.headerDeltaPx <= TOLERANCE_PX,
+    {
+      infoMid: polishChecks.infoMid,
+      gearMid: polishChecks.gearMid,
+      delta: polishChecks.headerDeltaPx,
+    },
   );
 
   // Verify layout stability across ALL popover regions & tabs when live values change:

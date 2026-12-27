@@ -4947,6 +4947,7 @@ def test_the_ref_selectors_current_row_shows_focus_by_the_ring() -> None:
 _STATUS_TEXT_TOKENS = (
     "--status-success-text",
     "--status-warning-text",
+    "--status-running-text",
     "--status-error-text",
     "--status-info-text",
     "--status-success-soft-text",
@@ -4965,6 +4966,7 @@ _STATUS_FILL_TOKENS = (
     "--status-success",
     "--status-warning",
     "--status-warning-strong",
+    "--status-running",
     "--status-error",
     "--status-error-strong",
     "--status-info",
@@ -6128,3 +6130,99 @@ def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> 
     assert emitted_labels <= sizer_labels, (emitted_labels, sizer_labels)
     assert "Working offline" not in emitted_labels
     assert "Server disconnected" not in emitted_labels
+
+
+def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
+    """Activity meter colors, latency scale, running status, and header icon alignment (`mb-d924`).
+
+    - Local meter teal stays >= 50 deg away from the green Cloud glyph (`--status-success-text`),
+      and all four meter categories (API orange, Git Sync purple, Local blue-teal, Error red)
+      are pairwise hue-separated (>= 25 deg), clear >= 3.0:1 graphic contrast on every host
+      surface, and clear >= 4.5:1 on their event-type badge tints in both themes.
+    - Every `--latency-*` token clears >= 4.5:1 on `--bg`, `--sidebar-bg`, `--hover-bg`, and
+      `--viz-surface-raised` in both themes; `.latency-slow` takes bold weight while faster
+      tiers stay normal weight.
+    - `--status-running` / `--status-running-text` sit in warm orange-ish yellow (>= 45 deg
+      away from `--status-error`), and the event log points its unfinished tokens at them.
+    - The compact header activity ticker sets `--meter-tick-gap: 0px` for pure contiguous
+      stacked bars while keeping `1px` brick dividers in `.nav-network-bar`.
+    - `.root-details-trigger svg` carries no vertical `translate`, sharing the `.app-header`
+      flex centerline with `.settings-btn svg`.
+    """
+    styles_path = STATIC / "styles.css"
+    event_log_css_path = REPO_ROOT / BUILTIN_PLUGINS / "event_log" / "styles.css"
+    shell_rules = dict(_rules_of(styles_path))
+    event_log_root = _root_rule(event_log_css_path)
+
+    surfaces = ("--bg", "--sidebar-bg", "--hover-bg", "--viz-surface-raised")
+    meter_bars = ("--meter-local", "--meter-git-sync", "--meter-api", "--meter-error")
+    meter_chips = (
+        ("--meter-local-text", "--meter-local-bg"),
+        ("--meter-git-sync-text", "--meter-git-sync-bg"),
+        ("--meter-api-text", "--meter-api-bg"),
+    )
+    latency_tokens = (
+        "--latency-fast",
+        "--latency-normal",
+        "--latency-moderate",
+        "--latency-slow",
+    )
+
+    for theme, tokens in _theme_tokens().items():
+        # Meter bar graphic contrast and pairwise hue separation (incl. Local vs Cloud green).
+        cloud_hue = _oklch_channels(_resolved(tokens, "--status-success-text"))[2]
+        local_hue = _oklch_channels(_resolved(tokens, "--meter-local"))[2]
+        assert _hue_gap(local_hue, cloud_hue) >= 50.0, (theme, local_hue, cloud_hue)
+
+        hues = {name: _oklch_channels(_resolved(tokens, name))[2] for name in meter_bars}
+        for i, first in enumerate(meter_bars):
+            for second in meter_bars[i + 1 :]:
+                assert _hue_gap(hues[first], hues[second]) >= 25.0, (
+                    theme,
+                    first,
+                    second,
+                    hues[first],
+                    hues[second],
+                )
+            bar_color = _resolved(tokens, first)
+            for surface in surfaces:
+                ratio = _contrast(bar_color, _resolved(tokens, surface))
+                assert ratio >= _AA_GRAPHIC, f"{first} on {surface} ({theme}): {ratio:.2f}:1"
+
+        for fg_tok, bg_tok in meter_chips:
+            ratio = _contrast(_resolved(tokens, fg_tok), _resolved(tokens, bg_tok))
+            assert ratio >= _AA_TEXT, f"{fg_tok} on {bg_tok} ({theme}): {ratio:.2f}:1"
+
+        # Running status sits in warm amber-yellow, clear of error red.
+        error_hue = _oklch_channels(_resolved(tokens, "--status-error"))[2]
+        running_hue = _oklch_channels(_resolved(tokens, "--status-running"))[2]
+        assert _hue_gap(running_hue, error_hue) >= 45.0, (theme, running_hue, error_hue)
+        for surface in surfaces:
+            ratio = _contrast(_resolved(tokens, "--status-running"), _resolved(tokens, surface))
+            assert ratio >= _AA_GRAPHIC, f"--status-running on {surface} ({theme}): {ratio:.2f}:1"
+
+        # Latency spectrum clears WCAG AA text contrast on every surface in both themes.
+        for tok in latency_tokens:
+            ink = _resolved(tokens, tok)
+            for surface in surfaces:
+                ratio = _contrast(ink, _resolved(tokens, surface))
+                assert ratio >= _AA_TEXT, f"{tok} on {surface} ({theme}): {ratio:.2f}:1"
+
+    assert shell_rules[".latency-fast"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-normal"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-moderate"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-slow"]["font-weight"] == "var(--weight-bold)"
+
+    # Event log points unfinished/running tokens at --status-running*, never --status-warning*.
+    assert event_log_root["--event-log-unfinished"] == "var(--status-running-text)"
+    assert event_log_root["--event-log-bar-unfinished"] == "var(--status-running)"
+
+    # Compact header ticker drops vertical slice gaps; popover keeps 1px dividers.
+    styles_text = styles_path.read_text(encoding="utf-8")
+    base_bar = dict(_declarations(_rule(styles_text, ".nav-network-bar")))
+    header_bar = dict(_declarations(_rule(styles_text, ".nav-network-meter .nav-network-bar")))
+    assert base_bar["--meter-tick-gap"] == "1px"
+    assert header_bar["--meter-tick-gap"] == "0px"
+
+    # Info button glyph carries no vertical translate offset, aligning with the Settings gear.
+    assert "translate" not in dict(_declarations(_rule(styles_text, ".root-details-trigger svg")))

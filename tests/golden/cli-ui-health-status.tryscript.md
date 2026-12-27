@@ -283,7 +283,7 @@ $ node tests/dom/health-status-session.js
             "totalOps": 3,
             "bricks": 3,
             "overflow": false,
-            "heightPx": 8,
+            "heightPx": 6,
             "local": 1,
             "gitSync": 0,
             "api": 2,
@@ -309,7 +309,7 @@ $ node tests/dom/health-status-session.js
             "totalOps": 5,
             "bricks": 5,
             "overflow": false,
-            "heightPx": 14,
+            "heightPx": 10,
             "local": 2,
             "gitSync": 0,
             "api": 3,
@@ -335,7 +335,7 @@ $ node tests/dom/health-status-session.js
             "totalOps": 5,
             "bricks": 5,
             "overflow": false,
-            "heightPx": 14,
+            "heightPx": 10,
             "local": 2,
             "gitSync": 0,
             "api": 3,
@@ -359,11 +359,11 @@ $ node tests/dom/health-status-session.js
             "mode": "discrete",
             "sliceMode": "fixed",
             "totalOps": 12,
-            "bricks": 5,
+            "bricks": 7,
             "overflow": true,
             "heightPx": 14,
-            "local": 1,
-            "gitSync": 1,
+            "local": 2,
+            "gitSync": 2,
             "api": 2,
             "error": 1
           },
@@ -385,12 +385,12 @@ $ node tests/dom/health-status-session.js
             "mode": "discrete",
             "sliceMode": "fixed",
             "totalOps": 25,
-            "bricks": 5,
+            "bricks": 7,
             "overflow": true,
             "heightPx": 14,
             "local": 1,
-            "gitSync": 1,
-            "api": 3,
+            "gitSync": 2,
+            "api": 4,
             "error": 0
           },
           "popover": {
@@ -411,10 +411,10 @@ $ node tests/dom/health-status-session.js
             "mode": "discrete",
             "sliceMode": "fixed",
             "totalOps": 30,
-            "bricks": 5,
+            "bricks": 7,
             "overflow": true,
             "heightPx": 14,
-            "local": 2,
+            "local": 4,
             "gitSync": 1,
             "api": 1,
             "error": 1
@@ -889,6 +889,16 @@ $ node tests/dom/health-status-session.js
         "bwTotals": "2m ↓ 0 B ↑ 4.0 KB"
       },
       "githubHasTotals": true,
+      "githubLatencyClasses": {
+        "statValues": [
+          "latency-normal",
+          "latency-moderate"
+        ],
+        "laneMedians": [
+          "latency-normal",
+          "latency-normal"
+        ]
+      },
       "minibrowserEvents": [
         {
           "action": "mount",
@@ -1061,13 +1071,17 @@ $ node tests/dom/health-status-session.js extras
             "key": "1:10",
             "badge": "api",
             "traffic": "api",
-            "outcome": "running"
+            "latencyClass": "latency-normal",
+            "outcome": "running",
+            "runningSpinner": true
           },
           {
             "key": "1:9",
             "badge": "api",
             "traffic": "api",
-            "outcome": ""
+            "latencyClass": "latency-fast",
+            "outcome": "",
+            "runningSpinner": false
           }
         ],
         "categoriesAfterFinalToggle": [
@@ -1241,7 +1255,9 @@ $ node tests/dom/health-status-session.js extras
         ],
         "unchangedRowDomReused": true,
         "runningToneBefore": "unfinished",
-        "runningToneAfter": "ok"
+        "runningToneAfter": "ok",
+        "runningSpinnerBefore": true,
+        "runningSpinnerAfter": false
       },
       "paginationCheck": {
         "rootCountBeforeRefresh": 60,

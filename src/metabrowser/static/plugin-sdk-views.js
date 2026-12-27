@@ -12079,7 +12079,37 @@
     return badge;
   }
 
+  // Shared latency color tiers (docs/design-system.md, "Latency").
+  // Thresholds are upper bounds in milliseconds; >= 1000 ms takes bold darker yellow.
+  const LATENCY_TIERS = Object.freeze([
+    Object.freeze({ maxMs: 50, className: "latency-fast" }),
+    Object.freeze({ maxMs: 250, className: "latency-normal" }),
+    Object.freeze({ maxMs: 1000, className: "latency-moderate" }),
+    Object.freeze({ maxMs: Infinity, className: "latency-slow" }),
+  ]);
+
+  /**
+   * Map a non-negative duration in milliseconds to its design-system latency tier class
+   * (`latency-fast`, `latency-normal`, `latency-moderate`, or `latency-slow`), or `""`
+   * when the duration is missing or invalid.
+   *
+   * @param {number | null | undefined} ms
+   * @returns {string}
+   */
+  function latencyClass(ms) {
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+      return "";
+    }
+    for (const tier of LATENCY_TIERS) {
+      if (ms < tier.maxMs) {
+        return tier.className;
+      }
+    }
+    return "latency-slow";
+  }
+
   Object.assign(mb, {
+    latencyClass,
     objects,
     pulseGlyph,
     mountViewHeaderFrame,

@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
+const { refHelpers } = require("./sdk-ref-fixture.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const healthStatusFile = path.join(repoRoot, "src/metabrowser/static/health-status.js");
@@ -545,7 +546,7 @@ function stepScaleActivityBars(api) {
     maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks,
     trackHeightPx: api.ACTIVITY_METER_CONFIG.headerTrackHeightPx,
     brickHeightPx: api.ACTIVITY_METER_CONFIG.brickHeightPx,
-    gapPx: api.ACTIVITY_METER_CONFIG.tickGapPx,
+    gapPx: api.ACTIVITY_METER_CONFIG.headerTickGapPx,
   };
   const popoverTickCfg = {
     maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks,
@@ -1097,9 +1098,11 @@ async function stepMountedControl() {
   let pluginLoads = 0;
   let boundFilterHandlers = null;
 
+  const sdkHelpers = refHelpers(doc);
   const mockWindow = {
     innerWidth: 1024,
     innerHeight: 768,
+    devicePixelRatio: 2,
     addEventListener() {},
     removeEventListener() {},
     METABROWSER_REPOSITORY_CONTEXT: {
@@ -1124,6 +1127,7 @@ async function stepMountedControl() {
       },
     },
     metabrowser: {
+      latencyClass: sdkHelpers.latencyClass,
       ownDelegate(el) {
         el.dataset.mbOwner = "";
       },
@@ -1456,11 +1460,23 @@ async function stepMountedControl() {
       .map((el) => el.textContent),
   };
 
-  // Switch to GitHub API tab and verify summary rendered.
+  // Switch to GitHub API tab and verify summary rendered with latency color classes.
   const ghTab = panel.querySelectorAll(".tab-btn").find((b) => b.dataset.healthTab === "github");
   ghTab.click();
   await settle();
   const githubSummaryText = panel.querySelector(".network-status-github").textContent;
+  const githubLatencyClasses = {
+    statValues: panel
+      .querySelectorAll(".network-status-github .network-status-gh-value")
+      .map((el) => [...el.classes].find((c) => c.startsWith("latency-")) ?? null)
+      .filter(Boolean),
+    laneMedians: panel
+      .querySelectorAll(".network-status-github tbody tr")
+      .map(
+        (tr) =>
+          [...(tr.children.at(-1)?.classes ?? [])].find((c) => c.startsWith("latency-")) ?? null,
+      ),
+  };
 
   // Switch to Timeline tab.
   const timelineTab = panel
@@ -1550,6 +1566,7 @@ async function stepMountedControl() {
       githubSummaryText.includes("Requests12") &&
       githubSummaryText.includes("REST calls8") &&
       githubSummaryText.includes("Unchanged (304)33%"),
+    githubLatencyClasses,
     minibrowserEvents,
     liveStreaming: {
       refreshedOnActivityChange: refreshesAfterOffline > refreshesBeforeOffline,
@@ -1639,6 +1656,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     const drawnFilterSpecs = new Map();
     const sdk = {
       formatInteger: (n) => String(n),
+      latencyClass: refHelpers(eventDoc).latencyClass,
       icons: { toggle: "<svg></svg>" },
       createLoadingProgress: (_mode, label) => {
         const el = eventDoc.createElement("div");
@@ -1834,7 +1852,12 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       key: row.getAttribute("data-key"),
       badge: row.querySelector(".event-log-kind")?.textContent,
       traffic: row.querySelector(".event-log-kind")?.dataset.traffic,
+      latencyClass:
+        [...(row.querySelector(".event-log-dur")?.classes ?? [])].find((c) =>
+          c.startsWith("latency-"),
+        ) ?? null,
       outcome: row.querySelector(".event-log-outcome")?.textContent,
+      runningSpinner: row.querySelector(".event-log-outcome-spinner") !== null,
     }));
     compactHandle.refresh();
     await settle();
@@ -1996,6 +2019,8 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     const stableNodeBefore = host.querySelector('[data-key="1:9"]');
     const runningNodeBefore = host.querySelector('[data-key="1:10"]');
     const runningToneBefore = runningNodeBefore?.getAttribute("data-tone");
+    const runningSpinnerBefore =
+      runningNodeBefore?.querySelector(".event-log-outcome-spinner") !== null;
     // In-place silent refresh must prepend the new row (1:11), update unfinished 1:10 -> ok,
     // and reuse the exact DOM node of unchanged ended row 1:9 with zero loading flash.
     handle.refresh();
@@ -2009,6 +2034,8 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       unchangedRowDomReused: stableNodeBefore !== null && stableNodeBefore === stableNodeAfter,
       runningToneBefore,
       runningToneAfter: runningNodeAfter?.getAttribute("data-tone"),
+      runningSpinnerBefore,
+      runningSpinnerAfter: runningNodeAfter?.querySelector(".event-log-outcome-spinner") !== null,
     };
     handle.dispose();
   } finally {
