@@ -1852,6 +1852,392 @@ async function main() {
     });
   }
 
+  // 11. A page under a filter follows its list (mb-uuta). When a filtered window is read and
+  //     what may be said of it is tests/dom/github-filtered-pulls-session.js; this mounts the
+  //     page, whose part is to give the window its controller's word on the list and each
+  //     read a deadline, to draw what the window says, and to leave a list with no row alone
+  //     while it is only checked. A second page has a route that fails for the filter alone,
+  //     a third has that route fail beside a list that says a failure of its own, and a
+  //     fourth opens over a stale list that its controller has not asked for yet.
+  //     The page's clock and its requests' deadlines are in the step's hands. Each entry's
+  //     `reads` are the filtered reads since the one before it, and `asks`, where given, the
+  //     asks for the list's refresh.
+  {
+    const { VISIBLE_METADATA_TIMEOUT_MS } = await import(
+      pathToFileURL(path.join(githubDir, "operational-requests.js")).href
+    );
+    const { setTimeout: pageTimeout, clearTimeout: pageClear } = sandbox;
+    const timers = new Map();
+    let timerId = 0;
+    sandbox.setTimeout = (callback, delayMs) => {
+      timerId += 1;
+      timers.set(timerId, { callback, at: fakeNowMs + delayMs });
+      return timerId;
+    };
+    sandbox.clearTimeout = (id) => timers.delete(id);
+    const advance = async (ms) => {
+      const until = fakeNowMs + ms;
+      for (;;) {
+        const [next] = [...timers]
+          .filter(([, timer]) => timer.at <= until)
+          .sort(([, one], [, other]) => one.at - other.at);
+        if (next === undefined) {
+          break;
+        }
+        const [id, { callback, at }] = next;
+        timers.delete(id);
+        fakeNowMs = Math.max(fakeNowMs, at);
+        callback();
+        await settle(8);
+      }
+      fakeNowMs = until;
+      await settle(8);
+    };
+    const deadlines = [];
+    sandbox.AbortSignal = class extends AbortSignal {
+      static timeout(ms) {
+        const deadline = new AbortController();
+        deadlines.push({ ms, deadline });
+        return deadline.signal;
+      }
+    };
+
+    // The saved list, and the route over it. `lacks` is whether an earlier version saved it,
+    // with no milestones.
+    const saved = {
+      milestones: { 3: null, 2: "v1", 1: null },
+      lacks: true,
+      generation: 1,
+      state: "stale",
+      refreshing: true,
+    };
+    const pulls = (params = new URLSearchParams()) => {
+      const milestone = params.get("milestone");
+      const rows = Object.entries(saved.milestones)
+        .map(([number, title]) =>
+          makePullObject(Number(number), {
+            milestone: saved.lacks || title === null ? null : { number: 7, title },
+          }),
+        )
+        .sort((one, other) => other.number - one.number);
+      const closed = Math.max(0, 3 - rows.length);
+      const unread = milestone !== null && saved.lacks;
+      const found =
+        milestone === null ? rows : rows.filter((row) => row.milestone?.title === milestone);
+      const from = Number(params.get("after") ?? Number.POSITIVE_INFINITY);
+      const rest = found.filter((row) => row.number < from);
+      const page = rest.slice(0, Number(params.get("limit") ?? rest.length));
+      return makeEnvelope("open", page, {
+        state: saved.state,
+        refreshing: saved.refreshing,
+        probe_every_s: 10,
+        fetched_at: new Date(Date.UTC(2026, 11, 19, 12, saved.generation)).toISOString(),
+        generation: `5:${saved.generation}`,
+        ...(saved.last === undefined ? {} : { last_refresh: saved.last }),
+        total: rows.length,
+        fetched: rows.length,
+        catalog_fetched: rows.length,
+        repository_total: 3,
+        filter_totals: { open: rows.length, closed, all: rows.length + closed },
+        next_after: rest.length > page.length ? String(page.at(-1).number) : null,
+        matched: unread ? null : found.length,
+        ...(unread ? { unknown: ["milestone"] } : {}),
+        facets: {
+          authors: ["ada"],
+          labels: ["bug"],
+          assignees: saved.lacks ? null : [],
+          milestones: saved.lacks ? null : ["v1"],
+        },
+      });
+    };
+    const reply = (body) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => body,
+    });
+    const until = (signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    let reads = 0;
+    let slow = false;
+    let fails = false;
+    let down = false;
+    /** The whole list's answer waits for this. */
+    let listed = Promise.resolve();
+    /** And each page of it after the first, for this. */
+    let paged = Promise.resolve();
+    /** @type {(() => void) | null} */
+    let letAskThrough = null;
+    let holdAsks = false;
+    /** How many times the list's refresh was asked for. */
+    let asks = 0;
+    fetchHandler = async (route, init) => {
+      const { pathname, searchParams } = new URL(route, "http://localhost");
+      if (pathname === "/api/plugin/github/pulls") {
+        const milestone = searchParams.get("milestone");
+        if (milestone !== null) {
+          reads += 1;
+          if (slow) {
+            await until(init.signal);
+          }
+          if (fails) {
+            // What a browser gets of a route that raises, or answers a status of 500 or more
+            // (`_plugin_error_response` in plugin_loader/static_assets.py).
+            return reply({ type: "plugin_error", error: "Could not load this view's data." });
+          }
+        } else {
+          await listed;
+          if (searchParams.has("after")) {
+            await paged;
+          }
+        }
+        if (down) {
+          throw new TypeError("Failed to fetch");
+        }
+        return reply(pulls(searchParams));
+      }
+      if (pathname === "/api/plugin/github/pulls-refresh") {
+        asks += 1;
+        if (holdAsks) {
+          await new Promise((resolve) => {
+            letAskThrough = resolve;
+          });
+        }
+        const { facets: _facets, ...answer } = pulls();
+        return reply({ refresh: "not_due", pulls: { ...answer, rows: [], limit: 0 } });
+      }
+      return reply({ state: "current", labels: [], rows: [], refresh: "not_due", pulls: null });
+    };
+
+    // A store of its own, so no row that an earlier step stored stands for one of these.
+    const mb = {
+      ...sandbox.metabrowser,
+      objects: sandbox.MetabrowserObjectStore.createObjectStore(),
+    };
+    pageMod.registerPullRequestObjects(mb);
+    locationObj.pathname = "/pulls";
+    locationObj.search = "?milestone=v1";
+    const host = doc.createElement("div");
+    doc.body.appendChild(host);
+    const visible = (root, className) =>
+      collectByClass(root, className)
+        .filter((node) => node.hidden !== true)
+        .map(visibleText);
+    /** The text of what is shown under *className*, each button's in brackets. */
+    const said = (className) => {
+      const parts = [];
+      const walk = (node) => {
+        if (typeof node === "string" || node.nodeName === "#text") {
+          parts.push(typeof node === "string" ? node : node.data);
+        } else if (node.hidden !== true && !node.classList?.contains("visually-hidden")) {
+          if (node.tagName === "BUTTON") {
+            parts.push(`[${visibleText(node)}]`);
+          } else {
+            (node.childNodes ?? []).forEach(walk);
+          }
+        }
+      };
+      collectByClass(host, className).forEach(walk);
+      return parts.filter((part) => part.trim() !== "").join(" ");
+    };
+    const button = (label) =>
+      collectByTag(host, "button").find((node) => !node.hidden && node.textContent === label);
+    let entries = [];
+    const say = (when, more = {}) => {
+      const rows = collectByClass(host, "mb-object-item").map((row) =>
+        [...visible(row, "github-pull-wide-number"), ...visible(row, "github-milestone-pill")].join(
+          " ",
+        ),
+      );
+      const waiting = collectByClass(host, "mb-object-row-skeleton").length > 0;
+      entries.push({
+        when,
+        reads,
+        header: visible(host, "view-header-line").join(""),
+        list:
+          rows.length > 3
+            ? `${rows.length} rows, ${rows[0]} to ${rows.at(-1)}`
+            : rows.length > 0
+              ? rows.join(", ")
+              : waiting
+                ? "skeleton"
+                : said("mb-object-empty"),
+        status: said("github-pulls-page-status"),
+        foot: said("github-pulls-page-foot") || undefined,
+        ...more,
+      });
+      reads = 0;
+    };
+
+    const handle = pageMod.mountPullsPage(host, {}, mb);
+    await settle(20);
+    // The list host's own wait before it draws a skeleton is on the real clock.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    say("an earlier version saved the list, which is being read again");
+    await advance(5_000);
+    say("the list is checked, and has not moved");
+    Object.assign(saved, { lacks: false, generation: 2, state: "current", refreshing: false });
+    await advance(5_000);
+    say("it is read, and the row stored without its milestone has it");
+    await advance(300_000);
+    say("five minutes at rest");
+
+    slow = true;
+    saved.generation = 3;
+    await advance(40_000);
+    const waits = deadlines.at(-1)?.ms === VISIBLE_METADATA_TIMEOUT_MS;
+    for (const { deadline } of deadlines) {
+      deadline.abort(new DOMException("deadline", "TimeoutError"));
+    }
+    await settle(20);
+    say("the list moves, and the read for it ends at its deadline", { waits });
+    await advance(300_000);
+    say("five minutes later");
+    slow = false;
+    button("Retry")?.dispatch("click");
+    await settle(20);
+    say("Retry");
+
+    Object.assign(saved, { milestones: { 3: null, 2: "v2", 1: null }, generation: 4 });
+    await advance(40_000);
+    say("the milestone of the one that matched is changed");
+    const clear = button("Clear filters");
+    await advance(300_000);
+    say("five more minutes at rest", { sameButton: button("Clear filters") === clear });
+    // GitHub cannot be reached, which only Cloud Status says over the saved list, and the
+    // list's next ask runs: what was last loaded is still all there is.
+    const reached = { state: saved.state, last: undefined };
+    Object.assign(saved, { state: "stale", refreshing: true });
+    saved.last = {
+      outcome: "network_error",
+      message: null,
+      reset_at: null,
+      at: new Date(Date.UTC(2026, 11, 19, 12)).toISOString(),
+    };
+    await advance(40_000);
+    say("GitHub cannot be reached, and is asked again", {
+      sameButton: button("Clear filters") === clear,
+    });
+    Object.assign(saved, reached, { refreshing: false });
+    await advance(40_000);
+    clear?.dispatch("click");
+    await settle(20);
+    say("Clear filters", { address: `${locationObj.pathname}${locationObj.search}` });
+
+    // The whole list with no row, while GitHub is asked whether it still has none.
+    Object.assign(saved, { milestones: {}, generation: 5 });
+    await advance(40_000);
+    say("every one is closed");
+    holdAsks = true;
+    await advance(10_000);
+    say("GitHub is asked again", { asked: letAskThrough !== null });
+    letAskThrough?.();
+    await settle(20);
+    handle.dispose();
+    steps.push({ step: "a filtered page follows its list", entries });
+
+    entries = [];
+    const press = async (label) => {
+      button(label)?.dispatch("click");
+      await settle(20);
+    };
+    holdAsks = false;
+    fails = true;
+    saved.milestones = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [i + 1, "v1"]));
+    saved.generation = 6;
+    locationObj.search = "?milestone=v1";
+    const whole = Promise.withResolvers();
+    listed = whole.promise;
+    const failing = pageMod.mountPullsPage(host, {}, mb);
+    await settle(20);
+    say("it opens, and the list is not answered yet");
+    whole.resolve();
+    await settle(20);
+    say("the list is answered");
+    await advance(300_000);
+    say("five minutes later");
+    fails = false;
+    await press("Retry");
+    say("Retry, once the route answers");
+    fails = true;
+    saved.generation = 7;
+    await advance(40_000);
+    say("the list moves");
+    await advance(300_000);
+    say("five minutes after that");
+    fails = false;
+    saved.generation = 8;
+    await advance(40_000);
+    say("it moves again, once the route answers");
+    fails = true;
+    await press("Load more pull requests");
+    say("Load more");
+    await advance(300_000);
+    say("five minutes after Load more");
+    down = true;
+    fails = false;
+    await press("Load more pull requests");
+    say("Load more, once the server has stopped");
+    await advance(300_000);
+    say("five minutes without it");
+    down = false;
+    await advance(40_000);
+    say("it is back");
+    failing.dispose();
+    locationObj.search = "";
+    steps.push({ step: "a filtered page whose route fails", entries });
+
+    // The list's last refresh failed in a way it says itself over its rows, and the route
+    // fails for the filter: its window has no row, and only its own Retry reads it again.
+    entries = [];
+    fails = true;
+    Object.assign(saved, { generation: 9, state: "stale", refreshing: false });
+    saved.last = {
+      outcome: "not_found_or_private",
+      message: null,
+      reset_at: null,
+      at: new Date(Date.UTC(2026, 11, 19, 12)).toISOString(),
+    };
+    locationObj.search = "?milestone=v1";
+    asks = 0;
+    const beside = pageMod.mountPullsPage(host, {}, mb);
+    await settle(20);
+    say("the list says its own failure, and the filter's read fails", { asks });
+    fails = false;
+    asks = 0;
+    await press("Retry");
+    say("Retry, once the route answers", { asks });
+    beside.dispose();
+    locationObj.search = "";
+    saved.last = undefined;
+    steps.push({ step: "a filtered page whose read fails beside the list's", entries });
+
+    // A stale list not asked for yet, under a filter that none of it matches: the controller
+    // asks once the pages after its first are in, and until then none may not be said.
+    entries = [];
+    Object.assign(saved, { generation: 10, state: "stale", refreshing: false });
+    locationObj.search = "?milestone=v9";
+    const pages = Promise.withResolvers();
+    paged = pages.promise;
+    asks = 0;
+    const unasked = pageMod.mountPullsPage(host, {}, mb);
+    await settle(20);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    say("a stale list, before it is asked for", { asks });
+    asks = 0;
+    pages.resolve();
+    await settle(20);
+    say("it is asked for, and nothing is due", { asks });
+    unasked.dispose();
+    paged = Promise.resolve();
+    locationObj.search = "";
+    steps.push({ step: "a filtered page over a stale list not asked for yet", entries });
+
+    Object.assign(sandbox, { setTimeout: pageTimeout, clearTimeout: pageClear, AbortSignal });
+  }
+
   // Operational status (Details + Reset saved data) mounts on `/pulls` from a real `newer_cache` envelope.
   {
     const assert = require("node:assert/strict");

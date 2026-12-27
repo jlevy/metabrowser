@@ -1978,6 +1978,56 @@ def make_v8_catalog(repository: ListedRepository) -> None:
             db.execute("PRAGMA user_version=8")
 
 
+# What a list row held under row projection 2, read from a store the last commit with that
+# projection (19312d51b) filled on 2026-12-26: each label as its name alone, and none of
+# the fields a later projection added.
+PROJECTION_2_ROW_KEYS: Final = frozenset(
+    {
+        "author",
+        "author_avatar_url",
+        "base_ref",
+        "closed_at",
+        "created_at",
+        "draft",
+        "head_oid",
+        "head_ref",
+        "head_repository",
+        "labels",
+        "merged_at",
+        "number",
+        "state",
+        "title",
+        "updated_at",
+    }
+)
+
+
+def make_projection_2_catalog(repository: ListedRepository) -> None:
+    """Leave the catalog as the last commit with row projection 2 kept one.
+
+    Schema 8 (:func:`make_v8_catalog`), rows of :data:`PROJECTION_2_ROW_KEYS`, and a
+    checkpoint that names projection 2. The build under test then upgrades it itself, as
+    it does a store it carries or finds in place, so a test reads what a reader has after
+    an upgrade and before the list is read again.
+    """
+    import sqlite3
+
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    make_v8_catalog(repository)
+    path = repository.home / source_pulls_catalog(repository.slug)
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        for number, body in db.execute("SELECT number, body FROM pulls").fetchall():
+            row = json.loads(body)
+            assert row.keys() >= PROJECTION_2_ROW_KEYS, "a row lacks a field projection 2 held"
+            kept = {key: row[key] for key in PROJECTION_2_ROW_KEYS}
+            kept["labels"] = [label["name"] for label in kept["labels"]]
+            db.execute("UPDATE pulls SET body=? WHERE number=?", (json.dumps(kept), number))
+        (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
+        checkpoint = json.loads(value) | {"projection_version": 2}
+        db.execute("UPDATE checkpoint SET value=?", (json.dumps(checkpoint),))
+
+
 def seed_catalog(
     repository: ListedRepository,
     items: list[dict[str, Any]],

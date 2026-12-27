@@ -33,8 +33,8 @@ import { avatarUrl } from "./pull-page.js";
  * @typedef {{
  *   authors?: string[],
  *   labels?: Array<{name: string, color?: string | null, description?: string | null}>,
- *   assignees?: string[],
- *   milestones?: string[],
+ *   assignees?: string[] | null,
+ *   milestones?: string[] | null,
  *   types?: Array<{name: string, color?: string | null, description?: string | null}>,
  * }} ListFacets
  */

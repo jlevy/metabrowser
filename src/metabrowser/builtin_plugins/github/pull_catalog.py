@@ -754,7 +754,8 @@ class CatalogState(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     schema_version: Literal[1, 2] = 2
-    # The creation-order backfill uses this projection; done["all"] records completion.
+    # The projection the creation-order backfill reads under. What the list's rows hold
+    # is :attr:`rows_projection`, which reads this with ``done`` and ``backfill_cursor``.
     projection_version: int = Field(default=0, ge=0, le=CATALOG_PROJECTION)
     source: str
     repository_id: str
@@ -819,6 +820,48 @@ class CatalogState(BaseModel):
 
     def generation(self, name: PullListName) -> str:
         return f"{self.epoch}:{self.generations[name]}"
+
+    @property
+    def rows_projection(self) -> int:
+        """The earliest row projection a row of this list may still be as it was read under.
+
+        ``CATALOG_PROJECTION`` once this build has read every row. Until then it is the
+        projection of the version that filled the list, which this build carried or
+        upgraded in place: those rows lack what later projections added, so a filter, a
+        sort, or a facet on one of those fields has no answer yet
+        (``catalog_query.unanswered``).
+
+        The backfill reads such a list again, and a whole list stays whole throughout:
+        ``done`` is not withdrawn, since no pull request is missing. So that a pass under
+        way is told from one not begun, its first page names this build's projection in
+        ``projection_version``, and ``backfill_cursor`` stands until its last page. The
+        projection of the rows it has not reached is then no longer kept, and they count
+        as the earliest, 0.
+        """
+
+        if self.projection_version < CATALOG_PROJECTION:
+            return self.projection_version
+        return 0 if self.done["all"] and self.backfill_cursor is not None else CATALOG_PROJECTION
+
+    @property
+    def backfill_due(self) -> bool:
+        """Whether the creation-order backfill has pages to read: the list is not whole,
+        or it is and some row is an earlier projection's (:attr:`rows_projection`)."""
+
+        return not self.done["all"] or self.rows_projection < CATALOG_PROJECTION
+
+    @property
+    def backfill_from(self) -> str | None:
+        """The cursor the backfill reads its next page after, ``None`` for the first page.
+
+        A whole list of an earlier projection has not begun the pass that reads it again,
+        and that pass begins at the first page whatever cursor stands: a reader's own scan
+        can complete a list while its backfill is part way, which leaves that cursor.
+        """
+
+        if self.done["all"] and self.projection_version < CATALOG_PROJECTION:
+            return None
+        return self.backfill_cursor
 
 
 def _relative(slug: str) -> str:

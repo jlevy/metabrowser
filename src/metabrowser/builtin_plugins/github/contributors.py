@@ -50,7 +50,7 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list, pull_list_route
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -84,7 +84,6 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     upsert_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.builtin_plugins.github.pull_readiness import readiness
 from metabrowser.builtin_plugins.github.pull_record import (
     Login,
@@ -2244,7 +2243,7 @@ def _is_refreshing(
 
 
 def contributors_view(app: Any, *, login: str | None = None) -> ContributorsView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     refreshing = bool(
         repository is not None and _is_refreshing(coordinator, repository.source, login=login)
     )

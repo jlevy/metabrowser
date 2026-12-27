@@ -26,7 +26,8 @@ File indexing leaves explicit PR searches alone.
 In a mixed search, newly indexed files are actionable while the original PR lookup is
 still running. An obsolete response cannot replace a newer query.
 A cold catalog starts one shared refresh and the standing query finds the result when it
-reaches disk.
+reaches disk. A search that finds none says so of the whole catalog only: of a part of
+it, it says that none is fetched yet (`partMissStatus` and `wholeMissStatus`).
 
 ```console
 $ node tests/dom/quick-search-pulls-session.js
@@ -120,6 +121,8 @@ $ node tests/dom/quick-search-pulls-session.js
   ],
   "exactKeptReading": true,
   "pullOpenFailure": "Could not open this pull request. Try again.",
+  "partMissStatus": "No matching pull requests fetched yet.",
+  "wholeMissStatus": "No matching pull requests.",
   "requests": [
     "GET /api/plugin/github/pulls?q=render",
     "GET /api/plugin/github/pulls?q=render",
@@ -139,7 +142,8 @@ $ node tests/dom/quick-search-pulls-session.js
     "GET /api/plugin/github/pulls?q=%2377",
     "GET /api/plugin/github/pulls?q=%23999",
     "GET /api/plugin/github/pulls?q=%23998",
-    "POST /api/plugin/github/pulls-refresh"
+    "POST /api/plugin/github/pulls-refresh",
+    "GET /api/plugin/github/pulls?q=%23997"
   ]
 }
 ? 0

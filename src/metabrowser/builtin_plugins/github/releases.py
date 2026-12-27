@@ -45,7 +45,13 @@ from typing import Any, Final, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, provider_format, pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import (
+    gh_budget,
+    provider_format,
+    pull_list,
+    pull_list_route,
+    repo_metadata,
+)
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -75,7 +81,6 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     upsert_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
     cut_escaped,
@@ -1974,7 +1979,7 @@ async def refresh_repo_releases(
 
 
 def releases_view(app: Any) -> ReleasesView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     return ReleasesView(
         repository,
         coordinator,

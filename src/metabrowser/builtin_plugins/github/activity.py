@@ -58,7 +58,13 @@ from pydantic import (
 )
 
 from metabrowser import kpress_adapter
-from metabrowser.builtin_plugins.github import gh_budget, provider_format, pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import (
+    gh_budget,
+    provider_format,
+    pull_list,
+    pull_list_route,
+    repo_metadata,
+)
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
 from metabrowser.builtin_plugins.github.contributors import (
@@ -97,7 +103,6 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     upsert_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
-from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key, served_repository
 from metabrowser.builtin_plugins.github.pull_readiness import readiness
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
@@ -2250,7 +2255,7 @@ def _project_release_wire(release: ReleaseSummary) -> dict[str, Any]:
 
 
 def activity_view(app: Any) -> ActivityView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     refreshing = bool(
         repository is not None
         and coordinator is not None
@@ -2259,7 +2264,7 @@ def activity_view(app: Any) -> ActivityView:
     catalog_refreshing = bool(
         repository is not None
         and coordinator is not None
-        and coordinator.running(catalog_job_key(repository.source))
+        and coordinator.running(pull_list_route.catalog_job_key(repository.source))
     )
     return ActivityView(repository, coordinator, refreshing, catalog_refreshing)
 
@@ -4464,7 +4469,7 @@ class IssuesUpdateSource:
 async def github_update_sources(app: Any) -> tuple[UpdateSource, ...]:
     """Return ``(PullRequestsUpdateSource, IssuesUpdateSource, GithubActivityUpdateSource)``."""
     await ensure_resolved(app)
-    repository = served_repository(app)
+    repository = pull_list_route.served_repository(app)
     if repository is None:
         return ()
     shared = _SharedUpdatesSnapshot(repository)

@@ -879,7 +879,7 @@ def test_recording_optional_stack_metadata_answers_real_routes(
     _stage_and_publish_source(home, source, opened=False)
     repository = ListedRepository(home, source.slug, "octo", "demo")
     monkeypatch.setattr(
-        "metabrowser.builtin_plugins.github.pull_stacks_route.served_repository",
+        "metabrowser.builtin_plugins.github.pull_list_route.served_repository",
         lambda _app: repository,
     )
     clock = [FETCHED_AT]
