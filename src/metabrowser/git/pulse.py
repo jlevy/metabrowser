@@ -45,6 +45,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from metabrowser import event_log
 from metabrowser.commit_ids import short_commit
+from metabrowser.git import shallow as git_shallow
 from metabrowser.git.history import current_history_scope
 from metabrowser.git.log import PUBLIC_REF_NAMESPACES
 from metabrowser.git.process import (
@@ -67,7 +68,6 @@ from metabrowser.git.process import (
 )
 from metabrowser.git.ref_state import ref_state
 from metabrowser.git.repo import RepoContext
-from metabrowser.git.shallow import read_boundary
 from metabrowser.git.wire import (
     contributor_id_for as contributor_id_for,
 )
@@ -1509,7 +1509,7 @@ def _read_boundary_and_grafts(common_dir: Path | None) -> tuple[frozenset[str] |
     """Read shallow boundary and check for ``info/grafts`` in one thread hop."""
     if common_dir is None:
         return frozenset(), True
-    return read_boundary(common_dir), _has_grafts_file(common_dir)
+    return git_shallow.read_boundary(common_dir), _has_grafts_file(common_dir)
 
 
 async def _read_refs_snapshot(location: GitLocation, *, served_ref: str | None) -> _RefSnapshot:

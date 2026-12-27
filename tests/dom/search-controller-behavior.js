@@ -744,6 +744,44 @@ async function main() {
     );
     issueController.dispose();
 
+    // A miss in the issues fetched so far leaves the rest unanswered, so it may not read
+    // as a miss in all of them.
+    async function noneFoundIn(complete) {
+      const provider = sandbox.MetabrowserSearch.createIssueProvider({
+        async fetch() {
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                has_issues_enabled: true,
+                complete,
+                limited: false,
+                refreshing: false,
+                truncated: false,
+                rows: [],
+              };
+            },
+          };
+        },
+      });
+      const batch = await provider.search(
+        { match: "fuzzy", query: "#404", target: "all" },
+        { requestId: 25 },
+        new AbortController().signal,
+      );
+      return batch.statusMessage;
+    }
+    equal(
+      "only a whole list of issues says that none matches",
+      await noneFoundIn(true),
+      "No matching issues.",
+    );
+    check(
+      "a part of the list of issues says so when none matches",
+      (await noneFoundIn(false)) !== (await noneFoundIn(true)),
+    );
+
     let disabledCalls = 0;
     const disabledProvider = sandbox.MetabrowserSearch.createIssueProvider({
       async fetch() {

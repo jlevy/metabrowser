@@ -33,8 +33,8 @@ import { avatarUrl } from "./pull-page.js";
  * @typedef {{
  *   authors?: string[],
  *   labels?: Array<{name: string, color?: string | null, description?: string | null}>,
- *   assignees?: string[],
- *   milestones?: string[],
+ *   assignees?: string[] | null,
+ *   milestones?: string[] | null,
  *   types?: Array<{name: string, color?: string | null, description?: string | null}>,
  * }} ListFacets
  */
@@ -372,13 +372,15 @@ export function partitionRowLabels(labels, maxVisible = MAX_VISIBLE_ROW_LABELS) 
 }
 
 /**
- * Describe a truthful empty-state message for `/issues` or `/pulls`.
+ * Describe a truthful empty-state message for `/issues` or `/pulls`. *whole* is false for a
+ * saved list that lacks some of what GitHub counts, among which a filter's matches may be.
  *
  * @param {ListEntity} entity
  * @param {{
  *   state: ListStateFilter,
  *   hasIssuesEnabled?: boolean,
  *   hasFilters?: boolean,
+ *   whole?: boolean,
  *   reason?: string | null,
  * }} info
  * @returns {{text: string, canClearFilters: boolean}}
@@ -398,7 +400,8 @@ export function describeListEmptyState(entity, info) {
     };
   }
   if (info.hasFilters) {
-    return { text: `No ${plural} match the current filters.`, canClearFilters: true };
+    const fetched = info.whole === false ? " fetched so far" : "";
+    return { text: `No ${plural}${fetched} match the current filters.`, canClearFilters: true };
   }
   if (info.state === "open") {
     return { text: `No open ${plural}.`, canClearFilters: false };

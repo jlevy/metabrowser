@@ -111,8 +111,16 @@ class CollectionIndex:
             path = self._database_path
             self._database_path = None
         if path is not None:
+            from metabrowser.cache.local_sqlite import PoolCloseTimeoutError
+
             home, relative = _database_location(path)
-            _sqlite_pool().close_database(home, relative)
+            try:
+                _sqlite_pool().close_database(home, relative)
+            except PoolCloseTimeoutError:
+                # A stop neither waits without end for a refresh that is still reading
+                # or writing the snapshot, nor fails for it: the pool closes what is
+                # left open when this process's use of the cache ends.
+                LOG.debug("a SoftSchema snapshot was still in use when its index stopped")
 
     def _refresh(self) -> None:
         from softschema.collection import scan_collection

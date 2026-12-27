@@ -464,7 +464,8 @@ const SHELL_TIPS = `(async () => {
 // Folders come first and #106 holds them all open, so it is the tree's last row, drawn once
 // the end of the tree is in view. Each reading says whether the row was still the one in the
 // document after it, so a row the tree redrew meanwhile cannot pass as one that showed
-// nothing.
+// nothing: that reading says nothing of the row, and is made again. A tree that never stops
+// redrawing it still fails, with `kept` false.
 const FILE_TIPS = `(async () => {
   const shown = ${TIP_SHOWN};
   const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -507,7 +508,14 @@ const FILE_TIPS = `(async () => {
     name.style.removeProperty("max-width");
     return reading;
   };
-  return { whole: await read(false), narrow: await read(true) };
+  const readKept = async (narrow) => {
+    let reading = await read(narrow);
+    for (let tries = 1; tries < 5 && reading.kept === false; tries += 1) {
+      reading = await read(narrow);
+    }
+    return reading;
+  };
+  return { whole: await readKept(false), narrow: await readKept(true) };
 })()`;
 
 // In the page: a nested changed file's row, #7's docs/new.md, whose tip is its whole path

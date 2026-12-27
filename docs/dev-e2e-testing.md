@@ -487,6 +487,10 @@ Strict mode is off on a developer machine, which can add these:
 - `the macOS filesystem rejects undecodable byte names`, on a Mac; CI runs that test;
 - `root is never denied by modes`, when the suite runs as root, for the tests that stage
   a refusal by a file’s mode (`tests/mode_denials.py`);
+- `SQLite as root sets the owner of every log and index it opens`, when the suite runs
+  as root, for the tests that open a database beside its write-ahead log and then hold
+  its directory to an equal snapshot (`require_no_fchown_by_sqlite` in
+  `tests/provider_store_support.py`);
 - `this machine has no IPv6 loopback`, where `::1` cannot be bound, for the tests that
   serve on an IPv6 host (`tests/ipv6_loopback.py`); CI’s runners have one and run them;
 - `symlinks are unavailable`, where the platform or the account cannot create one;

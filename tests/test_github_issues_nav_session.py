@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
+import time
 from collections.abc import Generator
 from pathlib import Path
 
@@ -21,7 +23,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     RepositoryStanding,
     publish_repo_metadata,
 )
-from metabrowser.cache.paths import source_pulls_directory
+from metabrowser.cache.paths import source_pulls_catalog, source_pulls_directory
 from metabrowser.source import reset_source_session
 from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
     FixtureSource,
@@ -30,6 +32,11 @@ from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
 )
 from tests.github_pull_fixture import CANONICAL, FETCHED_AT, seed_issue_catalog
 from tests.golden_harness import run_metab
+from tests.provider_store_support import built_apart, owned_by_another_process
+from tests.test_github_provider_seed import (  # pyright: ignore[reportPrivateUsage]
+    _ONE_MORE_ROW,
+    _another_thread_at,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STAMP = f"{FETCHED_AT:%Y-%m-%dT%H:%M:%SZ}"
@@ -243,6 +250,97 @@ def test_ssr_hides_issues_tab_when_issue_checkpoint_recorded_disabled_without_re
         assert 'data-tab="pulls"' in html
         assert 'data-tab="issues"' not in html
         assert "issues-nav.js" not in html
+
+
+@pytest.fixture
+def without_issues(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ListedRepository:
+    """A served checkout whose repository the cache says has no Issues."""
+
+    home = tmp_path / "home"
+    build_empty_home(home)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    source = FixtureSource("https", CANONICAL)
+    _stage_and_publish_source(home, source, opened=True)
+    repository = ListedRepository(home=home, slug=source.slug, owner="octo", repo="demo")
+    context = {
+        "host": "github.com",
+        "owner": "octo",
+        "name": "demo",
+        "revision": "a" * 40,
+        "branch": "main",
+        "branch_on_origin": True,
+        "served_prefix": "",
+    }
+    monkeypatch.setattr(
+        server, "_working_tree_shell_metadata", lambda _root, _checkout: (context, None, True)
+    )
+    monkeypatch.setattr(pull_list_route, "served_repository", lambda _app: repository)
+    folder = tmp_path / "checkout"
+    folder.mkdir()
+    server._set_root_dir(folder)
+    # Saved by another process, since one that wrote it reads it through its own connection
+    # and waits for nobody.
+    built_apart(
+        repository,
+        source_pulls_directory(repository.slug),
+        lambda apart: seed_issue_catalog(apart, [], fetched_at=STAMP, has_issues_enabled=False),
+    )
+    return repository
+
+
+ISSUES_TAB = 'data-tab="issues"'
+
+
+@pytest.mark.parametrize("by", ["another thread", "another process"])
+def test_no_page_waits_for_a_catalog_in_use_to_draw_its_issues_tab(
+    without_issues: ListedRepository, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    """While the catalog is in use, every page is drawn at once, with the tab.
+
+    In use by another thread at it, or by its owner holding the lock that every read of
+    another process takes first. The cache says this repository has no Issues, and the
+    page cannot know it. So it draws the tab, which it can take away, and leaves out
+    none that may be there.
+    """
+
+    catalog = source_pulls_catalog(without_issues.slug)
+    in_use = (
+        _another_thread_at(without_issues, catalog)
+        if by == "another thread"
+        else owned_by_another_process(
+            without_issues.home / catalog, [_ONE_MORE_ROW], reads_held_off=True
+        )
+    )
+    monkeypatch.setattr(server, "ISSUES_TAB_WAIT_S", 60)
+    with TestClient(server.app) as client:
+        assert ISSUES_TAB not in client.get("/view/").text
+        with in_use:
+            asked = time.monotonic()
+            for page in ("/view/", "/pulls", "/pull/7", "/issues", "/issue/7"):
+                assert ISSUES_TAB in client.get(page).text, page
+            # A read made alone waits five seconds, for its turn or for the owner.
+            assert time.monotonic() - asked < 4
+        assert ISSUES_TAB not in client.get("/view/").text
+
+
+def test_a_page_goes_on_without_a_look_that_is_held_up(
+    without_issues: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever holds the look at the cache up, the page is drawn without it, with the tab."""
+
+    drawn = threading.Event()
+
+    def held_up(*_args: object) -> bool:
+        drawn.wait(20)
+        return False
+
+    monkeypatch.setattr(server, "ISSUES_TAB_WAIT_S", 0.05)
+    monkeypatch.setattr(server, "_cached_issues_tab_enabled", held_up)
+    with TestClient(server.app) as client:
+        try:
+            assert ISSUES_TAB in client.get("/view/").text
+        finally:
+            drawn.set()
 
 
 def test_main_tabs_and_issues_nav_lifecycle_invariants() -> None:

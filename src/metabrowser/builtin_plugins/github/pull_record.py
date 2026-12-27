@@ -28,7 +28,9 @@ import re
 import shutil
 import sqlite3
 import stat
+import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Final, Literal, get_args
@@ -53,6 +55,7 @@ from metabrowser.builtin_plugins.github.refresh_metrics import GitHubAnswers, Re
 from metabrowser.cache.paths import (
     source_pulls_birth,
     source_pulls_blobs,
+    source_pulls_catalog,
     source_pulls_directory,
     source_record,
 )
@@ -869,12 +872,29 @@ def _clear_process_caches(home: Path, slug: str) -> None:
         ("metabrowser.builtin_plugins.github.pull_snapshot", "_clear_admitted_for_source"),
         ("metabrowser.builtin_plugins.github.pull_stack", "_clear_snapshots_for_source"),
         ("metabrowser.builtin_plugins.github.pull_stack_retained", "_clear_last_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_timeline", "clear_states"),
     ):
         module = sys.modules.get(module_name)
         if module is not None:
             fn = getattr(module, hook, None)
             if callable(fn):
                 fn(*prefix)
+
+
+def _remove_entries(directory: int, wanted: Callable[[str], bool]) -> int:
+    """Remove the entries of the open *directory* whose names are *wanted*; how many."""
+    with os.scandir(directory) as listed:
+        entries = [
+            (entry.name, entry.is_dir(follow_symlinks=False))
+            for entry in listed
+            if wanted(entry.name)
+        ]
+    for name, is_directory in entries:
+        if is_directory:
+            shutil.rmtree(name, dir_fd=directory)
+        else:
+            os.unlink(name, dir_fd=directory)
+    return len(entries)
 
 
 def clear_pulls(home: Path, slug: str) -> int:
@@ -898,9 +918,23 @@ def clear_pulls(home: Path, slug: str) -> int:
     nothing is created. The record is not counted.
 
     It runs under the source's maintenance :class:`DirLock`, closing pooled SQLite
-    connections first so no handle pins files or replays an old WAL over a fresh catalog.
-    Entries are removed through the directory's descriptor, so a link is removed, never
-    followed.
+    connections first so no handle pins files. A writer takes no such lock, so this
+    process or another can open the catalog again before it is removed, and make a log
+    beside it. So the catalog goes first and what else is there is listed after it: with
+    the catalog's name gone SQLite makes no log, and the listing has the last one. A log
+    left behind would be saved data still on the disk, and SQLite would apply it to the
+    next catalog. The other way round is worse: a clear can stop halfway, as when a
+    payload is written into a folder it is removing, and a catalog that then stays
+    without its log is damaged by whoever has it open. Entries are removed through the
+    directory's descriptor, so a link is removed, never followed.
+
+    Every wait it makes ends by one time, ``DIR_LOCK_TIMEOUT_S`` after it began: for this
+    process's own uses of the store's databases to end, before the lock and under it
+    (:class:`~metabrowser.cache.local_sqlite.PoolCloseTimeoutError`), and for the lock
+    (:class:`~metabrowser.cache.local_sqlite.DirLockTimeoutError`). Each wait for those
+    uses is no longer than ``SLOT_WAIT_S`` as well: a use that has not ended by then is
+    stuck, and every other use of the store waits for the clear meanwhile. A clear that
+    could not wait them out removed nothing.
     """
 
     try:
@@ -909,12 +943,21 @@ def clear_pulls(home: Path, slug: str) -> int:
         return 0
     relative = source_pulls_directory(slug)
     from metabrowser.cache.local_sqlite import (
+        DIR_LOCK_TIMEOUT_S,
         LOCAL_SQLITE_POOL,
         MAINTENANCE_LOCK_NAME,
+        SLOT_WAIT_S,
         DirLock,
     )
 
-    LOCAL_SQLITE_POOL.close_prefix(home, relative)
+    until = time.monotonic() + DIR_LOCK_TIMEOUT_S
+
+    def close() -> None:
+        LOCAL_SQLITE_POOL.close_prefix(
+            home, relative, until=min(until, time.monotonic() + SLOT_WAIT_S)
+        )
+
+    close()
     try:
         os.lstat(home / relative)
     except FileNotFoundError:
@@ -922,27 +965,20 @@ def clear_pulls(home: Path, slug: str) -> int:
             _clear_process_caches(home, slug)
             return 0
     directory = ensure_private_directory(home, relative)
+    catalog = Path(source_pulls_catalog(slug)).name
     kept = {MAINTENANCE_LOCK_NAME, Path(source_pulls_birth(slug)).name}
-    with DirLock(directory, MAINTENANCE_LOCK_NAME):
-        LOCAL_SQLITE_POOL.close_prefix(home, relative)
+    with DirLock(directory, MAINTENANCE_LOCK_NAME, timeout_s=max(0.0, until - time.monotonic())):
+        close()
         provider_seed.record_reset(home, slug)
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
-            with os.scandir(fd) as listed:
-                entries = [
-                    (entry.name, entry.is_dir(follow_symlinks=False))
-                    for entry in listed
-                    if entry.name not in kept
-                ]
-            for name, is_directory in entries:
-                if is_directory:
-                    shutil.rmtree(name, dir_fd=fd)
-                else:
-                    os.unlink(name, dir_fd=fd)
-            _clear_process_caches(home, slug)
-            return len(entries)
+            cleared = _remove_entries(fd, lambda name: name == catalog)
+            cleared += _remove_entries(fd, lambda name: name not in kept)
         finally:
             os.close(fd)
+            # Where it stopped halfway too: the catalog these are about went first.
+            _clear_process_caches(home, slug)
+        return cleared
 
 
 def _metadata_record(record: PullRecord, current: PullRecord | RecordAbsence) -> PullRecord:

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Final
 
 from metabrowser.commit_ids import short_commit
+from metabrowser.git import shallow
 from metabrowser.git.history import current_history_scope
 from metabrowser.git.log import PUBLIC_REF_NAMESPACES
 from metabrowser.git.process import (
@@ -37,7 +38,6 @@ from metabrowser.git.process import (
     terminate_git_process,
 )
 from metabrowser.git.pulse import contributor_id_for, is_bot_author
-from metabrowser.git.shallow import read_boundary
 from metabrowser.git.wire import is_full_revision
 from metabrowser.objects.common import Actor, Reference, format_utc_timestamp
 from metabrowser.settings import (
@@ -410,7 +410,11 @@ class CommitsUpdateSource:
             source_token = f"default:{walk_tip}"
 
         common_dir = await _resolve_common_git_dir(location)
-        boundary = await asyncio.to_thread(read_boundary, common_dir) if common_dir else frozenset()
+        boundary = (
+            await asyncio.to_thread(shallow.read_boundary, common_dir)
+            if common_dir
+            else frozenset()
+        )
         is_shallow = boundary is None or bool(boundary)
 
         default_oids_task: asyncio.Task[frozenset[str]] | None = None
