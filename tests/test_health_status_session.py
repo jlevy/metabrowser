@@ -326,6 +326,16 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "api": 0,
         "error": 0,
     }
+    # Live bar stacks slices chronologically as they arrive without reshuffling earlier bricks,
+    # preserves earliest arrivals under saturation, and clears cleanly when idle.
+    seq = step["liveArrivalSequence"]
+    assert seq[0] == ["api"]
+    assert seq[1] == ["api", "local", "local"]
+    assert seq[2] == ["api", "local", "local", "git_sync"]
+    assert seq[3] == ["api", "local", "local", "git_sync", "api"]
+    assert seq[4] == ["api", "local", "local", "git_sync", "api", "error"]
+    assert len(seq[5]) == 9 and seq[5][:6] == seq[4]
+    assert seq[6] == []
 
 
 def test_activity_conveyor_phase_locks_wraps_cleanly_and_pauses_when_idle(
@@ -484,12 +494,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     }
     assert step["legendOnline"]["wideDividerCount"] == 0
     assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 5s):")
-    assert step["legendOnline"]["wideLiveSegments"] == {
-        "local": "true",
-        "gitSync": "true",
-        "api": "true",
-        "error": "true",
-    }
+    assert step["legendOnline"]["wideLiveOrderMode"] == "chronological"
     assert step["legendOnline"]["wideLiveTickMode"] == "discrete"
     assert step["legendOnline"]["wideLiveOverflow"] == "false"
     assert step["legendOnline"]["wideBarWidthVar"].endswith("px")
@@ -499,6 +504,13 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "api": 1,
         "error": 2,
     }
+    assert step["legendOnline"]["wideLiveOrder"] == [
+        "local",
+        "git_sync",
+        "api",
+        "error",
+        "error",
+    ]
     assert step["legendOnline"]["badgeHasClonedCloud"] is True
     assert step["legendOnline"]["badgeLabel"] == "Degraded"
     assert step["legendOnline"]["badgeSizers"] == [

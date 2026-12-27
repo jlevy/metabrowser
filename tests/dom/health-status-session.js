@@ -588,6 +588,24 @@ function stepScaleActivityBars(api) {
       },
     ]),
   );
+  // Chronological arrival stacking in the live bar (bottom -> top) with exact count
+  // preservation across arrival steps and saturation compression.
+  const arrivalSeq = [];
+  let liveOrder = [];
+  for (const bucket of [
+    [1, 0, 0, 0, 0, 0], // +1 api
+    [1, 0, 0, 2, 0, 0], // +2 local on top
+    [1, 1, 0, 2, 0, 0], // +1 git_sync on top
+    [2, 1, 0, 2, 0, 0], // +1 api on top
+    [2, 1, 1, 2, 0, 0], // +1 error on top
+    [8, 4, 2, 6, 0, 0], // saturated burst -> 9 bricks preserving earliest arrivals
+    [0, 0, 0, 0, 0, 0], // idle reset
+  ]) {
+    const bar = api.scaleActivityBars([bucket], 1)[0];
+    const plan = api.planActivityBarTicks(bar, popoverTickCfg);
+    liveOrder = api.reconcileLiveBrickOrder(liveOrder, plan);
+    arrivalSeq.push([...liveOrder]);
+  }
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
     barSliceMode: api.ACTIVITY_METER_CONFIG.barSliceMode,
@@ -607,6 +625,7 @@ function stepScaleActivityBars(api) {
       shares: { ...bar.shares },
     })),
     tickPlans,
+    liveArrivalSequence: arrivalSeq,
     onlineSummary: api.formatActivitySummary(sample, { offline: false }),
     offlineSummary: api.formatActivitySummary([[0, 0, 0, 4, 0, 12288]], { offline: true }),
     liveTip: api.formatActivityBarTooltip(headerBars.at(-3), { isLive: true }),
@@ -1417,20 +1436,8 @@ async function stepMountedControl() {
     ).length,
     wideLiveTip: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")?.dataset
       .tipText,
-    wideLiveSegments: {
-      local: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local",
-      )?.dataset.active,
-      gitSync: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-git-sync",
-      )?.dataset.active,
-      api: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-api",
-      )?.dataset.active,
-      error: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error",
-      )?.dataset.active,
-    },
+    wideLiveOrderMode: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
+      ?.dataset.order,
     wideLiveTickMode: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
       ?.dataset.ticks,
     wideLiveOverflow: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
@@ -1440,18 +1447,21 @@ async function stepMountedControl() {
       ?.style.getPropertyValue("--meter-bar-width"),
     wideLiveTickCounts: {
       local: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-local",
       ).length,
       gitSync: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-git-sync .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-git-sync",
       ).length,
       api: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-api .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-api",
       ).length,
       error: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-error",
       ).length,
     },
+    wideLiveOrder: panel
+      .querySelectorAll(".network-status-meter-wide .nav-network-bar-live .nav-network-tick")
+      .map((el) => el.dataset.cat ?? null),
     badgeHasClonedCloud:
       panel.querySelector(".network-status-badge .nav-network-icon svg") !== null,
     badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,

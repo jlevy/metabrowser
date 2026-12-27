@@ -1231,6 +1231,78 @@ try {
     tickVerification.header,
   );
 
+  // Verify live bar stacks incoming slices chronologically in arrival order, then
+  // canonicalizes into standard grouped bottom-to-top order on slot rollover into history.
+  const liveOrderCheck = await evaluate(`(async () => {
+    const panel = document.getElementById("network-status-panel");
+    const monitor = window.MetabrowserNetworkStatus.monitor;
+    const conveyor = window.MetabrowserNetworkStatus.conveyor;
+    const raf = () => new Promise((r) => requestAnimationFrame(r));
+    monitor.stop();
+
+    const readVisualBottomToTop = (bar) => {
+      const ticks = [...bar.querySelectorAll(".nav-network-tick")].map((el) => ({
+        bottom: el.getBoundingClientRect().bottom,
+        cat:
+          el.dataset.cat ||
+          (el.closest(".nav-network-seg-local")
+            ? "local"
+            : el.closest(".nav-network-seg-git-sync")
+              ? "git_sync"
+              : el.closest(".nav-network-seg-api")
+                ? "api"
+                : "error"),
+      }));
+      ticks.sort((a, b) => b.bottom - a.bottom);
+      return ticks.map((t) => t.cat);
+    };
+
+    const baseSlot = 950;
+    const liveSteps = [
+      [1, 0, 0, 0, 0, 0], // api
+      [1, 0, 0, 1, 0, 0], // + local on top
+      [1, 1, 0, 1, 0, 0], // + git_sync on top
+      [2, 1, 0, 1, 0, 0], // + api on top
+    ];
+    for (const bucket of liveSteps) {
+      conveyor.ingest({
+        buckets: [bucket],
+        bucketS: 5,
+        headSlot: baseSlot,
+        slotOffsetMs: 500,
+      });
+      await raf();
+    }
+    const wideLive = panel.querySelector(".network-status-meter-wide .nav-network-bar-live");
+    const liveBottomToTop = readVisualBottomToTop(wideLive);
+
+    // Roll forward one slot: the completed bar slides into the rightmost history column
+    // and canonicalizes into grouped Local -> Git Sync -> API -> Error order.
+    conveyor.ingest({
+      buckets: [liveSteps.at(-1), [0, 0, 0, 0, 0, 0]],
+      bucketS: 5,
+      headSlot: baseSlot + 1,
+      slotOffsetMs: 500,
+    });
+    await raf();
+    const newestHistory = panel
+      .querySelectorAll(".network-status-meter-wide .nav-network-tape .nav-network-bar")
+      .item(22);
+    const historyBottomToTop = newestHistory ? readVisualBottomToTop(newestHistory) : [];
+
+    monitor.start();
+    await monitor.pollNow();
+    return { liveBottomToTop, historyBottomToTop };
+  })()`);
+  check(
+    "MenuMeters live chronological stacking: live bar stacks slices bottom-to-top in arrival order and canonicalizes into grouped color order on rollover into history",
+    JSON.stringify(liveOrderCheck.liveBottomToTop) ===
+      JSON.stringify(["api", "local", "git_sync", "api"]) &&
+      JSON.stringify(liveOrderCheck.historyBottomToTop) ===
+        JSON.stringify(["local", "git_sync", "api", "api"]),
+    liveOrderCheck,
+  );
+
   // Verify popover row chip-to-divider spacing, latency color spectrum, running amber+spinner,
   // and nav header Info (i) vs Settings gear centerline alignment (`mb-d924`).
   const polishChecks = await evaluate(`(async () => {

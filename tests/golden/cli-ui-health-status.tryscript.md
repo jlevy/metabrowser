@@ -459,6 +459,49 @@ $ node tests/dom/health-status-session.js
           }
         }
       },
+      "liveArrivalSequence": [
+        [
+          "api"
+        ],
+        [
+          "api",
+          "local",
+          "local"
+        ],
+        [
+          "api",
+          "local",
+          "local",
+          "git_sync"
+        ],
+        [
+          "api",
+          "local",
+          "local",
+          "git_sync",
+          "api"
+        ],
+        [
+          "api",
+          "local",
+          "local",
+          "git_sync",
+          "api",
+          "error"
+        ],
+        [
+          "api",
+          "local",
+          "local",
+          "git_sync",
+          "api",
+          "error",
+          "local",
+          "git_sync",
+          "api"
+        ],
+        []
+      ],
       "onlineSummary": {
         "totalLocal": 5,
         "totalGitSync": 3,
@@ -848,12 +891,7 @@ $ node tests/dom/health-status-session.js
         },
         "wideDividerCount": 0,
         "wideLiveTip": "Now (live 5s): 1 API · 1 git sync · 1 local · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
-        "wideLiveSegments": {
-          "local": "true",
-          "gitSync": "true",
-          "api": "true",
-          "error": "true"
-        },
+        "wideLiveOrderMode": "chronological",
         "wideLiveTickMode": "discrete",
         "wideLiveOverflow": "false",
         "wideBarWidthVar": "2px",
@@ -863,6 +901,13 @@ $ node tests/dom/health-status-session.js
           "api": 1,
           "error": 2
         },
+        "wideLiveOrder": [
+          "local",
+          "git_sync",
+          "api",
+          "error",
+          "error"
+        ],
         "badgeHasClonedCloud": true,
         "badgeLabel": "Degraded",
         "badgeSizers": [

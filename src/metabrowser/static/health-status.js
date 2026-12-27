@@ -87,6 +87,7 @@
    * @typedef {"folder" | "checkout" | "mirror"} SourceMode
    * @typedef {"errors" | "timeline" | "kinds" | "latency" | "github"} PopoverTab
    * @typedef {"idle" | "local" | "git_sync" | "api" | "error"} ActivityBarKind
+   * @typedef {"local" | "git_sync" | "api" | "error"} ActivityBrickCategory
    * @typedef {"fixed" | "bytes" | "latency"} ActivityBarSliceMode
    * @typedef {"api" | "git_sync" | "local"} TrafficFilterCategory
    * @typedef {{
@@ -1018,6 +1019,54 @@
       api: alloc.api,
       error: alloc.error,
     });
+  }
+
+  /**
+   * Reconcile the live accumulating bar's chronological brick order (bottom -> top) with
+   * the latest `ActivityBarTickPlan`: existing bricks remain at their arrival positions
+   * without reshuffling, newly arrived bricks stack on top, and saturated bursts drop only
+   * excess occurrences from the end so final per-category counts always match `plan` 1:1.
+   *
+   * @param {ReadonlyArray<ActivityBrickCategory> | null | undefined} previousOrder
+   * @param {Readonly<ActivityBarTickPlan> | null | undefined} plan
+   * @returns {ActivityBrickCategory[]}
+   */
+  function reconcileLiveBrickOrder(previousOrder, plan) {
+    if (plan?.mode !== "discrete" || plan.bricks <= 0) {
+      return [];
+    }
+    /** @type {Record<ActivityBrickCategory, number>} */
+    const target = {
+      local: Math.max(0, Math.floor(plan.local)),
+      git_sync: Math.max(0, Math.floor(plan.gitSync)),
+      api: Math.max(0, Math.floor(plan.api)),
+      error: Math.max(0, Math.floor(plan.error)),
+    };
+    /** @type {Record<ActivityBrickCategory, number>} */
+    const kept = { local: 0, git_sync: 0, api: 0, error: 0 };
+    /** @type {ActivityBrickCategory[]} */
+    const next = [];
+    if (Array.isArray(previousOrder)) {
+      for (const raw of previousOrder) {
+        const cat = /** @type {unknown} */ (raw);
+        if (
+          (cat === "local" || cat === "git_sync" || cat === "api" || cat === "error") &&
+          kept[cat] < target[cat]
+        ) {
+          next.push(cat);
+          kept[cat] += 1;
+        }
+      }
+    }
+    /** @type {ReadonlyArray<ActivityBrickCategory>} */
+    const appendOrder = ["local", "git_sync", "api", "error"];
+    for (const cat of appendOrder) {
+      while (kept[cat] < target[cat]) {
+        next.push(cat);
+        kept[cat] += 1;
+      }
+    }
+    return next;
   }
 
   /**
@@ -2469,6 +2518,92 @@
   }
 
   /**
+   * Build the popover's live accumulating `.nav-network-bar-live`, which stacks direct
+   * `.nav-network-tick` bricks in chronological arrival order during the active slot and
+   * resets on rollover when the completed bar canonicalizes into history.
+   *
+   * @param {Document} doc
+   * @returns {HTMLElement}
+   */
+  function makeLiveChronologicalBar(doc) {
+    const bar = makeEl(doc, "span", "nav-network-bar nav-network-bar-live");
+    bar.dataset.kind = "idle";
+    bar.dataset.ticks = "idle";
+    bar.dataset.overflow = "false";
+    bar.dataset.order = "chronological";
+    bar.style.setProperty("--nav-network-bar-level", "0");
+    bar.style.setProperty("--nav-network-bar-height", "0px");
+    return bar;
+  }
+
+  /**
+   * @param {ActivityBrickCategory} category
+   * @returns {string}
+   */
+  function liveTickClassName(category) {
+    switch (category) {
+      case "git_sync":
+        return "nav-network-tick nav-network-tick-git-sync";
+      case "api":
+        return "nav-network-tick nav-network-tick-api";
+      case "error":
+        return "nav-network-tick nav-network-tick-error";
+      default:
+        return "nav-network-tick nav-network-tick-local";
+    }
+  }
+
+  /**
+   * Paint the live accumulating bar in chronological arrival order (bottom -> top),
+   * reusing existing `.nav-network-tick` DOM nodes in place so earlier bricks stay steady
+   * as new operations stack on top.
+   *
+   * @param {Document} doc
+   * @param {HTMLElement} bar
+   * @param {ScaledActivityBar} entry
+   * @param {string | null} tipText
+   * @param {Readonly<ActivityBarTickConfig>} tickConfig
+   * @param {ReadonlyArray<ActivityBrickCategory>} previousOrder
+   * @returns {{ plan: Readonly<ActivityBarTickPlan>, order: ActivityBrickCategory[] }}
+   */
+  function paintLiveChronologicalBar(doc, bar, entry, tipText, tickConfig, previousOrder) {
+    const plan = planActivityBarTicks(entry, tickConfig);
+    const order = reconcileLiveBrickOrder(previousOrder, plan);
+    bar.dataset.kind = entry.kind;
+    bar.dataset.ticks = plan.mode;
+    bar.dataset.overflow = plan.overflow ? "true" : "false";
+    bar.dataset.sliceMode = plan.sliceMode;
+    bar.style.setProperty("--nav-network-bar-level", String(entry.height));
+    bar.style.setProperty("--nav-network-bar-height", `${plan.heightPx}px`);
+
+    while (bar.childNodes.length > order.length) {
+      bar.lastChild?.remove();
+    }
+    for (let index = 0; index < order.length; index += 1) {
+      const cat = order[index];
+      const expectedClass = liveTickClassName(cat);
+      let tick = /** @type {HTMLElement | undefined} */ (bar.childNodes[index]);
+      if (!tick) {
+        tick = makeEl(doc, "span", expectedClass);
+        tick.dataset.cat = cat;
+        bar.append(tick);
+      } else {
+        if (tick.className !== expectedClass) {
+          tick.className = expectedClass;
+        }
+        if (tick.dataset.cat !== cat) {
+          tick.dataset.cat = cat;
+        }
+      }
+    }
+
+    if (tipText !== null) {
+      bar.dataset.tipText = tipText;
+    }
+    return { plan, order };
+  }
+
+  /**
    * @typedef {{
    *   bar: HTMLElement,
    *   segLocal: HTMLElement,
@@ -2483,7 +2618,8 @@
    *   tape: HTMLElement,
    *   historyBars: StackedBarView[],
    *   liveSlot: HTMLElement | null,
-   *   liveBar: StackedBarView | null,
+   *   liveBar: HTMLElement | null,
+   *   liveBrickOrder: ActivityBrickCategory[],
    *   handoffBar: StackedBarView | null,
    *   handoffAnim: Animation | null,
    *   enterAnim: Animation | null,
@@ -2544,14 +2680,14 @@
 
     /** @type {HTMLElement | null} */
     let liveSlot = null;
-    /** @type {StackedBarView | null} */
+    /** @type {HTMLElement | null} */
     let liveBar = null;
     /** @type {StackedBarView | null} */
     let handoffBar = null;
     container.dataset.conveyor = "true";
     if (config.showLiveSlot) {
-      liveBar = makeStackedBar(doc, "nav-network-bar-live");
-      liveSlot = makeEl(doc, "span", "nav-network-bar-live-slot", [liveBar.bar]);
+      liveBar = makeLiveChronologicalBar(doc);
+      liveSlot = makeEl(doc, "span", "nav-network-bar-live-slot", [liveBar]);
       handoffBar = makeStackedBar(doc, "nav-network-bar-handoff");
       const handoffLayer = makeEl(doc, "span", "nav-network-bar-handoff-layer", [handoffBar.bar]);
       handoffLayer.setAttribute("aria-hidden", "true");
@@ -2568,6 +2704,7 @@
       historyBars,
       liveSlot,
       liveBar,
+      liveBrickOrder: [],
       handoffBar,
       handoffAnim: null,
       enterAnim: null,
@@ -3497,23 +3634,26 @@
       if (meter.showLiveSlot && meter.liveBar) {
         const liveEntry = frame.live;
         const nextLivePlan = planActivityBarTicks(liveEntry, meter.tickConfig);
+        if (slotChanged) {
+          meter.liveBrickOrder = [];
+        }
         if (slotChanged && nextLivePlan.heightPx < meter.lastLiveHeightPx) {
-          meter.liveBar.bar.dataset.rollover = "true";
+          meter.liveBar.dataset.rollover = "true";
           if (meter.rolloverRafId !== null) {
             cafFn?.(meter.rolloverRafId);
             meter.rolloverRafId = null;
           }
           if (rafFn) {
-            const targetBar = meter.liveBar.bar;
+            const targetBar = meter.liveBar;
             meter.rolloverRafId = rafFn(() => {
               meter.rolloverRafId = null;
               delete targetBar.dataset.rollover;
             });
           } else {
-            delete meter.liveBar.bar.dataset.rollover;
+            delete meter.liveBar.dataset.rollover;
           }
         } else if (!slotChanged) {
-          delete meter.liveBar.bar.dataset.rollover;
+          delete meter.liveBar.dataset.rollover;
         }
 
         const liveTip = meter.withTips
@@ -3523,14 +3663,16 @@
               formatSize,
             })
           : null;
-        const paintedPlan = paintStackedBar(
+        const painted = paintLiveChronologicalBar(
           meter.doc,
           meter.liveBar,
           liveEntry,
           liveTip,
           meter.tickConfig,
+          meter.liveBrickOrder,
         );
-        meter.lastLiveHeightPx = paintedPlan.heightPx;
+        meter.liveBrickOrder = painted.order;
+        meter.lastLiveHeightPx = painted.plan.heightPx;
       }
 
       meter.lastPaintedSlot = frame.currentSlot;
@@ -4197,6 +4339,7 @@
     describeHealth,
     scaleActivityBars,
     planActivityBarTicks,
+    reconcileLiveBrickOrder,
     createActivityConveyor,
     formatActivitySummary,
     formatActivityBarTooltip,

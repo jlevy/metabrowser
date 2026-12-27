@@ -2443,20 +2443,24 @@ status badge (`.network-status-badge` inside `.file-header-badge-slot` sized wit
 `Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`, using `--radius-chrome`)
 and the interactive **Work offline** toggle at the top so clicking **Work offline**
 never shifts adjacent controls, a full-width 24-bar activity meter (`POPOVER_BAR_COUNT`,
-configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history bars plus 1 unboxed
-regular live bar separated by a clean gap that glides whole into the history belt on
-rollover), a 4-swatch legend (`API`, `Git Sync`, `Local`, `Errors`, with `API` and
-`Git Sync` showing paused state while offline) paired with a fixed-width square
-active/idle status badge (`.network-status-inflight`, `--radius-chrome`) below the bars,
-a rolling telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted totals on
-the left to colored live received (`↓`, `--meter-bw-down-text`) and sent (`↑`,
-`--meter-bw-up-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right with
-hover details, active subsystem summaries, an embedded live event-log minibrowser
-(`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
-`GET /api/event-log/view/*` and streaming new events silently in place on activity
-updates while pausing automatically when scrolled down), a GitHub API summary tab, and a
-minimal footer showing the subtle log folder location beside **Open full logs** (no CLI
-command or raw JSON dump link, and writer status only when paused or unavailable).
+configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history bars sorted in
+canonical bottom-to-top category order (`Local`, `Git Sync`, `API`, `Errors`, with
+same-type slices adjacent) plus 1 unboxed regular live bar separated by a clean gap that
+stacks slices chronologically in arrival order as operations happen
+(`reconcileLiveBrickOrder` in `static/health-status.js`) and canonicalizes into the
+standard order as it glides whole into the history belt on rollover), a 4-swatch legend
+(`API`, `Git Sync`, `Local`, `Errors`, with `API` and `Git Sync` showing paused state
+while offline) paired with a fixed-width square active/idle status badge
+(`.network-status-inflight`, `--radius-chrome`) below the bars, a rolling telemetry row
+ordered from slower rolling `ACTIVITY_WINDOW_S` muted totals on the left to colored live
+received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer
+speeds over `ACTIVITY_RATE_WINDOW_S` on the right with hover details, active subsystem
+summaries, an embedded live event-log minibrowser (`mountLiveMinibrowser` in
+`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*` and streaming
+new events silently in place on activity updates while pausing automatically when
+scrolled down), a GitHub API summary tab, and a minimal footer showing the subtle log
+folder location beside **Open full logs** (no CLI command or raw JSON dump link, and
+writer status only when paused or unavailable).
 Inside the compact popover minibrowser, a single row of color-coded multi-select filter
 chips (`API`, `Git Sync`, `Local`, rendered through `metabrowser.filterControls`,
 defaulting to `API` + `Git Sync` active and never allowing zero active categories)

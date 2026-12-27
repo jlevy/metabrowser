@@ -10181,16 +10181,20 @@ pre.metabrowser-source-lines.source-excerpt > code {
   gap: var(--meter-tick-gap);
   background: transparent;
 }
-.nav-network-seg-local {
+.nav-network-seg-local,
+.nav-network-tick-local {
   --meter-seg-fill: var(--meter-local);
 }
-.nav-network-seg-git-sync {
+.nav-network-seg-git-sync,
+.nav-network-tick-git-sync {
   --meter-seg-fill: var(--meter-git-sync);
 }
-.nav-network-seg-api {
+.nav-network-seg-api,
+.nav-network-tick-api {
   --meter-seg-fill: var(--meter-api);
 }
-.nav-network-seg-error {
+.nav-network-seg-error,
+.nav-network-tick-error {
   --meter-seg-fill: var(--meter-error);
 }
 .nav-network-tick {
@@ -10204,7 +10208,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* Offline palette shift: warm ochre-amber local bars (and their discrete request ticks)
    so local-only offline operation is unmistakable at a glance in both themes. */
 .nav-network-meter[data-offline="true"] .nav-network-seg-local,
-.network-status-meter-wide[data-offline="true"] .nav-network-seg-local {
+.network-status-meter-wide[data-offline="true"] .nav-network-seg-local,
+.network-status-meter-wide[data-offline="true"] .nav-network-tick-local {
   --meter-seg-fill: var(--meter-offline-local);
 }
 
@@ -10686,8 +10691,13 @@ th.network-status-gh-cell:nth-child(5) {
   .nav-network-seg-git-sync,
   .nav-network-seg-api,
   .nav-network-seg-error,
+  .nav-network-tick-local,
+  .nav-network-tick-git-sync,
+  .nav-network-tick-api,
+  .nav-network-tick-error,
   .nav-network-meter[data-offline="true"] .nav-network-seg-local,
-  .network-status-meter-wide[data-offline="true"] .nav-network-seg-local {
+  .network-status-meter-wide[data-offline="true"] .nav-network-seg-local,
+  .network-status-meter-wide[data-offline="true"] .nav-network-tick-local {
     --meter-seg-fill: CanvasText;
   }
   /* W3C Forced Colors Mode strips `box-shadow` to `none` unless `forced-color-adjust: none`
