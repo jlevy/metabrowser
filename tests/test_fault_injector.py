@@ -69,9 +69,192 @@ def _install_scenario_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin
 
 def test_every_cause_diagnostic_classifies_back_to_itself() -> None:
     for cause in network_cause.CAUSES:
-        status = 429 if cause == "rate_limited" else 503
-        assert network_cause.classify(_git_stderr(cause, status=status)) == cause
-        assert network_cause.classify(_gh_stderr(cause, status=status).decode("utf-8")) == cause
+        assert network_cause.classify(_git_stderr(cause)) == cause
+        assert network_cause.classify(_gh_stderr(cause).decode("utf-8")) == cause
+
+
+def test_offline_and_flaky_rate_limited_emit_http_429_stderr(
+    tmp_path: Path, pull_origin: Origin
+) -> None:
+    with fault_injection() as injector:
+        injector.offline("rate_limited")
+        with pytest.raises(GitCommandError) as offline_err:
+            asyncio.run(
+                run_git(
+                    ls_remote_head_args(pull_origin.url),
+                    cwd=tmp_path,
+                    policy=ACQUISITION_POLICY,
+                )
+            )
+        assert network_cause.classify(offline_err.value.stderr_summary) == "rate_limited"
+        assert network_cause.http_status(offline_err.value.stderr_summary) == 429
+
+        injector.flaky(1, cause="rate_limited")
+        with pytest.raises(GitCommandError) as flaky_err:
+            asyncio.run(
+                run_git(
+                    ls_remote_head_args(pull_origin.url),
+                    cwd=tmp_path,
+                    policy=ACQUISITION_POLICY,
+                )
+            )
+        assert network_cause.classify(flaky_err.value.stderr_summary) == "rate_limited"
+        assert network_cause.http_status(flaky_err.value.stderr_summary) == 429
+
+
+def test_fault_injection_clears_host_proxy_and_control_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host_env = {
+        "HTTPS_PROXY": "http://proxy.corp:8080",
+        "https_proxy": "http://proxy.corp:8080",
+        "HTTP_PROXY": "http://proxy.corp:8080",
+        "http_proxy": "http://proxy.corp:8080",
+        "ALL_PROXY": "socks5://proxy.corp:1080",
+        "all_proxy": "socks5://proxy.corp:1080",
+        "NO_PROXY": "internal.corp",
+        "no_proxy": "internal.corp",
+        network_cause.CONTROL_ENV: "0",
+    }
+    for name, value in host_env.items():
+        monkeypatch.setenv(name, value)
+
+    with fault_injection() as injector:
+        for name in host_env:
+            assert name not in os.environ
+
+        injector.offline("dns_failed", control_reachable=False)
+        probe = asyncio.run(network_cause.probe())
+        assert probe is not None
+        assert probe.via_proxy is False
+        assert probe.host == network_cause.PROBE_HOST
+        assert probe.verdict == "dns_failed"
+        assert probe.control is not None and probe.control.reachable is False
+
+        # Explicit CONTROL_ENV=0 inside the block disables the control probe cleanly.
+        monkeypatch.setenv(network_cause.CONTROL_ENV, "0")
+        network_cause.forget_probes()
+        probe_no_ctrl = asyncio.run(network_cause.probe())
+        assert probe_no_ctrl is not None and probe_no_ctrl.control is None
+
+    for name, value in host_env.items():
+        assert os.environ.get(name) == value
+
+
+def test_incremental_clock_advances_expire_cached_probes() -> None:
+    with fault_injection() as injector:
+        injector.offline("dns_failed", control_reachable=False)
+
+        async def run() -> None:
+            # Advancing before the first probe must not prematurely expire that probe.
+            injector.advance(20.0)
+            p1 = await network_cause.probe()
+            assert p1 is not None
+            assert injector.spawn_count("probe") == 1
+
+            # Two 10 s steps (20 s < PROBE_INTERVAL_S) reuse the cached probe.
+            injector.advance(10.0)
+            injector.advance(10.0)
+            p_cached = await network_cause.probe()
+            assert p_cached is p1
+            assert injector.spawn_count("probe") == 1
+
+            # Four more 10 s steps (six 10 s steps = 60 s > PROBE_INTERVAL_S) expire it.
+            for _ in range(4):
+                injector.advance(10.0)
+            p2 = await network_cause.probe()
+            assert p2 is not None and p2 is not p1
+            assert injector.spawn_count("probe") == 2
+
+        asyncio.run(run())
+
+
+def test_cancelled_blackhole_and_slow_bandwidth_record_cancelled_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    _install_scenario_gh(tmp_path, monkeypatch, pull_origin)
+
+    with fault_injection() as injector:
+
+        async def run() -> None:
+            injector.blackhole(delay_s=0.5)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(
+                    run_git(
+                        ls_remote_head_args(pull_origin.url),
+                        cwd=tmp_path,
+                        policy=ACQUISITION_POLICY,
+                    ),
+                    timeout=0.02,
+                )
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(gh.gh_api("repos/octo/demo/pulls/7"), timeout=0.02)
+
+            blackhole_calls = injector.take_calls()
+            assert [(c.tool, c.mode, c.outcome) for c in blackhole_calls] == [
+                ("git", "blackhole", "cancelled"),
+                ("gh", "blackhole", "cancelled"),
+            ]
+
+            injector.slow_bandwidth(delay_ms=500)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(
+                    run_git(
+                        ls_remote_head_args(pull_origin.url),
+                        cwd=tmp_path,
+                        policy=ACQUISITION_POLICY,
+                    ),
+                    timeout=0.02,
+                )
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(gh.gh_api("repos/octo/demo/pulls/7"), timeout=0.02)
+
+            slow_calls = injector.take_calls()
+            assert [(c.tool, c.mode, c.outcome) for c in slow_calls] == [
+                ("git", "slow_bandwidth", "cancelled"),
+                ("gh", "slow_bandwidth", "cancelled"),
+            ]
+
+        asyncio.run(run())
+
+
+def test_flaky_final_failure_reports_transient_fault_to_diagnostic_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    _install_scenario_gh(tmp_path, monkeypatch, pull_origin)
+
+    with fault_injection() as injector:
+
+        async def run() -> None:
+            # fail_count=1: final (and only) flaky failure still exposes dns_failed to probe().
+            injector.flaky(1, cause="dns_failed")
+            with pytest.raises(gh.GhError) as err1:
+                await gh.gh_api("repos/octo/demo/pulls/7")
+            assert err1.value.cause == "dns_failed"
+            assert injector.mode == "online"
+            probe1 = network_cause.recent_probe()
+            assert probe1 is not None and probe1.verdict == "dns_failed"
+            assert probe1.control is not None and probe1.control.reachable is True
+
+            # Subsequent call succeeds immediately, and expired probe reflects recovery.
+            recovered = await gh.gh_api("repos/octo/demo/pulls/7")
+            assert recovered.status == 200
+            injector.advance(network_cause.PROBE_INTERVAL_S)
+            probe_after = await network_cause.probe()
+            assert probe_after is not None and probe_after.verdict == "reachable"
+
+            # fail_count=2: both failures 1 and 2 produce consistent dns_failed probes.
+            injector.flaky(2, cause="dns_failed")
+            for _ in range(2):
+                with pytest.raises(gh.GhError) as err_n:
+                    await gh.gh_api("repos/octo/demo/pulls/7")
+                assert err_n.value.cause == "dns_failed"
+                probe_n = network_cause.recent_probe()
+                assert probe_n is not None and probe_n.verdict == "dns_failed"
+            assert injector.mode == "online"
+            assert (await gh.gh_api("repos/octo/demo/pulls/7")).status == 200
+
+        asyncio.run(run())
 
 
 def test_local_git_and_local_gh_pass_through_while_offline(

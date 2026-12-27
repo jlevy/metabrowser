@@ -210,3 +210,48 @@ def test_harness_is_importable_as_commonjs_and_esm() -> None:
     )
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout) == {"ok": True}
+
+
+def test_sdk_stack_dispose_restores_global_window_and_forwards_browser_globals() -> None:
+    node = require_node()
+    script = (
+        'const assert = require("node:assert/strict");\n'
+        'const { createConnectivityHarness, loadProductionSdkStack } = require("./tests/dom/connectivity-scenario.js");\n'
+        "const sentinel = { tag: 'prior-window' };\n"
+        "globalThis.window = sentinel;\n"
+        "const h1 = createConnectivityHarness();\n"
+        "const ctx1 = loadProductionSdkStack(h1);\n"
+        "assert.notEqual(globalThis.window, sentinel);\n"
+        "assert.equal(globalThis.window.navigator, h1.navigator);\n"
+        "assert.equal(globalThis.window.document, h1.document);\n"
+        "const seen = [];\n"
+        "const onOffline = () => seen.push('offline');\n"
+        "globalThis.window.addEventListener('offline', onOffline);\n"
+        "h1.transitionNavigatorOnline(false);\n"
+        "assert.deepEqual(seen, ['offline']);\n"
+        "assert.equal(globalThis.window.navigator.onLine, false);\n"
+        "globalThis.window.removeEventListener('offline', onOffline);\n"
+        "h1.transitionNavigatorOnline(false);\n"
+        "assert.deepEqual(seen, ['offline']);\n"
+        "ctx1.dispose();\n"
+        "assert.equal(globalThis.window, sentinel);\n"
+        "ctx1.dispose();\n"
+        "assert.equal(globalThis.window, sentinel);\n"
+        "delete globalThis.window;\n"
+        "const h2 = createConnectivityHarness();\n"
+        "loadProductionSdkStack(h2);\n"
+        "assert.ok('window' in globalThis);\n"
+        "h2.dispose();\n"
+        "assert.equal('window' in globalThis, false);\n"
+        "process.stdout.write(JSON.stringify({ ok: true }));\n"
+    )
+    completed = subprocess.run(
+        [node, "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"ok": True}

@@ -55,7 +55,12 @@ const UPSTREAM_POST_ROUTES = new Set([
   "/api/source/link",
   "/api/plugin/github/pull-cores-prepare",
   "/api/plugin/github/pulls-prefetch",
+  "/api/plugin/github/issues-prefetch",
   "/api/plugin/github/status",
+]);
+const TIMELINE_POST_ROUTES = new Set([
+  "/api/plugin/github/pull-timeline",
+  "/api/plugin/github/issue-timeline",
 ]);
 
 /**
@@ -175,7 +180,7 @@ function classifyRoute(method, urlOrPath, body = null) {
   if (UPSTREAM_POST_ROUTES.has(pathname) || GITHUB_REFRESH_ROUTE.test(pathname)) {
     return "planeBUpstream";
   }
-  if (pathname === "/api/plugin/github/pull-timeline") {
+  if (TIMELINE_POST_ROUTES.has(pathname)) {
     const parsedBody = parseRequestBody(body);
     const cachedOnly =
       parsedBody !== null &&
@@ -584,7 +589,7 @@ function createConnectivityHarness(options = {}) {
       id,
       seq,
       kind: meta.kind,
-      at: wallNowMs + effectiveDelay,
+      at: monotonicNowMs + effectiveDelay,
       delayMs: effectiveDelay,
       callback,
       args: meta.args ?? [],
@@ -673,14 +678,14 @@ function createConnectivityHarness(options = {}) {
     if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
       throw new RangeError(`advance(ms) requires a non-negative finite number, got ${ms}`);
     }
-    const targetMs = wallNowMs + ms;
+    const targetMono = monotonicNowMs + ms;
     let fired = 0;
     await settle();
     while (true) {
       /** @type {TimerEntry | null} */
       let next = null;
       for (const entry of timers.values()) {
-        if (entry.at <= targetMs && (next === null || compareTimers(entry, next) < 0)) {
+        if (entry.at <= targetMono && (next === null || compareTimers(entry, next) < 0)) {
           next = entry;
         }
       }
@@ -692,11 +697,11 @@ function createConnectivityHarness(options = {}) {
           `Virtual clock exceeded maxTimerSteps (${maxTimerSteps}) while advancing ${ms}ms`,
         );
       }
-      const stepDelta = Math.max(0, next.at - wallNowMs);
-      wallNowMs = next.at;
+      const stepDelta = Math.max(0, next.at - monotonicNowMs);
       monotonicNowMs += stepDelta;
+      wallNowMs += stepDelta;
       if (next.kind === "interval") {
-        next.at = wallNowMs + next.delayMs;
+        next.at = monotonicNowMs + next.delayMs;
         next.seq = nextTimerSeq;
         nextTimerSeq += 1;
       } else {
@@ -706,9 +711,9 @@ function createConnectivityHarness(options = {}) {
       next.callback(...next.args);
       await settle();
     }
-    const remainder = Math.max(0, targetMs - wallNowMs);
-    wallNowMs = targetMs;
-    monotonicNowMs += remainder;
+    const remainder = Math.max(0, targetMono - monotonicNowMs);
+    monotonicNowMs = targetMono;
+    wallNowMs += remainder;
     await settle();
     return { nowMs: wallNowMs, fired };
   }
@@ -721,14 +726,18 @@ function createConnectivityHarness(options = {}) {
     return [...timers.values()]
       .filter((entry) => includeInternal || !entry.internal)
       .sort(compareTimers)
-      .map((entry) => ({
-        id: entry.id,
-        kind: entry.kind,
-        delayMs: entry.delayMs,
-        remainingMs: Math.max(0, entry.at - wallNowMs),
-        at: entry.at,
-        tag: entry.tag,
-      }));
+      .map((entry) => {
+        const remainingMs = Math.max(0, entry.at - monotonicNowMs);
+        return {
+          id: entry.id,
+          kind: entry.kind,
+          delayMs: entry.delayMs,
+          remainingMs,
+          at: wallNowMs + remainingMs,
+          monotonicAt: entry.at,
+          tag: entry.tag,
+        };
+      });
   }
 
   /** Pending non-internal timer delays in scheduled order. */
@@ -1699,13 +1708,35 @@ function createConnectivityHarness(options = {}) {
     return { errors, requests };
   }
 
+  /** @type {Array<() => void>} */
+  const disposers = [];
+
+  /** @param {() => void} fn */
+  function onDispose(fn) {
+    disposers.push(fn);
+  }
+
+  /** Run any registered cleanup callbacks (such as `loadProductionSdkStack` window restoration). */
+  function dispose() {
+    while (disposers.length > 0) {
+      const fn = disposers.pop();
+      fn?.();
+    }
+  }
+
   const harness = {
     // Virtual clock
     nowMs: () => wallNowMs,
     setNowMs(/** @type {number} */ ms) {
+      if (typeof ms !== "number" || !Number.isFinite(ms)) {
+        throw new RangeError(`setNowMs(ms) requires a finite number, got ${ms}`);
+      }
       wallNowMs = ms;
     },
     jumpWallClock(/** @type {number} */ deltaMs) {
+      if (typeof deltaMs !== "number" || !Number.isFinite(deltaMs)) {
+        throw new RangeError(`jumpWallClock(deltaMs) requires a finite number, got ${deltaMs}`);
+      }
       wallNowMs += deltaMs;
       return wallNowMs;
     },
@@ -1773,6 +1804,8 @@ function createConnectivityHarness(options = {}) {
     },
     loadProductionModule,
     loadOperationalRequests,
+    onDispose,
+    dispose,
   };
 
   return harness;
@@ -1857,12 +1890,20 @@ function loadPullsPanelFixture() {
 
 /**
  * Load the full production SDK view-helper stack via `loadProductionScript` and mirror its
- * public runtimes onto `globalThis.window` so unmodified ESM GitHub plugin modules run with
- * real production codecs and outcome policies.
+ * public runtimes and browser globals onto `globalThis.window` so unmodified ESM GitHub
+ * plugin modules run with real production codecs, outcome policies, and harness event/DOM
+ * hooks.
+ *
+ * Returns the VM context with an idempotent `dispose()` method (also registered on
+ * `harness.dispose()`) that restores the prior `globalThis.window` property descriptor.
+ * Pure ESM controllers execute in Node's main realm (where bare `Date`, `setTimeout`, and
+ * `fetch` resolve on `globalThis`, not `globalThis.window`), so ESM controllers should still
+ * receive virtual clock and fetch functions via `deps`.
  *
  * @param {ReturnType<typeof createConnectivityHarness>} harness
  */
 function loadProductionSdkStack(harness) {
+  const priorWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const ctx = harness.createBrowserContext();
   for (const relPath of [
     "static/request-error.js",
@@ -1887,7 +1928,36 @@ function loadProductionSdkStack(harness) {
       shortCommit: ctx.MetabrowserFormatters.shortCommit,
       errors: ctx.MetabrowserRequestErrors,
     },
+    navigator: ctx.navigator,
+    document: ctx.document,
+    addEventListener: ctx.addEventListener,
+    removeEventListener: ctx.removeEventListener,
+    dispatchEvent: ctx.dispatchEvent,
+    setTimeout: ctx.setTimeout,
+    clearTimeout: ctx.clearTimeout,
+    setInterval: ctx.setInterval,
+    clearInterval: ctx.clearInterval,
+    Date: ctx.Date,
+    fetch: ctx.fetch,
+    AbortSignal: ctx.AbortSignal,
+    EventSource: ctx.EventSource,
+    performance: ctx.performance,
+    location: ctx.location,
   };
+  let disposed = false;
+  function dispose() {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    if (priorWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      Object.defineProperty(globalThis, "window", priorWindow);
+    }
+  }
+  ctx.dispose = dispose;
+  harness.onDispose?.(dispose);
   return ctx;
 }
 
@@ -1917,6 +1987,47 @@ async function scenarioHarnessPrimitives() {
   assert.equal(harness.nowMs(), DEFAULT_START_MS + 60_300);
   assert.equal(harness.performanceNow(), 300);
 
+  // Sleep/wake wall-clock jump (1 hour) must NOT rewind Date.now(), corrupt performanceNow(),
+  // or storm-fire pending timeouts/intervals because browser timers follow the monotonic clock.
+  const preJumpWall = harness.nowMs();
+  const preJumpMono = harness.performanceNow();
+  let wakeTimeoutFired = 0;
+  let wakeIntervalTicks = 0;
+  /** @type {number[]} */
+  const callbackWalls = [];
+  const wakeTimeoutId = harness.setTimeout(() => {
+    wakeTimeoutFired += 1;
+    callbackWalls.push(harness.nowMs());
+  }, 30_000);
+  const wakeIntervalId = harness.setInterval(() => {
+    wakeIntervalTicks += 1;
+    callbackWalls.push(harness.nowMs());
+  }, 1_000);
+  harness.jumpWallClock(3_600_000);
+  assert.equal(harness.nowMs(), preJumpWall + 3_600_000);
+  assert.equal(harness.performanceNow(), preJumpMono);
+  assert.deepEqual(
+    harness.pendingTimers().map((entry) => entry.remainingMs),
+    [1_000, 30_000],
+  );
+  const wakeAdvance = await harness.advance(100);
+  assert.equal(wakeAdvance.fired, 0, "100ms advance after 1h wall jump must not fire timers");
+  assert.equal(wakeTimeoutFired, 0);
+  assert.equal(wakeIntervalTicks, 0);
+  assert.equal(harness.nowMs(), preJumpWall + 3_600_100);
+  assert.equal(harness.performanceNow(), preJumpMono + 100);
+
+  // Reaching 1,000ms monotonic fires the 1s interval once (never 3,600 times) without rewinding.
+  await harness.advance(900);
+  assert.equal(wakeIntervalTicks, 1);
+  assert.equal(wakeTimeoutFired, 0);
+  assert.deepEqual(callbackWalls, [preJumpWall + 3_601_000]);
+  assert.equal(harness.nowMs(), preJumpWall + 3_601_000);
+  assert.equal(harness.performanceNow(), preJumpMono + 1_000);
+  harness.clearInterval(wakeIntervalId);
+  harness.clearTimeout(wakeTimeoutId);
+  assert.deepEqual(harness.timerDelays(), []);
+
   // 2. Two-plane route classification.
   const localCases = [
     ["GET", "/api/file?path=README.md", null],
@@ -1924,9 +2035,11 @@ async function scenarioHarnessPrimitives() {
     ["GET", "/api/git/pulse?window=30d", null],
     ["GET", "/api/plugin/github/pull?number=7", null],
     ["GET", "/api/plugin/github/pulls?state=all", null],
+    ["GET", "/api/plugin/github/issues-prefetch", null],
     ["GET", "/api/plugin/diff/comparison?left=a&right=b", null],
     ["GET", "/api/updates", null],
     ["POST", "/api/plugin/github/pull-timeline", { number: 7, cached_only: true }],
+    ["POST", "/api/plugin/github/issue-timeline", { number: 12, cached_only: true }],
   ];
   for (const [method, url, body] of localCases) {
     assert.equal(
@@ -1941,6 +2054,8 @@ async function scenarioHarnessPrimitives() {
     ["POST", "/api/plugin/github/pulls-refresh", {}],
     ["POST", "/api/plugin/github/activity-refresh", {}],
     ["POST", "/api/plugin/github/pull-timeline", { number: 7 }],
+    ["POST", "/api/plugin/github/issue-timeline", { number: 12 }],
+    ["POST", "/api/plugin/github/issues-prefetch", { numbers: [12] }],
   ];
   for (const [method, url, body] of upstreamCases) {
     assert.equal(
@@ -2464,7 +2579,7 @@ async function scenarioRefreshPlan() {
 async function scenarioGithubPullPage() {
   const recorded = loadPullPageFixture();
   const harness = createConnectivityHarness({ nowMs: Date.parse("2026-09-17T12:00:30Z") });
-  loadProductionSdkStack(harness);
+  const sdk = loadProductionSdkStack(harness);
   const { errors } = await harness.loadOperationalRequests();
   const pullPage = await loadProductionModule("builtin_plugins/github/pull-page.js");
 
@@ -2553,6 +2668,7 @@ async function scenarioGithubPullPage() {
   assert.equal(paints.at(-1)?.failure, null);
 
   controller.dispose();
+  sdk.dispose();
   assert.deepEqual(harness.timerDelays(), []);
 
   return {
@@ -2571,7 +2687,7 @@ async function scenarioGithubPullPage() {
 async function scenarioGithubPullsPanel() {
   const recorded = loadPullsPanelFixture();
   const harness = createConnectivityHarness({ nowMs: Date.parse("2026-09-17T12:00:30Z") });
-  loadProductionSdkStack(harness);
+  const sdk = loadProductionSdkStack(harness);
   const { requests } = await harness.loadOperationalRequests();
   const panel = await loadProductionModule("builtin_plugins/github/pulls-panel.js");
 
@@ -2673,6 +2789,7 @@ async function scenarioGithubPullsPanel() {
   );
 
   controller.dispose();
+  sdk.dispose();
   assert.deepEqual(harness.timerDelays(), []);
 
   return {
@@ -2691,7 +2808,7 @@ async function scenarioGithubPullsPanel() {
 async function scenarioGithubStackPage() {
   const recorded = loadFixture("github-stack-responses.json");
   const harness = createConnectivityHarness({ nowMs: Date.parse("2026-09-17T12:00:00Z") });
-  loadProductionSdkStack(harness);
+  const sdk = loadProductionSdkStack(harness);
   const { requests } = await harness.loadOperationalRequests();
   const stackPage = await loadProductionModule("builtin_plugins/github/stack-page.js");
 
@@ -2763,6 +2880,7 @@ async function scenarioGithubStackPage() {
   assert.equal(body.drawn?.key, recorded.current.comparison.key);
 
   controller.dispose();
+  sdk.dispose();
   assert.deepEqual(harness.timerDelays(), []);
 
   return {
@@ -2898,6 +3016,7 @@ async function scenarioSdkViewsProjections() {
 
   pulse.release();
   meta.release();
+  ctx.dispose();
   assert.deepEqual(harness.timerDelays(), []);
 
   return {

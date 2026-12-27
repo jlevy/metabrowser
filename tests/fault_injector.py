@@ -41,6 +41,18 @@ NETWORK_VERBS: Final[frozenset[str]] = frozenset(
 LOOPBACK: Final[frozenset[str | None]] = frozenset({None, "", "localhost", "127.0.0.1", "::1"})
 _LOCAL_GH: Final[frozenset[tuple[str, ...]]] = frozenset({("--version",), ("stack", "--version")})
 _SPAWN_TOOLS: Final[frozenset[FaultTool]] = frozenset({"git", "gh"})
+_CLEARED_ENV: Final[tuple[str, ...]] = (
+    network_cause.PROBE_ENV,
+    network_cause.CONTROL_ENV,
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
 _GH_IP: Final = "140.82.112.6"
 _CTRL_IP: Final = "17.253.144.10"
 
@@ -88,7 +100,7 @@ _CAUSE_DETAIL: Final[Mapping[NetworkCause, str]] = {
     "stalled": "operation timed out",
     "no_answer": "timeout awaiting response headers",
     "server_error": "The requested URL returned error: {status}",
-    "rate_limited": "The requested URL returned error: {status}",
+    "rate_limited": "The requested URL returned error: 429",
     "auth_refused": "HTTP 401: Bad credentials",
     "forbidden": "HTTP 403: Resource not accessible by integration",
     "not_found": "HTTP 404: Not Found",
@@ -227,6 +239,9 @@ class FaultInjector:
         self._lock = threading.Lock()
         self._clock: DualClock = clock or DualClock()
         self._state: _State = _State()
+        self._flaky_probe_state: _State | None = None
+        self._last_probe_monotonic: float | None = None
+        self._elapsed_since_forget: float = 0.0
         self._calls: list[FaultCall] = []
         self._refused_sockets: list[str] = []
 
@@ -252,6 +267,9 @@ class FaultInjector:
     def _set(self, state: _State) -> None:
         with self._lock:
             self._state = state
+            self._flaky_probe_state = None
+            self._last_probe_monotonic = None
+            self._elapsed_since_forget = 0.0
         network_cause.forget_probes()
 
     def online(self) -> None:
@@ -321,11 +339,28 @@ class FaultInjector:
     def sleep_wake(self, jump_s: float = 3600.0) -> None:
         self._clock.sleep_wake(jump_s)
         if jump_s > 0:
+            with self._lock:
+                self._flaky_probe_state = None
+                self._last_probe_monotonic = None
+                self._elapsed_since_forget = 0.0
             network_cause.forget_probes()
 
     def advance(self, seconds: float) -> None:
         self._clock.advance(seconds)
-        if seconds >= network_cause.PROBE_INTERVAL_S:
+        now_mono = self._clock.monotonic()
+        should_forget = False
+        with self._lock:
+            self._elapsed_since_forget += seconds
+            if self._last_probe_monotonic is not None:
+                if now_mono - self._last_probe_monotonic >= network_cause.PROBE_INTERVAL_S:
+                    should_forget = True
+            elif self._elapsed_since_forget >= network_cause.PROBE_INTERVAL_S:
+                should_forget = True
+            if should_forget:
+                self._flaky_probe_state = None
+                self._last_probe_monotonic = None
+                self._elapsed_since_forget = 0.0
+        if should_forget:
             network_cause.forget_probes()
 
     def take_calls(self, tool: FaultTool | None = None) -> list[FaultCall]:
@@ -389,7 +424,11 @@ class FaultInjector:
             ):
                 self._state.remaining_failures -= 1
                 if self._state.remaining_failures == 0:
+                    if tool == "gh" and snap.cause in network_cause.TRANSPORT_CAUSES:
+                        self._flaky_probe_state = snap
                     self._state = _State()
+                    self._last_probe_monotonic = None
+                    self._elapsed_since_forget = 0.0
                     recovered = True
         if recovered:
             network_cause.forget_probes()
@@ -422,12 +461,23 @@ class FaultInjector:
         elif state.mode == "slow_bandwidth" and _targets(state.target, "gh"):
             ms = max(12.0, state.delay_s * 1000.0)
         at_wall = self._clock.now().strftime("%Y-%m-%dT%H:%M:%SZ")
-        ch, cp = control or network_cause.CONTROL_TARGET
+        resolved_control = (
+            control
+            if control is not None
+            else network_cause.control_target(via_proxy=via_proxy, platform="darwin")
+        )
         ctrl = (
             None
-            if via_proxy or ctrl_verdict is None
+            if resolved_control is None or ctrl_verdict is None
             else _probe_entry(
-                ch, cp, False, ctrl_verdict, timeout_s=probe_t, ip=_CTRL_IP, ms=8.0, at_wall=at_wall
+                resolved_control[0],
+                resolved_control[1],
+                False,
+                ctrl_verdict,
+                timeout_s=probe_t,
+                ip=_CTRL_IP,
+                ms=8.0,
+                at_wall=at_wall,
             )
         )
         return _probe_entry(
@@ -486,12 +536,19 @@ def _install_socket_guard(patch: pytest.MonkeyPatch, injector: FaultInjector) ->
 
 @contextlib.contextmanager
 def fault_injection(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch | None = None,
     *,
     socket_guard: bool = True,
     clock: DualClock | None = None,
 ) -> Generator[FaultInjector]:
-    """Install the three-chokepoint fault injector and optional non-loopback socket guard."""
+    """Install the three-chokepoint fault injector and optional non-loopback socket guard.
+
+    All attribute and environment patches are scoped strictly to this context manager via
+    an internal :meth:`pytest.MonkeyPatch.context`, so they revert deterministically on
+    exit. The optional *monkeypatch* parameter is accepted for call-site convenience and
+    ignored; callers that do not otherwise need the fixture may call ``fault_injection()``
+    with no positional argument.
+    """
 
     _ = monkeypatch
     injector = FaultInjector(clock=clock)
@@ -527,6 +584,9 @@ def fault_injection(
             except BaseException:
                 outcome = "error"
                 raise
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
         finally:
             injector._record("git", sub, args, state.mode, outcome, started, queued_ms)
 
@@ -598,14 +658,24 @@ def fault_injection(
             if completed.returncode != 0:
                 outcome = f"exit:{completed.returncode}"
             return completed
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
         finally:
             injector._record("gh", cmd, args, state.mode, outcome, started, queued_ms)
 
     async def _patched_probe(
         host: str, port: int, via_proxy: bool, timeout_s: float, control: tuple[str, int] | None
     ) -> ProbeResult:
+        now_mono = injector._clock.monotonic()
         with injector._lock:
-            state = replace(injector._state)
+            if injector._flaky_probe_state is not None:
+                state = injector._flaky_probe_state
+                injector._flaky_probe_state = None
+            else:
+                state = replace(injector._state)
+            injector._last_probe_monotonic = now_mono
+            injector._elapsed_since_forget = 0.0
         started, queued_ms = time.perf_counter(), _queued_ms()
         with event_log.span(
             "probe", f"probe {host}:{port}", attrs={"timeout_s": timeout_s, "via_proxy": via_proxy}
@@ -627,7 +697,8 @@ def fault_injection(
         return result
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.delenv(network_cause.PROBE_ENV, raising=False)
+        for name in _CLEARED_ENV:
+            patch.delenv(name, raising=False)
         patch.setattr(git_process, "_run_git", _patched_run_git)
         patch.setattr(gh_module, "_run_in", _patched_run_in)
         patch.setattr(network_cause, "_probe", _patched_probe)
