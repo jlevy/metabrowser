@@ -119,6 +119,11 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
     ),
     "static/app.js": (
         Listener(
+            "Tab from the open settings button into the body-level settings menu",
+            _GUARD,
+            checks=("tests/dom/connectivity-chrome.mjs",),
+        ),
+        Listener(
             "the reader's key ending a tooltip's focus repair, which only notes it",
             None,
             via=("endTooltipFocusRepair",),

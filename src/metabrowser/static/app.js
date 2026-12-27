@@ -730,6 +730,9 @@ function initSettingsControl() {
       dismissal?.[isOpen() ? "opened" : "closed"]();
     });
     btn.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
       if (event.key === "Tab" && !event.shiftKey && isOpen()) {
         event.preventDefault();
         var first = menu.querySelector("a,button,select,input");

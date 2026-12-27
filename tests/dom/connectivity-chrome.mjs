@@ -790,6 +790,31 @@ try {
       scrollWidth: menu.scrollWidth,
       clientWidth: menu.clientWidth,
     };
+    btn.focus();
+    const modifiedTabsLeftAlone = [
+      { metaKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+    ].every((mods) => {
+      const ev = new KeyboardEvent("keydown", {
+        key: "Tab",
+        bubbles: true,
+        cancelable: true,
+        ...mods,
+      });
+      return btn.dispatchEvent(ev) && document.activeElement === btn && !menu.hidden;
+    });
+    const plainTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    const plainTabForwarded =
+      !btn.dispatchEvent(plainTab) &&
+      plainTab.defaultPrevented &&
+      menu.contains(document.activeElement);
+    out.modifiedTabsLeftAlone = modifiedTabsLeftAlone;
+    out.plainTabForwarded = plainTabForwarded;
     btn.click();
     nameEl.textContent = prevName;
     verEl.textContent = prevVer;
@@ -803,6 +828,11 @@ try {
       wideSettingsMenu.left >= 8 - TOLERANCE_PX &&
       wideSettingsMenu.right <= wideSettingsMenu.viewportWidth - 8 + TOLERANCE_PX &&
       Math.abs(wideSettingsMenu.left - wideSettingsMenu.btnLeft) <= 2,
+    wideSettingsMenu,
+  );
+  check(
+    "settings menu keydown: plain Tab forwards focus into #settings-menu and modified Tab chords are left alone",
+    wideSettingsMenu.modifiedTabsLeftAlone && wideSettingsMenu.plainTabForwarded,
     wideSettingsMenu,
   );
 
