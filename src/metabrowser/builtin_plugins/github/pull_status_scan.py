@@ -310,7 +310,7 @@ def _scanned(value: object, observed_at: str) -> PullStatus:
     pull = as_dict(value)
     if type(pull.get("number")) is not int:
         raise UnreadableItemError
-    state, counts = rollup_summary(pull["statusCheckRollup"], authoritative=pull.get("rollupState"))
+    state, counts = rollup_summary(pull["statusCheckRollup"], authoritative=pull["rollupState"])
     return operational_status(
         pull,
         head=head_of(pull),

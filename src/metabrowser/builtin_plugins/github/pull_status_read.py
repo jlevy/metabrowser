@@ -311,7 +311,8 @@ class ListedCheck:
     2.97.0): a check run by ``<name>/<workflow>/<event>``, each ``""`` where GitHub gave
     none, as for a run no workflow made; a commit status by its context, in a namespace of
     its own. ``workflow_run`` identifies the GitHub Actions workflow run when GitHub gave
-    its ``databaseId``, so :func:`latest_of_each` can drop superseded cancelled runs.
+    its ``databaseId`` and ``createdAt``, so :func:`latest_of_each` can drop superseded
+    cancelled runs.
     """
 
     item: CheckItem
@@ -332,7 +333,9 @@ def _workflow_run_ref(suite: object, workflow: str, event: str) -> WorkflowRunRe
         workflow_key = f"name:{workflow}"
     else:
         return None
-    created = _stamp(_field(run, "createdAt")) or ""
+    created = _stamp(_field(run, "createdAt"))
+    if created is None:
+        return None
     suite_conclusion = _short(_field(suite, "conclusion")) or ""
     return WorkflowRunRef(
         group=(workflow_key, event),
@@ -525,33 +528,6 @@ def _reconcile_counts(state: RollupState, counts: dict[Bucket, int]) -> dict[Buc
     return counts
 
 
-def _effective_state(items: Sequence[CheckItem]) -> RollupState:
-    if not items:
-        return "none"
-    if any(
-        item.bucket in ("fail", "cancel") or (item.conclusion or "").upper() == "STARTUP_FAILURE"
-        for item in items
-    ):
-        return "failure"
-    if any(item.bucket == "pending" for item in items):
-        return "pending"
-    return "success"
-
-
-def _reconcile_from_items(
-    state: RollupState, counts: dict[Bucket, int], items: Sequence[CheckItem]
-) -> tuple[RollupState, dict[Bucket, int]]:
-    """Fallback when bare ``rollupState`` was absent and a complete deduplicated check list
-    shows that ``statusCheckRollup.state`` only reflected dropped superseded runs."""
-
-    effective = _effective_state(items)
-    if state in ("failure", "error") and effective in ("success", "pending"):
-        return effective, _reconcile_counts(effective, counts)
-    if state in ("pending", "expected") and effective == "success":
-        return "success", _reconcile_counts("success", counts)
-    return state, counts
-
-
 def rollup_summary(
     raw: object, *, authoritative: object = None
 ) -> tuple[RollupState, dict[Bucket, int]]:
@@ -649,7 +625,7 @@ def _page(data: Mapping[str, Any], number: int, reader: str, *, repository_id: s
         raise UnreadableItemError
     head = head_of(pull)
     raw_rollup = pull["statusCheckRollup"]
-    raw_authoritative = pull.get("rollupState")
+    raw_authoritative = pull["rollupState"]
     if raw_rollup is None:
         return _Page(pull, head, None, raw_authoritative, [], None)
     rollup = as_dict(raw_rollup)
@@ -710,8 +686,6 @@ def _status_of(
     cut = truncated or dropped
     items = latest_of_each(read, complete=not cut)
     state, counts = rollup_summary(first.rollup, authoritative=first.rollup_state)
-    if first.rollup_state is None and not cut and len(items) < len(read):
-        state, counts = _reconcile_from_items(state, counts, items)
     failing, pending = _required_counts(items, complete=not cut)
     summary = ChecksSummary(
         state=state,
