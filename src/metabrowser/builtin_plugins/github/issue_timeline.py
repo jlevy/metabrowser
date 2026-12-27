@@ -353,6 +353,8 @@ async def read_issue_timeline(
         return cached
     if ask.cached_only or record is None or ask.number > _GRAPHQL_MAX_NUMBER:
         return unavailable_issue_timeline(ask)
+    if gh_budget.connectivity_would_defer():
+        return unavailable_issue_timeline(ask, retryable=True, retry_after_s=HELD_RETRY_S)
     if not gh_budget.admission(("graphql",), now=issues.utc_now()).admitted:
         return unavailable_issue_timeline(ask, retryable=True, retry_after_s=HELD_RETRY_S)
     deadline = asyncio.get_running_loop().time() + TIMEOUT_S
@@ -368,6 +370,8 @@ async def read_issue_timeline(
             return cached
         if record is None:
             return unavailable_issue_timeline(ask)
+        if gh_budget.connectivity_defer():
+            return unavailable_issue_timeline(ask, retryable=True, retry_after_s=HELD_RETRY_S)
         catalog_state = await asyncio.to_thread(read_issue_catalog, home, slug)
         expected_repo_id = catalog_state.repository_id if catalog_state is not None else None
         timeline = await _project(

@@ -676,6 +676,95 @@ async function runDomMountChecks(issuePage, sdkMb) {
   handle.dispose();
   assert.equal(diagramDisposed, totalCreated, "dispose must clean up all Mermaid diagrams");
 
+  // Absent issue + later poll read failure must render "Retry" (GET) with failed styling,
+  // never "Fetch issue" (POST); saved issue with prior last_refresh + 429 refusal must show
+  // the 429 refusal rather than the older last_refresh text.
+  {
+    const absentEnv = {
+      ...SAMPLE_ENVELOPE,
+      state: "absent",
+      reason: "not_cached",
+      record_revision: null,
+      last_refresh: null,
+      record: null,
+    };
+    const absentSent = [];
+    let absentReadCount = 0;
+    timers.clear();
+    globalThis.fetch = async (route, init) => {
+      const method = init?.method ?? "GET";
+      absentSent.push(`${method} ${route.split("?")[0]}`);
+      if (method === "GET") {
+        absentReadCount += 1;
+        if (absentReadCount === 1) {
+          return { status: 200, headers: { get: () => null }, json: async () => absentEnv };
+        }
+        throw new TypeError("Failed to fetch");
+      }
+      return {
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ refresh: "not_due", issue: absentEnv }),
+      };
+    };
+    const absentBox = new MiniNode("div");
+    const absentHandle = issuePage.mountIssuePage(absentBox, { number: 42 }, mb);
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const nextPoll = [...timers.values()].at(-1);
+    timers.clear();
+    nextPoll.cb();
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const statusRow = absentBox.querySelector(".github-pull-status");
+    const failureEl = absentBox.querySelector(".github-pull-failure");
+    const remedyBtn = absentBox.querySelector(".github-pull-remedy");
+    assert.equal(statusRow?.classList.contains("github-pull-status-failed"), true);
+    assert.equal(failureEl?.textContent, "Could not load this issue from the server.");
+    assert.equal(remedyBtn?.textContent, "Retry");
+    absentSent.length = 0;
+    for (const click of remedyBtn.listeners.get("click")) {
+      click();
+    }
+    assert.equal(absentSent[0], "GET /api/plugin/github/issue");
+    absentHandle.dispose();
+
+    const priorFailEnv = {
+      ...SAMPLE_ENVELOPE,
+      last_refresh: { outcome: "network_error", message: null, reset_at: null, at: null },
+    };
+    globalThis.fetch = async (_route, init) => {
+      const method = init?.method ?? "GET";
+      if (method === "POST") {
+        return {
+          status: 429,
+          headers: { get: () => null },
+          json: async () => ({ code: "too_many" }),
+        };
+      }
+      return { status: 200, headers: { get: () => null }, json: async () => priorFailEnv };
+    };
+    const refusedBox = new MiniNode("div");
+    const refusedHandle = issuePage.mountIssuePage(refusedBox, { number: 42 }, mb);
+    await refusedHandle.ready;
+    refusedHandle.refresh();
+    for (let i = 0; i < 12; i += 1) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const refusedStatus = refusedBox.querySelector(".github-pull-status");
+    const refusedFailure = refusedBox.querySelector(".github-pull-failure");
+    const refusedBtn = refusedBox.querySelector(".github-pull-remedy");
+    assert.equal(refusedStatus?.classList.contains("github-pull-status-failed"), true);
+    assert.equal(
+      refusedFailure?.textContent,
+      "The refresh could not start while other pull requests are being fetched.",
+    );
+    assert.equal(refusedBtn?.textContent, "Retry");
+    refusedHandle.dispose();
+  }
+
   return {
     shellWideForRail: !shellEl.classList.contains("page-reading-column"),
     mainHasReadingColumn: mainEl.classList.contains("page-reading-column"),
@@ -798,13 +887,43 @@ async function main() {
     errorFromRefresh: true,
   });
   assert.equal(refused.remedy, null);
-  // A page says why its refresh failed before that a read has, so its button asks GitHub.
+  // The latest request error takes precedence over an older `last_refresh` failure, and a
+  // read failure always offers to read again (`"read"`) rather than asking GitHub.
+  const absentReadFailed = issuePage.describeIssue(
+    {
+      ...SAMPLE_ENVELOPE,
+      state: "absent",
+      reason: "not_cached",
+      record_revision: null,
+      last_refresh: null,
+      record: null,
+    },
+    { number: 42, nowMs: NOW_MS, error: "Could not load this issue from the server." },
+  );
+  assert.equal(absentReadFailed.failure, "Could not load this issue from the server.");
+  assert.equal(absentReadFailed.remedy, "read");
+
   const failedTwice = issuePage.describeIssue(
     { ...SAMPLE_ENVELOPE, last_refresh: { outcome: "network_error" } },
     { number: 42, nowMs: NOW_MS, error: "This issue could not be loaded." },
   );
-  assert.equal(failedTwice.failure, "Could not reach GitHub.");
-  assert.equal(failedTwice.remedy, "refresh");
+  assert.equal(failedTwice.failure, "This issue could not be loaded.");
+  assert.equal(failedTwice.remedy, "read");
+
+  const refusedOverPrior = issuePage.describeIssue(
+    { ...SAMPLE_ENVELOPE, last_refresh: { outcome: "network_error" } },
+    {
+      number: 42,
+      nowMs: NOW_MS,
+      error: "The refresh could not start while other pull requests are being fetched.",
+      errorFromRefresh: true,
+    },
+  );
+  assert.equal(
+    refusedOverPrior.failure,
+    "The refresh could not start while other pull requests are being fetched.",
+  );
+  assert.equal(refusedOverPrior.remedy, "refresh");
 
   const currentModel = issuePage.describeIssue(SAMPLE_ENVELOPE, { number: 42, nowMs: NOW_MS });
   assert.equal(currentModel.issue?.displayState, "completed");

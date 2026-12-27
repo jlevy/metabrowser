@@ -21,7 +21,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from metabrowser import network_cause
-from metabrowser.builtin_plugins.github import issues, pull_list
+from metabrowser.builtin_plugins.github import issue_timeline, issues, pull_list
 from metabrowser.connectivity import connectivity_coordinator
 from metabrowser.server import app
 from tests.fault_injector import DualClock, FaultInjector, fault_injection
@@ -166,8 +166,68 @@ def test_an_outage_holds_automatic_asks_and_not_the_readers(stand: Stand) -> Non
     assert coordinator is not None
     coordinator.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
     assert stand.ask("issues-refresh") == "not_due"
-    assert stand.ask("issue-refresh", number=_ISSUE) == "not_due"
+    assert stand.ask("issue-refresh", number=_ISSUE, retry=False) == "not_due"
     stand.github.assert_zero_spawns("gh")
     assert stand.ask("issues-refresh", retry=True) == "started"
     assert stand.ask("issue-refresh", number=_ISSUE, retry=True) == "started"
     stand.says()
+
+
+def test_work_offline_defers_issue_timeline_without_spawning_gh(stand: Stand) -> None:
+    assert stand.ask("issue-refresh", number=_ISSUE, retry=True) == "started"
+    stand.says()
+    rev = stand.client.get(f"/api/plugin/github/issue?number={_ISSUE}").json()["record_revision"]
+    assert isinstance(rev, str) and len(rev) == 64
+    stand.github.take_calls("gh")
+
+    def ask_timeline() -> dict[str, Any]:
+        res = stand.client.post(
+            "/api/plugin/github/issue-timeline",
+            json={"number": _ISSUE, "record_revision": rev},
+            headers=_JSON,
+        )
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    stand.work_offline(True)
+    offline_body = ask_timeline()
+    assert offline_body["state"] == "unavailable"
+    assert offline_body["retryable"] is True
+    assert offline_body["retry_after_s"] == issue_timeline.HELD_RETRY_S
+    stand.github.assert_zero_spawns("gh")
+
+    stand.work_offline(False)
+    live_body = ask_timeline()
+    assert live_body["state"] == "complete"
+    assert live_body["events"]
+
+
+def test_outage_defers_issue_timeline_without_spawning_gh(stand: Stand) -> None:
+    assert stand.ask("issue-refresh", number=_ISSUE, retry=True) == "started"
+    stand.says()
+    rev = stand.client.get(f"/api/plugin/github/issue?number={_ISSUE}").json()["record_revision"]
+    assert isinstance(rev, str) and len(rev) == 64
+    stand.github.take_calls("gh")
+
+    def ask_timeline() -> dict[str, Any]:
+        res = stand.client.post(
+            "/api/plugin/github/issue-timeline",
+            json={"number": _ISSUE, "record_revision": rev},
+            headers=_JSON,
+        )
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    coordinator = connectivity_coordinator(app)
+    assert coordinator is not None
+    coordinator.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+    outage_body = ask_timeline()
+    assert outage_body["state"] == "unavailable"
+    assert outage_body["retryable"] is True
+    assert outage_body["retry_after_s"] == issue_timeline.HELD_RETRY_S
+    stand.github.assert_zero_spawns("gh")
+
+    coordinator.record_success(network_cause.GITHUB_API_HOST)
+    live_body = ask_timeline()
+    assert live_body["state"] == "complete"
+    assert live_body["events"]

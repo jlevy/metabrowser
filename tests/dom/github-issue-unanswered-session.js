@@ -80,6 +80,8 @@ function createServer({ clock, bounded }) {
     saved: true,
     changed: false,
     checkedAt: clock.now() - 10 * WINDOW_MS,
+    recoveredAt: Number.NaN,
+    refuseRefreshCode: /** @type {string | null} */ (null),
     events: "come in full",
     eventsAsked: /** @type {number[]} */ ([]),
   });
@@ -148,7 +150,11 @@ function createServer({ clock, bounded }) {
       if (!server.saved) {
         return "not_cached";
       }
-      const held = failed() && clock.now() - Date.parse(attempt.at) <= WINDOW_MS;
+      const recovered =
+        attempt?.outcome === "network_error" &&
+        Number.isFinite(server.recoveredAt) &&
+        Date.parse(attempt.at) < server.recoveredAt;
+      const held = failed() && !recovered && clock.now() - Date.parse(attempt.at) <= WINDOW_MS;
       if (held || (attempt?.reset_at && Date.parse(attempt.reset_at) > clock.now())) {
         return "not_due";
       }
@@ -191,6 +197,15 @@ function createServer({ clock, bounded }) {
       return none;
     }
     if (method === "POST") {
+      if (server.refuseRefreshCode !== null) {
+        say("refused 429");
+        return server.answer(
+          request,
+          what,
+          signal,
+          response(429, { code: server.refuseRefreshCode }),
+        );
+      }
       const refresh = ask(body.retry === true);
       say(refresh);
       const answer = envelope();
@@ -307,13 +322,14 @@ async function createTeller() {
           visible = !hidden;
           controller.onVisibility();
         }),
-      /** The browser's `online` event wakes the page, as `mountIssuePage` wires it. */
+      /** The browser's connectivity events wake or pause the page, as `mountIssuePage` wires them. */
       goOnline: (on) =>
         act(() => {
           online = on;
           if (on) {
-            controller.onVisibility();
+            server.recoveredAt = clock.now();
           }
+          controller.onConnectivityChange();
         }),
       pass: (seconds) => clock.moveTo(clock.now() + seconds * 1000),
       close() {
@@ -468,6 +484,80 @@ async function reads({ clock, open }) {
         return { ten_seconds };
       },
     ),
+    // Read failures and 429 refresh refusals take precedence over `canRefresh` and older
+    // `last_refresh` outcomes on both absent and saved issues.
+    "a read or refused Refresh fails over an absent issue or prior refresh failure": await ofEach(
+      "case",
+      [
+        "absent issue, read fails",
+        "saved issue with prior refresh failure, read fails",
+        "saved issue with prior refresh failure, Refresh returns 429",
+      ],
+      async (which) => {
+        const absent = which.startsWith("absent");
+        const told = await open(
+          (server) => {
+            if (absent) {
+              server.saved = false;
+            } else {
+              changed(server);
+              server.github = "network_error";
+            }
+          },
+          { online: !absent },
+        );
+        if (absent) {
+          told.look();
+          told.server.fault = "refused";
+          told.server.faulty = ({ method }) => method === "GET";
+          await told.goOnline(true);
+        } else {
+          await told.pass(FIRST_ASK_ENDS_S);
+          told.look();
+          if (which.includes("429")) {
+            told.server.refuseRefreshCode = "too_many";
+            await told.refresh();
+          } else {
+            told.server.fault = "refused";
+            told.server.faulty = ({ method }) => method === "GET";
+            await told.pass(SLOW_POLL_S);
+          }
+        }
+        const failed = told.look();
+        told.close();
+        return { failed };
+      },
+    ),
+    // An in-flight poll is aborted when an ask starts, and neither schedulePoll nor a tab
+    // returning sends extra polls during the ask or erases a 429 refusal.
+    "an ask replaces an in-flight read and keeps its refusal": await (async () => {
+      const duringAsk = await open((server) => {
+        server.saved = false;
+        server.late = ({ method }) => (method === "GET" ? 1 : 5);
+      });
+      await duringAsk.pass(0.5);
+      duringAsk.look();
+      await duringAsk.refresh();
+      await duringAsk.pass(1);
+      await duringAsk.hidePage(true);
+      await duringAsk.hidePage(false);
+      await duringAsk.pass(5);
+      const no_overlap = duringAsk.look();
+      duringAsk.close();
+
+      const refused = await open((server) => {
+        server.checkedAt = clock.now();
+      });
+      refused.look();
+      refused.server.late = ({ method }) => (method === "GET" ? 2 : 0);
+      await refused.pass(SLOW_POLL_S + 0.5);
+      refused.server.refuseRefreshCode = "too_many";
+      await refused.refresh();
+      await refused.pass(5);
+      const kept_refusal = refused.look();
+      refused.close();
+      return { no_overlap, kept_refusal };
+    })(),
   };
 }
 
@@ -654,6 +744,47 @@ async function asks({ clock, open }) {
       told.close();
       return { pressed, at_last };
     })(),
+    "a manual Refresh fails before any automatic ask": await ofEach(
+      "outcome",
+      ["not_logged_in", "network_error"],
+      async (outcome) => {
+        const told = await open((server) => {
+          server.checkedAt = clock.now();
+          server.github = outcome;
+        });
+        told.look();
+        told.server.changed = true;
+        await told.refresh();
+        await told.pass(outcome === "not_logged_in" ? 10 * MINUTES : 30);
+        const after_refresh = told.sum();
+        told.close();
+        return { after_refresh };
+      },
+    ),
+    "connectivity recovers soon after network_error": await ofEach(
+      "the_issue",
+      ["is stale", "is absent"],
+      async (kind) => {
+        const told = await open((server) => {
+          if (kind === "is absent") {
+            unsaved(server);
+          } else {
+            changed(server);
+          }
+          server.github = "network_error";
+        });
+        await told.pass(FIRST_ASK_ENDS_S);
+        const failed = told.look();
+        await told.goOnline(false);
+        told.server.github = "answers";
+        await told.pass(5);
+        await told.goOnline(true);
+        await told.pass(FIRST_ASK_ENDS_S);
+        const recovered = told.look();
+        told.close();
+        return { failed, recovered };
+      },
+    ),
     "ten minutes with nothing wrong": await (async () => {
       const told = await open();
       await told.pass(10 * MINUTES);

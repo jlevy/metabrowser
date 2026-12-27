@@ -115,6 +115,7 @@ export function issuesRequest(mb, owner) {
  *   cancel: (handle: unknown) => void,
  *   now: () => number,
  *   isVisible: () => boolean,
+ *   isOnline?: () => boolean,
  *   formatInteger?: (value: number) => string,
  *   onFilterChanged?: (state: import("./github-list-chrome.js").ListStateFilter) => void,
  *   onIssuesDisabled?: () => void,
@@ -193,6 +194,9 @@ export function createIssuesController(deps, initial = {}) {
   // When this list last asked, for itself or its reader, by `deps.now()`.
   /** @type {number | null} */
   let askedAt = null;
+  // Set when connectivity recovers after a `network_error`, so the next automatic ask wakes
+  // the server immediately via `reconnect: true` instead of waiting out the freshness window.
+  let reconnectOnWake = false;
   // The server's window (`fresh_for_s`): no automatic ask starts another attempt within one
   // of an attempt that failed. Until an answer has named it, none is made again.
   let freshForS = Number.POSITIVE_INFINITY;
@@ -229,6 +233,8 @@ export function createIssuesController(deps, initial = {}) {
   /** @type {Set<() => void>} */
   const listeners = new Set();
 
+  const isOnline = () => (deps.isOnline ? deps.isOnline() : true);
+
   function clearPrefetch() {
     if (prefetchTimer !== null) {
       deps.cancel(prefetchTimer);
@@ -244,7 +250,13 @@ export function createIssuesController(deps, initial = {}) {
    * @param {{changed?: boolean, immediate?: boolean}} [opts]
    */
   function prefetchVisible(numbers, opts = {}) {
-    if (disposed || !hasIssuesEnabled || reason === "not_github" || (!shown && surfaces === 0)) {
+    if (
+      disposed ||
+      !hasIssuesEnabled ||
+      reason === "not_github" ||
+      !isOnline() ||
+      (!shown && surfaces === 0)
+    ) {
       return;
     }
     /** @type {number[]} */
@@ -274,7 +286,13 @@ export function createIssuesController(deps, initial = {}) {
     }
     const dispatch = () => {
       prefetchTimer = null;
-      if (disposed || !hasIssuesEnabled || reason === "not_github" || (!shown && surfaces === 0)) {
+      if (
+        disposed ||
+        !hasIssuesEnabled ||
+        reason === "not_github" ||
+        !isOnline() ||
+        (!shown && surfaces === 0)
+      ) {
         return;
       }
       if (key === lastPrefetchKey && !changed) {
@@ -334,13 +352,14 @@ export function createIssuesController(deps, initial = {}) {
       refreshing ||
       !hasIssuesEnabled ||
       reason === "not_github" ||
+      !isOnline() ||
       (askedAt !== null && shouldPauseRefreshWatch(lastRefresh?.outcome ?? ""))
     ) {
       return Number.POSITIVE_INFINITY;
     }
     return nextAskAt(
       { fresh_for_s: freshForS, last_refresh: /** @type {any} */ (lastRefresh) },
-      askedAt ?? (listState === "current" ? Number.NEGATIVE_INFINITY : null),
+      askedAt ?? (!reconnectOnWake && listState === "current" ? Number.NEGATIVE_INFINITY : null),
     );
   }
 
@@ -477,6 +496,9 @@ export function createIssuesController(deps, initial = {}) {
     if (listState === "current" && !refreshing && !failed) {
       refreshOwed = false;
     }
+    if (lastRefresh?.outcome !== "network_error") {
+      reconnectOnWake = false;
+    }
     refreshTiming =
       body.refresh_timing &&
       typeof body.refresh_timing === "object" &&
@@ -586,20 +608,24 @@ export function createIssuesController(deps, initial = {}) {
       if (activeRead === mine) {
         activeRead = null;
         if (answered && nextAsk() <= deps.now()) {
-          void requestRefresh({ background: !shown });
+          const reconnect = reconnectOnWake && lastRefresh?.outcome === "network_error";
+          reconnectOnWake = false;
+          void requestRefresh({ background: !shown, reconnect });
         }
         scheduleRead();
       }
     }
   }
 
-  /** @param {{retry?: boolean, background?: boolean}} [opts] */
+  /** @param {{retry?: boolean, background?: boolean, reconnect?: boolean}} [opts] */
   async function requestRefresh(opts = {}) {
-    if (disposed || !hasIssuesEnabled || reason === "not_github") {
+    if (disposed || !hasIssuesEnabled || reason === "not_github" || !isOnline()) {
       return;
     }
     refreshOwed = true;
     askedAt = deps.now();
+    reconnectOnWake = false;
+    const reconnect = opts.reconnect === true && opts.retry !== true;
     const mine = ++askGeneration;
     resetError = null;
     asking += 1;
@@ -610,6 +636,7 @@ export function createIssuesController(deps, initial = {}) {
           state: query.state,
           retry: opts.retry === true,
           background: opts.background === true,
+          ...(reconnect ? { reconnect: true } : {}),
           lane: opts.background === true ? "attended" : "visible",
         },
       });
@@ -692,8 +719,15 @@ export function createIssuesController(deps, initial = {}) {
     repositoryTotal = null;
     listState = "pending";
     refreshing = false;
+    refreshOwed = true;
+    askedAt = null;
+    reconnectOnWake = false;
     if (shown || surfaces > 0) {
-      void requestRefresh({ retry: true, background: false });
+      if (isOnline()) {
+        void requestRefresh({ retry: true, background: false });
+      } else {
+        void readWindow({ keepEtag: false });
+      }
     } else {
       // Nobody is looking, so nothing is asked now: the list starts again, with its first
       // read, when it is next shown.
@@ -863,14 +897,35 @@ export function createIssuesController(deps, initial = {}) {
     }
   }
 
+  /** The browser's network or Work offline changed: online wakes owed asks; offline stops them. */
+  function onConnectivityChange() {
+    if (disposed) {
+      return;
+    }
+    if (isOnline()) {
+      if (!shouldPauseRefreshWatch(lastRefresh?.outcome ?? "")) {
+        askedAt = null;
+        reconnectOnWake = lastRefresh?.outcome === "network_error";
+      }
+      if (deps.isVisible() && (shown || surfaces > 0)) {
+        resume();
+      }
+      return;
+    }
+    reconnectOnWake = false;
+    clearPrefetch();
+    scheduleRead();
+    notify();
+  }
+
   /**
-   * Whether the read of the query chosen failed while the answer held is another's. Rows
+   * Whether the last whole-query read failed while the answer held is another query's. Rows
    * read for one filter stay on the page until the next filter's read ends, so choosing
-   * one blanks nothing; once that read has failed they would be the wrong list under the
-   * chosen filter's name.
+   * one blanks nothing; once a read has failed they stay off the page under any other
+   * filter until a read answers or the reader returns to the held query.
    */
   function holdsAnother() {
-    return unread !== null && unread.query === serverQuery() && heldQuery !== unread.query;
+    return unread !== null && !unread.more && heldQuery !== serverQuery();
   }
 
   function shownRows() {
@@ -899,7 +954,7 @@ export function createIssuesController(deps, initial = {}) {
     const unsaved =
       known && held.length === 0 && total !== 0 && (!hasFilters || (!whole && fetched === 0));
     const empty =
-      known || reason !== null || !hasIssuesEnabled
+      known || (!another && reason !== null) || !hasIssuesEnabled
         ? describeListEmptyState("issue", {
             state: query.state,
             hasIssuesEnabled,
@@ -931,7 +986,7 @@ export function createIssuesController(deps, initial = {}) {
           text: error.text + (held.length > 0 ? " Showing the issues last loaded." : ""),
           help: /** @type {"install" | "update" | null} */ (null),
           action: /** @type {RefreshOutcomePolicy["action"]} */ ("retry"),
-          canRefresh: !working,
+          canRefresh: !working && (error.read || isOnline()),
           ...(working
             ? { refreshing: /** @type {const} */ (true), retrying: /** @type {const} */ (true) }
             : {}),
@@ -945,7 +1000,9 @@ export function createIssuesController(deps, initial = {}) {
             text: resetError ?? failed.text,
             help: failed.help,
             action: failed.action,
-            canRefresh: !working && (failed.action === "retry" || failed.action === "reset_data"),
+            canRefresh:
+              !working &&
+              (failed.action === "reset_data" || (failed.action === "retry" && isOnline())),
             ...(working
               ? { refreshing: /** @type {const} */ (true), retrying: /** @type {const} */ (true) }
               : {}),
@@ -984,6 +1041,7 @@ export function createIssuesController(deps, initial = {}) {
     start,
     setShown,
     onVisibility,
+    onConnectivityChange,
     setQuery,
     setFilter,
     refresh: () => requestRefresh({ retry: true, background: false }),
@@ -1071,6 +1129,9 @@ export function mountIssuesPanel(container, ctx, mb) {
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
       onFilterChanged: (state) => host.filterChanged(state),
@@ -1084,6 +1145,12 @@ export function mountIssuesPanel(container, ctx, mb) {
   );
 
   document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const onConnectivity = () => controller.onConnectivityChange();
+    window.addEventListener("online", onConnectivity, { signal });
+    window.addEventListener("offline", onConnectivity, { signal });
+    window.addEventListener("metabrowser:connectivity", onConnectivity, { signal });
+  }
 
   loadMoreBtn.addEventListener("click", () => {
     void controller.reachedEnd();

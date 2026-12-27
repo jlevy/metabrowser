@@ -239,8 +239,8 @@ def _seconds(scene: Scene, pattern: str) -> list[float]:
 
 
 def test_an_answered_ask_leaves_no_failed_read_beside_its_issue(reads: dict[str, Any]) -> None:
-    """It brings the issue as a read does: no read is sent while it is on its way, and one
-    sent before it that fails meanwhile is answered by it."""
+    """It brings the issue as a read does: it replaces any read on its way and no read is
+    sent while it is on its way."""
     story = reads["a read would fail while the reader's Refresh is on its way"]
     assert len(story) == 2
     for entry in story:
@@ -255,7 +255,7 @@ def test_an_answered_ask_leaves_no_failed_read_beside_its_issue(reads: dict[str,
         else:
             [read] = sent
             [given_up] = _seconds(scene, r"given up: read")
-            assert read < asked < given_up < answered, entry
+            assert read < given_up == asked < answered, entry
         assert scene["issue"], entry
         assert "says" not in scene, entry
 
@@ -266,9 +266,65 @@ def test_a_slow_answer_is_waited_for(reads: dict[str, Any]) -> None:
         scene = story["ten_seconds"]
         assert scene["issue"], story
         given_up = [line for line in scene["asked"] if "given up" in line]
-        # Only the reader's coming back reads in place of the read on its way.
-        came_back = story["and"].startswith("another tab")
-        assert len(given_up) == int(came_back), story
+        # Coming back to the tab or pressing Refresh replaces the read on its way.
+        replaced = not story["and"].startswith("the reader presses Retry")
+        assert len(given_up) == int(replaced), story
+
+
+def test_read_failures_and_refusals_take_precedence_over_older_refresh_state(
+    reads: dict[str, Any],
+) -> None:
+    by_case = {
+        entry["case"]: entry["failed"]
+        for entry in reads[
+            "a read or refused Refresh fails over an absent issue or prior refresh failure"
+        ]
+    }
+    absent = by_case["absent issue, read fails"]
+    assert absent["state"] == "absent", absent
+    assert absent["can_refresh"] is True, absent
+    assert absent["says"] == "Could not load this issue from the server.", absent
+    assert absent["offers"] == "read", absent
+
+    saved_read = by_case["saved issue with prior refresh failure, read fails"]
+    assert saved_read["says"] == "Could not load this issue from the server.", saved_read
+    assert saved_read["offers"] == "read", saved_read
+
+    refused = by_case["saved issue with prior refresh failure, Refresh returns 429"]
+    assert (
+        refused["says"]
+        == "The refresh could not start while other pull requests are being fetched."
+    ), refused
+    assert refused["offers"] == "refresh", refused
+
+
+def test_ask_aborts_inflight_poll_and_preserves_refusal(reads: dict[str, Any]) -> None:
+    story = reads["an ask replaces an in-flight read and keeps its refusal"]
+    overlap = story["no_overlap"]
+    [asked] = _seconds(overlap, r" s ask.* -> ")
+    [answered] = _seconds(overlap, r"the answer arrives: ask")
+    reads_during_ask = [s for s in _seconds(overlap, r" s read -> ") if asked <= s < answered]
+    assert reads_during_ask == [], overlap
+    assert _seconds(overlap, r"given up: read") == [asked], overlap
+
+    kept = story["kept_refusal"]
+    assert (
+        kept["says"] == "The refresh could not start while other pull requests are being fetched."
+    ), kept
+    assert kept["offers"] == "refresh", kept
+
+
+def test_manual_refresh_records_asked_at_before_any_automatic_ask(asks: dict[str, Any]) -> None:
+    for entry in asks["a manual Refresh fails before any automatic ask"]:
+        assert len(_asked_at(entry["after_refresh"])) == 1, entry
+
+
+def test_connectivity_recovery_clears_network_error_backoff_immediately(
+    asks: dict[str, Any],
+) -> None:
+    for entry in asks["connectivity recovers soon after network_error"]:
+        assert len(_asked_at(entry["recovered"])) == 1, entry
+        assert entry["recovered"]["state"] == "current", entry
 
 
 def test_events_that_did_not_come_are_asked_for_once_a_window(events: dict[str, Any]) -> None:

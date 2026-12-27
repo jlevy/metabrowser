@@ -1723,6 +1723,83 @@ $ node tests/dom/github-issues-unanswered-session.js meanwhile
       }
     }
   ],
+  "a third filter is chosen after another filter's read brought no answer": {
+    "stories": [
+      {
+        "view": "page",
+        "closed": {
+          "asked": [
+            "  0 s GET issues closed -> answered 500"
+          ],
+          "notice": "The list could not be loaded.",
+          "retry": "ready"
+        },
+        "while_loading_all": {
+          "asked": [
+            "  0 s GET issues all -> current"
+          ],
+          "notice": "The list could not be loaded.",
+          "retry": "ready"
+        },
+        "all_loaded": {
+          "asked": [
+            "  2 s the answer arrives: GET issues all"
+          ],
+          "counts": "3 issues",
+          "rows": "#12 #11 #9"
+        }
+      },
+      {
+        "view": "panel",
+        "closed": {
+          "asked": [
+            "  0 s GET issues closed -> answered 500"
+          ],
+          "counts": "3 issues · ,1 closed",
+          "notice": "The list could not be loaded.",
+          "retry": "ready"
+        },
+        "while_loading_all": {
+          "asked": [
+            "  0 s GET issues all -> current"
+          ],
+          "counts": "3 issues · ,1 closed",
+          "notice": "The list could not be loaded.",
+          "retry": "ready"
+        },
+        "all_loaded": {
+          "asked": [
+            "  2 s the answer arrives: GET issues all"
+          ],
+          "counts": "3 issues · ,2 open",
+          "rows": "#12 #11 #9"
+        }
+      }
+    ],
+    "labelled": {
+      "closed_before_label": {
+        "asked": [
+          "  0 s GET issues closed -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "while_loading_label": {
+        "asked": [
+          "  0 s GET issues closed labelled bug -> current"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "label_loaded": {
+        "asked": [
+          "  2 s the answer arrives: GET issues closed labelled bug"
+        ],
+        "counts": "1 matching issue",
+        "rows": "#9"
+      }
+    }
+  },
   "a label's read brings no answer while the list's own ask is on its way": {
     "opened": {
       "asked": [

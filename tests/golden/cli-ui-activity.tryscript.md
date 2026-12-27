@@ -261,6 +261,17 @@ $ node tests/dom/activity-session.js
           "bar": "Local Git only — sign in with gh for PR and GitHub activity",
           "feed": "Issues, GitHub activity could not be loaded."
         },
+        "nobody signed in, and only Issues were asked for": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "ready",
+            "Issues": "failed",
+            "GitHub activity": "ready"
+          },
+          "bar": "Local Git only — sign in with gh for PR and GitHub activity",
+          "feed": "Issues could not be loaded."
+        },
         "no repository on GitHub, and Git not read": {
           "sources": {
             "Git commits": "failed",

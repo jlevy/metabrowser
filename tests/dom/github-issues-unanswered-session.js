@@ -69,10 +69,13 @@ function createServer({ clock, bounded }) {
   let attempt = null;
   const closedIssue = (at) =>
     makeIssueObject(9 - at, { state: "closed", closed_at: "2026-12-18T12:00:00Z" });
-  const savedIssues = (state) =>
-    state === "closed"
-      ? Array.from({ length: server.closed.read }, (_, at) => closedIssue(at))
-      : Array.from({ length: server.open }, (_, at) => makeIssueObject(10 + server.open - at));
+  const savedIssues = (state) => {
+    const open = Array.from({ length: server.open }, (_, at) =>
+      makeIssueObject(10 + server.open - at),
+    );
+    const closed = Array.from({ length: server.closed.read }, (_, at) => closedIssue(at));
+    return state === "closed" ? closed : state === "all" ? [...open, ...closed] : open;
+  };
 
   /**
    * The answer for the *limit* issues of *state* with all of *labels* that follow the one
@@ -149,13 +152,14 @@ function createServer({ clock, bounded }) {
     }
   }
 
-  /** @param {boolean} retry @returns {string} */
-  function ask(retry) {
+  /** @param {boolean} retry @param {boolean} [reconnect] @returns {string} */
+  function ask(retry, reconnect = false) {
     if (running === 0) {
       const now = clock.now();
       const limited = attempt?.reset_at && Date.parse(attempt.reset_at) > now;
       const failed = attempt !== null && attempt.outcome !== "succeeded";
-      const held = failed ? now - Date.parse(attempt.at) < WINDOW_MS : current();
+      const reconnecting = reconnect && attempt?.outcome === "network_error";
+      const held = failed ? !reconnecting && now - Date.parse(attempt.at) < WINDOW_MS : current();
       if (limited || (!retry && held)) {
         return "not_due";
       }
@@ -186,7 +190,8 @@ function createServer({ clock, bounded }) {
     const labels = searchParams.getAll("label");
     const labelled = labels.length > 0 ? ` labelled ${labels.join(", ")}` : "";
     const read = `${state}${labelled}${after ? ` after #${after}` : limit > WINDOW_ROWS ? `, the first ${limit}` : ""}`;
-    const asked = `${method} ${route} ${method === "GET" ? read : body.retry ? "by the reader" : "by itself"}`;
+    const askHow = body?.retry ? "by the reader" : body?.reconnect ? "on reconnect" : "by itself";
+    const asked = `${method} ${route} ${method === "GET" ? read : askHow}`;
     const signal = init.signal ?? null;
     const say = (outcome) => server.sent(asked, signal, outcome);
     const request = { method, route, state, after };
@@ -195,7 +200,7 @@ function createServer({ clock, bounded }) {
       return none;
     }
     if (method === "POST") {
-      const refresh = ask(body.retry === true);
+      const refresh = ask(body.retry === true, body.reconnect === true);
       say(refresh.replace("_", " "));
       const answer = { refresh, issues: envelope(state, 0) };
       return server.answer(
@@ -353,6 +358,8 @@ async function createTeller() {
 
   /** Open *name* on a server of its own, which the story then makes answer or not. */
   async function open(name, prepare = () => {}) {
+    sandbox.__mbManualOffline = false;
+    sandbox.navigator = { onLine: true };
     const server = createServer({ clock, bounded: deadlines.bounds });
     prepare(server);
     page.serve(server.fetch);
@@ -405,6 +412,23 @@ async function createTeller() {
         act(() => {
           doc.visibilityState = hidden ? "hidden" : "visible";
           for (const listener of [...onVisibility]) {
+            listener();
+          }
+        }),
+      setOffline: (offline, { manual = false } = {}) =>
+        act(() => {
+          if (manual) {
+            sandbox.__mbManualOffline = offline;
+            for (const listener of [
+              ...(page.windowListeners.get("metabrowser:connectivity") ?? []),
+            ]) {
+              listener();
+            }
+            return;
+          }
+          sandbox.navigator = { onLine: !offline };
+          const type = offline ? "offline" : "online";
+          for (const listener of [...(page.windowListeners.get(type) ?? [])]) {
             listener();
           }
         }),
@@ -707,6 +731,46 @@ async function meanwhile({ open }) {
         }
       }
       return stories;
+    })(),
+    // Switching from a failed filter to a third filter must not briefly show the first
+    // filter's rows or counts while the third filter's read is on its way.
+    "a third filter is chosen after another filter's read brought no answer": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        const told = await open(view, saved);
+        told.look();
+        told.server.fault = "answered 500";
+        told.server.faulty = ({ state }) => state === "closed";
+        await told.choose("closed");
+        const closed = told.look();
+        told.server.fault = null;
+        told.server.late = ({ state }) => (state === "all" ? 2 : 0);
+        await told.choose("all");
+        const while_loading_all = told.look();
+        await told.pass(2);
+        const all_loaded = told.look();
+        told.close();
+        stories.push({ view, closed, while_loading_all, all_loaded });
+      }
+      // On the page, picking a toolbar filter triggers synchronous listHandle.sync() while
+      // the new read is still in flight — held rows from Open must still stay off screen.
+      const labelled = await open("page", saved);
+      labelled.look();
+      labelled.server.fault = "answered 500";
+      labelled.server.faulty = ({ state }) => state === "closed";
+      await labelled.choose("closed");
+      const closed_before_label = labelled.look();
+      labelled.server.fault = null;
+      labelled.server.late = ({ method }) => (method === "GET" ? 2 : 0);
+      await labelled.label("bug");
+      const while_loading_label = labelled.look();
+      await labelled.pass(2);
+      const label_loaded = labelled.look();
+      labelled.close();
+      return {
+        stories,
+        labelled: { closed_before_label, while_loading_label, label_loaded },
+      };
     })(),
     // The page asks by itself for a stale list as it opens, and its reader picks a label
     // before the answer arrives.
@@ -1192,6 +1256,42 @@ async function asks({ clock, open }) {
         return { chosen };
       },
     ),
+    "nothing is asked while offline, and reconnect recovers at once": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        for (const mode of ["Work offline", "browser offline"]) {
+          const manual = mode === "Work offline";
+          const told = await open(view, (server) => {
+            server.github = "network_error";
+          });
+          await told.pass(JOB_ENDS_S);
+          told.look();
+          await told.setOffline(true, { manual });
+          await told.pass(5 * MINUTES);
+          const while_offline = sum(told);
+          told.server.github = "answers";
+          await told.setOffline(false, { manual });
+          await told.pass(JOB_ENDS_S);
+          const reconnected = told.look();
+          told.close();
+          stories.push({ view, mode, while_offline, reconnected });
+        }
+      }
+      // Also verify quick reconnect inside the freshness window recovers immediately.
+      const quick = await open("page", (server) => {
+        server.github = "network_error";
+      });
+      await quick.pass(JOB_ENDS_S);
+      quick.look();
+      await quick.setOffline(true, { manual: true });
+      await quick.pass(5);
+      quick.server.github = "answers";
+      await quick.setOffline(false, { manual: true });
+      await quick.pass(JOB_ENDS_S);
+      const quick_reconnected = quick.look();
+      quick.close();
+      return { stories, quick_reconnected };
+    })(),
   };
 }
 

@@ -705,6 +705,9 @@ export function mountIssuesPage(container, _ctx, mb) {
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
       onFilterChanged: () => syncIssuesLocation(controller.query()),
@@ -895,6 +898,10 @@ export function mountIssuesPage(container, _ctx, mb) {
   controller.start({ shown: true });
 
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const onConnectivity = () => controller.onConnectivityChange();
+    window.addEventListener("online", onConnectivity, { signal });
+    window.addEventListener("offline", onConnectivity, { signal });
+    window.addEventListener("metabrowser:connectivity", onConnectivity, { signal });
     window.addEventListener(
       "popstate",
       () => {

@@ -1592,7 +1592,97 @@ $ node tests/dom/github-issues-unanswered-session.js asks
         "rows": "#9"
       }
     }
-  ]
+  ],
+  "nothing is asked while offline, and reconnect recovers at once": {
+    "stories": [
+      {
+        "view": "page",
+        "mode": "Work offline",
+        "while_offline": {
+          "reads": 0,
+          "asks_at_s": "",
+          "notice": "Could not reach GitHub."
+        },
+        "reconnected": {
+          "asked": [
+            "305 s GET issues open -> 304",
+            "305 s POST issues-refresh on reconnect -> started",
+            "306.5 s GET issues open -> pending",
+            "308 s GET issues open -> current"
+          ],
+          "counts": "2 issues",
+          "rows": "#12 #11"
+        }
+      },
+      {
+        "view": "page",
+        "mode": "browser offline",
+        "while_offline": {
+          "reads": 0,
+          "asks_at_s": "",
+          "notice": "Could not reach GitHub."
+        },
+        "reconnected": {
+          "asked": [
+            "305 s GET issues open -> 304",
+            "305 s POST issues-refresh on reconnect -> started",
+            "306.5 s GET issues open -> pending",
+            "308 s GET issues open -> current"
+          ],
+          "counts": "2 issues",
+          "rows": "#12 #11"
+        }
+      },
+      {
+        "view": "panel",
+        "mode": "Work offline",
+        "while_offline": {
+          "reads": 0,
+          "asks_at_s": "",
+          "notice": "Could not reach GitHub."
+        },
+        "reconnected": {
+          "asked": [
+            "305 s GET issues open -> 304",
+            "305 s POST issues-refresh on reconnect -> started",
+            "306.5 s GET issues open -> pending",
+            "308 s GET issues open -> current"
+          ],
+          "counts": "3 issues · ,2 open",
+          "rows": "#12 #11"
+        }
+      },
+      {
+        "view": "panel",
+        "mode": "browser offline",
+        "while_offline": {
+          "reads": 0,
+          "asks_at_s": "",
+          "notice": "Could not reach GitHub."
+        },
+        "reconnected": {
+          "asked": [
+            "305 s GET issues open -> 304",
+            "305 s POST issues-refresh on reconnect -> started",
+            "306.5 s GET issues open -> pending",
+            "308 s GET issues open -> current"
+          ],
+          "counts": "3 issues · ,2 open",
+          "rows": "#12 #11"
+        }
+      }
+    ],
+    "quick_reconnected": {
+      "asked": [
+        " 10 s GET issues open -> 304",
+        " 10 s POST issues-refresh on reconnect -> started",
+        "11.5 s GET issues open -> pending",
+        " 13 s GET issues open -> current"
+      ],
+      "counts": "2 issues",
+      "rows": "#12 #11"
+    }
+  }
 }
 ? 0
 ```

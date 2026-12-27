@@ -1231,6 +1231,16 @@ async function main() {
         {},
       ],
       [
+        "nobody signed in, and only Issues were asked for",
+        [
+          ...local,
+          pulls,
+          source("issues", "failed", "not_logged_in"),
+          source("github-activity", "ready", null, "2026-11-20T00:00:00Z"),
+        ],
+        {},
+      ],
+      [
         "no repository on GitHub, and Git not read",
         [source("commits", "failed", "source_failed"), source("refs", "ready")],
         { isGithub: false },

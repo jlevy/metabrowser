@@ -277,14 +277,16 @@ export function describeIssue(envelope, page) {
     notes: [],
   };
 
+  const requestError = page.error || null;
   if (envelope === null) {
-    model.status = page.error ? "unavailable" : "loading";
-    model.remedy = page.error ? "read" : null;
+    model.status = requestError ? "unavailable" : "loading";
+    model.failure = requestError;
+    model.remedy = requestError ? "read" : null;
     return model;
   }
   // The page's one button asks GitHub for what it lacks, or, when it is the server that did
   // not answer a read, reads again.
-  const readAgain = page.error && page.errorFromRefresh !== true ? "read" : null;
+  const readAgain = requestError !== null && page.errorFromRefresh !== true ? "read" : null;
 
   model.status = envelope.state;
   const offline = page.online === false;
@@ -295,7 +297,9 @@ export function describeIssue(envelope, page) {
   const last = envelope.last_refresh;
   const heldUntil = rateLimitLifts(envelope);
   const held = Number.isFinite(heldUntil) && heldUntil > page.nowMs;
-  if (last?.outcome === "rate_limited" && !envelope.refreshing) {
+  if (requestError !== null) {
+    model.failure = requestError;
+  } else if (last?.outcome === "rate_limited" && !envelope.refreshing) {
     model.failureHold = true;
     model.failure = rateLimitText(
       Number.isFinite(heldUntil) ? (page.formatHold ?? holdLiftText)(heldUntil, page.nowMs) : null,
@@ -308,8 +312,11 @@ export function describeIssue(envelope, page) {
     }
   }
   model.refreshFailed =
-    (model.failure !== null && !model.failureHold) ||
-    (Boolean(page.error) && page.errorFromRefresh === true);
+    (last !== null &&
+      last.outcome !== "succeeded" &&
+      last.outcome !== "rate_limited" &&
+      !envelope.refreshing) ||
+    (requestError !== null && page.errorFromRefresh === true);
 
   const record = envelope.record;
   if (record === null || typeof record.issue !== "object" || record.issue === null) {
@@ -319,6 +326,7 @@ export function describeIssue(envelope, page) {
     }
     if (!model.hasIssuesEnabled) {
       model.message = "Issues are disabled for this repository.";
+      model.remedy = readAgain;
       return model;
     }
     if (!model.message && envelope.state === "absent" && !model.refreshing) {
@@ -334,7 +342,7 @@ export function describeIssue(envelope, page) {
       !page.fetching &&
       !offline &&
       !held;
-    model.remedy = model.canRefresh ? "refresh" : readAgain;
+    model.remedy = readAgain ?? (model.canRefresh ? "refresh" : null);
     if (model.refreshing || envelope.state === "pending") {
       model.freshness = "Fetching issue…";
     }
@@ -511,7 +519,7 @@ export function describeIssue(envelope, page) {
     model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
   }
   model.canRefresh = !envelope.refreshing && !page.fetching && !offline && !held;
-  model.remedy = model.refreshFailed && model.canRefresh ? "refresh" : readAgain;
+  model.remedy = readAgain ?? (model.refreshFailed && model.canRefresh ? "refresh" : null);
   return model;
 }
 
@@ -699,17 +707,22 @@ export function createIssueController(deps, options) {
     }
   }
 
+  function clearAsk() {
+    if (askTimer !== null) {
+      deps.cancel(askTimer);
+      askTimer = null;
+    }
+  }
+
   function schedulePoll() {
     clearPoll();
-    if (disposed || inflight !== null || !deps.isVisible()) {
+    if (disposed || inflight !== null || fetching || !deps.isVisible()) {
       return;
     }
-    // An ask on its way answers with what a read would, so only what it started is read fast.
+    // An ask on its way answers with what a read would, so no poll runs beside it; only
+    // what it started is read fast once the ask itself has ended.
     const fast =
-      envelope === null ||
-      envelope.refreshing ||
-      envelope.state === "pending" ||
-      (refreshPending && !fetching);
+      envelope === null || envelope.refreshing || envelope.state === "pending" || refreshPending;
     pollTimer = deps.schedule(
       () => {
         pollTimer = null;
@@ -761,13 +774,13 @@ export function createIssueController(deps, options) {
       return false;
     }
     if (fetchesUnsaved(envelope)) {
-      void askRefresh({ retry: true, held: false, automatic: true });
+      void askRefresh({ retry: true, held: false });
       return true;
     }
     if (envelope.state === "stale") {
       askTimer = deps.schedule(() => {
         askTimer = null;
-        void askRefresh({ retry: false, held: true, automatic: true });
+        void askRefresh({ retry: false, held: true });
       }, REFRESH_ASK_MS);
     }
     return false;
@@ -794,7 +807,7 @@ export function createIssueController(deps, options) {
   }
 
   async function poll() {
-    if (disposed) {
+    if (disposed || fetching) {
       return;
     }
     clearPoll();
@@ -860,17 +873,18 @@ export function createIssueController(deps, options) {
     }
   }
 
-  /** @param {{retry: boolean, held: boolean, automatic: boolean}} opts */
+  /** @param {{retry: boolean, held: boolean}} opts */
   async function askRefresh(opts) {
     if (disposed || fetching || !isOnline()) {
       return;
     }
-    // The ask answers with what a read would, so no poll is sent while it is on its way: its
-    // `finally` arms the next.
+    // The ask answers with what a read would, so it replaces any read on its way and no poll
+    // is sent while it is on its way: its `finally` arms the next.
     clearPoll();
-    if (opts.automatic) {
-      askedAt = deps.now();
-    }
+    clearAsk();
+    inflight?.abort();
+    inflight = null;
+    askedAt = deps.now();
     fetching = true;
     refreshPending = true;
     if (opts.retry) {
@@ -922,16 +936,13 @@ export function createIssueController(deps, options) {
             ? /** @type {IssueEnvelope} */ (answer.issue)
             : null;
         if (returnedIssue !== null) {
-          // A read still on its way was sent before this, and says less.
-          inflight?.abort();
-          inflight = null;
           const merged =
             returnedIssue.record_held === true && envelope?.record
               ? { ...returnedIssue, record: envelope.record }
               : returnedIssue;
           accept(merged);
           etag = null;
-          // As a read's answer, it ends a failure of the poll that was on its way.
+          // As a read's answer, it leaves no earlier read failure beside the issue it brought.
           error = null;
           errorFromRefresh = false;
           if (!merged.refreshing && answer?.refresh !== "started" && answer?.refresh !== "joined") {
@@ -1033,15 +1044,38 @@ export function createIssueController(deps, options) {
   }
 
   function refresh() {
-    void askRefresh({ retry: true, held: false, automatic: false });
+    void askRefresh({ retry: true, held: false });
   }
 
   function onVisibility() {
     if (!disposed && deps.isVisible()) {
-      void poll();
+      if (!fetching) {
+        void poll();
+      }
     } else {
       clearPoll();
     }
+  }
+
+  /** The browser's network or Work offline changed: online wakes asks and events; offline cancels pending asks. */
+  function onConnectivityChange() {
+    if (disposed) {
+      return;
+    }
+    if (isOnline()) {
+      if (!shouldPauseRefreshWatch(envelope?.last_refresh?.outcome ?? "")) {
+        askedAt = null;
+      }
+      if (timelineDueAt !== Number.POSITIVE_INFINITY) {
+        timelineDueAt = deps.now();
+      }
+      if (deps.isVisible() && !fetching) {
+        void poll();
+      }
+      return;
+    }
+    clearAsk();
+    paint();
   }
 
   function dispose() {
@@ -1049,10 +1083,7 @@ export function createIssueController(deps, options) {
     inflight?.abort();
     inflight = null;
     clearPoll();
-    if (askTimer !== null) {
-      deps.cancel(askTimer);
-      askTimer = null;
-    }
+    clearAsk();
   }
 
   return Object.freeze({
@@ -1061,6 +1092,7 @@ export function createIssueController(deps, options) {
     refresh,
     requestMarkdown,
     onVisibility,
+    onConnectivityChange,
     snapshot: () => currentModel(),
     dispose,
   });
@@ -1868,31 +1900,12 @@ export function mountIssuePage(container, ctx, mb) {
   );
 
   document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
-  const handleIssueConnectivity = (/** @type {boolean} */ nowOnline) => {
-    if (nowOnline) {
-      controller.onVisibility();
-    } else if (shown) {
-      paintHeader(controller.snapshot());
-    }
+  const handleIssueConnectivity = () => {
+    controller.onConnectivityChange();
   };
-  window.addEventListener(
-    "online",
-    () =>
-      handleIssueConnectivity(
-        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
-      ),
-    { signal },
-  );
-  window.addEventListener("offline", () => handleIssueConnectivity(false), { signal });
-  window.addEventListener(
-    "metabrowser:connectivity",
-    () =>
-      handleIssueConnectivity(
-        navigator.onLine !== false &&
-          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
-      ),
-    { signal },
-  );
+  window.addEventListener("online", handleIssueConnectivity, { signal });
+  window.addEventListener("offline", handleIssueConnectivity, { signal });
+  window.addEventListener("metabrowser:connectivity", handleIssueConnectivity, { signal });
   window.addEventListener(
     "hashchange",
     () => {

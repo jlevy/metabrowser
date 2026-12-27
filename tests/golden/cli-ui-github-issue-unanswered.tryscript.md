@@ -598,8 +598,8 @@ $ node tests/dom/github-issue-unanswered-session.js
   "a read is on its way when the reader presses Refresh": {
     "pressed": {
       "asked": [
-        " 31 s ask, as the reader -> started",
-        " 31 s given up: read"
+        " 31 s given up: read",
+        " 31 s ask, as the reader -> started"
       ],
       "state": "stale",
       "issue": "Issue, edition 1",
@@ -615,6 +615,83 @@ $ node tests/dom/github-issue-unanswered-session.js
       "can_refresh": true
     }
   },
+  "a manual Refresh fails before any automatic ask": [
+    {
+      "outcome": "not_logged_in",
+      "after_refresh": {
+        "reads": 20,
+        "asks_at_s": "0",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "Run gh auth login --hostname github.com to sign in to GitHub.",
+        "can_refresh": true,
+        "offers": "refresh"
+      }
+    },
+    {
+      "outcome": "network_error",
+      "after_refresh": {
+        "reads": 1,
+        "asks_at_s": "0",
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "Could not reach GitHub.",
+        "can_refresh": true,
+        "offers": "refresh"
+      }
+    }
+  ],
+  "connectivity recovers soon after network_error": [
+    {
+      "the_issue": "is stale",
+      "failed": {
+        "asked": [
+          "  0 s read -> stale",
+          "0.5 s ask by itself -> started",
+          "1.5 s read -> stale"
+        ],
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "Could not reach GitHub.",
+        "can_refresh": true,
+        "offers": "refresh"
+      },
+      "recovered": {
+        "asked": [
+          " 10 s read -> 304",
+          "10.5 s ask by itself -> started",
+          "11.5 s read -> current"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      }
+    },
+    {
+      "the_issue": "is absent",
+      "failed": {
+        "asked": [
+          "  0 s read -> absent",
+          "  0 s ask, as the reader -> started",
+          "  1 s read -> absent"
+        ],
+        "state": "absent",
+        "says": "Could not reach GitHub.",
+        "can_refresh": true,
+        "offers": "refresh"
+      },
+      "recovered": {
+        "asked": [
+          " 10 s read -> 304",
+          " 10 s ask, as the reader -> started",
+          " 11 s read -> current"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 2",
+        "can_refresh": true
+      }
+    }
+  ],
   "ten minutes with nothing wrong": {
     "ten_minutes": {
       "reads": 20,
@@ -970,8 +1047,8 @@ $ node tests/dom/github-issue-unanswered-session.js reads
       "answered": {
         "asked": [
           " 30 s read -> never answered",
+          " 40 s given up: read",
           " 40 s ask, as the reader -> started",
-          " 60 s given up: read",
           " 65 s the answer arrives: ask, as the reader"
         ],
         "state": "current",
@@ -1002,9 +1079,11 @@ $ node tests/dom/github-issue-unanswered-session.js reads
       "ten_seconds": {
         "asked": [
           "  0 s read -> stale",
+          "0.5 s given up: read",
           "0.5 s ask, as the reader -> refused",
-          "  2 s the answer arrives: read",
-          "2.5 s ask by itself -> not due"
+          "1.5 s read -> stale",
+          "3.5 s the answer arrives: read",
+          "  4 s ask by itself -> not due"
         ],
         "state": "current",
         "issue": "Issue, edition 1",
@@ -1025,7 +1104,72 @@ $ node tests/dom/github-issue-unanswered-session.js reads
         "can_refresh": true
       }
     }
-  ]
+  ],
+  "a read or refused Refresh fails over an absent issue or prior refresh failure": [
+    {
+      "case": "absent issue, read fails",
+      "failed": {
+        "asked": [
+          "  0 s read -> refused"
+        ],
+        "state": "absent",
+        "says": "Could not load this issue from the server.",
+        "can_refresh": true,
+        "offers": "read"
+      }
+    },
+    {
+      "case": "saved issue with prior refresh failure, read fails",
+      "failed": {
+        "asked": [
+          "31.5 s read -> refused"
+        ],
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "Could not load this issue from the server.",
+        "can_refresh": true,
+        "offers": "read"
+      }
+    },
+    {
+      "case": "saved issue with prior refresh failure, Refresh returns 429",
+      "failed": {
+        "asked": [
+          "  5 s ask, as the reader -> refused 429"
+        ],
+        "state": "stale",
+        "issue": "Issue, edition 1",
+        "says": "The refresh could not start while other pull requests are being fetched.",
+        "can_refresh": true,
+        "offers": "refresh"
+      }
+    }
+  ],
+  "an ask replaces an in-flight read and keeps its refusal": {
+    "no_overlap": {
+      "asked": [
+        "0.5 s given up: read",
+        "0.5 s ask, as the reader -> started",
+        "5.5 s the answer arrives: ask, as the reader",
+        "6.5 s read -> current"
+      ],
+      "state": "pending",
+      "refreshing": true,
+      "can_refresh": false
+    },
+    "kept_refusal": {
+      "asked": [
+        " 30 s read -> 304",
+        "30.5 s given up: read",
+        "30.5 s ask, as the reader -> refused 429"
+      ],
+      "state": "current",
+      "issue": "Issue, edition 1",
+      "says": "The refresh could not start while other pull requests are being fetched.",
+      "can_refresh": true,
+      "offers": "refresh"
+    }
+  }
 }
 ? 0
 ```

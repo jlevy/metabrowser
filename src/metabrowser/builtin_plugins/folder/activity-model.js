@@ -947,7 +947,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       SIGNED_OUT_OUTCOMES.has(ghOutcome) ||
       coverage.some(
         (s) =>
-          (s.id === "github-activity" || s.id === "pull-requests") &&
+          (s.id === "github-activity" || s.id === "pull-requests" || s.id === "issues") &&
           s.reason !== null &&
           SIGNED_OUT_OUTCOMES.has(s.reason),
       ));

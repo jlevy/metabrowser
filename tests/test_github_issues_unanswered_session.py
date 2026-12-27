@@ -303,6 +303,20 @@ def test_no_filter_shows_the_rows_of_another(
             assert scene.get("loading_rows") or fetching, scene
         assert read["rows"], read
         assert not read.get("notice"), read
+    third = meanwhile["a third filter is chosen after another filter's read brought no answer"]
+    assert {entry["view"] for entry in third["stories"]} == set(VIEWS)
+    for entry in third["stories"]:
+        assert "rows" not in entry["closed"], entry
+        assert "rows" not in entry["while_loading_all"], entry
+        assert "last loaded" not in (entry["while_loading_all"].get("notice") or ""), entry
+        assert entry["all_loaded"]["rows"] == "#12 #11 #9", entry
+        assert not entry["all_loaded"].get("notice"), entry
+    labelled = third["labelled"]
+    assert "rows" not in labelled["closed_before_label"], labelled
+    assert "rows" not in labelled["while_loading_label"], labelled
+    assert "counts" not in labelled["while_loading_label"], labelled
+    assert labelled["label_loaded"]["rows"] == "#9", labelled
+    assert not labelled["label_loaded"].get("notice"), labelled
 
 
 def test_a_read_the_reader_replaced_is_no_failure(held: dict[str, Any]) -> None:
@@ -507,3 +521,24 @@ def test_nothing_is_asked_while_nobody_looks(asks: dict[str, Any]) -> None:
 def test_choosing_a_filter_asks_github_for_nothing(asks: dict[str, Any]) -> None:
     for entry in asks["another filter is chosen"]:
         assert [match[2] for match in _sent(entry["chosen"])] == ["GET"], entry
+
+
+def test_offline_stops_asks_and_reconnect_recovers_immediately(asks: dict[str, Any]) -> None:
+    offline = asks["nothing is asked while offline, and reconnect recovers at once"]
+    assert {(entry["view"], entry["mode"]) for entry in offline["stories"]} == {
+        (view, mode) for view in VIEWS for mode in ("Work offline", "browser offline")
+    }
+    for entry in offline["stories"]:
+        assert entry["while_offline"]["reads"] == 0, entry
+        assert entry["while_offline"]["asks_at_s"] == "", entry
+        assert any(match[2] == "POST" for match in _sent(entry["reconnected"])), entry
+        assert entry["reconnected"]["rows"], entry
+        assert not entry["reconnected"].get("notice"), entry
+
+    quick = offline["quick_reconnected"]
+    posts = [match for match in _sent(quick) if match[2] == "POST"]
+    assert len(posts) == 1, quick
+    assert float(posts[0][1]) < FRESHNESS_WINDOW_S, quick
+    assert posts[0][4] == "on reconnect", quick
+    assert quick["rows"], quick
+    assert not quick.get("notice"), quick
