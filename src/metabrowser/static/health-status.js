@@ -24,9 +24,9 @@
   // Centralized activity-meter timing settings so bucket quantization, live speed window,
   // and rolling totals window stay organized in one place and can become user settings.
   const ACTIVITY_METER_CONFIG = Object.freeze({
-    bucketSeconds: 2,
+    bucketSeconds: 5,
     rateWindowSeconds: 10,
-    totalWindowSeconds: 60,
+    totalWindowSeconds: 120,
     headerBarCount: 12,
     popoverBarCount: 24,
     handoffDurationMs: 240,
@@ -34,6 +34,8 @@
 
   const LIVE_POLL_MS = 250;
   const GLIDE_POLL_MS = 500;
+  const LIVE_LOG_REFRESH_MIN_MS = 1000;
+  const LIVE_TAIL_SCROLL_THRESHOLD_PX = 16;
   const IDLE_POLL_MS = 10000;
   const FOLDER_POLL_MS = 30000;
   const HEADER_BAR_COUNT = ACTIVITY_METER_CONFIG.headerBarCount;
@@ -190,6 +192,7 @@
    *   bucketSeconds: number,
    *   rateWindowSeconds: number,
    *   windowSeconds: number,
+   *   windowLabel: string,
    *   idle: boolean,
    *   offline: boolean,
    *   text: string,
@@ -254,6 +257,9 @@
    *   monitor?: ReturnType<typeof createHealthMonitor>,
    *   monitorDeps?: HealthMonitorDeps,
    *   fetch?: typeof fetch,
+   *   now?: () => number,
+   *   setTimeout?: (cb: () => void, ms: number) => unknown,
+   *   clearTimeout?: (id: unknown) => void,
    *   loadEventLogPlugin?: () => Promise<EventLogPluginExports>,
    *   githubEnabled?: boolean,
    * }} MountNetworkStatusDeps
@@ -701,9 +707,46 @@
   }
 
   /**
+   * Format a rolling window duration concisely (`120` -> `"2m"`, `60` -> `"60s"`).
+   *
+   * @param {number} seconds
+   * @returns {string}
+   */
+  function formatWindowLabel(seconds) {
+    if (seconds >= 120 && seconds % 60 === 0) {
+      return `${Math.round(seconds / 60)}m`;
+    }
+    return `${Math.round(seconds)}s`;
+  }
+
+  /**
+   * Compact fingerprint of recent live activity for driving in-place event-log refreshes.
+   *
+   * Changes whenever an in-flight span starts/ends, any count/byte lands in the latest two
+   * buckets, or connectivity/event-log state changes; stays constant while idle so old bars
+   * gliding off the left edge trigger zero extra `/api/event-log/view/*` requests.
+   *
+   * @param {HealthMonitorSnapshot} snap
+   * @returns {string}
+   */
+  function liveActivityFingerprint(snap) {
+    const buckets = Array.isArray(snap.buckets) ? snap.buckets : [];
+    const last = buckets.length > 0 ? buckets[buckets.length - 1] : null;
+    const prev = buckets.length > 1 ? buckets[buckets.length - 2] : null;
+    const isActiveBucket = (/** @type {ReadonlyArray<number> | null | undefined} */ b) =>
+      Array.isArray(b) && b.some((v) => nonNegative(v) > 0);
+    const tail =
+      isActiveBucket(last) || isActiveBucket(prev)
+        ? `${snap.activityClock?.headSlot ?? "n"}:${Array.isArray(last) ? last.join(",") : ""}|${Array.isArray(prev) ? prev.join(",") : ""}`
+        : "idle";
+    const inflight = `${snap.inFlight.upstream},${snap.inFlight.local},${snap.inFlight.names.join(",")}`;
+    return `${snap.level}|${snap.manualOffline ? 1 : 0}|${snap.connectivity.recovery_epoch}|${snap.eventLog.state}|${inflight}|${tail}`;
+  }
+
+  /**
    * Summarize rolling activity buckets into:
    * - live received (`↓`) / sent (`↑`) transfer speed over `rateWindowSeconds` (default 10 s),
-   * - muted rolling totals over `windowSeconds` (default 60 s), and
+   * - muted rolling totals over `windowSeconds` (default 120 s / 2m), and
    * - a hover tooltip spelling out both live speeds and rolling totals.
    *
    * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
@@ -725,6 +768,7 @@
       window_s: options.windowSeconds,
     });
     const { bucketSeconds, rateWindowSeconds, totalWindowSeconds: windowSeconds } = intervals;
+    const windowLabel = formatWindowLabel(windowSeconds);
     let totalApi = 0;
     let totalErr = 0;
     let totalLocal = 0;
@@ -761,10 +805,10 @@
     const rateOutLabel = `↑ ${formatSize(rateBytesOutPerSec)}/s`;
     const bytesInLabel = `↓ ${formatSize(totalBytesIn)}`;
     const bytesOutLabel = `↑ ${formatSize(totalBytesOut)}`;
-    const totalsLabel = `${windowSeconds}s ${bytesInLabel} ${bytesOutLabel}`;
+    const totalsLabel = `${windowLabel} ${bytesInLabel} ${bytesOutLabel}`;
     const bandwidthTip =
       `Live speed (${effectiveRateSeconds}s): ${rateInLabel} received · ${rateOutLabel} sent` +
-      ` — ${windowSeconds}s total: ${formatSize(totalBytesIn)} received · ${formatSize(totalBytesOut)} sent`;
+      ` — ${windowLabel} total: ${formatSize(totalBytesIn)} received · ${formatSize(totalBytesOut)} sent`;
     /** @type {string[]} */
     const parts = [];
     if (totalLocal > 0) {
@@ -777,9 +821,7 @@
       parts.push(`${totalErr} ${totalErr === 1 ? "error" : "errors"}`);
     }
     const body =
-      idle || parts.length === 0
-        ? `${windowSeconds}s: Idle`
-        : `${windowSeconds}s: ${parts.join(" · ")}`;
+      idle || parts.length === 0 ? `${windowLabel}: Idle` : `${windowLabel}: ${parts.join(" · ")}`;
     const text = offline ? `Local only · ${body}` : body;
     return Object.freeze({
       totalLocal,
@@ -793,6 +835,7 @@
       bucketSeconds,
       rateWindowSeconds: effectiveRateSeconds,
       windowSeconds,
+      windowLabel,
       idle,
       offline,
       text,
@@ -2227,18 +2270,15 @@
       badge,
       offlineToggleHost,
     ]);
-    const actions = makeEl(doc, "div", "network-status-actions");
-    const checkBtn = /** @type {HTMLButtonElement} */ (
-      makeEl(doc, "button", "btn network-status-check", ["Check now"])
-    );
-    checkBtn.type = "button";
-    actions.append(checkBtn);
-    headerTop.append(statusGroup, actions);
+    headerTop.append(statusGroup);
 
     const meterRow = makeEl(doc, "div", "network-status-meter-row");
     const wideMeter = makeEl(doc, "span", "network-status-meter-wide");
     wideMeter.setAttribute("role", "img");
-    wideMeter.setAttribute("aria-label", "Recent 48-second activity meter");
+    wideMeter.setAttribute(
+      "aria-label",
+      `Recent ${POPOVER_BAR_COUNT * DEFAULT_BUCKET_S}-second activity meter`,
+    );
     const wideMeterView = buildMeterConveyorView(doc, wideMeter, POPOVER_BAR_COUNT - 1, {
       gapPx: 2,
       fallbackPitchPx: 10,
@@ -2314,8 +2354,8 @@
 
     /** @type {Array<{ id: PopoverTab, label: string }>} */
     const tabSpecs = [
-      { id: "errors", label: "Errors" },
       { id: "timeline", label: "Timeline" },
+      { id: "errors", label: "Errors" },
       { id: "kinds", label: "By kind" },
       { id: "latency", label: "Latency" },
       ...(githubActive ? [{ id: /** @type {PopoverTab} */ ("github"), label: "GitHub API" }] : []),
@@ -2353,7 +2393,7 @@
     const writerStatus = makeEl(doc, "span", "network-status-writer-status");
     writerStatus.hidden = true;
 
-    const logPathCode = makeEl(doc, "code", "network-status-log-path-text");
+    const logPathCode = makeEl(doc, "span", "network-status-log-path-text");
     const pathCopyBtn = /** @type {HTMLButtonElement} */ (
       makeEl(doc, "button", "icon-btn network-status-path-copy")
     );
@@ -2400,6 +2440,91 @@
     let disposed = false;
     /** @type {(() => void) | null} */
     let activeOverlayClose = null;
+    /** @type {LiveMinibrowserHandle | null} */
+    let activeFullMini = null;
+    /** @type {HTMLElement | null} */
+    let activeFullScrollEl = null;
+
+    // Live in-place streaming state for both the popover minibrowser and full-logs overlay.
+    const nowClock = deps.now ?? (() => Date.now());
+    const setLiveTimer =
+      deps.setTimeout ??
+      ((/** @type {() => void} */ cb, /** @type {number} */ ms) => globalThis.setTimeout(cb, ms));
+    const clearLiveTimer =
+      deps.clearTimeout ??
+      ((/** @type {unknown} */ id) =>
+        globalThis.clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (id)));
+    /** @type {string | null} */
+    let lastLiveFingerprint = null;
+    let lastLiveRefreshAt = Number.NEGATIVE_INFINITY;
+    /** @type {unknown} */
+    let liveRefreshTimer = null;
+    let deferredPopoverRefresh = false;
+    let deferredOverlayRefresh = false;
+
+    function cancelLiveRefreshTimer() {
+      if (liveRefreshTimer !== null) {
+        clearLiveTimer(liveRefreshTimer);
+        liveRefreshTimer = null;
+      }
+    }
+
+    function syncMonitorActive() {
+      monitor.setPopoverOpen(!panel.hidden || activeOverlayClose !== null);
+    }
+
+    function isAtScrollTop(/** @type {HTMLElement | null} */ el) {
+      return (
+        !el ||
+        (typeof el.scrollTop === "number" ? el.scrollTop : 0) <= LIVE_TAIL_SCROLL_THRESHOLD_PX
+      );
+    }
+
+    function flushLiveLogRefresh() {
+      if (disposed) {
+        return;
+      }
+      lastLiveRefreshAt = nowClock();
+      if (!panel.hidden) {
+        if (isAtScrollTop(body)) {
+          deferredPopoverRefresh = false;
+          if (activeTab === "github") {
+            void loadGithubRequests({ silent: true });
+          } else {
+            minibrowser?.refresh();
+          }
+        } else {
+          deferredPopoverRefresh = true;
+        }
+      }
+      if (activeFullMini !== null) {
+        if (isAtScrollTop(activeFullScrollEl)) {
+          deferredOverlayRefresh = false;
+          activeFullMini.refresh();
+        } else {
+          deferredOverlayRefresh = true;
+        }
+      }
+    }
+
+    function scheduleLiveLogRefresh() {
+      if (disposed || (panel.hidden && activeFullMini === null)) {
+        return;
+      }
+      const elapsed = nowClock() - lastLiveRefreshAt;
+      if (elapsed >= LIVE_LOG_REFRESH_MIN_MS) {
+        cancelLiveRefreshTimer();
+        flushLiveLogRefresh();
+        return;
+      }
+      if (liveRefreshTimer === null) {
+        const waitMs = Math.max(50, LIVE_LOG_REFRESH_MIN_MS - elapsed);
+        liveRefreshTimer = setLiveTimer(() => {
+          liveRefreshTimer = null;
+          flushLiveLogRefresh();
+        }, waitMs);
+      }
+    }
 
     /** Render the Work offline toggle through filterControls when available. */
     function paintOfflineToggle(/** @type {boolean} */ manualOffline) {
@@ -2477,9 +2602,14 @@
 
     async function ensureMinibrowserMounted(
       /** @type {"errors" | "timeline" | "kinds" | "latency"} */ view,
+      /** @type {{ forceRefresh?: boolean }} */ options = {},
     ) {
       if (minibrowser) {
-        minibrowser.setView(view);
+        if (minibrowser.getView() !== view) {
+          minibrowser.setView(view);
+        } else if (options.forceRefresh) {
+          minibrowser.refresh();
+        }
         return;
       }
       if (mountingMinibrowser) {
@@ -2528,22 +2658,25 @@
       }
     }
 
-    async function loadGithubRequests() {
+    async function loadGithubRequests(/** @type {{ silent?: boolean }} */ options = {}) {
+      const silent = options.silent === true;
       githubAbort?.abort();
       githubAbort = new AbortController();
       const signal = githubAbort.signal;
       if (!fetchImpl) {
         return;
       }
-      let loadingNode;
-      if (typeof mb?.createLoadingProgress === "function") {
-        loadingNode = mb.createLoadingProgress("missing", "Loading GitHub API summary");
-      } else {
-        loadingNode = makeEl(doc, "div", "notice");
-        loadingNode.setAttribute("role", "status");
-        loadingNode.setAttribute("aria-label", "Loading GitHub API summary");
+      if (!silent) {
+        let loadingNode;
+        if (typeof mb?.createLoadingProgress === "function") {
+          loadingNode = mb.createLoadingProgress("missing", "Loading GitHub API summary");
+        } else {
+          loadingNode = makeEl(doc, "div", "notice");
+          loadingNode.setAttribute("role", "status");
+          loadingNode.setAttribute("aria-label", "Loading GitHub API summary");
+        }
+        githubSlot.replaceChildren(loadingNode);
       }
-      githubSlot.replaceChildren(loadingNode);
       try {
         const response = await fetchImpl(GH_REQUESTS_ROUTE, {
           headers: { accept: "application/json" },
@@ -2561,7 +2694,7 @@
         }
         renderGithubSummary(doc, githubSlot, payload);
       } catch (error) {
-        if (signal.aborted || disposed) {
+        if (signal.aborted || disposed || silent) {
           return;
         }
         console.error("Could not load GitHub API summary", error);
@@ -2572,14 +2705,19 @@
       }
     }
 
-    /** @param {PopoverTab} tab */
-    function selectTab(tab) {
+    /**
+     * @param {PopoverTab} tab
+     * @param {{ forceRefresh?: boolean }} [options]
+     */
+    function selectTab(tab, options = {}) {
       const target = tabButtons.has(tab) ? tab : "timeline";
       syncTabSelection(target);
       if (target === "github") {
-        void loadGithubRequests();
+        void loadGithubRequests({
+          silent: options.forceRefresh === true && githubSlot.childNodes.length > 0,
+        });
       } else {
-        void ensureMinibrowserMounted(target);
+        void ensureMinibrowserMounted(target, options);
       }
     }
 
@@ -2786,9 +2924,9 @@
       }
       const hasCounts = model.totalLocal > 0 || model.totalApi > 0 || model.totalErr > 0;
       if (model.idle || !hasCounts) {
-        nodes.push(`${model.windowSeconds}s: Idle`);
+        nodes.push(`${model.windowLabel}: Idle`);
       } else {
-        nodes.push(`${model.windowSeconds}s: `);
+        nodes.push(`${model.windowLabel}: `);
         let needSep = false;
         const appendPart = (/** @type {Node | string} */ part) => {
           if (needSep) {
@@ -2814,7 +2952,7 @@
       bwDownEl.dataset.zero = model.rateBytesInPerSec > 0 ? "false" : "true";
       bwUpEl.textContent = model.rateOutLabel;
       bwUpEl.dataset.zero = model.rateBytesOutPerSec > 0 ? "false" : "true";
-      bwTotalsLabelEl.textContent = `${model.windowSeconds}s`;
+      bwTotalsLabelEl.textContent = model.windowLabel;
       bwTotalDownEl.textContent = model.bytesInLabel;
       bwTotalUpEl.textContent = model.bytesOutLabel;
       bandwidthEl.dataset.tipText = model.bandwidthTip;
@@ -2946,6 +3084,20 @@
         pathCopyBtn.dataset.mbCopyText = "";
         logPathWrap.hidden = true;
       }
+
+      // Stream live events in place while the popover or Full Logs modal is open,
+      // firing only when recent activity or connectivity state actually changed.
+      const nextFingerprint = liveActivityFingerprint(snap);
+      if (!panel.hidden || activeFullMini !== null) {
+        if (lastLiveFingerprint !== null && nextFingerprint !== lastLiveFingerprint) {
+          lastLiveFingerprint = nextFingerprint;
+          scheduleLiveLogRefresh();
+        } else {
+          lastLiveFingerprint = nextFingerprint;
+        }
+      } else {
+        lastLiveFingerprint = nextFingerprint;
+      }
     }
 
     function closePanel() {
@@ -2956,9 +3108,13 @@
       button.setAttribute("aria-expanded", "false");
       githubAbort?.abort();
       githubAbort = null;
+      deferredPopoverRefresh = false;
+      if (activeFullMini === null) {
+        cancelLiveRefreshTimer();
+      }
       conveyor.setIncludeLive(false);
       conveyor.setWindowCount(HEADER_BAR_COUNT);
-      monitor.setPopoverOpen(false);
+      syncMonitorActive();
       dismissal?.closed();
     }
 
@@ -2968,7 +3124,7 @@
         return;
       }
       tooltip?.hide(button);
-      const wasHidden = panel.hidden;
+      const wasHidden = panel.hidden === true;
       if (wasHidden) {
         panel.hidden = false;
         button.setAttribute("aria-expanded", "true");
@@ -2976,11 +3132,14 @@
         conveyor.setIncludeLive(true);
         conveyor.setWindowCount(POPOVER_BAR_COUNT);
         renderConveyorMeter(wideMeterView, conveyor.sample(), true);
-        monitor.setPopoverOpen(true);
+        lastLiveFingerprint = liveActivityFingerprint(monitor.snapshot());
+        lastLiveRefreshAt = nowClock();
+        deferredPopoverRefresh = false;
+        syncMonitorActive();
         dismissal?.opened();
       }
       const initialTab = tab ?? monitor.snapshot().defaultTab;
-      selectTab(initialTab);
+      selectTab(initialTab, { forceRefresh: wasHidden });
     }
 
     /** Open the full-viewport event-log overlay and mount the full minibrowser inside it. */
@@ -3031,10 +3190,10 @@
       const fullHost = makeEl(doc, "div", "network-status-full-host");
       /** @type {LiveMinibrowserHandle | null} */
       let fullMini = null;
-      /** @type {Array<{ id: "errors" | "timeline" | "kinds" | "latency", label: string }>} */
+      /** @type {Array<{ id: "timeline" | "errors" | "kinds" | "latency", label: string }>} */
       const fullTabs = [
-        { id: "errors", label: "Errors" },
         { id: "timeline", label: "Timeline" },
+        { id: "errors", label: "Errors" },
         { id: "kinds", label: "By kind" },
         { id: "latency", label: "Latency" },
       ];
@@ -3083,6 +3242,13 @@
           cleanup();
         }
       };
+      const onOverlayScroll = () => {
+        if (deferredOverlayRefresh && isAtScrollTop(bodyEl) && activeFullMini !== null) {
+          deferredOverlayRefresh = false;
+          lastLiveRefreshAt = nowClock();
+          activeFullMini.refresh();
+        }
+      };
       function cleanup() {
         if (closed) {
           return;
@@ -3091,8 +3257,17 @@
         doc.removeEventListener("keydown", onKeydown);
         overlayEl.removeEventListener("pointerdown", onScrim);
         closeButton.removeEventListener("click", cleanup);
+        bodyEl.removeEventListener("scroll", onOverlayScroll);
         fullMini?.dispose();
+        if (activeFullMini === fullMini) {
+          activeFullMini = null;
+          activeFullScrollEl = null;
+        }
         fullMini = null;
+        deferredOverlayRefresh = false;
+        if (panel.hidden) {
+          cancelLiveRefreshTimer();
+        }
         if (bgState && overlayApi?.restoreBackgroundState) {
           overlayApi.restoreBackgroundState(bgState);
         }
@@ -3100,12 +3275,19 @@
         if (activeOverlayClose === cleanup) {
           activeOverlayClose = null;
         }
+        syncMonitorActive();
         button.focus?.();
       }
       activeOverlayClose = cleanup;
+      activeFullScrollEl = bodyEl;
+      lastLiveFingerprint = liveActivityFingerprint(monitor.snapshot());
+      lastLiveRefreshAt = nowClock();
+      deferredOverlayRefresh = false;
+      syncMonitorActive();
       doc.addEventListener("keydown", onKeydown);
       overlayEl.addEventListener("pointerdown", onScrim);
       closeButton.addEventListener("click", cleanup);
+      bodyEl.addEventListener("scroll", onOverlayScroll, { passive: true });
       closeButton.focus?.();
 
       const startView = activeTab === "github" ? monitor.snapshot().defaultTab : activeTab;
@@ -3127,6 +3309,7 @@
             markFullTab(nextView);
           },
         });
+        activeFullMini = fullMini;
       } catch (error) {
         console.error("Could not load full activity logs", error);
         if (!closed && !disposed) {
@@ -3160,23 +3343,6 @@
         openPanel();
       } else {
         closePanel();
-      }
-    };
-    const onCheckClick = async () => {
-      checkBtn.disabled = true;
-      try {
-        await monitor.checkNow();
-        if (!panel.hidden) {
-          if (activeTab === "github") {
-            void loadGithubRequests();
-          } else {
-            minibrowser?.refresh();
-          }
-        }
-      } finally {
-        if (!disposed) {
-          checkBtn.disabled = false;
-        }
       }
     };
     const onOpenFullClick = () => {
@@ -3219,6 +3385,17 @@
     const onVisibilityChange = () => {
       conveyor.setHidden(doc.hidden === true);
     };
+    const onBodyScroll = () => {
+      if (deferredPopoverRefresh && !panel.hidden && isAtScrollTop(body)) {
+        deferredPopoverRefresh = false;
+        lastLiveRefreshAt = nowClock();
+        if (activeTab === "github") {
+          void loadGithubRequests({ silent: true });
+        } else {
+          minibrowser?.refresh();
+        }
+      }
+    };
 
     for (const [id, tabBtn] of tabButtons.entries()) {
       tabBtn.addEventListener("click", () => selectTab(id));
@@ -3227,8 +3404,8 @@
     button.addEventListener("mouseenter", onMouseEnter);
     button.addEventListener("mouseleave", onMouseLeave);
     button.addEventListener("click", onButtonClick);
-    checkBtn.addEventListener("click", () => void onCheckClick());
     openFullBtn.addEventListener("click", onOpenFullClick);
+    body.addEventListener("scroll", onBodyScroll, { passive: true });
     win.addEventListener?.("resize", onResize);
     doc.addEventListener?.("visibilitychange", onVisibilityChange);
 
@@ -3243,6 +3420,7 @@
         return;
       }
       disposed = true;
+      cancelLiveRefreshTimer();
       closePanel();
       activeOverlayClose?.();
       activeOverlayClose = null;
@@ -3265,6 +3443,7 @@
       button.removeEventListener("mouseenter", onMouseEnter);
       button.removeEventListener("mouseleave", onMouseLeave);
       button.removeEventListener("click", onButtonClick);
+      body.removeEventListener("scroll", onBodyScroll);
       tabBar.removeEventListener("keydown", onTabBarKeydown);
       win.removeEventListener?.("resize", onResize);
       doc.removeEventListener?.("visibilitychange", onVisibilityChange);

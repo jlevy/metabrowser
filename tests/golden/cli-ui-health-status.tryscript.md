@@ -194,20 +194,21 @@ $ node tests/dom/health-status-session.js
         "totalBytesIn": 4067584,
         "totalBytesOut": 4096,
         "totalBytes": 4071680,
-        "rateBytesInPerSec": 406758.4,
-        "rateBytesOutPerSec": 409.6,
-        "bucketSeconds": 2,
+        "rateBytesInPerSec": 400000,
+        "rateBytesOutPerSec": 0,
+        "bucketSeconds": 5,
         "rateWindowSeconds": 10,
-        "windowSeconds": 60,
+        "windowSeconds": 120,
+        "windowLabel": "2m",
         "idle": false,
         "offline": false,
-        "text": "60s: 4 local · 53 API · 2 errors",
-        "rateInLabel": "↓ 397 KB/s",
-        "rateOutLabel": "↑ 410 B/s",
-        "totalsLabel": "60s ↓ 3.9 MB ↑ 4.0 KB",
+        "text": "2m: 4 local · 53 API · 2 errors",
+        "rateInLabel": "↓ 391 KB/s",
+        "rateOutLabel": "↑ 0 B/s",
+        "totalsLabel": "2m ↓ 3.9 MB ↑ 4.0 KB",
         "bytesInLabel": "↓ 3.9 MB",
         "bytesOutLabel": "↑ 4.0 KB",
-        "bandwidthTip": "Live speed (10s): ↓ 397 KB/s received · ↑ 410 B/s sent — 60s total: 3.9 MB received · 4.0 KB sent"
+        "bandwidthTip": "Live speed (10s): ↓ 391 KB/s received · ↑ 0 B/s sent — 2m total: 3.9 MB received · 4.0 KB sent"
       },
       "offlineSummary": {
         "totalLocal": 4,
@@ -218,20 +219,21 @@ $ node tests/dom/health-status-session.js
         "totalBytes": 12288,
         "rateBytesInPerSec": 0,
         "rateBytesOutPerSec": 1228.8,
-        "bucketSeconds": 2,
+        "bucketSeconds": 5,
         "rateWindowSeconds": 10,
-        "windowSeconds": 60,
+        "windowSeconds": 120,
+        "windowLabel": "2m",
         "idle": false,
         "offline": true,
-        "text": "Local only · 60s: 4 local",
+        "text": "Local only · 2m: 4 local",
         "rateInLabel": "↓ 0 B/s",
         "rateOutLabel": "↑ 1.2 KB/s",
-        "totalsLabel": "60s ↓ 0 B ↑ 12 KB",
+        "totalsLabel": "2m ↓ 0 B ↑ 12 KB",
         "bytesInLabel": "↓ 0 B",
         "bytesOutLabel": "↑ 12 KB",
-        "bandwidthTip": "Live speed (10s): ↓ 0 B/s received · ↑ 1.2 KB/s sent — 60s total: 0 B received · 12 KB sent"
+        "bandwidthTip": "Live speed (10s): ↓ 0 B/s received · ↑ 1.2 KB/s sent — 2m total: 0 B received · 12 KB sent"
       },
-      "liveTip": "Now (live 2s): 1 local · 2 API · ↓ 64 KB · ↑ 4.0 KB",
+      "liveTip": "Now (live 5s): 1 local · 2 API · ↓ 64 KB · ↑ 4.0 KB",
       "historyTip": "6s ago: 3 local · ↓ 2.0 KB"
     },
     {
@@ -442,11 +444,23 @@ $ node tests/dom/health-status-session.js
         {
           "type": "hide",
           "anchorId": "nav-network-btn"
+        },
+        {
+          "type": "hide",
+          "anchorId": "nav-network-btn"
         }
       ],
       "menuEvents": [
         {
           "type": "register",
+          "name": "network-status-panel"
+        },
+        {
+          "type": "opened",
+          "name": "network-status-panel"
+        },
+        {
+          "type": "closed",
           "name": "network-status-panel"
         },
         {
@@ -473,14 +487,14 @@ $ node tests/dom/health-status-session.js
       },
       "tabLabels": [
         {
-          "id": "errors",
-          "label": "Errors",
-          "selected": "true"
-        },
-        {
           "id": "timeline",
           "label": "Timeline",
           "selected": "false"
+        },
+        {
+          "id": "errors",
+          "label": "Errors",
+          "selected": "true"
         },
         {
           "id": "kinds",
@@ -500,8 +514,7 @@ $ node tests/dom/health-status-session.js
       ],
       "headerGrouping": {
         "headerTopChildren": [
-          "network-status-status-group",
-          "network-status-actions"
+          "network-status-status-group"
         ],
         "statusGroupChildren": [
           "file-header-badge network-status-badge",
@@ -520,7 +533,7 @@ $ node tests/dom/health-status-session.js
         "inflightInMeterRow": false,
         "inflightText": "3 active",
         "inflightTip": "1 remote · 2 local active",
-        "summary": "60s: 2 local · 1 API · 2 errors",
+        "summary": "2m: 2 local · 1 API · 2 errors",
         "bwOrder": [
           "network-status-bw-totals",
           "network-status-bw-down",
@@ -528,8 +541,8 @@ $ node tests/dom/health-status-session.js
         ],
         "bwDown": "↓ 461 B/s",
         "bwUp": "↑ 102 B/s",
-        "bwTotals": "60s ↓ 4.5 KB ↑ 1.0 KB",
-        "bwTip": "Live speed (10s): ↓ 461 B/s received · ↑ 102 B/s sent — 60s total: 4.5 KB received · 1.0 KB sent",
+        "bwTotals": "2m ↓ 4.5 KB ↑ 1.0 KB",
+        "bwTip": "Live speed (10s): ↓ 461 B/s received · ↑ 102 B/s sent — 2m total: 4.5 KB received · 1.0 KB sent",
         "footer": {
           "writerHidden": true,
           "logPath": "~/.local/state/metabrowser/events",
@@ -538,7 +551,7 @@ $ node tests/dom/health-status-session.js
           "hasOpenFullBtn": true
         },
         "wideDividerCount": 0,
-        "wideLiveTip": "Now (live 2s): 1 local · 1 API · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
+        "wideLiveTip": "Now (live 5s): 1 local · 1 API · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
         "wideLiveSegments": {
           "local": "true",
           "upstream": "true",
@@ -553,10 +566,10 @@ $ node tests/dom/health-status-session.js
         "legendOfflineAttr": "true",
         "apiPaused": "true",
         "apiLabel": "Remote API (paused)",
-        "summary": "Local only · 60s: 2 local",
+        "summary": "Local only · 2m: 3 local",
         "bwDown": "↓ 0 B/s",
         "bwUp": "↑ 410 B/s",
-        "bwTotals": "60s ↓ 0 B ↑ 4.0 KB"
+        "bwTotals": "2m ↓ 0 B ↑ 4.0 KB"
       },
       "githubHasTotals": true,
       "minibrowserEvents": [
@@ -571,6 +584,21 @@ $ node tests/dom/health-status-session.js
           "view": "timeline"
         },
         {
+          "action": "refresh",
+          "view": "timeline",
+          "filter": "network"
+        },
+        {
+          "action": "refresh",
+          "view": "timeline",
+          "filter": "network"
+        },
+        {
+          "action": "refresh",
+          "view": "timeline",
+          "filter": "network"
+        },
+        {
           "action": "mount",
           "view": "timeline",
           "filter": "network",
@@ -583,6 +611,12 @@ $ node tests/dom/health-status-session.js
           "action": "dispose"
         }
       ],
+      "liveStreaming": {
+        "refreshedOnActivityChange": true,
+        "pausedWhileScrolled": true,
+        "flushedOnScrollTop": true,
+        "refreshedOnReopen": true
+      },
       "fullOverlay": {
         "opened": true,
         "closedOnEscape": true
@@ -635,6 +669,15 @@ $ node tests/dom/health-status-session.js
             "filter": "all",
             "limit": "40"
           }
+        },
+        {
+          "route": "timeline",
+          "params": {
+            "kind": "probe",
+            "order": "newest",
+            "filter": "all",
+            "limit": "40"
+          }
         }
       ],
       "liveViewChanges": [
@@ -643,7 +686,17 @@ $ node tests/dom/health-status-session.js
       ],
       "liveFilterChanges": [
         "all"
-      ]
+      ],
+      "silentRefreshCheck": {
+        "rowKeysAfter": [
+          "1:11",
+          "1:10",
+          "1:9"
+        ],
+        "unchangedRowDomReused": true,
+        "runningToneBefore": "unfinished",
+        "runningToneAfter": "ok"
+      }
     }
   ]
 }

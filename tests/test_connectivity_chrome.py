@@ -14,12 +14,13 @@ one headless Chrome page via ``tests/dom/connectivity-chrome.mjs`` across three 
    Dark theme computed WCAG contrast for all 5 Cloud icon states and all ``--meter-*``
    bar and bandwidth tokens.
 2. Body-portaled Cloud Status popover (``#network-status-panel``) with narrow sidebar
-   clamping (210 px), status badge + ``Work offline`` grouped left beside pill
-   ``Check now`` on the right, full-width 24-bar meter (2 s default buckets: 23 gliding
-   history bars + 1 unboxed regular live bar separated by a clean gap), 3-swatch legend
-   with a fixed-width active/idle pill below the bars, explicit ``60s total`` + colored
-   ``↓``/``↑`` bandwidth readout, warm-amber offline color shift, internal body scrolling
-   without clipping, lazy-loaded embedded ``event-log`` minibrowser switching ``Timeline``,
+   clamping (210 px), status badge + ``Work offline`` paired cleanly at the top (no
+   redundant ``Check now`` button), ``Timeline`` first tab, full-width 24-bar meter (5 s
+   default buckets: 23 gliding history bars + 1 unboxed regular live bar separated by a
+   clean gap), 3-swatch legend with a fixed-width active/idle pill below the bars,
+   explicit ``2m`` totals on the left + colored ``↓``/``↑`` 10 s live speed on the right,
+   warm-amber offline color shift, internal body scrolling without clipping, lazy-loaded
+   embedded ``event-log`` minibrowser streaming live events in place across ``Timeline``,
    ``Errors``, ``By kind``, and ``Latency`` against live ``/api/event-log/view/*`` routes
    with zero console/page errors, ``Work offline`` toggle round-tripping
    ``POST /api/source/connectivity`` and ``GET /api/health``, and Escape key dismissal

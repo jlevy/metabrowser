@@ -234,12 +234,13 @@ def stderr_tail(data: bytes) -> str:
 
 
 # Rolling window & rate settings for the in-memory activity meter served by ``GET /api/health``:
-# 30 two-second buckets (60 s total window) and a 10 s rolling transfer-speed window,
-# zero disk I/O, always active even when the JSONL log is off. Keeping bucket, speed,
-# and total intervals as explicit constants lets future UI settings tune them cleanly.
-ACTIVITY_BUCKET_S: Final[int] = 2
+# 24 five-second buckets (120 s / 2 m total window, matching the 24-bar popover meter 1:1)
+# and a 10 s rolling transfer-speed window (2 buckets), zero disk I/O, always active even
+# when the JSONL log is off. Keeping bucket, speed, and total intervals as explicit
+# constants lets future UI settings tune them cleanly.
+ACTIVITY_BUCKET_S: Final[int] = 5
 ACTIVITY_RATE_WINDOW_S: Final[int] = 10
-ACTIVITY_WINDOW_S: Final[int] = 60
+ACTIVITY_WINDOW_S: Final[int] = 120
 ACTIVITY_IN_FLIGHT_NAMES_LIMIT: Final[int] = 8
 # Git subprocess names that always perform upstream network I/O rather than local repository reads.
 _UPSTREAM_GIT_NAMES: Final[frozenset[str]] = frozenset(

@@ -91,19 +91,19 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert trailing[-1]["height"] == 1
     assert trailing[2]["shares"]["local"] > 0 and trailing[2]["shares"]["upstream"] > 0
     assert trailing[2]["bytesIn"] == 65536 and trailing[2]["bytesOut"] == 4096
-    assert step["onlineSummary"]["text"].startswith("60s:")
+    assert step["onlineSummary"]["text"].startswith("2m:")
     assert step["onlineSummary"]["rateWindowSeconds"] == 10
-    assert step["onlineSummary"]["bucketSeconds"] == 2
+    assert step["onlineSummary"]["bucketSeconds"] == 5
     assert step["onlineSummary"]["rateInLabel"].startswith("↓ ") and step["onlineSummary"][
         "rateInLabel"
     ].endswith("/s")
     assert step["onlineSummary"]["rateOutLabel"].startswith("↑ ") and step["onlineSummary"][
         "rateOutLabel"
     ].endswith("/s")
-    assert "60s ↓ " in step["onlineSummary"]["totalsLabel"]
-    assert "60s total:" in step["onlineSummary"]["bandwidthTip"]
-    assert step["offlineSummary"]["text"].startswith("Local only · 60s:")
-    assert step["liveTip"].startswith("Now (live 2s):")
+    assert "2m ↓ " in step["onlineSummary"]["totalsLabel"]
+    assert "2m total:" in step["onlineSummary"]["bandwidthTip"]
+    assert step["offlineSummary"]["text"].startswith("Local only · 2m:")
+    assert step["liveTip"].startswith("Now (live 5s):")
     assert "↓ " in step["liveTip"] and "↑ " in step["liveTip"]
 
 
@@ -213,14 +213,21 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert before["headerDividerCount"] == 0
     assert before["headerTrailingBarKinds"] == ["idle", "local"]
 
-    # Popover header groups status badge + Work offline on the left, Check now on the right.
+    # Popover header pairs status badge + Work offline cleanly (no redundant Check now button).
     assert step["headerGrouping"] == {
-        "headerTopChildren": ["network-status-status-group", "network-status-actions"],
+        "headerTopChildren": ["network-status-status-group"],
         "statusGroupChildren": [
             "file-header-badge network-status-badge",
             "network-status-offline-host",
         ],
     }
+    assert [t["id"] for t in step["tabLabels"]] == [
+        "timeline",
+        "errors",
+        "kinds",
+        "latency",
+        "github",
+    ]
     assert step["legendOnline"]["offlineAttr"] == "false"
     assert step["legendOnline"]["legendKeys"] == ["local", "upstream", "error"]
     assert step["legendOnline"]["apiLabel"] == "Remote API"
@@ -228,7 +235,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["inflightInMeterRow"] is False
     assert step["legendOnline"]["inflightText"] == "3 active"
     assert step["legendOnline"]["inflightTip"] == "1 remote · 2 local active"
-    assert step["legendOnline"]["summary"].startswith("60s:")
+    assert step["legendOnline"]["summary"].startswith("2m:")
     assert step["legendOnline"]["bwOrder"] == [
         "network-status-bw-totals",
         "network-status-bw-down",
@@ -240,8 +247,8 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["bwUp"].startswith("↑ ") and step["legendOnline"]["bwUp"].endswith(
         "/s"
     )
-    assert step["legendOnline"]["bwTotals"].startswith("60s ↓ ")
-    assert "60s total:" in step["legendOnline"]["bwTip"]
+    assert step["legendOnline"]["bwTotals"].startswith("2m ↓ ")
+    assert "2m total:" in step["legendOnline"]["bwTip"]
     assert step["legendOnline"]["footer"] == {
         "writerHidden": True,
         "logPath": "~/.local/state/metabrowser/events",
@@ -250,7 +257,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "hasOpenFullBtn": True,
     }
     assert step["legendOnline"]["wideDividerCount"] == 0
-    assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 2s):")
+    assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 5s):")
     assert step["legendOnline"]["wideLiveSegments"] == {
         "local": "true",
         "upstream": "true",
@@ -264,13 +271,26 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOffline"]["legendOfflineAttr"] == "true"
     assert step["legendOffline"]["apiPaused"] == "true"
     assert step["legendOffline"]["apiLabel"] == "Remote API (paused)"
-    assert step["legendOffline"]["summary"].startswith("Local only · 60s:")
+    assert step["legendOffline"]["summary"].startswith("Local only · 2m:")
+    assert step["liveStreaming"] == {
+        "refreshedOnActivityChange": True,
+        "pausedWhileScrolled": True,
+        "flushedOnScrollTop": True,
+        "refreshedOnReopen": True,
+    }
 
     # Pointer-only tooltip: exactly one show on mouseenter (not re-fired on focus or update).
-    assert [ev["type"] for ev in step["tooltipEvents"]] == ["show", "hide", "hide"]
+    assert [ev["type"] for ev in step["tooltipEvents"]] == ["show", "hide", "hide", "hide"]
     assert step["pluginLoadsAfterOpen"] == 1
     assert step["panelClassName"] == "menu network-status-panel"
-    assert [ev["type"] for ev in step["menuEvents"]] == ["register", "opened", "closed", "dispose"]
+    assert [ev["type"] for ev in step["menuEvents"]] == [
+        "register",
+        "opened",
+        "closed",
+        "opened",
+        "closed",
+        "dispose",
+    ]
     assert step["githubHasTotals"] is True
     assert step["fullOverlay"] == {"opened": True, "closedOnEscape": True}
 
@@ -296,6 +316,16 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
             "route": "timeline",
             "params": {"kind": "probe", "order": "newest", "filter": "all", "limit": "40"},
         },
+        {
+            "route": "timeline",
+            "params": {"kind": "probe", "order": "newest", "filter": "all", "limit": "40"},
+        },
     ]
     assert step["liveViewChanges"] == ["latency", "timeline"]
     assert step["liveFilterChanges"] == ["all"]
+    assert step["silentRefreshCheck"] == {
+        "rowKeysAfter": ["1:11", "1:10", "1:9"],
+        "unchangedRowDomReused": True,
+        "runningToneBefore": "unfinished",
+        "runningToneAfter": "ok",
+    }

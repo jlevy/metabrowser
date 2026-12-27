@@ -1119,6 +1119,12 @@ async function stepMountedControl() {
   button.setAttribute("data-tip-text", "Network and logs");
 
   let manualOfflineState = false;
+  let healthTick = 0;
+  let liveNowMs = 10_000;
+  /** @type {Array<{ id: number, cb: () => void, ms: number }>} */
+  const liveTimers = [];
+  let nextLiveTimerId = 1;
+
   const monitor = ctx.MetabrowserHealthStatus.createHealthMonitor({
     fetch: async (_url, init = {}) => {
       if (init.method === "POST") {
@@ -1137,11 +1143,11 @@ async function stepMountedControl() {
             connectivity: { state: "offline", manual_offline: true, recovery_epoch: 2 },
             subsystems: [],
             activity: {
-              bucket_s: 2,
+              bucket_s: 5,
               rate_window_s: 10,
-              window_s: 60,
+              window_s: 120,
               in_flight: { upstream: 0, local: 0, names: [] },
-              buckets: [[0, 0, 2, 0, 4096]],
+              buckets: [[0, 0, 2 + healthTick, 0, 4096]],
             },
             event_log: {
               state: "recording",
@@ -1149,7 +1155,7 @@ async function stepMountedControl() {
               directory: "~/.local/state/metabrowser/events",
             },
           },
-          { "x-activity-slot": "201", "x-activity-slot-offset-ms": "100" },
+          { "x-activity-slot": String(201 + healthTick), "x-activity-slot-offset-ms": "100" },
         );
       }
       return makeFakeResponse(
@@ -1160,13 +1166,13 @@ async function stepMountedControl() {
           connectivity: { state: "degraded", manual_offline: false, recovery_epoch: 1 },
           subsystems: [{ id: "mirror", level: "degraded", summary: "Origin fetch timed out." }],
           activity: {
-            bucket_s: 2,
+            bucket_s: 5,
             rate_window_s: 10,
-            window_s: 60,
+            window_s: 120,
             in_flight: { upstream: 1, local: 2, names: ["fetch"] },
             buckets: [
               [0, 0, 1, 512, 0],
-              [1, 2, 1, 4096, 1024],
+              [1 + healthTick, 2, 1, 4096, 1024],
             ],
           },
           event_log: {
@@ -1175,7 +1181,7 @@ async function stepMountedControl() {
             directory: "~/.local/state/metabrowser/events",
           },
         },
-        { "x-activity-slot": "200", "x-activity-slot-offset-ms": "100" },
+        { "x-activity-slot": String(200 + healthTick), "x-activity-slot-offset-ms": "100" },
       );
     },
     setTimeout: () => 1,
@@ -1191,6 +1197,18 @@ async function stepMountedControl() {
     win: ctx,
     monitor,
     githubEnabled: true,
+    now: () => liveNowMs,
+    setTimeout: (cb, ms) => {
+      const id = nextLiveTimerId++;
+      liveTimers.push({ id, cb, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const idx = liveTimers.findIndex((t) => t.id === id);
+      if (idx >= 0) {
+        liveTimers.splice(idx, 1);
+      }
+    },
     fetch: async (url) => {
       if (url === "/api/plugin/github/gh-requests") {
         return makeFakeResponse(200, {
@@ -1354,8 +1372,31 @@ async function stepMountedControl() {
   await settle();
 
   // Toggle Work offline via filterControls handler and inspect offline visual shift.
+  liveNowMs += 2000;
+  const refreshesBeforeOffline = minibrowserEvents.filter((e) => e.action === "refresh").length;
   boundFilterHandlers.onToggle("work-offline", true);
   await settle();
+  const refreshesAfterOffline = minibrowserEvents.filter((e) => e.action === "refresh").length;
+
+  // Live streaming while scrolled down must pause, then flush when scrolled back to top.
+  const bodyEl = panel.querySelector(".network-status-body");
+  bodyEl.scrollTop = 120;
+  liveNowMs += 2000;
+  healthTick += 1;
+  await monitor.pollNow();
+  await settle();
+  const refreshesWhileScrolled = minibrowserEvents.filter((e) => e.action === "refresh").length;
+  bodyEl.scrollTop = 0;
+  bodyEl.dispatchEvent({ type: "scroll" });
+  await settle();
+  const refreshesAfterScrollTop = minibrowserEvents.filter((e) => e.action === "refresh").length;
+
+  // Closing and reopening on the same tab triggers a silent refresh so stale events never stick.
+  controller.close();
+  controller.open("timeline");
+  await settle();
+  const refreshesAfterReopen = minibrowserEvents.filter((e) => e.action === "refresh").length;
+
   const legendOffline = {
     headerMeterOffline: button.querySelector(".nav-network-meter")?.dataset.offline,
     buttonManualOffline: button.dataset.manualOffline,
@@ -1409,6 +1450,12 @@ async function stepMountedControl() {
       githubSummaryText.includes("REST calls8") &&
       githubSummaryText.includes("Unchanged (304)33%"),
     minibrowserEvents,
+    liveStreaming: {
+      refreshedOnActivityChange: refreshesAfterOffline > refreshesBeforeOffline,
+      pausedWhileScrolled: refreshesWhileScrolled === refreshesAfterOffline,
+      flushedOnScrollTop: refreshesAfterScrollTop > refreshesWhileScrolled,
+      refreshedOnReopen: refreshesAfterReopen > refreshesAfterScrollTop,
+    },
     fullOverlay: {
       opened: fullModalPresent,
       closedOnEscape: !fullModalAfterEscape,
@@ -1476,6 +1523,8 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
   const liveRequests = [];
   const liveViewChanges = [];
   const liveFilterChanges = [];
+  let timelineFetchCount = 0;
+  let silentRefreshCheck = null;
   try {
     const views = await import(pathToFileURL(eventLogViewsFile).href);
     const host = eventDoc.createElement("div");
@@ -1548,18 +1597,120 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
             };
           }
           if (route === "timeline") {
+            timelineFetchCount += 1;
+            const rows =
+              timelineFetchCount === 1
+                ? [
+                    {
+                      type: "span",
+                      key: "1:10",
+                      kind: "job",
+                      name: "mirror.refresh",
+                      start_ms: 100,
+                      dur_ms: null,
+                      elapsed_ms: 200,
+                      outcome: null,
+                      state: "unfinished",
+                      client: null,
+                      pid: 1,
+                      span: 10,
+                      parent: null,
+                      attrs: {},
+                      children: 0,
+                      below: 0,
+                      matched: true,
+                    },
+                    {
+                      type: "span",
+                      key: "1:9",
+                      kind: "subprocess",
+                      name: "gh api",
+                      start_ms: 10,
+                      dur_ms: 45,
+                      elapsed_ms: 45,
+                      outcome: "ok",
+                      state: "ended",
+                      client: null,
+                      pid: 1,
+                      span: 9,
+                      parent: null,
+                      attrs: {},
+                      children: 0,
+                      below: 0,
+                      matched: true,
+                    },
+                  ]
+                : [
+                    {
+                      type: "span",
+                      key: "1:11",
+                      kind: "subprocess",
+                      name: "git fetch",
+                      start_ms: 350,
+                      dur_ms: 80,
+                      elapsed_ms: 80,
+                      outcome: "ok",
+                      state: "ended",
+                      client: null,
+                      pid: 1,
+                      span: 11,
+                      parent: null,
+                      attrs: {},
+                      children: 0,
+                      below: 0,
+                      matched: true,
+                    },
+                    {
+                      type: "span",
+                      key: "1:10",
+                      kind: "job",
+                      name: "mirror.refresh",
+                      start_ms: 100,
+                      dur_ms: 310,
+                      elapsed_ms: 310,
+                      outcome: "ok",
+                      state: "ended",
+                      client: null,
+                      pid: 1,
+                      span: 10,
+                      parent: null,
+                      attrs: {},
+                      children: 0,
+                      below: 0,
+                      matched: true,
+                    },
+                    {
+                      type: "span",
+                      key: "1:9",
+                      kind: "subprocess",
+                      name: "gh api",
+                      start_ms: 10,
+                      dur_ms: 45,
+                      elapsed_ms: 45,
+                      outcome: "ok",
+                      state: "ended",
+                      client: null,
+                      pid: 1,
+                      span: 9,
+                      parent: null,
+                      attrs: {},
+                      children: 0,
+                      below: 0,
+                      matched: true,
+                    },
+                  ];
             return {
               log: {
-                records: 3,
-                spans: 2,
-                unfinished: 0,
+                records: 3 + timelineFetchCount,
+                spans: rows.length,
+                unfinished: timelineFetchCount === 1 ? 1 : 0,
                 extent_ms: 500,
-                kinds: ["probe"],
-                outcomes: ["failed"],
+                kinds: ["probe", "job", "subprocess"],
+                outcomes: ["ok", "failed"],
                 edges_ms: [10, 100],
               },
-              rows: [],
-              total: 0,
+              rows,
+              total: rows.length,
               offset: 0,
               limit: 40,
               has_more: false,
@@ -1601,6 +1752,23 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     await settle();
     handle.setView("timeline");
     await settle();
+    const stableNodeBefore = host.querySelector('[data-key="1:9"]');
+    const runningNodeBefore = host.querySelector('[data-key="1:10"]');
+    const runningToneBefore = runningNodeBefore?.getAttribute("data-tone");
+    // In-place silent refresh must prepend the new row (1:11), update unfinished 1:10 -> ok,
+    // and reuse the exact DOM node of unchanged ended row 1:9 with zero loading flash.
+    handle.refresh();
+    await settle();
+    const stableNodeAfter = host.querySelector('[data-key="1:9"]');
+    const runningNodeAfter = host.querySelector('[data-key="1:10"]');
+    silentRefreshCheck = {
+      rowKeysAfter: host
+        .querySelectorAll(".event-log-row")
+        .map((el) => el.getAttribute("data-key")),
+      unchangedRowDomReused: stableNodeBefore !== null && stableNodeBefore === stableNodeAfter,
+      runningToneBefore,
+      runningToneAfter: runningNodeAfter?.getAttribute("data-tone"),
+    };
     handle.dispose();
   } finally {
     globalThis.document = prevDoc;
@@ -1612,6 +1780,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     liveRequests,
     liveViewChanges,
     liveFilterChanges,
+    silentRefreshCheck,
   };
 }
 

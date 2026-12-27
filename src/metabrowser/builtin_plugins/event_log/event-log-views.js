@@ -124,6 +124,7 @@ const FILTER_ORDER = "event-log-order";
  * @typedef {Object} Mount One view mounted in one container.
  * @property {AbortController} abort
  * @property {number} generation Bumped by each render, so an answer to an old one is dropped.
+ * @property {() => void} [refresh] Silent in-place refresh for live event-log streaming.
  * @property {() => void} [stop] Ends what the mount subscribed to.
  */
 
@@ -786,7 +787,11 @@ export function mountEventLogView(container, ctx, mb, view) {
   const lineIdentity = (line) => {
     if (line.kind === "row") {
       const row = line.row;
-      return [`row:${row.key}`, `${line.depth}|${row.matched}|${row.children}|${row.below}`];
+      const liveElapsed = row.state === "unfinished" ? Math.round(row.elapsed_ms ?? 0) : "";
+      return [
+        `row:${row.key}`,
+        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}`,
+      ];
     }
     if (line.kind === "more") {
       return [`more:${line.parent ?? ""}`, `${line.depth}|${line.remaining}|${line.loading}`];
@@ -1458,6 +1463,126 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
   };
 
+  let silentInFlight = false;
+  let silentQueued = false;
+
+  /**
+   * Silently refresh the mounted live view in place without flashing a loading spinner,
+   * wiping unchanged DOM nodes, collapsing expanded rows, or replacing already-rendered
+   * content on a transient fetch failure.
+   */
+  const silentRefresh = async () => {
+    if (!current() || mount.abort.signal.aborted) {
+      return;
+    }
+    if (head.records === undefined) {
+      await startReading();
+      return;
+    }
+    if (silentInFlight) {
+      silentQueued = true;
+      return;
+    }
+    silentInFlight = true;
+    const generation = mount.generation;
+    try {
+      if (view === "timeline") {
+        const heldRoot = Math.max(1, timeline.levels.get("")?.rows.length ?? 0);
+        const rootParams = pageParams(createTimeline(order), null, filters, {
+          through: Math.min(heldRoot, maxLimit) - 1,
+          maxLimit,
+        });
+        const openParents = [...timeline.open].filter((key) => {
+          const level = timeline.levels.get(key);
+          return level !== undefined && level.rows.length > 0;
+        });
+        const refreshedParents = openParents.slice(0, 6);
+        const rootPromise = read("timeline", rootParams);
+        const childPromises = refreshedParents.map((parentKey) => {
+          const heldChild = Math.max(1, timeline.levels.get(parentKey)?.rows.length ?? 0);
+          return read(
+            "timeline",
+            pageParams(createTimeline(order), parentKey, filters, {
+              through: Math.min(heldChild, maxLimit) - 1,
+              maxLimit,
+            }),
+          );
+        });
+        const [rootAnswer, childResults] = await Promise.all([
+          rootPromise,
+          Promise.allSettled(childPromises),
+        ]);
+        if (!current() || generation !== mount.generation || mount.abort.signal.aborted) {
+          return;
+        }
+        takeHead(record(rootAnswer.log));
+        maxLimit = count(rootAnswer.max_limit) || maxLimit;
+        const nextTimeline = createTimeline(order);
+        for (const key of timeline.open) {
+          nextTimeline.open.add(key);
+        }
+        for (const [key, level] of timeline.levels.entries()) {
+          if (key !== "") {
+            nextTimeline.levels.set(key, level);
+          }
+        }
+        beginPage(nextTimeline, null);
+        takePage(nextTimeline, null, {
+          rows: /** @type {EventRow[]} */ (list(rootAnswer.rows)),
+          total: count(rootAnswer.total),
+          offset: count(rootAnswer.offset),
+          limit: count(rootAnswer.limit),
+          has_more: rootAnswer.has_more === true,
+        });
+        refreshedParents.forEach((parentKey, index) => {
+          const settledChild = childResults[index];
+          if (settledChild && settledChild.status === "fulfilled") {
+            const childAnswer = settledChild.value;
+            nextTimeline.levels.delete(parentKey);
+            beginPage(nextTimeline, parentKey);
+            takePage(nextTimeline, parentKey, {
+              rows: /** @type {EventRow[]} */ (list(childAnswer.rows)),
+              total: count(childAnswer.total),
+              offset: count(childAnswer.offset),
+              limit: count(childAnswer.limit),
+              has_more: childAnswer.has_more === true,
+            });
+          }
+        });
+        timeline = nextTimeline;
+        paintTimeline();
+      } else {
+        const extra = view === "errors" ? {} : filterParams(filters);
+        const answer = await read(view === "latency" ? "slowest" : view, extra);
+        if (!current() || generation !== mount.generation || mount.abort.signal.aborted) {
+          return;
+        }
+        takeHead(record(answer.log));
+        if (view === "latency") {
+          paintLatency(answer);
+        } else if (view === "kinds") {
+          paintKinds(answer);
+        } else {
+          paintErrors(answer);
+        }
+      }
+    } catch {
+      // Preserve last good rows during transient offline/fetch errors on live polls.
+    } finally {
+      silentInFlight = false;
+      if (silentQueued && current() && !mount.abort.signal.aborted) {
+        silentQueued = false;
+        void silentRefresh();
+      } else {
+        silentQueued = false;
+      }
+    }
+  };
+
+  mount.refresh = () => {
+    void silentRefresh();
+  };
+
   const filtersChanged = () => {
     paintFilters();
     void startReading();
@@ -1656,6 +1781,14 @@ export function createLiveMinibrowser(container, options, mb) {
 
   return Object.freeze({
     refresh() {
+      if (disposed) {
+        return;
+      }
+      const mounted = mounts.get(host);
+      if (mounted?.refresh) {
+        mounted.refresh();
+        return;
+      }
       renderCurrent();
     },
     setView,

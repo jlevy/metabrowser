@@ -668,6 +668,7 @@ try {
     const offlineBtn = panel.querySelector(".network-status-offline-host button");
     const checkBtn = panel.querySelector(".network-status-check");
     const fullBtn = panel.querySelector(".network-status-full-btn");
+    const firstTabId = panel.querySelector(".network-status-nav .tab-btn")?.dataset.healthTab ?? "";
     const meterRow = panel.querySelector(".network-status-meter-row");
     const wideMeter = panel.querySelector(".network-status-meter-wide");
     const wideViewport = wideMeter.querySelector(".nav-network-tape-viewport");
@@ -680,7 +681,6 @@ try {
     const localSwatch = legend?.querySelector(".network-status-swatch-local");
     const bRect = badge.getBoundingClientRect();
     const oRect = offlineBtn.getBoundingClientRect();
-    const cRect = checkBtn.getBoundingClientRect();
     const mRect = meterRow.getBoundingClientRect();
     const wmRect = wideMeter.getBoundingClientRect();
     const wvRect = wideViewport.getBoundingClientRect();
@@ -746,8 +746,9 @@ try {
     return {
       badgeHasCloud: badge.querySelector(".nav-network-icon svg") !== null,
       badgeHasDot: badge.querySelector(".nav-network-state-dot") !== null,
-      offlineBesideBadge: oRect.left >= bRect.right - 1 && oRect.right <= cRect.left + 1,
-      checkBtnRadius: parseFloat(getComputedStyle(checkBtn).borderTopLeftRadius) || 0,
+      offlineBesideBadge: oRect.left >= bRect.right - 1,
+      hasCheckBtn: checkBtn !== null,
+      firstTabId,
       fullBtnRadius: parseFloat(getComputedStyle(fullBtn).borderTopLeftRadius) || 0,
       wideSpansFullRow: Math.abs(wmRect.width - mRect.width) <= 1,
       wideHasDivider: wideMeter.querySelector(".nav-network-meter-divider") !== null,
@@ -778,11 +779,12 @@ try {
     };
   })()`);
   check(
-    "popover header: grouped left controls, full-width wide meter with unboxed separated regular live bar, fixed-width activity + bandwidth tallies (60s left, 10s right), minimal footer, nearly full height",
+    "popover header: paired status + Work offline (no Check now), Timeline first, 5s bars / 2m totals left + 10s speed right (fixed width), minimal footer, nearly full height",
     popoverHeaderVisuals.badgeHasCloud &&
       !popoverHeaderVisuals.badgeHasDot &&
       popoverHeaderVisuals.offlineBesideBadge &&
-      popoverHeaderVisuals.checkBtnRadius >= 99 &&
+      !popoverHeaderVisuals.hasCheckBtn &&
+      popoverHeaderVisuals.firstTabId === "timeline" &&
       popoverHeaderVisuals.fullBtnRadius >= 99 &&
       popoverHeaderVisuals.wideSpansFullRow &&
       !popoverHeaderVisuals.wideHasDivider &&
@@ -808,13 +810,13 @@ try {
       popoverHeaderVisuals.footerClean.hasOpenFullBtn &&
       popoverHeaderVisuals.legendVisible &&
       popoverHeaderVisuals.legendSwatchCount === 3 &&
-      popoverHeaderVisuals.legendSummary.startsWith("60s:") &&
+      popoverHeaderVisuals.legendSummary.startsWith("2m:") &&
       popoverHeaderVisuals.bwDown.startsWith("↓ ") &&
       popoverHeaderVisuals.bwDown.endsWith("/s") &&
       popoverHeaderVisuals.bwUp.startsWith("↑ ") &&
       popoverHeaderVisuals.bwUp.endsWith("/s") &&
-      popoverHeaderVisuals.bwTotals.startsWith("60s ↓ ") &&
-      popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 2s):") &&
+      popoverHeaderVisuals.bwTotals.startsWith("2m ↓ ") &&
+      popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 5s):") &&
       popoverHeaderVisuals.panelHeight >= popoverHeaderVisuals.viewportHeight - 100,
     popoverHeaderVisuals,
   );
@@ -854,6 +856,20 @@ try {
   await waitFor(
     `document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-row").length > 0`,
   );
+
+  // Trigger a fresh server request while the popover is open on Timeline (All activity) and
+  // verify a brand-new row streams into the top of the list automatically without clicking anything.
+  const topKeyBeforeStream = await evaluate(
+    `document.querySelector("#network-status-panel .network-status-event-log .event-log-row")?.getAttribute("data-key") ?? ""`,
+  );
+  await evaluate(`void fetch("/api/identity", { cache: "no-store" })`);
+  await waitFor(
+    `(() => {
+      const top = document.querySelector("#network-status-panel .network-status-event-log .event-log-row")?.getAttribute("data-key") ?? "";
+      return top.length > 0 && top !== ${JSON.stringify(topKeyBeforeStream)};
+    })()`,
+  );
+  check("live Timeline streams new server activity automatically in place", true);
 
   await send("Emulation.setDeviceMetricsOverride", {
     width: 1280,
@@ -1039,7 +1055,7 @@ try {
       offlineVisualShift.legendOffline === "true" &&
       offlineVisualShift.apiPaused === "true" &&
       offlineVisualShift.apiLabel === "Remote API (paused)" &&
-      offlineVisualShift.summary.startsWith("Local only · 60s:") &&
+      offlineVisualShift.summary.startsWith("Local only · 2m:") &&
       offlineVisualShift.offlineSwatchColor !== popoverHeaderVisuals.onlineSwatchColor &&
       offlineVisualShift.togglePressed === "true" &&
       offlineVisualShift.toggleColorRgb === offlineVisualShift.linkRgb &&
@@ -1078,7 +1094,9 @@ try {
   step("scenario-2-work-offline");
 
   // Escape key dismisses #network-status-panel cleanly and returns focus to #nav-network-btn.
-  await evaluate(`document.querySelector("#network-status-panel .network-status-check")?.focus()`);
+  await evaluate(
+    `document.querySelector("#network-status-panel .network-status-offline-host button")?.focus()`,
+  );
   const focusedInsideBeforeEsc = await evaluate(
     `document.getElementById("network-status-panel").contains(document.activeElement)`,
   );

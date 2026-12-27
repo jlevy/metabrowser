@@ -176,10 +176,10 @@ def test_activity_meter_active_even_when_event_log_disabled() -> None:
 
     with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
         during, head_slot, offset_ms = event_log.activity_snapshot_with_clock()
-        assert during["bucket_s"] == event_log.ACTIVITY_BUCKET_S == 2
+        assert during["bucket_s"] == event_log.ACTIVITY_BUCKET_S == 5
         assert during["rate_window_s"] == event_log.ACTIVITY_RATE_WINDOW_S == 10
-        assert during["window_s"] == event_log.ACTIVITY_WINDOW_S == 60
-        assert head_slot == 100
+        assert during["window_s"] == event_log.ACTIVITY_WINDOW_S == 120
+        assert head_slot == 40
         assert offset_ms == 420
         assert during["in_flight"]["upstream"] == 1
         assert "gh api" in during["in_flight"]["names"]
@@ -217,33 +217,33 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             first = client.get("/api/health")
             assert first.status_code == 200
             etag = first.headers["etag"]
-            assert first.headers["x-activity-slot"] == "250"
+            assert first.headers["x-activity-slot"] == "100"
             assert first.headers["x-activity-slot-offset-ms"] == "250"
             body = first.json()
             assert body["level"] == "online"
             assert body["mode"] == "folder"
             assert body["event_log"]["state"] == "recording"
-            assert body["activity"]["bucket_s"] == 2
+            assert body["activity"]["bucket_s"] == 5
             assert body["activity"]["rate_window_s"] == 10
-            assert body["activity"]["window_s"] == 60
-            assert len(body["activity"]["buckets"]) == 30
-            assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0]] * 30
+            assert body["activity"]["window_s"] == 120
+            assert len(body["activity"]["buckets"]) == 24
+            assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0]] * 24
 
             # Polling /api/health again returns 304 Not Modified, carries fresh server clock
             # headers, and records zero activity!
             now[0] = 500.75
             second = client.get("/api/health", headers={"If-None-Match": etag})
             assert second.status_code == 304
-            assert second.headers["x-activity-slot"] == "250"
+            assert second.headers["x-activity-slot"] == "100"
             assert second.headers["x-activity-slot-offset-ms"] == "750"
 
             # Opening /api/event-log/view/* also records zero activity and no request span.
             view_resp = client.get("/api/event-log/view/timeline?filter=all")
             assert view_resp.status_code == 200
-            now[0] = 502.10
+            now[0] = 505.10
             third = client.get("/api/health", headers={"If-None-Match": etag})
             assert third.status_code == 304
-            assert third.headers["x-activity-slot"] == "251"
+            assert third.headers["x-activity-slot"] == "101"
             assert third.headers["x-activity-slot-offset-ms"] == "100"
 
             # Verify neither /api/health nor /api/event-log/view/* wrote a request span.

@@ -152,11 +152,11 @@ Everything a message leaves out stays reachable for the people and agents who ne
   summaries, and operational diagnostics surface in the header’s **Cloud Status**
   control (`#nav-network-btn`) and its body-portaled scrollable popover
   (`#network-status-panel`), rather than inline **Details** log dumps inside content
-  views. Opening Cloud Status shows live subsystem status, **Check now** and **Work
-  offline** controls, a MenuMeters network activity meter, and an embedded live
-  event-log minibrowser (Errors, Timeline, By kind, Latency, and GitHub API) backed by
-  `GET /api/event-log/view/*`, alongside links to `/api/event-log/failures`, the copied
-  log command, and an **Open full logs** overlay.
+  views. Opening Cloud Status shows live subsystem status, the **Work offline** toggle, a
+  MenuMeters network activity meter, and an embedded live event-log minibrowser (Errors,
+  Timeline, By kind, Latency, and GitHub API) backed by `GET /api/event-log/view/*` that
+  streams new events in place, alongside the log folder path and an **Open full logs**
+  overlay.
 - **The route’s JSON.** A route that answers with a reader message keeps the detail
   beside it, in fields such as `detail`, `code`, and the commits and paths involved.
   The page shows only the reader field.
