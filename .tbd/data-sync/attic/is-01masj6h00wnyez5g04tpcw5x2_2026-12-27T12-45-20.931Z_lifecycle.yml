@@ -1,0 +1,15 @@
+entity_id: is-01masj6h00wnyez5g04tpcw5x2
+timestamp: 2026-12-27T12:45:20.931Z
+field: lifecycle
+lost_value: "{\"status\":\"closed\",\"review\":null,\"review_changed_at\":null,\"closed\
+  _at\":\"2026-12-27T11:14:35.687Z\",\"close_reason\":\"Overtaken: the offline work
+  stack's session brought it up to date with main on 2026-12-27, resolving pull request
+  1239 in its own way. My layers are rebased onto the
+  result.\",\"resolution\":null,\"duplicate_of\":null,\"approval\":null,\"notes\":null}"
+winner_source: local
+loser_source: remote
+context:
+  local_version: 2
+  remote_version: 2
+  local_updated_at: 2026-12-27T12:45:08.708Z
+  remote_updated_at: 2026-12-27T11:14:35.687Z
