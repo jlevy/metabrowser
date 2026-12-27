@@ -3,13 +3,18 @@ type: is
 id: is-01masb0zvfhev72ytkccf1kzxw
 title: "Test race: the automatic stacks ask made no gh call in test_github_gh_lanes"
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 2
+version: 3
 labels: []
 dependencies: []
+review: null
 created_at: 2026-12-26T14:10:41.134Z
-updated_at: 2026-12-26T17:32:28.625Z
+updated_at: 2026-12-27T16:05:44.537Z
+closed_at: 2026-12-27T16:05:44.536Z
+close_reason: "Merged to main in Stack #1245 (#1251, #1254, #1255, #1256, #1257) at ed1b6733b982e95287f29d5397ccd0e514464de5 with all 5 layers 24/24 CI green (ci-ok) and independent reviews addressed."
+resolution: null
+duplicate_of: null
 ---
 tests/test_github_gh_lanes.py::test_each_kind_of_work_records_the_lane_it_serves failed once in CI
 (run 51958020606, unit 3.13 3/5, on 0743923d0): the automatic stacks ask made no gh call, so
