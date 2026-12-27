@@ -2119,7 +2119,7 @@ try {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const { conveyor } = window.MetabrowserNetworkStatus;
     const buckets = Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]);
-    buckets[21] = [0, 0, 0, 20, 0, 0]; // saturated local burst (12 fixed bricks + overflow)
+    buckets[21] = [0, 0, 0, 20, 0, 0]; // saturated local burst (9 fixed 3 px bricks + overflow)
     buckets[22] = [0, 0, 0, 3, 0, 0]; // unsaturated discrete local bar (3 fixed bricks)
     conveyor.ingest({ buckets, bucketS: 5, headSlot: 900, slotOffsetMs: 100 });
     await raf();
@@ -2158,7 +2158,7 @@ try {
       forcedColorsOffline.wideOffline === "true" &&
       forcedColorsOffline.overflowMode === "discrete" &&
       forcedColorsOffline.overflowFlag === "true" &&
-      forcedColorsOffline.overflowTickCount === 12 &&
+      forcedColorsOffline.overflowTickCount === 9 &&
       forcedColorsOffline.overflowBoxShadow !== null &&
       forcedColorsOffline.overflowBoxShadow !== "none" &&
       forcedColorsOffline.overflowBoxShadow.includes(forcedColorsOffline.bodyText) &&
