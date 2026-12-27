@@ -169,6 +169,44 @@ def test_incremental_clock_advances_expire_cached_probes() -> None:
         asyncio.run(run())
 
 
+def test_advance_expires_probes_exactly_across_fractional_monotonic_bases() -> None:
+    """``FaultInjector.advance(PROBE_INTERVAL_S)`` expires cached probes even when an
+    explicit ``start_monotonic`` triggers IEEE-754 ``(x + 30.0) - x < 30.0`` rounding,
+    and ``DualClock()`` defaults to a deterministic clean monotonic base."""
+
+    assert DualClock().monotonic() == DualClock().monotonic() == 1000.0
+
+    interval = network_cause.PROBE_INTERVAL_S
+    bases = [100.0 + i * 0.123456789 for i in range(500)]
+    rounding_down = [x for x in bases if (x + interval) - x < interval]
+    assert len(rounding_down) >= 10, "test bases must exercise IEEE-754 subtraction rounding"
+
+    async def check_base(start_monotonic: float) -> None:
+        clock = DualClock(start_monotonic=start_monotonic)
+        with fault_injection(clock=clock) as injector:
+            injector.offline("dns_failed", control_reachable=False)
+            first = await network_cause.probe()
+            assert first is not None and first.verdict == "dns_failed"
+            assert injector.spawn_count("probe") == 1
+            # Single exact step equal to PROBE_INTERVAL_S must expire the cached probe.
+            injector.advance(interval)
+            second = await network_cause.probe()
+            assert second is not None and second is not first
+            assert injector.spawn_count("probe") == 2
+            # Three 10 s steps summing to PROBE_INTERVAL_S also expire it reliably.
+            for _ in range(3):
+                injector.advance(interval / 3)
+            third = await network_cause.probe()
+            assert third is not None and third is not second
+            assert injector.spawn_count("probe") == 3
+
+    async def run() -> None:
+        for base in rounding_down:
+            await check_base(base)
+
+    asyncio.run(run())
+
+
 def test_cancelled_blackhole_and_slow_bandwidth_record_cancelled_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:

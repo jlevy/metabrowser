@@ -121,6 +121,12 @@ class FaultCall:
     queued_ms: float = 0.0
 
 
+# Deterministic clean monotonic epoch for ``DualClock`` when callers omit
+# ``start_monotonic``: avoids seeding synthetic clocks with host ``time.monotonic()``,
+# whose fractional bits cause IEEE-754 rounding errors such as ``(x + 30.0) - x < 30.0``.
+_DEFAULT_MONOTONIC_START_S: Final[float] = 1000.0
+
+
 class DualClock:
     """Paired wall and monotonic clocks reproducing macOS ``mach_absolute_time`` sleep freeze."""
 
@@ -131,7 +137,7 @@ class DualClock:
         self._lock = threading.Lock()
         self._wall: datetime = (base if base.tzinfo else base.replace(tzinfo=UTC)).astimezone(UTC)
         self._monotonic: float = (
-            time.monotonic() if start_monotonic is None else float(start_monotonic)
+            _DEFAULT_MONOTONIC_START_S if start_monotonic is None else float(start_monotonic)
         )
 
     def now(self) -> datetime:
@@ -351,10 +357,14 @@ class FaultInjector:
         should_forget = False
         with self._lock:
             self._elapsed_since_forget += seconds
+            # Use the exact accumulated elapsed time alongside monotonic subtraction so
+            # arbitrary fractional ``start_monotonic`` bases cannot miss the threshold due
+            # to IEEE-754 rounding (``(x + 30.0) - x < 30.0``), while still honoring
+            # direct ``clock.advance(...)`` calls made outside ``injector.advance(...)``.
+            elapsed = self._elapsed_since_forget
             if self._last_probe_monotonic is not None:
-                if now_mono - self._last_probe_monotonic >= network_cause.PROBE_INTERVAL_S:
-                    should_forget = True
-            elif self._elapsed_since_forget >= network_cause.PROBE_INTERVAL_S:
+                elapsed = max(elapsed, now_mono - self._last_probe_monotonic)
+            if elapsed >= network_cause.PROBE_INTERVAL_S:
                 should_forget = True
             if should_forget:
                 self._flaky_probe_state = None
