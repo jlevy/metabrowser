@@ -1,5 +1,5 @@
-// The file-type legend: GitHub's Languages box in the distribution's colors, a dot, the
-// type, and its share for each entry the rollup's legend names. File Overview and the
+// The file-type legend: GitHub's Languages box in the distribution's colors, a square swatch,
+// the type, and its share for each entry the rollup's legend names. File Overview and the
 // Treemap draw the same one, from the same entries (file-type-summary-model.js,
 // buildFileTypeLegend), and both bind it to the one hover their marks share
 // (distribution-hover.js).
@@ -8,7 +8,7 @@
 // marks every mark of the family on screen, which the views draw on their own marks, and
 // one tooltip, which the population bars show (folder-totals.js). The entry naming the
 // hovered family is marked too, whichever handle holds the hover, the entry or one of the
-// family's marks, so the key answers with what it keys: its dot lifts and shimmers, and
+// family's marks, so the key answers with what it keys: its swatch lifts and shimmers, and
 // its name takes the family's ink (file_type_summary.css). Other names no one mark: it is
 // the families too small to name and the files no family claims, so it answers no hover
 // and is never marked. No entry is a tab stop, as no mark is (docs/design-system.md,
@@ -97,7 +97,7 @@ export function createDistributionLegend(list, palette, hover) {
         const item = document.createElement("li");
         item.className = "file-type-summary-legend-item";
         item.dataset.legendKey = entry.key;
-        // The entry carries its family's color, which the dot inherits, and which its
+        // The entry carries its family's color, which the swatch inherits, and which its
         // name takes as ink while the hover marks it.
         palette.paint(item, entry.paletteKey);
         const swatch = document.createElement("span");

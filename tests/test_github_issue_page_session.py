@@ -713,3 +713,93 @@ const { pathToFileURL } = require("node:url");
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "OK"
+
+
+@needs_node
+def test_issue_page_superseding_unready_route_and_cancel_pending_settle_ready() -> None:
+    """Superseding an unready /issue/<n> or calling cancelPending settles handle.ready (A4)."""
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
+const { openPage } = require("./tests/dom/github-issues-page-session.js");
+
+(async () => {
+  const page = await openPage();
+  const { doc, sandbox } = page;
+  vm.runInContext(
+    fs.readFileSync(path.join(process.cwd(), "src/metabrowser/static/issue-route.js"), "utf8"),
+    sandbox,
+    { filename: "issue-route.js" },
+  );
+  const issuePageMod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/issue-page.js")).href
+  );
+
+  // Never-resolving GET /api/plugin/github/issue/* so handle.ready stays pending until cancelled/disposed.
+  page.serve((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  }));
+
+  const routes = sandbox.MetabrowserIssueRoute;
+  let claims = 0;
+  let host = null;
+  host = routes.createIssuePageHost({
+    claim: () => {
+      host?.release();
+      return ++claims;
+    },
+    isCurrent: (c) => c === claims,
+    mount: async (_claim, route) => {
+      const container = doc.createElement("div");
+      doc.body.appendChild(container);
+      return issuePageMod.mountIssuePage(container, { number: route.number }, sandbox.metabrowser);
+    },
+    mountList: async () => ({ ready: Promise.resolve(), dispose() {} }),
+    pathname: () => "/issues",
+    pushHref() {},
+    replaceHref() {},
+  });
+
+  const p1 = host.show({ number: 1 });
+  await new Promise((r) => setImmediate(r));
+  const p2 = host.showList();
+
+  const timeout = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("p1 hung after superseding unready /issue/1")), 1000),
+  );
+  const [r1, r2] = await Promise.race([Promise.all([p1, p2]), timeout]);
+  assert.equal(r1?.status, "cancelled");
+  assert.equal(r2?.status, "opened");
+  assert.equal(host.shown(), "list");
+  host.dispose();
+
+  // Directly calling cancelPending() on an unready mountIssuePage handle also settles ready.
+  const c2 = doc.createElement("div");
+  doc.body.appendChild(c2);
+  const h2 = issuePageMod.mountIssuePage(c2, { number: 2 }, sandbox.metabrowser);
+  h2.cancelPending();
+  await Promise.race([
+    h2.ready,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("h2.ready hung on cancelPending")), 1000)),
+  ]);
+  h2.dispose();
+
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

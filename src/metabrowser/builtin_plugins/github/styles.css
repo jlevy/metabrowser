@@ -2632,6 +2632,17 @@
   padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
     var(--content-padding-x);
 }
+.github-pulls-page .mb-object-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+}
+.github-list-empty-text {
+  margin: 0;
+}
 .github-pulls-page-body {
   display: flex;
   flex-direction: column;
@@ -2737,18 +2748,30 @@
 }
 .github-list-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   padding: 8px var(--content-padding-x);
   padding-inline-start: calc(var(--content-padding-x) + var(--reading-inset, 0px));
 }
+.github-list-toolbar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .github-list-search-wrap {
   position: relative;
   display: inline-flex;
-  flex: 1 1 20rem;
+  flex: 1 1 180px;
   align-items: center;
   min-width: 180px;
+}
+.github-list-density-host {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
 }
 .github-list-search-input {
   width: 100%;
@@ -2784,9 +2807,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-.github-list-density-group {
-  margin-left: auto;
 }
 
 /* ── Shared row metadata pills, assignees, comments, and compact density ─────────────────── */

@@ -352,6 +352,10 @@ function cdpSession(socket) {
   /** @param {string} method @param {Record<string, unknown>} [params] @returns {Promise<any>} */
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        reject(new Error(`${method}: WebSocket not open`));
+        return;
+      }
       next += 1;
       pending.set(next, (message) =>
         message.error

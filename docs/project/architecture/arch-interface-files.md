@@ -318,9 +318,9 @@ own tooltip. Every marked cell lifts, and none grows
 ([Hover Styles the Thing Under the Pointer](../../design-system.md#hover-styles-the-thing-under-the-pointer)).
 Only the file or remainder under the pointer also shimmers, on the hover anchor, which
 lies under the labels, so its sheen does too.
-A family’s cells take the lift alone while the bars and the entry’s dot shimmer: a
-family can hold every cell the map draws, and a shimmer per cell is an animation each.
-The cost is measured beside the rule in the folder plugin’s stylesheet.
+A family’s cells take the lift alone while the bars and the entry’s square swatch
+shimmer: a family can hold every cell the map draws, and a shimmer per cell is an
+animation each. The cost is measured beside the rule in the folder plugin’s stylesheet.
 A nesting folder lifts without the shimmer, which would cover its children.
 A layout replaces the cells: it lets go of a cell’s hover, which the browser enters
 again on the new cell, and draws an entry’s hover again on the new cells.
