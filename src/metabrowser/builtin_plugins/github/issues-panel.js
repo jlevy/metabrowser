@@ -20,6 +20,7 @@ import {
   formatListQueryParams,
   hasActiveListFilters,
   renderCommentCount,
+  renderListNavTotalLine,
 } from "./github-list-chrome.js";
 import { displayIssueState, issueStateIcon, noteListedIssues } from "./issue-state.js";
 import { browserRequests, nextReadMs } from "./operational-requests.js";
@@ -947,6 +948,15 @@ export function createIssuesController(deps, initial = {}) {
     // (`describeFilteredPulls`): until then a count of matches is a lower bound, and none
     // of them is not counted.
     const whole = complete || (total !== null && fetched >= total);
+    // Switching from an empty saved filter to another filter whose read is still in flight
+    // must not claim the target filter is empty before its answer arrives.
+    const switchingEmpty =
+      !another &&
+      held.length === 0 &&
+      heldQuery !== null &&
+      heldQuery !== serverQuery() &&
+      activeRead !== null &&
+      !activeRead.more;
     // "No open issues." is a count of a saved list. Without one, only the server's own
     // reason for having none is said (not GitHub, issues disabled, nothing saved yet), and
     // a saved list that holds none of the issues GitHub counts has yet to fetch them.
@@ -954,7 +964,7 @@ export function createIssuesController(deps, initial = {}) {
     const unsaved =
       known && held.length === 0 && total !== 0 && (!hasFilters || (!whole && fetched === 0));
     const empty =
-      known || (!another && reason !== null) || !hasIssuesEnabled
+      !switchingEmpty && (known || (!another && reason !== null) || !hasIssuesEnabled)
         ? describeListEmptyState("issue", {
             state: query.state,
             hasIssuesEnabled,
@@ -1017,6 +1027,7 @@ export function createIssuesController(deps, initial = {}) {
       source,
       hasIssuesEnabled,
       refreshing: working,
+      switching: switchingEmpty,
       loadingMore: activeRead?.more === true,
       canLoadMore: nextAfter !== null && activeRead?.more !== true,
       backfillCapped,
@@ -1410,42 +1421,14 @@ export function mountIssuesPanel(container, ctx, mb) {
     const subset = model.query.state === "closed" ? "closed" : "open";
     const subsetTotal =
       model.filterTotals?.[subset] ?? (model.query.state === subset ? totalCount : null);
-    /** @type {Array<{number: string} | {separator: string, spoken?: string} | string>} */
-    const leadParts = [{ number: fmt(repoTotal) }, repoTotal === 1 ? " issue" : " issues"];
-    /** @type {Array<{number: string} | {separator: string, spoken?: string} | string> | null} */
-    const scopeParts =
+    /** @type {MetabrowserCountParts} */
+    const total = [{ number: fmt(repoTotal) }, repoTotal === 1 ? " issue" : " issues"];
+    /** @type {MetabrowserCountParts | null} */
+    const scope =
       subsetTotal === null
         ? null
         : [{ separator: " · ", spoken: "," }, { number: fmt(subsetTotal) }, ` ${subset}`];
-    const line = doc.createElement("span");
-    line.className = "github-pulls-total-line";
-    const lead = doc.createElement("span");
-    lead.className = "github-pulls-total-lead";
-    if (typeof mb.countPartsNodes === "function") {
-      lead.append(...mb.countPartsNodes(leadParts));
-    } else {
-      lead.textContent = leadParts
-        .map((part) =>
-          typeof part === "string" ? part : "number" in part ? part.number : part.separator,
-        )
-        .join("");
-    }
-    line.append(lead);
-    if (scopeParts !== null) {
-      const scope = doc.createElement("span");
-      scope.className = "github-pulls-total-scope";
-      if (typeof mb.countPartsNodes === "function") {
-        scope.append(...mb.countPartsNodes(scopeParts));
-      } else {
-        scope.textContent = scopeParts
-          .map((part) =>
-            typeof part === "string" ? part : "number" in part ? part.number : part.separator,
-          )
-          .join("");
-      }
-      line.append(scope);
-    }
-    statusEl.replaceChildren(line);
+    renderListNavTotalLine(statusEl, { total, scope }, mb, doc);
   }
 
   function renderPanel() {
@@ -1482,7 +1465,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       paintedOrder = [];
       listEl.replaceChildren();
       listEl.hidden = true;
-      if (model.operation !== null && !model.empty.canClearFilters) {
+      if ((model.operation !== null && !model.empty.canClearFilters) || model.switching) {
         emptyEl.hidden = true;
         emptyEl.textContent = "";
       } else {

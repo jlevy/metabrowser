@@ -728,6 +728,9 @@ async function main() {
     const headerSummaryNumbers = collectByClass(headerLineEl, "summary-number").map(
       (n) => n.textContent,
     );
+    const headerTabs = collectByClass(container, "tab-btn").map((n) =>
+      visibleText(n).replace(/\s+/g, " ").trim(),
+    );
     const counterpartPage = collectByClass(container, "counterpart")[0]?.dataset?.page ?? null;
     const initialRowNumbers = collectByClass(container, "github-pull-wide-number").map(
       (n) => n.textContent,
@@ -787,6 +790,7 @@ async function main() {
       headerTitle,
       headerLineText,
       headerSummaryNumbers,
+      headerTabs,
       counterpartPage,
       initialRowNumbers,
       openedRoutes: [...openedRoutes],

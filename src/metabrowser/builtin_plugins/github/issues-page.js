@@ -7,15 +7,21 @@
 // search, sort, and density toolbar (`github-list-chrome.js`).
 
 import {
+  createListPageShell,
   createListStateTabs,
   defaultListQuery,
+  describeListEmptyState,
   formatListPageHref,
+  formatMatchingCountParts,
   hasActiveListFilters,
+  hasCustomServerQuery,
   mountListToolbar,
   parseListQueryFromSearch,
   partitionRowLabels,
   renderAssigneeStack,
   renderCommentCount,
+  renderListHeaderLine,
+  renderListPageEmpty,
   renderMilestonePill,
   renderSubIssuesCue,
 } from "./github-list-chrome.js";
@@ -490,7 +496,10 @@ export function createIssuesCollectionSource(getController, options = {}) {
         return "pending";
       }
       const m = ctrl.model();
-      if (m.rows.length === 0 && (m.state === "pending" || m.refreshing)) {
+      if (
+        m.rows.length === 0 &&
+        (m.state === "pending" || m.refreshing || (m.switching && m.operation === null))
+      ) {
         return "pending";
       }
       if (m.state === "absent") {
@@ -589,62 +598,13 @@ function syncIssuesLocation(query) {
 }
 
 /**
- * Render issue count summary and refreshing status into `view-header-line`.
- *
- * @param {HTMLElement} lineSlot
- * @param {ReturnType<ReturnType<typeof createIssuesController>["model"]>} model
- * @param {MetabrowserPublicSdk} mb
- * @param {Document} doc
- */
-function renderIssuesHeaderLine(lineSlot, model, mb, doc) {
-  /** @type {Node[]} */
-  const nodes = [];
-  const hasFilters = hasActiveListFilters("issue", model.query);
-  // Matches among issues not all saved are a lower bound, and none of them is no count.
-  const bound = hasFilters && !model.whole;
-  const displayCount = hasFilters
-    ? bound && model.matched === 0
-      ? null
-      : model.matched
-    : (model.total ?? model.matched);
-  if (typeof displayCount === "number" && model.state !== "absent") {
-    const item = doc.createElement("span");
-    item.className = "view-header-item";
-    const label = hasFilters
-      ? displayCount === 1 && !bound
-        ? " matching issue"
-        : " matching issues"
-      : displayCount === 1
-        ? " issue"
-        : " issues";
-    const plus = bound ? "+" : "";
-    if (typeof mb.countPartsNodes === "function") {
-      item.append(
-        ...mb.countPartsNodes([{ number: `${mb.formatInteger(displayCount)}${plus}` }, label]),
-      );
-    } else {
-      item.textContent = `${displayCount}${plus}${label}`;
-    }
-    nodes.push(item);
-  }
-  if (model.refreshing) {
-    if (nodes.length > 0) {
-      const sep = doc.createElement("span");
-      sep.className = "summary-punctuation view-header-sep";
-      sep.setAttribute("aria-hidden", "true");
-      sep.textContent = "·";
-      nodes.push(sep);
-    }
-    const status = doc.createElement("span");
-    status.className = "view-header-item mb-refreshing-text";
-    status.textContent = "Refreshing…";
-    nodes.push(status);
-  }
-  lineSlot.replaceChildren(...nodes);
-}
-
-/**
  * Mount the `/issues` wide-row collection page in *container*.
+ *
+ * Shares the Issues sidebar panel's live `createIssuesController` for unfiltered default-sort
+ * queries (matching `pulls-page.js`), so switching between Pulls, Issues, Files, and Commits
+ * paints cached issues, tab tallies, and toolbar facets immediately from memory with zero
+ * redundant refetch or layout shift. Custom search, facet filters, or non-default sort run on
+ * a page-owned controller so filtering `/issues` never mutates the sidebar Issues panel.
  *
  * @param {HTMLElement} container
  * @param {Record<string, any>} _ctx
@@ -654,94 +614,126 @@ export function mountIssuesPage(container, _ctx, mb) {
   registerIssueObjects(mb);
 
   const doc = container.ownerDocument;
-  const root = doc.createElement("div");
-  root.className = "github-pulls-page github-issues-page";
-  root.tabIndex = -1;
-
-  const headerHost = doc.createElement("div");
-  headerHost.className = "github-pulls-page-header";
-  const toolbarHost = doc.createElement("div");
-  toolbarHost.className = "github-list-toolbar-host";
-  const statusHost = doc.createElement("div");
-  statusHost.className = "github-pulls-page-status";
-  statusHost.hidden = true;
-  const advisoryEl = doc.createElement("p");
-  advisoryEl.className = "notice github-pulls-advisory";
-  advisoryEl.setAttribute("data-severity", "warning");
-  advisoryEl.setAttribute("role", "status");
-  advisoryEl.hidden = true;
-  const bodyHost = doc.createElement("div");
-  bodyHost.className = "github-pulls-page-body";
-  const listHost = doc.createElement("div");
-  listHost.className = "github-pulls-page-list";
-  const footHost = doc.createElement("div");
-  footHost.className = "github-pulls-page-foot";
-  bodyHost.append(listHost, footHost);
-  root.append(headerHost, toolbarHost, statusHost, advisoryEl, bodyHost);
-  container.removeAttribute("data-preview-empty");
-  container.replaceChildren(root);
+  const shell = createListPageShell(container, doc, {
+    entity: "issue",
+    mb,
+    onLoadMore() {
+      if (stopped || disposed) {
+        return;
+      }
+      void currentController()?.reachedEnd();
+    },
+  });
+  const { root, headerHost, toolbarHost, statusHost, advisoryEl, listHost } = shell;
 
   const listening = new AbortController();
   const { signal } = listening;
   const scrollRoot =
     /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
+  let stopped = false;
   let disposed = false;
+  let issuesDisabled = false;
   let agedIn = Math.floor(Date.now() / AGE_RETELL_MS);
 
-  const initialQuery = parseListQueryFromSearch(
+  let pageQuery = parseListQueryFromSearch(
     "issue",
     typeof window !== "undefined" && typeof window.location?.search === "string"
       ? window.location.search
       : "",
   );
+  root.dataset.density = pageQuery.density;
 
-  // Page-owned controller drives full faceted/sorted SQLite queries on `/issues`.
-  const controller = createIssuesController(
-    {
-      objects: mb.objects ?? null,
-      savedData: mb.savedGitHubData ?? null,
-      request: issuesRequest(mb, signal),
-      schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
-      cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
-      now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
-      isOnline: () =>
-        window.navigator?.onLine !== false &&
-        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
-      formatInteger: (value) =>
-        typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
-      onFilterChanged: () => syncIssuesLocation(controller.query()),
-    },
-    { query: initialQuery },
-  );
+  /**
+   * Build a page-owned controller (used either as standalone fallback when the Issues sidebar
+   * panel has not mounted, or for custom search/facet/sort queries beside the sidebar panel).
+   *
+   * @param {import("./github-list-chrome.js").ListQueryState} query
+   */
+  function makeOwnedController(query) {
+    const ctrl = createIssuesController(
+      {
+        objects: mb.objects ?? null,
+        savedData: mb.savedGitHubData ?? null,
+        request: issuesRequest(mb, signal),
+        schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
+        cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+        now: () => Date.now(),
+        isVisible: () => document.visibilityState === "visible",
+        isOnline: () =>
+          window.navigator?.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+        formatInteger: (value) =>
+          typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
+        onFilterChanged: () => syncIssuesLocation(pageQuery),
+      },
+      { query },
+    );
+    ctrl.start({ shown: true });
+    return ctrl;
+  }
+
+  let activeSession = getActiveIssuesPanel();
+  /** @type {ReturnType<typeof createIssuesController> | null} */
+  let standalone = null;
+  /** @type {ReturnType<typeof createIssuesController> | null} */
+  let filteredController = null;
+  /** @type {(() => void) | null} */
+  let unsubPendingPanel = null;
+
+  if (activeSession === null) {
+    standalone = makeOwnedController(pageQuery);
+  } else {
+    activeSession.ensureStarted?.();
+    if (hasCustomServerQuery("issue", pageQuery)) {
+      filteredController = makeOwnedController(pageQuery);
+    } else if (activeSession.controller.query().state !== pageQuery.state) {
+      activeSession.controller.setFilter(pageQuery.state, { fromAddress: true });
+    }
+  }
+
+  const baseController = () => activeSession?.controller ?? standalone;
+  const currentController = () => filteredController ?? baseController();
+
+  /** @type {Set<() => void>} */
+  const controllerChangeListeners = new Set();
+  const notifyControllerChanged = () => {
+    for (const listener of [...controllerChangeListeners]) {
+      listener();
+    }
+  };
 
   // Register `"page"` (never `"issues"`, which belongs exclusively to the sidebar panel)
-  // so leaving `/issues` never deletes the sidebar tab's Refresh handler.
-  const releaseRefresh = mb.objects
-    ? mb.objects.registerRefreshPart("page", () => controller.refresh())
+  // so leaving `/issues` never deletes the sidebar tab's Refresh handler. When sharing
+  // `activeSession.controller`, the sidebar panel's `"issues"` part already refreshes it,
+  // so `"page"` only refreshes page-owned (`standalone` or `filteredController`) instances.
+  let releaseRefresh = mb.objects
+    ? mb.objects.registerRefreshPart("page", () => {
+        if (stopped || disposed) {
+          return Promise.resolve();
+        }
+        const ctrl = currentController();
+        if (ctrl === null || ctrl === activeSession?.controller) {
+          return Promise.resolve();
+        }
+        return ctrl.refresh();
+      })
     : () => {};
 
   const operationalStatus =
     typeof mb.mountOperationalStatus === "function"
       ? mb.mountOperationalStatus(statusHost, {
           scope: "issues.page",
-          activate: () => void controller.retry(),
+          activate: () => {
+            if (stopped || disposed) {
+              return;
+            }
+            void currentController()?.retry();
+          },
           restoreFocus() {
             root.focus?.({ preventScroll: true });
           },
         })
       : null;
-
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn github-pulls-load-more";
-  loadMoreBtn.textContent = "Load more issues";
-  loadMoreBtn.hidden = true;
-  loadMoreBtn.addEventListener("click", () => {
-    void controller.reachedEnd();
-  });
-  footHost.hidden = true;
-  footHost.replaceChildren(loadMoreBtn);
 
   /** @type {string | null} */
   let repoName = null;
@@ -758,24 +750,25 @@ export function mountIssuesPage(container, _ctx, mb) {
   let listHandle = null;
   /** @type {string | null} */
   let lastHeaderLineKey = null;
+  /** @type {(() => void) | null} */
+  let detachSurface = null;
+  /** @type {(() => void) | null} */
+  let unsubController = null;
+  /** @type {(() => void) | null} */
+  let unsubBase = null;
 
   const toolbar = mountListToolbar(toolbarHost, {
     entity: "issue",
-    query: initialQuery,
-    facets: {},
+    query: pageQuery,
+    facets: baseController()?.model().facets ?? {},
     mb,
     onChange(nextQuery) {
-      root.dataset.density = nextQuery.density;
-      listHandle?.setDensity?.(nextQuery.density === "compact" ? "compact" : "default");
-      controller.setQuery(nextQuery);
-      syncIssuesLocation(nextQuery);
-      listHandle?.sync();
+      applyIssuesQuery(nextQuery);
     },
   });
-  root.dataset.density = initialQuery.density;
 
   function retellAges() {
-    if (disposed || typeof mb.retellAge !== "function") {
+    if (stopped || disposed || typeof mb.retellAge !== "function") {
       return;
     }
     const minute = Math.floor(Date.now() / AGE_RETELL_MS);
@@ -807,17 +800,56 @@ export function mountIssuesPage(container, _ctx, mb) {
   }
 
   function syncChrome() {
-    if (disposed) {
+    if (stopped || disposed) {
       return;
     }
-    const model = controller.model();
+    const ctrl = currentController();
+    if (!ctrl) {
+      if (issuesDisabled) {
+        operationalStatus?.update(null);
+        advisoryEl.textContent = "";
+        advisoryEl.hidden = true;
+        shell.syncLoadMore(false, false);
+        if (headerFrame !== null) {
+          const line = {
+            entity: /** @type {const} */ ("issue"),
+            count: null,
+            refreshing: false,
+            replacing: false,
+          };
+          const lineKey = JSON.stringify(line);
+          if (lineKey !== lastHeaderLineKey) {
+            lastHeaderLineKey = lineKey;
+            renderListHeaderLine(headerFrame.slots.line, line, mb, doc);
+          }
+        }
+        filterTabs?.sync(pageQuery.state, null);
+        toolbar.sync(pageQuery);
+      }
+      return;
+    }
+    const model = ctrl.model();
+    const baseModel = filteredController !== null ? (baseController()?.model() ?? null) : null;
+    if (filteredController === null && pageQuery.state !== model.query.state) {
+      pageQuery = {
+        ...pageQuery,
+        state: model.query.state,
+        substate: null,
+      };
+    }
+    const effectiveFacets =
+      model.facets && Object.keys(model.facets).length > 0
+        ? model.facets
+        : (baseModel?.facets ?? model.facets);
+    const effectiveFilterTotals = model.filterTotals ?? baseModel?.filterTotals ?? null;
+
     operationalStatus?.update(model.operation);
     advisoryEl.textContent = model.advisory ?? "";
     advisoryEl.hidden = model.advisory === null;
-    toolbar.sync(model.query, model.facets);
-    root.dataset.density = model.query.density;
+    toolbar.sync(pageQuery, effectiveFacets);
+    root.dataset.density = pageQuery.density;
 
-    const repo = repositoryName(model.source);
+    const repo = repositoryName(model.source ?? baseModel?.source ?? null);
     if (repo !== null) {
       repoName = repo;
     }
@@ -826,37 +858,104 @@ export function mountIssuesPage(container, _ctx, mb) {
         ? `<span class="file-header-path">${mb.escapeHtml(repoName)}</span>`
         : "";
       headerFrame.update({ eyebrowHtml });
-      const lineKey = JSON.stringify([
-        model.state,
-        model.total,
-        model.matched,
-        model.whole,
-        model.refreshing,
-        hasActiveListFilters("issue", model.query),
-      ]);
+      const hasFilters = hasActiveListFilters("issue", pageQuery);
+      const count =
+        hasFilters && model.state !== "absent"
+          ? formatMatchingCountParts("issue", model.matched, model.whole, mb)
+          : null;
+      const line = {
+        entity: /** @type {const} */ ("issue"),
+        count,
+        refreshing: model.refreshing,
+        replacing: false,
+      };
+      const lineKey = JSON.stringify(line);
       if (lineKey !== lastHeaderLineKey) {
         lastHeaderLineKey = lineKey;
-        renderIssuesHeaderLine(headerFrame.slots.line, model, mb, doc);
+        renderListHeaderLine(headerFrame.slots.line, line, mb, doc);
       }
-      filterTabs?.sync(model.query.state, model.filterTotals);
+      filterTabs?.sync(pageQuery.state, effectiveFilterTotals);
     }
 
-    if (model.canLoadMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = false;
-    } else if (model.loadingMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = true;
-    } else {
-      footHost.hidden = true;
-      loadMoreBtn.hidden = true;
-    }
+    shell.syncLoadMore(model.canLoadMore, model.loadingMore);
     retellAges();
     if (model.rows.length > 0) {
       queuePagePrefetch(model.rows);
     }
+  }
+
+  function bindController() {
+    unsubController?.();
+    unsubBase?.();
+    detachSurface?.();
+    unsubController = null;
+    unsubBase = null;
+    detachSurface = null;
+    const ctrl = currentController();
+    if (ctrl !== null) {
+      detachSurface = ctrl.attachSurface();
+      unsubController = ctrl.subscribe(syncChrome);
+    }
+    const base = baseController();
+    if (base !== null && base !== ctrl) {
+      unsubBase = base.subscribe(syncChrome);
+    }
+    syncChrome();
+  }
+
+  /**
+   * @param {import("./github-list-chrome.js").ListQueryState} nextQuery
+   * @param {{fromAddress?: boolean}} [opts]
+   */
+  function applyIssuesQuery(nextQuery, opts = {}) {
+    if (stopped || disposed) {
+      return;
+    }
+    const prevState = pageQuery.state;
+    const cleaned = {
+      ...nextQuery,
+      labels: [...nextQuery.labels],
+      substate:
+        nextQuery.state !== prevState && nextQuery.substate === pageQuery.substate
+          ? null
+          : nextQuery.substate,
+    };
+    pageQuery = cleaned;
+    root.dataset.density = pageQuery.density;
+    listHandle?.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
+    if (!opts.fromAddress) {
+      syncIssuesLocation(pageQuery);
+    }
+
+    if (activeSession !== null) {
+      if (hasCustomServerQuery("issue", pageQuery)) {
+        if (filteredController === null) {
+          filteredController = makeOwnedController(pageQuery);
+          bindController();
+          notifyControllerChanged();
+        } else {
+          filteredController.setQuery(pageQuery, { fromAddress: true });
+        }
+      } else {
+        const targetState = pageQuery.state;
+        const prevFiltered = filteredController;
+        if (prevFiltered !== null) {
+          prevFiltered.dispose();
+          filteredController = null;
+        }
+        if (activeSession.controller.query().state !== targetState) {
+          activeSession.controller.setFilter(targetState, { fromAddress: true });
+        }
+        if (prevFiltered !== null) {
+          bindController();
+          notifyControllerChanged();
+        }
+      }
+    } else if (standalone !== null) {
+      standalone.setQuery(pageQuery, { fromAddress: true });
+    }
+    syncChrome();
+    listHandle?.sync();
   }
 
   /**
@@ -890,28 +989,116 @@ export function mountIssuesPage(container, _ctx, mb) {
         ordered.push(row.number);
       }
     }
-    controller.prefetchVisible(ordered);
+    currentController()?.prefetchVisible(ordered);
   }
 
-  document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
-  const unsubController = controller.subscribe(syncChrome);
-  controller.start({ shown: true });
+  const unsubActivePanel = subscribeActiveIssuesPanel((next) => {
+    if (stopped || disposed) {
+      return;
+    }
+    unsubPendingPanel?.();
+    unsubPendingPanel = null;
+    if (next !== null && standalone !== null) {
+      const handoff = () => {
+        if (stopped || disposed || standalone === null) {
+          return;
+        }
+        issuesDisabled = false;
+        const prevStandalone = standalone;
+        standalone = null;
+        activeSession = next;
+        if (hasCustomServerQuery("issue", pageQuery)) {
+          filteredController = prevStandalone;
+        } else {
+          if (next.controller.query().state !== pageQuery.state) {
+            next.controller.setFilter(pageQuery.state, { fromAddress: true });
+          }
+          prevStandalone.dispose();
+        }
+        bindController();
+        notifyControllerChanged();
+        listHandle?.sync();
+      };
+      next.ensureStarted?.();
+      const standaloneHasData =
+        standalone.model().state !== "pending" || standalone.model().rows.length > 0;
+      const nextReady =
+        next.controller.model().state !== "pending" || next.controller.model().rows.length > 0;
+      if (!standaloneHasData || nextReady) {
+        handoff();
+      } else {
+        unsubPendingPanel = next.controller.subscribe(() => {
+          const m = next.controller.model();
+          if (m.state !== "pending" || m.rows.length > 0) {
+            unsubPendingPanel?.();
+            unsubPendingPanel = null;
+            handoff();
+          }
+        });
+      }
+    } else if (next !== null && next !== activeSession) {
+      issuesDisabled = false;
+      activeSession = next;
+      next.ensureStarted?.();
+      if (filteredController === null && next.controller.query().state !== pageQuery.state) {
+        next.controller.setFilter(pageQuery.state, { fromAddress: true });
+      }
+      bindController();
+      notifyControllerChanged();
+      listHandle?.sync();
+    } else if (next === null && activeSession !== null) {
+      const prevDisabled = activeSession.controller.model().hasIssuesEnabled === false;
+      activeSession = null;
+      if (prevDisabled) {
+        issuesDisabled = true;
+        filteredController?.dispose();
+        filteredController = null;
+      } else if (filteredController !== null) {
+        standalone = filteredController;
+        filteredController = null;
+      } else {
+        standalone = makeOwnedController(pageQuery);
+      }
+      bindController();
+      notifyControllerChanged();
+      listHandle?.sync();
+    }
+  });
+
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (standalone !== null) {
+        standalone.onVisibility();
+      }
+      if (filteredController !== null) {
+        filteredController.onVisibility();
+      }
+    },
+    { signal },
+  );
+  bindController();
 
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    const onConnectivity = () => controller.onConnectivityChange();
+    const onConnectivity = () => {
+      if (standalone !== null) {
+        standalone.onConnectivityChange();
+      }
+      if (filteredController !== null) {
+        filteredController.onConnectivityChange();
+      }
+    };
     window.addEventListener("online", onConnectivity, { signal });
     window.addEventListener("offline", onConnectivity, { signal });
     window.addEventListener("metabrowser:connectivity", onConnectivity, { signal });
     window.addEventListener(
       "popstate",
       () => {
-        if (disposed || window.location.pathname !== "/issues") {
+        if (stopped || disposed || window.location.pathname !== "/issues") {
           return;
         }
         const nextQuery = parseListQueryFromSearch("issue", window.location.search);
-        root.dataset.density = nextQuery.density;
-        listHandle?.setDensity?.(nextQuery.density === "compact" ? "compact" : "default");
-        controller.setQuery(nextQuery, { fromAddress: true });
+        applyIssuesQuery(nextQuery, { fromAddress: true });
       },
       { signal },
     );
@@ -937,7 +1124,7 @@ export function mountIssuesPage(container, _ctx, mb) {
             counterpart: true,
           })
           .then((frame) => {
-            if (disposed) {
+            if (stopped || disposed) {
               frame.dispose();
               return;
             }
@@ -947,8 +1134,11 @@ export function mountIssuesPage(container, _ctx, mb) {
               filterTabs = createListStateTabs(
                 doc,
                 (nextState) => {
-                  controller.setFilter(nextState);
-                  syncIssuesLocation(controller.query());
+                  applyIssuesQuery({
+                    ...pageQuery,
+                    state: nextState,
+                    substate: nextState !== pageQuery.state ? null : pageQuery.substate,
+                  });
                 },
                 mb,
                 "data-issues-filter",
@@ -965,12 +1155,19 @@ export function mountIssuesPage(container, _ctx, mb) {
           })
       : Promise.resolve();
 
-  const collectionSource = createIssuesCollectionSource(() => controller);
+  const collectionSource = createIssuesCollectionSource(currentController, {
+    subscribeController: (onChange) => {
+      controllerChangeListeners.add(onChange);
+      return () => {
+        controllerChangeListeners.delete(onChange);
+      };
+    },
+  });
   const collectionHandle = /** @type {MetabrowserCollectionHandle} */ (
     Object.freeze({
       ref: { name: "issues" },
       rows: () => collectionSource.rows(),
-      freshness: () => collectionSource.freshness(),
+      freshness: () => (issuesDisabled ? "absent" : collectionSource.freshness()),
       more: () => collectionSource.more?.() ?? Promise.resolve(),
       refresh: () => collectionSource.refresh?.() ?? Promise.resolve(),
       subscribe: (/** @type {() => void} */ listener) => collectionSource.subscribe(listener),
@@ -982,8 +1179,8 @@ export function mountIssuesPage(container, _ctx, mb) {
     scrollRoot.addEventListener(
       "scroll",
       () => {
-        if (!disposed) {
-          const rows = controller.rows();
+        if (!stopped && !disposed) {
+          const rows = currentController()?.rows() ?? [];
           if (rows.length > 0) {
             queuePagePrefetch(rows);
           }
@@ -999,46 +1196,50 @@ export function mountIssuesPage(container, _ctx, mb) {
           .mountList(listHost, {
             collection: collectionHandle,
             shape: "wide-row",
-            density: initialQuery.density === "compact" ? "compact" : "default",
+            density: pageQuery.density === "compact" ? "compact" : "default",
             activation: "enter",
             windowed: true,
             scrollRoot,
             ariaLabel: "Issues",
             emptyText: "No issues match this filter.",
             renderEmpty(emptyContainer) {
-              const model = controller.model();
-              if (model.operation !== null && !model.empty.canClearFilters) {
+              if (issuesDisabled) {
+                const empty = describeListEmptyState("issue", {
+                  state: pageQuery.state,
+                  hasIssuesEnabled: false,
+                });
+                renderListPageEmpty(emptyContainer, doc, {
+                  text: empty.text,
+                  canClearFilters: false,
+                });
+                return;
+              }
+              const model = currentController()?.model();
+              if (!model || (model.operation !== null && !model.empty.canClearFilters)) {
                 emptyContainer.replaceChildren();
                 return;
               }
-              const wrap = doc.createElement("div");
-              wrap.className = "github-pulls-empty";
-              const msg = doc.createElement("p");
-              msg.textContent =
+              const text =
                 model.state === "pending" || model.refreshing
                   ? "Fetching issues…"
                   : model.empty.text;
-              wrap.append(msg);
-              if (model.empty.canClearFilters) {
-                const btn = doc.createElement("button");
-                btn.type = "button";
-                btn.className = "btn";
-                btn.textContent = "Clear filters";
-                btn.addEventListener("click", () => {
+              renderListPageEmpty(emptyContainer, doc, {
+                text,
+                canClearFilters: model.empty.canClearFilters,
+                onClearFilters() {
                   const defaults = defaultListQuery("issue");
-                  const next = {
+                  applyIssuesQuery({
                     ...defaults,
-                    state: model.query.state,
-                    density: model.query.density,
-                  };
-                  controller.setQuery(next);
-                  syncIssuesLocation(next);
-                });
-                wrap.append(btn);
-              }
-              emptyContainer.replaceChildren(wrap);
+                    state: pageQuery.state,
+                    density: pageQuery.density,
+                  });
+                },
+              });
             },
             onActivate(object) {
+              if (stopped || disposed) {
+                return;
+              }
               const number =
                 typeof object.number === "number" && Number.isInteger(object.number)
                   ? object.number
@@ -1052,7 +1253,7 @@ export function mountIssuesPage(container, _ctx, mb) {
                   ? mb.getRegisteredView("issue", "issue") !== null
                   : true;
               if (!hasIssueView) {
-                const repo = repositoryName(controller.source());
+                const repo = repositoryName(currentController()?.source() ?? null);
                 if (
                   repo !== null &&
                   typeof window !== "undefined" &&
@@ -1073,38 +1274,78 @@ export function mountIssuesPage(container, _ctx, mb) {
             },
           })
           .then((handle) => {
-            if (disposed) {
+            if (stopped || disposed) {
               handle.dispose();
               return;
             }
             listHandle = handle;
-            handle.setDensity?.(controller.query().density === "compact" ? "compact" : "default");
+            handle.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
           })
           .catch((error) => {
             console.error("Failed to mount /issues object list", error);
           })
       : Promise.resolve();
 
-  void Promise.all([headerReady, listReady]);
+  const ready = Promise.all([headerReady, listReady]).then(() => {});
+
+  /** Stop live work and listeners while leaving the rendered DOM intact for staged handoff. */
+  function cancelPending() {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    listening.abort();
+    if (ageTimer !== null && typeof window !== "undefined") {
+      window.clearInterval(ageTimer);
+    }
+    toolbar.cancelPending();
+    releaseRefresh();
+    releaseRefresh = () => {};
+    unsubActivePanel();
+    unsubPendingPanel?.();
+    unsubPendingPanel = null;
+    unsubController?.();
+    unsubController = null;
+    unsubBase?.();
+    unsubBase = null;
+    detachSurface?.();
+    detachSurface = null;
+    collectionSource.release?.();
+    filteredController?.dispose();
+    filteredController = null;
+    standalone?.dispose();
+    standalone = null;
+    controllerChangeListeners.clear();
+  }
 
   return Object.freeze({
+    ready,
+    activate() {
+      if (stopped || disposed) {
+        return;
+      }
+      listHandle?.sync();
+      const rows = currentController()?.rows() ?? [];
+      if (rows.length > 0) {
+        queuePagePrefetch(rows);
+      }
+    },
+    cancelPending,
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
-      listening.abort();
-      if (ageTimer !== null && typeof window !== "undefined") {
-        window.clearInterval(ageTimer);
-      }
-      releaseRefresh();
-      unsubController();
+      cancelPending();
+      filteredController?.dispose();
+      filteredController = null;
+      standalone?.dispose();
+      standalone = null;
       toolbar.dispose();
       operationalStatus?.dispose();
       listHandle?.dispose();
       collectionSource.release?.();
       headerFrame?.dispose();
-      controller.dispose();
       root.remove();
     },
   });
