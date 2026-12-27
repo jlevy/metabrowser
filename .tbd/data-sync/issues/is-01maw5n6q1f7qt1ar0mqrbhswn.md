@@ -3,9 +3,9 @@ type: is
 id: is-01maw5n6q1f7qt1ar0mqrbhswn
 title: "Tab switching (Pulls/Issues and all tabs): eliminate flicker, redundant reload flashes, and layout shifts across tab switches"
 kind: bug
-status: open
+status: closed
 priority: 1
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md
 labels: []
 dependencies: []
@@ -17,6 +17,11 @@ child_order_hints:
   - is-01mawa02vasxnc8kaaew8jppfj
   - is-01mawa03h3962tnyms8y5r038p
   - is-01mawbxfxsxrgy3kxkczrzfwg3
+review: null
 created_at: 2026-12-27T16:34:35.360Z
-updated_at: 2026-12-27T18:23:58.392Z
+updated_at: 2026-12-27T21:53:50.394Z
+closed_at: 2026-12-27T21:53:50.394Z
+close_reason: "Merged PR #1265 into main"
+resolution: null
+duplicate_of: null
 ---
