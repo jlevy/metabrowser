@@ -72,6 +72,19 @@ if TYPE_CHECKING:
     from metabrowser.mirror_refresh import PullRequestSet
     from metabrowser.updates.registry import UpdateSource
 
+
+def _parse_utc_stamp(stamp: str | None) -> datetime | None:
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
 log = logging.getLogger(__name__)
 
 _GITHUB_HTTPS: Final = f"https://{CANONICAL_HOST}/"
@@ -445,6 +458,7 @@ class GithubProvider:
         now = datetime.now(UTC)
         manual_offline = coord.manual_offline if coord is not None else is_manual_offline()
         reset_at = gh_budget.held_until(now)
+        reset_dt = _parse_utc_stamp(reset_at)
         status = kept_github_status()
 
         held_pulls: list[ServedPull] = [
@@ -494,12 +508,18 @@ class GithubProvider:
             ):
                 latest_failed_probe = (pull.last_probe_at, pull.last_probe_cause)
             if (
-                reset_at is None
-                and pull.last is not None
+                pull.last is not None
                 and pull.last["outcome"] == "rate_limited"
                 and pull.last["reset_at"] is not None
             ):
-                reset_at = pull.last["reset_at"]
+                candidate_dt = _parse_utc_stamp(pull.last["reset_at"])
+                if (
+                    candidate_dt is not None
+                    and candidate_dt > now
+                    and (reset_dt is None or candidate_dt > reset_dt)
+                ):
+                    reset_dt = candidate_dt
+                    reset_at = pull.last["reset_at"]
 
         last_ok_at = max(ok_stamps) if ok_stamps else None
         effective_stamps: list[str] = list(ok_stamps)

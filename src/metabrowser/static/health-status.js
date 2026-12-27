@@ -80,6 +80,14 @@
    *   buckets?: ReadonlyArray<ReadonlyArray<number>>,
    * }} ActivitySnapshot
    * @typedef {{
+   *   type?: "health.update",
+   *   level?: string,
+   *   state?: string,
+   *   recovery_epoch?: number,
+   *   host?: string | null,
+   *   cause?: string | null,
+   * }} HealthUpdateDelta
+   * @typedef {{
    *   level?: string,
    *   mode?: SourceMode,
    *   connectivity?: ConnectivitySnapshot,
@@ -223,7 +231,7 @@
    *     onOnline: () => void,
    *     onOffline: () => void,
    *     onVisibilityChange: () => void,
-   *     onHealthUpdate?: (payload: ServerHealthSnapshot) => void,
+   *     onHealthUpdate?: (payload: ServerHealthSnapshot | HealthUpdateDelta) => void,
    *   }) => () => void) | null,
    *   idlePollMs?: number,
    *   glidePollMs?: number,
@@ -365,6 +373,76 @@
     bytesOut: 0,
     shares: IDLE_SHARES,
   });
+
+  /**
+   * @param {ScaledActivityBar | undefined} left
+   * @param {ScaledActivityBar} right
+   */
+  function scaledBarsEqual(left, right) {
+    return (
+      left !== undefined &&
+      left.kind === right.kind &&
+      left.height === right.height &&
+      left.upstreamOk === right.upstreamOk &&
+      left.upstreamErr === right.upstreamErr &&
+      left.localReq === right.localReq &&
+      left.bytesIn === right.bytesIn &&
+      left.bytesOut === right.bytesOut
+    );
+  }
+
+  /**
+   * Merge a minimal SSE `HealthUpdate` delta onto the last full `/api/health` snapshot
+   * without clobbering `mode`, `subsystems`, `activity`, or `event_log`.
+   *
+   * @param {ServerHealthSnapshot | null} base
+   * @param {HealthUpdateDelta} delta
+   * @returns {ServerHealthSnapshot}
+   */
+  function mergeSseHealthDelta(base, delta) {
+    const prev = base ?? {};
+    const prevConn = prev.connectivity ?? {};
+    const nextLevel =
+      typeof delta.level === "string" && delta.level
+        ? delta.level
+        : typeof delta.state === "string" && delta.state
+          ? delta.state
+          : prev.level;
+    const nextState =
+      typeof delta.state === "string" && delta.state
+        ? delta.state
+        : typeof delta.level === "string" && delta.level
+          ? delta.level
+          : prevConn.state;
+    const nextManualOffline =
+      nextLevel === "manual_offline" || nextState === "manual_offline"
+        ? true
+        : nextLevel === "online" || nextState === "online"
+          ? false
+          : prevConn.manual_offline === true;
+    const nextCause = Object.hasOwn(delta, "cause")
+      ? typeof delta.cause === "string" && delta.cause
+        ? delta.cause
+        : null
+      : (prevConn.cause ?? null);
+    const nextEpoch =
+      typeof delta.recovery_epoch === "number" &&
+      Number.isFinite(delta.recovery_epoch) &&
+      delta.recovery_epoch >= 0
+        ? Math.floor(delta.recovery_epoch)
+        : nonNegative(prevConn.recovery_epoch);
+    return {
+      ...prev,
+      level: nextLevel,
+      connectivity: {
+        ...prevConn,
+        state: nextState,
+        cause: nextCause,
+        manual_offline: nextManualOffline,
+        recovery_epoch: nextEpoch,
+      },
+    };
+  }
 
   /** @param {unknown} value @returns {SourceMode} */
   function normalizeMode(value) {
@@ -1135,12 +1213,17 @@
         typeof input.receivedAtMs === "number" && Number.isFinite(input.receivedAtMs)
           ? input.receivedAtMs
           : nowFn();
+      let dataChanged = false;
       if (
         typeof input.bucketS === "number" &&
         Number.isFinite(input.bucketS) &&
         input.bucketS > 0
       ) {
-        bucketMs = input.bucketS * 1000;
+        const nextBucketMs = input.bucketS * 1000;
+        if (nextBucketMs !== bucketMs) {
+          bucketMs = nextBucketMs;
+          dataChanged = true;
+        }
       }
       const rawInFlight = input.inFlight;
       inFlightActive = nonNegative(rawInFlight?.upstream) + nonNegative(rawInFlight?.local) > 0;
@@ -1198,12 +1281,18 @@
         const scaled = scaleActivityBars(rawBuckets, rawBuckets.length);
         for (let index = 0; index < scaled.length; index += 1) {
           const slot = headSlot - (scaled.length - 1 - index);
-          slotMap.set(slot, scaled[index]);
+          const nextBar = scaled[index];
+          if (!scaledBarsEqual(slotMap.get(slot), nextBar)) {
+            slotMap.set(slot, nextBar);
+            dataChanged = true;
+          }
         }
         pruneSlots(headSlot);
       }
 
-      dataVersion += 1;
+      if (dataChanged) {
+        dataVersion += 1;
+      }
       const frame = sample(atMs);
       onFrame?.(frame);
       if (shouldAnimate(frame)) {
@@ -1530,11 +1619,19 @@
           }
           const wasUnreachable = !localServerReachable;
           localServerReachable = true;
+          const prevHeadSlot = activityClock?.headSlot ?? null;
           if (clock) {
             activityClock = clock;
           }
-          if (wasUnreachable || clock) {
+          const slotChanged = clock !== null && clock.headSlot !== prevHeadSlot;
+          if (
+            wasUnreachable ||
+            (slotChanged &&
+              hasRecentBucketActivity(serverHealth?.activity?.buckets, POPOVER_BAR_COUNT))
+          ) {
             emit();
+          } else if (clock) {
+            current = computeSnapshot();
           }
         } else if (response.ok) {
           const etag = response.headers?.get?.("etag");
@@ -1651,12 +1748,26 @@
       }
     }
 
-    /** @param {ServerHealthSnapshot} payload */
+    /** @param {ServerHealthSnapshot | HealthUpdateDelta} payload */
     function applySseHealthUpdate(payload) {
       if (disposed || !payload || typeof payload !== "object") {
         return;
       }
-      serverHealth = payload;
+      const maybeDelta = /** @type {HealthUpdateDelta & ServerHealthSnapshot} */ (payload);
+      const isDelta = maybeDelta.type === "health.update" || maybeDelta.mode === undefined;
+      if (isDelta) {
+        serverHealth = mergeSseHealthDelta(serverHealth, maybeDelta);
+        lastEtag = null;
+        localServerReachable = true;
+        emit();
+        if (started && !isHidden()) {
+          void pollNow();
+        } else {
+          scheduleNextPoll();
+        }
+        return;
+      }
+      serverHealth = /** @type {ServerHealthSnapshot} */ (payload);
       localServerReachable = true;
       emit();
       scheduleNextPoll();
@@ -1707,7 +1818,9 @@
       } else if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         /** @param {Event} event */
         const onHealthEvent = (event) => {
-          const detail = /** @type {CustomEvent<ServerHealthSnapshot>} */ (event).detail;
+          const detail = /** @type {CustomEvent<ServerHealthSnapshot | HealthUpdateDelta>} */ (
+            event
+          ).detail;
           if (detail) {
             applySseHealthUpdate(detail);
           }
@@ -2311,8 +2424,9 @@
     inflightChip.dataset.active = "false";
     legendEl.append(legendItems, inflightChip);
 
-    // Live speed (last 10 s, colored) + muted 60 s totals + hover details — each numeric
-    // cell reserves a fixed inline width with tabular numerals so live updates never shift.
+    // Live speed (ACTIVITY_RATE_WINDOW_S, colored) + muted rolling totals (ACTIVITY_WINDOW_S)
+    // + hover details — each numeric cell reserves a fixed inline width with tabular numerals
+    // so live updates never shift.
     const totalsEl = makeEl(doc, "div", "network-status-meter-totals");
     const legendSummaryEl = makeEl(doc, "span", "network-status-legend-summary", [
       `${DEFAULT_WINDOW_S}s: Idle`,
@@ -2910,6 +3024,8 @@
       },
     });
 
+    let lastLegendSummaryKey = "";
+
     /**
      * Render the popover's rolling request counts, colored live transfer speed (`rateWindowSeconds`),
      * muted rolling totals (`windowSeconds`), and hover tooltip with both.
@@ -2917,6 +3033,24 @@
      * @param {ActivitySummaryModel} model
      */
     function paintLegendSummary(model) {
+      const summaryKey = [
+        model.offline ? "1" : "0",
+        model.idle ? "1" : "0",
+        model.windowLabel,
+        model.totalLocal,
+        model.totalApi,
+        model.totalErr,
+        model.rateInLabel,
+        model.rateOutLabel,
+        model.bytesInLabel,
+        model.bytesOutLabel,
+        model.bandwidthTip,
+      ].join("|");
+      if (summaryKey === lastLegendSummaryKey) {
+        return;
+      }
+      lastLegendSummaryKey = summaryKey;
+
       /** @type {Array<Node | string>} */
       const nodes = [];
       if (model.offline) {
@@ -2998,9 +3132,6 @@
         inFlight: snap.inFlight,
         refreshing: snap.refreshing,
       });
-      if (!panel.hidden) {
-        renderConveyorMeter(wideMeterView, conveyor.sample(), true);
-      }
 
       apiLegend.item.dataset.paused = offlineFlag;
       apiLegend.label.textContent = isOffline ? "Remote API (paused)" : "Remote API";
@@ -3197,8 +3328,10 @@
         { id: "kinds", label: "By kind" },
         { id: "latency", label: "Latency" },
       ];
-      /** @type {Map<string, HTMLButtonElement>} */
+      /** @type {Map<"timeline" | "errors" | "kinds" | "latency", HTMLButtonElement>} */
       const fullButtons = new Map();
+      /** @type {"errors" | "timeline" | "kinds" | "latency"} */
+      let selectedFullView = activeTab === "github" ? monitor.snapshot().defaultTab : activeTab;
       /** @param {"errors" | "timeline" | "kinds" | "latency"} chosen */
       const markFullTab = (chosen) => {
         for (const [id, btn] of fullButtons.entries()) {
@@ -3206,6 +3339,12 @@
           btn.classList.toggle("active", on);
           btn.setAttribute("aria-selected", String(on));
         }
+      };
+      /** @param {"errors" | "timeline" | "kinds" | "latency"} chosen */
+      const selectFullTab = (chosen) => {
+        selectedFullView = chosen;
+        markFullTab(chosen);
+        fullMini?.setView(chosen);
       };
       for (const spec of fullTabs) {
         const btn = /** @type {HTMLButtonElement} */ (
@@ -3215,12 +3354,16 @@
         btn.setAttribute("role", "tab");
         btn.setAttribute("aria-selected", "false");
         btn.addEventListener("click", () => {
-          markFullTab(spec.id);
-          fullMini?.setView(spec.id);
+          selectFullTab(spec.id);
         });
         fullBar.append(btn);
         fullButtons.set(spec.id, btn);
       }
+      /** @param {Event} rawEvent */
+      const onFullBarKeydown = (rawEvent) => {
+        handleTabBarKeydown(rawEvent, fullButtons, () => selectedFullView, selectFullTab);
+      };
+      fullBar.addEventListener("keydown", onFullBarKeydown);
       fullNav.append(fullBar);
       bodyEl.replaceChildren(fullNav, fullHost);
 
@@ -3255,6 +3398,7 @@
         }
         closed = true;
         doc.removeEventListener("keydown", onKeydown);
+        fullBar.removeEventListener("keydown", onFullBarKeydown);
         overlayEl.removeEventListener("pointerdown", onScrim);
         closeButton.removeEventListener("click", cleanup);
         bodyEl.removeEventListener("scroll", onOverlayScroll);
@@ -3290,8 +3434,7 @@
       bodyEl.addEventListener("scroll", onOverlayScroll, { passive: true });
       closeButton.focus?.();
 
-      const startView = activeTab === "github" ? monitor.snapshot().defaultTab : activeTab;
-      markFullTab(startView);
+      markFullTab(selectedFullView);
       try {
         const mod = await loadEventLogExports();
         if (closed || disposed) {
@@ -3301,11 +3444,12 @@
           throw new Error("event-log plugin did not export mountLiveMinibrowser");
         }
         fullMini = mod.mountLiveMinibrowser(fullHost, {
-          view: startView,
+          view: selectedFullView,
           filter: liveFilter,
           limit: 200,
           showFilterToggle: true,
           onViewChange(nextView) {
+            selectedFullView = nextView;
             markFullTab(nextView);
           },
         });
@@ -3345,17 +3489,22 @@
         closePanel();
       }
     };
-    const onOpenFullClick = () => {
-      void openFullLogsOverlay();
-    };
-    /** @param {Event} rawEvent */
-    const onTabBarKeydown = (rawEvent) => {
+    /**
+     * Shared ArrowLeft/ArrowRight/Home/End keyboard navigation handler for a `role="tablist"`.
+     *
+     * @template {string} T
+     * @param {Event} rawEvent
+     * @param {Map<T, HTMLButtonElement>} buttons
+     * @param {() => T} getActive
+     * @param {(nextId: T) => void} onSelect
+     */
+    function handleTabBarKeydown(rawEvent, buttons, getActive, onSelect) {
       const event = /** @type {KeyboardEvent} */ (rawEvent);
       if (event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
-      const visibleTabs = [...tabButtons.entries()];
-      const index = visibleTabs.findIndex(([id]) => id === activeTab);
+      const visibleTabs = [...buttons.entries()];
+      const index = visibleTabs.findIndex(([id]) => id === getActive());
       if (index < 0) {
         return;
       }
@@ -3372,9 +3521,17 @@
       if (nextIndex >= 0) {
         event.preventDefault();
         const [nextId, nextBtn] = visibleTabs[nextIndex];
-        selectTab(nextId);
+        onSelect(nextId);
         nextBtn.focus?.();
       }
+    }
+
+    const onOpenFullClick = () => {
+      void openFullLogsOverlay();
+    };
+    /** @param {Event} rawEvent */
+    const onTabBarKeydown = (rawEvent) => {
+      handleTabBarKeydown(rawEvent, tabButtons, () => activeTab, selectTab);
     };
     const onResize = () => {
       positionPanel();

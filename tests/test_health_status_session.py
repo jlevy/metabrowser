@@ -329,3 +329,270 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         "runningToneBefore": "unfinished",
         "runningToneAfter": "ok",
     }
+    # A3: silentRefresh preserves > 40 rows loaded via "Load more" at both root and expanded parent.
+    assert step["paginationCheck"] == {
+        "rootCountBeforeRefresh": 60,
+        "totalRowsAfterSilentRefresh": 105,
+        "silentRefreshLimits": [
+            {"parent": None, "limit": "60"},
+            {"parent": "1:1", "limit": "45"},
+        ],
+    }
+
+
+def test_sse_health_update_delta_merges_cleanly_and_idle_304_skips_redundant_emits(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "SSE health.update merges delta without clobbering snapshot and idle 304 avoids "
+        "redundant emissions"
+    ]
+    # A9: idle 304s do not fire redundant subscriber emissions while still updating activityClock.
+    assert step["idle304"] == {
+        "emits": 0,
+        "slotAfterSameSlot304": {"headSlot": 200, "slotOffsetMs": 350},
+        "slotAfterRolloverIdle304": {"headSlot": 201, "slotOffsetMs": 50},
+    }
+    # A1: HealthUpdate delta preserves mode, buckets, subsystems, and event_log.directory.
+    assert step["sseDeltaImmediate"] == {
+        "mode": "checkout",
+        "level": "offline",
+        "cause": "connect_timeout",
+        "recoveryEpoch": 1,
+        "buckets": [[0, 0, 3, 256, 1024]],
+        "eventLogDirectory": "~/.local/state/metabrowser/events",
+        "subsystemIds": ["watcher"],
+    }
+    # Immediate revalidation GET /api/health fired without If-None-Match (ETag cleared).
+    assert step["sseRequests"] == [
+        {"method": "GET", "url": "/api/health", "ifNoneMatch": None},
+        {"method": "GET", "url": "/api/health", "ifNoneMatch": None},
+    ]
+
+
+def test_full_logs_overlay_tracks_lazy_tab_click_and_keyboard_navigation(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "openFullLogsOverlay tracks tab selection during lazy load and supports tablist "
+        "keyboard navigation"
+    ]
+    assert step["fullEvents"] == [
+        {"action": "mount", "view": "kinds"},
+        {"action": "setView", "view": "latency"},
+        {"action": "setView", "view": "timeline"},
+        {"action": "setView", "view": "latency"},
+        {"action": "setView", "view": "kinds"},
+    ]
+    assert step["selectedAfterKeys"] == ["By kind"]
+
+
+def test_stack_page_honors_manual_offline_in_header_and_health_provider() -> None:
+    """A4: Work offline (`__mbManualOffline`) suppresses Tier 1 stack notices and reports offline."""
+    node = require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { pathToFileURL } = require("node:url");
+const { withOperationalRequests } = require("./tests/dom/operational-requests-fixture.js");
+const { Element, root, settle } = require("./tests/dom/github-pull-page-mount-behavior.js");
+
+(async () => {
+  const recorded = JSON.parse(
+    fs.readFileSync(path.join(root, "tests/fixtures/github-stack-responses.json"), "utf8"),
+  );
+  const routeContext = { atob, btoa, TextDecoder, TextEncoder, Uint8Array };
+  routeContext.window = routeContext;
+  for (const name of ["navigation.js", "git-path.js"]) {
+    const file = path.join(root, "src/metabrowser/static", name);
+    vm.runInNewContext(fs.readFileSync(file, "utf8"), routeContext, { filename: file });
+  }
+  const winListeners = new Map();
+  if (!Object.getOwnPropertyDescriptor(Element.prototype, "firstElementChild")) {
+    Object.defineProperty(Element.prototype, "firstElementChild", {
+      get() {
+        return this.children[0] ?? null;
+      },
+      configurable: true,
+    });
+  }
+  globalThis.Node = Element;
+  globalThis.HTMLElement = Element;
+  globalThis.document = {
+    visibilityState: "visible",
+    addEventListener() {},
+    removeEventListener() {},
+    createElement: (tag) => new Element(tag),
+    createTextNode: (data) => String(data),
+    importNode: () => new Element("svg"),
+  };
+  const timers = new Map();
+  let nextTimerId = 1;
+  globalThis.window = {
+    navigator: { onLine: true },
+    __mbManualOffline: false,
+    location: { pathname: "/stack/70" },
+    MetabrowserGitPath: routeContext.MetabrowserGitPath,
+    MetabrowserNavigationRoute: routeContext.MetabrowserNavigationRoute,
+    addEventListener(type, fn) {
+      const set = winListeners.get(type) ?? new Set();
+      set.add(fn);
+      winListeners.set(type, set);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    setTimeout(callback) {
+      const id = nextTimerId++;
+      timers.set(id, callback);
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+  };
+  globalThis.DOMParser = class {
+    parseFromString() {
+      return { body: { firstElementChild: null } };
+    }
+  };
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  let stackStatus = 200;
+  globalThis.fetch = async (url) => {
+    if (url.startsWith("/api/plugin/github/stack?")) {
+      if (stackStatus !== 200) {
+        return {
+          ok: false,
+          status: stackStatus,
+          headers: { get: () => null },
+          json: async () => ({ error: "Could not read stack." }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"s-1"' },
+        json: async () => recorded.current,
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ state: "current", stacks: [] }),
+    };
+  };
+
+  const healthProviders = new Map();
+  const baseSdk = require("./tests/dom/changed-files-tree-fixture.js").liveUpdateSdk();
+  const refHelpers = require("./tests/dom/sdk-ref-fixture.js").refHelpers(document);
+  const ages = require("./tests/dom/sdk-ref-fixture.js").agesFrom(document, () => ({
+    label: "now",
+    className: "age",
+  }));
+  const mb = {
+    ...baseSdk,
+    ...refHelpers,
+    ...ages,
+    titleNodes: (title) => [title],
+    actorIdentity(name, { nameClass = "" } = {}) {
+      const el = new Element("span");
+      el.className = nameClass;
+      el.textContent = name;
+      return el;
+    },
+    formatTimestamp: () => "now",
+    formatInteger: (value) => String(value),
+    countPartsNodes: (parts) =>
+      parts.map((part) => (typeof part === "string" ? part : (part.number ?? part.separator ?? ""))),
+    shortCommit: (sha) => sha.slice(0, 7),
+    changeSizeLine: ({ files: count }) => ({ text: `${count} files changed` }),
+    changeSizeLineNodes: (line) => [line.text],
+    mergeRefs(source, target) {
+      const el = new Element("span");
+      el.textContent = `${source.name} -> ${target.name}`;
+      return el;
+    },
+    objects: {
+      ...baseSdk.objects,
+      registerHealthProvider(partId, fn) {
+        healthProviders.set(partId, fn);
+        return () => {
+          if (healthProviders.get(partId) === fn) {
+            healthProviders.delete(partId);
+          }
+        };
+      },
+    },
+    getRegisteredView: () => ({
+      summary: async () => ({ dispose() {} }),
+      render: async () => ({ dispose() {} }),
+    }),
+    ensureKindAssets: async () => {},
+    ensureAsset: async () => {},
+    savedGitHubData: { label: "Reset saved data", failed: "Could not reset saved GitHub data.", reset: async () => true },
+    shortcuts: { set() {}, clear() {} },
+    whenIdle: () => () => {},
+  };
+  globalThis.window.metabrowser = mb;
+
+  const stackMod = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/stack-page.js")).href
+  ).then(withOperationalRequests);
+
+  const host = new Element("div");
+  const handle = stackMod.mountStackPage(host, { number: 70, tab: "changes" }, mb);
+  await settle();
+  const getHealth = healthProviders.get("github-stack");
+  assert.equal(typeof getHealth, "function");
+  assert.equal(getHealth().level, "online");
+
+  // Trigger a read failure while online -> inline notice renders and health reports degraded.
+  stackStatus = 503;
+  const scheduled = [...timers.values()];
+  timers.clear();
+  for (const cb of scheduled) {
+    cb();
+  }
+  await settle();
+  assert.equal(getHealth().level, "degraded", "read error reports degraded while online");
+  assert.ok(
+    [...host.descendants()].some((el) => el.classes.has("github-pull-notice")),
+    "inline notice renders while online",
+  );
+
+  // Toggle Work offline while navigator.onLine is still true.
+  globalThis.window.__mbManualOffline = true;
+  for (const fn of winListeners.get("metabrowser:connectivity") ?? []) {
+    fn({ type: "metabrowser:connectivity" });
+  }
+  await settle();
+  assert.equal(getHealth().level, "offline", "stackHealthSnapshot reports offline under __mbManualOffline");
+  assert.equal(
+    [...host.descendants()].filter((el) => el.classes.has("github-pull-notice")).length,
+    0,
+    "Tier 1 suppresses inline read/failed notices while rendered stack is manually offline",
+  );
+
+  handle.dispose();
+  process.stdout.write(JSON.stringify({ ok: true }));
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"ok": True}

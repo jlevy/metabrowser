@@ -157,12 +157,12 @@ Never let an upstream outage wipe mounted views, wedge interactive controls, or 
 local reads, search, and diffs.
 Surface connectivity health and live server activity through the header’s unified
 **Cloud Status** control (`#nav-network-btn`, placed left of **Refresh** and the menu
-gear): a smooth MenuMeters-style stacked activity meter paired with a horizontally
-mirrored status-colored cloud glyph (online, degraded, passive offline, manual offline,
-or server disconnected) backed by memory-only `GET /api/health`. Clicking Cloud Status
-opens a scrollable popover (`#network-status-panel`) with the **Work offline** toggle,
+gear): a smooth MenuMeters-style stacked activity meter paired with a sculpted
+status-colored cloud glyph (online, degraded, passive offline, manual offline, or server
+disconnected) backed by memory-only `GET /api/health`. Clicking Cloud Status opens a
+scrollable popover (`#network-status-panel`) with the **Work offline** toggle,
 per-subsystem health summaries, and an embedded live JSONL event-log minibrowser
-(Errors, Timeline, By kind, Latency, and GitHub API) so transport diagnostics and slow
+(Timeline, Errors, By kind, Latency, and GitHub API) so transport diagnostics and slow
 operations stay one click away without cluttering content views.
 
 Error presentation follows a **Two-Tier Error UX Grammar**: ambient connectivity,

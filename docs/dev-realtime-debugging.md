@@ -244,10 +244,11 @@ requests answered before it loaded are read from Resource Timing.
 Live waits past `WAIT_LATE_MS`, slow fetches past `SLOW_MS`, and network errors surface
 automatically in the header’s **Cloud Status** popover (`#network-status-panel`) rather
 than injecting inline late-wait lines or **Details** buttons into content views.
-Clicking `#nav-network-btn` defaults to the **Errors** tab whenever health is degraded,
-offline, or disconnected, and embeds `mountLiveMinibrowser`
-(`builtin_plugins/event_log/index.js`) over
-`GET /api/event-log/view/{errors,timeline,kinds,slowest}` (defaulting to
+Clicking `#nav-network-btn` lists **Timeline**, **Errors**, **By kind**, **Latency**,
+and **GitHub API** in order, opens on **Timeline** when online and defaults to the
+**Errors** tab whenever health is degraded, offline, or disconnected, and embeds
+`mountLiveMinibrowser` (`builtin_plugins/event_log/index.js`) over
+`GET /api/event-log/view/{timeline,errors,kinds,slowest}` (defaulting to
 `filter=network` via `filter_network` in `event_log_views.py` and newest-first Timeline
 order, with a toggle to `filter=all`), displaying live in-memory open spans, grouped
 failure causes, connectivity transitions, latest probes, and this page’s failed/pending

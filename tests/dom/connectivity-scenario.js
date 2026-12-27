@@ -4829,13 +4829,32 @@ async function scenarioSseWatchdogWakeAndStreamRecovery() {
     };
   });
 
-  // 1. Heartbeats keep silence watchdog alive past 35s threshold.
+  // 1. Heartbeats keep silence watchdog alive past 35s threshold, and SSE `health.update`
+  //    frames dispatch `metabrowser:health-update` on window while resetting silence activity.
+  const healthUpdates = [];
+  ctx.addEventListener("metabrowser:health-update", (/** @type {any} */ event) => {
+    healthUpdates.push(event.detail);
+  });
   ctx.startInventoryEventStream();
   const es1 = harness.latestEventSource("/api/events");
   assert.ok(es1);
   es1.open();
   assert.equal(ctx.__mbSseState, "ok");
   assert.equal(catalogStarts, 1);
+  const wireHealthUpdate = {
+    type: "health.update",
+    level: "offline",
+    state: "offline",
+    recovery_epoch: 1,
+    host: "api.github.com",
+    cause: "connect_timeout",
+  };
+  es1.emit("health.update", wireHealthUpdate);
+  assert.deepEqual(
+    healthUpdates,
+    [wireHealthUpdate],
+    "A1: app.js SSE health.update dispatches metabrowser:health-update with parsed payload",
+  );
   await harness.advance(15_000);
   assert.equal(es1.emitHeartbeat(), true);
   await harness.advance(15_000);

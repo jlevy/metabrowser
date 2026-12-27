@@ -36,8 +36,9 @@ before: >-
 # Golden tests: `GET /api/health` and live `/api/event-log/view/*` routes
 
 `GET /api/health` reports the server’s in-memory reachability level, mode, per-host
-connectivity state, subsystem summaries, event-log status, and 30 s rolling
-`ActivityMeter` buckets with zero subprocesses and zero disk scans.
+connectivity state, subsystem summaries, event-log status, and rolling `ActivityMeter`
+buckets (`ACTIVITY_WINDOW_S` and `ACTIVITY_BUCKET_S` in `event_log.py`) with zero
+subprocesses and zero disk scans.
 `GET /api/event-log/view/{timeline,slowest,kinds,errors}` serves the four structured
 event-log views over the active segment plus live in-memory open spans, with optional
 `filter=network` scoping.

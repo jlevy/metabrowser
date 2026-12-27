@@ -173,9 +173,13 @@ def _mirror_subsystem(
     )
     if probe_failed and consecutive == 0:
         consecutive = 1
-    offline_outcome_active = outcome in _OFFLINE_REFRESH_OUTCOMES and not (
-        recovered_at is not None and isinstance(outcome_at, str) and outcome_at <= recovered_at
+    outcome_superseded = (
+        effective_ok_at is not None
+        and isinstance(outcome_at, str)
+        and outcome_at <= effective_ok_at
     )
+    offline_outcome_active = outcome in _OFFLINE_REFRESH_OUTCOMES and not outcome_superseded
+    degraded_outcome_active = outcome in _DEGRADED_REFRESH_OUTCOMES and not outcome_superseded
 
     level: Literal["online", "degraded", "offline"]
     summary: str
@@ -193,7 +197,7 @@ def _mirror_subsystem(
         level = "offline"
         summary = "Could not reach the repository origin. Showing the saved mirror."
         consecutive = max(consecutive, 1)
-    elif outcome in _DEGRADED_REFRESH_OUTCOMES:
+    elif degraded_outcome_active:
         level = "degraded"
         summary = "The last repository update did not finish. Showing the saved mirror."
         consecutive = max(consecutive, 1)
@@ -252,9 +256,13 @@ def _checkout_store_subsystem(
         )
         if probe_failed and consecutive == 0:
             consecutive = 1
-        offline_outcome_active = outcome in _OFFLINE_REFRESH_OUTCOMES and not (
-            recovered_at is not None and isinstance(outcome_at, str) and outcome_at <= recovered_at
+        outcome_superseded = (
+            effective_ok_at is not None
+            and isinstance(outcome_at, str)
+            and outcome_at <= effective_ok_at
         )
+        offline_outcome_active = outcome in _OFFLINE_REFRESH_OUTCOMES and not outcome_superseded
+        degraded_outcome_active = outcome in _DEGRADED_REFRESH_OUTCOMES and not outcome_superseded
         if manual_offline:
             level = "offline"
             summary = "Offline mode is on. Origin branch updates are paused."
@@ -269,7 +277,7 @@ def _checkout_store_subsystem(
             level = "offline"
             summary = "Could not reach the repository origin. Showing saved origin branches."
             consecutive = max(consecutive, 1)
-        elif outcome in _DEGRADED_REFRESH_OUTCOMES:
+        elif degraded_outcome_active:
             level = "degraded"
             summary = "The last origin branch update did not finish. Showing saved origin branches."
             consecutive = max(consecutive, 1)

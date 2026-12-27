@@ -2,8 +2,8 @@
   WCAG-verified connectivity indicator (online, degraded, offline, and server
   disconnected), a live MenuMeters-style network activity meter fed by memory-only
   ETag-validated `GET /api/health` and `ActivityMeter`, and a scrollable popover
-  (`#network-status-panel`) offering **Check now**, **Work offline**, subsystem health
-  summaries, GitHub API telemetry, and an embedded live JSONL event-log minibrowser over
+  (`#network-status-panel`) offering **Work offline**, subsystem health summaries,
+  GitHub API telemetry, and an embedded live JSONL event-log minibrowser over
   `GET /api/event-log/view/{timeline,slowest,kinds,errors}` with a published
   `event-log-record-v1.schema.yaml` schema and **Open full logs** overlay
   ([Operational Status](docs/design-system.md#operational-status),

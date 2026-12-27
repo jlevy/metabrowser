@@ -488,8 +488,8 @@ The title carries the meaning; the symbol only marks the tab.
 | `›` | Text | Closes a byte’s hex code in the binary view | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |
 | `↑` | Text | A table column sorted ascending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
 | `↓` | Text | A table column sorted descending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
-| `↓` | Text | Received (downloaded) 30 s total and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-down-text`, `--muted` when zero | `--label-font-size` |
-| `↑` | Text | Sent (uploaded or served) 30 s total and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-up-text`, `--muted` when zero | `--label-font-size` |
+| `↓` | Text | Received (downloaded) live transfer speed, rolling window total, and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-down-text`, `--muted` when zero | `--label-font-size` |
+| `↑` | Text | Sent (uploaded or served) live transfer speed, rolling window total, and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-up-text`, `--muted` when zero | `--label-font-size` |
 | `▾` | Text | A table column’s menu, to sort, filter, or hide it, after its header’s label | `builtin_plugins/table/table-view.js` | The header’s, `--text` on hover | The header’s |
 | `REMOVE_GLYPH`, Lucide `x` | Plugin | Removes a table’s filter, at the end of its chip | `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `ACTIVITY_REMOVE_GLYPH`, Lucide `x` | Plugin | Removes an Activity tab’s active contributor filter, at the end of its chip | `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |

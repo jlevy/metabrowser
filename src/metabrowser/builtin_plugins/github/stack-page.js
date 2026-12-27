@@ -2761,8 +2761,21 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  function isOffline() {
+    const win =
+      /** @type {{ navigator?: { onLine?: boolean }, __mbManualOffline?: boolean } | undefined} */ (
+        typeof window !== "undefined" ? window : undefined
+      );
+    const nav = win?.navigator ?? globalThis.navigator;
+    return (
+      nav?.onLine === false ||
+      win?.__mbManualOffline === true ||
+      /** @type {{ __mbManualOffline?: boolean }} */ (globalThis).__mbManualOffline === true
+    );
+  }
+
   function paintHeader() {
-    const offline = globalThis.navigator?.onLine === false;
+    const offline = isOffline();
     const rawNotices = statusNotices(envelope, shown, error, failed);
     // Tier 1: while offline with a rendered stack comparison already visible, suppress
     // noisy inline network/fetch banners and let Cloud Status (`github-stack`) hold them.
@@ -2788,12 +2801,7 @@ export function mountStackPage(container, ctx, mb) {
     paintLabels(model);
     paintStatus(
       model.status,
-      stackUpdating(
-        envelope,
-        shown,
-        failed,
-        globalThis.navigator?.onLine !== false && activityConfirmed && error === null,
-      ),
+      stackUpdating(envelope, shown, failed, !offline && activityConfirmed && error === null),
     );
     paintSummaryWait(model.comparison);
     paintSize();
@@ -3866,7 +3874,7 @@ export function mountStackPage(container, ctx, mb) {
       });
     }
     const lastOkAt = envelope?.fetched_at ?? null;
-    if (globalThis.navigator?.onLine === false) {
+    if (isOffline()) {
       return Object.freeze({
         id: "github-stack",
         level: "offline",
@@ -3920,9 +3928,7 @@ export function mountStackPage(container, ctx, mb) {
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () =>
-        window.navigator?.onLine !== false &&
-        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      isOnline: () => !isOffline(),
       since: () => shown.drawn?.key ?? null,
       render(model) {
         applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
@@ -3969,14 +3975,7 @@ export function mountStackPage(container, ctx, mb) {
           docsFor = "";
         }
         void resumed.then(() => {
-          if (
-            !listening.signal.aborted &&
-            globalThis.navigator?.onLine !== false &&
-            /** @type {{ __mbManualOffline?: boolean }} */ (globalThis).__mbManualOffline !==
-              true &&
-            activityConfirmed &&
-            error === null
-          ) {
+          if (!listening.signal.aborted && !isOffline() && activityConfirmed && error === null) {
             paintHeader();
             void paintBody();
           }
@@ -3988,10 +3987,7 @@ export function mountStackPage(container, ctx, mb) {
     window.addEventListener?.(
       type,
       () => {
-        handleStackConnectivity(
-          type === "online" &&
-            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
-        );
+        handleStackConnectivity(type === "online" && !isOffline());
       },
       { signal: listening.signal },
     );
@@ -3999,10 +3995,7 @@ export function mountStackPage(container, ctx, mb) {
   window.addEventListener?.(
     "metabrowser:connectivity",
     () => {
-      handleStackConnectivity(
-        window.navigator?.onLine !== false &&
-          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
-      );
+      handleStackConnectivity(!isOffline());
     },
     { signal: listening.signal },
   );

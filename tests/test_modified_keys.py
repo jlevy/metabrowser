@@ -134,6 +134,12 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
     ),
     "static/health-status.js": (
         Listener(
+            "the full activity-log overlay tab bar's arrows, Home, and End",
+            _GUARD,
+            via=("onFullBarKeydown", "handleTabBarKeydown"),
+            checks=("tests/dom/health-status-session.js",),
+        ),
+        Listener(
             "Escape closing the full activity-log overlay",
             _GUARD,
             via=("onKeydown",),
@@ -142,7 +148,7 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
         Listener(
             "the Cloud Status popover tab bar's arrows, Home, and End",
             _GUARD,
-            via=("onTabBarKeydown",),
+            via=("onTabBarKeydown", "handleTabBarKeydown"),
             checks=("tests/dom/health-status-session.js",),
         ),
     ),

@@ -665,6 +665,9 @@ class CheckoutStore:
             return None
         session = self.session
         if session is not None:
+            sync = getattr(session, "_sync_connectivity", None)
+            if callable(sync):
+                sync()
             return {
                 "state": "ready",
                 "reason": None,

@@ -316,6 +316,9 @@ export function describeFolderGitHubState(snapshot, options) {
             refreshing: false,
           });
         }
+        // Keep rate_limit quiet whenever cached GitHub data is present, while
+        // still explaining why absent GitHub data (or Contributors without
+        // GitHub identities) is missing (pinned in test_refresh_hold_notices.py).
         if (!notice.show && !hasCachedData) {
           notice = Object.freeze({
             show: true,
@@ -416,11 +419,9 @@ export function createFolderHealthReporter(mb, partId) {
       return;
     }
     lastSig = sig;
-    if (unregister) {
-      unregister();
-      unregister = null;
-    }
+    const prevUnregister = unregister;
     unregister = register(partId, () => payload);
+    prevUnregister?.();
   }
 
   function dispose() {

@@ -9863,7 +9863,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   color: var(--text);
 }
 
-/* Status-colored horizontally mirrored Cloud icon (replaces a separate status dot).
+/* Status-colored sculpted 3-puff Cloud icon (replaces a separate status dot).
    Distinct by BOTH color and shape/fill/stroke/slash across all 5 states, >= 4.5:1
    contrast against --bg, --sidebar-bg/--header-bg, and --hover-bg in both themes:
      - online: solid green cloud
@@ -10038,7 +10038,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex: none;
 }
 /* ONLY the popover's separated live accumulating bar animates height upward within the
-   current 1 s bucket; rollover frames snap cleanly so no ghost bar lingers. */
+   current ACTIVITY_BUCKET_S bucket; rollover frames snap cleanly so no ghost bar lingers. */
 .nav-network-bar-live {
   transition: height 140ms ease-out;
 }

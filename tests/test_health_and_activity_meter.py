@@ -671,7 +671,12 @@ def test_r9_github_probes_and_provider_health_summary(
     gh_status.forget_github_status()
 
     async def scenario() -> None:
-        coord = ConnectivityCoordinator(manual_offline=False)
+        clock_s = [1_766_620_800.0]
+        coord = ConnectivityCoordinator(
+            manual_offline=False,
+            wall_time=lambda: clock_s[0],
+            monotonic=lambda: clock_s[0],
+        )
         refresh_coord = RefreshCoordinator()
         repo = ListedRepository(home=tmp_path, slug="octo-demo", owner="octo", repo="demo")
         served_set = ServedPulls(repo)
@@ -710,7 +715,9 @@ def test_r9_github_probes_and_provider_health_summary(
             assert summary_offline["level"] == "offline"
             assert summary_offline["consecutive_failures"] >= 1
 
-            # ListProbe failure also records telemetry and updates ConnectivityCoordinator.
+            # Advance past the initial offline backoff so ListProbe gets the half-open canary,
+            # fails with rate_limited, records telemetry, and updates ConnectivityCoordinator.
+            clock_s[0] += 10.0
             lp = pull_list_probe.list_probe(refresh_coord, repo.source)
 
             async def fail_list_ask(*_args: Any, **_kwargs: Any) -> Any:
@@ -799,6 +806,250 @@ def test_checkout_store_pre_adoption_states_in_health(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+# ── Review A regressions (A2, A6, A12) ───────────────────────────
+
+
+def test_github_provider_ignores_expired_pull_rate_limit_and_keeps_latest_future_reset(
+    tmp_path: Path,
+) -> None:
+    """A2: An expired ``pull.last["reset_at"]`` must not latch GitHub health to ``degraded``."""
+    gh_budget.forget()
+    gh_status.forget_github_status()
+
+    async def scenario() -> None:
+        coord = ConnectivityCoordinator(manual_offline=False)
+        refresh_coord = RefreshCoordinator()
+        repo = ListedRepository(home=tmp_path, slug="octo-demo", owner="octo", repo="demo")
+        served_set = ServedPulls(repo)
+        now = datetime.now(UTC)
+        past_reset = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expired_pull = ServedPull(published=repo, number=1, fetched_at="2026-12-25T00:00:00Z")
+        expired_pull.last = {
+            "outcome": "rate_limited",
+            "message": "GitHub API rate limit exceeded",
+            "at": past_reset,
+            "reset_at": past_reset,
+        }
+        served_set._keep(expired_pull)  # pyright: ignore[reportPrivateUsage]
+
+        mirror = _FakeMirror(fail_probe=False)
+        mirror_sess = MirrorSession(
+            cast(Any, mirror),
+            refresh_coord,
+            connectivity=coord,
+            pull_requests=served_set,
+        )
+        provider = GithubProvider()
+        fake_app = SimpleNamespace(
+            state=SimpleNamespace(
+                connectivity=coord,
+                source_mirror=mirror_sess,
+                refresh_jobs=refresh_coord,
+                checkout_store=None,
+            )
+        )
+        ctx = ProviderHealthContext(
+            app=fake_app,
+            connectivity=coord,
+            mode="mirror",
+            repository_url="https://github.com/octo/demo",
+        )
+        summary_expired = provider.health_summary(ctx)
+        assert summary_expired is not None
+        assert summary_expired["level"] == "online"
+        assert summary_expired["reset_at"] is None
+
+        # When multiple held pulls carry future reset_at stamps, keep the latest future one.
+        soon_reset = (now + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        later_reset = (now + timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pull_soon = ServedPull(published=repo, number=2, fetched_at="2026-12-25T00:00:00Z")
+        pull_soon.last = {
+            "outcome": "rate_limited",
+            "message": "GitHub API rate limit exceeded",
+            "at": past_reset,
+            "reset_at": soon_reset,
+        }
+        pull_later = ServedPull(published=repo, number=3, fetched_at="2026-12-25T00:00:00Z")
+        pull_later.last = {
+            "outcome": "rate_limited",
+            "message": "GitHub API rate limit exceeded",
+            "at": past_reset,
+            "reset_at": later_reset,
+        }
+        served_set._keep(pull_soon)  # pyright: ignore[reportPrivateUsage]
+        served_set._keep(pull_later)  # pyright: ignore[reportPrivateUsage]
+
+        summary_future = provider.health_summary(ctx)
+        assert summary_future is not None
+        assert summary_future["level"] == "degraded"
+        assert summary_future["reset_at"] == later_reset
+        await refresh_coord.aclose()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        gh_budget.forget()
+        gh_status.forget_github_status()
+
+
+def test_mirror_and_checkout_store_clear_degraded_outcome_and_sync_adopted_session_on_recovery(
+    tmp_path: Path,
+) -> None:
+    """A6: Degraded refresh outcomes clear after recovery/healthy probe, and
+    ``CheckoutStore.health_snapshot()`` syncs its adopted session's connectivity epoch.
+    """
+
+    class _DegradedMirror(_FakeMirror):
+        async def recorded_freshness(self) -> RecordedFreshness:
+            return RecordedFreshness(
+                last_fetch_at="2026-12-25T08:00:00Z",
+                last_operation="refresh",
+                last_outcome="server_error",
+                last_outcome_at="2026-12-25T09:00:00Z",
+            )
+
+    async def scenario() -> None:
+        wall = [datetime(2026, 12, 25, 9, 1, 0, tzinfo=UTC).timestamp()]
+        mono = [100.0]
+        coord = ConnectivityCoordinator(
+            manual_offline=False,
+            monotonic=lambda: mono[0],
+            wall_time=lambda: wall[0],
+        )
+        refresh_coord = RefreshCoordinator()
+        mirror = _DegradedMirror(fail_probe=False)
+        session = MirrorSession(cast(Any, mirror), refresh_coord, connectivity=coord)
+        session._recorded = await mirror.recorded_freshness()  # pyright: ignore[reportPrivateUsage]
+        try:
+            # Before recovery, server_error surfaces as degraded.
+            fake_mirror_app = SimpleNamespace(
+                state=SimpleNamespace(
+                    connectivity=coord,
+                    source_mirror=session,
+                    refresh_jobs=refresh_coord,
+                    checkout_store=None,
+                    inventory_runtime=None,
+                )
+            )
+            before = await health_payload(fake_mirror_app)
+            mirror_before = next(s for s in before["subsystems"] if s["id"] == "mirror")
+            assert mirror_before["level"] == "degraded"
+            assert mirror_before["consecutive_failures"] == 1
+
+            # Trigger failures then recover at 09:05 -> mirror clears degraded outcome & failures.
+            coord.record_failure("github.com", "connect_timeout")
+            session._consecutive_failures = 3  # pyright: ignore[reportPrivateUsage]
+            session.last_probe_outcome = "failed"
+            session.last_probe_at = "2026-12-25T09:01:00Z"
+            wall[0] = datetime(2026, 12, 25, 9, 5, 0, tzinfo=UTC).timestamp()
+            mono[0] = 340.0
+            coord.record_success("github.com")
+
+            after = await health_payload(fake_mirror_app)
+            mirror_after = next(s for s in after["subsystems"] if s["id"] == "mirror")
+            assert mirror_after["level"] == "online"
+            assert mirror_after["consecutive_failures"] == 0
+
+            # Now test CheckoutStore adopting a session with stale failure counters before recovery.
+            session2 = MirrorSession(cast(Any, mirror), refresh_coord, connectivity=coord)
+            session2._recorded = await mirror.recorded_freshness()  # pyright: ignore[reportPrivateUsage]
+            session2._consecutive_failures = 3  # pyright: ignore[reportPrivateUsage]
+            session2.last_probe_outcome = "failed"
+            session2.last_probe_at = "2026-12-25T09:04:00Z"
+            store = CheckoutStore(tmp_path, refresh_coord, serving=True, connectivity=coord)
+            store._opened = True  # pyright: ignore[reportPrivateUsage]
+            cast(Any, store)._origin = SimpleNamespace(
+                source=None,
+                home=None,
+                address="https://github.com/octo/demo",
+                absent=None,
+            )
+            store.session = session2
+
+            # Advance connectivity epoch via failure -> recovery at 09:10 without touching session2.
+            coord.record_failure("github.com", "connect_timeout")
+            wall[0] = datetime(2026, 12, 25, 9, 10, 0, tzinfo=UTC).timestamp()
+            mono[0] = 640.0
+            coord.record_success("github.com")
+
+            snap = store.health_snapshot()
+            assert snap is not None
+            assert snap["consecutive_failures"] == 0
+
+            fake_checkout_app = SimpleNamespace(
+                state=SimpleNamespace(
+                    connectivity=coord,
+                    source_mirror=None,
+                    refresh_jobs=refresh_coord,
+                    checkout_store=store,
+                    inventory_runtime=None,
+                )
+            )
+            checkout_health = await health_payload(fake_checkout_app)
+            cs_row = next(s for s in checkout_health["subsystems"] if s["id"] == "checkout_store")
+            assert cs_row["level"] == "online"
+            assert cs_row["consecutive_failures"] == 0
+        finally:
+            await refresh_coord.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_live_event_log_views_do_not_fall_back_to_prior_segment_when_served_logging_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A12: When a served process turns logging off, live views do not show an earlier server's
+    segment unless explicitly requested via ``?file=``, while one-shot CLI still falls back.
+    """
+    from metabrowser import event_log_route
+
+    state, directory = _state_dir(tmp_path)
+    prior_name = "events-20261119T210201Z-p4242-000.jsonl"
+    fixture = REPO_ROOT / "tests" / "fixtures" / "event-log" / prior_name
+    home.write_private_file_atomic(
+        state, f"{event_log.EVENTS_DIRECTORY}/{prior_name}", fixture.read_bytes()
+    )
+
+    # Served mode with logging turned off -> no fallback to prior server's file.
+    monkeypatch.setattr(
+        event_log,
+        "_state",
+        event_log._ProcessState(  # pyright: ignore[reportPrivateUsage]
+            role="served",
+            policy="disabled",
+            policy_source="environment",
+            off_reason="METABROWSER_EVENT_LOG turns it off",
+        ),
+    )
+    status_off, body_off = event_log_route.read_live_view(
+        "timeline", {}, state=state, directory=directory
+    )
+    assert status_off == 200
+    assert body_off["file"] is None
+    assert body_off["rows"] == []
+
+    # Explicit `?file=` still inspects that file even when served logging is off.
+    status_explicit, body_explicit = event_log_route.read_live_view(
+        "timeline", {"file": prior_name}, state=state, directory=directory
+    )
+    assert status_explicit == 200
+    assert body_explicit["file"] == prior_name
+    assert len(body_explicit["rows"]) > 0
+
+    # One-shot mode (`metab api`) still falls back to the latest segment on disk.
+    monkeypatch.setattr(
+        event_log,
+        "_state",
+        event_log._ProcessState(role="one_shot"),  # pyright: ignore[reportPrivateUsage]
+    )
+    status_oneshot, body_oneshot = event_log_route.read_live_view(
+        "timeline", {}, state=state, directory=directory
+    )
+    assert status_oneshot == 200
+    assert body_oneshot["file"] == prior_name
+    assert len(body_oneshot["rows"]) > 0
+
+
 # ── SSR #nav-network-btn markup & shell-tools ordering ───────────
 
 
@@ -817,7 +1068,7 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
     idx_settings = html.index('id="settings-control"')
     assert idx_network < idx_refresh < idx_settings
 
-    # Exact SSR attributes, meter on the left + mirrored CLOUD_SVG on the right, 12 meter spans
+    # Exact SSR attributes, meter on the left + sculpted CLOUD_SVG on the right, 12 meter spans
     btn_match = re.search(r'<button[^>]*id="nav-network-btn"[^>]*>.*?</button>', html, re.DOTALL)
     assert btn_match is not None
     btn_html = btn_match.group(0)

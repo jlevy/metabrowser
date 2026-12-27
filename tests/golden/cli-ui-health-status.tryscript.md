@@ -18,17 +18,18 @@ internet access keeps the status online as long as Plane A is healthy.
 
 The calm 12-bar completed-history header thumbnail (left of the sculpted 3-puff cumulus
 status-colored Cloud icon, with no live bar or divider) and full-width 24-bar popover
-meter (default 2 s buckets: 23 gliding history bars plus 1 unboxed regular live bar
-separated by a clean gap) drive a phase-locked leftward conveyor
+meter (configured via `ACTIVITY_BUCKET_S`: 23 gliding history bars plus 1 unboxed
+regular live bar separated by a clean gap) drive a phase-locked leftward conveyor
 (`createActivityConveyor`) with stacked Local, Remote API, and Error bars, a 3-swatch
-legend paired with a fixed-width active/idle pill below the bars, explicit 60 s totals
-with color-coded received (`↓`) and sent (`↑`) bandwidth, an offline palette shift,
-constant height across tab switches, and 0% idle CPU. Hover tooltips are pointer-only
-and never update while open.
-Clicking the button lazily loads the `event-log` plugin’s live minibrowser
-(`GET /api/event-log/view/{errors|timeline|kinds|slowest}`), wires menu dismissal
-through `metabrowser.menus.dismissible`, supports the `GitHub API` tab and full-viewport
-log overlay, and integrates offline Refresh probes in `static/refresh-plan.js`.
+legend paired with a fixed-width active/idle pill below the bars, rolling totals
+(`ACTIVITY_WINDOW_S`) and live transfer speeds (`ACTIVITY_RATE_WINDOW_S`) with
+color-coded received (`↓`) and sent (`↑`) bandwidth, an offline palette shift, constant
+height across tab switches, and 0% idle CPU. Hover tooltips are pointer-only and never
+update while open. Clicking the button lazily loads the `event-log` plugin’s live
+minibrowser (`GET /api/event-log/view/{timeline|errors|kinds|slowest}`), wires menu
+dismissal through `metabrowser.menus.dismissible`, supports the `GitHub API` tab and
+full-viewport log overlay, and integrates offline Refresh probes in
+`static/refresh-plan.js`.
 
 `tests/test_health_status_session.py` holds the transcript to its invariants.
 
@@ -675,8 +676,8 @@ $ node tests/dom/health-status-session.js
           "params": {
             "kind": "probe",
             "order": "newest",
-            "filter": "all",
-            "limit": "40"
+            "limit": "40",
+            "filter": "all"
           }
         }
       ],
@@ -696,7 +697,94 @@ $ node tests/dom/health-status-session.js
         "unchangedRowDomReused": true,
         "runningToneBefore": "unfinished",
         "runningToneAfter": "ok"
+      },
+      "paginationCheck": {
+        "rootCountBeforeRefresh": 60,
+        "totalRowsAfterSilentRefresh": 105,
+        "silentRefreshLimits": [
+          {
+            "parent": null,
+            "limit": "60"
+          },
+          {
+            "parent": "1:1",
+            "limit": "45"
+          }
+        ]
       }
+    },
+    {
+      "step": "SSE health.update merges delta without clobbering snapshot and idle 304 avoids redundant emissions",
+      "idle304": {
+        "emits": 0,
+        "slotAfterSameSlot304": {
+          "headSlot": 200,
+          "slotOffsetMs": 350
+        },
+        "slotAfterRolloverIdle304": {
+          "headSlot": 201,
+          "slotOffsetMs": 50
+        }
+      },
+      "sseDeltaImmediate": {
+        "mode": "checkout",
+        "level": "offline",
+        "cause": "connect_timeout",
+        "recoveryEpoch": 1,
+        "buckets": [
+          [
+            0,
+            0,
+            3,
+            256,
+            1024
+          ]
+        ],
+        "eventLogDirectory": "~/.local/state/metabrowser/events",
+        "subsystemIds": [
+          "watcher"
+        ]
+      },
+      "sseRequests": [
+        {
+          "method": "GET",
+          "url": "/api/health",
+          "ifNoneMatch": null
+        },
+        {
+          "method": "GET",
+          "url": "/api/health",
+          "ifNoneMatch": null
+        }
+      ]
+    },
+    {
+      "step": "openFullLogsOverlay tracks tab selection during lazy load and supports tablist keyboard navigation",
+      "fullEvents": [
+        {
+          "action": "mount",
+          "view": "kinds"
+        },
+        {
+          "action": "setView",
+          "view": "latency"
+        },
+        {
+          "action": "setView",
+          "view": "timeline"
+        },
+        {
+          "action": "setView",
+          "view": "latency"
+        },
+        {
+          "action": "setView",
+          "view": "kinds"
+        }
+      ],
+      "selectedAfterKeys": [
+        "By kind"
+      ]
     }
   ]
 }

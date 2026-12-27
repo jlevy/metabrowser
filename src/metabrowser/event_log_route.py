@@ -794,7 +794,11 @@ def read_live_view(
     files = event_log.list_files(directory)
     listed = {f.name for f in files}
     current = writing_name if writing_name in listed else None
-    chosen = requested_file or current or (files[0].name if files else None)
+    # In served mode with logging turned off or unavailable, never fall back to an earlier
+    # server's segment on disk unless explicitly asked via `?file=`; one-shot `metab api`
+    # continues inspecting the latest segment on disk.
+    fallback = files[0].name if files and health.role == "one_shot" else None
+    chosen = requested_file or current or fallback
 
     data = b""
     if chosen is not None:

@@ -2427,8 +2427,8 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: on-demand
-    meaning: Received (downloaded) 30 s total and per-bucket byte volume prefix in the
-      Cloud Status activity meter summary and bar tooltips
+    meaning: Received (downloaded) live transfer speed, rolling window total, and per-bucket
+      byte volume prefix in the Cloud Status activity meter summary and bar tooltips
     defined_in:
     - static/health-status.js
     ink: '`--meter-bw-down-text`, `--muted` when zero'
@@ -2440,8 +2440,9 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: on-demand
-    meaning: Sent (uploaded or served) 30 s total and per-bucket byte volume prefix in the
-      Cloud Status activity meter summary and bar tooltips
+    meaning: Sent (uploaded or served) live transfer speed, rolling window total, and
+      per-bucket byte volume prefix in the Cloud Status activity meter summary and bar
+      tooltips
     defined_in:
     - static/health-status.js
     ink: '`--meter-bw-up-text`, `--muted` when zero'

@@ -153,22 +153,25 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   HTTP transport outcomes directly, and consume SSE `health.update` frames whenever
   `/api/events` is active.
 - Render `#nav-network-btn` beside `#nav-refresh` (and before `#settings-control`) with
-  Lucide `cloud` and `cloud-off` glyphs (`src/metabrowser/shell_glyphs.py`), non-color
-  `.nav-network-state-dot` shapes using WCAG-verified OKLCH status tokens
-  (`--status-success-text`, `--status-warning-text`, `--status-error-text`, and
-  `--muted`) with `forced-colors: active` mapping, and a MenuMeters-style activity meter
-  (`HEADER_BAR_COUNT` micro-bars in `#nav-network-btn` and `POPOVER_BAR_COUNT` wide bars
-  in `#network-status-panel`, `static/health-status.js`) backed by the memory-only
-  `ActivityMeter` rolling ring buffer (`ACTIVITY_WINDOW_S` and `ACTIVITY_BUCKET_S` in
+  the sculpted 3-puff `CLOUD_SVG` glyph (`src/metabrowser/shell_glyphs.py`), encoding
+  all five connectivity states by both color and shape/fill/stroke/slash using
+  WCAG-verified OKLCH status tokens (`--status-success-text`, `--status-warning-text`,
+  `--status-error-text`, and `--muted`) with `forced-colors: active` mapping, and a
+  MenuMeters-style activity meter (`HEADER_BAR_COUNT` micro-bars in `#nav-network-btn`
+  and `POPOVER_BAR_COUNT` wide bars in `#network-status-panel`,
+  `static/health-status.js`) backed by the memory-only `ActivityMeter` rolling ring
+  buffer (`ACTIVITY_WINDOW_S`, `ACTIVITY_BUCKET_S`, and `ACTIVITY_RATE_WINDOW_S` in
   `src/metabrowser/event_log.py`).
 - Clicking `#nav-network-btn` opens the body-portaled, dismissible, scrollable
-  `#network-status-panel` popover with **Check now** and **Work offline**
+  `#network-status-panel` popover with the **Work offline** toggle
   (`POST /api/source/connectivity`), per-subsystem health rows (including early
   `mb.objects.registerHealthProvider` registrations queued before `shell-tools` mounts),
   an embedded live JSONL event-log minibrowser lazily mounted via `mountLiveMinibrowser`
   (`src/metabrowser/builtin_plugins/event_log/index.js`) over
-  `GET /api/event-log/view/{errors,timeline,kinds,slowest}` (with `NETWORK_KINDS`
-  filtering in `src/metabrowser/event_log_views.py` and the published record schema
+  `GET /api/event-log/view/{timeline,errors,kinds,slowest}` (with `filter_network` and
+  `ALWAYS_NETWORK_KINDS` filtering in `src/metabrowser/event_log_views.py`, shared
+  `is_network_subprocess` / `is_network_job` classification in
+  `src/metabrowser/event_log.py`, and the published record schema
   `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`), a GitHub API
   summary tab (`GET /api/plugin/github/gh-requests`), and an **Open full logs** overlay.
   Keep every `.tip-detail` line within `MAX_SENTENCES` (`tests/test_reader_messages.py`)
@@ -265,7 +268,7 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   `mode`, `connectivity`, `subsystems`, `activity`, `event_log`) backed by
   `RepositoryProvider.health_summary` and `CheckoutStore` state, `health.update` SSE
   frames when `/api/events` is active, and live server event-log views (with
-  `filter=network` scoping via `NETWORK_KINDS`) conforming to
+  `filter=network` scoping via `filter_network` / `ALWAYS_NETWORK_KINDS`) conforming to
   `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`. Registered in
   `arch-parity-registry.md` with goldens.
 - `GET /api/plugin/github/pull-timeline` +
@@ -345,12 +348,13 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   parity rows and tryscript goldens (`cli-api-health.tryscript.md`).
 - [x] Implement strict-TS `src/metabrowser/static/health-status.js` in `shell-tools`
   (zero eager startup bytes), `mb.objects.registerHealthProvider`, `#nav-network-btn`
-  with Lucide `cloud` and `cloud-off` icons, non-color `.nav-network-state-dot` shapes
-  with WCAG-verified `--status-*-text` and `--muted` tokens plus `forced-colors` rules,
-  MenuMeters activity meter (`HEADER_BAR_COUNT` and `POPOVER_BAR_COUNT`), body-portaled
-  scrollable `#network-status-panel` popover embedding `mountLiveMinibrowser` and GitHub
-  API telemetry, `shell.health-status` parity row and golden, and headless Chrome E2E
-  verification (`tests/test_connectivity_chrome.py`).
+  with the sculpted 3-puff `CLOUD_SVG` encoding all five states by color and
+  shape/fill/stroke/slash with WCAG-verified `--status-*-text` and `--muted` tokens plus
+  `forced-colors` rules, MenuMeters activity meter (`HEADER_BAR_COUNT` and
+  `POPOVER_BAR_COUNT`), body-portaled scrollable `#network-status-panel` popover
+  embedding `mountLiveMinibrowser` and GitHub API telemetry, `shell.health-status`
+  parity row and golden, and headless Chrome E2E verification
+  (`tests/test_connectivity_chrome.py`).
 - [x] Apply the Two-Tier Error UX Grammar (`mb-1ytj`): retire the five fragmented inline
   `Details` and late-wait DOM injections across `plugin-sdk-views.js`, `pull-page.js`,
   `stack-page.js`, and `source-freshness.js`; adopt `mb.renderInlineNotice` for Tier 2

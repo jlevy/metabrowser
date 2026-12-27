@@ -185,7 +185,7 @@ try {
   await frames();
   step("scenario-1-loaded");
 
-  // Trigger one real local API fetch + poll and wait for a completed 2 s bucket to enter
+  // Trigger one real local API fetch + poll and wait for a completed 5 s bucket to enter
   // the calm header history tape so MenuMeters glides smoothly leftward.
   await evaluate(`(async () => {
     await fetch("/api/identity", { headers: { accept: "application/json" } });
@@ -196,7 +196,7 @@ try {
     const bars = [...document.querySelectorAll("#nav-network-btn .nav-network-tape .nav-network-bar")];
     return bars.some((bar) => (bar.dataset.kind || "idle") !== "idle");
   })()`,
-    5000,
+    10000,
   );
   await frames();
 

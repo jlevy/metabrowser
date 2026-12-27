@@ -352,7 +352,8 @@ def _span_bytes(category: ActivityCategory, attrs: Mapping[str, Any]) -> tuple[i
 
 
 class ActivityMeter:
-    """In-memory 30 s rolling bucket counter for upstream and local server activity.
+    """In-memory rolling bucket counter (:data:`ACTIVITY_WINDOW_S` / :data:`ACTIVITY_BUCKET_S`)
+    for upstream and local server activity.
 
     Uses a Tier 5 leaf :class:`threading.Lock` (never held across ``await`` or I/O),
     performs zero disk writes, and stays active even when ``METABROWSER_EVENT_LOG=0``.
@@ -436,7 +437,7 @@ class ActivityMeter:
         bytes_in: int = 0,
         bytes_out: int = 0,
     ) -> None:
-        """Complete an in-flight operation and increment the current second's bucket."""
+        """Complete an in-flight operation and increment the current :data:`ACTIVITY_BUCKET_S` bucket."""
 
         with self._lock:
             entry = self._in_flight.pop(token, None)
@@ -513,13 +514,13 @@ _activity_meter: ActivityMeter = ActivityMeter()
 
 
 def activity_snapshot() -> dict[str, Any]:
-    """Current 30 s rolling activity snapshot from the process-wide :class:`ActivityMeter`."""
+    """Current rolling activity snapshot from the process-wide :class:`ActivityMeter`."""
 
     return _activity_meter.snapshot()
 
 
 def activity_snapshot_with_clock() -> tuple[dict[str, Any], int, int]:
-    """Current 30 s rolling activity snapshot plus ``(head_slot, slot_offset_ms)``."""
+    """Current rolling activity snapshot plus ``(head_slot, slot_offset_ms)``."""
 
     return _activity_meter.snapshot_with_clock()
 

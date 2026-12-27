@@ -1774,6 +1774,119 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     globalThis.document = prevDoc;
   }
 
+  // A3: Verify silentRefresh preserves extra root rows loaded via "Load more" (> liveLimit 40)
+  //     and extra child rows under an expanded parent span.
+  let paginationCheck = null;
+  {
+    const pageDoc = createTestDocument();
+    const prevPageDoc = globalThis.document;
+    globalThis.document = pageDoc;
+    const pageRequests = [];
+    const makeRow = (id, parent = null, children = 0) => ({
+      type: "span",
+      key: id,
+      kind: "subprocess",
+      name: `gh api ${id}`,
+      start_ms: 100,
+      dur_ms: 20,
+      elapsed_ms: 20,
+      outcome: "ok",
+      state: "ended",
+      client: null,
+      pid: 1,
+      span: Number(id.split(":")[1]),
+      parent,
+      attrs: {},
+      children,
+      below: children,
+      matched: true,
+    });
+    const rootRows60 = Array.from({ length: 60 }, (_, idx) =>
+      makeRow(`1:${idx + 1}`, null, idx === 0 ? 45 : 0),
+    );
+    const childRows45 = Array.from({ length: 45 }, (_, idx) => makeRow(`1:${100 + idx}`, 1, 0));
+    try {
+      const views = await import(pathToFileURL(eventLogViewsFile).href);
+      const host = pageDoc.createElement("div");
+      const sdk = {
+        formatInteger: (n) => String(n),
+        icons: { toggle: "<svg></svg>" },
+        createLoadingProgress: (_mode, label) => {
+          const el = pageDoc.createElement("div");
+          el.textContent = label;
+          return el;
+        },
+        navigation: { open: async () => {} },
+      };
+      const handle = views.createLiveMinibrowser(
+        host,
+        {
+          view: "timeline",
+          filter: "all",
+          limit: 40,
+          readLiveView: async (route, params) => {
+            pageRequests.push({ route, params });
+            const offset = Number(params.offset ?? 0);
+            const limit = Number(params.limit ?? 40);
+            const pool = params.parent ? childRows45 : rootRows60;
+            const slice = pool.slice(offset, offset + limit);
+            return {
+              log: {
+                records: pool.length,
+                spans: pool.length,
+                unfinished: 0,
+                extent_ms: 500,
+                kinds: ["subprocess"],
+                outcomes: ["ok"],
+                edges_ms: [10, 100],
+              },
+              rows: slice,
+              total: pool.length,
+              offset,
+              limit,
+              has_more: offset + slice.length < pool.length,
+              max_limit: 200,
+            };
+          },
+        },
+        sdk,
+      );
+      await settle();
+      // Load second page at root (40 + 20 = 60 held rows).
+      const rootMoreBtn = host.querySelector(".event-log-more");
+      assert.ok(rootMoreBtn, "root Load more button present");
+      rootMoreBtn.click();
+      await settle();
+      const rootCountBeforeRefresh = host.querySelectorAll(".event-log-row").length;
+
+      // Expand parent 1:1 (which holds 45 children) and load its second child page.
+      const toggleBtn = host.querySelector('[data-key="1:1"] .event-log-row-head');
+      assert.ok(toggleBtn, "parent toggle button present");
+      toggleBtn.click();
+      await settle();
+      const childMoreBtn = host.querySelector(".event-log-more");
+      assert.ok(childMoreBtn, "child Load more button present");
+      childMoreBtn.click();
+      await settle();
+
+      const reqsBeforeSilent = pageRequests.length;
+      handle.refresh();
+      await settle();
+      const silentReqs = pageRequests.slice(reqsBeforeSilent);
+      paginationCheck = {
+        rootCountBeforeRefresh,
+        totalRowsAfterSilentRefresh: host.querySelectorAll(".event-log-row").length,
+        silentRefreshLimits: silentReqs.map((r) => ({
+          parent: r.params.parent ?? null,
+          limit: r.params.limit ?? null,
+        })),
+      };
+      handle.dispose();
+    } finally {
+      globalThis.document = prevPageDoc;
+    }
+  }
+
   return {
     step: "refresh-plan probes connectivity while offline and event-log live minibrowser queries live routes",
     refreshEvents,
@@ -1781,6 +1894,312 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     liveViewChanges,
     liveFilterChanges,
     silentRefreshCheck,
+    paginationCheck,
+  };
+}
+
+async function stepSseHealthUpdateAndIdle304() {
+  const ctx = loadHealthStatus();
+  const api = ctx.MetabrowserHealthStatus;
+
+  // 1. A9: On 304 Not Modified while already reachable and idle, avoid redundant subscriber
+  //    emissions (4x/sec paint storms) while still updating snapshot().activityClock.
+  let idleClockMs = 1000;
+  let idleEmits = 0;
+  const idleResponses = [
+    makeFakeResponse(
+      200,
+      {
+        level: "online",
+        mode: "folder",
+        connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
+        subsystems: [],
+        activity: {
+          bucket_s: 5,
+          rate_window_s: 10,
+          window_s: 120,
+          in_flight: { upstream: 0, local: 0, names: [] },
+          buckets: Array.from({ length: 24 }, () => [0, 0, 0, 0, 0]),
+        },
+        event_log: { state: "recording", summary: "Recording." },
+      },
+      { etag: '"idle-1"', "x-activity-slot": "200", "x-activity-slot-offset-ms": "100" },
+    ),
+    makeFakeResponse(304, null, {
+      etag: '"idle-1"',
+      "x-activity-slot": "200",
+      "x-activity-slot-offset-ms": "350",
+    }),
+    makeFakeResponse(304, null, {
+      etag: '"idle-1"',
+      "x-activity-slot": "201",
+      "x-activity-slot-offset-ms": "50",
+    }),
+  ];
+  const idleMonitor = api.createHealthMonitor({
+    now: () => idleClockMs,
+    fetch: async () => idleResponses.shift() ?? makeFakeResponse(304, null),
+    setTimeout: () => 1,
+    clearTimeout() {},
+    isHidden: () => false,
+    isNavigatorOnline: () => true,
+    subscribeSseState: null,
+    subscribeWindowEvents: () => () => {},
+  });
+  idleMonitor.start();
+  await settle();
+  const unsubIdle = idleMonitor.subscribe(() => {
+    idleEmits += 1;
+  });
+  idleClockMs += 250;
+  await idleMonitor.pollNow();
+  const slotAfterSameSlot304 = idleMonitor.snapshot().activityClock;
+  idleClockMs += 4700;
+  await idleMonitor.pollNow();
+  const slotAfterRolloverIdle304 = idleMonitor.snapshot().activityClock;
+  unsubIdle();
+  idleMonitor.dispose();
+
+  // 2. A1: SSE HealthUpdate delta merges onto existing serverHealth without clobbering
+  //    mode, subsystems, activity.buckets, or event_log.directory, and immediately triggers
+  //    a fresh GET /api/health revalidation with cleared ETag.
+  let sseHandlers = null;
+  const sseRequests = [];
+  let resolveRevalidation = null;
+  let fetchCount = 0;
+  const sseMonitor = api.createHealthMonitor({
+    fetch: async (url, init = {}) => {
+      fetchCount += 1;
+      sseRequests.push({
+        method: init.method ?? "GET",
+        url,
+        ifNoneMatch: init.headers?.["if-none-match"] ?? null,
+      });
+      if (fetchCount === 1) {
+        return makeFakeResponse(
+          200,
+          {
+            level: "online",
+            mode: "checkout",
+            connectivity: {
+              state: "online",
+              cause: null,
+              manual_offline: false,
+              constrained: false,
+              recovery_epoch: 0,
+              hosts: {},
+            },
+            subsystems: [
+              { id: "watcher", level: "online", summary: "Watching folder for changes." },
+            ],
+            activity: {
+              bucket_s: 5,
+              rate_window_s: 10,
+              window_s: 120,
+              in_flight: { upstream: 0, local: 0, names: [] },
+              buckets: [[0, 0, 3, 256, 1024]],
+            },
+            event_log: {
+              state: "recording",
+              summary: "Recording server activity.",
+              directory: "~/.local/state/metabrowser/events",
+            },
+          },
+          { etag: '"chk-1"', "x-activity-slot": "300", "x-activity-slot-offset-ms": "200" },
+        );
+      }
+      return new Promise((resolve) => {
+        resolveRevalidation = () =>
+          resolve(
+            makeFakeResponse(
+              200,
+              {
+                level: "offline",
+                mode: "checkout",
+                connectivity: {
+                  state: "offline",
+                  cause: "connect_timeout",
+                  manual_offline: false,
+                  constrained: false,
+                  recovery_epoch: 1,
+                  hosts: {},
+                },
+                subsystems: [
+                  { id: "watcher", level: "online", summary: "Watching folder for changes." },
+                ],
+                activity: {
+                  bucket_s: 5,
+                  rate_window_s: 10,
+                  window_s: 120,
+                  in_flight: { upstream: 0, local: 0, names: [] },
+                  buckets: [[0, 1, 3, 256, 1024]],
+                },
+                event_log: {
+                  state: "recording",
+                  summary: "Recording server activity.",
+                  directory: "~/.local/state/metabrowser/events",
+                },
+              },
+              { etag: '"chk-2"', "x-activity-slot": "300", "x-activity-slot-offset-ms": "400" },
+            ),
+          );
+      });
+    },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    isHidden: () => false,
+    isNavigatorOnline: () => true,
+    subscribeSseState: null,
+    subscribeWindowEvents: (handlers) => {
+      sseHandlers = handlers;
+      return () => {
+        sseHandlers = null;
+      };
+    },
+  });
+  sseMonitor.start();
+  await settle();
+
+  // Deliver exact HealthUpdate wire frame emitted by events_route.py.
+  sseHandlers.onHealthUpdate({
+    type: "health.update",
+    level: "offline",
+    state: "offline",
+    recovery_epoch: 1,
+    host: "api.github.com",
+    cause: "connect_timeout",
+  });
+  const immediateSnap = sseMonitor.snapshot();
+  const immediate = {
+    mode: immediateSnap.mode,
+    level: immediateSnap.level,
+    cause: immediateSnap.connectivity.cause,
+    recoveryEpoch: immediateSnap.connectivity.recovery_epoch,
+    buckets: immediateSnap.buckets,
+    eventLogDirectory: immediateSnap.eventLog.directory,
+    subsystemIds: immediateSnap.subsystems.map((s) => s.id),
+  };
+  await settle();
+  resolveRevalidation?.();
+  await settle();
+  sseMonitor.dispose();
+
+  return {
+    step: "SSE health.update merges delta without clobbering snapshot and idle 304 avoids redundant emissions",
+    idle304: {
+      emits: idleEmits,
+      slotAfterSameSlot304: {
+        headSlot: slotAfterSameSlot304?.headSlot ?? null,
+        slotOffsetMs: slotAfterSameSlot304?.slotOffsetMs ?? null,
+      },
+      slotAfterRolloverIdle304: {
+        headSlot: slotAfterRolloverIdle304?.headSlot ?? null,
+        slotOffsetMs: slotAfterRolloverIdle304?.slotOffsetMs ?? null,
+      },
+    },
+    sseDeltaImmediate: immediate,
+    sseRequests,
+  };
+}
+
+async function stepFullOverlayTabRaceAndKeys() {
+  const doc = createTestDocument();
+  const button = doc.createElement("button");
+  button.id = "nav-network-btn";
+  button.className = "icon-btn nav-network-btn";
+  const meter = doc.createElement("span");
+  meter.className = "nav-network-meter";
+  const cloudIcon = doc.createElement("span");
+  cloudIcon.className = "nav-network-icon";
+  button.append(meter, cloudIcon);
+  doc.body.append(button);
+
+  const ctx = loadHealthStatus({
+    document: doc,
+    innerWidth: 1024,
+    innerHeight: 768,
+    addEventListener() {},
+    removeEventListener() {},
+    metabrowser: { ownDelegate() {} },
+  });
+  ctx.MetabrowserNetworkStatus?.dispose();
+
+  let resolvePlugin = null;
+  const fullEvents = [];
+  const monitor = ctx.MetabrowserHealthStatus.createHealthMonitor({
+    fetch: async () =>
+      makeFakeResponse(200, {
+        level: "online",
+        mode: "folder",
+        connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
+        subsystems: [],
+        activity: { bucket_s: 5, rate_window_s: 10, window_s: 120, buckets: [[0, 0, 0, 0, 0]] },
+        event_log: { state: "recording", summary: "Recording." },
+      }),
+    setTimeout: () => 1,
+    clearTimeout() {},
+    isHidden: () => false,
+    isNavigatorOnline: () => true,
+    subscribeSseState: null,
+    subscribeWindowEvents: () => () => {},
+  });
+
+  const controller = ctx.MetabrowserHealthStatus.mountNetworkStatusControl({
+    doc,
+    win: ctx,
+    monitor,
+    loadEventLogPlugin: () =>
+      new Promise((resolve) => {
+        resolvePlugin = () =>
+          resolve({
+            mountLiveMinibrowser(_container, options) {
+              fullEvents.push({ action: "mount", view: options?.view });
+              let view = options?.view ?? "timeline";
+              return {
+                refresh() {},
+                setView(nextView) {
+                  view = nextView;
+                  fullEvents.push({ action: "setView", view });
+                },
+                setFilter() {},
+                getView: () => view,
+                getFilter: () => options?.filter ?? "network",
+                dispose() {},
+              };
+            },
+          });
+      }),
+  });
+  await monitor.pollNow();
+  await settle();
+
+  // Open full logs overlay before plugin resolves, click "By kind" tab during load.
+  controller.panel.querySelector(".network-status-full-btn").click();
+  const fullModal = doc.body.querySelector(".network-status-full-modal");
+  const fullBar = fullModal.querySelector('[role="tablist"]');
+  const fullTabButtons = fullBar.querySelectorAll('[role="tab"]');
+  const kindsBtn = fullTabButtons.find((b) => b.textContent === "By kind");
+  kindsBtn.click();
+  resolvePlugin?.();
+  await settle();
+
+  // Keyboard navigation on fullBar: ArrowRight -> Latency, Home -> Timeline, End -> Latency, ArrowLeft -> By kind.
+  fullBar.dispatchEvent({ type: "keydown", key: "ArrowRight" });
+  fullBar.dispatchEvent({ type: "keydown", key: "Home" });
+  fullBar.dispatchEvent({ type: "keydown", key: "End" });
+  fullBar.dispatchEvent({ type: "keydown", key: "ArrowLeft" });
+  const selectedAfterKeys = fullTabButtons
+    .filter((b) => b.getAttribute("aria-selected") === "true")
+    .map((b) => b.textContent);
+
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  controller.dispose();
+  monitor.dispose();
+
+  return {
+    step: "openFullLogsOverlay tracks tab selection during lazy load and supports tablist keyboard navigation",
+    fullEvents,
+    selectedAfterKeys,
   };
 }
 
@@ -1795,6 +2214,8 @@ async function main() {
     await stepHealthMonitor(ctx),
     await stepMountedControl(),
     await stepRefreshOfflineAndLiveMinibrowser(),
+    await stepSseHealthUpdateAndIdle304(),
+    await stepFullOverlayTabRaceAndKeys(),
   ];
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }

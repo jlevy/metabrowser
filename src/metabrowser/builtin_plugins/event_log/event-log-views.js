@@ -1487,11 +1487,16 @@ export function mountEventLogView(container, ctx, mb, view) {
     const generation = mount.generation;
     try {
       if (view === "timeline") {
-        const heldRoot = Math.max(1, timeline.levels.get("")?.rows.length ?? 0);
-        const rootParams = pageParams(createTimeline(order), null, filters, {
-          through: Math.min(heldRoot, maxLimit) - 1,
-          maxLimit,
-        });
+        const defaultLimit =
+          typeof ctx.liveLimit === "number" && Number.isFinite(ctx.liveLimit) && ctx.liveLimit > 0
+            ? Math.floor(ctx.liveLimit)
+            : 40;
+        const heldRoot = timeline.levels.get("")?.rows.length ?? 0;
+        const rootLimit = Math.max(1, Math.min(maxLimit, Math.max(defaultLimit, heldRoot)));
+        const rootParams = {
+          ...pageParams(createTimeline(order), null, filters),
+          limit: String(rootLimit),
+        };
         const openParents = [...timeline.open].filter((key) => {
           const level = timeline.levels.get(key);
           return level !== undefined && level.rows.length > 0;
@@ -1499,14 +1504,12 @@ export function mountEventLogView(container, ctx, mb, view) {
         const refreshedParents = openParents.slice(0, 6);
         const rootPromise = read("timeline", rootParams);
         const childPromises = refreshedParents.map((parentKey) => {
-          const heldChild = Math.max(1, timeline.levels.get(parentKey)?.rows.length ?? 0);
-          return read(
-            "timeline",
-            pageParams(createTimeline(order), parentKey, filters, {
-              through: Math.min(heldChild, maxLimit) - 1,
-              maxLimit,
-            }),
-          );
+          const heldChild = timeline.levels.get(parentKey)?.rows.length ?? 0;
+          const childLimit = Math.max(1, Math.min(maxLimit, Math.max(defaultLimit, heldChild)));
+          return read("timeline", {
+            ...pageParams(createTimeline(order), parentKey, filters),
+            limit: String(childLimit),
+          });
         });
         const [rootAnswer, childResults] = await Promise.all([
           rootPromise,
