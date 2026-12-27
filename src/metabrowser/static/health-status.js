@@ -2846,7 +2846,8 @@
       const vw = typeof win.innerWidth === "number" && win.innerWidth > 0 ? win.innerWidth : 1024;
       const vh = typeof win.innerHeight === "number" && win.innerHeight > 0 ? win.innerHeight : 768;
       const margin = 8;
-      const width = Math.min(540, Math.max(280, vw - margin * 2));
+      const availableWidth = Math.max(0, vw - margin * 2);
+      const width = Math.min(540, availableWidth);
       const top = Math.min(Math.max(margin, rect.bottom + 6), Math.max(margin, vh - 240));
       const preferredLeft = rect.right - width;
       const left = Math.min(Math.max(margin, preferredLeft), Math.max(margin, vw - width - margin));

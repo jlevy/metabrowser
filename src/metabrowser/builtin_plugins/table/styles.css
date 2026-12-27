@@ -105,13 +105,20 @@
   width: 18px;
   height: 18px;
   padding: 0;
+  border: var(--chrome-hover-border-width) solid transparent;
   line-height: 1;
   border-radius: var(--radius-circle);
   color: var(--muted);
   text-decoration: none;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
-.table-chip-remove:hover {
-  background: var(--hover-bg);
+.table-chip-remove:hover,
+.table-chip-remove:focus-visible {
+  background: var(--chrome-hover-bg);
+  border-color: var(--chrome-hover-border);
   color: var(--text);
 }
 .table-chip-remove > svg {
@@ -238,8 +245,7 @@
   padding-top: 6px;
   padding-bottom: 6px;
 }
-.table-sort,
-.table-head-menu {
+.table-sort {
   padding: 0;
   border: 0;
   background: transparent;
@@ -249,9 +255,33 @@
   text-transform: inherit;
   cursor: pointer;
 }
-.table-sort:hover,
-.table-head-menu:hover {
+.table-sort:hover {
   color: var(--text);
+}
+.table-head-menu {
+  padding: 0 3px;
+  border: var(--chrome-hover-border-width) solid transparent;
+  border-radius: var(--chrome-hover-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  margin-inline-start: 4px;
+  opacity: 0;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+.table-head-menu:hover,
+.table-head-menu:focus-visible,
+.table-head-menu[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--chrome-hover-bg);
+  border-color: var(--chrome-hover-border);
 }
 .table-sort:focus-visible,
 .table-head-menu:focus-visible {
@@ -260,10 +290,6 @@
 }
 .table-sort-arrow {
   color: var(--link);
-}
-.table-head-menu {
-  margin-inline-start: 4px;
-  opacity: 0;
 }
 .table-view .data-grid th:hover .table-head-menu,
 .table-head-menu:focus-visible,

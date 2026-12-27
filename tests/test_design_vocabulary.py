@@ -6068,3 +6068,120 @@ def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
     )
     assert "companion-rail-heading" in rail_js
     assert "github-rail-heading" not in rail_js
+
+
+def test_frameless_chrome_triggers_share_one_hover_border_contract() -> None:
+    """Every frameless chrome trigger (icon buttons, nav Home trigger, eyebrow folder crumbs,
+    object-list disclosures, and column-menu triggers) reserves a transparent resting border and
+    raises the shared hover surface, hairline border, and corner radius without shifting layout,
+    and no `.icon-btn` use-site class clobbers its border or corner radius."""
+
+    root = _root_rule(STATIC / "styles.css")
+    for token in (
+        "--chrome-hover-border-width",
+        "--chrome-hover-border",
+        "--chrome-hover-bg",
+        "--chrome-hover-radius",
+    ):
+        assert token in root, f"missing shared chrome hover token {token} on :root"
+
+    shell_rules = _rules_of(STATIC / "styles.css")
+
+    def _merged(sheet: Path, target_class: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for sel, decls in _rules_of(sheet):
+            if target_class in sel and ":" not in sel.replace(":is(", "").replace(":where(", ""):
+                out.update(decls)
+        return out
+
+    # Resting transparent border and shared corner radius on core shell frameless triggers.
+    for selector in (".icon-btn", ".header-path", ".folder-crumb", ".mb-object-disclosure"):
+        rest = _merged(STATIC / "styles.css", selector)
+        assert rest.get("border") == "var(--chrome-hover-border-width) solid transparent", (
+            f"{selector} must reserve a transparent resting border: {rest.get('border')!r}"
+        )
+        assert rest.get("border-radius") == "var(--chrome-hover-radius)", (
+            f"{selector} must share --chrome-hover-radius: {rest.get('border-radius')!r}"
+        )
+
+    # Plugin frameless chrome triggers consume the exact same host tokens.
+    table_css = REPO_ROOT / BUILTIN_PLUGINS / "table" / "styles.css"
+    for selector in (".table-chip-remove", ".table-head-menu"):
+        rest = _merged(table_css, selector)
+        assert rest.get("border") == "var(--chrome-hover-border-width) solid transparent", (
+            f"{selector} must reserve a transparent resting border: {rest.get('border')!r}"
+        )
+
+    # Hover / focus / open popup triggers share --chrome-hover-bg and --chrome-hover-border,
+    # and .icon-btn popup triggers (excluding .nav-collapse-toggle) inherit open-state borders
+    # rather than defining borderless [aria-expanded="true"] overrides.
+    def _surfaced(sheet: Path, predicate: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for sel, decls in _rules_of(sheet):
+            if predicate in sel and ("hover" in sel or "aria-expanded" in sel):
+                out.update(decls)
+        return out
+
+    for predicate in (
+        ".icon-btn:hover",
+        '.icon-btn:not(.nav-collapse-toggle)[aria-expanded="true"]',
+        '.settings-toggle[aria-expanded="true"] .settings-btn',
+        ".header-path",
+        ".folder-crumb",
+        ".mb-object-disclosure",
+    ):
+        decls = _surfaced(STATIC / "styles.css", predicate)
+        assert decls.get("background") == "var(--chrome-hover-bg)", (
+            f"{predicate} must raise --chrome-hover-bg: {decls}"
+        )
+        assert decls.get("border-color") == "var(--chrome-hover-border)", (
+            f"{predicate} must raise --chrome-hover-border: {decls}"
+        )
+
+    for predicate in (
+        ".table-chip-remove:hover",
+        ".table-head-menu:hover",
+        '.table-head-menu[aria-expanded="true"]',
+    ):
+        decls = _surfaced(table_css, predicate)
+        assert decls.get("background") == "var(--chrome-hover-bg)", (
+            f"{predicate} must raise --chrome-hover-bg: {decls}"
+        )
+        assert decls.get("border-color") == "var(--chrome-hover-border)", (
+            f"{predicate} must raise --chrome-hover-border: {decls}"
+        )
+
+    # No incomplete open-state background overrides without border on header icon triggers.
+    for sel, decls in shell_rules:
+        if any(
+            name in sel
+            for name in (
+                '.root-details-trigger[aria-expanded="true"]',
+                '.nav-network-btn[aria-expanded="true"]',
+                '.source-ref-selector-toggle[aria-expanded="true"]',
+            )
+        ):
+            raise AssertionError(
+                f"{sel} must inherit the unified .icon-btn open-state border rule instead of "
+                f"declaring a separate override: {decls}"
+            )
+
+    # No `.icon-btn` use-site class across core or plugins may clobber its border or radius.
+    icon_btn_use_sites: set[str] = set()
+    for src in _browser_sources():
+        text = src.read_text(encoding="utf-8")
+        for match in re.finditer(r"""icon-btn\s+([a-z0-9_ -]+)""", text):
+            for token in match.group(1).split():
+                if token and not token.startswith("icon-btn-"):
+                    icon_btn_use_sites.add(f".{token}")
+
+    for sheet in _stylesheets():
+        for sel, decls in _rules_of(sheet):
+            if sel in icon_btn_use_sites:
+                assert decls.get("border") not in {"0", "none"}, (
+                    f"{_sheet_name(sheet)} {sel} clobbers .icon-btn's hover border with border={decls.get('border')!r}"
+                )
+                radius = decls.get("border-radius")
+                assert radius in {None, "var(--chrome-hover-radius)", "var(--radius-chrome)"}, (
+                    f"{_sheet_name(sheet)} {sel} forks .icon-btn's corner radius with {radius!r}"
+                )

@@ -2200,8 +2200,8 @@ async def index(
         if issues_tab
         else ""
     )
-    # The navigation's one Refresh, at the top of the navigation pane just before the
-    # Metabrowser menu, an icon button as the menu's gear is, on every page and under every
+    # The navigation's one Refresh, at the right side of the navigation header immediately
+    # left of Cloud Status (`nav_network`), an icon button on every page and under every
     # tab. It is here, glyph and all, from the first paint (shell_glyphs.py), so nothing in
     # the header appears or moves after it. A press refreshes what the page shows, the parts
     # on screen first (static/refresh-plan.js, which wires it once `shell-tools` loads).
@@ -2921,10 +2921,10 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>{nav_network}{nav_refresh}
-        <!-- The Metabrowser menu. The gear names the product rather than
-             standing as an unlabelled settings control: the wordmark that
-             used to sit on its own line above the path is this menu's title,
+        </div>
+        <!-- The Metabrowser menu. The gear sits on the left beside Info (`[name] [i] [gear]`)
+             and names the product rather than standing as an unlabelled settings control: the
+             wordmark that used to sit on its own line above the path is this menu's title,
              which returns that line of the navigation column — the app's
              scarcest width — to the path. Inside: two icon-segment choosers
              (theme + reading font), a small font-set dropdown
@@ -2983,7 +2983,7 @@ async def index(
             <div class="menu-separator"></div>
             <div class="menu-version">{version_line}</div>
           </div>
-        </div>
+        </div>{nav_refresh}{nav_network}
       </header>
       <div class="tab-bar nav-tab-bar" role="tablist">
         <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{issues_button}{commits_button}

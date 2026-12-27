@@ -2764,24 +2764,14 @@
   outline: none;
   border-color: var(--link);
 }
+/* Positioning and compact sizing only; border, radius, hover surface, and
+   focus treatment come from the shared .icon-btn primitive. */
 .github-list-search-clear {
+  --icon-btn-size: 20px;
   position: absolute;
   right: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
   padding: 0;
-  border: 0;
-  border-radius: var(--radius-tag);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
   line-height: 1;
-}
-.github-list-search-clear:hover {
-  color: var(--text);
 }
 .github-list-search-clear > svg {
   width: var(--toggle-chevron-size);

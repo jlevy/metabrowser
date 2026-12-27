@@ -1062,11 +1062,15 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
     with TestClient(server.app) as client:
         html = client.get("/view/").text
 
-    # Exact ordering inside .app-header: #nav-network-btn -> #nav-refresh -> #settings-control
-    idx_network = html.index('id="nav-network-btn"')
-    idx_refresh = html.index('id="nav-refresh"')
+    # Exact ordering inside .app-header:
+    #   Left group:  #header-home -> #root-details -> #settings-control
+    #   Right group: #nav-refresh -> #nav-network-btn
+    idx_home = html.index('id="header-home"')
+    idx_info = html.index('id="root-details"')
     idx_settings = html.index('id="settings-control"')
-    assert idx_network < idx_refresh < idx_settings
+    idx_refresh = html.index('id="nav-refresh"')
+    idx_network = html.index('id="nav-network-btn"')
+    assert idx_home < idx_info < idx_settings < idx_refresh < idx_network
 
     # Exact SSR attributes, meter on the left + sculpted CLOUD_SVG on the right, 12 meter spans
     btn_match = re.search(r'<button[^>]*id="nav-network-btn"[^>]*>.*?</button>', html, re.DOTALL)

@@ -1488,11 +1488,11 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands between the **Cloud Status** control
-  (`#nav-network-btn`) and the Metabrowser menu’s gear on every page, as a circular
-  arrow named Refresh.
-  The server writes it into the page, glyph and all, so nothing in the header appears or
-  moves after the first paint.
+  header, where the navigation’s Refresh stands immediately to the left of the **Cloud
+  Status** control (`#nav-network-btn`) at the right edge of the header (while the
+  Metabrowser menu’s gear stands beside Info on the left), as a circular arrow named
+  Refresh. The server writes it into the page, glyph and all, so nothing in the header
+  appears or moves after the first paint.
   While a refresh is running, the button stays in place with `aria-disabled` and a
   spinner in the glyph’s slot.
   A quick press shows the spinner briefly, including when the data was already fresh.
@@ -2368,10 +2368,12 @@ navigation’s text size and spacing, keeps pull request counts, freshness, and 
 place, announces state changes politely, and restores focus cleanly when its action
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
-**Cloud Status control and popover.** The shell header places `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) tightly beside
-`#nav-refresh` and `#settings-control` at the right edge of the narrow navigation
-column. Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
+**Cloud Status control and popover.** The shell header groups the root Home link, Info
+(`#root-details`), and the Metabrowser menu gear (`#settings-control`) tightly on the
+left, and right-aligns `#nav-refresh` immediately left of `#nav-network-btn`
+(`static/health-status.js`, loaded on demand in `shell-tools`) at the right edge of the
+narrow navigation column.
+Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
 (`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
 newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
 the left of a sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in
@@ -3116,7 +3118,20 @@ appear.
 
 At rest an icon button is a bare muted glyph with no border and no fill.
 It raises a hover surface and a hairline border only while hovered, focused, or holding
-a menu open; hover, keyboard focus, and “my menu is open” are one visual state.
+a menu or popover open; hover, keyboard focus, and “my menu is open” are one visual
+state.
+
+The same frameless-at-rest hover contract (`--chrome-hover-border-width`,
+`--chrome-hover-border`, `--chrome-hover-bg`, and `--chrome-hover-radius` on `:root` in
+`static/styles.css`) governs every bare chrome trigger beside it — the navigation Home
+link (`.header-path`), view-header folder crumbs (`.folder-crumb`), object-list row
+disclosures (`.mb-object-disclosure`), and table column-menu triggers
+(`.table-head-menu`). Each reserves a transparent 1 px border at rest and raises the
+shared hover surface, hairline border, and corner radius on hover, focus, or open-popup
+state so layout never shifts under the pointer.
+Use-site classes on `.icon-btn` (such as `.github-list-search-clear`) position or resize
+the button through `--icon-btn-size` and never clear its border or override its corner
+radius.
 
 Do not give an icon button a resting border or background.
 A permanent box around one icon makes it read as a heavier, more primary control than
@@ -3788,8 +3803,10 @@ Home keeps what a fresh load would only fetch again, or keeps itself:
   Files already shows the root at `/view/`, so Back returns to where the reader was, and
   a pull request’s page writes its place into its entry first.
 
-Home uses a folder crumb’s hover surface and link-colored focus ring around the icon and
-name. The [source kind mark](#source-kind-marks) keeps its own tooltip.
+Home uses the shared frameless chrome trigger hover surface, hairline hover border, and
+link-colored focus ring around the icon and name, matching the adjacent Info and
+Metabrowser menu buttons without shifting layout.
+The [source kind mark](#source-kind-marks) keeps its own tooltip.
 The link’s accessible name is “Home:” followed by the visible name, including the ref
 and commit for a pin without a mirror.
 It stays a link to `/view/`, so a modified or middle click and its context menu do what

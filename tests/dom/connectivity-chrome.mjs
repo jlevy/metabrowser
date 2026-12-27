@@ -1,6 +1,7 @@
 // Headless Chrome E2E matrix for connectivity, MenuMeters, and Cloud Status popover:
-//   Scenario 1: Header Cloud Status control geometry & ordering (#nav-network-btn ->
-//               #nav-refresh -> #settings-control), smooth 12-bar conveyor meter (11
+//   Scenario 1: Header control geometry & ordering (left group #header-home ->
+//               #root-details -> #settings-control; right-aligned #nav-refresh ->
+//               #nav-network-btn), smooth 12-bar conveyor meter (11
 //               history bars gliding left + 1 pinned live bar) placed left of the
 //               mirrored status-colored Cloud icon, stacked OKLCH segments, pointer-only
 //               tooltip stability (mouseenter vs keyboard focus), and Light/Dark computed
@@ -202,10 +203,12 @@ try {
 
   const headerLayout = await evaluate(`(() => {
     const header = document.querySelector(".app-header");
+    const home = document.getElementById("header-home");
+    const info = document.getElementById("root-details");
+    const settings = document.getElementById("settings-control");
     const refresh = document.getElementById("nav-refresh");
     const network = document.getElementById("nav-network-btn");
-    const settings = document.getElementById("settings-control");
-    if (!header || !refresh || !network || !settings) {
+    if (!header || !home || !info || !settings || !refresh || !network) {
       return null;
     }
     const order = [...header.children].map((el) => el.id || el.className);
@@ -225,15 +228,19 @@ try {
     const historyTrans = historyBars[0] ? getComputedStyle(historyBars[0]).transitionDuration : "";
     return {
       domOrder: {
-        network: order.indexOf("nav-network-btn"),
-        refresh: order.indexOf("nav-refresh"),
+        home: order.indexOf("header-home"),
+        info: order.indexOf("root-details"),
         settings: order.indexOf("settings-control"),
+        refresh: order.indexOf("nav-refresh"),
+        network: order.indexOf("nav-network-btn"),
       },
       hasStateDot: network.querySelector(".nav-network-state-dot") !== null,
       header: box(header),
+      home: box(home),
+      info: box(info),
+      settings: box(settings),
       refresh: box(refresh),
       network: box(network),
-      settings: box(settings),
       meter: meterBox,
       icon: icon ? box(icon) : null,
       viewport: viewport ? box(viewport) : null,
@@ -260,43 +267,61 @@ try {
   );
 
   check(
-    "header: #nav-network-btn sits left of #nav-refresh and #settings-control in DOM order",
+    "header: left group (#header-home -> #root-details -> #settings-control) precedes right group (#nav-refresh -> #nav-network-btn)",
     headerLayout !== null &&
-      headerLayout.domOrder.network >= 0 &&
-      headerLayout.domOrder.network < headerLayout.domOrder.refresh &&
-      headerLayout.domOrder.refresh < headerLayout.domOrder.settings &&
+      headerLayout.domOrder.home >= 0 &&
+      headerLayout.domOrder.home < headerLayout.domOrder.info &&
+      headerLayout.domOrder.info < headerLayout.domOrder.settings &&
+      headerLayout.domOrder.settings < headerLayout.domOrder.refresh &&
+      headerLayout.domOrder.refresh < headerLayout.domOrder.network &&
       headerLayout.hasStateDot === false,
     headerLayout?.domOrder,
   );
   check(
-    "header: all three controls have non-zero bounding boxes",
+    "header: all header controls have non-zero bounding boxes",
     headerLayout !== null &&
+      headerLayout.home.width > 0 &&
+      headerLayout.home.height > 0 &&
+      headerLayout.info.width > 0 &&
+      headerLayout.info.height > 0 &&
+      headerLayout.settings.width > 0 &&
+      headerLayout.settings.height > 0 &&
       headerLayout.refresh.width > 0 &&
       headerLayout.refresh.height > 0 &&
       headerLayout.network.width > 0 &&
-      headerLayout.network.height > 0 &&
-      headerLayout.settings.width > 0 &&
-      headerLayout.settings.height > 0,
+      headerLayout.network.height > 0,
     headerLayout,
   );
   check(
-    "header: #nav-network-btn, #nav-refresh, #settings-control are tightly grouped on the right (<= 4 px gap, zero overlap)",
+    "header: [home][i][gear] sit tightly on the left and [refresh][cloud] sit tightly on the right (<= 4 px intra-group gap, >= 8 px between groups, zero overlap)",
     headerLayout !== null &&
-      headerLayout.network.right <= headerLayout.refresh.left + TOLERANCE_PX &&
-      headerLayout.refresh.left - headerLayout.network.right <= 4 + TOLERANCE_PX &&
-      headerLayout.refresh.right <= headerLayout.settings.left + TOLERANCE_PX &&
-      headerLayout.settings.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
+      headerLayout.home.right <= headerLayout.info.left + TOLERANCE_PX &&
+      headerLayout.info.left - headerLayout.home.right <= 4 + TOLERANCE_PX &&
+      headerLayout.info.right <= headerLayout.settings.left + TOLERANCE_PX &&
+      headerLayout.settings.left - headerLayout.info.right <= 4 + TOLERANCE_PX &&
+      headerLayout.settings.right + 8 - TOLERANCE_PX <= headerLayout.refresh.left &&
+      headerLayout.refresh.right <= headerLayout.network.left + TOLERANCE_PX &&
+      headerLayout.network.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
       headerLayout.network.top >= headerLayout.header.top - TOLERANCE_PX &&
-      headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX,
+      headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX &&
+      headerLayout.network.right <= headerLayout.header.right + TOLERANCE_PX,
     {
-      network: headerLayout?.network,
-      refresh: headerLayout?.refresh,
+      home: headerLayout?.home,
+      info: headerLayout?.info,
       settings: headerLayout?.settings,
-      gapNetToRefresh: headerLayout
-        ? Math.round((headerLayout.refresh.left - headerLayout.network.right) * 10) / 10
+      refresh: headerLayout?.refresh,
+      network: headerLayout?.network,
+      gapHomeToInfo: headerLayout
+        ? Math.round((headerLayout.info.left - headerLayout.home.right) * 10) / 10
         : null,
-      gapRefreshToSettings: headerLayout
-        ? Math.round((headerLayout.settings.left - headerLayout.refresh.right) * 10) / 10
+      gapInfoToSettings: headerLayout
+        ? Math.round((headerLayout.settings.left - headerLayout.info.right) * 10) / 10
+        : null,
+      gapSettingsToRefresh: headerLayout
+        ? Math.round((headerLayout.refresh.left - headerLayout.settings.right) * 10) / 10
+        : null,
+      gapRefreshToNet: headerLayout
+        ? Math.round((headerLayout.network.left - headerLayout.refresh.right) * 10) / 10
         : null,
     },
   );
@@ -603,6 +628,30 @@ try {
     "popover: sidebar resized narrow (~210 px) before opening",
     Math.abs(sidebarWidth - 210) <= 2,
     sidebarWidth,
+  );
+
+  // Narrow sidebar also keeps the left-anchored Settings menu strictly inside .tree-pane.
+  const settingsMenuNarrow = await evaluate(`(() => {
+    const btn = document.getElementById("settings-btn");
+    const menu = document.querySelector("#settings-control .settings-menu");
+    const pane = document.querySelector(".tree-pane").getBoundingClientRect();
+    btn.click();
+    const rect = menu.getBoundingClientRect();
+    btn.click();
+    return {
+      left: rect.left,
+      right: rect.right,
+      paneLeft: pane.left,
+      paneRight: pane.right,
+      width: rect.width,
+    };
+  })()`);
+  check(
+    "settings menu: fits cleanly inside narrow 210 px sidebar without left or right clipping",
+    settingsMenuNarrow.width > 0 &&
+      settingsMenuNarrow.left >= settingsMenuNarrow.paneLeft - TOLERANCE_PX &&
+      settingsMenuNarrow.right <= settingsMenuNarrow.paneRight + TOLERANCE_PX,
+    settingsMenuNarrow,
   );
 
   await evaluate(`document.getElementById("nav-network-btn").click()`);
