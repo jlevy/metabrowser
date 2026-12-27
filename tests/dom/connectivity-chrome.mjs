@@ -1134,8 +1134,11 @@ try {
     const wideWidths = [...wideHistory, wideLive].map(
       (bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100,
     );
+    const wideViewportRect = wideViewport.getBoundingClientRect();
     const result = {
-      wideTrackHeightPx: Math.round(wideViewport.getBoundingClientRect().height * 10) / 10,
+      wideTrackHeightPx: Math.round(wideViewportRect.height * 10) / 10,
+      wideOriginTopPx: Math.round(wideViewportRect.top * 100) / 100,
+      wideOriginBottomPx: Math.round(wideViewportRect.bottom * 100) / 100,
       headerTrackHeightPx:
         Math.round(
           (headerViewport.getBoundingClientRect().height -
@@ -1172,14 +1175,15 @@ try {
     return result;
   })()`);
   const BRICK_TOL_PX = 0.1;
-  const fixed2pxBricks = (
+  const fixedBricks = (
     bar,
     expectedCount,
     expectedOverflow,
     expectedColors,
-    expectedGap = 1,
+    expectedBrick = 3,
+    expectedGap = 2,
   ) => {
-    const expectedHeight = expectedCount * 2 + (expectedCount - 1) * expectedGap;
+    const expectedHeight = expectedCount * expectedBrick + (expectedCount - 1) * expectedGap;
     const gapsOk =
       expectedCount <= 1 ||
       (bar.tickGaps.length === expectedCount - 1 &&
@@ -1189,36 +1193,41 @@ try {
       bar.overflow === (expectedOverflow ? "true" : "false") &&
       bar.tickCount === expectedCount &&
       Math.abs(bar.barHeight - expectedHeight) <= BRICK_TOL_PX &&
-      Math.abs(bar.minTickHeight - 2.0) <= BRICK_TOL_PX &&
-      Math.abs(bar.maxTickHeight - 2.0) <= BRICK_TOL_PX &&
+      Math.abs(bar.minTickHeight - expectedBrick) <= BRICK_TOL_PX &&
+      Math.abs(bar.maxTickHeight - expectedBrick) <= BRICK_TOL_PX &&
       gapsOk &&
       bar.tickColors.length === expectedColors
     );
   };
   check(
-    "MenuMeters fixed bricks (popover): 36 px track; 1/3/7/12/30-req, live-5, and byte-only bars all render exact 2.0 px bricks with 1.0 px gaps, zero solid slabs, data-overflow on 30-req (12 bricks across all 4 categories), and exact integer widths across all 24 columns",
-    Math.abs(tickVerification.wideTrackHeightPx - 36) <= TOLERANCE_PX &&
+    "MenuMeters fixed bricks (popover): 46 px integer-aligned track; 1/3/7/12/30-req, live-5, and byte-only bars all render exact 3.0 px bricks with 2.0 px gaps, zero solid slabs, data-overflow on 12/30-req (9 bricks across all 4 categories), and exact integer widths across all 24 columns",
+    Math.abs(tickVerification.wideTrackHeightPx - 46) <= TOLERANCE_PX &&
+      Math.abs(tickVerification.wideOriginTopPx - Math.round(tickVerification.wideOriginTopPx)) <=
+        0.01 &&
+      Math.abs(
+        tickVerification.wideOriginBottomPx - Math.round(tickVerification.wideOriginBottomPx),
+      ) <= 0.01 &&
       tickVerification.wideColumnWidths.count === 24 &&
       tickVerification.wideColumnWidths.allIntegers &&
       tickVerification.wideColumnWidths.maxW - tickVerification.wideColumnWidths.minW === 0 &&
-      fixed2pxBricks(tickVerification.popover.bytesOnly, 1, false, 1, 1) &&
-      fixed2pxBricks(tickVerification.popover.req1, 1, false, 1, 1) &&
-      fixed2pxBricks(tickVerification.popover.req3, 3, false, 2, 1) &&
-      fixed2pxBricks(tickVerification.popover.req7, 7, false, 3, 1) &&
-      fixed2pxBricks(tickVerification.popover.req12, 12, false, 4, 1) &&
-      fixed2pxBricks(tickVerification.popover.req30, 12, true, 4, 1) &&
-      fixed2pxBricks(tickVerification.popover.live5, 5, false, 2, 1),
+      fixedBricks(tickVerification.popover.bytesOnly, 1, false, 1, 3, 2) &&
+      fixedBricks(tickVerification.popover.req1, 1, false, 1, 3, 2) &&
+      fixedBricks(tickVerification.popover.req3, 3, false, 2, 3, 2) &&
+      fixedBricks(tickVerification.popover.req7, 7, false, 3, 3, 2) &&
+      fixedBricks(tickVerification.popover.req12, 9, true, 4, 3, 2) &&
+      fixedBricks(tickVerification.popover.req30, 9, true, 4, 3, 2) &&
+      fixedBricks(tickVerification.popover.live5, 5, false, 2, 3, 2),
     tickVerification,
   );
   check(
     "MenuMeters contiguous bars (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars render pure contiguous 2.0 px slices with 0.0 px vertical gaps and cap at 7 slices (data-overflow on 12/30-req)",
     Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
-      fixed2pxBricks(tickVerification.header.bytesOnly, 1, false, 1, 0) &&
-      fixed2pxBricks(tickVerification.header.req1, 1, false, 1, 0) &&
-      fixed2pxBricks(tickVerification.header.req3, 3, false, 2, 0) &&
-      fixed2pxBricks(tickVerification.header.req7, 7, false, 3, 0) &&
-      fixed2pxBricks(tickVerification.header.req12, 7, true, 4, 0) &&
-      fixed2pxBricks(tickVerification.header.req30, 7, true, 4, 0),
+      fixedBricks(tickVerification.header.bytesOnly, 1, false, 1, 2, 0) &&
+      fixedBricks(tickVerification.header.req1, 1, false, 1, 2, 0) &&
+      fixedBricks(tickVerification.header.req3, 3, false, 2, 2, 0) &&
+      fixedBricks(tickVerification.header.req7, 7, false, 3, 2, 0) &&
+      fixedBricks(tickVerification.header.req12, 7, true, 4, 2, 0) &&
+      fixedBricks(tickVerification.header.req30, 7, true, 4, 2, 0),
     tickVerification.header,
   );
 
@@ -1249,18 +1258,27 @@ try {
       span.textContent = "1.2 s";
       probeHost.append(span);
     }
-    const runningProbe = document.createElement("span");
-    runningProbe.style.color = "var(--status-running-text)";
-    const errorProbe = document.createElement("span");
-    errorProbe.style.color = "var(--status-error-text)";
-    probeHost.append(runningProbe, errorProbe);
+    const runningRowProbe = document.createElement("div");
+    runningRowProbe.className = "event-log-row";
+    runningRowProbe.dataset.tone = "unfinished";
+    const runningOutcomeProbe = document.createElement("span");
+    runningOutcomeProbe.className = "event-log-outcome";
+    runningOutcomeProbe.textContent = "running";
+    runningRowProbe.append(runningOutcomeProbe);
+    const mutedProbe = document.createElement("span");
+    mutedProbe.style.color = "var(--muted)";
+    probeHost.append(runningRowProbe, mutedProbe);
     document.body.append(probeHost);
     for (const cls of tiers) {
       const cs = getComputedStyle(probeHost.querySelector("." + cls));
       latencyStyles[cls] = { color: cs.color, fontWeight: Number(cs.fontWeight) };
     }
-    const runningColor = getComputedStyle(runningProbe).color;
-    const errorColor = getComputedStyle(errorProbe).color;
+    const runningOutcomeCs = getComputedStyle(runningOutcomeProbe);
+    const runningOutcomeStyle = {
+      color: runningOutcomeCs.color,
+      fontWeight: Number(runningOutcomeCs.fontWeight),
+    };
+    const mutedColor = getComputedStyle(mutedProbe).color;
     probeHost.remove();
 
     // Check GitHub API tab latency classes painted by renderGithubSummary.
@@ -1311,8 +1329,8 @@ try {
     return {
       minChipClearancePx: chipClearances.length > 0 ? Math.min(...chipClearances) : -1,
       latencyStyles,
-      runningColor,
-      errorColor,
+      runningOutcomeStyle,
+      mutedColor,
       ghLatency: { ghMedianFast, ghP95Slow, ghLaneFast, ghLaneSlow },
       anyRowHasLatencyClass: durClasses.some((c) => c.startsWith("latency-")),
       infoMid,
@@ -1329,12 +1347,13 @@ try {
     polishChecks.minChipClearancePx,
   );
   check(
-    "latency spectrum & running hue: fast (< 50 ms) normal green, slow (>= 1 s) bold darker yellow, applied to Event Log & GitHub API latencies; running hue distinct from error red",
+    "latency spectrum & running style: fast (< 50 ms) normal green, slow (>= 1 s) bold darker yellow, applied to Event Log & GitHub API latencies; running outcome is muted gray non-bold",
     polishChecks.latencyStyles["latency-fast"].fontWeight === 400 &&
       polishChecks.latencyStyles["latency-slow"].fontWeight >= 700 &&
       polishChecks.latencyStyles["latency-fast"].color !==
         polishChecks.latencyStyles["latency-slow"].color &&
-      polishChecks.runningColor !== polishChecks.errorColor &&
+      polishChecks.runningOutcomeStyle.color === polishChecks.mutedColor &&
+      polishChecks.runningOutcomeStyle.fontWeight === 400 &&
       polishChecks.anyRowHasLatencyClass &&
       polishChecks.ghLatency.ghMedianFast &&
       polishChecks.ghLatency.ghP95Slow &&

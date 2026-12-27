@@ -6177,12 +6177,20 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
         hues = {name: _oklch_channels(_resolved(tokens, name))[2] for name in meter_bars}
         for i, first in enumerate(meter_bars):
             for second in meter_bars[i + 1 :]:
-                assert _hue_gap(hues[first], hues[second]) >= 25.0, (
+                assert _hue_gap(hues[first], hues[second]) >= 45.0, (
                     theme,
                     first,
                     second,
                     hues[first],
                     hues[second],
+                )
+            if first != "--meter-error":
+                # Every non-error meter color stays cool and far from error red (>= 75 deg).
+                assert _hue_gap(hues[first], hues["--meter-error"]) >= 75.0, (
+                    theme,
+                    first,
+                    hues[first],
+                    hues["--meter-error"],
                 )
             bar_color = _resolved(tokens, first)
             for surface in surfaces:
@@ -6213,16 +6221,30 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
     assert shell_rules[".latency-moderate"]["font-weight"] == "var(--weight-normal)"
     assert shell_rules[".latency-slow"]["font-weight"] == "var(--weight-bold)"
 
-    # Event log points unfinished/running tokens at --status-running*, never --status-warning*.
-    assert event_log_root["--event-log-unfinished"] == "var(--status-running-text)"
+    # Event log renders running/unfinished outcome text in calm muted gray non-bold beside the
+    # neutral spinner and points the waterfall timeline bar at warm --status-running.
+    assert event_log_root["--event-log-unfinished"] == "var(--muted)"
     assert event_log_root["--event-log-bar-unfinished"] == "var(--status-running)"
+    event_log_text = event_log_css_path.read_text(encoding="utf-8")
+    unfinished_outcome = dict(
+        _declarations(
+            _rule(event_log_text, '.event-log-row[data-tone="unfinished"] .event-log-outcome')
+        )
+    )
+    assert unfinished_outcome["color"] == "var(--event-log-unfinished)"
+    assert unfinished_outcome["font-weight"] == "var(--weight-normal)"
 
-    # Compact header ticker drops vertical slice gaps; popover keeps 1px dividers.
+    # Compact header ticker drops vertical slice gaps (2px contiguous slices); full-size
+    # popover chart uses 3px bricks + 2px gaps and integer header line-heights to eliminate aliasing.
     styles_text = styles_path.read_text(encoding="utf-8")
     base_bar = dict(_declarations(_rule(styles_text, ".nav-network-bar")))
     header_bar = dict(_declarations(_rule(styles_text, ".nav-network-meter .nav-network-bar")))
-    assert base_bar["--meter-tick-gap"] == "1px"
+    assert base_bar["--meter-brick-height"] == "3px"
+    assert base_bar["--meter-tick-gap"] == "2px"
+    assert header_bar["--meter-brick-height"] == "2px"
     assert header_bar["--meter-tick-gap"] == "0px"
+    summary_rule = dict(_declarations(_rule(styles_text, ".network-status-summary")))
+    assert summary_rule["line-height"].endswith("px")
 
     # Info button glyph carries no vertical translate offset, aligning with the Settings gear.
     assert "translate" not in dict(_declarations(_rule(styles_text, ".root-details-trigger svg")))

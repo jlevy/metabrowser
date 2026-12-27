@@ -3,7 +3,7 @@
 :root {
   --event-log-ok: var(--status-success-text);
   --event-log-failed: var(--status-error-text);
-  --event-log-unfinished: var(--status-running-text);
+  --event-log-unfinished: var(--muted);
   --event-log-quiet: var(--muted);
   --event-log-bar: var(--status-info);
   --event-log-bar-failed: var(--status-error);
@@ -71,7 +71,7 @@
 }
 
 .event-log-stat-value[data-zero="false"] {
-  color: var(--event-log-unfinished);
+  color: var(--text);
 }
 
 /* Compact multi-select traffic category chips whose dots match the MenuMeters bar colors. */
@@ -289,6 +289,7 @@
 
 .event-log-row[data-tone="unfinished"] .event-log-outcome {
   color: var(--event-log-unfinished);
+  font-weight: var(--weight-normal);
 }
 
 .event-log-row[data-tone="quiet"] .event-log-outcome,

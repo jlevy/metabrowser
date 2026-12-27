@@ -25,7 +25,8 @@
   // live speed window, rolling totals window, and additive brick capacities stay in one
   // place. Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px with
   // 0 px slice gaps -> 7 contiguous 2 px bricks = 14 px; `.network-status-meter-wide`
-  // 40 px - 4 px padding = 36 px with 1 px slice gaps -> 12 bricks = 35 px + 1 px top cue).
+  // 50 px - 4 px padding = 46 px with 3 px bricks + 2 px gaps -> 9 bricks = 43 px + 2 px
+  // gap + 1 px top overflow cue).
   const ACTIVITY_METER_CONFIG = Object.freeze({
     bucketSeconds: 5,
     rateWindowSeconds: 10,
@@ -34,12 +35,13 @@
     headerBarCount: 12,
     popoverBarCount: 24,
     headerMaxDiscreteTicks: 7,
-    popoverMaxDiscreteTicks: 12,
+    popoverMaxDiscreteTicks: 9,
     headerTrackHeightPx: 14,
-    popoverTrackHeightPx: 36,
-    brickHeightPx: 2,
+    popoverTrackHeightPx: 46,
+    headerBrickHeightPx: 2,
+    brickHeightPx: 3,
     headerTickGapPx: 0,
-    tickGapPx: 1,
+    tickGapPx: 2,
     handoffDurationMs: 240,
   });
 
@@ -67,6 +69,7 @@
   const POPOVER_MAX_DISCRETE_TICKS = ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks;
   const HEADER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.headerTrackHeightPx;
   const POPOVER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.popoverTrackHeightPx;
+  const HEADER_BRICK_HEIGHT_PX = ACTIVITY_METER_CONFIG.headerBrickHeightPx;
   const METER_BRICK_HEIGHT_PX = ACTIVITY_METER_CONFIG.brickHeightPx;
   const HEADER_TICK_GAP_PX = ACTIVITY_METER_CONFIG.headerTickGapPx;
   const METER_TICK_GAP_PX = ACTIVITY_METER_CONFIG.tickGapPx;
@@ -2514,6 +2517,7 @@
    * @param {number} visibleHistoryCount
    * @param {{
    *   gapPx: number,
+   *   brickHeightPx?: number,
    *   tickGapPx?: number,
    *   minLiveGapPx?: number,
    *   fallbackPitchPx: number,
@@ -2578,7 +2582,7 @@
       tickConfig: Object.freeze({
         maxDiscreteTicks: config.maxDiscreteTicks,
         trackHeightPx: config.trackHeightPx,
-        brickHeightPx: METER_BRICK_HEIGHT_PX,
+        brickHeightPx: config.brickHeightPx ?? METER_BRICK_HEIGHT_PX,
         gapPx: config.tickGapPx ?? METER_TICK_GAP_PX,
         sliceMode: config.sliceMode ?? ACTIVITY_METER_CONFIG.barSliceMode,
       }),
@@ -2780,6 +2784,7 @@
     }
     const headerMeterView = buildMeterConveyorView(doc, headerMeter, HEADER_BAR_COUNT, {
       gapPx: 1,
+      brickHeightPx: HEADER_BRICK_HEIGHT_PX,
       tickGapPx: HEADER_TICK_GAP_PX,
       fallbackPitchPx: 3,
       withTips: false,
@@ -2842,6 +2847,7 @@
     );
     const wideMeterView = buildMeterConveyorView(doc, wideMeter, POPOVER_BAR_COUNT - 1, {
       gapPx: 2,
+      brickHeightPx: METER_BRICK_HEIGHT_PX,
       tickGapPx: METER_TICK_GAP_PX,
       fallbackPitchPx: 10,
       withTips: true,
@@ -3383,13 +3389,19 @@
       }
       const pitch = measureMeterPitch(meter);
       const rawOffsetPx = frame.phase * pitch;
-      // Snap compact 2 px header bars to physical device pixels so horizontal glide never
-      // blurs vertical edges across fractional device pixels.
-      const dpr =
-        !meter.showLiveSlot && typeof win.devicePixelRatio === "number" && win.devicePixelRatio > 0
-          ? win.devicePixelRatio
-          : 0;
-      const offsetPx = dpr > 0 ? Math.round(rawOffsetPx * dpr) / dpr : rawOffsetPx;
+      // Snap horizontal conveyor glide to whole CSS pixels on the wide popover chart (so
+      // 3 px bricks and 2 px gaps never resample across subpixel GPU transforms) and to
+      // physical device pixels on the compact 2 px header thumbnail.
+      let offsetPx = rawOffsetPx;
+      if (meter.showLiveSlot) {
+        offsetPx = Math.round(rawOffsetPx);
+      } else {
+        const dpr =
+          typeof win.devicePixelRatio === "number" && win.devicePixelRatio > 0
+            ? win.devicePixelRatio
+            : 0;
+        offsetPx = dpr > 0 ? Math.round(rawOffsetPx * dpr) / dpr : rawOffsetPx;
+      }
       meter.tape.style.transform =
         offsetPx > 0 ? `translate3d(-${offsetPx.toFixed(3)}px, 0, 0)` : "translate3d(0px, 0, 0)";
 
@@ -3436,17 +3448,17 @@
           const liveRect = meter.liveSlot.getBoundingClientRect();
           const targetRect = newestView.bar.getBoundingClientRect();
           const driftPx = (HANDOFF_DURATION_MS / Math.max(250, frame.bucketMs)) * pitch;
-          const deltaX = liveRect.left - targetRect.left + driftPx;
+          const deltaX = Math.round(liveRect.left - targetRect.left + driftPx);
           if (liveRect.width > 0 && deltaX > 1) {
             const flying = meter.handoffBar;
             paintStackedBar(meter.doc, flying, newestEntry, null, meter.tickConfig);
-            flying.bar.style.width = `${liveRect.width.toFixed(2)}px`;
+            flying.bar.style.width = `${Math.round(liveRect.width)}px`;
             flying.bar.style.visibility = "visible";
             newestView.bar.style.opacity = "0";
             const anim = flying.bar.animate(
               [
                 { transform: "translate3d(0px, 0, 0)" },
-                { transform: `translate3d(-${deltaX.toFixed(2)}px, 0, 0)` },
+                { transform: `translate3d(-${deltaX}px, 0, 0)` },
               ],
               {
                 duration: HANDOFF_DURATION_MS,

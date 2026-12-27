@@ -228,12 +228,14 @@ tokens and tabular numerals:
 - Slow durations take a darker golden yellow (`--latency-slow`) at bold weight
   (`--weight-bold`), never red (red is reserved for errors).
 
-Active in-progress work (`running` / `unfinished` / `still waiting`) uses its own warm
-orange-ish yellow status pair (`--status-running` and `--status-running-text`, well
-separated from `--status-error`) paired with the standard inline progress spinner
-(`.spinner.spinner-sm`, stopped under `prefers-reduced-motion: reduce`).
-`tests/test_design_vocabulary.py` holds WCAG AA contrast for every `--latency-*` and
-`--status-running*` token in both themes.
+Active in-progress rows (`running` / `unfinished` / `still waiting`) pair the standard
+inline progress spinner (`.spinner.spinner-sm`, stopped under
+`prefers-reduced-motion: reduce`) with calm muted gray non-bold outcome text
+(`--event-log-unfinished: var(--muted)`, `--weight-normal`) so active status matches the
+neutral spinner and never competes with bold slow-latency readouts beside it; the
+waterfall timeline bar uses warm orange-ish yellow (`--status-running`, well separated
+from `--status-error`). `tests/test_design_vocabulary.py` holds WCAG AA contrast for
+every `--latency-*` and `--status-running*` token in both themes.
 
 ## Typography
 
@@ -2405,32 +2407,34 @@ online, solid amber (`--status-warning-text`) when degraded, hollow red
 (`--status-error-text`) when passively offline, hollow red with a diagonal slash when
 **Work offline** is active, and dashed hollow red when the local server is disconnected,
 with `forced-colors: active` rules.
-Activity bars stack bottom-to-top in four color-blind-safe provider-agnostic traffic and
-outcome channels: blue-leaning teal Local (`--meter-local`, well separated in hue from
-the green Cloud glyph `--status-success-text`, shifting to warm amber-ochre
-`--meter-offline-local` while offline), purple Git Sync (`--meter-git-sync`, aligned
-with `--status-merged`), vivid warm orange API (`--meter-api`), and top-stacked red
-Errors (`--meter-error`), with connectivity probes (`link`) contributing only to Errors
-when failed rather than adding a fifth bar color.
+Activity bars stack bottom-to-top in three distinct cool traffic channels plus vivid red
+errors so no non-error bar ever reads as an error in the compact header icon: quiet cool
+steel-slate Local (`--meter-local`, well separated in hue and chroma from the green
+Cloud glyph `--status-success-text`, shifting to warm amber-ochre
+`--meter-offline-local` while offline), rich royal purple Git Sync (`--meter-git-sync`),
+vivid cobalt blue API (`--meter-api`), and top-stacked red Errors (`--meter-error`),
+with connectivity probes (`link`) contributing only to Errors when failed rather than
+adding a fifth bar color.
 Within each bucket, individual requests stack additively as fixed-height bricks
 (`--meter-brick-height`, configurable via `ACTIVITY_METER_CONFIG.barSliceMode`
 defaulting to `"fixed"`) up to each meter’s track capacity (`HEADER_MAX_DISCRETE_TICKS`
 in the header thumbnail and `POPOVER_MAX_DISCRETE_TICKS` in the popover chart,
 `planActivityBarTicks` in `static/health-status.js`), so earlier bricks never shrink or
 squeeze as more requests accumulate.
-The taller popover chart separates bricks with transparent surface gaps
-(`--meter-tick-gap` / `ACTIVITY_METER_CONFIG.tickGapPx`), whereas the compact header
-thumbnail drops vertical slice gaps (`ACTIVITY_METER_CONFIG.headerTickGapPx` /
-`.nav-network-meter .nav-network-bar`) so its narrow micro-bars paint as pure contiguous
-stacked bars and snaps horizontal glide to physical device pixels
-(`window.devicePixelRatio`) to avoid subpixel aliasing.
-Saturated bursts never collapse into unsubdivided solid slabs: they fill all capacity
-bricks proportionally across every present category via largest-remainder with a
-guaranteed minimum of one brick per present category (`error -> api -> gitSync -> local`
-tie-break priority) and mark `data-overflow="true"` with a crisp top hairline cue while
-hover tooltips retain exact full counts.
-Every wide popover column shares an exact integer pixel width (`--meter-bar-width`) so
-the conveyor glides with zero horizontal width wobble.
+The taller popover chart uses integer vertical header rhythm, integer-pixel-snapped
+horizontal glide, larger fixed bricks (`ACTIVITY_METER_CONFIG.brickHeightPx`), generous
+transparent surface gaps (`--meter-tick-gap` / `ACTIVITY_METER_CONFIG.tickGapPx`), and a
+separated top overflow hairline so bricks and white-space gaps never alias on scaled
+displays; the compact header thumbnail drops vertical slice gaps
+(`ACTIVITY_METER_CONFIG.headerTickGapPx` / `.nav-network-meter .nav-network-bar`) so its
+narrow micro-bars paint as pure contiguous stacked bars and snaps horizontal glide to
+physical device pixels (`window.devicePixelRatio`). Saturated bursts never collapse into
+unsubdivided solid slabs: they fill all capacity bricks proportionally across every
+present category via largest-remainder with a guaranteed minimum of one brick per
+present category (`error -> api -> gitSync -> local` tie-break priority) and mark
+`data-overflow="true"` with a crisp top hairline cue while hover tooltips retain exact
+full counts. Every wide popover column shares an exact integer pixel width
+(`--meter-bar-width`) so the conveyor glides with zero horizontal width wobble.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
 opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
 nearly full viewport height consistently across all tabs, pairing a square, fixed-width

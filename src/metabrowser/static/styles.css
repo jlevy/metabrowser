@@ -1323,33 +1323,35 @@
   --status-info: oklch(62.8% 0.167 259.5);
   --status-info-bg: oklch(93.46% 0.0305 255.11);
   --status-info-text: oklch(50% 0.163 265.7);
-  /* Cloud Status MenuMeters activity telemetry palette (four provider-agnostic traffic &
-     outcome bar colors + distinct download/upload speed inks + unmistakable offline shift).
-     All graphic bars clear >= 3:1 contrast on header, popover, and hover grounds in both
-     themes; text inks clear >= 4.5:1 on --viz-surface-raised and badge tints.
-       - --meter-local (hue 218, blue-leaning teal — 68.8° away from the green Cloud icon
-         --status-success-text at hue 149.18 so local bars are never confused with green):
-         loopback /api/* requests and local work.
-       - --meter-git-sync (hue 296, purple aligned with --status-merged): remote Git wire
-         transport (fetch, clone, ls-remote, pull, push).
-       - --meter-api (hue 55, vivid warm orange): remote forge/service API calls (gh, glab,
-         service plugins).
-       - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out spans.
+  /* Cloud Status MenuMeters activity telemetry palette (three distinct cool traffic hues
+     far away from red so non-error activity never reads as an error in the compact icon,
+     plus vivid red Errors + download/upload speed inks + unmistakable offline shift).
+     All graphic bars clear >= 3:1 contrast on header, popover, and hover grounds and stay
+     inside sRGB gamut in both themes; text inks clear >= 4.5:1 on badge tints and surfaces.
+       - --meter-local (hue 205, quiet cool steel-slate — 55.8° away from the green Cloud
+         icon --status-success-text at hue 149.18 and low chroma so local bars never compete
+         with remote traffic or read as green): loopback /api/* requests and local work.
+       - --meter-api (hue 255, vivid cobalt blue — 50° from Local and Git Sync, 132° from
+         red): remote forge/service API calls (gh, glab, service plugins).
+       - --meter-git-sync (hue 305, rich royal purple — 50° from API blue, 82° from red):
+         remote Git wire transport (fetch, clone, ls-remote, pull, push).
+       - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out spans, the
+         sole warm alert color in the meter.
        - --meter-bw-down-text (hue 220) / --meter-bw-up-text (hue 296): live transfer
          speed accents (received vs sent).
        - --meter-offline-* (hue 68, warm ochre-amber aligned with file-age/warning):
          shifts local activity at a glance when operating local-only offline. */
   --meter-idle: oklch(86% 0.008 252);
-  --meter-local: oklch(52% 0.115 218);
-  --meter-git-sync: oklch(47% 0.22 296);
-  --meter-api: oklch(59% 0.175 55);
+  --meter-local: oklch(57% 0.024 205);
+  --meter-git-sync: oklch(47% 0.205 305);
+  --meter-api: oklch(53% 0.175 255);
   --meter-error: oklch(55% 0.2 27.2);
-  --meter-local-bg: oklch(94% 0.025 218);
-  --meter-local-text: oklch(42% 0.095 218);
-  --meter-git-sync-bg: var(--status-merged-bg);
-  --meter-git-sync-text: var(--status-merged-text);
-  --meter-api-bg: oklch(94.8% 0.038 55);
-  --meter-api-text: oklch(47% 0.145 55);
+  --meter-local-bg: oklch(94.5% 0.008 205);
+  --meter-local-text: oklch(42% 0.022 205);
+  --meter-git-sync-bg: oklch(94% 0.03 305);
+  --meter-git-sync-text: oklch(45% 0.185 305);
+  --meter-api-bg: oklch(93.8% 0.03 255);
+  --meter-api-text: oklch(45% 0.155 255);
   --meter-bw-down-text: oklch(45% 0.13 220);
   --meter-bw-up-text: oklch(46% 0.18 296);
   --meter-offline-local: oklch(53% 0.115 68);
@@ -1811,16 +1813,18 @@
   --latency-normal: oklch(78% 0.135 124);
   --latency-moderate: oklch(81% 0.14 94);
   --latency-slow: oklch(82% 0.16 80);
-  /* Cloud Status MenuMeters dark stops — blue-teal local, purple git sync, orange API, red errors. */
+  /* Cloud Status MenuMeters dark stops — cool steel-slate local, cobalt API, royal purple git sync, red errors. */
   --meter-idle: oklch(40% 0.016 252);
-  --meter-local: oklch(73% 0.115 218);
-  --meter-git-sync: oklch(76% 0.18 296);
-  --meter-api: oklch(73% 0.165 55);
+  --meter-local: oklch(68% 0.024 205);
+  --meter-git-sync: oklch(74% 0.165 305);
+  --meter-api: oklch(72% 0.145 255);
   --meter-error: oklch(72% 0.18 27.2);
-  --meter-local-bg: oklch(31% 0.048 218);
-  --meter-local-text: oklch(83% 0.095 218);
-  --meter-api-bg: oklch(33% 0.068 55);
-  --meter-api-text: oklch(83% 0.135 55);
+  --meter-local-bg: oklch(31% 0.014 205);
+  --meter-local-text: oklch(81% 0.022 205);
+  --meter-git-sync-bg: oklch(31% 0.072 305);
+  --meter-git-sync-text: oklch(82% 0.145 305);
+  --meter-api-bg: oklch(32% 0.068 255);
+  --meter-api-text: oklch(80% 0.125 255);
   --meter-bw-down-text: oklch(76% 0.12 220);
   --meter-bw-up-text: oklch(78% 0.15 296);
   --meter-offline-local: oklch(76% 0.115 68);
@@ -9932,12 +9936,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 .nav-network-btn {
   width: auto;
-  /* Reserve the mounted width (border + padding + 35 px 12-bar header meter + gap +
-     sculpted status cloud icon) so lazy health-status.js mounting never shifts the
-     header icons horizontally. */
-  min-width: calc(var(--icon-glyph) + 49px);
+  /* Reserve the mounted width (2 px border + 8 px padding + 35 px 12-bar header meter +
+     2 px gap + sculpted status cloud icon) so lazy health-status.js mounting never shifts
+     the header icons horizontally. */
+  min-width: calc(var(--icon-glyph) + 47px);
   padding: 0 4px;
-  gap: 4px;
+  gap: 2px;
   flex: none;
   position: relative;
 }
@@ -10029,7 +10033,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   align-items: stretch;
   justify-content: space-between;
   gap: 8px;
-  height: 40px;
+  height: 50px;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -10104,12 +10108,13 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 
 /* Completed history bars carry ZERO height transition so finished buckets keep their
-   exact stacked brick geometry while gliding leftward at constant velocity. Active bars
-   use a transparent ground with 1 px gaps and additive fixed 2 px bricks (`--meter-brick-height`)
-   so each new request stacks on top without shrinking or squeezing earlier bricks. */
+   exact stacked brick geometry while gliding leftward at constant velocity. In the full-size
+   popover chart, fixed 3 px bricks separated by 2 px gaps (`--meter-brick-height`,
+   `--meter-tick-gap`) stay crisp and uniform even on non-integer macOS scaled displays and
+   browser zoom levels without missing gaps or uneven brick heights. */
 .nav-network-bar {
-  --meter-brick-height: 2px;
-  --meter-tick-gap: 1px;
+  --meter-brick-height: 3px;
+  --meter-tick-gap: 2px;
   display: flex;
   flex-direction: column-reverse;
   width: 2px;
@@ -10120,9 +10125,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
   border-radius: var(--radius-chrome);
 }
 /* Compact header thumbnail: drop vertical slice gaps so 2 px-wide micro-bars paint as
-   pure contiguous stacked bars with zero gap aliasing, while keeping crisp 1 px brick
-   dividers in the taller popover chart. */
+   pure contiguous 2 px stacked bars with zero gap aliasing, while keeping crisp 3 px bricks
+   and 2 px white-space gaps in the taller popover chart. */
 .nav-network-meter .nav-network-bar {
+  --meter-brick-height: 2px;
   --meter-tick-gap: 0px;
 }
 .nav-network-bar[data-kind="local"],
@@ -10133,9 +10139,15 @@ pre.metabrowser-source-lines.source-excerpt > code {
   gap: var(--meter-tick-gap);
 }
 /* Crisp 1 px top hairline cue when a bucket exceeds the track's fixed-brick cap — painted
-   outside the bar box so it never alters brick heights or causes layout shift. */
+   outside the bar box so it never alters brick heights or causes layout shift. On the wide
+   popover chart, keep a clean 2 px gap above the top brick so the cap never fuses onto it. */
 .nav-network-bar[data-overflow="true"] {
   box-shadow: 0 -1px 0 0 var(--muted);
+}
+.network-status-meter-wide .nav-network-bar[data-overflow="true"] {
+  box-shadow:
+    0 -2px 0 0 var(--viz-surface-raised),
+    0 -3px 0 0 var(--muted);
 }
 .network-status-meter-wide .nav-network-tape > .nav-network-bar {
   flex: none;
@@ -10227,6 +10239,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: var(--chip-height);
   min-width: 0;
 }
 .network-status-status-group {
@@ -10253,10 +10266,13 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-badge[data-health="disconnected"] {
   color: var(--status-error-text);
 }
+/* Explicit integer line-heights keep .network-status-meter-wide pinned to an exact
+   integer vertical pixel coordinate so 3 px bricks and 2 px gaps never alias on a
+   fractional y origin. */
 .network-status-summary {
   margin: 0;
   color: var(--muted);
-  line-height: 1.4;
+  line-height: 18px;
 }
 .network-status-meter-row {
   display: flex;
@@ -10271,7 +10287,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   gap: 6px 12px;
   font-size: var(--label-font-size);
   color: var(--muted);
-  line-height: 1.3;
+  line-height: 16px;
   min-width: 0;
 }
 .network-status-legend-items {
@@ -10357,7 +10373,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   min-width: 0;
   font-size: var(--label-font-size);
   color: var(--muted);
-  line-height: 1.3;
+  line-height: 16px;
   font-variant-numeric: var(--tabular-numerals);
 }
 .network-status-legend-summary {
@@ -10680,6 +10696,11 @@ th.network-status-gh-cell:nth-child(5) {
   .nav-network-bar[data-overflow="true"] {
     forced-color-adjust: none;
     box-shadow: 0 -1px 0 0 CanvasText;
+  }
+  .network-status-meter-wide .nav-network-bar[data-overflow="true"] {
+    box-shadow:
+      0 -2px 0 0 Canvas,
+      0 -3px 0 0 CanvasText;
   }
   .nav-network-tick,
   .network-status-swatch-local,

@@ -545,7 +545,7 @@ function stepScaleActivityBars(api) {
   const headerTickCfg = {
     maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks,
     trackHeightPx: api.ACTIVITY_METER_CONFIG.headerTrackHeightPx,
-    brickHeightPx: api.ACTIVITY_METER_CONFIG.brickHeightPx,
+    brickHeightPx: api.ACTIVITY_METER_CONFIG.headerBrickHeightPx,
     gapPx: api.ACTIVITY_METER_CONFIG.headerTickGapPx,
   };
   const popoverTickCfg = {
