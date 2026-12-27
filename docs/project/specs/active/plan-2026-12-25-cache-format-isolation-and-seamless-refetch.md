@@ -1,15 +1,20 @@
 # Plan: Cache Format Isolation and Seamless Refetch
 
-**Date:** 2026-12-25
+**Date:** 2026-12-25 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phases 1 and 2 are implemented, and the later phases are a plan.
-Spec bead `mb-3wyd`, implementation bead `mb-9oao`, epic `mb-x0ay`; the loading audit
-`mb-bpx2` takes its contract from the [State Table](#state-table).
+**Status:** Active under epic `mb-x0ay` (implementation bead `mb-9oao`; spec bead
+`mb-3wyd` and loading audit `mb-bpx2` closed).
+Phases 1 and 2 shipped on `main` in pull request #1236 (`19312d51b`; `mb-al2p` and
+`mb-ktdy` closed). Follow-up provider-store and refresh-recovery fixes are in a
+five-layer stack (#1251, #1254, #1255, #1256, and #1257) open for review under
+`mb-x0ay`. Phases 3–7 (`mb-tqjx`, `mb-g4x2`, `mb-f6f6`, and `mb-6f7f`, with Phase 7
+unblocked since Issues pull requests #1200–#1220 merged on 2026-12-26) and tentative
+decisions T2, T4–T7, and T10 (`mb-kju1`) remain open.
 [Phase 1](#phase-1-format-keyed-paths) gives each provider format a store of its own,
 and [Phase 2](#phase-2-birth-and-carry) fills a new store from the one before it.
-The two land together, so an upgrade keeps what the earlier version saved.
+The two landed together, so an upgrade keeps what the earlier version saved.
 [What an Upgrade Still Loses](#what-an-upgrade-still-loses) names every case where
 someone is worse off than before this plan.
 The choices under [Tentative Decisions](#tentative-decisions) each carry a
@@ -168,7 +173,8 @@ layout.
 
 ### The Issues Stack
 
-Pull requests 1200 to 1220 add issues to the GitHub plugin and are owned elsewhere.
+Pull requests 1200 to 1220 added issues to the GitHub plugin (merged on `main` on
+2026-12-26 after pull request #1236, unblocking Phase 7 dead-path cleanup `mb-6f7f`).
 The stack sets `CATALOG_SCHEMA` to 9 with an upgrade step from 8, and raises
 `CATALOG_PROJECTION` and `PULL_RECORD_PROJECTION` in layers that do not change the
 schema number. It adds version constants in three new modules (`issue_catalog.py`,

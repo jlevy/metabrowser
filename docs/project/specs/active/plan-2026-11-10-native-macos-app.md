@@ -1,16 +1,22 @@
 # Plan for the Native macOS App
 
-**Date:** 2026-11-10 (last updated 2026-11-18)
+**Date:** 2026-11-10 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Partly implemented.
-Epic `mb-1apq` tracks every item below as a bead.
-The app is on `main`: the spike and the v1 stack merged on 2026-11-13. The v1 milestone
-(`mb-s4y1`, below) waits on its end-to-end check (`mb-hwxu`); the WebKit gate failed,
-and what follows from that is the owner’s decision (`mb-gvtw`). Of Phase 3, only
-`--exit-on-eof` has shipped (jlevy/metabrowser#366). Of Phase 4, recent targets are
-built (`mb-40k4`); the rest of it and Phase 6 have not started.
+**Status:** Active and substantially implemented on `main` under epic `mb-1apq`
+(sub-epics `mb-ycjx` Host Mode and `mb-s0o6` Web Panes).
+The initial spike and v1 stack merged on 2026-11-13, and unsigned alpha `macos-v0.1.0`
+shipped (`9be96cd39`, `mb-hijo` closed).
+Subsequent landings delivered desktop handoff, `open_in`, skill instructions, Open
+Folder…, Open URL…, and Open Recent (#539, #540, #546, #560, #562, #582), native folder
+switching (#578), native Setup and Doctor (#1000, #1029, #1036), navigation history,
+title bar, and trackpad swipe polish (#930, #941, #1209), the subcommand CLI contract
+cutover (#1170), and `NWPathMonitor` connectivity plus cached mirror session restore
+(#1244, `e69b738fa`). Remaining work includes signed and notarized `macos-v0.2.0`
+distribution (`mb-e9fm` / `mb-r3gg`), Host Mode and the live-server registry
+(`mb-ycjx`), warm folder retention (`mb-e7im`), clean-account setup verification
+(`mb-5fp7`), WebKit measurement reruns (`mb-76nv`), and measured Phase 6 follow-ups.
 
 ## Overview
 
@@ -383,9 +389,10 @@ Outside the milestone, each for a stated reason:
 - [x] Adopt the sister app’s build, signing, and download pipeline for the Swift app
   (`mb-nnhs`), merged in jlevy/metabrowser#341.
 - [ ] Developer ID signing, notarization, a DMG, and a Homebrew cask (`mb-e9fm`): the
-  pipeline is merged, and the first signed release waits on the owner’s certificate.
-  The [publishing plan](plan-2026-11-16-macos-app-publishing.md) details what remains,
-  under `mb-hl2i`.
+  pipeline is merged, unsigned alpha `macos-v0.1.0` shipped (`mb-hijo` closed), and the
+  first signed and notarized release (`macos-v0.2.0`, `mb-r3gg`) waits on the owner’s
+  certificate. The [publishing plan](plan-2026-11-16-macos-app-publishing.md) details
+  what remains.
 - [x] Development builds with their own bundle id, scheme, and icon (`mb-9xl0`), merged
   in jlevy/metabrowser#362.
 - [x] A macOS CI job (`mb-x4fy`), approved for the v1 milestone and merged in
@@ -394,7 +401,7 @@ Outside the milestone, each for a stated reason:
 
 ### Phase 2: Warm Switching in the Shell
 
-- [ ] Fix the activity tracker’s idle cost first (`mb-z46o`).
+- [x] Fix the activity tracker’s idle cost first (`mb-z46o`, merged in `9b7c934b0`).
 - [ ] Keep folders warm after their windows close (`mb-e7im`).
 - [x] Native tabs across folders with a tabs-or-windows preference (`mb-ssed`), merged
   in jlevy/metabrowser#359.
@@ -430,11 +437,12 @@ confirms that root in the app.
 - [ ] Control verbs on an owner-only socket: identity, present, clients, close
   (`mb-1zyp`).
 - [ ] Pages follow `navigate` events and reload once on a new boot id (`mb-54r1`).
-- [ ] The agent front door, `metab TARGET --present`, which reports a declined
-  confirmation as blocked (`mb-idri`).
+- [ ] The agent front door, `metab present` (formerly `metab TARGET --present`), which
+  reports a declined confirmation as blocked (`mb-idri`; Phase 1 LaunchServices delivery
+  shipped in #540, #582, and #1170; registered-root reuse and confirmation remain open).
 - [ ] The app’s `metabrowser://` scheme, rendezvous handler, and attach, with that
   confirmation (`mb-rtgh`).
-- [ ] The skill uses the front door and documents sandbox settings (`mb-ko5d`).
+- [x] The skill uses the front door and documents sandbox settings (`mb-ko5d`, #562).
 
 ### Phase 4: Recent Targets, the Switcher, and the MCP Adapter
 
@@ -566,10 +574,12 @@ The owner asked, on 2026-11-18:
   so Open URL… can offer the checkout beside the mirror, as
   [the File Menu](../../architecture/arch-open-modes.md#the-file-menu) of the open-modes
   design says.
-- [ ] The owner’s File menu: rename Open… to Open Folder…, and add Open URL… (`mb-m4mg`,
-  after jlevy/metabrowser#539), beside the Open Recent built here (`mb-387v`).
-- [ ] Restore repository windows with the saved session, which needs a saved tab to name
-  a `SessionRoot` rather than a path.
+- [x] The owner’s File menu: rename Open… to Open Folder…, and add Open URL… (`mb-m4mg`,
+  after jlevy/metabrowser#539), beside the Open Recent built here (`mb-387v`; merged in
+  jlevy/metabrowser#560).
+- [x] Restore repository windows with the saved session: cached mirror session restore
+  with async cache gating landed in #1244 (`mb-twfd`, `e69b738fa`,
+  `SavedSession.swift`).
 
 This replaces the “persist recent and added roots in `metab`” half of `mb-a5ru`. What is
 left of that bead is the route below and which roots skip Phase 3’s confirmation.
@@ -595,23 +605,19 @@ left of that bead is the route below and which roots skip Phase 3’s confirmati
 The two standard setup flows come first; see the
 [setup flows brief](../../research/research-2026-11-11-uv-and-macos-app-install.md).
 
-- [ ] Flow 1, CLI first: `uv tool install metabrowser`, then the DMG or the cask,
-  documented in the installation guide and checked end to end on clean accounts.
-  The app gets a required minimum `metab` version (later, the host-protocol version),
-  names the exact upgrade command, notices `uv tool upgrade`, and offers to restart the
-  servers it started from the old version (`mb-895s`). An upgrade run in Terminal can
-  reach a running server before the app notices; the setup brief records that gap.
-  Any upgrade the app runs itself waits as Reinstall and Remove do (below).
-  The app also flags a launch from the disk image (`mb-3n79`). The installation guide
-  covers both flows (`mb-2hqz`). The version policy, the notice, and the guide merged in
-  jlevy/metabrowser#361; the check on clean accounts is `mb-5fp7`.
-- [ ] Flow 2, app first with no CLI: copyable commands for only the missing steps,
-  continuing by itself when `metab` appears; then an “Install for me” button that runs
-  the user’s uv, or a signed uv inside the app, to make Flow 1’s CLI install (`mb-su30`,
-  merged in jlevy/metabrowser#361, then `mb-34oi`). Its Reinstall and Remove stop the
-  app’s servers on that install, then change nothing while the registry lists another
-  server using it: the app names each one and its owner, asks the user to stop it, and
-  checks again, and it never signals a server it did not start.
+- [x] Flow 1, CLI first: `uv tool install metabrowser`, then the DMG or the cask,
+  documented in the installation guide (`mb-2hqz`), with required minimum `metab`
+  version, upgrade commands, and server restart (`mb-895s`), plus disk-image launch
+  detection (`mb-3n79`) and native Setup and Doctor (#361, #1000, #1029). Clean-account
+  verification stays in `mb-5fp7` below.
+- [x] Flow 2 (copyable commands), app first with no CLI: copyable commands for only the
+  missing steps, continuing by itself when `metab` appears (`mb-su30`, merged in #361,
+  #1000, and #1029).
+- [ ] Flow 2 (“Install for me”): an “Install for me” button that runs the user’s uv, or
+  a signed uv inside the app, to make Flow 1’s CLI install (`mb-34oi`). Its Reinstall
+  and Remove stop the app’s servers on that install, then change nothing while the
+  registry lists another server using it: the app names each one and its owner, asks the
+  user to stop it, and checks again, and it never signals a server it did not start.
 - [ ] Narrowed: an optional app-private runtime from a bundled uv and a hash-pinned
   `pylock.toml`, for offline, managed, or hash-pinned setups, built only on demand
   (`mb-lrcd`).
@@ -631,7 +637,7 @@ The two standard setup flows come first; see the
 - [ ] Later, once both flows pass: `metab` installs, reports, and removes the app from
   the notarized release ZIP, verifying it itself because a command-line download carries
   no quarantine (`mb-92d9`), with the ZIP and a release manifest beside the DMG
-  (`mb-5jr9`) and a bundle-id lookup filtered to Applications folders (`mb-56nq`).
+  (`mb-5jr9`); the Applications-folder bundle-id lookup (`mb-56nq`) is closed.
 
 ### Phase 6: Measured Follow-Ups
 

@@ -101,113 +101,90 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
-- [Online performance and offline graceful handling](specs/active/plan-2026-12-25-online-offline-graceful-handling.md):
-  approved six-layer plan (`mb-wh0i`; `D1`–`D7` settled) building a three-chokepoint
-  fault-injection harness, fixing verified Blocker/High offline bugs, introducing an
-  app-scoped `ConnectivityCoordinator` with sleep/wake recovery and SSE heartbeat
-  watchdog, adding `GET /api/health` and the Refresh button health pip with structured
-  hover details, splitting GitHub REST/GraphQL budgets and trust-safe HTTP caching, and
-  adding macOS `NWPathMonitor`, mirror session restore, and CLI offline continuity
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
-  plan (`mb-3wyd`; implementation `mb-9oao`, epic `mb-x0ay`) giving each GitHub provider
-  format its own directory in a source, named by a format id the build derives from its
-  persisted shapes, so builds sharing one cache stop answering `newer_cache`, carry what
-  an older store on disk holds, and collect idle formats only under a kernel lock;
-  Phases 1 and 2, the format-keyed paths and the carry at a store’s birth, are
-  implemented, the lease, the inventory, and collection are not, and the open tentative
-  decisions await review
-- [GitHub issues browsing and pull request parity](specs/active/plan-2026-12-24-github-issues-and-pr-parity.md):
-  approved plan in progress (`mb-07ky`, `mb-vwkd`, `mb-iny2`) to deliver read-only
-  GitHub Issues (`Issues` `I` tab, `/issues`, `/issue/<n>`, unified WAL
-  `issues`/`issues_fts` catalog, Quick Search, and Pulse integration), systematic
-  GitHub.com parity upgrades for both Pull Requests and Issues (faceted filtering,
-  sorting, density, shared `conversation-view.js`, 15 rem metadata rail, reactions, full
-  timeline events, threaded review discussions, and bidirectional `#N` links), and a
-  dedicated PR `Commits` (`M`) tab (`/pull/<n>/commits` and `/pull/<n>/commits/<sha>`)
-  with cross-surface commit and mention visual vocabulary unification
-- [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
-  approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
-  release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
-  (`devtools/ci_gate.py`), pre-collection file sharding, shared warm headless Chrome per
-  shard, and split outlier tests; ~3 minute non-queueing `main` pushes; a Nightly deep
-  matrix including `make test-macos` on `macos-26`; and isolated, cache-free,
-  rehearsable Python (`v*` tag-triggered, zero `contents: write`) and macOS release
-  pipelines
-- [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/active/plan-2026-12-14-repository-pulse-and-overview.md):
-  in progress (`mb-6xlj`; `RP-1`–`RP-5` settled); Object Model Phase 1 (`mb-ihv9`) and
-  Repository Pulse Phases 1–2 (`mb-8e71`, `mb-is25`, `CATALOG_SCHEMA = 8`) are merged on
-  `main`, with Phase 3 (`mb-e54t`, advancing to `CATALOG_SCHEMA = 9`), Phase 3.5
-  (`mb-8rd0`), and Phases 4–5 (`mb-07ky`, `mb-vwkd`) remaining
+  active plan under epic `mb-x0ay` (implementation `mb-9oao`; spec `mb-3wyd` and loading
+  audit `mb-bpx2` closed) giving each GitHub provider format its own directory named by
+  derived format id; Phases 1 and 2 shipped in #1236, a five-layer fixes stack (#1251,
+  #1254–#1257) is open for review, and Phases 3–7 (lease, inventory, collection,
+  carry-over, and dead-path cleanup) plus tentative decisions (`mb-kju1`) remain open
+- [Rich rendered comparisons and persistent change cues](specs/active/plan-2026-12-04-rendered-diff-parity.md):
+  Layers 1–3 (added-file rails, translucent table fills, isolated Mermaid, and
+  side-bound images) shipped in #1087, #1092, and #1093; complete Full Documents, shared
+  inert math (`mb-oj6w`, `mb-htyq`), and commit rendering parity (`mb-vpp6`) remain open
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
-  a draft for leading the README with the scripted demo video of the macOS app’s window,
-  a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
-  below it, published through vidtk as content-addressed sets on a `demos` release and
-  declared in the tree by digest, with no media committed
+  the publish path (#1012) and verified README demo (#1065, `mb-44an` closed) are
+  published on the `demos` release using npm-locked `vidtk-cli`; deleting the four test
+  assets on `v0.15.0`, the Safari check, and release-build re-recording remain in
+  `mb-3fy1`
 - [vidtk, one toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
-  a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
-  repositories’ demo release paths, into one standalone toolkit that keeps demo media
-  out of Git
+  moving fdu’s cli-animate and Metabrowser’s GUI demo toolkit into one standalone
+  toolkit that keeps demo media out of Git; `vidtk-cli@0.2.0` is locked in
+  `package.json`, while fdu migration and PyPI attachment checks remain open
 - [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
-  a draft for a second, native fdu provider built after fdu’s own fixes land, with no
-  compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the
-  contract on the Python provider, has started
+  active plan under `mb-14ro` for a native fdu provider built with no compatibility
+  layers or workarounds; Phase 0 steps 0.1 (#1006) and 0.2 (#1009) have merged to
+  `main`, and remaining Phase 0 contract alignment, vendoring, and Phases 1–3 stay open
 - [Prefetch what each view shows first](specs/active/plan-2026-11-30-prefetch-visible-first.md):
   no loading after a click on a tab or a visible pull request, through idempotent keeps
   prefetched in order of what each view shows at its top
-- [SoftSchema collection tables](specs/active/plan-2026-11-26-softschema-collection-tables.md):
-  the built-in plugin opens linked tables in the working tree and at pinned Git
-  revisions. Schema-first discovery and disk-backed paging remain open.
-- [Shared Values, Tree, and Source views](specs/active/plan-2026-11-26-structured-data-views.md):
-  the structured views for JSON, YAML, and Markdown frontmatter, with the plan for
-  sharing navigation across excerpts, diffs, and collection values
+- [Post-load navigation and fetch performance](specs/active/plan-2026-11-26-post-load-performance.md):
+  startup preparation, real HTTP timing of golden-backed API routes, and first-useful
+  paint after repository load
 - [Pull request merge readiness](specs/active/plan-2026-11-26-pull-request-merge-readiness.md):
   a readiness verdict for every open pull request in GitHub’s colors, on its page and in
   the Pulls tab, with operational status (checks, conflicts, reviews, the merge queue)
-  modeled apart from the core record, after the background of GitHub’s own model
+  modeled apart from the core record; Phases 1–2 shipped, and Phase 3 workload
+  measurement and tuning (`mb-om2v`, `mb-3i1s`, `mb-mg37`) remain open
+- [SoftSchema collection tables](specs/active/plan-2026-11-26-softschema-collection-tables.md):
+  the built-in plugin opens linked tables in the working tree and at pinned Git
+  revisions; schema-first discovery and disk-backed paging remain open
+- [Shared Values, Tree, and Source views](specs/active/plan-2026-11-26-structured-data-views.md):
+  the structured views for JSON, YAML, and Markdown frontmatter, with the plan for
+  sharing navigation across excerpts, diffs, and collection values
 - [Guided reviews in the agent skill](specs/active/plan-2026-11-24-guided-reviews-skill.md):
   the skill section that writes, publishes, and refreshes a pull request’s guided
   review, now shipped, and a `metab` check of a draft guide, still to build
-- [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): Phase
-  1 foundations, event-loop (`loop`) spans, Phase 2 event-log views,
-  `metab --event-log`, macOS **Help > Open Event Log**, Pulls operational status
-  (`mb-fos2`), `Details` rollout, and truthful writer health shipped (see
-  [status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md));
-  remaining measurement and timeline follow-ups stay under `mb-i2i1`
-- [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
-  in progress (`mb-g5d8`, `mb-aumr`); Phase 1 (`mb-ihv9`) is merged on `main`
-  (`CATALOG_SCHEMA = 8` after Repository Pulse Phases 1–2), with Phases 2–4 (`mb-w4wu`,
-  `mb-zdeq`, `mb-i2xz`) open and Host Mode decoupled under `mb-ycjx`
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
   agent homes, sessions, logs, and charts shipped; later usage and latency views remain
-  planned.
-- [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): folder identity,
-  the icon and release pipeline, warm folder switching, host mode and the agent front
-  door, and the app-managed runtime
+  planned
+- [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): Phase
+  1 foundations, event-loop (`loop`) spans, Phase 2 event-log views, macOS **Help > Open
+  Event Log**, Pulls operational status, truthful writer health, and the
+  `#network-status-panel` Cloud Status MenuMeters popover with `GET /api/health`
+  activity telemetry and embedded live event-log minibrowser (#1242) shipped (see
+  [status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+  and
+  [online performance and offline graceful handling](specs/done/plan-2026-12-25-online-offline-graceful-handling.md));
+  remaining measurement and timeline follow-ups stay under `mb-i2i1`
+- [Opening anything from the CLI and the app](specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md):
+  app and browser delivery through `metab open` and `metab present`, the `open_in`
+  preference, the GitHub status check (`mb-si2g`, #581), and cached mirror session
+  restore (#1244) shipped; app-side status checks, live-server registry reuse, and named
+  UI commands remain under `mb-jl8o`
+- [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md):
+  Phase 1 signing/verification tooling, CI release and rehearsal workflows, and unsigned
+  alpha `macos-v0.1.0` (`mb-hijo` closed) shipped; Developer ID signing and Apple
+  notarization for `macos-v0.2.0` (`mb-r3gg`) and owner steps remain open
+- [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
+  in progress under epic `mb-g5d8`; Phase 1 (`mb-ihv9`) is merged on `main`
+  (`CATALOG_SCHEMA = 9` after Repository Pulse and GitHub Issues), with Phases 2–4
+  (`mb-w4wu`, `mb-zdeq`, `mb-i2xz`) open and Host Mode decoupled under `mb-ycjx`
+- [Performance campaigns](specs/active/plan-2026-11-14-performance-campaigns.md): the
+  order and evidence for measured performance work (under epic `mb-mpo0`)
 - [Plugin sources, process isolation, and out-of-process plugin environments](specs/active/plan-2026-11-12-plugin-sources.md):
   registered directories and environments, and a repository’s own and its libraries’
   plugins picked up automatically once the repository is trusted; Python plugins in
   workers on their own interpreters, running a runtime package the host ships; one core
   isolation facility for every child process, extracted from the PDF preview’s sandbox,
   with a repository’s plugins confined by default; one plugin API version under a caret
-  gate; and the macOS app’s plugin settings, with the key decisions awaiting the owner,
-  tracked under epic `mb-xbw3`
-- [Fast CI](specs/active/plan-2026-11-16-fast-ci.md): bringing a pull request’s CI from
-  a long single run to measured unit, golden, and browser shards.
-  Sharding and path checks shipped; runtime tuning and branch protection remain tracked.
-- [Opening anything from the CLI and the app](specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md):
-  app and browser delivery through `metab TARGET --present`, the `open_in` preference,
-  and the plan for GitHub sign-in checks and named UI commands
-- [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md):
-  Developer ID signing, notarization, the DMG, provenance, a tag-driven release job, and
-  the checks of a downloaded copy, with the owner-only steps
-- [Post-load navigation and fetch performance](specs/active/plan-2026-11-26-post-load-performance.md):
-  startup preparation, real HTTP timing of golden-backed API routes, and first-useful
-  paint after repository load
+  gate; and the macOS app’s plugin settings, tracked under epic `mb-xbw3`
 - [Instant transitions and stable layout](specs/active/plan-2026-11-11-ui-apparent-performance.md):
   retained surfaces, fixed boxes at first paint, and prediction behind admission
   control, each a measured performance-loop round
-- [Performance campaigns](specs/active/plan-2026-11-14-performance-campaigns.md): the
-  order and evidence for measured performance work.
+- [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): unsigned alpha
+  `macos-v0.1.0`, folder switching, Setup and Doctor, navigation history, and cached
+  mirror restore shipped; signed notarized distribution, warm folder retention, host
+  mode and the agent front door, and app-managed runtime work remain under `mb-1apq`
 - [Paying down the flat-tree delivery cost](specs/active/plan-2026-09-15-flat-tree-delivery-cost.md):
   per-page catalog hashing is shipped; larger batches and attached-walk costs remain
 - [Functional UI and CLI parity](specs/active/plan-2026-09-10-functional-ui-cli-parity.md):
@@ -220,16 +197,36 @@ Implementation, review, and measurement work currently tracked.
 - [General diff rendering](specs/active/plan-2026-08-17-general-diff-rendering.md): the
   comparison model, Git pipeline, and renderer are shipped; presets, context expansion,
   and multi-file review remain
-- [Rich rendered comparisons and persistent change cues](specs/active/plan-2026-12-04-rendered-diff-parity.md):
-  added-file rails, table fills that preserve change tints, rich objects, complete Full
-  Documents, and commit rendering parity
 - [Repository library and open from a Git URL](specs/active/plan-2026-08-11-open-repo-from-git-url.md):
   the cache and URL open shipped in 0.12.0; the catalog, chooser, and very large
   repositories remain
-- [Quick Search](specs/active/plan-2026-07-17-scalable-file-search.md): the file finder
-  and pull-request completions are shipped; full-text search remains
+- [Quick Search](specs/active/plan-2026-07-17-scalable-file-search.md): the file finder,
+  pull-request, and issue completions are shipped; full-text search remains
 
 ## Done Plans
+
+Delivered work. A plan can name separate follow-up beads.
+
+- [Online performance and offline graceful handling](specs/done/plan-2026-12-25-online-offline-graceful-handling.md):
+  merged across seven pull requests (#1232, #1238, #1240–#1244; `mb-wh0i` closed),
+  shipping the three-chokepoint fault-injection harness, Blocker and High offline fixes,
+  app-scoped `ConnectivityCoordinator` with sleep/wake recovery and SSE heartbeat
+  watchdog, `GET /api/health`, the Cloud Status control (`#nav-network-btn`) and
+  MenuMeters popover (`#network-status-panel`) with live event-log minibrowser and
+  Two-Tier Error UX, split GitHub REST/GraphQL budgets and trust-safe HTTP caching, and
+  macOS `NWPathMonitor`, cached mirror session restore, and CLI offline continuity.
+  Two post-merge P3 bugs (`mb-gum4`, `mb-6hxi`) remain tracked independently.
+
+- [GitHub issues browsing and pull request parity](specs/done/plan-2026-12-24-github-issues-and-pr-parity.md):
+  merged across three stacks (#1200–#1204, #1212–#1216, and #1218–#1220; `mb-hbtv`
+  closed), delivering read-only GitHub Issues (`Issues` `I` tab, `/issues`,
+  `/issue/<n>`, unified WAL `issues`/`issues_fts` catalog at `CATALOG_SCHEMA = 9`, Quick
+  Search, and Pulse integration), systematic GitHub.com parity upgrades for Pull
+  Requests and Issues (faceted filtering, sorting, density, shared
+  `conversation-view.js`, 15 rem metadata rail, reactions, timeline events, threaded
+  review discussions, and `#N` links), and the PR `Commits` (`M`) tab
+  (`/pull/<n>/commits` and `/pull/<n>/commits/<sha>`). Three small follow-ups
+  (`mb-14z0`, `mb-03dc`, `mb-1w9n`) remain tracked independently.
 
 - [Badge, chip, and icon system rigor](specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md):
   merged across formal stack `#1197` (`mb-sxf3`), establishing optical alignment,
@@ -240,19 +237,28 @@ Implementation, review, and measurement work currently tracked.
   qualifiers and cleaner standing line, first-line multiline row icons, and lower
   Markdown TOC auto thresholds.
 
-Delivered work. A plan can name separate follow-up beads.
-
 - [Navigation history stack stabilization and macOS native polish](specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md):
   All four layers of formal stack #942 merged onto `main` (#930 at `113db55ee`, #940 at
   `5dae89531`, #941 at `101e65b6c`, #1209 at `aa5589531`; `mb-b4sq` closed; superseded
   draft #927 closed), shipping source-qualified `/tree/...` Git routes and isolated
   request readers, the 32 pt centered Source Sans 3 macOS title bar with inline Copy and
-  unified right-aligned clickable URL + outward-arrow controls and pure AppKit tooltips,
-  native AppKit trackpad swipe navigation with a rounded-square edge chevron and arrow
-  pulse (`WebPane` unchanged), `⌘←`/`⌘→` equivalence outside text editing, and a subtle
-  `#preview-pane`-only directional transition.
+  unified right-aligned clickable URL and outward-arrow controls and pure AppKit
+  tooltips, native AppKit trackpad swipe navigation with a rounded-square edge chevron
+  and arrow pulse (`WebPane` unchanged), `⌘←`/`⌘→` equivalence outside text editing, and
+  a subtle `#preview-pane`-only directional transition.
   Optional SoftSchema `pinned_index` closed-scope/cross-thread cleanup remains tracked
   under `mb-sysg`.
+
+- [Fast two-minute CI and release engineering overhaul](specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md):
+  Phases 0–4 merged to `main` in #1151, #1157, #1165, #1166, and #1167, with both
+  credential-free release rehearsals verified green on 2026-12-24 (`51468731416`,
+  `51468739044`), establishing the four-tier verification and release cadence:
+  path-aware PR CI with `devtools/ci_gate.py`, pre-collection file sharding, shared warm
+  headless Chrome per shard, fast `main` pushes, a Nightly deep matrix including
+  `make test-macos` on `macos-26`, and isolated, cache-free, rehearsable Python (`v*`)
+  and macOS release pipelines.
+  Owner-only branch protection (`mb-m4ct`), Apple signing setup (`O4`), and residual CI
+  maintenance follow-ups remain under `mb-3mqe`.
 
 - [Status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
   Phases 1–3 merged to `main` in formal stacks #1159 (`8b29a1270`), #1176 (`07ba16f6a`),
@@ -272,17 +278,25 @@ Delivered work. A plan can name separate follow-up beads.
   (`mb-ctmg` closed) and unified with `open_in` and `present_browser` under
   `metab config` in #1169 and #1170.
 
-- [Automatic live updates by construction](specs/done/plan-2026-12-14-automatic-live-updates.md):
-  shared SDK primitives, structural vocabulary guardrails, and automatic in-place
-  updates across the PR changed-files tree, Stack Overview, Commits tab, and Live Data
-  Table (`mb-595b` closed).
-
 - [Local SQLite WAL and hybrid blob provider cache](specs/done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md):
   Phases 1–3 merged to `main` in #1126, #1127, and #1129 (`mb-vzw0` closed,
   `CATALOG_SCHEMA = 6`), shipping `cache/local_sqlite.py`, Model 3 `ProviderBlobStore`,
   consolidated `pull_ops`/`repo_ops`, `pulls_fts`, warm RAM overlay, and post-backfill
   `VACUUM` with zero GitHub `source_alias_lock` or `PROCESS_HANDLES`; optional Phase 4
   (NFS `$HOME` auto-relocation and `~/.config` `DirLock`) remains tracked as `mb-9jfz`.
+
+- [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/done/plan-2026-12-14-repository-pulse-and-overview.md):
+  all phases merged to `main` (`CATALOG_SCHEMA = 9`, `mb-6xlj` closed): Object Model
+  Phase 1 (`mb-ihv9`), Phase 0 SQLite WAL (#1126–#1129), Phase 1 (#1134–#1136, #1138),
+  Phase 2 (#1139–#1141), Phase 3 (#1144–#1146), Phase 3.5 (#1160–#1164, #1143), Phase
+  3.6 (#1185–#1186), Phase 3.7 (#1188, #1189, #1191), and Phases 4–5 Issues (#1200–#1204
+  and #1212–#1216). Pre-release `CATALOG_SCHEMA` consolidation remains tracked
+  separately in `mb-s7nt` (and `mb-6f7f`).
+
+- [Automatic live updates by construction](specs/done/plan-2026-12-14-automatic-live-updates.md):
+  shared SDK primitives, structural vocabulary guardrails, and automatic in-place
+  updates across the PR changed-files tree, Stack Overview, Commits tab, and Live Data
+  Table (`mb-595b` closed).
 
 - [Documentation refactor](specs/done/plan-2026-12-02-documentation-refactor.md):
   reader-oriented manuals, installed help, and a single UI walkthrough.
@@ -429,6 +443,10 @@ Its remaining scope and beads stay with the plan.
 
 Earlier designs kept with links to their successors.
 
+- [Fast CI](specs/archive/plan-2026-11-16-fast-ci.md): Superseded by
+  [Fast two-minute CI and release engineering overhaul](specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md);
+  earlier Phases 1 and 2 and measured sharding shipped, and residual CI maintenance
+  follow-ups stay under `mb-3mqe`.
 - [Inventory provider refactor and fdu adoption](specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md):
   Superseded by the December 1 Swappable Inventory Backend plan.
 - [Pluggable inventory engine](specs/archive/plan-2026-08-23-pluggable-inventory-engine.md):
@@ -465,6 +483,10 @@ A research record stays here while it informs open work, and moves to
 - [Why CI takes twenty minutes](research/research-2026-11-16-ci-speed.md): where a CI
   run’s minutes go by job, step, and test, what flakes cost, and the options for the
   fast CI plan
+
+- [An architecture review of the performance design](research/research-2026-11-14-performance-architecture-review.md):
+  structural divisions charging fixed cost to transitions and window opens, informing
+  the performance campaigns and apparent-performance plans
 
 - [What eager startup JavaScript costs](research/research-2026-11-12-eager-startup-script-cost.md):
   measured cost of the scripts a folder page loads before `DOMContentLoaded`

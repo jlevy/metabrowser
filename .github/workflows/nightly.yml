@@ -1,6 +1,6 @@
 name: Nightly deep matrix and soak
 
-# Tier 3 verification (docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
+# Tier 3 verification (docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md):
 # - 3x serial and Chrome soak on PR_CHROME_PYTHON (3.13) to catch timing flakes off-peak;
 # - 4-Python Chrome compatibility matrix (3.12, 3.14, 3.14t complementing 3.13 above);
 # - all three pinned admitted-Git releases (2.43.7, 2.50.1, and 2.56.1 for git last-modified);

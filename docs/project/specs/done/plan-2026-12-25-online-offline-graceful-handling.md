@@ -1,12 +1,23 @@
 # Feature: Online Performance and Offline Graceful Handling
 
-**Date:** 2026-12-25 (last updated 2026-12-26)
+**Date:** 2026-12-25 (last updated 2026-12-27)
 
 **Author:** Engineering plan (LLM-assisted)
 
-**Status:** Approved for strictly additive implementation under epic `mb-wh0i` (review
-source:
-[Engineering Design Review](../../reviews/review-2026-12-25-offline-online-graceful-handling.md)).
+**Status:** Done (epic `mb-wh0i` closed).
+All seven pull requests merged onto `main` (`0da69c9df`) on 2026-12-27: design review
+(#1232, `8ef5839bc`;
+[Engineering Design Review](../../reviews/review-2026-12-25-offline-online-graceful-handling.md)),
+Layer 1 plan and fault-injection harness (#1238, `a0ef159ac`; `mb-vn8q`, `mb-m01n`),
+Layer 2 Blocker and High offline fixes (#1240, `182a17ea0`; `mb-wlpw`), Layer 3
+`ConnectivityCoordinator` and SSE watchdog (#1241, `d87cd3bc8`; `mb-xond`), Layer 4
+`GET /api/health`, Cloud Status MenuMeters popover, and Two-Tier Error UX (#1242,
+`b5bc67a48`; `mb-5d1n`, `mb-1ytj`), Layer 5 online performance, budget split, and
+`pull-timeline` split (#1243, `45559d506`; `mb-5qt7`), and Layer 6 macOS
+`NWPathMonitor`, mirror session restore, and CLI offline continuity (#1244, `0da69c9df`;
+`mb-twfd`). Two post-merge P3 follow-up bugs (`mb-gum4` and `mb-6hxi`) and two deferred
+measurement questions (`MAX_CATALOG_MEMBERS` and avatar caching) remain tracked
+independently.
 
 ## Overview
 
@@ -250,7 +261,7 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
 
 | Layer / Branch | Primary Files | Beads |
 | --- | --- | --- |
-| **Layer 1 (`oo-01-plan-and-harness`)** | `docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md`, `docs/project/README.md`, `tests/fault_injector.py`, `tests/test_fault_injector.py`, `tests/dom/connectivity-scenario.js`, `tests/test_connectivity_scenario.py` | `mb-vn8q`, `mb-m01n` |
+| **Layer 1 (`oo-01-plan-and-harness`)** | `docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md`, `docs/project/README.md`, `tests/fault_injector.py`, `tests/test_fault_injector.py`, `tests/dom/connectivity-scenario.js`, `tests/test_connectivity_scenario.py` | `mb-vn8q`, `mb-m01n` |
 | **Layer 2 (`oo-02-blocker-high-fixes`)** | `builtin_plugins/github/{gh.py,pull_prefetch.py,pull_catalog.py,pull_list_route.py,sidekick.py,activity.py,stack-page.js,pulls-panel.js,row-lines.js,pull-page.js,pull-files-tree.js,pull-stacks.js,pulls-page.js}`, `cache/{update.py,pull_refs.py,served_mirror.py}`, `mirror_refresh.py`, `source_routes.py`, `events_route.py`, `updates/{registry.py,composer.py,routes.py}`, `static/{app.js,navigation.js,plugin-sdk.js,plugin-sdk-views.js,source-freshness.js,refresh-plan.js}`, `apps/macos/Sources/{ShellCore/Folders/SourceLink.swift,Metabrowser/FolderSession.swift,Metabrowser/AppDelegate.swift}`, `apps/macos/metab-contract.toml`, goldens & changelog fragments | `mb-wlpw` |
 | **Layer 3 (`oo-03-connectivity-and-sse`)** | `src/metabrowser/connectivity.py`, `network_cause.py`, `mirror_refresh.py`, `checkout_store.py`, `cache/{acquire.py,pull_refs.py}`, `source_routes.py`, `server.py`, `events_route.py`, `cli/{core/options.py,commands/*,git_pin_cli.py,doctor.py}`, `builtin_plugins/github/{checkout.py,gh.py,gh_budget.py,gh_status.py,provider.py,pull_stacks.py,pull_labels.py,pull_status_scan.py,repo_metadata.py,activity.py,releases.py,contributors.py,pull-page.js,guide-reads.js}`, `builtin_plugins/diff/index.js`, `static/{app.js,source-freshness.js,source-ref-selector.js,file-watches.js,catalog-feed.js,plugin-sdk-views.js}` | `mb-xond` |
 | **Layer 4 (`oo-04-health-and-cloud-popover`)** | `src/metabrowser/health_routes.py`, `event_log.py`, `event_log_route.py`, `event_log_views.py`, `data/event-log-format/event-log-record-v1.schema.yaml`, `shell_glyphs.py`, `server.py`, `events_route.py`, `mirror_refresh.py`, `checkout_store.py`, `cache/{providers.py,served_mirror.py}`, `builtin_plugins/event_log/{index.js,event-log-views.js}`, `builtin_plugins/folder/{github-notice.js,repo-pulse-panel.js,pulse-model.js,pulse-view.js,activity-model.js,activity-view.js,contributors-model.js,contributors-view.js}`, `builtin_plugins/github/{provider.py,served_pull.py,pull_list_probe.py,pulls-panel.js,pull-page.js,stack-page.js}`, `static/{health-status.js,refresh-plan.js,source-freshness.js,app.js,styles.css,plugin-sdk-views.js}`, `docs/project/architecture/{arch-parity-registry.md,arch-views-models-routes.md}`, `docs/{metabrowser-system-design.md,design-system.md,design-system-messages.md,dev-realtime-debugging.md}`, `tests/dom/health-status-session.js`, `tests/test_health_and_activity_meter.py`, `tests/test_connectivity_chrome.py`, goldens, `changelog.d/mb-5d1n.md` | `mb-5d1n`, `mb-1ytj` |
@@ -286,18 +297,18 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
 
 ### Phase 1 (Layer 1): Plan Spec and Three-Layer Simulation Harness (`mb-vn8q`, `mb-m01n`)
 
-- [ ] Author and index this plan spec; link all `mb-wh0i` beads via `--spec`.
-- [ ] Implement `tests/fault_injector.py` (`FaultInjector`, `DualClock`, non-loopback
+- [x] Author and index this plan spec; link all `mb-wh0i` beads via `--spec`.
+- [x] Implement `tests/fault_injector.py` (`FaultInjector`, `DualClock`, non-loopback
   socket guard) patching `git.process._run_git`, `gh._run_in`, and
   `network_cause._probe`, with self-tests covering all fault modes and dynamic
   transitions.
-- [ ] Implement `tests/dom/connectivity-scenario.js` +
+- [x] Implement `tests/dom/connectivity-scenario.js` +
   `tests/test_connectivity_scenario.py` with deterministic fake clock and two-plane
   Plane A / Plane B recorder running unmodified production JS modules.
 
 ### Phase 2 (Layer 2): Blocker and High Offline/Transient Bug Fixes (`mb-wlpw`)
 
-- [ ] Fix server defects `R3` (stop offline `gh_account()` double-spawn/swallow), `R4`
+- [x] Fix server defects `R3` (stop offline `gh_account()` double-spawn/swallow), `R4`
   (skip `git remote prune` on classified `https://` transport/HTTP errors + probe
   timeout), `R5` (run non-mutating lender check then `ls-remote` before
   `_overlay_preparation`/`own_boundary` in both `update.py` and `pull_refs.py`), `R8`
@@ -305,11 +316,11 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   local `_free` items + honest cached-commit fallback), `R20` (`/api/index/progress`
   `304`), `R34` (`UpdateSourceResult.memoizable`), and `R35` (read-only pre-v6 fallback
   in `catalog_search` + `catalog_heads` + writable upgrade wrapper).
-- [ ] Fix `R6` + `R31` tilde origin mismatch atomically across `served_mirror.py`,
+- [x] Fix `R6` + `R31` tilde origin mismatch atomically across `served_mirror.py`,
   `mirror_refresh.py`, `source_routes.py`, `SourceLink.swift`, `FolderSession.swift`,
   `AppDelegate.swift`, `metab-contract.toml`, `cli-api-source-link.txt`, and changelog
   fragments.
-- [ ] Fix browser defects `R1` (`failTree` targeting `#tab-files` non-destructively),
+- [x] Fix browser defects `R1` (`failTree` targeting `#tab-files` non-destructively),
   `R2` (`stack-page.js` offline gating, ask retry cap, error backoff, non-blank offline
   notice), `R13` (preserve local `warmComparisons` offline + clear `row-lines.js`
   `.tally-pending`), `R14` (`pull-page.js` offline gating, error backoff, 8 reconnect
@@ -321,19 +332,19 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
 
 ### Phase 3 (Layer 3): `ConnectivityCoordinator`, Lock-Free Waits, SSE Watchdog, and Centralized Projections (`mb-xond`)
 
-- [ ] Implement app-scoped `ConnectivityCoordinator`
+- [x] Implement app-scoped `ConnectivityCoordinator`
   (`src/metabrowser/connectivity.py`), generalized `network_cause.probe` with
   `ALL_PROXY`, wall-clock + sleep-wake drift detection (`R7`), `recovery_epoch`,
   `POST /api/source/connectivity`, and `--offline` / `METABROWSER_OFFLINE` across CLI,
   `acquire_source`, `CheckoutStore`, `MirrorSession`, `GithubProvider`, and
   `metab doctor`.
-- [ ] Enforce pre-connect reachability gates, move `wait_for_source_reservation` outside
+- [x] Enforce pre-connect reachability gates, move `wait_for_source_reservation` outside
   `StoreTurn` in both `checkout_store.py` and `builtin_plugins/github/checkout.py`,
   implement lock-free `wait_for_fetch_lock_idle` + non-blocking `try_claim_fetch_lock`
   in `pull_refs.py` (`R10`), fix `request_commit_fetch` / `check_first_clone` (`R21`),
   fix `gh_budget` `_SPENT_LOCK` + shared persisted rate hold (`R29`), add bounded
   fast-fail `gh` retry, and integrate Pulse/stack/label/scan holds (`R25`, `R34`).
-- [ ] Add named SSE `heartbeat` event + client silence watchdog + `online`/visibility
+- [x] Add named SSE `heartbeat` event + client silence watchdog + `online`/visibility
   wake (`R24`), tiered `withRequestDeadline` across all 7 un-timeouted client paths
   (`R18`), and centralized `createProjectionPoller` + `fetchWithDeadline` + reconnect
   latch reset inside `createObjectStore` / `registerPulseProjections` (`R32`).
@@ -366,13 +377,13 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
 
 ### Phase 5 (Layer 5): Online Aggressiveness, Budget Split, Caching, and Complete Warming (`mb-5qt7`)
 
-- [ ] Split `gh_budget.py` `core` vs.
+- [x] Split `gh_budget.py` `core` vs.
   `graphql` rolling ceilings and prefetch reserves, use `_refund()` on zero-point/`304`
   prefetch runs, schedule primary `NetworkSlots` by `gh_lanes` priority with separate
   Git transfer vs. API capacity (updating `pull_cores.busy`), remove per-page
   `active_account()` in `pull_files_refresh.py` (`R11`), and stop redundant `state.yml`
   rewrites on repeated offline errors + make startup `lifespan_refresh` quiet (`R26`).
-- [ ] Add trust-profile-safe ETags to `git_revision_*`, `GET /api/kpress/render`,
+- [x] Add trust-profile-safe ETags to `git_revision_*`, `GET /api/kpress/render`,
   `pull-markdown`, `pull-rendered-diff`, `guided-review`, `pull-size`, and admitted
   `pull-image` (`R27`); split `pull-timeline` atomically into `GET pull-timeline` +
   `POST pull-timeline-refresh` (`R23`); warm `PullStatus`/`PullChecks`, timelines, stack
@@ -381,13 +392,13 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
 
 ### Phase 6 (Layer 6): Native macOS App and CLI Offline Continuity (`mb-twfd`)
 
-- [ ] Add repeatable `?url=` filter on `GET /api/cache/sources`, O(1) `RepositoryCache`
+- [x] Add repeatable `?url=` filter on `GET /api/cache/sources`, O(1) `RepositoryCache`
   lookup (local loopback fast-path + single batch `metab api`), `ShellCore`
   `ConnectivityBridge` + `Metabrowser` `SystemReachability` (`@Sendable` `NWPathMonitor`
   + `NSWorkspace.didWakeNotification`), neutral `.info` offline `DoctorReport` +
     `CheckSetupPane`, and non-blocking CLI serve for uncached PR URLs on cached mirrors
     (`R22`, `R30`).
-- [ ] Persist ready cached mirror windows in `session.json` (`SavedPage.root: String` +
+- [x] Persist ready cached mirror windows in `session.json` (`SavedPage.root: String` +
   async cache gate preventing cold clones), decouple cached mirrors from cold clones via
   `LaunchLane.cloningRepositories`, and add `WebPaneError` + offline error overlay +
   Reload button + `didFail` to `WebPane.swift` (`A7`, `R22`, `R30`).
@@ -431,7 +442,7 @@ docs, parity registry, and changelog fragments in the layer that owns each chang
 ## References
 
 - [Engineering Design Review: Online Performance and Offline Graceful Handling](../../reviews/review-2026-12-25-offline-online-graceful-handling.md)
-- [Prefetch What Each View Shows First](plan-2026-11-30-prefetch-visible-first.md)
+- [Prefetch What Each View Shows First](../active/plan-2026-11-30-prefetch-visible-first.md)
 - [Mirror Acquisition and Refresh](../../architecture/arch-mirror-acquisition-and-refresh.md)
 - [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md)
 - [Live Delivery](../../architecture/arch-live-delivery.md)

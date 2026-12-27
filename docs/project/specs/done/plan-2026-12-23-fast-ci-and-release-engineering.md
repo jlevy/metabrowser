@@ -1,13 +1,19 @@
 # Plan: Fast Two-Minute CI and Release Engineering Overhaul
 
-**Date:** 2026-12-23
+**Date:** 2026-12-23 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved.
-All five architectural decisions (D1 through D5) were confirmed on 2026-12-23.
-Supersedes the workflow topology and open Phase 3 questions of
-[Plan for Fast CI](plan-2026-11-16-fast-ci.md) under epic `mb-3mqe`.
+**Status:** Done. Phases 0–4 merged to `main` in pull requests #1151 (`36d76e874`,
+`mb-ez3h`), #1157 (`2d90cea7d`, `mb-9vx6`), #1165 (`5ad6ff9f9`, `mb-5ou4`), #1166
+(`af767fe4b`, `mb-v7xe`), and #1167 (`9a456ea95`, `mb-xs2n`), with all five
+architectural decisions (D1 through D5) confirmed on 2026-12-23 and both credential-free
+live rehearsals verified green on 2026-12-24 (`release-rehearsal.yml` run `51468731416`,
+`macos-release-rehearsal.yml` run `51468739044`). Supersedes the workflow topology and
+open Phase 3 questions of [Plan for Fast CI](../archive/plan-2026-11-16-fast-ci.md)
+under epic `mb-3mqe`. Owner-only repository settings and residual CI maintenance
+follow-ups remain tracked under `mb-3mqe` (`mb-m4ct` for the `main` `ci-ok` ruleset) and
+`O4` (Apple Developer signing secrets).
 
 ## Overview
 
@@ -200,7 +206,7 @@ formats change.
 ### Phase 0: Observability, Fresh Shard Weights, and Immediate Compliance Fixes
 
 - [x] Commit this plan spec, register it in `docs/project/README.md`, and cross-link
-  from `docs/project/specs/active/plan-2026-11-16-fast-ci.md`.
+  from `docs/project/specs/archive/plan-2026-11-16-fast-ci.md`.
 - [x] Harden `devtools/ci_report.py` with retry on transient 5xx errors and explicit
   warning/skip on permanently unreadable historical attempts (with positive and negative
   tests in `tests/test_ci_report.py`).
@@ -280,9 +286,11 @@ formats change.
 - [x] Update `devtools/check_ci.py`, `devtools/check_supply_chain.py`,
   `SUPPLY-CHAIN-SECURITY.md`, and `docs/dev-publishing.md` (clear end-to-end release
   procedure, pre-release checklist, rehearsal steps, and recovery paths).
-- [ ] Execute a safe live rehearsal of both `release-rehearsal.yml` and
+- [x] Execute a safe live rehearsal of both `release-rehearsal.yml` and
   `macos-release-rehearsal.yml` via `gh workflow run` against `main`’s commit SHA and
-  verify end-to-end green completion.
+  verify end-to-end green completion (verified green on 2026-12-24 against `9a456ea95`:
+  `release-rehearsal.yml` run `51468731416`, `macos-release-rehearsal.yml` run
+  `51468739044`).
 
 ## Testing Strategy
 
@@ -324,7 +332,8 @@ formats change.
 
 ## References
 
-- [Plan for Fast CI](plan-2026-11-16-fast-ci.md) (prior phases and historical baseline)
+- [Plan for Fast CI](../archive/plan-2026-11-16-fast-ci.md) (prior phases and historical
+  baseline)
 - [Why CI Takes Twenty Minutes](../../research/research-2026-11-16-ci-speed.md)
 - [End-to-End Testing](../../../dev-e2e-testing.md)
 - [Publishing](../../../dev-publishing.md)
