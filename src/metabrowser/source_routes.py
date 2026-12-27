@@ -1321,9 +1321,10 @@ async def api_source_link(request: Request) -> JSONResponse:
     started on the repository itself, opens each link where it is
     (``arch-open-modes.md``, The File Menu).
 
-    It first starts or joins a refresh of the mirror, as ``POST /api/source/refresh``
-    does, so a link always brings the mirror up to date; ``"fetch": false`` starts
-    none. Then, by what the link selects:
+    It resolves what the link selects against the mirror, switches the pin when needed,
+    and starts or joins a refresh of the mirror, as ``POST /api/source/refresh`` does,
+    so a link always brings the mirror up to date without racing its own lookup or pin
+    switch; ``"fetch": false`` starts none. By what the link selects:
 
     - a pull request opens at ``/pull/<n>``, on the tab the link names, and switches
       nothing: a pull request is its own address space and reads its own head;
@@ -1368,7 +1369,6 @@ async def api_source_link(request: Request) -> JSONResponse:
         code = "other_repository" if exc.status_code == 409 else "invalid_link"
         return _link_error(str(exc), code, exc.status_code)
     link_key = (selection.kind, selection.ref_and_path, selection.commit, selection.pull_request)
-    refresh: str | None = mirror.request_refresh() if fetch else None
     try:
         resolution = await resolver.resolve_link(selection)
     except GitError as exc:
@@ -1377,6 +1377,10 @@ async def api_source_link(request: Request) -> JSONResponse:
         return _link_error("the link could not be read in the mirror", "git_failed", 500)
     if isinstance(resolution, UnresolvedSelection):
         if fetch and resolution.needs_fetch:
+            # Start the refresh synchronously with recording the miss, after
+            # ``resolve_link``, so the request's own refresh cannot race its lookup or
+            # finish before the miss counter is recorded.
+            refresh: str | None = mirror.request_refresh()
             # The mirror's own fetch, which the refresh above can leave out when only the
             # data served beside the mirror was stale; it joins the one already running.
             fetched = mirror.request_refresh(for_selection=True)
@@ -1444,6 +1448,9 @@ async def api_source_link(request: Request) -> JSONResponse:
         except ContentReadError as exc:
             log.warning("serving a link's revision failed: %s", exc)
             return _link_error("the selection could not be opened", exc.code, exc.http_status)
+    # Start the refresh after ``resolve_link`` and ``switch_pin`` so the link's own
+    # refresh cannot move ``resolution.ref`` under ``switch_pin``.
+    refresh = mirror.request_refresh() if fetch else None
     return JSONResponse(
         {
             "href": href,
