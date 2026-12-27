@@ -3122,16 +3122,17 @@ a menu or popover open; hover, keyboard focus, and “my menu is open” are one
 state.
 
 The same frameless-at-rest hover contract (`--chrome-hover-border-width`,
-`--chrome-hover-border`, `--chrome-hover-bg`, and `--chrome-hover-radius` on `:root` in
-`static/styles.css`) governs every bare chrome trigger beside it — the navigation Home
-link (`.header-path`), view-header folder crumbs (`.folder-crumb`), object-list row
-disclosures (`.mb-object-disclosure`), and table column-menu triggers
-(`.table-head-menu`). Each reserves a transparent 1 px border at rest and raises the
-shared hover surface, hairline border, and corner radius on hover, focus, or open-popup
-state so layout never shifts under the pointer.
-Use-site classes on `.icon-btn` (such as `.github-list-search-clear`) position or resize
-the button through `--icon-btn-size` and never clear its border or override its corner
-radius.
+`--chrome-rest-border`, `--chrome-hover-border`, `--chrome-hover-bg`, and
+`--chrome-hover-radius` on `:root` in `static/styles.css`) governs every bare chrome
+trigger beside it — the navigation Home link (`.header-path`), view-header folder crumbs
+(`.folder-crumb`), object-list row disclosures (`.mb-object-disclosure`), and table
+column-menu triggers (`.table-head-menu`). Each reserves a transparent 1 px border at
+rest (switching to `Canvas` at rest and `Highlight` when surfaced under
+`forced-colors: active`) and raises the shared hover surface, hairline border, and
+corner radius on hover, focus, or open-popup state so layout never shifts under the
+pointer. Use-site classes on `.icon-btn` (such as `.github-list-search-clear`) position
+or resize the button through `--icon-btn-size` and never clear its border or override
+its corner radius.
 
 Do not give an icon button a resting border or background.
 A permanent box around one icon makes it read as a heavier, more primary control than

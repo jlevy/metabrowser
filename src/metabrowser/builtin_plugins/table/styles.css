@@ -105,7 +105,7 @@
   width: 18px;
   height: 18px;
   padding: 0;
-  border: var(--chrome-hover-border-width) solid transparent;
+  border: var(--chrome-hover-border-width) solid var(--chrome-rest-border);
   line-height: 1;
   border-radius: var(--radius-circle);
   color: var(--muted);
@@ -260,7 +260,7 @@
 }
 .table-head-menu {
   padding: 0 3px;
-  border: var(--chrome-hover-border-width) solid transparent;
+  border: var(--chrome-hover-border-width) solid var(--chrome-rest-border);
   border-radius: var(--chrome-hover-radius);
   background: transparent;
   color: inherit;

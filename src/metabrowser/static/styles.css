@@ -647,6 +647,7 @@
      bare at rest with a reserved transparent border so hover, keyboard focus,
      and open-popup states raise one framed surface without shifting layout. */
   --chrome-hover-border-width: 1px;
+  --chrome-rest-border: transparent;
   --chrome-hover-border: var(--border);
   --chrome-hover-bg: var(--hover-bg);
   --chrome-hover-radius: var(--radius-chrome);
@@ -1953,6 +1954,7 @@ body {
   gap: 6px;
   flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 /* Shorten the name as the file heading does and keep the adjacent menu visible. */
 .header-home-name {
@@ -2046,6 +2048,28 @@ body {
   font-weight: var(--weight-normal);
   letter-spacing: normal;
   text-transform: none;
+}
+/* Below 205 px (down to .tree-pane's 180 px minimum), tighten header inline
+   padding, inter-group gap, and Home's inline pad so #header-home keeps room
+   for its 14 px source-kind mark without clipping it or overlapping
+   #root-details. At >= 205 px the standard 12 px column inset holds. */
+@container tab-host (width < 205px) {
+  .app-header {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .header-path {
+    padding-inline: 3px;
+    margin-inline: calc(-3px - var(--chrome-hover-border-width));
+    gap: 4px;
+  }
+  .app-header > .root-details {
+    margin-inline-start: 2px;
+  }
+  .app-header > .root-details + .settings-toggle,
+  .app-header > .nav-refresh + .nav-network-btn {
+    margin-left: -2px;
+  }
 }
 /* Center the button directly on the heading's flex axis, then align Info's ink
    with the source mark. In the shared 24-unit SVG box, the folder's ink sits
@@ -2391,7 +2415,7 @@ details[open] > summary.fold-expander::before {
   align-items: center;
   justify-content: center;
   padding: 4px;
-  border: var(--chrome-hover-border-width) solid transparent;
+  border: var(--chrome-hover-border-width) solid var(--chrome-rest-border);
   border-radius: var(--chrome-hover-radius);
   background: transparent;
   color: var(--muted);
@@ -2406,7 +2430,7 @@ details[open] > summary.fold-expander::before {
    border, corner radius, and transitions as .icon-btn so every bare chrome
    trigger surfaces with one framed hover/focus box and zero layout shift. */
 :is(.header-path, .folder-crumb, .mb-object-disclosure) {
-  border: var(--chrome-hover-border-width) solid transparent;
+  border: var(--chrome-hover-border-width) solid var(--chrome-rest-border);
   border-radius: var(--chrome-hover-radius);
   background: transparent;
   transition:
@@ -2481,22 +2505,35 @@ details[open] > summary.fold-expander::before {
 .icon-btn:is(:disabled, [aria-disabled="true"]):hover:not(:focus-visible) {
   color: var(--muted);
   background: transparent;
-  border-color: transparent;
+  border-color: var(--chrome-rest-border);
+}
+/* Forced colors override author border colors (including transparent) to
+   ButtonText/LinkText and author backgrounds to Canvas, making hover and
+   open-popup states indistinguishable from rest. System colors are preserved:
+   Canvas keeps resting frameless controls unframed and Highlight frames
+   hovered, focused, and open-popup states distinctly. */
+@media (forced-colors: active) {
+  :root {
+    --chrome-rest-border: Canvas;
+    --chrome-hover-border: Highlight;
+  }
 }
 .icon-btn[hidden] {
   display: none;
 }
 
 /* ── Settings toggle (gear → theme + reading-font choosers) ───────
-   The gear beside Info on the left of the nav header opens a .menu holding the
-   product name, two segmented choosers (theme, reading font), and a muted version
+   The gear beside Info on the left of the nav header opens the body-level
+   #settings-menu holding the product name, two segmented choosers (theme,
+   reading font), font/diff/width/remote-images controls, and a muted version
    footer. Click-to-open-then-pick, never click-to-cycle. It sits in the
    header's flex row rather than pinned over it, so it shares the row's
    vertical centring with the path the way .file-header's controls share
-   theirs. The menu anchors against .app-header (just like .root-details-panel)
-   so it never clips against .tree-pane's edges at narrow sidebar widths or with
-   short or long repository names. The button itself is the .icon-btn primitive
-   above; only the trigger's placement and the menu's anchored positioning live
+   theirs. The menu lives directly under document.body and positions fixed
+   under #settings-btn (app.js, initSettingsControl) so narrow .tree-pane
+   sidebars (down to 180 px) never clip its rows and wide sidebars never
+   detach it from the gear. The button itself is the .icon-btn primitive
+   above; only the trigger's placement and the menu's floating bounds live
    here. The menu surface comes from the .menu primitive, and the segments from
    the .menu-chooser primitive below. */
 /* A flex box as tall as its gear, so the path row centers the gear itself on the row's
@@ -2507,25 +2544,21 @@ details[open] > summary.fold-expander::before {
   display: flex;
   flex: 0 0 auto;
 }
-/* Anchored placement under .app-header; the .menu primitive supplies the
-   surface styling. Scoped under .settings-toggle so this `display: none`
-   outranks the equal-specificity `.menu { display: flex }` primitive
-   regardless of source order — hidden until the wrapper reports
-   aria-expanded. */
-.settings-toggle .settings-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  inset-inline-start: 8px;
-  display: none;
-  /* Wider than the shared .menu floor: this menu carries a labelled field
-     ("Max text width" + its number), and at the 124px floor the label wrapped
-     onto a second line and read as two labels. Clamped to the nav column so
-     narrow sidebars never clip it. */
-  min-width: min(190px, calc(100% - 16px));
-  max-width: calc(100% - 16px);
+/* Body-level floating menu positioned beneath #settings-btn; the .menu
+   primitive supplies the surface styling and z-index. */
+.settings-menu {
+  position: fixed;
+  /* Wider than the shared .menu floor: this menu carries labelled fields
+     ("Default diff layout" + <select>, "Max text width" + its number), and
+     at the 124px floor labels wrapped onto a second line. Clamped to the
+     viewport so narrow viewports never clip it. */
+  min-width: min(190px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
 }
-.settings-toggle[aria-expanded="true"] .settings-menu {
-  display: flex;
+.settings-menu[hidden] {
+  display: none;
 }
 
 /* ── Menu — shared floating menu primitive ───────────────────────
@@ -8441,6 +8474,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   .tab-bar,
   .content-copy-btn,
   .settings-toggle,
+  .settings-menu,
   .custom-tooltip,
   /* Covers Quick File too: its overlay is a .modal-overlay. */
   .modal-overlay,

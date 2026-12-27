@@ -2778,9 +2778,6 @@
   height: var(--toggle-chevron-size);
   display: block;
 }
-.github-list-search-clear[hidden] {
-  display: none;
-}
 .github-list-filters {
   display: flex;
   flex: 1 1 auto;

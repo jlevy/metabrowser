@@ -598,7 +598,86 @@ try {
   }
   step("scenario-1-contrast");
 
-  // ── Scenario 2: Body-portaled Popover + Narrow Sidebar Clamping + Minibrowser ──
+  // ── Forced-colors mode: frameless chrome hover & open states visibly differ from rest ──
+  await send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  let forcedColorsResult = null;
+  try {
+    await frames();
+    const fcSetup = await evaluate(`(() => {
+      const btn = document.getElementById("settings-btn");
+      const home = document.getElementById("header-home");
+      return Promise.all(
+        [...btn.getAnimations(), ...home.getAnimations()].map((a) => a.finished.catch(() => null)),
+      ).then(() => {
+        const probe = (borderColor) => {
+          const el = document.createElement("div");
+          el.style.border = "1px solid " + borderColor;
+          document.body.append(el);
+          const color = getComputedStyle(el).borderTopColor;
+          el.remove();
+          return color;
+        };
+        const homeRect = home.getBoundingClientRect();
+        return {
+          active: matchMedia("(forced-colors: active)").matches,
+          canvas: probe("Canvas"),
+          highlight: probe("Highlight"),
+          tokenRest: probe("var(--chrome-rest-border)"),
+          tokenHover: probe("var(--chrome-hover-border)"),
+          btnRest: getComputedStyle(btn).borderTopColor,
+          homeRest: getComputedStyle(home).borderTopColor,
+          homeCenter: {
+            x: homeRect.left + homeRect.width / 2,
+            y: homeRect.top + homeRect.height / 2,
+          },
+        };
+      });
+    })()`);
+    await evaluate(`document.getElementById("settings-btn").click()`);
+    const btnOpen = await evaluate(`(() => {
+      const btn = document.getElementById("settings-btn");
+      return Promise.all(btn.getAnimations().map((a) => a.finished.catch(() => null))).then(
+        () => getComputedStyle(btn).borderTopColor,
+      );
+    })()`);
+    await evaluate(`document.getElementById("settings-btn").click()`);
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: fcSetup.homeCenter.x,
+      y: fcSetup.homeCenter.y,
+    });
+    const homeHover = await evaluate(`(() => {
+      const home = document.getElementById("header-home");
+      return Promise.all(home.getAnimations().map((a) => a.finished.catch(() => null))).then(
+        () => getComputedStyle(home).borderTopColor,
+      );
+    })()`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+    forcedColorsResult = { ...fcSetup, btnOpen, homeHover };
+  } finally {
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    await frames();
+  }
+  check(
+    "forced-colors: --chrome-hover-border resolves to Highlight and hover/open borders differ from rest",
+    forcedColorsResult !== null &&
+      forcedColorsResult.active === true &&
+      forcedColorsResult.highlight !== forcedColorsResult.canvas &&
+      forcedColorsResult.tokenRest === forcedColorsResult.canvas &&
+      forcedColorsResult.tokenHover === forcedColorsResult.highlight &&
+      forcedColorsResult.btnRest === forcedColorsResult.canvas &&
+      forcedColorsResult.btnOpen === forcedColorsResult.highlight &&
+      forcedColorsResult.btnOpen !== forcedColorsResult.btnRest &&
+      forcedColorsResult.homeRest === forcedColorsResult.canvas &&
+      forcedColorsResult.homeHover === forcedColorsResult.highlight &&
+      forcedColorsResult.homeHover !== forcedColorsResult.homeRest,
+    forcedColorsResult,
+  );
+  step("scenario-1-forced-colors");
+
+  // ── Scenario 2: Body-portaled Popover + Narrow/Wide Sidebar Geometry + Minibrowser ──
   const preOpen = await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
     const slot = panel?.querySelector(".network-status-event-log");
@@ -612,6 +691,119 @@ try {
     "popover: portaled to document.body and lazy-loads event-log only on open",
     preOpen.isDirectBodyChild && preOpen.hidden && preOpen.slotChildren === 0,
     preOpen,
+  );
+
+  // At the 180 px minimum sidebar width, #header-home/#header-root-kind never overlap
+  // #root-details and the body-level #settings-menu never clips its .menu-row controls.
+  await evaluate(`(() => {
+    const pane = document.querySelector(".tree-pane");
+    pane.style.width = "180px";
+    pane.style.minWidth = "180px";
+  })()`);
+  await frames();
+  const minSidebarGeometry = await evaluate(`(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+    };
+    const pane = document.querySelector(".tree-pane");
+    const header = document.querySelector(".app-header");
+    const home = document.getElementById("header-home");
+    const kind = document.getElementById("header-root-kind");
+    const info = document.getElementById("root-details");
+    const settingsBtn = document.getElementById("settings-btn");
+    const network = document.getElementById("nav-network-btn");
+    const menu = document.getElementById("settings-menu");
+    settingsBtn.click();
+    const menuRect = box(menu);
+    const btnRect = box(settingsBtn);
+    const menuScrollWidth = menu.scrollWidth;
+    const menuClientWidth = menu.clientWidth;
+    const isDirectBodyChild = menu.parentElement === document.body;
+    settingsBtn.click();
+    return {
+      paneWidth: Math.round(pane.getBoundingClientRect().width),
+      viewportWidth: window.innerWidth,
+      header: box(header),
+      home: box(home),
+      kind: box(kind),
+      info: box(info),
+      network: box(network),
+      btn: btnRect,
+      menu: {
+        ...menuRect,
+        scrollWidth: menuScrollWidth,
+        clientWidth: menuClientWidth,
+        isDirectBodyChild,
+      },
+    };
+  })()`);
+  check(
+    "header (180 px min sidebar): #header-root-kind stays inside #header-home with zero overlap onto #root-details",
+    Math.abs(minSidebarGeometry.paneWidth - 180) <= 2 &&
+      minSidebarGeometry.home.width > 0 &&
+      minSidebarGeometry.kind.width > 0 &&
+      minSidebarGeometry.kind.left >= minSidebarGeometry.home.left - TOLERANCE_PX &&
+      minSidebarGeometry.kind.right <= minSidebarGeometry.home.right + TOLERANCE_PX &&
+      minSidebarGeometry.home.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.kind.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.home.left >= minSidebarGeometry.header.left - TOLERANCE_PX &&
+      minSidebarGeometry.network.right <= minSidebarGeometry.header.right + TOLERANCE_PX,
+    minSidebarGeometry,
+  );
+  check(
+    "settings menu (180 px min sidebar): body-level, no internal horizontal clipping, fits viewport and aligns under gear",
+    minSidebarGeometry.menu.isDirectBodyChild &&
+      minSidebarGeometry.menu.width > 0 &&
+      minSidebarGeometry.menu.scrollWidth <= minSidebarGeometry.menu.clientWidth &&
+      minSidebarGeometry.menu.left >= 8 - TOLERANCE_PX &&
+      minSidebarGeometry.menu.right <= minSidebarGeometry.viewportWidth - 8 + TOLERANCE_PX &&
+      Math.abs(minSidebarGeometry.menu.left - minSidebarGeometry.btn.left) <= 2,
+    minSidebarGeometry.menu,
+  );
+
+  // At a wide 450 px sidebar with a long repo name and short release-length version line,
+  // #settings-menu stays directly aligned beneath #settings-btn instead of detaching left.
+  await evaluate(`(() => {
+    document.querySelector(".tree-pane").style.width = "450px";
+  })()`);
+  await frames();
+  const wideSettingsMenu = await evaluate(`(() => {
+    const nameEl = document.getElementById("header-home-name");
+    const verEl = document.querySelector("#settings-menu .menu-version");
+    const btn = document.getElementById("settings-btn");
+    const menu = document.getElementById("settings-menu");
+    const prevName = nameEl.textContent;
+    const prevVer = verEl.textContent;
+    nameEl.textContent = "organization-very-long-repository-name-for-wide-sidebar-test";
+    verEl.textContent = "metab 0.19.0";
+    btn.click();
+    const btnRect = btn.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const out = {
+      viewportWidth: window.innerWidth,
+      btnLeft: btnRect.left,
+      btnRight: btnRect.right,
+      left: menuRect.left,
+      right: menuRect.right,
+      width: menuRect.width,
+      scrollWidth: menu.scrollWidth,
+      clientWidth: menu.clientWidth,
+    };
+    btn.click();
+    nameEl.textContent = prevName;
+    verEl.textContent = prevVer;
+    return out;
+  })()`);
+  check(
+    "settings menu (450 px wide sidebar): stays aligned under #settings-btn with no clipping or detachment",
+    wideSettingsMenu.btnLeft > 150 &&
+      wideSettingsMenu.width > 0 &&
+      wideSettingsMenu.scrollWidth <= wideSettingsMenu.clientWidth &&
+      wideSettingsMenu.left >= 8 - TOLERANCE_PX &&
+      wideSettingsMenu.right <= wideSettingsMenu.viewportWidth - 8 + TOLERANCE_PX &&
+      Math.abs(wideSettingsMenu.left - wideSettingsMenu.btnLeft) <= 2,
+    wideSettingsMenu,
   );
 
   // Narrow the sidebar to 210 px and open #network-status-panel.
@@ -628,30 +820,6 @@ try {
     "popover: sidebar resized narrow (~210 px) before opening",
     Math.abs(sidebarWidth - 210) <= 2,
     sidebarWidth,
-  );
-
-  // Narrow sidebar also keeps the left-anchored Settings menu strictly inside .tree-pane.
-  const settingsMenuNarrow = await evaluate(`(() => {
-    const btn = document.getElementById("settings-btn");
-    const menu = document.querySelector("#settings-control .settings-menu");
-    const pane = document.querySelector(".tree-pane").getBoundingClientRect();
-    btn.click();
-    const rect = menu.getBoundingClientRect();
-    btn.click();
-    return {
-      left: rect.left,
-      right: rect.right,
-      paneLeft: pane.left,
-      paneRight: pane.right,
-      width: rect.width,
-    };
-  })()`);
-  check(
-    "settings menu: fits cleanly inside narrow 210 px sidebar without left or right clipping",
-    settingsMenuNarrow.width > 0 &&
-      settingsMenuNarrow.left >= settingsMenuNarrow.paneLeft - TOLERANCE_PX &&
-      settingsMenuNarrow.right <= settingsMenuNarrow.paneRight + TOLERANCE_PX,
-    settingsMenuNarrow,
   );
 
   await evaluate(`document.getElementById("nav-network-btn").click()`);
