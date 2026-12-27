@@ -538,6 +538,46 @@ function stepScaleActivityBars(api) {
   assert.equal(wideBars.length, 24);
   assert.equal(headerBars[0].height, 0);
   assert.equal(headerBars[0].kind, "idle");
+  const headerTickCfg = {
+    maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks,
+    trackHeightPx: api.ACTIVITY_METER_CONFIG.headerTrackHeightPx,
+  };
+  const popoverTickCfg = {
+    maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks,
+    trackHeightPx: api.ACTIVITY_METER_CONFIG.popoverTrackHeightPx,
+  };
+  const tickSamples = api.scaleActivityBars(
+    [
+      [0, 0, 0, 0, 0, 0],
+      [1, 0, 0, 0, 512, 0],
+      [2, 0, 0, 1, 4096, 512],
+      [3, 0, 0, 2, 0, 0],
+      [3, 0, 0, 2, 4_000_000, 0],
+      [4, 3, 2, 3, 16384, 2048],
+      [15, 5, 0, 5, 65536, 4096],
+      [0, 0, 0, 0, 4096, 0],
+    ],
+    8,
+  );
+  const tickLabels = [
+    "idle",
+    "1-req",
+    "3-req-mixed",
+    "5-req-low-bytes",
+    "5-req-high-bytes",
+    "12-req-all-cats",
+    "25-req-burst",
+    "bytes-only",
+  ];
+  const tickPlans = Object.fromEntries(
+    tickLabels.map((label, idx) => [
+      label,
+      {
+        header: api.planActivityBarTicks(tickSamples[idx], headerTickCfg),
+        popover: api.planActivityBarTicks(tickSamples[idx], popoverTickCfg),
+      },
+    ]),
+  );
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
     headerCount: headerBars.length,
@@ -549,6 +589,7 @@ function stepScaleActivityBars(api) {
       bytesOut: bar.bytesOut,
       shares: { ...bar.shares },
     })),
+    tickPlans,
     onlineSummary: api.formatActivitySummary(sample, { offline: false }),
     offlineSummary: api.formatActivitySummary([[0, 0, 0, 4, 0, 12288]], { offline: true }),
     liveTip: api.formatActivityBarTooltip(headerBars.at(-3), { isLive: true }),
@@ -1288,6 +1329,13 @@ async function stepMountedControl() {
       .querySelectorAll(".nav-network-tape .nav-network-bar")
       .slice(-2)
       .map((b) => b.dataset.kind),
+    headerTrailingBarTicks: button
+      .querySelectorAll(".nav-network-tape .nav-network-bar")
+      .slice(-2)
+      .map((b) => ({
+        mode: b.dataset.ticks,
+        count: b.querySelectorAll(".nav-network-tick").length,
+      })),
   };
 
   // Pointer-only tooltip: mouseenter shows, update does NOT re-show, focus does NOT show, mouseleave hides.
@@ -1362,6 +1410,22 @@ async function stepMountedControl() {
       error: panel.querySelector(
         ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error",
       )?.dataset.active,
+    },
+    wideLiveTickMode: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
+      ?.dataset.ticks,
+    wideLiveTickCounts: {
+      local: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local .nav-network-tick",
+      ).length,
+      gitSync: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-git-sync .nav-network-tick",
+      ).length,
+      api: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-api .nav-network-tick",
+      ).length,
+      error: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error .nav-network-tick",
+      ).length,
     },
     badgeHasClonedCloud:
       panel.querySelector(".network-status-badge .nav-network-icon svg") !== null,

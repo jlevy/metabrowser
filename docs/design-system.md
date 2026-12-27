@@ -2386,6 +2386,13 @@ channels: calm teal Local (`--meter-local`, shifting to warm amber-ochre
 `--meter-offline-local` while offline), blue Git Sync (`--meter-git-sync`), purple API
 (`--meter-api`), and top-stacked red Errors (`--meter-error`), with connectivity probes
 (`link`) contributing only to Errors when failed rather than adding a fifth bar color.
+Within each bucket, individual requests render as discrete equal-height blocks separated
+by transparent `1px` surface gaps (`--meter-tick-gap`) up to each meter’s readability
+cap (`HEADER_MAX_DISCRETE_TICKS` in the header thumbnail and
+`POPOVER_MAX_DISCRETE_TICKS` in the popover chart, `planActivityBarTicks` in
+`static/health-status.js`), falling back cleanly to proportional solid category bands
+(still separated by `1px` gaps between categories) on denser bursts so bars never blur
+into sub-pixel soup.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
 opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
 nearly full viewport height consistently across all tabs, pairing the status badge and
@@ -2415,9 +2422,15 @@ UTC timestamp in a pointer tooltip) so live ticks and tab switches never shift w
 wrap columns. The full-page event-log views (`Open full logs` and saved `events-*.jsonl`
 files) retain the full engineering filter bar with human-readable `Status` labels
 (`Succeeded`, `Failed`, `Timed out`, `Cancelled`, `Abandoned`, `In progress`).
-Live-updating readouts — active-task badges, transfer speeds, and rolling totals —
-reserve fixed inline widths with tabular numerals (`--tabular-numerals`) so changing
-values never shift neighboring icons or labels.
+Live-updating readouts and every popover tab stay layout-stable during streaming updates
+and tab switches: `#network-status-panel` locks consistent outer dimensions with
+`scrollbar-gutter: stable` on `.network-status-body`, tab labels stay single-line,
+active-task badges and transfer speed/total cells reserve fixed inline widths with
+tabular numerals (`--tabular-numerals`) on a non-wrapping telemetry strip, summary and
+GitHub API stat strips lock onto fixed 4-column grids, narrow Timeline/Latency/Errors
+rows use fixed trailing column widths, and `By kind` and `GitHub API` tables use
+`table-layout: fixed` with explicit numeric column widths so changing counts and
+durations never shift neighboring controls or columns.
 Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
 rather than inline **Details** disclosures injected into content headers or footers.
 

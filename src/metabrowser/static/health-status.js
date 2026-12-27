@@ -21,14 +21,23 @@
   const CONNECTIVITY_ROUTE = "/api/source/connectivity";
   const GH_REQUESTS_ROUTE = "/api/plugin/github/gh-requests";
 
-  // Centralized activity-meter timing settings so bucket quantization, live speed window,
-  // and rolling totals window stay organized in one place and can become user settings.
+  // Centralized activity-meter timing and discrete-tick settings so bucket quantization,
+  // live speed window, rolling totals window, and tick readability caps stay in one place.
+  // Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px;
+  // `.network-status-meter-wide` 40 px - 4 px padding = 36 px) so discrete tick checks
+  // stay deterministic with zero layout reflow.
   const ACTIVITY_METER_CONFIG = Object.freeze({
     bucketSeconds: 5,
     rateWindowSeconds: 10,
     totalWindowSeconds: 120,
     headerBarCount: 12,
     popoverBarCount: 24,
+    headerMaxDiscreteTicks: 5,
+    popoverMaxDiscreteTicks: 12,
+    headerTrackHeightPx: 14,
+    popoverTrackHeightPx: 36,
+    tickGapPx: 1,
+    minDiscreteTickPx: 1.4,
     handoffDurationMs: 240,
   });
 
@@ -40,6 +49,12 @@
   const FOLDER_POLL_MS = 30000;
   const HEADER_BAR_COUNT = ACTIVITY_METER_CONFIG.headerBarCount;
   const POPOVER_BAR_COUNT = ACTIVITY_METER_CONFIG.popoverBarCount;
+  const HEADER_MAX_DISCRETE_TICKS = ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks;
+  const POPOVER_MAX_DISCRETE_TICKS = ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks;
+  const HEADER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.headerTrackHeightPx;
+  const POPOVER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.popoverTrackHeightPx;
+  const METER_TICK_GAP_PX = ACTIVITY_METER_CONFIG.tickGapPx;
+  const MIN_DISCRETE_TICK_PX = ACTIVITY_METER_CONFIG.minDiscreteTickPx;
   const DEFAULT_BUCKET_S = ACTIVITY_METER_CONFIG.bucketSeconds;
   const DEFAULT_BUCKET_MS = DEFAULT_BUCKET_S * 1000;
   const DEFAULT_RATE_WINDOW_S = ACTIVITY_METER_CONFIG.rateWindowSeconds;
@@ -373,8 +388,35 @@
     return false;
   }
 
+  /**
+   * @typedef {"idle" | "discrete" | "solid"} ActivityBarTickMode
+   * @typedef {{
+   *   mode: ActivityBarTickMode,
+   *   totalOps: number,
+   *   local: number,
+   *   gitSync: number,
+   *   api: number,
+   *   error: number,
+   * }} ActivityBarTickPlan
+   * @typedef {{
+   *   maxDiscreteTicks: number,
+   *   trackHeightPx: number,
+   *   minTickPx?: number,
+   *   gapPx?: number,
+   * }} ActivityBarTickConfig
+   */
+
   /** @type {Readonly<ActivityBarShares>} */
   const IDLE_SHARES = Object.freeze({ local: 0, gitSync: 0, api: 0, error: 0 });
+  /** @type {Readonly<ActivityBarTickPlan>} */
+  const IDLE_TICK_PLAN = Object.freeze({
+    mode: /** @type {ActivityBarTickMode} */ ("idle"),
+    totalOps: 0,
+    local: 0,
+    gitSync: 0,
+    api: 0,
+    error: 0,
+  });
   /** @type {Readonly<ScaledActivityBar>} */
   const IDLE_BAR = Object.freeze({
     height: 0,
@@ -761,6 +803,68 @@
       );
     }
     return result;
+  }
+
+  /**
+   * Decide whether a scaled activity bar renders discrete 1 px-separated request ticks
+   * or falls back to proportional solid category bands so dense bursts never collapse
+   * into sub-pixel mush.
+   *
+   * @param {ScaledActivityBar | null | undefined} entry
+   * @param {ActivityBarTickConfig | null | undefined} options
+   * @returns {Readonly<ActivityBarTickPlan>}
+   */
+  function planActivityBarTicks(entry, options) {
+    if (!entry || entry.kind === "idle" || entry.height <= 0) {
+      return IDLE_TICK_PLAN;
+    }
+    const local = Math.round(nonNegative(entry.localCount));
+    const gitSync = Math.round(nonNegative(entry.gitSyncOk));
+    const api = Math.round(nonNegative(entry.apiOk));
+    const error = Math.round(nonNegative(entry.errorCount));
+    const totalOps = local + gitSync + api + error;
+    const cap = Math.max(0, Math.floor(nonNegative(options?.maxDiscreteTicks)));
+    const trackPx = nonNegative(options?.trackHeightPx);
+    const minTickPx =
+      typeof options?.minTickPx === "number" &&
+      Number.isFinite(options.minTickPx) &&
+      options.minTickPx > 0
+        ? options.minTickPx
+        : MIN_DISCRETE_TICK_PX;
+    const gapPx =
+      typeof options?.gapPx === "number" && Number.isFinite(options.gapPx) && options.gapPx >= 0
+        ? options.gapPx
+        : METER_TICK_GAP_PX;
+    if (totalOps <= 0 || totalOps > cap || trackPx <= 0) {
+      return Object.freeze({
+        mode: /** @type {ActivityBarTickMode} */ ("solid"),
+        totalOps,
+        local: 0,
+        gitSync: 0,
+        api: 0,
+        error: 0,
+      });
+    }
+    const barPx = entry.height * trackPx;
+    const perTickPx = (barPx - (totalOps - 1) * gapPx) / totalOps;
+    if (perTickPx < minTickPx) {
+      return Object.freeze({
+        mode: /** @type {ActivityBarTickMode} */ ("solid"),
+        totalOps,
+        local: 0,
+        gitSync: 0,
+        api: 0,
+        error: 0,
+      });
+    }
+    return Object.freeze({
+      mode: /** @type {ActivityBarTickMode} */ ("discrete"),
+      totalOps,
+      local,
+      gitSync,
+      api,
+      error,
+    });
   }
 
   /**
@@ -2158,8 +2262,33 @@
       [segLocal, segGitSync, segApi, segError],
     );
     bar.dataset.kind = "idle";
+    bar.dataset.ticks = "idle";
     bar.style.setProperty("--nav-network-bar-level", "0");
     return { bar, segLocal, segGitSync, segApi, segError };
+  }
+
+  /**
+   * Sync exact child `.nav-network-tick` count inside one category segment without
+   * replacing unchanged DOM nodes.
+   *
+   * @param {Document} doc
+   * @param {HTMLElement} seg
+   * @param {number} tickCount
+   */
+  function syncSegmentTicks(doc, seg, tickCount) {
+    const target = Math.max(0, Math.floor(tickCount));
+    let current = seg.childNodes.length;
+    if (current === target) {
+      return;
+    }
+    while (current > target) {
+      seg.lastChild?.remove();
+      current -= 1;
+    }
+    while (current < target) {
+      seg.append(makeEl(doc, "span", "nav-network-tick"));
+      current += 1;
+    }
   }
 
   /**
@@ -2171,6 +2300,7 @@
    *   segError: HTMLElement,
    * }} StackedBarView
    * @typedef {{
+   *   doc: Document,
    *   container: HTMLElement,
    *   viewport: HTMLElement,
    *   tape: HTMLElement,
@@ -2185,6 +2315,7 @@
    *   gapPx: number,
    *   fallbackPitchPx: number,
    *   withTips: boolean,
+   *   tickConfig: Readonly<ActivityBarTickConfig>,
    *   lastPaintedSlot: number | null,
    *   lastDataVersion: number,
    *   lastLiveHeight: number,
@@ -2203,7 +2334,14 @@
    * @param {Document} doc
    * @param {HTMLElement} container
    * @param {number} visibleHistoryCount
-   * @param {{ gapPx: number, fallbackPitchPx: number, withTips: boolean, showLiveSlot: boolean }} config
+   * @param {{
+   *   gapPx: number,
+   *   fallbackPitchPx: number,
+   *   withTips: boolean,
+   *   showLiveSlot: boolean,
+   *   maxDiscreteTicks: number,
+   *   trackHeightPx: number,
+   * }} config
    * @returns {MeterConveyorView}
    */
   function buildMeterConveyorView(doc, container, visibleHistoryCount, config) {
@@ -2238,6 +2376,7 @@
     }
 
     return {
+      doc,
       container,
       viewport,
       tape,
@@ -2252,6 +2391,10 @@
       gapPx: config.gapPx,
       fallbackPitchPx: config.fallbackPitchPx,
       withTips: config.withTips,
+      tickConfig: Object.freeze({
+        maxDiscreteTicks: config.maxDiscreteTicks,
+        trackHeightPx: config.trackHeightPx,
+      }),
       lastPaintedSlot: null,
       lastDataVersion: -1,
       lastLiveHeight: 0,
@@ -2291,28 +2434,42 @@
   }
 
   /**
-   * Paint one stacked bar and its Local -> Git Sync -> API -> Errors segments.
+   * Paint one stacked bar and its Local -> Git Sync -> API -> Errors segments, rendering
+   * discrete 1 px-separated request ticks when readable or falling back cleanly to
+   * proportional category bands on dense bursts.
    *
+   * @param {Document} doc
    * @param {StackedBarView} view
    * @param {ScaledActivityBar} entry
    * @param {string | null} tipText
+   * @param {Readonly<ActivityBarTickConfig>} tickConfig
    */
-  function paintStackedBar(view, entry, tipText) {
+  function paintStackedBar(doc, view, entry, tipText, tickConfig) {
+    const plan = planActivityBarTicks(entry, tickConfig);
     view.bar.dataset.kind = entry.kind;
+    view.bar.dataset.ticks = plan.mode;
     view.bar.style.setProperty("--nav-network-bar-level", String(entry.height));
     const shares = entry.shares ?? IDLE_SHARES;
 
     view.segLocal.dataset.active = shares.local > 0 ? "true" : "false";
     view.segLocal.style.setProperty("--nav-network-seg-share", String(shares.local));
+    view.segLocal.style.setProperty("--nav-network-seg-ticks", String(plan.local));
+    syncSegmentTicks(doc, view.segLocal, plan.local);
 
     view.segGitSync.dataset.active = shares.gitSync > 0 ? "true" : "false";
     view.segGitSync.style.setProperty("--nav-network-seg-share", String(shares.gitSync));
+    view.segGitSync.style.setProperty("--nav-network-seg-ticks", String(plan.gitSync));
+    syncSegmentTicks(doc, view.segGitSync, plan.gitSync);
 
     view.segApi.dataset.active = shares.api > 0 ? "true" : "false";
     view.segApi.style.setProperty("--nav-network-seg-share", String(shares.api));
+    view.segApi.style.setProperty("--nav-network-seg-ticks", String(plan.api));
+    syncSegmentTicks(doc, view.segApi, plan.api);
 
     view.segError.dataset.active = shares.error > 0 ? "true" : "false";
     view.segError.style.setProperty("--nav-network-seg-share", String(shares.error));
+    view.segError.style.setProperty("--nav-network-seg-ticks", String(plan.error));
+    syncSegmentTicks(doc, view.segError, plan.error);
 
     if (tipText !== null) {
       view.bar.dataset.tipText = tipText;
@@ -2401,6 +2558,8 @@
       fallbackPitchPx: 3,
       withTips: false,
       showLiveSlot: false,
+      maxDiscreteTicks: HEADER_MAX_DISCRETE_TICKS,
+      trackHeightPx: HEADER_TRACK_HEIGHT_PX,
     });
 
     // Build body-portaled popover `#network-status-panel`.
@@ -2446,6 +2605,8 @@
       fallbackPitchPx: 10,
       withTips: true,
       showLiveSlot: true,
+      maxDiscreteTicks: POPOVER_MAX_DISCRETE_TICKS,
+      trackHeightPx: POPOVER_TRACK_HEIGHT_PX,
     });
     meterRow.append(wideMeter);
 
@@ -2985,7 +3146,7 @@
               formatSize,
             })
           : null;
-        paintStackedBar(meter.historyBars[index], entry, tip);
+        paintStackedBar(meter.doc, meter.historyBars[index], entry, tip, meter.tickConfig);
       }
 
       // On sequential slot rollover (S -> S + 1), animate the just-finished bar whole into
@@ -3010,7 +3171,7 @@
           const deltaX = liveRect.left - targetRect.left + driftPx;
           if (liveRect.width > 0 && deltaX > 1) {
             const flying = meter.handoffBar;
-            paintStackedBar(flying, newestEntry, null);
+            paintStackedBar(meter.doc, flying, newestEntry, null, meter.tickConfig);
             flying.bar.style.width = `${liveRect.width.toFixed(2)}px`;
             flying.bar.style.visibility = "visible";
             newestView.bar.style.opacity = "0";
@@ -3081,7 +3242,7 @@
               formatSize,
             })
           : null;
-        paintStackedBar(meter.liveBar, liveEntry, liveTip);
+        paintStackedBar(meter.doc, meter.liveBar, liveEntry, liveTip, meter.tickConfig);
         meter.lastLiveHeight = liveEntry.height;
       }
 
@@ -3165,6 +3326,7 @@
         }
       }
       legendSummaryEl.replaceChildren(...nodes);
+      legendSummaryEl.dataset.tipText = model.text;
 
       bwDownEl.textContent = model.rateInLabel;
       bwDownEl.dataset.zero = model.rateBytesInPerSec > 0 ? "false" : "true";
@@ -3743,6 +3905,7 @@
     resolveActivityIntervals,
     describeHealth,
     scaleActivityBars,
+    planActivityBarTicks,
     createActivityConveyor,
     formatActivitySummary,
     formatActivityBarTooltip,

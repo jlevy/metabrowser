@@ -119,6 +119,41 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert step["liveTip"].startswith("Now (live 5s):")
     assert "↓ " in step["liveTip"] and "↑ " in step["liveTip"]
 
+    # Discrete request tick planning: 1..3 requests render discrete in both meters, 5 low-byte
+    # requests fall back to solid in the compact header while staying discrete in the tall
+    # popover, 12 requests render discrete in the popover and solid in the header, and 25-req
+    # bursts or byte-only buckets fall back smoothly to proportional solid category bands.
+    plans = step["tickPlans"]
+    assert plans["idle"]["header"]["mode"] == "idle"
+    assert plans["idle"]["popover"]["mode"] == "idle"
+    assert plans["1-req"]["header"]["mode"] == "discrete" and plans["1-req"]["header"]["api"] == 1
+    assert plans["1-req"]["popover"]["mode"] == "discrete" and plans["1-req"]["popover"]["api"] == 1
+    assert plans["3-req-mixed"]["header"] == {
+        "mode": "discrete",
+        "totalOps": 3,
+        "local": 1,
+        "gitSync": 0,
+        "api": 2,
+        "error": 0,
+    }
+    assert plans["3-req-mixed"]["popover"] == plans["3-req-mixed"]["header"]
+    assert plans["5-req-low-bytes"]["header"]["mode"] == "solid"
+    assert plans["5-req-low-bytes"]["popover"]["mode"] == "discrete"
+    assert plans["5-req-high-bytes"]["header"]["mode"] == "discrete"
+    assert plans["12-req-all-cats"]["header"]["mode"] == "solid"
+    assert plans["12-req-all-cats"]["popover"] == {
+        "mode": "discrete",
+        "totalOps": 12,
+        "local": 3,
+        "gitSync": 3,
+        "api": 4,
+        "error": 2,
+    }
+    assert plans["25-req-burst"]["header"]["mode"] == "solid"
+    assert plans["25-req-burst"]["popover"]["mode"] == "solid"
+    assert plans["bytes-only"]["header"]["mode"] == "solid"
+    assert plans["bytes-only"]["popover"]["mode"] == "solid"
+
 
 def test_activity_conveyor_phase_locks_wraps_cleanly_and_pauses_when_idle(
     steps: dict[str, dict[str, Any]],
@@ -225,6 +260,10 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert before["headerLiveCount"] == 0
     assert before["headerDividerCount"] == 0
     assert before["headerTrailingBarKinds"] == ["idle", "local"]
+    assert before["headerTrailingBarTicks"] == [
+        {"mode": "idle", "count": 0},
+        {"mode": "discrete", "count": 1},
+    ]
 
     # Popover header pairs status badge + Work offline cleanly (no redundant Check now button).
     assert step["headerGrouping"] == {
@@ -277,6 +316,13 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "gitSync": "true",
         "api": "true",
         "error": "true",
+    }
+    assert step["legendOnline"]["wideLiveTickMode"] == "discrete"
+    assert step["legendOnline"]["wideLiveTickCounts"] == {
+        "local": 1,
+        "gitSync": 1,
+        "api": 1,
+        "error": 2,
     }
     assert step["legendOnline"]["badgeHasClonedCloud"] is True
 

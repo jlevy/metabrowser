@@ -9942,7 +9942,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: inline-flex;
   align-items: flex-end;
   gap: 1px;
-  height: 14px;
+  height: 16px;
   pointer-events: none;
 }
 .nav-network-meter[data-conveyor="true"] {
@@ -9956,11 +9956,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: flex;
   align-items: stretch;
   gap: 8px;
-  height: 26px;
+  height: 40px;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding-block: 3px;
+  padding-block: 2px;
 }
 .nav-network-tape-viewport {
   position: relative;
@@ -9973,7 +9973,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .nav-network-meter > .nav-network-tape-viewport {
   width: 35px;
   flex: none;
-  padding-block: 2px;
+  padding-block: 1px;
 }
 .network-status-meter-wide > .nav-network-tape-viewport {
   /* Basis = 22 internal 2 px gaps so the 23 history bars and 1 separated live bar share
@@ -10011,7 +10011,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
    into the open right slot of the history belt without being clipped or sliced. */
 .nav-network-bar-handoff-layer {
   position: absolute;
-  inset-block: 3px;
+  inset-block: 2px;
   inset-inline: 0;
   pointer-events: none;
 }
@@ -10024,8 +10024,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 
 /* Completed history bars carry ZERO height transition so finished buckets keep their
-   exact stacked shape while gliding leftward at constant velocity. */
+   exact stacked shape while gliding leftward at constant velocity. Active bars use a
+   transparent ground with 1 px gaps so every request tick and stacked category band is
+   separated by the exact container surface color (--header-bg, --hover-bg, or
+   --viz-surface-raised) with zero hardcoded divider color. */
 .nav-network-bar {
+  --meter-tick-gap: 1px;
   display: flex;
   flex-direction: column-reverse;
   width: 2px;
@@ -10040,6 +10044,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .nav-network-bar[data-kind="api"],
 .nav-network-bar[data-kind="error"] {
   background: transparent;
+  gap: var(--meter-tick-gap);
 }
 .network-status-meter-wide .nav-network-tape > .nav-network-bar {
   flex: 1 0 0;
@@ -10070,32 +10075,62 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: block;
 }
 .nav-network-seg-local {
-  background: var(--meter-local);
+  --meter-seg-fill: var(--meter-local);
+  background: var(--meter-seg-fill);
 }
 .nav-network-seg-git-sync {
-  background: var(--meter-git-sync);
-}
-.nav-network-seg-git-sync[data-active="true"] {
-  min-height: 2px;
+  --meter-seg-fill: var(--meter-git-sync);
+  background: var(--meter-seg-fill);
 }
 .nav-network-seg-api {
-  background: var(--meter-api);
-}
-.nav-network-seg-api[data-active="true"] {
-  min-height: 2px;
+  --meter-seg-fill: var(--meter-api);
+  background: var(--meter-seg-fill);
 }
 .nav-network-seg-error {
-  background: var(--meter-error);
+  --meter-seg-fill: var(--meter-error);
+  background: var(--meter-seg-fill);
 }
-.nav-network-seg-error[data-active="true"] {
+.network-status-meter-wide
+  .nav-network-bar[data-ticks="solid"]
+  .nav-network-seg-git-sync[data-active="true"],
+.network-status-meter-wide
+  .nav-network-bar[data-ticks="solid"]
+  .nav-network-seg-api[data-active="true"],
+.network-status-meter-wide
+  .nav-network-bar[data-ticks="solid"]
+  .nav-network-seg-error[data-active="true"] {
   min-height: 2px;
 }
+.nav-network-meter .nav-network-bar[data-ticks="solid"] .nav-network-seg[data-active="true"] {
+  min-height: 1px;
+}
 
-/* Offline palette shift: warm ochre-amber local bars so local-only offline operation is
-   unmistakable at a glance in both themes. */
+/* Discrete request ticks: each active category segment becomes a transparent column of
+   equal-height request blocks separated by crisp 1 px background gaps. The flex-basis
+   reserves each segment's exact internal gaps (`(count - 1) * 1 px`) so every request
+   block across all stacked categories inside a bar shares the exact same pixel height. */
+.nav-network-bar[data-ticks="discrete"] .nav-network-seg[data-active="true"] {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--meter-tick-gap);
+  background: transparent;
+  flex: var(--nav-network-seg-ticks, 1) 1
+    calc((var(--nav-network-seg-ticks, 1) - 1) * var(--meter-tick-gap));
+  min-height: 0;
+}
+.nav-network-tick {
+  display: block;
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 1px;
+  background: var(--meter-seg-fill);
+}
+
+/* Offline palette shift: warm ochre-amber local bars (and their discrete request ticks)
+   so local-only offline operation is unmistakable at a glance in both themes. */
 .nav-network-meter[data-offline="true"] .nav-network-seg-local,
 .network-status-meter-wide[data-offline="true"] .nav-network-seg-local {
-  background: var(--meter-offline-local);
+  --meter-seg-fill: var(--meter-offline-local);
 }
 
 .network-status-panel {
@@ -10125,16 +10160,18 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-header-top {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 .network-status-status-group {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .network-status-badge {
   display: inline-flex;
@@ -10163,19 +10200,22 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-meter-legend {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px 12px;
   font-size: var(--label-font-size);
   color: var(--muted);
   line-height: 1.3;
+  min-width: 0;
 }
 .network-status-legend-items {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px 10px;
+  min-width: 0;
+  overflow: hidden;
 }
 .network-status-legend-item {
   display: inline-flex;
@@ -10221,7 +10261,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 10.5ch;
+  inline-size: 12ch;
   box-sizing: border-box;
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -10241,19 +10281,26 @@ pre.metabrowser-source-lines.source-excerpt > code {
   color: var(--link);
   font-weight: var(--weight-medium);
 }
+/* Single-line telemetry row: rolling counts truncate cleanly on the left while fixed-width
+   tabular bandwidth cells stay pinned on the right so live updates never wrap or shift. */
 .network-status-meter-totals {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 4px 12px;
+  gap: 10px;
+  min-width: 0;
   font-size: var(--label-font-size);
   color: var(--muted);
   line-height: 1.3;
   font-variant-numeric: var(--tabular-numerals);
 }
 .network-status-legend-summary {
+  flex: 1 1 0;
+  min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .network-status-summary-offline {
   color: var(--meter-offline-text);
@@ -10267,18 +10314,26 @@ pre.metabrowser-source-lines.source-excerpt > code {
    values never shift neighboring icons, arrows, or labels horizontally. */
 .network-status-bandwidth {
   display: inline-flex;
-  align-items: baseline;
+  flex: none;
+  align-items: center;
   gap: 6px;
   white-space: nowrap;
   margin-inline-start: auto;
   font-variant-numeric: var(--tabular-numerals);
 }
+.network-status-bw-totals-window {
+  display: inline-block;
+  inline-size: 3ch;
+  text-align: start;
+}
 .network-status-bw-down,
 .network-status-bw-up {
   display: inline-block;
-  inline-size: 10.5ch;
+  inline-size: 11.5ch;
   text-align: end;
   font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .network-status-bw-down {
   color: var(--meter-bw-down-text);
@@ -10293,7 +10348,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-bw-totals {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   color: var(--muted);
   font-weight: var(--weight-normal);
@@ -10301,8 +10356,16 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-bw-total-down,
 .network-status-bw-total-up {
   display: inline-block;
-  inline-size: 8.5ch;
+  inline-size: 9.5ch;
   text-align: end;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 440px) {
+  .network-status-meter-totals {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
 }
 .network-status-subsystems {
   display: flex;
@@ -10326,10 +10389,21 @@ pre.metabrowser-source-lines.source-excerpt > code {
   padding: 0 12px;
   background: var(--viz-surface-raised);
 }
+.network-status-nav .tab-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.network-status-nav .tab-btn {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: var(--tabular-numerals);
+}
 .network-status-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 10px 12px;
   background: var(--bg);
   container-type: inline-size;
@@ -10389,10 +10463,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
   gap: 8px;
 }
 .network-status-gh-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 8px 12px;
   margin-bottom: 10px;
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
@@ -10402,6 +10476,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 .network-status-gh-label {
   font-size: var(--label-font-size);
@@ -10409,13 +10484,20 @@ pre.metabrowser-source-lines.source-excerpt > code {
   text-transform: var(--label-text-transform);
   letter-spacing: var(--label-letter-spacing);
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .network-status-gh-value {
   font-weight: var(--weight-bold);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .network-status-gh-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 .network-status-gh-cell {
@@ -10423,10 +10505,25 @@ pre.metabrowser-source-lines.source-excerpt > code {
   border-bottom: 1px solid var(--border);
   text-align: start;
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 th.network-status-gh-cell {
   color: var(--muted);
   font-weight: var(--label-font-weight);
+}
+th.network-status-gh-cell:nth-child(2) {
+  width: 5.5rem;
+}
+th.network-status-gh-cell:nth-child(3) {
+  width: 4.5rem;
+}
+th.network-status-gh-cell:nth-child(4) {
+  width: 4rem;
+}
+th.network-status-gh-cell:nth-child(5) {
+  width: 5.5rem;
 }
 .network-status-gh-num {
   text-align: end;
@@ -10464,7 +10561,14 @@ th.network-status-gh-cell {
   .nav-network-seg-local,
   .nav-network-seg-git-sync,
   .nav-network-seg-api,
-  .nav-network-seg-error,
+  .nav-network-seg-error {
+    --meter-seg-fill: CanvasText;
+    background: var(--meter-seg-fill);
+  }
+  .nav-network-bar[data-ticks="discrete"] .nav-network-seg[data-active="true"] {
+    background: transparent;
+  }
+  .nav-network-tick,
   .network-status-swatch-local,
   .network-status-swatch-git-sync,
   .network-status-swatch-api,

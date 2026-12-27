@@ -695,7 +695,7 @@ try {
     // Measure fixed width across Idle, Refreshing, and N active labels (0 px shift).
     const origInflightText = inflight.textContent;
     const widths = {};
-    for (const sample of ["Idle", "Refreshing", "3 active"]) {
+    for (const sample of ["Idle", "Refreshing", "3 active", "12 active"]) {
       inflight.textContent = sample;
       widths[sample] = Math.round(inflight.getBoundingClientRect().width * 10) / 10;
     }
@@ -1006,6 +1006,449 @@ try {
         Object.entries(tabResults).map(([k, v]) => [k, v.panelHeight]),
       ),
     },
+  );
+
+  // Verify discrete 1 px-separated request ticks (1, 3, 5, 12 requests) and proportional
+  // solid category fallback (25 requests) in real Chrome paint for BOTH the tall popover
+  // chart and the compact header thumbnail.
+  const tickVerification = await evaluate(`(async () => {
+    const net = window.MetabrowserNetworkStatus;
+    const monitor = net.monitor;
+    const conveyor = net.conveyor;
+    const panel = document.getElementById("network-status-panel");
+    const btn = document.getElementById("nav-network-btn");
+    monitor.stop();
+    const raf = () => new Promise((r) => requestAnimationFrame(r));
+    const headSlot = 50000;
+    const nowMs = performance.now();
+    // Trailing 4 history buckets: 1 req, 3 req (2 API + 1 Local), 12 req (all 4 cats),
+    // 25 req (dense burst), plus live bucket: 5 req (3 API + 2 Local).
+    conveyor.ingest({
+      buckets: [
+        [1, 0, 0, 0, 512, 0],
+        [2, 0, 0, 1, 4096, 512],
+        [4, 3, 2, 3, 16384, 2048],
+        [15, 5, 0, 5, 65536, 4096],
+        [3, 0, 0, 2, 8192, 1024],
+      ],
+      bucketS: 5,
+      headSlot,
+      slotOffsetMs: 0,
+      receivedAtMs: nowMs,
+      inFlight: { api: 0, git_sync: 0, local: 0 },
+      refreshing: false,
+    });
+    await raf();
+    await raf();
+    // Wait for any live-bar height transition (140 ms) to finish cleanly.
+    for (
+      let tick = 0;
+      tick < 40 && document.getAnimations().some((a) => a instanceof CSSTransition);
+      tick += 1
+    ) {
+      await raf();
+    }
+    await raf();
+
+    const inspectBar = (bar) => {
+      const barRect = bar.getBoundingClientRect();
+      const ticks = [...bar.querySelectorAll(".nav-network-tick")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          top: Math.round(r.top * 100) / 100,
+          bottom: Math.round(r.bottom * 100) / 100,
+          width: Math.round(r.width * 100) / 100,
+          height: Math.round(r.height * 100) / 100,
+          bg: getComputedStyle(el).backgroundColor,
+        };
+      });
+      ticks.sort((a, b) => a.top - b.top);
+      const tickGaps = [];
+      for (let i = 1; i < ticks.length; i += 1) {
+        tickGaps.push(Math.round((ticks[i].top - ticks[i - 1].bottom) * 100) / 100);
+      }
+      const activeSegs = [...bar.querySelectorAll('.nav-network-seg[data-active="true"]')].map(
+        (el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            top: Math.round(r.top * 100) / 100,
+            bottom: Math.round(r.bottom * 100) / 100,
+            height: Math.round(r.height * 100) / 100,
+          };
+        },
+      );
+      activeSegs.sort((a, b) => a.top - b.top);
+      const segGaps = [];
+      for (let i = 1; i < activeSegs.length; i += 1) {
+        segGaps.push(Math.round((activeSegs[i].top - activeSegs[i - 1].bottom) * 100) / 100);
+      }
+      return {
+        mode: bar.dataset.ticks || "",
+        kind: bar.dataset.kind || "",
+        barHeight: Math.round(barRect.height * 100) / 100,
+        tickCount: ticks.length,
+        minTickHeight: ticks.length > 0 ? Math.min(...ticks.map((t) => t.height)) : 0,
+        maxTickHeight: ticks.length > 0 ? Math.max(...ticks.map((t) => t.height)) : 0,
+        tickGaps,
+        tickColors: [...new Set(ticks.map((t) => t.bg))],
+        activeSegCount: activeSegs.length,
+        minSegHeight: activeSegs.length > 0 ? Math.min(...activeSegs.map((s) => s.height)) : 0,
+        segGaps,
+      };
+    };
+
+    const wideHistory = [...panel.querySelectorAll(".network-status-meter-wide .nav-network-tape .nav-network-bar")];
+    const wideLive = panel.querySelector(".network-status-meter-wide .nav-network-bar-live");
+    const headerHistory = [...btn.querySelectorAll(".nav-network-meter .nav-network-tape .nav-network-bar")];
+    const wideViewport = panel.querySelector(".network-status-meter-wide .nav-network-tape-viewport");
+    const headerViewport = btn.querySelector(".nav-network-meter .nav-network-tape-viewport");
+    const headerVpCs = getComputedStyle(headerViewport);
+    const result = {
+      wideTrackHeightPx: Math.round(wideViewport.getBoundingClientRect().height * 10) / 10,
+      headerTrackHeightPx:
+        Math.round(
+          (headerViewport.getBoundingClientRect().height -
+            parseFloat(headerVpCs.paddingTop) -
+            parseFloat(headerVpCs.paddingBottom)) *
+            10,
+        ) / 10,
+      popover: {
+        req1: inspectBar(wideHistory.at(-4)),
+        req3: inspectBar(wideHistory.at(-3)),
+        req12: inspectBar(wideHistory.at(-2)),
+        req25: inspectBar(wideHistory.at(-1)),
+        live5: inspectBar(wideLive),
+      },
+      header: {
+        req1: inspectBar(headerHistory.at(-4)),
+        req3: inspectBar(headerHistory.at(-3)),
+        req12: inspectBar(headerHistory.at(-2)),
+        req25: inspectBar(headerHistory.at(-1)),
+      },
+    };
+    monitor.start();
+    await monitor.pollNow();
+    return result;
+  })()`);
+  const allGapsAround1px = (gaps) =>
+    gaps.length > 0 && gaps.every((g) => Math.abs(g - 1) <= TOLERANCE_PX);
+  check(
+    "MenuMeters discrete ticks (popover): 36 px track; 1/3/5/12 req bars render equal-height discrete ticks with crisp 1 px gaps; 25 req falls back to solid bands with 1 px category gaps",
+    Math.abs(tickVerification.wideTrackHeightPx - 36) <= TOLERANCE_PX &&
+      tickVerification.popover.req1.mode === "discrete" &&
+      tickVerification.popover.req1.tickCount === 1 &&
+      tickVerification.popover.req1.minTickHeight >= 4 &&
+      tickVerification.popover.req3.mode === "discrete" &&
+      tickVerification.popover.req3.tickCount === 3 &&
+      tickVerification.popover.req3.minTickHeight >= 3 &&
+      tickVerification.popover.req3.maxTickHeight - tickVerification.popover.req3.minTickHeight <=
+        TOLERANCE_PX &&
+      allGapsAround1px(tickVerification.popover.req3.tickGaps) &&
+      tickVerification.popover.req3.tickColors.length === 2 &&
+      tickVerification.popover.live5.mode === "discrete" &&
+      tickVerification.popover.live5.tickCount === 5 &&
+      tickVerification.popover.live5.minTickHeight >= 2 &&
+      tickVerification.popover.live5.maxTickHeight - tickVerification.popover.live5.minTickHeight <=
+        TOLERANCE_PX &&
+      allGapsAround1px(tickVerification.popover.live5.tickGaps) &&
+      tickVerification.popover.req12.mode === "discrete" &&
+      tickVerification.popover.req12.tickCount === 12 &&
+      tickVerification.popover.req12.minTickHeight >= 1.4 &&
+      allGapsAround1px(tickVerification.popover.req12.tickGaps) &&
+      tickVerification.popover.req12.tickColors.length === 4 &&
+      tickVerification.popover.req25.mode === "solid" &&
+      tickVerification.popover.req25.tickCount === 0 &&
+      tickVerification.popover.req25.activeSegCount === 3 &&
+      tickVerification.popover.req25.minSegHeight >= 2 &&
+      allGapsAround1px(tickVerification.popover.req25.segGaps),
+    tickVerification,
+  );
+  check(
+    "MenuMeters discrete ticks (header thumbnail): 14 px track; 1 and 3 req bars render discrete ticks with 1 px gaps; 12 and 25 req fall back to solid bands",
+    Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
+      tickVerification.header.req1.mode === "discrete" &&
+      tickVerification.header.req1.tickCount === 1 &&
+      tickVerification.header.req1.minTickHeight >= 2 &&
+      tickVerification.header.req3.mode === "discrete" &&
+      tickVerification.header.req3.tickCount === 3 &&
+      tickVerification.header.req3.minTickHeight >= 1 &&
+      allGapsAround1px(tickVerification.header.req3.tickGaps) &&
+      tickVerification.header.req12.mode === "solid" &&
+      tickVerification.header.req12.tickCount === 0 &&
+      tickVerification.header.req25.mode === "solid" &&
+      tickVerification.header.req25.tickCount === 0 &&
+      tickVerification.header.req25.minSegHeight >= 1,
+    tickVerification.header,
+  );
+
+  // Verify layout stability across ALL popover regions & tabs when live values change:
+  // meter header strip, tab bar positions, 4-col summary strip, Timeline rows, By kind table,
+  // and GitHub API stat grid + table must hold exact x/y/width/height (<= 0.5 px; outer <= 1 px).
+  const layoutStability = await evaluate(`(async () => {
+    const panel = document.getElementById("network-status-panel");
+    const header = panel.querySelector(".network-status-header");
+    const nav = panel.querySelector(".network-status-nav");
+    const body = panel.querySelector(".network-status-body");
+    const monitor = window.MetabrowserNetworkStatus.monitor;
+    monitor.stop();
+    const raf = () => new Promise((r) => requestAnimationFrame(r));
+    const rect = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        left: Math.round(r.left * 100) / 100,
+        top: Math.round(r.top * 100) / 100,
+        width: Math.round(r.width * 100) / 100,
+        height: Math.round(r.height * 100) / 100,
+      };
+    };
+    const maxDelta = (a, b, keys = ["left", "top", "width", "height"]) => {
+      if (!a || !b) return 999;
+      return Math.round(Math.max(...keys.map((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)))) * 100) / 100;
+    };
+    const maxListDelta = (listA, listB, keys = ["left", "width"]) => {
+      if (listA.length === 0 || listA.length !== listB.length) return 999;
+      return Math.max(...listA.map((a, i) => maxDelta(a, listB[i], keys)));
+    };
+
+    const snapshotShell = () => ({
+      panel: rect(panel),
+      header: rect(header),
+      nav: rect(nav),
+      tabs: [...panel.querySelectorAll(".network-status-nav .tab-btn")].map(rect),
+      wideMeter: rect(panel.querySelector(".network-status-meter-wide")),
+      legend: rect(panel.querySelector(".network-status-meter-legend")),
+      inflight: rect(panel.querySelector(".network-status-inflight")),
+      bwTotals: rect(panel.querySelector(".network-status-bw-totals")),
+      bwDown: rect(panel.querySelector(".network-status-bw-down")),
+      bwUp: rect(panel.querySelector(".network-status-bw-up")),
+      summaryCells: [...panel.querySelectorAll(".event-log-summary-compact .event-log-stat")].map(
+        rect,
+      ),
+    });
+
+    // 1. Meter header strip + summary strip + Timeline row stability under wide live mutations.
+    const beforeShell = snapshotShell();
+    const firstRow = panel.querySelector(".event-log-row-head");
+    const snapshotRow = (row) => ({
+      row: rect(row),
+      name: rect(row?.querySelector(".event-log-name")),
+      dur: rect(row?.querySelector(".event-log-dur")),
+      kind: rect(row?.querySelector(".event-log-kind")),
+      outcome: rect(row?.querySelector(".event-log-outcome")),
+    });
+    const beforeRow = snapshotRow(firstRow);
+
+    const inflightEl = panel.querySelector(".network-status-inflight");
+    const summaryEl = panel.querySelector(".network-status-legend-summary");
+    const totalDownEl = panel.querySelector(".network-status-bw-total-down");
+    const totalUpEl = panel.querySelector(".network-status-bw-total-up");
+    const downEl = panel.querySelector(".network-status-bw-down");
+    const upEl = panel.querySelector(".network-status-bw-up");
+    const statValues = [...panel.querySelectorAll(".event-log-summary-compact .event-log-stat-value")];
+    const rowDurEl = firstRow?.querySelector(".event-log-dur");
+    const rowOutcomeEl = firstRow?.querySelector(".event-log-outcome");
+
+    const orig = {
+      inflight: inflightEl.textContent,
+      summary: summaryEl.innerHTML,
+      totalDown: totalDownEl.textContent,
+      totalUp: totalUpEl.textContent,
+      down: downEl.textContent,
+      up: upEl.textContent,
+      stats: statValues.map((el) => [el.textContent, el.dataset.zero ?? null]),
+      rowDur: rowDurEl?.textContent ?? "",
+      rowOutcome: rowOutcomeEl?.textContent ?? "",
+    };
+
+    inflightEl.textContent = "12 active";
+    summaryEl.textContent = "2m: 53 API · 12 git sync · 128 local · 4 errors";
+    totalDownEl.textContent = "↓ 12.4 MB";
+    totalUpEl.textContent = "↑ 980.5 KB";
+    downEl.textContent = "↓ 999.9 KB/s";
+    upEl.textContent = "↑ 482.3 KB/s";
+    const bigStats = ["123,456", "45,678", "99", "14 min 32 s"];
+    statValues.forEach((el, idx) => {
+      el.textContent = bigStats[idx] ?? "999";
+      if (idx === 2) el.dataset.zero = "false";
+    });
+    if (rowDurEl) rowDurEl.textContent = "12 min 4 s";
+    if (rowOutcomeEl) rowOutcomeEl.textContent = "timeout";
+    await raf();
+    const afterShell = snapshotShell();
+    const afterRow = snapshotRow(firstRow);
+
+    // Restore mutated Timeline / header values.
+    inflightEl.textContent = orig.inflight;
+    summaryEl.innerHTML = orig.summary;
+    totalDownEl.textContent = orig.totalDown;
+    totalUpEl.textContent = orig.totalUp;
+    downEl.textContent = orig.down;
+    upEl.textContent = orig.up;
+    statValues.forEach((el, idx) => {
+      el.textContent = orig.stats[idx][0];
+      if (orig.stats[idx][1] === null) delete el.dataset.zero;
+      else el.dataset.zero = orig.stats[idx][1];
+    });
+    if (rowDurEl) rowDurEl.textContent = orig.rowDur;
+    if (rowOutcomeEl) rowOutcomeEl.textContent = orig.rowOutcome;
+    await raf();
+
+    // 2. By kind fixed-layout table column stability under large value & long-name changes.
+    panel.querySelector('[data-health-tab="kinds"]')?.click();
+    for (let i = 0; i < 60 && !panel.querySelector(".event-log-table td"); i += 1) {
+      await raf();
+    }
+    const kindTable = panel.querySelector(".event-log-table");
+    const kindCells = kindTable ? [...kindTable.querySelectorAll("tbody tr:first-child td")] : [];
+    const beforeKindCols = kindCells.map(rect);
+    const origKindCells = kindCells.map((td) => td.textContent);
+    const bigKind = [
+      "GET /api/very/long/endpoint/name/that/must/truncate/cleanly/without/shifting",
+      "9,999",
+      "128",
+      "1.42 s",
+      "12.5 s",
+      "14 min 32 s",
+      "2 h 15 min",
+    ];
+    kindCells.forEach((td, i) => {
+      td.textContent = bigKind[i] ?? td.textContent;
+    });
+    await raf();
+    const afterKindCols = kindCells.map(rect);
+    const kindTableOverflow =
+      kindTable ? Math.round((kindTable.scrollWidth - body.clientWidth) * 10) / 10 : 999;
+    const panelRectOnKinds = rect(panel);
+    kindCells.forEach((td, i) => {
+      td.textContent = origKindCells[i];
+    });
+
+    // 3. GitHub API 4-col stat strip & fixed-layout table stability.
+    const ghSlot = panel.querySelector(".network-status-github");
+    const eventLogSlot = panel.querySelector(".network-status-event-log");
+    const prevGhHidden = ghSlot.hidden;
+    const prevLogHidden = eventLogSlot.hidden;
+    eventLogSlot.hidden = true;
+    ghSlot.hidden = false;
+    const buildGhMarkup = (vals, rowVals) => {
+      const labels = [
+        "Requests",
+        "REST calls",
+        "GraphQL points",
+        "Unchanged (304)",
+        "Median",
+        "95th",
+        "Peak concurrent",
+      ];
+      const strip = document.createElement("div");
+      strip.className = "network-status-gh-strip";
+      labels.forEach((label, i) => {
+        const stat = document.createElement("div");
+        stat.className = "network-status-gh-stat";
+        const l = document.createElement("span");
+        l.className = "network-status-gh-label";
+        l.textContent = label;
+        const v = document.createElement("span");
+        v.className = "network-status-gh-value";
+        v.textContent = vals[i];
+        stat.append(l, v);
+        strip.append(stat);
+      });
+      const table = document.createElement("table");
+      table.className = "network-status-gh-table";
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      ["Priority", "Requests", "REST", "304", "Median"].forEach((col, i) => {
+        const th = document.createElement("th");
+        th.className = i === 0 ? "network-status-gh-cell" : "network-status-gh-cell network-status-gh-num";
+        th.textContent = col;
+        htr.append(th);
+      });
+      thead.append(htr);
+      const tbody = document.createElement("tbody");
+      const btr = document.createElement("tr");
+      rowVals.forEach((val, i) => {
+        const td = document.createElement("td");
+        td.className = i === 0 ? "network-status-gh-cell" : "network-status-gh-cell network-status-gh-num";
+        td.textContent = val;
+        btr.append(td);
+      });
+      tbody.append(btr);
+      table.append(thead, tbody);
+      ghSlot.replaceChildren(strip, table);
+    };
+    buildGhMarkup(["1", "1", "0", "0%", "5 ms", "12 ms", "1"], ["Visible", "1", "1", "0%", "5 ms"]);
+    await raf();
+    const ghStripBefore = [...ghSlot.querySelectorAll(".network-status-gh-stat")].map(rect);
+    const ghColsBefore = [...ghSlot.querySelectorAll(".network-status-gh-table tbody td")].map(rect);
+    const panelRectOnGh = rect(panel);
+    buildGhMarkup(
+      ["12,345", "8,910", "42,000", "100%", "1.42 s", "14.2 s", "32"],
+      ["Background prefetch", "9,999", "4,567", "100%", "14.2 s"],
+    );
+    await raf();
+    const ghStripAfter = [...ghSlot.querySelectorAll(".network-status-gh-stat")].map(rect);
+    const ghColsAfter = [...ghSlot.querySelectorAll(".network-status-gh-table tbody td")].map(rect);
+    ghSlot.replaceChildren();
+    ghSlot.hidden = prevGhHidden;
+    eventLogSlot.hidden = prevLogHidden;
+
+    // Return to Timeline tab and restart live monitor.
+    panel.querySelector('[data-health-tab="timeline"]')?.click();
+    await raf();
+    monitor.start();
+
+    return {
+      panelOuterDrift: Math.max(
+        maxDelta(beforeShell.panel, afterShell.panel, ["width", "height"]),
+        maxDelta(beforeShell.panel, panelRectOnKinds, ["width", "height"]),
+        maxDelta(beforeShell.panel, panelRectOnGh, ["width", "height"]),
+      ),
+      headerDrift: maxDelta(beforeShell.header, afterShell.header),
+      navDrift: maxDelta(beforeShell.nav, afterShell.nav),
+      tabsDrift: maxListDelta(beforeShell.tabs, afterShell.tabs, ["left", "top", "width"]),
+      meterStripDrift: Math.max(
+        maxDelta(beforeShell.wideMeter, afterShell.wideMeter),
+        maxDelta(beforeShell.legend, afterShell.legend),
+        maxDelta(beforeShell.inflight, afterShell.inflight),
+        maxDelta(beforeShell.bwTotals, afterShell.bwTotals),
+        maxDelta(beforeShell.bwDown, afterShell.bwDown),
+        maxDelta(beforeShell.bwUp, afterShell.bwUp),
+      ),
+      summaryStripDrift: maxListDelta(beforeShell.summaryCells, afterShell.summaryCells, [
+        "left",
+        "top",
+        "width",
+        "height",
+      ]),
+      timelineRowDrift: Math.max(
+        maxDelta(beforeRow.row, afterRow.row, ["width", "height"]),
+        maxDelta(beforeRow.name, afterRow.name, ["left", "width"]),
+        maxDelta(beforeRow.dur, afterRow.dur, ["left", "width"]),
+        maxDelta(beforeRow.kind, afterRow.kind, ["left", "width"]),
+        maxDelta(beforeRow.outcome, afterRow.outcome, ["left", "width"]),
+      ),
+      byKindColsDrift: maxListDelta(beforeKindCols, afterKindCols, ["left", "width"]),
+      kindTableOverflow,
+      ghStripDrift: maxListDelta(ghStripBefore, ghStripAfter, ["left", "top", "width", "height"]),
+      ghColsDrift: maxListDelta(ghColsBefore, ghColsAfter, ["left", "width"]),
+    };
+  })()`);
+  check(
+    "layout stability: outer popover (<= 1 px), meter header, tab bar, summary strip, Timeline rows, By kind table, and GitHub API strip/table stay rock-steady (<= 0.5 px) under live updates",
+    layoutStability.panelOuterDrift <= 1.0 &&
+      layoutStability.headerDrift <= TOLERANCE_PX &&
+      layoutStability.navDrift <= TOLERANCE_PX &&
+      layoutStability.tabsDrift <= TOLERANCE_PX &&
+      layoutStability.meterStripDrift <= TOLERANCE_PX &&
+      layoutStability.summaryStripDrift <= TOLERANCE_PX &&
+      layoutStability.timelineRowDrift <= TOLERANCE_PX &&
+      layoutStability.byKindColsDrift <= TOLERANCE_PX &&
+      layoutStability.kindTableOverflow <= 1 &&
+      layoutStability.ghStripDrift <= TOLERANCE_PX &&
+      layoutStability.ghColsDrift <= TOLERANCE_PX,
+    layoutStability,
   );
   step("scenario-2-minibrowser-tabs");
 

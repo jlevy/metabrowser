@@ -1299,9 +1299,15 @@ export function mountEventLogView(container, ctx, mb, view) {
       make(
         "tr",
         "",
-        cells.map((cell, index) =>
-          make("td", `event-log-cell event-log-cell-${columns[index]?.[1] ?? "start"}`, [cell]),
-        ),
+        cells.map((cell, index) => {
+          const td = make("td", `event-log-cell event-log-cell-${columns[index]?.[1] ?? "start"}`, [
+            cell,
+          ]);
+          if (index === 0 && cell) {
+            td.dataset.tipText = cell;
+          }
+          return td;
+        }),
       ),
     );
     return make("table", "event-log-table", [

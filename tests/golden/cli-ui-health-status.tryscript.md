@@ -20,9 +20,11 @@ The calm 12-bar completed-history header thumbnail (left of the sculpted 3-puff 
 status-colored Cloud icon, with no live bar or divider) and full-width 24-bar popover
 meter (configured via `ACTIVITY_BUCKET_S`: 23 gliding history bars plus 1 unboxed
 regular live bar separated by a clean gap) drive a phase-locked leftward conveyor
-(`createActivityConveyor`) with stacked Local, Git Sync, API, and Errors bars, a
-4-swatch legend paired with a fixed-width active/idle pill below the bars, rolling
-totals (`ACTIVITY_WINDOW_S`) and live transfer speeds (`ACTIVITY_RATE_WINDOW_S`) with
+(`createActivityConveyor`) with stacked Local, Git Sync, API, and Errors bars (rendering
+discrete 1 px-separated request ticks up to each meter’s readability cap and falling
+back smoothly to proportional solid category bands on denser bursts), a 4-swatch legend
+paired with a fixed-width active/idle pill below the bars, rolling totals
+(`ACTIVITY_WINDOW_S`) and live transfer speeds (`ACTIVITY_RATE_WINDOW_S`) with
 color-coded received (`↓`) and sent (`↑`) bandwidth, an offline palette shift, constant
 height across tab switches, and 0% idle CPU. Hover tooltips are pointer-only and never
 update while open. Clicking the button lazily loads the `event-log` plugin’s live
@@ -208,6 +210,152 @@ $ node tests/dom/health-status-session.js
           }
         }
       ],
+      "tickPlans": {
+        "idle": {
+          "header": {
+            "mode": "idle",
+            "totalOps": 0,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          },
+          "popover": {
+            "mode": "idle",
+            "totalOps": 0,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          }
+        },
+        "1-req": {
+          "header": {
+            "mode": "discrete",
+            "totalOps": 1,
+            "local": 0,
+            "gitSync": 0,
+            "api": 1,
+            "error": 0
+          },
+          "popover": {
+            "mode": "discrete",
+            "totalOps": 1,
+            "local": 0,
+            "gitSync": 0,
+            "api": 1,
+            "error": 0
+          }
+        },
+        "3-req-mixed": {
+          "header": {
+            "mode": "discrete",
+            "totalOps": 3,
+            "local": 1,
+            "gitSync": 0,
+            "api": 2,
+            "error": 0
+          },
+          "popover": {
+            "mode": "discrete",
+            "totalOps": 3,
+            "local": 1,
+            "gitSync": 0,
+            "api": 2,
+            "error": 0
+          }
+        },
+        "5-req-low-bytes": {
+          "header": {
+            "mode": "solid",
+            "totalOps": 5,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          },
+          "popover": {
+            "mode": "discrete",
+            "totalOps": 5,
+            "local": 2,
+            "gitSync": 0,
+            "api": 3,
+            "error": 0
+          }
+        },
+        "5-req-high-bytes": {
+          "header": {
+            "mode": "discrete",
+            "totalOps": 5,
+            "local": 2,
+            "gitSync": 0,
+            "api": 3,
+            "error": 0
+          },
+          "popover": {
+            "mode": "discrete",
+            "totalOps": 5,
+            "local": 2,
+            "gitSync": 0,
+            "api": 3,
+            "error": 0
+          }
+        },
+        "12-req-all-cats": {
+          "header": {
+            "mode": "solid",
+            "totalOps": 12,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          },
+          "popover": {
+            "mode": "discrete",
+            "totalOps": 12,
+            "local": 3,
+            "gitSync": 3,
+            "api": 4,
+            "error": 2
+          }
+        },
+        "25-req-burst": {
+          "header": {
+            "mode": "solid",
+            "totalOps": 25,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          },
+          "popover": {
+            "mode": "solid",
+            "totalOps": 25,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          }
+        },
+        "bytes-only": {
+          "header": {
+            "mode": "solid",
+            "totalOps": 0,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          },
+          "popover": {
+            "mode": "solid",
+            "totalOps": 0,
+            "local": 0,
+            "gitSync": 0,
+            "api": 0,
+            "error": 0
+          }
+        }
+      },
       "onlineSummary": {
         "totalLocal": 5,
         "totalGitSync": 3,
@@ -452,6 +600,16 @@ $ node tests/dom/health-status-session.js
         "headerTrailingBarKinds": [
           "idle",
           "local"
+        ],
+        "headerTrailingBarTicks": [
+          {
+            "mode": "idle",
+            "count": 0
+          },
+          {
+            "mode": "discrete",
+            "count": 1
+          }
         ]
       },
       "tooltipEvents": [
@@ -592,6 +750,13 @@ $ node tests/dom/health-status-session.js
           "gitSync": "true",
           "api": "true",
           "error": "true"
+        },
+        "wideLiveTickMode": "discrete",
+        "wideLiveTickCounts": {
+          "local": 1,
+          "gitSync": 1,
+          "api": 1,
+          "error": 2
         },
         "badgeHasClonedCloud": true
       },

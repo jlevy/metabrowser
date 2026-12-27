@@ -363,6 +363,7 @@
   align-items: end;
   justify-items: center;
   gap: 4px;
+  min-width: 0;
 }
 
 .event-log-hist-column[data-empty="true"] {
@@ -379,11 +380,17 @@
 
 .event-log-hist-count {
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
 }
 
 .event-log-hist-label {
+  max-width: 100%;
   color: var(--muted);
   text-align: center;
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ── By kind ────────────────────────────────────────────────── */
@@ -397,10 +404,12 @@
 .event-log-more-names {
   margin: 4px 0;
   color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 .event-log-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 
@@ -408,11 +417,26 @@
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 th.event-log-cell {
   color: var(--muted);
   font-weight: var(--label-font-weight);
+}
+
+th.event-log-cell:nth-child(2),
+th.event-log-cell:nth-child(3) {
+  width: 5rem;
+}
+
+th.event-log-cell:nth-child(4),
+th.event-log-cell:nth-child(5),
+th.event-log-cell:nth-child(6),
+th.event-log-cell:nth-child(7) {
+  width: 5.5rem;
 }
 
 .event-log-cell-start {
@@ -431,6 +455,9 @@ th.event-log-cell {
   margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 .event-log-cause-name {
@@ -447,13 +474,15 @@ th.event-log-cell {
 .event-log-examples {
   margin: 4px 0 0;
   padding-left: 20px;
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 /* A narrow pane keeps what a row says and drops its bar and its offset, and sets the
-   kind and the ending on a second line under the name and its time. */
+   kind and the ending on a second line under the name and its time. Fixed trailing
+   column width prevents ticking durations or outcomes from shifting sibling columns. */
 @container (max-width: 560px) {
   .event-log-row-head {
-    grid-template-columns: 16px minmax(0, 1fr) max-content;
+    grid-template-columns: 16px minmax(0, 1fr) 6.5rem;
     grid-template-areas:
       "chevron name took"
       ". kind outcome";
@@ -470,6 +499,8 @@ th.event-log-cell {
 
   .event-log-dur {
     grid-area: took;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .event-log-kind {
@@ -480,10 +511,31 @@ th.event-log-cell {
   .event-log-outcome {
     grid-area: outcome;
     text-align: end;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .event-log-bar,
   .event-log-when {
     display: none;
+  }
+
+  .event-log-cell {
+    padding: 4px;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 3.6rem;
+  }
+
+  th.event-log-cell:nth-child(4),
+  th.event-log-cell:nth-child(5) {
+    width: 4.4rem;
+  }
+
+  th.event-log-cell:nth-child(6),
+  th.event-log-cell:nth-child(7) {
+    width: 4.6rem;
   }
 }
