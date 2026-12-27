@@ -1,0 +1,14 @@
+---
+type: is
+id: is-01mawmc76gjzjyasb6kcna830j
+title: Shift running status hue to orange-ish yellow and show standard progress spinner on active running rows
+kind: feature
+status: open
+priority: 2
+version: 1
+labels: []
+dependencies: []
+parent_id: is-01mawm2y49w5rrh15qsnqde0dj
+created_at: 2026-12-27T20:51:49.583Z
+updated_at: 2026-12-27T20:51:49.583Z
+---

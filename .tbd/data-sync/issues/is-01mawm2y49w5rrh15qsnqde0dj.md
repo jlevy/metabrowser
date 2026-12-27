@@ -5,13 +5,20 @@ title: Polish Cloud Status meter aliasing/palette, latency color scale, running 
 kind: feature
 status: in_progress
 priority: 2
-version: 2
+version: 8
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies: []
+child_order_hints:
+  - is-01mawmc5j2nxjqcnyht4bjy8zg
+  - is-01mawmc64f3qsk0v0fdfqjdfvh
+  - is-01mawmc6nwpdypdxk1d23enj8v
+  - is-01mawmc76gjzjyasb6kcna830j
+  - is-01mawmc7q26pmkzhp9fekgv130
+  - is-01mawmc883mmnqw0mdnzjr1ff9
 hold: null
 hold_until: null
 created_at: 2026-12-27T20:46:45.384Z
-updated_at: 2026-12-27T20:47:06.252Z
+updated_at: 2026-12-27T20:51:50.658Z
 started_at: 2026-12-27T20:47:06.251Z
 ---
