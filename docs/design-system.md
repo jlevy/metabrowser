@@ -2383,29 +2383,66 @@ online, solid amber (`--status-warning-text`) when degraded, hollow red
 (`--status-error-text`) when passively offline, hollow red with a diagonal slash when
 **Work offline** is active, and dashed hollow red when the local server is disconnected,
 with `forced-colors: active` rules.
-Activity bars stack calm slate Local (`--meter-local`), high-contrast upstream purple
-Remote API (`--meter-api`), and Error (`--meter-error`) segments, and shift to warm
-amber-ochre (`--meter-offline-*`) while offline.
+Activity bars stack bottom-to-top in four provider-agnostic traffic and outcome
+channels: calm teal Local (`--meter-local`, shifting to warm amber-ochre
+`--meter-offline-local` while offline), blue Git Sync (`--meter-git-sync`), purple API
+(`--meter-api`), and top-stacked red Errors (`--meter-error`), with connectivity probes
+(`link`) contributing only to Errors when failed rather than adding a fifth bar color.
+Within each bucket, individual requests stack additively as fixed-height bricks
+(`--meter-brick-height`, configurable via `ACTIVITY_METER_CONFIG.barSliceMode`
+defaulting to `"fixed"`, separated by transparent surface gaps `--meter-tick-gap`) up to
+each meter’s track capacity (`HEADER_MAX_DISCRETE_TICKS` in the header thumbnail and
+`POPOVER_MAX_DISCRETE_TICKS` in the popover chart, `planActivityBarTicks` in
+`static/health-status.js`), so earlier bricks never shrink or squeeze as more requests
+accumulate. Saturated bursts never collapse into unsubdivided solid slabs: they fill all
+capacity bricks proportionally across every present category via largest-remainder with
+a guaranteed minimum of one brick per present category
+(`error -> api -> gitSync -> local` tie-break priority) and mark `data-overflow="true"`
+with a crisp top hairline cue while hover tooltips retain exact full counts.
+Every wide popover column shares an exact integer pixel width (`--meter-bar-width`) so
+the conveyor glides with zero horizontal width wobble.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
 opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
-nearly full viewport height consistently across all tabs, pairing the status badge and
-**Work offline** toggle at the top, a full-width 24-bar activity meter
-(`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S` = 5 s per bar: 23 gliding
-completed history bars plus 1 unboxed regular live bar separated by a clean gap that
-glides whole into the history belt on rollover), a 3-swatch legend paired with a
-fixed-width active/idle pill below the bars, a rolling telemetry row ordered from slower
-rolling `ACTIVITY_WINDOW_S` (120 s / 2m) muted totals on the left to colored live
-received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer
-speeds over `ACTIVITY_RATE_WINDOW_S` (10 s) on the right with hover details, active
-subsystem summaries, an embedded live event-log minibrowser (`mountLiveMinibrowser` in
-`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*` and streaming
-new events silently in place on activity updates while pausing automatically when
-scrolled down), a GitHub API summary tab, and a minimal footer showing the subtle log
-folder location beside **Open full logs** (no CLI command or raw JSON dump link, and
-writer status only when paused or unavailable).
-Live-updating readouts — active-task badges, transfer speeds, and rolling totals —
-reserve fixed inline widths with tabular numerals (`--tabular-numerals`) so changing
-values never shift neighboring icons or labels.
+nearly full viewport height consistently across all tabs, pairing a square, fixed-width
+status badge (`.network-status-badge` inside `.file-header-badge-slot` sized with
+`.file-header-badge-sizer` across every compact label in `NETWORK_STATUS_BADGE_LABELS`:
+`Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`, using `--radius-chrome`)
+and the interactive **Work offline** toggle at the top so clicking **Work offline**
+never shifts adjacent controls, a full-width 24-bar activity meter (`POPOVER_BAR_COUNT`,
+configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history bars plus 1 unboxed
+regular live bar separated by a clean gap that glides whole into the history belt on
+rollover), a 4-swatch legend (`API`, `Git Sync`, `Local`, `Errors`, with `API` and
+`Git Sync` showing paused state while offline) paired with a fixed-width square
+active/idle status badge (`.network-status-inflight`, `--radius-chrome`) below the bars,
+a rolling telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted totals on
+the left to colored live received (`↓`, `--meter-bw-down-text`) and sent (`↑`,
+`--meter-bw-up-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right with
+hover details, active subsystem summaries, an embedded live event-log minibrowser
+(`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
+`GET /api/event-log/view/*` and streaming new events silently in place on activity
+updates while pausing automatically when scrolled down), a GitHub API summary tab, and a
+minimal footer showing the subtle log folder location beside **Open full logs** (no CLI
+command or raw JSON dump link, and writer status only when paused or unavailable).
+Inside the compact popover minibrowser, a single row of color-coded multi-select filter
+chips (`API`, `Git Sync`, `Local`, rendered through `metabrowser.filterControls`,
+defaulting to `API` + `Git Sync` active and never allowing zero active categories)
+replaces the full engineering `Kind` / `Status` / `At least` / `Order` filter bar, rows
+carry semantic traffic badges (`api`, `git sync`, `link`, `local`) and omit noisy `"ok"`
+outcomes on healthy rows, and the summary strip locks onto a fixed 4-column tabular grid
+(`Records`, `Spans`, always-present `Unfinished`, and `Covers` carrying the full `From`
+UTC timestamp in a pointer tooltip) so live ticks and tab switches never shift widths or
+wrap columns. The full-page event-log views (`Open full logs` and saved `events-*.jsonl`
+files) retain the full engineering filter bar with human-readable `Status` labels
+(`Succeeded`, `Failed`, `Timed out`, `Cancelled`, `Abandoned`, `Never completed`,
+`In progress`). Live-updating readouts and every popover tab stay layout-stable during
+streaming updates and tab switches: `#network-status-panel` locks consistent outer
+dimensions with `scrollbar-gutter: stable` on `.network-status-body`, tab labels stay
+single-line, active-task badges and transfer speed/total cells reserve fixed inline
+widths with tabular numerals (`--tabular-numerals`) on a non-wrapping telemetry strip,
+summary and GitHub API stat strips lock onto fixed 4-column grids, narrow
+Timeline/Latency/Errors rows use fixed trailing column widths, and `By kind` and
+`GitHub API` tables use `table-layout: fixed` with explicit numeric column widths so
+changing counts and durations never shift neighboring controls or columns.
 Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
 rather than inline **Details** disclosures injected into content headers or footers.
 

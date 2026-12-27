@@ -342,7 +342,7 @@ try {
         (bar) =>
           bar.box.width > 0 &&
           bar.box.height >= 1 - TOLERANCE_PX &&
-          bar.segCount === 3 &&
+          bar.segCount === 4 &&
           bar.box.top >= headerLayout.meter.top - TOLERANCE_PX &&
           bar.box.bottom <= headerLayout.meter.bottom + TOLERANCE_PX,
       ),
@@ -509,6 +509,8 @@ try {
         localOnHeader: contrast(tokenVal("--meter-local"), surface),
         localOnRaised: contrast(tokenVal("--meter-local"), raisedBg),
         localOnHover: contrast(tokenVal("--meter-local"), hoverBg),
+        gitSyncOnHeader: contrast(tokenVal("--meter-git-sync"), surface),
+        gitSyncOnRaised: contrast(tokenVal("--meter-git-sync"), raisedBg),
         apiOnHeader: contrast(tokenVal("--meter-api"), surface),
         apiOnRaised: contrast(tokenVal("--meter-api"), raisedBg),
         errorOnHeader: contrast(tokenVal("--meter-error"), surface),
@@ -582,6 +584,8 @@ try {
       m.localOnHeader >= MIN_GRAPHIC_CONTRAST &&
         m.localOnRaised >= MIN_GRAPHIC_CONTRAST &&
         m.localOnHover >= MIN_GRAPHIC_CONTRAST &&
+        m.gitSyncOnHeader >= MIN_GRAPHIC_CONTRAST &&
+        m.gitSyncOnRaised >= MIN_GRAPHIC_CONTRAST &&
         m.apiOnHeader >= MIN_GRAPHIC_CONTRAST &&
         m.apiOnRaised >= MIN_GRAPHIC_CONTRAST &&
         m.errorOnHeader >= MIN_GRAPHIC_CONTRAST &&
@@ -911,6 +915,7 @@ try {
 
   const popoverHeaderVisuals = await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
+    const badgeSlot = panel.querySelector(".network-status-badge-slot");
     const badge = panel.querySelector(".network-status-badge");
     const offlineBtn = panel.querySelector(".network-status-offline-host button");
     const checkBtn = panel.querySelector(".network-status-check");
@@ -919,7 +924,7 @@ try {
     const meterRow = panel.querySelector(".network-status-meter-row");
     const wideMeter = panel.querySelector(".network-status-meter-wide");
     const wideViewport = wideMeter.querySelector(".nav-network-tape-viewport");
-    const wideHistoryBar = wideMeter.querySelector(".nav-network-tape .nav-network-bar");
+    const wideHistoryBars = [...wideMeter.querySelectorAll(".nav-network-tape .nav-network-bar")];
     const wideLiveSlot = wideMeter.querySelector(".nav-network-bar-live-slot");
     const wideLiveBar = wideMeter.querySelector(".nav-network-bar-live");
     const legend = panel.querySelector(".network-status-meter-legend");
@@ -927,6 +932,7 @@ try {
     const totals = panel.querySelector(".network-status-meter-totals");
     const localSwatch = legend?.querySelector(".network-status-swatch-local");
     const bRect = badge.getBoundingClientRect();
+    const bsRect = badgeSlot?.getBoundingClientRect() ?? null;
     const oRect = offlineBtn.getBoundingClientRect();
     const mRect = meterRow.getBoundingClientRect();
     const wmRect = wideMeter.getBoundingClientRect();
@@ -934,11 +940,18 @@ try {
     const wlRect = wideLiveSlot.getBoundingClientRect();
     const iRect = inflight.getBoundingClientRect();
     const liveSlotCs = getComputedStyle(wideLiveSlot);
+    const allWideBars = [...wideHistoryBars, wideLiveBar].filter(Boolean);
+    const wideWidths = allWideBars.map((bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100);
+    const wideMinW = Math.min(...wideWidths);
+    const wideMaxW = Math.max(...wideWidths);
+    const wideAllIntegers = wideWidths.every((w) => Math.abs(w - Math.round(w)) <= 0.01);
+    const badgeRadius = getComputedStyle(badge).borderRadius;
+    const inflightRadius = getComputedStyle(inflight).borderRadius;
 
     // Measure fixed width across Idle, Refreshing, and N active labels (0 px shift).
     const origInflightText = inflight.textContent;
     const widths = {};
-    for (const sample of ["Idle", "Refreshing", "3 active"]) {
+    for (const sample of ["Idle", "Refreshing", "3 active", "12 active"]) {
       inflight.textContent = sample;
       widths[sample] = Math.round(inflight.getBoundingClientRect().width * 10) / 10;
     }
@@ -993,6 +1006,10 @@ try {
     return {
       badgeHasCloud: badge.querySelector(".nav-network-icon svg") !== null,
       badgeHasDot: badge.querySelector(".nav-network-state-dot") !== null,
+      badgeRadius,
+      inflightRadius,
+      badgeSlotSizerCount: badgeSlot?.querySelectorAll(".file-header-badge-sizer").length ?? 0,
+      badgeHeightMatch: bsRect ? Math.abs(bsRect.height - bRect.height) <= 0.5 : false,
       offlineBesideBadge: oRect.left >= bRect.right - 1,
       hasCheckBtn: checkBtn !== null,
       firstTabId,
@@ -1004,8 +1021,12 @@ try {
         (liveSlotCs.backgroundColor === "rgba(0, 0, 0, 0)" ||
           liveSlotCs.backgroundColor === "transparent"),
       liveGapPx: Math.round((wlRect.left - wvRect.right) * 10) / 10,
-      historyBarWidth: Math.round(wideHistoryBar.getBoundingClientRect().width * 10) / 10,
-      liveBarWidth: Math.round(wideLiveBar.getBoundingClientRect().width * 10) / 10,
+      wideColumnCount: allWideBars.length,
+      wideMinW,
+      wideMaxW,
+      wideAllIntegers,
+      historyBarWidth: wideWidths[0] ?? 0,
+      liveBarWidth: wideWidths.at(-1) ?? 0,
       inflightBelowMeterRow: iRect.top >= mRect.bottom - 1,
       inflightWidths: widths,
       bwWidths,
@@ -1029,6 +1050,10 @@ try {
     "popover header: paired status + Work offline (no Check now), Timeline first, 5s bars / 2m totals left + 10s speed right (fixed width), minimal footer, nearly full height",
     popoverHeaderVisuals.badgeHasCloud &&
       !popoverHeaderVisuals.badgeHasDot &&
+      popoverHeaderVisuals.badgeRadius === "0px" &&
+      popoverHeaderVisuals.inflightRadius === "0px" &&
+      popoverHeaderVisuals.badgeSlotSizerCount >= 4 &&
+      popoverHeaderVisuals.badgeHeightMatch &&
       popoverHeaderVisuals.offlineBesideBadge &&
       !popoverHeaderVisuals.hasCheckBtn &&
       popoverHeaderVisuals.firstTabId === "timeline" &&
@@ -1037,7 +1062,9 @@ try {
       !popoverHeaderVisuals.wideHasDivider &&
       popoverHeaderVisuals.liveSlotUnboxed &&
       popoverHeaderVisuals.liveGapPx >= 5 &&
-      Math.abs(popoverHeaderVisuals.historyBarWidth - popoverHeaderVisuals.liveBarWidth) <= 1.2 &&
+      popoverHeaderVisuals.wideColumnCount === 24 &&
+      popoverHeaderVisuals.wideAllIntegers &&
+      popoverHeaderVisuals.wideMaxW - popoverHeaderVisuals.wideMinW === 0 &&
       popoverHeaderVisuals.inflightBelowMeterRow &&
       Math.abs(
         popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths.Refreshing,
@@ -1056,7 +1083,7 @@ try {
       !popoverHeaderVisuals.footerClean.hasCliPill &&
       popoverHeaderVisuals.footerClean.hasOpenFullBtn &&
       popoverHeaderVisuals.legendVisible &&
-      popoverHeaderVisuals.legendSwatchCount === 3 &&
+      popoverHeaderVisuals.legendSwatchCount === 4 &&
       popoverHeaderVisuals.legendSummary.startsWith("2m:") &&
       popoverHeaderVisuals.bwDown.startsWith("↓ ") &&
       popoverHeaderVisuals.bwDown.endsWith("/s") &&
@@ -1068,38 +1095,60 @@ try {
     popoverHeaderVisuals,
   );
 
-  // On a local Git checkout with no remote, "Network only" (default) must NOT leak local
-  // git CLI subprocesses into Timeline, and live Timeline must default to "Newest first".
+  // On a local Git checkout with no remote, compact popover defaults to API + Git Sync
+  // active (Local off): no raw Kind/Status/At least/Order bar, 4-column stable summary strip
+  // (no From column), and zero local git CLI rows leaking in.
   const networkOnlyTimeline = await evaluate(`(() => {
     const names = Array.from(
-      document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-row-name"),
+      document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-name"),
       (el) => el.textContent?.trim() ?? "",
     );
-    const newestChip = document.querySelector(
-      '#network-status-panel .event-log-filters [data-chip-key="event-log-order"][data-chip-value="newest"]',
+    const hasRawFilterBar =
+      document.querySelector("#network-status-panel .event-log-filters") !== null;
+    const chipStates = Array.from(
+      document.querySelectorAll("#network-status-panel .event-log-traffic-chip"),
+      (el) => [el.dataset.chipValue, el.getAttribute("aria-pressed")],
+    );
+    const summaryLabels = Array.from(
+      document.querySelectorAll("#network-status-panel .event-log-summary-compact .event-log-stat-label"),
+      (el) => el.textContent?.trim() ?? "",
     );
     return {
       leakedGitNames: names.filter((n) => n.startsWith("git ")),
-      newestChecked: newestChip?.getAttribute("aria-checked") === "true",
+      hasRawFilterBar,
+      chipStates,
+      summaryLabels,
     };
   })()`);
   check(
-    "live Timeline under Network only excludes local git CLI rows and defaults to Newest first",
-    networkOnlyTimeline.leakedGitNames.length === 0 && networkOnlyTimeline.newestChecked,
+    "compact popover Timeline shows 3 traffic chips (API+Git Sync active), no raw filter bar, 4-col summary strip, and excludes local git CLI rows",
+    networkOnlyTimeline.leakedGitNames.length === 0 &&
+      networkOnlyTimeline.hasRawFilterBar === false &&
+      JSON.stringify(networkOnlyTimeline.chipStates) ===
+        JSON.stringify([
+          ["api", "true"],
+          ["git_sync", "true"],
+          ["local", "false"],
+        ]) &&
+      JSON.stringify(networkOnlyTimeline.summaryLabels) ===
+        JSON.stringify(["Records", "Spans", "Unfinished", "Covers"]),
     networkOnlyTimeline,
   );
 
-  // Switch live scope to "All activity" so Timeline renders recorded local request and git spans,
+  // Enable the Local category chip so Timeline renders recorded local request and git spans,
   // and verify internal scrolling in a short viewport without clipping header or footer.
   const clickedAll = await evaluate(`(() => {
-    const allBtn = document.querySelector(
-      '#network-status-panel .event-log-live-bar [data-chip-value="all"]'
+    const localBtn = document.querySelector(
+      '#network-status-panel .event-log-traffic-chip-local'
     );
-    if (!allBtn) return false;
-    allBtn.click();
+    if (!localBtn) return false;
+    localBtn.click();
     return true;
   })()`);
-  check("live scope bar has an All activity chip and switches cleanly", clickedAll === true);
+  check(
+    "live category bar has a Local chip and switches cleanly to All activity",
+    clickedAll === true,
+  );
   await waitFor(
     `document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-row").length > 0`,
   );
@@ -1228,10 +1277,756 @@ try {
       ),
     },
   );
+
+  // Verify additive fixed-height 2 px request bricks (1, 3, 7, 12, and 30-request bars,
+  // plus byte-only bucket and live bar) with exact 1 px gaps, zero unsubdivided solid bars,
+  // data-overflow="true" on saturated bursts, and exact integer widths across all 24 columns.
+  const tickVerification = await evaluate(`(async () => {
+    const net = window.MetabrowserNetworkStatus;
+    const monitor = net.monitor;
+    const conveyor = net.conveyor;
+    const panel = document.getElementById("network-status-panel");
+    const btn = document.getElementById("nav-network-btn");
+    monitor.stop();
+    const raf = () => new Promise((r) => requestAnimationFrame(r));
+    const headSlot = 50000;
+    const nowMs = performance.now();
+    // Trailing 6 history buckets: byte-only, 1 req, 3 req (2 API + 1 Local),
+    // 7 req (3 API + 2 Git Sync + 2 Local), 12 req (all 4 cats),
+    // 30 req skewed burst (1 API + 1 Git Sync + 1 Error + 27 Local),
+    // plus live bucket: 5 req (3 API + 2 Local).
+    conveyor.ingest({
+      buckets: [
+        [0, 0, 0, 0, 4096, 0],
+        [1, 0, 0, 0, 512, 0],
+        [2, 0, 0, 1, 4096, 512],
+        [3, 2, 0, 2, 8192, 1024],
+        [4, 3, 2, 3, 16384, 2048],
+        [1, 1, 1, 27, 65536, 4096],
+        [3, 0, 0, 2, 8192, 1024],
+      ],
+      bucketS: 5,
+      headSlot,
+      slotOffsetMs: 0,
+      receivedAtMs: nowMs,
+      inFlight: { api: 0, git_sync: 0, local: 0 },
+      refreshing: false,
+    });
+    await raf();
+    await raf();
+    // Wait for any live-bar height transition (140 ms) to finish cleanly.
+    for (
+      let tick = 0;
+      tick < 40 && document.getAnimations().some((a) => a instanceof CSSTransition);
+      tick += 1
+    ) {
+      await raf();
+    }
+    await raf();
+
+    const inspectBar = (bar) => {
+      const barRect = bar.getBoundingClientRect();
+      const ticks = [...bar.querySelectorAll(".nav-network-tick")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          top: Math.round(r.top * 100) / 100,
+          bottom: Math.round(r.bottom * 100) / 100,
+          width: Math.round(r.width * 100) / 100,
+          height: Math.round(r.height * 100) / 100,
+          bg: getComputedStyle(el).backgroundColor,
+        };
+      });
+      ticks.sort((a, b) => a.top - b.top);
+      const tickGaps = [];
+      for (let i = 1; i < ticks.length; i += 1) {
+        tickGaps.push(Math.round((ticks[i].top - ticks[i - 1].bottom) * 100) / 100);
+      }
+      return {
+        mode: bar.dataset.ticks || "",
+        overflow: bar.dataset.overflow || "",
+        kind: bar.dataset.kind || "",
+        barWidth: Math.round(barRect.width * 100) / 100,
+        barHeight: Math.round(barRect.height * 100) / 100,
+        tickCount: ticks.length,
+        minTickHeight: ticks.length > 0 ? Math.min(...ticks.map((t) => t.height)) : 0,
+        maxTickHeight: ticks.length > 0 ? Math.max(...ticks.map((t) => t.height)) : 0,
+        tickGaps,
+        tickColors: [...new Set(ticks.map((t) => t.bg))],
+      };
+    };
+
+    const wideHistory = [...panel.querySelectorAll(".network-status-meter-wide .nav-network-tape .nav-network-bar")];
+    const wideLive = panel.querySelector(".network-status-meter-wide .nav-network-bar-live");
+    const headerHistory = [...btn.querySelectorAll(".nav-network-meter .nav-network-tape .nav-network-bar")];
+    const wideViewport = panel.querySelector(".network-status-meter-wide .nav-network-tape-viewport");
+    const headerViewport = btn.querySelector(".nav-network-meter .nav-network-tape-viewport");
+    const headerVpCs = getComputedStyle(headerViewport);
+    const wideWidths = [...wideHistory, wideLive].map(
+      (bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100,
+    );
+    const result = {
+      wideTrackHeightPx: Math.round(wideViewport.getBoundingClientRect().height * 10) / 10,
+      headerTrackHeightPx:
+        Math.round(
+          (headerViewport.getBoundingClientRect().height -
+            parseFloat(headerVpCs.paddingTop) -
+            parseFloat(headerVpCs.paddingBottom)) *
+            10,
+        ) / 10,
+      wideColumnWidths: {
+        count: wideWidths.length,
+        minW: Math.min(...wideWidths),
+        maxW: Math.max(...wideWidths),
+        allIntegers: wideWidths.every((w) => Math.abs(w - Math.round(w)) <= 0.01),
+      },
+      popover: {
+        bytesOnly: inspectBar(wideHistory.at(-6)),
+        req1: inspectBar(wideHistory.at(-5)),
+        req3: inspectBar(wideHistory.at(-4)),
+        req7: inspectBar(wideHistory.at(-3)),
+        req12: inspectBar(wideHistory.at(-2)),
+        req30: inspectBar(wideHistory.at(-1)),
+        live5: inspectBar(wideLive),
+      },
+      header: {
+        bytesOnly: inspectBar(headerHistory.at(-6)),
+        req1: inspectBar(headerHistory.at(-5)),
+        req3: inspectBar(headerHistory.at(-4)),
+        req7: inspectBar(headerHistory.at(-3)),
+        req12: inspectBar(headerHistory.at(-2)),
+        req30: inspectBar(headerHistory.at(-1)),
+      },
+    };
+    monitor.start();
+    await monitor.pollNow();
+    return result;
+  })()`);
+  const BRICK_TOL_PX = 0.1;
+  const fixed2pxBricks = (bar, expectedCount, expectedOverflow, expectedColors) => {
+    const expectedHeight = expectedCount * 2 + (expectedCount - 1) * 1;
+    const gapsOk =
+      expectedCount <= 1 ||
+      (bar.tickGaps.length === expectedCount - 1 &&
+        bar.tickGaps.every((g) => Math.abs(g - 1) <= BRICK_TOL_PX));
+    return (
+      bar.mode === "discrete" &&
+      bar.overflow === (expectedOverflow ? "true" : "false") &&
+      bar.tickCount === expectedCount &&
+      Math.abs(bar.barHeight - expectedHeight) <= BRICK_TOL_PX &&
+      Math.abs(bar.minTickHeight - 2.0) <= BRICK_TOL_PX &&
+      Math.abs(bar.maxTickHeight - 2.0) <= BRICK_TOL_PX &&
+      gapsOk &&
+      bar.tickColors.length === expectedColors
+    );
+  };
+  check(
+    "MenuMeters fixed bricks (popover): 36 px track; 1/3/7/12/30-req, live-5, and byte-only bars all render exact 2.0 px bricks with 1.0 px gaps, zero solid slabs, data-overflow on 30-req (12 bricks across all 4 categories), and exact integer widths across all 24 columns",
+    Math.abs(tickVerification.wideTrackHeightPx - 36) <= TOLERANCE_PX &&
+      tickVerification.wideColumnWidths.count === 24 &&
+      tickVerification.wideColumnWidths.allIntegers &&
+      tickVerification.wideColumnWidths.maxW - tickVerification.wideColumnWidths.minW === 0 &&
+      fixed2pxBricks(tickVerification.popover.bytesOnly, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.popover.req1, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.popover.req3, 3, false, 2) &&
+      fixed2pxBricks(tickVerification.popover.req7, 7, false, 3) &&
+      fixed2pxBricks(tickVerification.popover.req12, 12, false, 4) &&
+      fixed2pxBricks(tickVerification.popover.req30, 12, true, 4) &&
+      fixed2pxBricks(tickVerification.popover.live5, 5, false, 2),
+    tickVerification,
+  );
+  check(
+    "MenuMeters fixed bricks (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars all render exact 2.0 px bricks with 1.0 px gaps and cap at 5 bricks (data-overflow on 7/12/30-req)",
+    Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
+      fixed2pxBricks(tickVerification.header.bytesOnly, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.header.req1, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.header.req3, 3, false, 2) &&
+      fixed2pxBricks(tickVerification.header.req7, 5, true, 3) &&
+      fixed2pxBricks(tickVerification.header.req12, 5, true, 4) &&
+      fixed2pxBricks(tickVerification.header.req30, 5, true, 4),
+    tickVerification.header,
+  );
+
+  // Verify layout stability across ALL popover regions & tabs when live values change:
+  // meter header strip, tab bar positions, 4-col summary strip, Timeline rows, By kind table,
+  // and GitHub API stat grid + table must hold exact x/y/width/height (<= 0.5 px; outer <= 1 px).
+  const layoutStability = await evaluate(`(async () => {
+    const panel = document.getElementById("network-status-panel");
+    const header = panel.querySelector(".network-status-header");
+    const nav = panel.querySelector(".network-status-nav");
+    const body = panel.querySelector(".network-status-body");
+    const monitor = window.MetabrowserNetworkStatus.monitor;
+    monitor.stop();
+    const raf = () => new Promise((r) => requestAnimationFrame(r));
+    const rect = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        left: Math.round(r.left * 100) / 100,
+        top: Math.round(r.top * 100) / 100,
+        width: Math.round(r.width * 100) / 100,
+        height: Math.round(r.height * 100) / 100,
+      };
+    };
+    const maxDelta = (a, b, keys = ["left", "top", "width", "height"]) => {
+      if (!a || !b) return 999;
+      return Math.round(Math.max(...keys.map((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)))) * 100) / 100;
+    };
+    const maxListDelta = (listA, listB, keys = ["left", "width"]) => {
+      if (listA.length === 0 || listA.length !== listB.length) return 999;
+      return Math.max(...listA.map((a, i) => maxDelta(a, listB[i], keys)));
+    };
+
+    const snapshotShell = () => ({
+      panel: rect(panel),
+      header: rect(header),
+      nav: rect(nav),
+      tabs: [...panel.querySelectorAll(".network-status-nav .tab-btn")].map(rect),
+      wideMeter: rect(panel.querySelector(".network-status-meter-wide")),
+      legend: rect(panel.querySelector(".network-status-meter-legend")),
+      inflight: rect(panel.querySelector(".network-status-inflight")),
+      bwTotals: rect(panel.querySelector(".network-status-bw-totals")),
+      bwDown: rect(panel.querySelector(".network-status-bw-down")),
+      bwUp: rect(panel.querySelector(".network-status-bw-up")),
+      summaryCells: [...panel.querySelectorAll(".event-log-summary-compact .event-log-stat")].map(
+        rect,
+      ),
+    });
+
+    // 1. Meter header strip + summary strip + Timeline row stability under wide live mutations.
+    const beforeShell = snapshotShell();
+    const firstRow = panel.querySelector(".event-log-row-head");
+    const snapshotRow = (row) => ({
+      row: rect(row),
+      name: rect(row?.querySelector(".event-log-name")),
+      dur: rect(row?.querySelector(".event-log-dur")),
+      kind: rect(row?.querySelector(".event-log-kind")),
+      outcome: rect(row?.querySelector(".event-log-outcome")),
+    });
+    const beforeRow = snapshotRow(firstRow);
+
+    const inflightEl = panel.querySelector(".network-status-inflight");
+    const summaryEl = panel.querySelector(".network-status-legend-summary");
+    const totalDownEl = panel.querySelector(".network-status-bw-total-down");
+    const totalUpEl = panel.querySelector(".network-status-bw-total-up");
+    const downEl = panel.querySelector(".network-status-bw-down");
+    const upEl = panel.querySelector(".network-status-bw-up");
+    const statValues = [...panel.querySelectorAll(".event-log-summary-compact .event-log-stat-value")];
+    const rowDurEl = firstRow?.querySelector(".event-log-dur");
+    const rowOutcomeEl = firstRow?.querySelector(".event-log-outcome");
+
+    const orig = {
+      inflight: inflightEl.textContent,
+      summary: summaryEl.innerHTML,
+      totalDown: totalDownEl.textContent,
+      totalUp: totalUpEl.textContent,
+      down: downEl.textContent,
+      up: upEl.textContent,
+      stats: statValues.map((el) => [el.textContent, el.dataset.zero ?? null]),
+      rowDur: rowDurEl?.textContent ?? "",
+      rowOutcome: rowOutcomeEl?.textContent ?? "",
+    };
+
+    inflightEl.textContent = "12 active";
+    summaryEl.textContent = "2m: 53 API · 12 git sync · 128 local · 4 errors";
+    totalDownEl.textContent = "↓ 12.4 MB";
+    totalUpEl.textContent = "↑ 980.5 KB";
+    downEl.textContent = "↓ 999.9 KB/s";
+    upEl.textContent = "↑ 482.3 KB/s";
+    const bigStats = ["123,456", "45,678", "99", "14 min 32 s"];
+    statValues.forEach((el, idx) => {
+      el.textContent = bigStats[idx] ?? "999";
+      if (idx === 2) el.dataset.zero = "false";
+    });
+    if (rowDurEl) rowDurEl.textContent = "12 min 4 s";
+    if (rowOutcomeEl) rowOutcomeEl.textContent = "timeout";
+    await raf();
+    const afterShell = snapshotShell();
+    const afterRow = snapshotRow(firstRow);
+
+    // Restore mutated Timeline / header values.
+    inflightEl.textContent = orig.inflight;
+    summaryEl.innerHTML = orig.summary;
+    totalDownEl.textContent = orig.totalDown;
+    totalUpEl.textContent = orig.totalUp;
+    downEl.textContent = orig.down;
+    upEl.textContent = orig.up;
+    statValues.forEach((el, idx) => {
+      el.textContent = orig.stats[idx][0];
+      if (orig.stats[idx][1] === null) delete el.dataset.zero;
+      else el.dataset.zero = orig.stats[idx][1];
+    });
+    if (rowDurEl) rowDurEl.textContent = orig.rowDur;
+    if (rowOutcomeEl) rowOutcomeEl.textContent = orig.rowOutcome;
+    await raf();
+
+    // 2. By kind fixed-layout table column stability under large value & long-name changes.
+    panel.querySelector('[data-health-tab="kinds"]')?.click();
+    for (let i = 0; i < 60 && !panel.querySelector(".event-log-table td"); i += 1) {
+      await raf();
+    }
+    const kindTable = panel.querySelector(".event-log-table");
+    const kindCells = kindTable ? [...kindTable.querySelectorAll("tbody tr:first-child td")] : [];
+    const beforeKindCols = kindCells.map(rect);
+    const origKindCells = kindCells.map((td) => td.textContent);
+    const bigKind = [
+      "GET /api/very/long/endpoint/name/that/must/truncate/cleanly/without/shifting",
+      "9,999",
+      "128",
+      "1.42 s",
+      "12.5 s",
+      "14 min 32 s",
+      "2 h 15 min",
+    ];
+    kindCells.forEach((td, i) => {
+      td.textContent = bigKind[i] ?? td.textContent;
+    });
+    await raf();
+    const afterKindCols = kindCells.map(rect);
+    const kindTableOverflow =
+      kindTable ? Math.round((kindTable.scrollWidth - body.clientWidth) * 10) / 10 : 999;
+    const panelRectOnKinds = rect(panel);
+    kindCells.forEach((td, i) => {
+      td.textContent = origKindCells[i];
+    });
+
+    // 3. Latency and Errors tab outer panel & summary strip stability.
+    panel.querySelector('[data-health-tab="latency"]')?.click();
+    for (let i = 0; i < 60 && !panel.querySelector(".event-log-histogram"); i += 1) {
+      await raf();
+    }
+    const panelRectOnLatency = rect(panel);
+    const latencySummaryCells = [
+      ...panel.querySelectorAll(".event-log-summary-compact .event-log-stat"),
+    ].map(rect);
+    const latencyFirstRow = panel.querySelector(".event-log-row-head");
+    const latencyRowBefore = snapshotRow(latencyFirstRow);
+    const latencyDurEl = latencyFirstRow?.querySelector(".event-log-dur");
+    const origLatencyDur = latencyDurEl?.textContent ?? "";
+    if (latencyDurEl) latencyDurEl.textContent = "14 min 32 s";
+    await raf();
+    const latencyRowAfter = snapshotRow(latencyFirstRow);
+    if (latencyDurEl) latencyDurEl.textContent = origLatencyDur;
+
+    panel.querySelector('[data-health-tab="errors"]')?.click();
+    for (let i = 0; i < 60 && !panel.querySelector(".section-heading"); i += 1) {
+      await raf();
+    }
+    const panelRectOnErrors = rect(panel);
+    const errorsSummaryCells = [
+      ...panel.querySelectorAll(".event-log-summary-compact .event-log-stat"),
+    ].map(rect);
+
+    // 4. GitHub API 4-col stat strip & fixed-layout table stability via real renderGithubSummary.
+    const ghSlot = panel.querySelector(".network-status-github");
+    const eventLogSlot = panel.querySelector(".network-status-event-log");
+    const prevGhHidden = ghSlot.hidden;
+    const prevLogHidden = eventLogSlot.hidden;
+    eventLogSlot.hidden = true;
+    ghSlot.hidden = false;
+    const renderGh = window.MetabrowserHealthStatus.renderGithubSummary;
+    renderGh(document, ghSlot, {
+      requests: {
+        requests: 1,
+        core: 1,
+        graphql_points: 0,
+        share_304: 0,
+        peak_in_flight: 1,
+        latency: { p50_ms: 5, p95_ms: 12 },
+      },
+      lanes: {
+        visible: { requests: 1, core: 1, share_304: 0, latency: { p50_ms: 5 } },
+      },
+    });
+    await raf();
+    const ghStripBefore = [...ghSlot.querySelectorAll(".network-status-gh-stat")].map(rect);
+    const ghColsBefore = [...ghSlot.querySelectorAll(".network-status-gh-table tbody td")].map(rect);
+    const ghClippedLabels = [...ghSlot.querySelectorAll(".network-status-gh-label")]
+      .filter((el) => el.scrollWidth > el.clientWidth + 0.5)
+      .map((el) => ({
+        text: el.textContent,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+    const panelRectOnGh = rect(panel);
+    renderGh(document, ghSlot, {
+      requests: {
+        requests: 12345,
+        core: 8910,
+        graphql_points: 42000,
+        share_304: 1,
+        peak_in_flight: 32,
+        latency: { p50_ms: 1420, p95_ms: 14200 },
+      },
+      lanes: {
+        background: { requests: 9999, core: 4567, share_304: 1, latency: { p50_ms: 14200 } },
+      },
+    });
+    await raf();
+    const ghStripAfter = [...ghSlot.querySelectorAll(".network-status-gh-stat")].map(rect);
+    const ghColsAfter = [...ghSlot.querySelectorAll(".network-status-gh-table tbody td")].map(rect);
+    const ghTableEl = ghSlot.querySelector(".network-status-gh-table");
+    const ghTableOverflow = ghTableEl
+      ? Math.round((ghTableEl.scrollWidth - body.clientWidth) * 10) / 10
+      : 999;
+    ghSlot.replaceChildren();
+    ghSlot.hidden = prevGhHidden;
+    eventLogSlot.hidden = prevLogHidden;
+
+    // A7: 4-char window labels ("120s" / "150s") fit inside .network-status-bw-totals-window.
+    const bwWindowEl = panel.querySelector(".network-status-bw-totals-window");
+    const origBwWindow = bwWindowEl?.textContent ?? "";
+    if (bwWindowEl) bwWindowEl.textContent = "150s";
+    await raf();
+    const bwWindowClipped = bwWindowEl
+      ? bwWindowEl.scrollWidth > bwWindowEl.clientWidth + 0.5
+      : true;
+    if (bwWindowEl) bwWindowEl.textContent = origBwWindow;
+
+    // Return to Timeline tab and restart live monitor.
+    panel.querySelector('[data-health-tab="timeline"]')?.click();
+    await raf();
+    monitor.start();
+
+    return {
+      panelOuterDrift: Math.max(
+        maxDelta(beforeShell.panel, afterShell.panel, ["width", "height"]),
+        maxDelta(beforeShell.panel, panelRectOnKinds, ["width", "height"]),
+        maxDelta(beforeShell.panel, panelRectOnLatency, ["width", "height"]),
+        maxDelta(beforeShell.panel, panelRectOnErrors, ["width", "height"]),
+        maxDelta(beforeShell.panel, panelRectOnGh, ["width", "height"]),
+      ),
+      headerDrift: maxDelta(beforeShell.header, afterShell.header),
+      navDrift: maxDelta(beforeShell.nav, afterShell.nav),
+      tabsDrift: maxListDelta(beforeShell.tabs, afterShell.tabs, ["left", "top", "width"]),
+      meterStripDrift: Math.max(
+        maxDelta(beforeShell.wideMeter, afterShell.wideMeter),
+        maxDelta(beforeShell.legend, afterShell.legend),
+        maxDelta(beforeShell.inflight, afterShell.inflight),
+        maxDelta(beforeShell.bwTotals, afterShell.bwTotals),
+        maxDelta(beforeShell.bwDown, afterShell.bwDown),
+        maxDelta(beforeShell.bwUp, afterShell.bwUp),
+      ),
+      summaryStripDrift: Math.max(
+        maxListDelta(beforeShell.summaryCells, afterShell.summaryCells, [
+          "left",
+          "top",
+          "width",
+          "height",
+        ]),
+        maxListDelta(beforeShell.summaryCells, latencySummaryCells, [
+          "left",
+          "top",
+          "width",
+          "height",
+        ]),
+        maxListDelta(beforeShell.summaryCells, errorsSummaryCells, [
+          "left",
+          "top",
+          "width",
+          "height",
+        ]),
+      ),
+      timelineRowDrift: Math.max(
+        maxDelta(beforeRow.row, afterRow.row, ["width", "height"]),
+        maxDelta(beforeRow.name, afterRow.name, ["left", "width"]),
+        maxDelta(beforeRow.dur, afterRow.dur, ["left", "width"]),
+        maxDelta(beforeRow.kind, afterRow.kind, ["left", "width"]),
+        maxDelta(beforeRow.outcome, afterRow.outcome, ["left", "width"]),
+      ),
+      latencyRowDrift: latencyFirstRow
+        ? Math.max(
+            maxDelta(latencyRowBefore.row, latencyRowAfter.row, ["width", "height"]),
+            maxDelta(latencyRowBefore.name, latencyRowAfter.name, ["left", "width"]),
+            maxDelta(latencyRowBefore.dur, latencyRowAfter.dur, ["left", "width"]),
+          )
+        : 0,
+      byKindColsDrift: maxListDelta(beforeKindCols, afterKindCols, ["left", "width"]),
+      kindTableOverflow,
+      ghStripDrift: maxListDelta(ghStripBefore, ghStripAfter, ["left", "top", "width", "height"]),
+      ghColsDrift: maxListDelta(ghColsBefore, ghColsAfter, ["left", "width"]),
+      ghTableOverflow,
+      ghClippedLabels,
+      bwWindowClipped,
+    };
+  })()`);
+  check(
+    "layout stability: outer popover (<= 1 px), meter header, tab bar, summary strip, Timeline/Latency/Errors/By kind/GitHub API (real renderGithubSummary) stay rock-steady (<= 0.5 px) with zero label clipping",
+    layoutStability.panelOuterDrift <= 1.0 &&
+      layoutStability.headerDrift <= TOLERANCE_PX &&
+      layoutStability.navDrift <= TOLERANCE_PX &&
+      layoutStability.tabsDrift <= TOLERANCE_PX &&
+      layoutStability.meterStripDrift <= TOLERANCE_PX &&
+      layoutStability.summaryStripDrift <= TOLERANCE_PX &&
+      layoutStability.timelineRowDrift <= TOLERANCE_PX &&
+      layoutStability.latencyRowDrift <= TOLERANCE_PX &&
+      layoutStability.byKindColsDrift <= TOLERANCE_PX &&
+      layoutStability.kindTableOverflow <= 1 &&
+      layoutStability.ghStripDrift <= TOLERANCE_PX &&
+      layoutStability.ghColsDrift <= TOLERANCE_PX &&
+      layoutStability.ghTableOverflow <= 1 &&
+      layoutStability.ghClippedLabels.length === 0 &&
+      layoutStability.bwWindowClipped === false,
+    layoutStability,
+  );
+
+  // A2 & A7: Responsive narrow-viewport audit (540, 460, 420, 360, 320 px):
+  // By kind Name column & GitHub API Priority column never collapse and never overflow
+  // .network-status-body; telemetry row never overflows at 320 px; short routes like
+  // "GET /api/tree" fit cleanly at 540 px desktop width.
+  await evaluate(`(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    window.MetabrowserNetworkStatus.monitor.stop();
+    const panel = document.getElementById("network-status-panel");
+    const localChip = panel.querySelector(".event-log-traffic-chip-local");
+    if (localChip?.getAttribute("aria-pressed") !== "true") {
+      localChip?.click();
+      await raf();
+    }
+    panel.querySelector('[data-health-tab="kinds"]')?.click();
+    for (let i = 0; i < 90 && !panel.querySelector(".event-log-table tbody td"); i += 1) {
+      await raf();
+    }
+  })()`);
+  const narrowAudit = [];
+  for (const vw of [540, 460, 420, 360, 320]) {
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: vw,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const probe = await evaluate(`(async () => {
+      const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      window.dispatchEvent(new Event("resize"));
+      await raf();
+      const panel = document.getElementById("network-status-panel");
+      const body = panel.querySelector(".network-status-body");
+      const totals = panel.querySelector(".network-status-meter-totals");
+      const totalsOverflow = totals
+        ? Math.round((totals.scrollWidth - totals.clientWidth) * 10) / 10
+        : 999;
+
+      // Measure By kind table on the already-settled Kinds view.
+      const kindTable = panel.querySelector(".event-log-table");
+      const nameTd = kindTable?.querySelector("tbody tr:first-child td:first-child");
+      const origName = nameTd?.textContent ?? "";
+      if (nameTd) nameTd.textContent = "GET /api/tree";
+      await raf();
+      const nameW = nameTd ? Math.round(nameTd.getBoundingClientRect().width * 10) / 10 : 0;
+      const shortNameFits = nameTd ? nameTd.scrollWidth <= nameTd.clientWidth + 0.5 : false;
+      if (nameTd) nameTd.textContent = origName;
+      const kindBodyOverflow = Math.round((body.scrollWidth - body.clientWidth) * 10) / 10;
+
+      // Measure GitHub API table rendered via real renderGithubSummary.
+      const ghSlot = panel.querySelector(".network-status-github");
+      const eventLogSlot = panel.querySelector(".network-status-event-log");
+      eventLogSlot.hidden = true;
+      ghSlot.hidden = false;
+      window.MetabrowserHealthStatus.renderGithubSummary(document, ghSlot, {
+        requests: {
+          requests: 42,
+          core: 30,
+          graphql_points: 120,
+          share_304: 0.4,
+          peak_in_flight: 4,
+          latency: { p50_ms: 85, p95_ms: 420 },
+        },
+        lanes: {
+          visible: { requests: 12, core: 10, share_304: 0.5, latency: { p50_ms: 60 } },
+          background: { requests: 30, core: 20, share_304: 0.35, latency: { p50_ms: 110 } },
+        },
+      });
+      await raf();
+      const priorityTd = ghSlot.querySelector(".network-status-gh-table tbody tr:first-child td:first-child");
+      const priorityW = priorityTd ? Math.round(priorityTd.getBoundingClientRect().width * 10) / 10 : 0;
+      const ghBodyOverflow = Math.round((body.scrollWidth - body.clientWidth) * 10) / 10;
+      ghSlot.replaceChildren();
+      ghSlot.hidden = true;
+      eventLogSlot.hidden = false;
+      await raf();
+      const wideCols = [
+        ...panel.querySelectorAll(".network-status-meter-wide .nav-network-tape .nav-network-bar"),
+        panel.querySelector(".network-status-meter-wide .nav-network-bar-live"),
+      ]
+        .filter(Boolean)
+        .map((bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100);
+      const wideColsUniformInt =
+        wideCols.length === 24 &&
+        wideCols.every((w) => Math.abs(w - Math.round(w)) <= 0.01) &&
+        Math.max(...wideCols) - Math.min(...wideCols) === 0;
+      return {
+        vw: ${vw},
+        panelW: Math.round(panel.getBoundingClientRect().width),
+        wideColsUniformInt,
+        wideColW: wideCols[0] ?? 0,
+        totalsOverflow,
+        nameW,
+        shortNameFits,
+        kindBodyOverflow,
+        priorityW,
+        ghBodyOverflow,
+      };
+    })()`);
+    narrowAudit.push(probe);
+  }
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await evaluate(`(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    window.dispatchEvent(new Event("resize"));
+    const panel = document.getElementById("network-status-panel");
+    panel.querySelector('[data-health-tab="timeline"]')?.click();
+    await raf();
+    window.MetabrowserNetworkStatus.monitor.start();
+  })()`);
+  check(
+    "narrow viewports (540..320 px): all 24 wide meter bars hold identical integer width, By kind Name >= 90 px, GitHub Priority >= 60 px, zero horizontal overflow across tables & telemetry row, and GET /api/tree fits at 540 px",
+    narrowAudit.every(
+      (p) =>
+        p.wideColsUniformInt &&
+        p.totalsOverflow <= 1 &&
+        p.nameW >= 90 &&
+        p.kindBodyOverflow <= 1 &&
+        p.priorityW >= 60 &&
+        p.ghBodyOverflow <= 1 &&
+        (p.vw < 540 || p.shortNameFits),
+    ),
+    narrowAudit,
+  );
+
+  // C2: Verify embedded `.event-log-kind` badges inside multi-part `.event-log-row-head`
+  // disclosure buttons stay square (`0px`), carry no clickable-chip `::after` hover layer,
+  // and draw no duplicate focus ring when the row button receives keyboard focus.
+  await send("DOM.enable");
+  await send("CSS.enable");
+  await evaluate(`(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const panel = document.getElementById("network-status-panel");
+    const localChip = panel.querySelector(".event-log-traffic-chip-local");
+    if (localChip?.getAttribute("aria-pressed") !== "true") {
+      localChip?.click();
+      await raf();
+    }
+  })()`);
+  const rowHeadDoc = await send("DOM.getDocument", { depth: 0 });
+  const rowHeadQuery = await send("DOM.querySelector", {
+    nodeId: rowHeadDoc.root.nodeId,
+    selector: "#network-status-panel .event-log-row-head",
+  });
+  let eventLogKindAudit = null;
+  if (rowHeadQuery.nodeId) {
+    await send("CSS.forcePseudoState", {
+      nodeId: rowHeadQuery.nodeId,
+      forcedPseudoClasses: ["hover", "focus", "focus-visible"],
+    });
+    eventLogKindAudit = await evaluate(`(() => {
+      const panel = document.getElementById("network-status-panel");
+      const head = panel.querySelector(".event-log-row-head");
+      const kind = head?.querySelector(".event-log-kind");
+      if (!head || !kind) return null;
+      const headCs = getComputedStyle(head);
+      const kindCs = getComputedStyle(kind);
+      const afterCs = getComputedStyle(kind, "::after");
+      return {
+        borderRadius: kindCs.borderRadius,
+        afterContent: afterCs.content,
+        kindOutlineStyle: kindCs.outlineStyle,
+        headOutlineStyle: headCs.outlineStyle,
+      };
+    })()`);
+    await send("CSS.forcePseudoState", {
+      nodeId: rowHeadQuery.nodeId,
+      forcedPseudoClasses: [],
+    });
+  }
+  check(
+    "static .event-log-kind inside multi-part .event-log-row-head stays square (0px) with no clickable-chip hover overlay or duplicate focus ring",
+    eventLogKindAudit !== null &&
+      eventLogKindAudit.borderRadius === "0px" &&
+      (eventLogKindAudit.afterContent === "none" || eventLogKindAudit.afterContent === "normal") &&
+      eventLogKindAudit.kindOutlineStyle === "none" &&
+      eventLogKindAudit.headOutlineStyle === "solid",
+    eventLogKindAudit,
+  );
+
+  // A3: Toggling category chips in "Open full logs" syncs back to the mounted popover on reopen.
+  const fullOverlaySync = await evaluate(`(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const panel = document.getElementById("network-status-panel");
+    const localChipBefore = panel.querySelector(".event-log-traffic-chip-local");
+    if (localChipBefore?.getAttribute("aria-pressed") !== "true") {
+      localChipBefore?.click();
+      await raf();
+    }
+    const popoverLocalBefore = panel
+      .querySelector(".event-log-traffic-chip-local")
+      ?.getAttribute("aria-pressed");
+    panel.querySelector(".network-status-full-btn")?.click();
+    for (
+      let i = 0;
+      i < 120 && !document.querySelector(".network-status-full-modal .event-log-traffic-chip-local");
+      i += 1
+    ) {
+      await raf();
+    }
+    const fullLocalChip = document.querySelector(
+      ".network-status-full-modal .event-log-traffic-chip-local",
+    );
+    const fullLocalBefore = fullLocalChip?.getAttribute("aria-pressed") ?? null;
+    fullLocalChip?.click();
+    await raf();
+    const fullLocalAfter = document
+      .querySelector(".network-status-full-modal .event-log-traffic-chip-local")
+      ?.getAttribute("aria-pressed");
+    document.querySelector(".network-status-full-modal .modal-close")?.click();
+    await raf();
+    document.getElementById("nav-network-btn")?.click();
+    await raf();
+    const popoverLocalAfter = panel
+      .querySelector(".event-log-traffic-chip-local")
+      ?.getAttribute("aria-pressed");
+    return {
+      popoverLocalBefore,
+      fullLocalBefore,
+      fullLocalAfter,
+      popoverLocalAfter,
+    };
+  })()`);
+  check(
+    "Open full logs category chip sync: toggling Local OFF in full overlay updates popover minibrowser on reopen",
+    fullOverlaySync.popoverLocalBefore === "true" &&
+      fullOverlaySync.fullLocalBefore === "true" &&
+      fullOverlaySync.fullLocalAfter === "false" &&
+      fullOverlaySync.popoverLocalAfter === "false",
+    fullOverlaySync,
+  );
   step("scenario-2-minibrowser-tabs");
 
   // Toggle "Work offline" inside the popover on the Git repo -> POST /api/source/connectivity,
-  // GET /api/health flips to manual_offline, #nav-network-btn[data-health] becomes offline.
+  // GET /api/health flips to manual_offline, #nav-network-btn[data-health] becomes offline,
+  // badge label changes Online -> Offline -> Online with 0.0 px width or toggle-position shift.
+  const measureStatusHeader = `(() => {
+    const panel = document.getElementById("network-status-panel");
+    const badge = panel.querySelector(".network-status-badge");
+    const toggle = panel.querySelector(".network-status-offline-toggle");
+    const bRect = badge.getBoundingClientRect();
+    const tRect = toggle.getBoundingClientRect();
+    return {
+      label: panel.querySelector(".network-status-badge-text")?.textContent?.trim() ?? "",
+      summary: panel.querySelector(".network-status-summary")?.textContent?.trim() ?? "",
+      badgeWidth: Math.round(bRect.width * 100) / 100,
+      badgeHeight: Math.round(bRect.height * 100) / 100,
+      toggleLeft: Math.round(tRect.left * 100) / 100,
+      badgeRadius: getComputedStyle(badge).borderRadius,
+      inflightRadius: getComputedStyle(panel.querySelector(".network-status-inflight")).borderRadius,
+    };
+  })()`;
+  const statusHeaderBefore = await evaluate(measureStatusHeader);
+
   const connPostsBefore = networkLog.filter(
     (entry) => entry.method === "POST" && entry.url.includes("/api/source/connectivity"),
   ).length;
@@ -1244,8 +2039,9 @@ try {
   await waitFor(`(() => {
     const btn = document.getElementById("nav-network-btn");
     const badge = document.querySelector("#network-status-panel .network-status-badge-text");
-    return btn?.dataset.health === "offline" && badge?.textContent?.trim() === "Working offline";
+    return btn?.dataset.health === "offline" && badge?.textContent?.trim() === "Offline";
   })()`);
+  const statusHeaderOffline = await evaluate(measureStatusHeader);
   const healthManualOffline = await evaluate(
     `(async () => (await fetch("/api/health", { cache: "no-store" })).json())()`,
   );
@@ -1253,14 +2049,16 @@ try {
     (entry) => entry.method === "POST" && entry.url.includes("/api/source/connectivity"),
   );
   check(
-    "Work offline toggle ON: posts /api/source/connectivity, /api/health -> manual_offline, button -> offline",
+    "Work offline toggle ON: posts /api/source/connectivity, /api/health -> manual_offline, button -> offline, concise Offline label with full summary",
     connPostsOffline.length > connPostsBefore &&
       connPostsOffline.at(-1)?.status === 200 &&
       Boolean(connPostsOffline.at(-1)?.postData?.includes('"manual_offline":true')) &&
       healthManualOffline.level === "manual_offline" &&
       healthManualOffline.connectivity?.manual_offline === true &&
-      healthManualOffline.mode === "checkout",
-    { lastPost: connPostsOffline.at(-1), health: healthManualOffline },
+      healthManualOffline.mode === "checkout" &&
+      statusHeaderOffline.label === "Offline" &&
+      statusHeaderOffline.summary === "Working offline. Local files stay available.",
+    { lastPost: connPostsOffline.at(-1), health: healthManualOffline, statusHeaderOffline },
   );
 
   const offlineVisualShift = await evaluate(`(() => {
@@ -1271,7 +2069,8 @@ try {
     const legend = panel.querySelector(".network-status-meter-legend");
     const totals = panel.querySelector(".network-status-meter-totals");
     const localSwatch = legend.querySelector(".network-status-swatch-local");
-    const apiItem = legend.querySelector('[data-legend="upstream"]');
+    const apiItem = legend.querySelector('[data-legend="api"]');
+    const gitSyncItem = legend.querySelector('[data-legend="git_sync"]');
     const slash = btn.querySelector(".nav-network-cloud-slash");
     const toggle = panel.querySelector(".network-status-offline-host button");
     const toggleCs = toggle ? getComputedStyle(toggle) : null;
@@ -1283,7 +2082,9 @@ try {
       wideMeterOffline: panel.querySelector(".network-status-meter-wide")?.dataset.offline,
       legendOffline: legend.dataset.offline,
       apiPaused: apiItem?.dataset.paused,
+      gitSyncPaused: gitSyncItem?.dataset.paused,
       apiLabel: apiItem?.textContent?.trim(),
+      gitSyncLabel: gitSyncItem?.textContent?.trim(),
       summary: totals.querySelector(".network-status-legend-summary")?.textContent?.trim(),
       offlineSwatchColor: getComputedStyle(localSwatch).backgroundColor,
       togglePressed: toggle?.getAttribute("aria-pressed"),
@@ -1294,20 +2095,85 @@ try {
     };
   })()`);
   check(
-    "Work offline toggle ON: shifts meter & legend to warm amber offline palette, shows Local only + Remote API (paused) + slashed Cloud icon + blue active chip",
+    "Work offline toggle ON: shifts meter & legend to warm amber offline palette, shows Local only + paused API/Git Sync + slashed Cloud icon + blue active chip",
     offlineVisualShift.buttonManualOffline === "true" &&
       offlineVisualShift.slashVisible &&
       offlineVisualShift.headerMeterOffline === "true" &&
       offlineVisualShift.wideMeterOffline === "true" &&
       offlineVisualShift.legendOffline === "true" &&
       offlineVisualShift.apiPaused === "true" &&
-      offlineVisualShift.apiLabel === "Remote API (paused)" &&
+      offlineVisualShift.gitSyncPaused === "true" &&
+      offlineVisualShift.apiLabel === "API" &&
+      offlineVisualShift.gitSyncLabel === "Git Sync" &&
       offlineVisualShift.summary.startsWith("Local only · 2m:") &&
       offlineVisualShift.offlineSwatchColor !== popoverHeaderVisuals.onlineSwatchColor &&
       offlineVisualShift.togglePressed === "true" &&
       offlineVisualShift.toggleColorRgb === offlineVisualShift.linkRgb &&
       offlineVisualShift.toggleBgRgb === offlineVisualShift.highlightRgb,
     { onlineSwatch: popoverHeaderVisuals.onlineSwatchColor, offlineVisualShift },
+  );
+
+  // A5: Verify offline saturated overflow & normal discrete local bricks and offline local
+  // swatch stay visible in forced-colors: active (never overridden back to Canvas white-on-white).
+  await send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  const forcedColorsOffline = await evaluate(`(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const { conveyor } = window.MetabrowserNetworkStatus;
+    const buckets = Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]);
+    buckets[21] = [0, 0, 0, 20, 0, 0]; // saturated local burst (12 fixed bricks + overflow)
+    buckets[22] = [0, 0, 0, 3, 0, 0]; // unsaturated discrete local bar (3 fixed bricks)
+    conveyor.ingest({ buckets, bucketS: 5, headSlot: 900, slotOffsetMs: 100 });
+    await raf();
+    const panel = document.getElementById("network-status-panel");
+    const wideMeter = panel.querySelector(".network-status-meter-wide");
+    const headerMeter = document.querySelector("#nav-network-btn .nav-network-meter");
+    const bars = wideMeter.querySelectorAll(".nav-network-tape .nav-network-bar");
+    const headerOverflowBar = headerMeter?.querySelector('.nav-network-bar[data-overflow="true"]');
+    const overflowTicks = bars[21]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
+    const discreteTick = bars[22]?.querySelector(".nav-network-seg-local .nav-network-tick");
+    const offlineSwatch = panel.querySelector(".network-status-swatch-local");
+    const bodyBg = getComputedStyle(document.body).backgroundColor;
+    const bodyText = getComputedStyle(document.body).color;
+    return {
+      forcedColorsMatches: window.matchMedia("(forced-colors: active)").matches,
+      wideOffline: wideMeter.dataset.offline,
+      overflowMode: bars[21]?.dataset.ticks ?? null,
+      overflowFlag: bars[21]?.dataset.overflow ?? null,
+      overflowTickCount: overflowTicks.length,
+      overflowBoxShadow: bars[21] ? getComputedStyle(bars[21]).boxShadow : null,
+      headerOverflowBoxShadow: headerOverflowBar
+        ? getComputedStyle(headerOverflowBar).boxShadow
+        : null,
+      discreteMode: bars[22]?.dataset.ticks ?? null,
+      bodyBg,
+      bodyText,
+      overflowTickBg: overflowTicks[0] ? getComputedStyle(overflowTicks[0]).backgroundColor : null,
+      discreteTickBg: discreteTick ? getComputedStyle(discreteTick).backgroundColor : null,
+      offlineSwatchBg: offlineSwatch ? getComputedStyle(offlineSwatch).backgroundColor : null,
+    };
+  })()`);
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  check(
+    "forced-colors offline: saturated overflow bricks, top overflow box-shadow cue, unsaturated discrete bricks, and offline local swatch all render in CanvasText (visible against Canvas)",
+    forcedColorsOffline.forcedColorsMatches &&
+      forcedColorsOffline.wideOffline === "true" &&
+      forcedColorsOffline.overflowMode === "discrete" &&
+      forcedColorsOffline.overflowFlag === "true" &&
+      forcedColorsOffline.overflowTickCount === 12 &&
+      forcedColorsOffline.overflowBoxShadow !== null &&
+      forcedColorsOffline.overflowBoxShadow !== "none" &&
+      forcedColorsOffline.overflowBoxShadow.includes(forcedColorsOffline.bodyText) &&
+      forcedColorsOffline.headerOverflowBoxShadow !== null &&
+      forcedColorsOffline.headerOverflowBoxShadow !== "none" &&
+      forcedColorsOffline.headerOverflowBoxShadow.includes(forcedColorsOffline.bodyText) &&
+      forcedColorsOffline.discreteMode === "discrete" &&
+      forcedColorsOffline.overflowTickBg === forcedColorsOffline.bodyText &&
+      forcedColorsOffline.overflowTickBg !== forcedColorsOffline.bodyBg &&
+      forcedColorsOffline.discreteTickBg === forcedColorsOffline.bodyText &&
+      forcedColorsOffline.offlineSwatchBg === forcedColorsOffline.bodyText,
+    forcedColorsOffline,
   );
 
   // Toggle "Work offline" back OFF -> recovers cleanly to online.
@@ -1323,6 +2189,7 @@ try {
     const badge = document.querySelector("#network-status-panel .network-status-badge-text");
     return btn?.dataset.health === "online" && badge?.textContent?.trim() === "Online";
   })()`);
+  const statusHeaderRecovered = await evaluate(measureStatusHeader);
   const healthRecovered = await evaluate(
     `(async () => (await fetch("/api/health", { cache: "no-store" })).json())()`,
   );
@@ -1337,6 +2204,65 @@ try {
       healthRecovered.level === "online" &&
       healthRecovered.connectivity?.manual_offline === false,
     { lastPost: connPostsRecovered.at(-1), health: healthRecovered },
+  );
+  check(
+    "fixed-width status badge & square static displays: toggling Work offline twice shifts .network-status-badge width and .network-status-offline-toggle left by <= 0.1 px (0.0 px) with 0px border-radius",
+    Math.abs(statusHeaderBefore.badgeWidth - statusHeaderOffline.badgeWidth) <= 0.1 &&
+      Math.abs(statusHeaderBefore.badgeWidth - statusHeaderRecovered.badgeWidth) <= 0.1 &&
+      Math.abs(statusHeaderBefore.toggleLeft - statusHeaderOffline.toggleLeft) <= 0.1 &&
+      Math.abs(statusHeaderBefore.toggleLeft - statusHeaderRecovered.toggleLeft) <= 0.1 &&
+      statusHeaderBefore.badgeRadius === "0px" &&
+      statusHeaderOffline.badgeRadius === "0px" &&
+      statusHeaderBefore.inflightRadius === "0px" &&
+      statusHeaderOffline.inflightRadius === "0px",
+    {
+      before: statusHeaderBefore,
+      offline: statusHeaderOffline,
+      recovered: statusHeaderRecovered,
+    },
+  );
+  process.stderr.write(
+    `chrome-metrics ${JSON.stringify({
+      wideCols: tickVerification.wideColumnWidths,
+      popoverBricks: {
+        req1: {
+          h: tickVerification.popover.req1.barHeight,
+          min: tickVerification.popover.req1.minTickHeight,
+          max: tickVerification.popover.req1.maxTickHeight,
+          n: tickVerification.popover.req1.tickCount,
+        },
+        req3: {
+          h: tickVerification.popover.req3.barHeight,
+          min: tickVerification.popover.req3.minTickHeight,
+          max: tickVerification.popover.req3.maxTickHeight,
+          n: tickVerification.popover.req3.tickCount,
+        },
+        req7: {
+          h: tickVerification.popover.req7.barHeight,
+          min: tickVerification.popover.req7.minTickHeight,
+          max: tickVerification.popover.req7.maxTickHeight,
+          n: tickVerification.popover.req7.tickCount,
+        },
+        req12: {
+          h: tickVerification.popover.req12.barHeight,
+          min: tickVerification.popover.req12.minTickHeight,
+          max: tickVerification.popover.req12.maxTickHeight,
+          n: tickVerification.popover.req12.tickCount,
+        },
+        req30: {
+          h: tickVerification.popover.req30.barHeight,
+          min: tickVerification.popover.req30.minTickHeight,
+          max: tickVerification.popover.req30.maxTickHeight,
+          n: tickVerification.popover.req30.tickCount,
+          overflow: tickVerification.popover.req30.overflow,
+        },
+      },
+      statusHeader: {
+        before: statusHeaderBefore,
+        offline: statusHeaderOffline,
+        recovered: statusHeaderRecovered,
+      },
+    })}\n`,
   );
   step("scenario-2-work-offline");
 

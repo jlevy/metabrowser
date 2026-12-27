@@ -362,7 +362,7 @@ says nothing by that about the interpreters it has to pass on.
 
 `.github/workflows/ci.yml` runs the default tier’s four targets as separate jobs side by
 side, so a run takes as long as its slowest job rather than their sum.
-[Plan: Fast Two-Minute CI and Release Engineering Overhaul](project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md)
+[Plan: Fast Two-Minute CI and Release Engineering Overhaul](project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md)
 defines the four-tier cadence and where each check runs.
 
 | Job | Runs | On |

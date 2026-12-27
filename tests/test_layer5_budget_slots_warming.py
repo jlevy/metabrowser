@@ -1480,6 +1480,7 @@ def test_a14_keep_pull_status_holds_api_slot_only_around_graphql(
                     "isInMergeQueue": False,
                     "mergeQueueEntry": None,
                     "autoMergeRequest": None,
+                    "rollupState": None,
                     "statusCheckRollup": None,
                 },
             },

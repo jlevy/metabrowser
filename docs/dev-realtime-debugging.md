@@ -170,14 +170,17 @@ When a later segment of the same process follows, the Errors view says that work
 end here may have ended there (`log.continues`).
 
 The same four views are also served live for the running server’s active segment
-combined with in-memory open spans, with optional `filter=network` scoping
-(`filter_network` in `event_log_views.py`, sharing `is_network_subprocess` and
-`is_network_job` from `event_log.py` so local `git` CLI reads, healthy local background
-jobs, and local browser UI freezes stay out of network-scoped views):
+combined with in-memory open spans, with optional `filter=network` or multi-category
+`traffic=` scoping (`filter_network` and `filter_traffic` in `event_log_views.py`,
+sharing `classify_traffic`, `is_network_subprocess`, and `is_network_job` from
+`event_log.py` so provider-agnostic `api`, `git_sync`, `local`, and `link` categories
+match MenuMeters bars and local `git` CLI reads, healthy local background jobs, and
+local browser UI freezes stay out of remote-scoped views):
 
 ```shell
 metab api '/api/event-log/view/errors?filter=network'
 metab api '/api/event-log/view/timeline?filter=network&limit=40'
+metab api '/api/event-log/view/timeline?traffic=api,git_sync&limit=40'
 metab api '/api/event-log/view/kinds?filter=network'
 metab api '/api/event-log/view/slowest?filter=network&limit=10'
 ```
@@ -248,11 +251,13 @@ Clicking `#nav-network-btn` lists **Timeline**, **Errors**, **By kind**, **Laten
 and **GitHub API** in order, opens on **Timeline** when online and defaults to the
 **Errors** tab whenever health is degraded, offline, or disconnected, and embeds
 `mountLiveMinibrowser` (`builtin_plugins/event_log/index.js`) over
-`GET /api/event-log/view/{timeline,errors,kinds,slowest}` (defaulting to
-`filter=network` via `filter_network` in `event_log_views.py` and newest-first Timeline
-order, with a toggle to `filter=all`), displaying live in-memory open spans, grouped
-failure causes, connectivity transitions, latest probes, and this page’s failed/pending
-`browser` reports conforming to
+`GET /api/event-log/view/{timeline,errors,kinds,slowest}` (with color-coded `[API]`,
+`[Git Sync]`, and `[Local]` multi-select category chips whose defaults map to
+`filter=network`, all three active to `filter=all`, and any other non-empty subset to
+`traffic=<csv>` via `classify_traffic`, `filter_network`, and `filter_traffic` in
+`event_log.py` / `event_log_views.py`, in newest-first Timeline order), displaying live
+in-memory open spans, grouped failure causes, connectivity transitions, latest probes,
+and this page’s failed/pending `browser` reports conforming to
 `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`. The popover’s
 footer displays the log directory path with a copy button and opens a full-viewport log
 overlay via **Open full logs**.

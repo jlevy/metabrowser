@@ -4,7 +4,7 @@ Single-sources the path rules shared between ``.github/workflows/ci.yml`` (``pla
 ``ci-ok``) and local ``devtools/pre_push.py``. Uses only the Python standard library so
 the ``plan`` and ``ci-ok`` jobs run in seconds without installing project dependencies.
 
-Design decisions (``docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md``):
+Design decisions (``docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md``):
 - **D1:** A ``push`` to ``main`` runs ``unit``, ``goldens``, and ``serial`` on all four
   Python interpreters, ``chrome`` on ``PR_CHROME_PYTHON`` alone, and ``admitted-git`` on
   the two acquisition floors (``2.43.7`` and ``2.50.1``). Deeper matrices run in

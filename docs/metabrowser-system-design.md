@@ -173,9 +173,9 @@ states (such as corrupt saved data offering **Reset saved data**, or missing Git
 authentication) render a single calm inline notice with at most one primary action.
 See [Operational Status](design-system.md#operational-status) and
 [Reader Messages](design-system-messages.md).
-Ongoing work to coordinate connectivity, refresh health telemetry, and online/offline
-fault simulation is tracked in the
-[online/offline graceful handling plan](project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md),
+Connectivity coordination, refresh health telemetry, and online/offline fault simulation
+are detailed in the
+[online/offline graceful handling plan](project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md),
 alongside
 [prefetching what each view shows first](project/specs/active/plan-2026-11-30-prefetch-visible-first.md),
 [Mirror Acquisition and Refresh](project/architecture/arch-mirror-acquisition-and-refresh.md),

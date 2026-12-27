@@ -129,32 +129,43 @@ def test_activity_meter_rolling_buckets_and_in_flight() -> None:
     now = [100.0]
     meter = event_log.ActivityMeter(window_s=30, bucket_s=1, clock=lambda: now[0])
 
-    t1 = meter.enter("upstream", "gh api")
+    t1 = meter.enter("api", "gh api")
+    t_git = meter.enter("git_sync", "git fetch")
     t2 = meter.enter("local", "GET /api/tree")
     snap = meter.snapshot()
     assert snap["bucket_s"] == 1
     assert snap["window_s"] == 30
     assert len(snap["buckets"]) == 30
-    assert snap["in_flight"] == {"upstream": 1, "local": 1, "names": ["gh api", "GET /api/tree"]}
+    assert snap["in_flight"] == {
+        "api": 1,
+        "git_sync": 1,
+        "local": 1,
+        "names": ["gh api", "git fetch", "GET /api/tree"],
+    }
 
     meter.leave(t1, outcome="ok", bytes_in=200, bytes_out=50)
+    meter.leave(t_git, outcome="ok", bytes_in=500, bytes_out=20)
     meter.leave(t2, outcome="ok", bytes_in=10, bytes_out=1000)
 
     now[0] = 102.0
-    t3 = meter.enter("upstream", "git fetch")
+    t3 = meter.enter("git_sync", "git fetch")
     meter.leave(t3, outcome="failed", bytes_in=0, bytes_out=0)
+    # Healthy link probes do not invent a 4th steady-traffic bar count; failed probes count as errors.
+    meter.record("link", outcome="ok")
+    meter.record("link", outcome="timeout")
 
     snap2 = meter.snapshot()
-    assert snap2["in_flight"] == {"upstream": 0, "local": 0, "names": []}
+    assert snap2["in_flight"] == {"api": 0, "git_sync": 0, "local": 0, "names": []}
+    # Bucket layout: [api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]
     # t=100 sits two seconds behind head t=102 -> index -3; t=102 sits at index -1.
-    assert snap2["buckets"][-3] == [1, 0, 1, 210, 1050]
-    assert snap2["buckets"][-2] == [0, 0, 0, 0, 0]
-    assert snap2["buckets"][-1] == [0, 1, 0, 0, 0]
+    assert snap2["buckets"][-3] == [1, 1, 0, 1, 710, 1070]
+    assert snap2["buckets"][-2] == [0, 0, 0, 0, 0, 0]
+    assert snap2["buckets"][-1] == [0, 0, 2, 0, 0, 0]
 
     # Advancing >= 30 s clears all buckets back to zero for stable idle ETags.
     now[0] = 135.0
     idle = meter.snapshot()
-    assert idle["buckets"] == [[0, 0, 0, 0, 0]] * 30
+    assert idle["buckets"] == [[0, 0, 0, 0, 0, 0]] * 30
 
     # snapshot_with_clock returns (snapshot, head_slot, slot_offset_ms) under one lock.
     now[0] = 135.375
@@ -181,10 +192,19 @@ def test_activity_meter_active_even_when_event_log_disabled() -> None:
         assert during["window_s"] == event_log.ACTIVITY_WINDOW_S == 120
         assert head_slot == 40
         assert offset_ms == 420
-        assert during["in_flight"]["upstream"] == 1
+        assert during["in_flight"]["api"] == 1
+        assert during["in_flight"]["git_sync"] == 0
         assert "gh api" in during["in_flight"]["names"]
         sp.set(response_body_bytes=320, request_bytes=40)
 
+    with event_log.span("subprocess", "git fetch", attrs={"args": ["fetch", "origin"]}) as sp_git:
+        during_git = event_log.activity_snapshot()
+        assert during_git["in_flight"]["git_sync"] == 1
+        sp_git.set(stdout_bytes=128)
+
+    # Healthy probe adds zero bar counts; timed-out probe counts in Red Errors.
+    with event_log.span("probe", "probe api.github.com:443"):
+        pass
     with (
         pytest.raises(TimeoutError),
         event_log.span("probe", "probe api.github.com:443"),
@@ -192,8 +212,8 @@ def test_activity_meter_active_even_when_event_log_disabled() -> None:
         raise TimeoutError("timed out")
 
     after = event_log.activity_snapshot()
-    assert after["in_flight"] == {"upstream": 0, "local": 0, "names": []}
-    assert after["buckets"][-1] == [1, 1, 0, 320, 40]
+    assert after["in_flight"] == {"api": 0, "git_sync": 0, "local": 0, "names": []}
+    assert after["buckets"][-1] == [1, 1, 1, 0, 448, 40]
 
 
 # ── GET /api/health, ETag 304, and self-observation exclusion ───
@@ -227,7 +247,7 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             assert body["activity"]["rate_window_s"] == 10
             assert body["activity"]["window_s"] == 120
             assert len(body["activity"]["buckets"]) == 24
-            assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0]] * 24
+            assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0, 0]] * 24
 
             # Polling /api/health again returns 304 Not Modified, carries fresh server clock
             # headers, and records zero activity!
@@ -262,8 +282,8 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             fourth = client.get("/api/health", headers={"If-None-Match": etag})
             assert fourth.status_code == 200
             assert fourth.headers["etag"] != etag
-            assert fourth.json()["activity"]["buckets"][-1][2] >= 1
-            assert fourth.json()["activity"]["buckets"][-1][4] > 0
+            assert fourth.json()["activity"]["buckets"][-1][3] >= 1
+            assert fourth.json()["activity"]["buckets"][-1][5] > 0
     finally:
         sink.close()
 
@@ -492,11 +512,13 @@ def test_filter_network_excludes_local_git_jobs_and_freezes_while_keeping_upstre
                 "end", "wait diff_summary", client="p1", dur_ms=11000.0, outcome="ok", attrs={}
             )
 
-            # ActivityMeter must have counted ONLY the 3 upstream subprocesses (git fetch,
-            # gh auth, git remote prune), NEVER local git diff / rev-parse / cat-file / get-url.
+            # ActivityMeter must have counted ONLY the 1 API subprocess (gh auth) and
+            # 2 Git Sync subprocesses (git fetch, git remote prune), NEVER local git reads.
             snap = event_log.activity_snapshot()
-            upstream_total = sum(b[0] + b[1] for b in snap["buckets"])
-            assert upstream_total == 3
+            api_total = sum(b[0] for b in snap["buckets"])
+            git_sync_total = sum(b[1] for b in snap["buckets"])
+            assert api_total == 1
+            assert git_sync_total == 2
 
             net_kinds = client.get("/api/event-log/view/kinds?filter=network").json()
             net_names = {entry["name"] for group in net_kinds["kinds"] for entry in group["names"]}
@@ -539,6 +561,242 @@ def test_filter_network_excludes_local_git_jobs_and_freezes_while_keeping_upstre
                 "fetch /api/tree",
             ):
                 assert present in all_names
+    finally:
+        sink.close()
+
+
+def test_classify_traffic_and_multi_category_live_view_filtering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Provider-agnostic ``classify_traffic`` + ``traffic=`` multi-category filtering on
+    ``/api/event-log/view/*``: honors explicit ``attrs["traffic"]`` and ``attrs["service"]``,
+    separates ``api`` vs ``git_sync`` vs ``local`` vs ``link``, auto-includes ``link``
+    whenever any remote category is selected, and excludes ``link`` when only ``local`` is
+    selected.
+    """
+    # Explicit provider-agnostic override beats name/kind heuristics.
+    assert event_log.classify_traffic("subprocess", "custom-cli", {"traffic": "api"}) == "api"
+    assert (
+        event_log.classify_traffic("request", "GET /custom", {"traffic": "git_sync"}) == "git_sync"
+    )
+    assert event_log.classify_traffic("subprocess", "glab mr list", {}) == "api"
+    assert event_log.classify_provider("subprocess", "glab mr list", {}) == "gitlab"
+    assert event_log.classify_traffic("job", "plugin.http", {"service": "linear"}) == "api"
+    assert event_log.classify_provider("job", "plugin.http", {"service": "linear"}) == "linear"
+    assert event_log.classify_traffic("subprocess", "gh api", {}) == "api"
+    assert event_log.classify_provider("subprocess", "gh api", {}) == "github"
+    assert (
+        event_log.classify_traffic("subprocess", "git fetch", {"host": "github.com"}) == "git_sync"
+    )
+    assert event_log.classify_provider("subprocess", "git fetch", {}) == "git"
+    assert (
+        event_log.classify_traffic("subprocess", "git remote", {"args": ["remote", "show", "-n"]})
+        == "local"
+    )
+    assert event_log.classify_traffic("subprocess", "git diff", {}) == "local"
+    assert event_log.classify_traffic("probe", "probe api.github.com:443", {}) == "link"
+    assert event_log.classify_traffic("connectivity", "connectivity.transition", {}) == "link"
+    assert event_log.classify_traffic("request", "GET /api/tree", {}) == "local"
+    assert event_log.classify_traffic("browser", "render blocked", {}) == "local"
+    assert event_log.classify_traffic("loop", "event_loop.turn", {}) == "local"
+    assert event_log.classify_traffic("lifecycle", "server.start", {}) == "local"
+
+    root = tmp_path / "folder"
+    root.mkdir()
+    state, directory = _state_dir(tmp_path)
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(state))
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+
+    sink = event_log.EventLog(directory, state)
+    try:
+        with event_log.installed(sink), TestClient(server.app) as client:
+            with event_log.span("request", "GET /api/tree") as req:
+                req.set(status=200, bytes=100)
+            with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}):
+                pass
+            with event_log.span("subprocess", "git fetch", attrs={"args": ["fetch", "origin"]}):
+                pass
+            with event_log.span("probe", "probe api.github.com:443"):
+                pass
+            event_log.mark("connectivity", "connectivity.transition", state="online")
+
+            # API only -> includes gh api + link rows, excludes git fetch and local request.
+            api_only = client.get("/api/event-log/view/timeline?traffic=api")
+            assert api_only.status_code == 200
+            api_body = api_only.json()
+            assert api_body["traffic"] == ["api"]
+            api_by_name = {r["name"]: r for r in api_body["rows"]}
+            assert "gh api" in api_by_name
+            assert api_by_name["gh api"]["traffic"] == "api"
+            assert api_by_name["gh api"]["provider"] == "github"
+            assert "probe api.github.com:443" in api_by_name
+            assert api_by_name["probe api.github.com:443"]["traffic"] == "link"
+            assert "connectivity.transition" in api_by_name
+            assert "git fetch" not in api_by_name
+            assert "GET /api/tree" not in api_by_name
+
+            # Git Sync only -> includes git fetch + link rows, excludes gh api and local.
+            git_only = client.get("/api/event-log/view/timeline?traffic=git_sync").json()
+            git_by_name = {r["name"]: r for r in git_only["rows"]}
+            assert "git fetch" in git_by_name
+            assert git_by_name["git fetch"]["traffic"] == "git_sync"
+            assert git_by_name["git fetch"]["provider"] == "git"
+            assert "probe api.github.com:443" in git_by_name
+            assert "gh api" not in git_by_name
+            assert "GET /api/tree" not in git_by_name
+
+            # Local only -> includes local request, excludes api, git_sync, AND link rows.
+            local_only = client.get("/api/event-log/view/timeline?traffic=local").json()
+            local_names = {r["name"] for r in local_only["rows"]}
+            assert "GET /api/tree" in local_names
+            assert "gh api" not in local_names
+            assert "git fetch" not in local_names
+            assert "probe api.github.com:443" not in local_names
+            assert "connectivity.transition" not in local_names
+
+            # Invalid traffic category -> 400 invalid_query.
+            bad = client.get("/api/event-log/view/timeline?traffic=bogus")
+            assert bad.status_code == 400
+            assert bad.json()["code"] == "invalid_query"
+    finally:
+        sink.close()
+
+
+def test_activity_meter_honors_explicit_traffic_service_and_excludes_cancelled_from_errors() -> (
+    None
+):
+    """A4: ``ActivityMeter`` honors explicit ``attrs["traffic"]`` / ``attrs["service"]``
+    on non-subprocess spans (matching ``classify_traffic``), never double-counts untagged
+    ``RefreshCoordinator`` parent jobs, and excludes ``cancelled``/``abandoned`` from Red
+    Errors across every traffic category."""
+
+    now = [300.0]
+    event_log.reset_activity_meter(clock=lambda: now[0])
+
+    # Non-subprocess API spans carrying explicit service/traffic attrs MUST meter in API.
+    with event_log.span("job", "linear.issues.fetch", attrs={"service": "linear"}) as linear_span:
+        during = event_log.activity_snapshot()
+        assert during["in_flight"]["api"] == 1
+        assert "linear.issues.fetch" in during["in_flight"]["names"]
+        linear_span.set(response_body_bytes=400, request_bytes=60)
+
+    with event_log.span("job", "forgejo.api", attrs={"traffic": "api"}) as forgejo_span:
+        forgejo_span.set(response_body_bytes=120)
+
+    with event_log.span("request", "GET /custom", attrs={"traffic": "api"}) as custom_req:
+        custom_req.set(response_body_bytes=80)
+
+    # Untagged RefreshCoordinator parent job wrapping gh api MUST NOT double-count API.
+    with (
+        event_log.span(
+            "job",
+            "pull_prefetch._run",
+            attrs={"key": "demo:prefetch", "network": True},
+        ),
+        event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}),
+    ):
+        pass
+
+    after_ok = event_log.activity_snapshot()
+    # 3 explicit API spans + 1 gh api subprocess = 4 API ok (parent job not double-counted).
+    assert after_ok["buckets"][-1] == [4, 0, 0, 0, 600, 60]
+
+    # Cancelled and abandoned spans across api, git_sync, link, and local NEVER count as Red Errors.
+    now[0] = 305.0
+    for outcome in ("cancelled", "abandoned"):
+        with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
+            sp.end(outcome)
+        with event_log.span("subprocess", "git fetch", attrs={"args": ["fetch", "origin"]}) as sp:
+            sp.end(outcome)
+        with event_log.span("probe", "probe api.github.com:443") as sp:
+            sp.end(outcome)
+        with event_log.span("request", "GET /api/tree") as sp:
+            sp.end(outcome)
+
+    after_quiet = event_log.activity_snapshot()
+    # bucket[2] (Red Errors) MUST be 0; only the 2 quiet local requests accrue in bucket[3].
+    assert after_quiet["buckets"][-1] == [0, 0, 0, 2, 0, 0]
+
+    # Actual failures (failed, timeout, never_completed) still surface in Red Errors.
+    now[0] = 310.0
+    for outcome in ("failed", "timeout", "never_completed"):
+        with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
+            sp.end(outcome)
+    after_err = event_log.activity_snapshot()
+    assert after_err["buckets"][-1][2] == 3
+
+
+def test_live_views_in_progress_vs_never_completed_and_early_failed_refresh_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A1 & A6 live route verification: ``outcome=in_progress`` vs ``outcome=never_completed``
+    are disjoint on ``/api/event-log/view/timeline``, and in-flight/early-failed remote
+    refresh jobs stay visible under ``traffic=api`` / ``traffic=git_sync``."""
+
+    root = tmp_path / "folder"
+    root.mkdir()
+    state, directory = _state_dir(tmp_path)
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(state))
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+
+    sink = event_log.EventLog(directory, state)
+    try:
+        with event_log.installed(sink), TestClient(server.app) as client:
+            event_log.report(
+                "end",
+                "fetch /api/plugin/github/pulls",
+                client="page1-1",
+                dur_ms=4000.0,
+                outcome="never_completed",
+                attrs={"path": "/pull/7"},
+            )
+            with event_log.span(
+                "job",
+                "mirror_refresh.StoreSession._refresh_job",
+                attrs={"key": "demo:mirror", "network": False},
+            ) as early_fail:
+                early_fail.end("failed", error="offline")
+
+            live_api = event_log.begin(
+                "job",
+                "pull_prefetch._run",
+                attrs={"key": "demo:prefetch", "network": True},
+            )
+            try:
+                in_prog = client.get("/api/event-log/view/timeline?filter=all&outcome=in_progress")
+                assert in_prog.status_code == 200
+                in_prog_rows = in_prog.json()["rows"]
+                assert [r["name"] for r in in_prog_rows] == ["pull_prefetch._run"]
+                assert in_prog_rows[0]["outcome"] is None
+                assert in_prog_rows[0]["traffic"] == "api"
+
+                never = client.get(
+                    "/api/event-log/view/timeline?filter=all&outcome=never_completed"
+                )
+                assert never.status_code == 200
+                never_rows = never.json()["rows"]
+                assert [r["name"] for r in never_rows] == ["fetch /api/plugin/github/pulls"]
+                assert never_rows[0]["outcome"] == "never_completed"
+
+                api_rows = client.get("/api/event-log/view/timeline?traffic=api").json()["rows"]
+                assert any(
+                    r["name"] == "pull_prefetch._run" and r["traffic"] == "api" for r in api_rows
+                )
+                git_rows = client.get("/api/event-log/view/timeline?traffic=git_sync").json()[
+                    "rows"
+                ]
+                assert any(
+                    r["name"] == "mirror_refresh.StoreSession._refresh_job"
+                    and r["traffic"] == "git_sync"
+                    for r in git_rows
+                )
+                local_rows = client.get("/api/event-log/view/timeline?traffic=local").json()["rows"]
+                assert not any(
+                    r["name"] in {"pull_prefetch._run", "mirror_refresh.StoreSession._refresh_job"}
+                    for r in local_rows
+                )
+            finally:
+                live_api.end("ok")
     finally:
         sink.close()
 

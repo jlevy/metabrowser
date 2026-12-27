@@ -78,6 +78,9 @@ class TestElement {
       setProperty(name, value) {
         this[name] = value;
       },
+      getPropertyValue(name) {
+        return this[name] ?? "";
+      },
       removeProperty(name) {
         delete this[name];
       },
@@ -525,11 +528,12 @@ function stepDescribeHealth(api) {
 
 function stepScaleActivityBars(api) {
   const sample = [
-    [0, 0, 0, 0, 0],
-    [0, 0, 3, 2048, 0],
-    [2, 0, 1, 65536, 4096],
-    [1, 2, 0, 0, 0],
-    [50, 0, 0, 4_000_000, 0],
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 3, 2048, 0],
+    [0, 2, 0, 1, 16384, 512],
+    [2, 1, 0, 1, 65536, 4096],
+    [1, 0, 2, 0, 0, 0],
+    [50, 0, 0, 0, 4_000_000, 0],
   ];
   const headerBars = api.scaleActivityBars(sample, 12);
   const wideBars = api.scaleActivityBars(sample, 24);
@@ -537,19 +541,73 @@ function stepScaleActivityBars(api) {
   assert.equal(wideBars.length, 24);
   assert.equal(headerBars[0].height, 0);
   assert.equal(headerBars[0].kind, "idle");
+  const headerTickCfg = {
+    maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks,
+    trackHeightPx: api.ACTIVITY_METER_CONFIG.headerTrackHeightPx,
+    brickHeightPx: api.ACTIVITY_METER_CONFIG.brickHeightPx,
+    gapPx: api.ACTIVITY_METER_CONFIG.tickGapPx,
+  };
+  const popoverTickCfg = {
+    maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks,
+    trackHeightPx: api.ACTIVITY_METER_CONFIG.popoverTrackHeightPx,
+    brickHeightPx: api.ACTIVITY_METER_CONFIG.brickHeightPx,
+    gapPx: api.ACTIVITY_METER_CONFIG.tickGapPx,
+  };
+  const tickSamples = api.scaleActivityBars(
+    [
+      [0, 0, 0, 0, 0, 0],
+      [1, 0, 0, 0, 512, 0],
+      [2, 0, 0, 1, 4096, 512],
+      [3, 0, 0, 2, 0, 0],
+      [3, 0, 0, 2, 4_000_000, 0],
+      [4, 3, 2, 3, 16384, 2048],
+      [15, 5, 0, 5, 65536, 4096],
+      [1, 1, 1, 27, 8192, 0],
+      [0, 0, 0, 0, 4096, 0],
+    ],
+    9,
+  );
+  const tickLabels = [
+    "idle",
+    "1-req",
+    "3-req-mixed",
+    "5-req-low-bytes",
+    "5-req-high-bytes",
+    "12-req-all-cats",
+    "25-req-burst",
+    "30-req-skewed-all-cats",
+    "bytes-only",
+  ];
+  const tickPlans = Object.fromEntries(
+    tickLabels.map((label, idx) => [
+      label,
+      {
+        header: api.planActivityBarTicks(tickSamples[idx], headerTickCfg),
+        popover: api.planActivityBarTicks(tickSamples[idx], popoverTickCfg),
+      },
+    ]),
+  );
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
+    barSliceMode: api.ACTIVITY_METER_CONFIG.barSliceMode,
+    resolvedSliceModes: {
+      defaultMode: api.resolveActivityBarSliceMode(null),
+      bytesMode: api.resolveActivityBarSliceMode({ barSliceMode: "bytes" }),
+      latencyMode: api.resolveActivityBarSliceMode({ bar_slice_mode: "latency" }),
+      invalidFallback: api.resolveActivityBarSliceMode({ barSliceMode: "unknown" }),
+    },
     headerCount: headerBars.length,
     wideCount: wideBars.length,
-    trailingFive: headerBars.slice(-5).map((bar) => ({
+    trailingSix: headerBars.slice(-6).map((bar) => ({
       kind: bar.kind,
       height: bar.height,
       bytesIn: bar.bytesIn,
       bytesOut: bar.bytesOut,
       shares: { ...bar.shares },
     })),
+    tickPlans,
     onlineSummary: api.formatActivitySummary(sample, { offline: false }),
-    offlineSummary: api.formatActivitySummary([[0, 0, 4, 0, 12288]], { offline: true }),
+    offlineSummary: api.formatActivitySummary([[0, 0, 0, 4, 0, 12288]], { offline: true }),
     liveTip: api.formatActivityBarTooltip(headerBars.at(-3), { isLive: true }),
     historyTip: api.formatActivityBarTooltip(headerBars.at(-4), { isLive: false, ageSeconds: 6 }),
   };
@@ -587,8 +645,8 @@ function stepActivityConveyor(api) {
   // Ingest server clock slot=100, offset=250ms with 2 active buckets (slot 99 local, slot 100 API).
   const f0 = conveyor.ingest({
     buckets: [
-      [0, 0, 2, 0, 1024],
-      [1, 0, 1, 4096, 512],
+      [0, 0, 0, 2, 0, 1024],
+      [1, 0, 0, 1, 4096, 512],
     ],
     bucketS: 1,
     headSlot: 100,
@@ -603,7 +661,7 @@ function stepActivityConveyor(api) {
   const fMid = conveyor.step(clockMs);
 
   // Advance another 250 ms -> exact boundary into slot 101!
-  // Finished live bar (slot 100, "upstream") moves cleanly into history[10] while phase wraps -> 0.
+  // Finished live bar (slot 100, "api") moves cleanly into history[10] while phase wraps -> 0.
   clockMs += 250;
   const fWrap = conveyor.step(clockMs);
   const winWrap = fWrap.window(12);
@@ -630,7 +688,7 @@ function stepActivityConveyor(api) {
   // Verify bounded Map<slot, ScaledActivityBar> caps at maxSlots (32).
   for (let slot = 120; slot < 170; slot += 1) {
     conveyor.ingest({
-      buckets: [[0, 0, 1, 0, 64]],
+      buckets: [[0, 0, 0, 1, 0, 64]],
       bucketS: 1,
       headSlot: slot,
       slotOffsetMs: 0,
@@ -745,8 +803,8 @@ async function stepHealthMonitor(ctx) {
         activity: {
           bucket_s: 1,
           window_s: 30,
-          in_flight: { upstream: 0, local: 0, names: [] },
-          buckets: [[0, 0, 0, 0, 0]],
+          in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+          buckets: [[0, 0, 0, 0, 0, 0]],
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
@@ -767,8 +825,8 @@ async function stepHealthMonitor(ctx) {
         activity: {
           bucket_s: 1,
           window_s: 30,
-          in_flight: { upstream: 0, local: 0, names: [] },
-          buckets: [[1, 0, 2, 4096, 512]],
+          in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+          buckets: [[1, 0, 0, 2, 4096, 512]],
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
@@ -784,8 +842,8 @@ async function stepHealthMonitor(ctx) {
         activity: {
           bucket_s: 1,
           window_s: 30,
-          in_flight: { upstream: 1, local: 0, names: ["fetch"] },
-          buckets: [[2, 0, 0, 8192, 0]],
+          in_flight: { api: 1, git_sync: 0, local: 0, names: ["fetch"] },
+          buckets: [[2, 0, 0, 0, 8192, 0]],
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
@@ -801,8 +859,8 @@ async function stepHealthMonitor(ctx) {
         activity: {
           bucket_s: 1,
           window_s: 30,
-          in_flight: { upstream: 0, local: 0, names: [] },
-          buckets: [[0, 0, 1, 0, 0]],
+          in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+          buckets: [[0, 0, 0, 1, 0, 0]],
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
@@ -818,8 +876,8 @@ async function stepHealthMonitor(ctx) {
         activity: {
           bucket_s: 1,
           window_s: 30,
-          in_flight: { upstream: 0, local: 0, names: [] },
-          buckets: [[0, 0, 1, 0, 0]],
+          in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+          buckets: [[0, 0, 0, 1, 0, 0]],
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
@@ -835,8 +893,8 @@ async function stepHealthMonitor(ctx) {
         activity: {
           bucket_s: 1,
           window_s: 30,
-          in_flight: { upstream: 0, local: 0, names: [] },
-          buckets: [[1, 0, 0, 1024, 0]],
+          in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+          buckets: [[1, 0, 0, 0, 1024, 0]],
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
@@ -852,8 +910,8 @@ async function stepHealthMonitor(ctx) {
         activity: {
           bucket_s: 1,
           window_s: 30,
-          in_flight: { upstream: 0, local: 0, names: [] },
-          buckets: [[1, 0, 0, 1024, 0]],
+          in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+          buckets: [[1, 0, 0, 0, 1024, 0]],
         },
         event_log: { state: "ready", summary: "Recording activity events." },
       },
@@ -941,12 +999,12 @@ async function stepHealthMonitor(ctx) {
     delayMs: activeTimers().at(-1)?.delay ?? null,
   };
 
-  // Open popover -> polls immediately, receives upstream in_flight=1, schedules 250ms live tick.
+  // Open popover -> polls immediately, receives API in_flight=1, schedules 250ms live tick.
   monitor.setPopoverOpen(true);
   await settle();
   const afterOpen = {
     delayMs: activeTimers().at(-1)?.delay ?? null,
-    inFlightUpstream: monitor.snapshot().inFlight.upstream,
+    inFlightApi: monitor.snapshot().inFlight.api,
   };
 
   // Hide document -> pauses polling (0 active timers).
@@ -1146,8 +1204,8 @@ async function stepMountedControl() {
               bucket_s: 5,
               rate_window_s: 10,
               window_s: 120,
-              in_flight: { upstream: 0, local: 0, names: [] },
-              buckets: [[0, 0, 2 + healthTick, 0, 4096]],
+              in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+              buckets: [[0, 0, 0, 2 + healthTick, 0, 4096]],
             },
             event_log: {
               state: "recording",
@@ -1169,10 +1227,10 @@ async function stepMountedControl() {
             bucket_s: 5,
             rate_window_s: 10,
             window_s: 120,
-            in_flight: { upstream: 1, local: 2, names: ["fetch"] },
+            in_flight: { api: 1, git_sync: 1, local: 2, names: ["gh api", "git fetch"] },
             buckets: [
-              [0, 0, 1, 512, 0],
-              [1 + healthTick, 2, 1, 4096, 1024],
+              [0, 0, 0, 1, 512, 0],
+              [1 + healthTick, 1, 2, 1, 4096, 1024],
             ],
           },
           event_log: {
@@ -1235,6 +1293,8 @@ async function stepMountedControl() {
           minibrowserEvents.push({
             action: "mount",
             view: options?.view,
+            compact: options?.compact === true,
+            categories: options?.categories ? [...options.categories] : null,
             filter: options?.filter,
             limit: options?.limit,
           });
@@ -1285,6 +1345,13 @@ async function stepMountedControl() {
       .querySelectorAll(".nav-network-tape .nav-network-bar")
       .slice(-2)
       .map((b) => b.dataset.kind),
+    headerTrailingBarTicks: button
+      .querySelectorAll(".nav-network-tape .nav-network-bar")
+      .slice(-2)
+      .map((b) => ({
+        mode: b.dataset.ticks,
+        count: b.querySelectorAll(".nav-network-tick").length,
+      })),
   };
 
   // Pointer-only tooltip: mouseenter shows, update does NOT re-show, focus does NOT show, mouseleave hides.
@@ -1315,7 +1382,10 @@ async function stepMountedControl() {
     legendKeys: panel
       .querySelectorAll(".network-status-legend-item")
       .map((el) => el.dataset.legend),
-    apiLabel: panel.querySelector('[data-legend="upstream"]')?.textContent,
+    legendLabels: panel.querySelectorAll(".network-status-legend-item").map((el) => el.textContent),
+    legendTips: panel
+      .querySelectorAll(".network-status-legend-item")
+      .map((el) => el.dataset.tipText),
     inflightInLegend:
       panel.querySelector(".network-status-meter-legend .network-status-inflight") !== null,
     inflightInMeterRow:
@@ -1347,15 +1417,43 @@ async function stepMountedControl() {
       local: panel.querySelector(
         ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local",
       )?.dataset.active,
-      upstream: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-upstream",
+      gitSync: panel.querySelector(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-git-sync",
+      )?.dataset.active,
+      api: panel.querySelector(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-api",
       )?.dataset.active,
       error: panel.querySelector(
         ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error",
       )?.dataset.active,
     },
+    wideLiveTickMode: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
+      ?.dataset.ticks,
+    wideLiveOverflow: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
+      ?.dataset.overflow,
+    wideBarWidthVar: panel
+      .querySelector(".network-status-meter-wide")
+      ?.style.getPropertyValue("--meter-bar-width"),
+    wideLiveTickCounts: {
+      local: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local .nav-network-tick",
+      ).length,
+      gitSync: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-git-sync .nav-network-tick",
+      ).length,
+      api: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-api .nav-network-tick",
+      ).length,
+      error: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error .nav-network-tick",
+      ).length,
+    },
     badgeHasClonedCloud:
       panel.querySelector(".network-status-badge .nav-network-icon svg") !== null,
+    badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
+    badgeSizers: panel
+      .querySelectorAll(".network-status-badge-slot > .file-header-badge-sizer")
+      .map((el) => el.textContent),
   };
 
   // Switch to GitHub API tab and verify summary rendered.
@@ -1401,9 +1499,12 @@ async function stepMountedControl() {
     headerMeterOffline: button.querySelector(".nav-network-meter")?.dataset.offline,
     buttonManualOffline: button.dataset.manualOffline,
     badgeManualOffline: panel.querySelector(".network-status-badge")?.dataset.manualOffline,
+    badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
     legendOfflineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
-    apiPaused: panel.querySelector('[data-legend="upstream"]')?.dataset.paused,
-    apiLabel: panel.querySelector('[data-legend="upstream"]')?.textContent,
+    apiPaused: panel.querySelector('[data-legend="api"]')?.dataset.paused,
+    gitSyncPaused: panel.querySelector('[data-legend="git_sync"]')?.dataset.paused,
+    apiTip: panel.querySelector('[data-legend="api"]')?.dataset.tipText,
+    gitSyncTip: panel.querySelector('[data-legend="git_sync"]')?.dataset.tipText,
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
@@ -1516,19 +1617,26 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
   await settle();
 
   // 2. Verify live event-log minibrowser (builtin_plugins/event_log/event-log-views.js)
-  //    fetches live routes with filter/limit and switches views & filters cleanly.
+  //    in BOTH compact popover mode (3 color-coded category chips, no raw Kind/Status bar,
+  //    semantic traffic row badges, omitted "ok", fixed 4-column summary strip updated in
+  //    place) AND full engineering mode (Status labels: Succeeded/Failed/Timed out/
+  //    Cancelled/Abandoned/Never completed/In progress).
   const eventDoc = createTestDocument();
   const prevDoc = globalThis.document;
   globalThis.document = eventDoc;
   const liveRequests = [];
   const liveViewChanges = [];
+  const liveCategoriesChanges = [];
   const liveFilterChanges = [];
   let timelineFetchCount = 0;
   let silentRefreshCheck = null;
+  let compactPopoverCheck = null;
+  let fullStatusChips = null;
   try {
     const views = await import(pathToFileURL(eventLogViewsFile).href);
     const host = eventDoc.createElement("div");
     const boundHandlers = new Map();
+    const drawnFilterSpecs = new Map();
     const sdk = {
       formatInteger: (n) => String(n),
       icons: { toggle: "<svg></svg>" },
@@ -1539,7 +1647,10 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       },
       filterControls: {
         keepFocus: () => () => {},
-        groupHtml: (spec) => `<group key="${spec.key}" value="${spec.value}">`,
+        groupHtml: (spec) => {
+          drawnFilterSpecs.set(spec.key, spec);
+          return `<group key="${spec.key}" value="${spec.value}">`;
+        },
         bind: (root, handlers) => {
           boundHandlers.set(root, handlers);
           return () => {
@@ -1551,12 +1662,235 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
         open: async () => {},
       },
     };
+    const makeTimelineAnswer = () => {
+      timelineFetchCount += 1;
+      const rows =
+        timelineFetchCount === 1
+          ? [
+              {
+                type: "span",
+                key: "1:10",
+                kind: "job",
+                traffic: "api",
+                name: "mirror.refresh",
+                start_ms: 100,
+                dur_ms: null,
+                elapsed_ms: 200,
+                outcome: null,
+                state: "unfinished",
+                client: null,
+                pid: 1,
+                span: 10,
+                parent: null,
+                attrs: {},
+                children: 0,
+                below: 0,
+                matched: true,
+              },
+              {
+                type: "span",
+                key: "1:9",
+                kind: "subprocess",
+                traffic: "api",
+                provider: "github",
+                name: "gh api",
+                start_ms: 10,
+                dur_ms: 45,
+                elapsed_ms: 45,
+                outcome: "ok",
+                state: "ended",
+                client: null,
+                pid: 1,
+                span: 9,
+                parent: null,
+                attrs: {},
+                children: 0,
+                below: 0,
+                matched: true,
+              },
+            ]
+          : [
+              {
+                type: "span",
+                key: "1:11",
+                kind: "subprocess",
+                traffic: "git_sync",
+                provider: "git",
+                name: "git fetch",
+                start_ms: 350,
+                dur_ms: 80,
+                elapsed_ms: 80,
+                outcome: "ok",
+                state: "ended",
+                client: null,
+                pid: 1,
+                span: 11,
+                parent: null,
+                attrs: {},
+                children: 0,
+                below: 0,
+                matched: true,
+              },
+              {
+                type: "span",
+                key: "1:10",
+                kind: "job",
+                traffic: "api",
+                name: "mirror.refresh",
+                start_ms: 100,
+                dur_ms: 310,
+                elapsed_ms: 310,
+                outcome: "ok",
+                state: "ended",
+                client: null,
+                pid: 1,
+                span: 10,
+                parent: null,
+                attrs: {},
+                children: 0,
+                below: 0,
+                matched: true,
+              },
+              {
+                type: "span",
+                key: "1:9",
+                kind: "subprocess",
+                traffic: "api",
+                provider: "github",
+                name: "gh api",
+                start_ms: 10,
+                dur_ms: 45,
+                elapsed_ms: 45,
+                outcome: "ok",
+                state: "ended",
+                client: null,
+                pid: 1,
+                span: 9,
+                parent: null,
+                attrs: {},
+                children: 0,
+                below: 0,
+                matched: true,
+              },
+            ];
+      return {
+        log: {
+          records: 3 + timelineFetchCount,
+          spans: rows.length,
+          unfinished: timelineFetchCount === 1 ? 1 : 0,
+          started: "2026-12-25T10:00:00.000Z",
+          extent_ms: 500,
+          kinds: ["probe", "job", "subprocess"],
+          outcomes: [
+            "ok",
+            "failed",
+            "timeout",
+            "cancelled",
+            "abandoned",
+            "never_completed",
+            "in_progress",
+          ],
+          traffic: ["api", "git_sync", "local", "link"],
+          edges_ms: [10, 100],
+        },
+        rows,
+        total: rows.length,
+        offset: 0,
+        limit: 40,
+        has_more: false,
+        max_limit: 200,
+      };
+    };
+
+    // (a) Compact Cloud Status popover minibrowser (`compact: true`):
+    const compactHost = eventDoc.createElement("div");
+    const compactRequests = [];
+    const compactHandle = views.createLiveMinibrowser(
+      compactHost,
+      {
+        view: "timeline",
+        compact: true,
+        limit: 40,
+        readLiveView: async (route, params) => {
+          compactRequests.push({ route, params });
+          return makeTimelineAnswer();
+        },
+      },
+      sdk,
+    );
+    await settle();
+    const compactTrafficSpec = drawnFilterSpecs.get("event-log-traffic");
+    const compactBar = compactHost.querySelector(".event-log-live-bar");
+    const summaryStats = compactHost.querySelectorAll(".event-log-stat").map((cell) => ({
+      label: cell.querySelector(".event-log-stat-label")?.textContent,
+      value: cell.querySelector(".event-log-stat-value")?.textContent,
+      zero: cell.querySelector(".event-log-stat-value")?.dataset.zero ?? null,
+      tip: cell.dataset.tipText ?? null,
+    }));
+    // A10: silentRefresh updates the 4-column compact summary strip in place so Covers DOM
+    // identity (and any active pointer tooltip) is never dropped during live ticks.
+    const coversCellBefore = compactHost.querySelectorAll(".event-log-stat")[3] ?? null;
+    const compactRowsBefore = compactHost.querySelectorAll(".event-log-row").map((row) => ({
+      key: row.getAttribute("data-key"),
+      badge: row.querySelector(".event-log-kind")?.textContent,
+      traffic: row.querySelector(".event-log-kind")?.dataset.traffic,
+      outcome: row.querySelector(".event-log-outcome")?.textContent,
+    }));
+    compactHandle.refresh();
+    await settle();
+    const coversCellAfter = compactHost.querySelectorAll(".event-log-stat")[3] ?? null;
+    const summaryCoversNodeReused =
+      coversCellBefore !== null && coversCellBefore === coversCellAfter;
+    const summaryStatsAfterInPlaceRefresh = compactHost
+      .querySelectorAll(".event-log-stat")
+      .map((cell) => ({
+        label: cell.querySelector(".event-log-stat-label")?.textContent,
+        value: cell.querySelector(".event-log-stat-value")?.textContent,
+        zero: cell.querySelector(".event-log-stat-value")?.dataset.zero ?? null,
+        tip: cell.dataset.tipText ?? null,
+      }));
+    // Toggle Git Sync off -> isolates API (`traffic=api`).
+    boundHandlers.get(compactBar).onChange("event-log-traffic", "git_sync", "many");
+    await settle();
+    // Clicking the sole remaining active chip (API) keeps API selected (never 0 categories).
+    boundHandlers.get(compactBar).onChange("event-log-traffic", "api", "many");
+    await settle();
+    // Toggle Git Sync and Local on -> all 3 active (`filter=all`).
+    boundHandlers.get(compactBar).onChange("event-log-traffic", "git_sync", "many");
+    await settle();
+    boundHandlers.get(compactBar).onChange("event-log-traffic", "local", "many");
+    await settle();
+    const summaryStatsZeroUnfinished = compactHost
+      .querySelectorAll(".event-log-stat")
+      .map((cell) => ({
+        label: cell.querySelector(".event-log-stat-label")?.textContent,
+        value: cell.querySelector(".event-log-stat-value")?.textContent,
+        zero: cell.querySelector(".event-log-stat-value")?.dataset.zero ?? null,
+      }));
+    compactPopoverCheck = {
+      hasRawFilterBar: compactHost.querySelector(".event-log-filters") !== null,
+      chipValues: compactTrafficSpec?.options?.map((o) => o.value) ?? [],
+      chipLabels: compactTrafficSpec?.options?.map((o) => o.label) ?? [],
+      summaryIsCompactGrid: compactHost.querySelector(".event-log-summary-compact") !== null,
+      summaryCoversNodeReused,
+      summaryStats,
+      summaryStatsAfterInPlaceRefresh,
+      summaryStatsZeroUnfinished,
+      compactRowsBefore,
+      categoriesAfterFinalToggle: compactHandle.getCategories(),
+      compactRequests,
+    };
+    compactHandle.dispose();
+    timelineFetchCount = 0;
+
+    // (b) Full-page live minibrowser (`compact: false`):
     const handle = views.createLiveMinibrowser(
       host,
       {
         view: "errors",
         filter: "network",
         limit: 40,
+        compact: false,
         readLiveView: async (route, params) => {
           liveRequests.push({ route, params });
           if (route === "errors") {
@@ -1597,125 +1931,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
             };
           }
           if (route === "timeline") {
-            timelineFetchCount += 1;
-            const rows =
-              timelineFetchCount === 1
-                ? [
-                    {
-                      type: "span",
-                      key: "1:10",
-                      kind: "job",
-                      name: "mirror.refresh",
-                      start_ms: 100,
-                      dur_ms: null,
-                      elapsed_ms: 200,
-                      outcome: null,
-                      state: "unfinished",
-                      client: null,
-                      pid: 1,
-                      span: 10,
-                      parent: null,
-                      attrs: {},
-                      children: 0,
-                      below: 0,
-                      matched: true,
-                    },
-                    {
-                      type: "span",
-                      key: "1:9",
-                      kind: "subprocess",
-                      name: "gh api",
-                      start_ms: 10,
-                      dur_ms: 45,
-                      elapsed_ms: 45,
-                      outcome: "ok",
-                      state: "ended",
-                      client: null,
-                      pid: 1,
-                      span: 9,
-                      parent: null,
-                      attrs: {},
-                      children: 0,
-                      below: 0,
-                      matched: true,
-                    },
-                  ]
-                : [
-                    {
-                      type: "span",
-                      key: "1:11",
-                      kind: "subprocess",
-                      name: "git fetch",
-                      start_ms: 350,
-                      dur_ms: 80,
-                      elapsed_ms: 80,
-                      outcome: "ok",
-                      state: "ended",
-                      client: null,
-                      pid: 1,
-                      span: 11,
-                      parent: null,
-                      attrs: {},
-                      children: 0,
-                      below: 0,
-                      matched: true,
-                    },
-                    {
-                      type: "span",
-                      key: "1:10",
-                      kind: "job",
-                      name: "mirror.refresh",
-                      start_ms: 100,
-                      dur_ms: 310,
-                      elapsed_ms: 310,
-                      outcome: "ok",
-                      state: "ended",
-                      client: null,
-                      pid: 1,
-                      span: 10,
-                      parent: null,
-                      attrs: {},
-                      children: 0,
-                      below: 0,
-                      matched: true,
-                    },
-                    {
-                      type: "span",
-                      key: "1:9",
-                      kind: "subprocess",
-                      name: "gh api",
-                      start_ms: 10,
-                      dur_ms: 45,
-                      elapsed_ms: 45,
-                      outcome: "ok",
-                      state: "ended",
-                      client: null,
-                      pid: 1,
-                      span: 9,
-                      parent: null,
-                      attrs: {},
-                      children: 0,
-                      below: 0,
-                      matched: true,
-                    },
-                  ];
-            return {
-              log: {
-                records: 3 + timelineFetchCount,
-                spans: rows.length,
-                unfinished: timelineFetchCount === 1 ? 1 : 0,
-                extent_ms: 500,
-                kinds: ["probe", "job", "subprocess"],
-                outcomes: ["ok", "failed"],
-                edges_ms: [10, 100],
-              },
-              rows,
-              total: rows.length,
-              offset: 0,
-              limit: 40,
-              has_more: false,
-              max_limit: 200,
-            };
+            return makeTimelineAnswer();
           }
           return {
             log: {
@@ -1724,7 +1940,15 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
               unfinished: 0,
               extent_ms: 500,
               kinds: ["probe"],
-              outcomes: ["failed"],
+              outcomes: [
+                "ok",
+                "failed",
+                "timeout",
+                "cancelled",
+                "abandoned",
+                "never_completed",
+                "in_progress",
+              ],
               edges_ms: [10, 100],
             },
             items: [],
@@ -1735,6 +1959,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
           };
         },
         onViewChange: (v) => liveViewChanges.push(v),
+        onCategoriesChange: (cats) => liveCategoriesChanges.push([...cats]),
         onFilterChange: (f) => liveFilterChanges.push(f),
       },
       sdk,
@@ -1742,13 +1967,29 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     await settle();
     handle.setView("slowest");
     await settle();
-    // Pick a Kind filter on Latency, toggle Network only -> All activity, and switch to
-    // Timeline: shared filters must survive re-mounts (regression guard for acquireShared).
+    const statusSpec = drawnFilterSpecs.get("event-log-outcome");
+    fullStatusChips = {
+      label: statusSpec?.label ?? null,
+      values: statusSpec?.options?.map((o) => o.value) ?? [],
+      options: statusSpec?.options?.map((o) => o.label) ?? [],
+    };
+    // A1: clicking "In progress" queries outcome=in_progress (NOT never_completed),
+    // and clicking "Never completed" queries outcome=never_completed.
     const filtersHost = host.querySelector(".event-log-filters");
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "in_progress", "many");
+    await settle();
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "in_progress", "many");
+    await settle();
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "never_completed", "many");
+    await settle();
+    boundHandlers.get(filtersHost).onChange("event-log-outcome", "never_completed", "many");
+    await settle();
+    // Pick a Kind filter on Latency, enable Local chip (API + Git Sync + Local = all), and
+    // switch to Timeline: shared filters must survive re-mounts (regression guard for acquireShared).
     boundHandlers.get(filtersHost).onChange("event-log-kind", "probe", "many");
     await settle();
-    const liveBar = host.querySelector(".event-log-live-bar");
-    boundHandlers.get(liveBar).onChange("event-log-live-filter", "all", "one");
+    const fullBar = host.querySelector(".event-log-live-bar");
+    boundHandlers.get(fullBar).onChange("event-log-traffic", "local", "many");
     await settle();
     handle.setView("timeline");
     await settle();
@@ -1890,8 +2131,11 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
   return {
     step: "refresh-plan probes connectivity while offline and event-log live minibrowser queries live routes",
     refreshEvents,
+    compactPopoverCheck,
+    fullStatusChips,
     liveRequests,
     liveViewChanges,
+    liveCategoriesChanges,
     liveFilterChanges,
     silentRefreshCheck,
     paginationCheck,
@@ -1918,8 +2162,8 @@ async function stepSseHealthUpdateAndIdle304() {
           bucket_s: 5,
           rate_window_s: 10,
           window_s: 120,
-          in_flight: { upstream: 0, local: 0, names: [] },
-          buckets: Array.from({ length: 24 }, () => [0, 0, 0, 0, 0]),
+          in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+          buckets: Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]),
         },
         event_log: { state: "recording", summary: "Recording." },
       },
@@ -1996,8 +2240,8 @@ async function stepSseHealthUpdateAndIdle304() {
               bucket_s: 5,
               rate_window_s: 10,
               window_s: 120,
-              in_flight: { upstream: 0, local: 0, names: [] },
-              buckets: [[0, 0, 3, 256, 1024]],
+              in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+              buckets: [[0, 0, 0, 3, 256, 1024]],
             },
             event_log: {
               state: "recording",
@@ -2031,8 +2275,8 @@ async function stepSseHealthUpdateAndIdle304() {
                   bucket_s: 5,
                   rate_window_s: 10,
                   window_s: 120,
-                  in_flight: { upstream: 0, local: 0, names: [] },
-                  buckets: [[0, 1, 3, 256, 1024]],
+                  in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+                  buckets: [[0, 0, 1, 3, 256, 1024]],
                 },
                 event_log: {
                   state: "recording",
@@ -2126,6 +2370,8 @@ async function stepFullOverlayTabRaceAndKeys() {
 
   let resolvePlugin = null;
   const fullEvents = [];
+  let popoverMiniCategories = [];
+  let fullMiniCallbacks = null;
   const monitor = ctx.MetabrowserHealthStatus.createHealthMonitor({
     fetch: async () =>
       makeFakeResponse(200, {
@@ -2133,7 +2379,12 @@ async function stepFullOverlayTabRaceAndKeys() {
         mode: "folder",
         connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
         subsystems: [],
-        activity: { bucket_s: 5, rate_window_s: 10, window_s: 120, buckets: [[0, 0, 0, 0, 0]] },
+        activity: {
+          bucket_s: 5,
+          rate_window_s: 10,
+          window_s: 120,
+          buckets: [[0, 0, 0, 0, 0, 0]],
+        },
         event_log: { state: "recording", summary: "Recording." },
       }),
     setTimeout: () => 1,
@@ -2153,17 +2404,44 @@ async function stepFullOverlayTabRaceAndKeys() {
         resolvePlugin = () =>
           resolve({
             mountLiveMinibrowser(_container, options) {
-              fullEvents.push({ action: "mount", view: options?.view });
+              const isCompact = options?.compact === true;
               let view = options?.view ?? "timeline";
+              let categories = [...(options?.categories ?? ["api", "git_sync"])];
+              let filter = options?.filter ?? "network";
+              if (isCompact) {
+                popoverMiniCategories = [...categories];
+              } else {
+                fullEvents.push({ action: "mount", view: options?.view });
+                fullMiniCallbacks = options ?? null;
+              }
               return {
-                refresh() {},
+                refresh() {
+                  if (isCompact) {
+                    fullEvents.push({ action: "popoverRefresh", categories: [...categories] });
+                  }
+                },
                 setView(nextView) {
                   view = nextView;
-                  fullEvents.push({ action: "setView", view });
+                  if (!isCompact) {
+                    fullEvents.push({ action: "setView", view });
+                  }
                 },
-                setFilter() {},
+                setCategories(nextCategories) {
+                  categories = [...nextCategories];
+                  if (isCompact) {
+                    popoverMiniCategories = [...categories];
+                    fullEvents.push({
+                      action: "popoverSetCategories",
+                      categories: [...categories],
+                    });
+                  }
+                },
+                getCategories: () => [...categories],
+                setFilter(nextFilter) {
+                  filter = nextFilter;
+                },
                 getView: () => view,
-                getFilter: () => options?.filter ?? "network",
+                getFilter: () => filter,
                 dispose() {},
               };
             },
@@ -2193,6 +2471,22 @@ async function stepFullOverlayTabRaceAndKeys() {
     .map((b) => b.textContent);
 
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
+
+  // A3: Mount popover minibrowser, open full logs, change categories in full logs
+  // (including filter mode -> "all"), close full logs, and reopen popover: mounted
+  // popover minibrowser MUST sync its categories back to ["api", "git_sync", "local"].
+  controller.open("timeline");
+  await settle();
+  const popoverCategoriesInitial = [...popoverMiniCategories];
+  controller.panel.querySelector(".network-status-full-btn").click();
+  await settle();
+  fullMiniCallbacks?.onCategoriesChange?.(["api", "git_sync", "local"]);
+  fullMiniCallbacks?.onFilterChange?.("all");
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  controller.open("timeline");
+  await settle();
+  const popoverCategoriesAfterOverlaySync = [...popoverMiniCategories];
+
   controller.dispose();
   monitor.dispose();
 
@@ -2200,23 +2494,38 @@ async function stepFullOverlayTabRaceAndKeys() {
     step: "openFullLogsOverlay tracks tab selection during lazy load and supports tablist keyboard navigation",
     fullEvents,
     selectedAfterKeys,
+    popoverCategoriesInitial,
+    popoverCategoriesAfterOverlaySync,
   };
 }
 
 async function main() {
+  const section = process.argv[2] ?? "core";
   const ctx = loadHealthStatus();
   const api = ctx.MetabrowserHealthStatus;
-  const steps = [
-    stepDescribeHealth(api),
-    stepScaleActivityBars(api),
-    stepActivityConveyor(api),
-    stepTooltipHtml(api),
-    await stepHealthMonitor(ctx),
-    await stepMountedControl(),
-    await stepRefreshOfflineAndLiveMinibrowser(),
-    await stepSseHealthUpdateAndIdle304(),
-    await stepFullOverlayTabRaceAndKeys(),
-  ];
+  const runCore = section === "all" || section === "core";
+  const runExtras = section === "all" || section === "extras";
+  if (!runCore && !runExtras) {
+    throw new Error(`Unknown section "${section}" (expected "core", "extras", or "all")`);
+  }
+  const steps = [];
+  if (runCore) {
+    steps.push(
+      stepDescribeHealth(api),
+      stepScaleActivityBars(api),
+      stepActivityConveyor(api),
+      stepTooltipHtml(api),
+      await stepHealthMonitor(ctx),
+      await stepMountedControl(),
+    );
+  }
+  if (runExtras) {
+    steps.push(
+      await stepRefreshOfflineAndLiveMinibrowser(),
+      await stepSseHealthUpdateAndIdle304(),
+      await stepFullOverlayTabRaceAndKeys(),
+    );
+  }
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

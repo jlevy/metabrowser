@@ -1,17 +1,20 @@
 # Feature: GitHub Issues Browsing and Pull Request Parity
 
-**Date:** 2026-12-24 (last updated 2026-12-24)
+**Date:** 2026-12-24 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved and in progress (epic `mb-hbtv`, rebased onto `main`; expands and
-replaces the Phase 4 and Phase 5 sketches in
-[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md),
-tracked under Phase 1 `mb-07ky`, Phase 2 `mb-vwkd`, and Phase 3 `mb-iny2`, and builds
-directly on Object Model Phase 1, `mb-ihv9`). All four design decisions (`ID-1`–`ID-4`)
-are settled as Option A. Grouped `added N commits` runs on PR Conversation and per-row
-`<>` browse-at-commit buttons on `/pull/<n>/commits` are deferred to follow-up beads
-after Phase 3 lands.
+**Status:** Done (epic `mb-hbtv` closed).
+All three phases (13 pull requests) merged to `main` on 2026-12-26: Phase 1 (`mb-07ky`;
+#1200–#1204), Phase 2 (`mb-vwkd`; #1212–#1216), and Phase 3 (`mb-iny2`; #1218–#1220).
+Expands and replaces the Phase 4 and Phase 5 sketches in
+[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md)
+and builds directly on Object Model Phase 1 (`mb-ihv9`), with all four design decisions
+(`ID-1`–`ID-4`) settled as Option A. Three separate follow-up beads remain tracked
+independently: `mb-14z0` (prune deleted or transferred issues on completed sweeps),
+`mb-03dc` (`WeakKeyDictionary` scoping for `pull_files_route._FILE_JOBS`), and `mb-1w9n`
+(grouped `added N commits` runs on PR Conversation and per-row `<>` browse-at-commit
+buttons on `/pull/<n>/commits`).
 
 ## Overview
 
@@ -141,7 +144,7 @@ place:
   `CANONICAL_UPDATE_KINDS` (`issue-opened`, `issue-closed`, `issue-comment`), currently
   linking externally to github.com and relying on bounded `/events`.
 - **Settled keymap decision (`OD-8`):**
-  [Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)
+  [Object Data Model, Views, and View State](../active/plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)
   settled `I` as the global shell key for `Issues` and `D` (Details) as the reassigned
   view key for `sqlite` and `fsqlite` `Info` (freeing `i` without colliding with
   `pull-request` `Docs` `d`, which lives on a different kind).
@@ -730,14 +733,14 @@ and Phase 3 Pull Request parity upgrades.
 
 ## References
 
-- [Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md)
+- [Object Data Model, Views, and View State](../active/plan-2026-11-14-object-data-model-and-views.md)
   (settled `OD-8`, `mb-g5d8`)
 - [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md)
   (baseline `stack/pulse-p3-7-2-flicker-kill-and-idle-prefetch`, `mb-6xlj`, `mb-07ky`,
   `mb-vwkd`, `mb-iny2`, `mb-s7nt`)
-- [Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
-- [Pull Request Merge Readiness](plan-2026-11-26-pull-request-merge-readiness.md)
-- [GitHub Pulls Tab for Mirrors and Local Checkouts](../done/plan-2026-10-01-github-pulls-tab.md)
+- [Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
+- [Pull Request Merge Readiness](../active/plan-2026-11-26-pull-request-merge-readiness.md)
+- [GitHub Pulls Tab for Mirrors and Local Checkouts](plan-2026-10-01-github-pulls-tab.md)
 - [Object Data Model Architecture](../../architecture/arch-object-model.md)
 - [Storage, Caching, Schemas, and Data Flow](../../architecture/arch-storage-and-data-flow.md)
 - [Git History Interface](../../architecture/arch-interface-git-history.md)

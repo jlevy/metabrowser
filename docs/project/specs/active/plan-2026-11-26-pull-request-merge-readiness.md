@@ -1,12 +1,15 @@
 # Feature: Pull Request Merge Readiness
 
-**Date:** 2026-11-26
+**Date:** 2026-11-26 (last updated 2026-12-27)
 
 **Author:** Drafted with LLM assistance for the project owner’s review
 
-**Status:** The readiness model and all seven implementation layers are on main,
-including #886. Phase 3’s real-browsing workload and GitHub-request tuning remain in
-progress under `mb-om2v` and `mb-3i1s`.
+**Status:** The readiness model and all seven implementation layers are on `main`,
+including #886. Partial Phase 3 tuning has also landed via other workstreams
+(`reuse_verified_account()` coalescing `gh auth` checks in #1188, and
+`gh_lanes`-prioritized `NetworkSlots` plus REST/GraphQL-split `gh_budget` in #1243,
+`mb-5qt7`). Phase 3’s large-repository browsing workload (`mb-mg37`) and before/after
+GitHub-request tuning (`mb-3i1s`) remain open under `mb-om2v`.
 
 Epic `mb-u16j`; Phase 1 is `mb-pcvm` and Phase 2 is `mb-ntnz`, built as one stack (see
 [Implementation Plan](#implementation-plan)); Phase 3, `mb-om2v`, follows it.
@@ -1047,10 +1050,13 @@ It absorbs `mb-mg37`, the hour of real browsing that `AUTOMATIC_CORE_PER_HOUR` a
   after with the report and the benchmark, its constant documented beside its definition
   with the measurement.
   Candidates to test, not conclusions: independent reads of one pull request run
-  concurrently; the lanes ordered visible, attended, prefetch, background; one GraphQL
-  query of aliased pull requests for the rows on screen; conditional requests wherever
-  GitHub answers `304`; fewer account checks per refresh (the update cadence plan found
-  two per refresh); and the cache answering a revisit without asking GitHub.
+  concurrently; the lanes ordered visible, attended, prefetch, background (primary
+  `NetworkSlots` prioritization and REST/GraphQL budget splitting landed in #1243,
+  `mb-5qt7`); one GraphQL query of aliased pull requests for the rows on screen;
+  conditional requests wherever GitHub answers `304`; fewer account checks per refresh
+  (coalesced via `reuse_verified_account()` in #1188); and the cache answering a revisit
+  without asking GitHub.
+  Before/after benchmark verification remains open under `mb-3i1s`.
 
 ## Testing Strategy
 
