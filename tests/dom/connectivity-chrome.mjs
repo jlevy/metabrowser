@@ -317,7 +317,7 @@ try {
         (bar) =>
           bar.box.width > 0 &&
           bar.box.height >= 1 - TOLERANCE_PX &&
-          bar.segCount === 3 &&
+          bar.segCount === 4 &&
           bar.box.top >= headerLayout.meter.top - TOLERANCE_PX &&
           bar.box.bottom <= headerLayout.meter.bottom + TOLERANCE_PX,
       ),
@@ -484,6 +484,8 @@ try {
         localOnHeader: contrast(tokenVal("--meter-local"), surface),
         localOnRaised: contrast(tokenVal("--meter-local"), raisedBg),
         localOnHover: contrast(tokenVal("--meter-local"), hoverBg),
+        gitSyncOnHeader: contrast(tokenVal("--meter-git-sync"), surface),
+        gitSyncOnRaised: contrast(tokenVal("--meter-git-sync"), raisedBg),
         apiOnHeader: contrast(tokenVal("--meter-api"), surface),
         apiOnRaised: contrast(tokenVal("--meter-api"), raisedBg),
         errorOnHeader: contrast(tokenVal("--meter-error"), surface),
@@ -557,6 +559,8 @@ try {
       m.localOnHeader >= MIN_GRAPHIC_CONTRAST &&
         m.localOnRaised >= MIN_GRAPHIC_CONTRAST &&
         m.localOnHover >= MIN_GRAPHIC_CONTRAST &&
+        m.gitSyncOnHeader >= MIN_GRAPHIC_CONTRAST &&
+        m.gitSyncOnRaised >= MIN_GRAPHIC_CONTRAST &&
         m.apiOnHeader >= MIN_GRAPHIC_CONTRAST &&
         m.apiOnRaised >= MIN_GRAPHIC_CONTRAST &&
         m.errorOnHeader >= MIN_GRAPHIC_CONTRAST &&
@@ -809,7 +813,7 @@ try {
       !popoverHeaderVisuals.footerClean.hasCliPill &&
       popoverHeaderVisuals.footerClean.hasOpenFullBtn &&
       popoverHeaderVisuals.legendVisible &&
-      popoverHeaderVisuals.legendSwatchCount === 3 &&
+      popoverHeaderVisuals.legendSwatchCount === 4 &&
       popoverHeaderVisuals.legendSummary.startsWith("2m:") &&
       popoverHeaderVisuals.bwDown.startsWith("↓ ") &&
       popoverHeaderVisuals.bwDown.endsWith("/s") &&
@@ -821,38 +825,60 @@ try {
     popoverHeaderVisuals,
   );
 
-  // On a local Git checkout with no remote, "Network only" (default) must NOT leak local
-  // git CLI subprocesses into Timeline, and live Timeline must default to "Newest first".
+  // On a local Git checkout with no remote, compact popover defaults to API + Git Sync
+  // active (Local off): no raw Kind/Status/At least/Order bar, 4-column stable summary strip
+  // (no From column), and zero local git CLI rows leaking in.
   const networkOnlyTimeline = await evaluate(`(() => {
     const names = Array.from(
-      document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-row-name"),
+      document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-name"),
       (el) => el.textContent?.trim() ?? "",
     );
-    const newestChip = document.querySelector(
-      '#network-status-panel .event-log-filters [data-chip-key="event-log-order"][data-chip-value="newest"]',
+    const hasRawFilterBar =
+      document.querySelector("#network-status-panel .event-log-filters") !== null;
+    const chipStates = Array.from(
+      document.querySelectorAll("#network-status-panel .event-log-traffic-chip"),
+      (el) => [el.dataset.chipValue, el.getAttribute("aria-pressed")],
+    );
+    const summaryLabels = Array.from(
+      document.querySelectorAll("#network-status-panel .event-log-summary-compact .event-log-stat-label"),
+      (el) => el.textContent?.trim() ?? "",
     );
     return {
       leakedGitNames: names.filter((n) => n.startsWith("git ")),
-      newestChecked: newestChip?.getAttribute("aria-checked") === "true",
+      hasRawFilterBar,
+      chipStates,
+      summaryLabels,
     };
   })()`);
   check(
-    "live Timeline under Network only excludes local git CLI rows and defaults to Newest first",
-    networkOnlyTimeline.leakedGitNames.length === 0 && networkOnlyTimeline.newestChecked,
+    "compact popover Timeline shows 3 traffic chips (API+Git Sync active), no raw filter bar, 4-col summary strip, and excludes local git CLI rows",
+    networkOnlyTimeline.leakedGitNames.length === 0 &&
+      networkOnlyTimeline.hasRawFilterBar === false &&
+      JSON.stringify(networkOnlyTimeline.chipStates) ===
+        JSON.stringify([
+          ["api", "true"],
+          ["git_sync", "true"],
+          ["local", "false"],
+        ]) &&
+      JSON.stringify(networkOnlyTimeline.summaryLabels) ===
+        JSON.stringify(["Records", "Spans", "Unfinished", "Covers"]),
     networkOnlyTimeline,
   );
 
-  // Switch live scope to "All activity" so Timeline renders recorded local request and git spans,
+  // Enable the Local category chip so Timeline renders recorded local request and git spans,
   // and verify internal scrolling in a short viewport without clipping header or footer.
   const clickedAll = await evaluate(`(() => {
-    const allBtn = document.querySelector(
-      '#network-status-panel .event-log-live-bar [data-chip-value="all"]'
+    const localBtn = document.querySelector(
+      '#network-status-panel .event-log-traffic-chip-local'
     );
-    if (!allBtn) return false;
-    allBtn.click();
+    if (!localBtn) return false;
+    localBtn.click();
     return true;
   })()`);
-  check("live scope bar has an All activity chip and switches cleanly", clickedAll === true);
+  check(
+    "live category bar has a Local chip and switches cleanly to All activity",
+    clickedAll === true,
+  );
   await waitFor(
     `document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-row").length > 0`,
   );
@@ -1024,7 +1050,8 @@ try {
     const legend = panel.querySelector(".network-status-meter-legend");
     const totals = panel.querySelector(".network-status-meter-totals");
     const localSwatch = legend.querySelector(".network-status-swatch-local");
-    const apiItem = legend.querySelector('[data-legend="upstream"]');
+    const apiItem = legend.querySelector('[data-legend="api"]');
+    const gitSyncItem = legend.querySelector('[data-legend="git_sync"]');
     const slash = btn.querySelector(".nav-network-cloud-slash");
     const toggle = panel.querySelector(".network-status-offline-host button");
     const toggleCs = toggle ? getComputedStyle(toggle) : null;
@@ -1036,7 +1063,9 @@ try {
       wideMeterOffline: panel.querySelector(".network-status-meter-wide")?.dataset.offline,
       legendOffline: legend.dataset.offline,
       apiPaused: apiItem?.dataset.paused,
+      gitSyncPaused: gitSyncItem?.dataset.paused,
       apiLabel: apiItem?.textContent?.trim(),
+      gitSyncLabel: gitSyncItem?.textContent?.trim(),
       summary: totals.querySelector(".network-status-legend-summary")?.textContent?.trim(),
       offlineSwatchColor: getComputedStyle(localSwatch).backgroundColor,
       togglePressed: toggle?.getAttribute("aria-pressed"),
@@ -1047,14 +1076,16 @@ try {
     };
   })()`);
   check(
-    "Work offline toggle ON: shifts meter & legend to warm amber offline palette, shows Local only + Remote API (paused) + slashed Cloud icon + blue active chip",
+    "Work offline toggle ON: shifts meter & legend to warm amber offline palette, shows Local only + paused API/Git Sync + slashed Cloud icon + blue active chip",
     offlineVisualShift.buttonManualOffline === "true" &&
       offlineVisualShift.slashVisible &&
       offlineVisualShift.headerMeterOffline === "true" &&
       offlineVisualShift.wideMeterOffline === "true" &&
       offlineVisualShift.legendOffline === "true" &&
       offlineVisualShift.apiPaused === "true" &&
-      offlineVisualShift.apiLabel === "Remote API (paused)" &&
+      offlineVisualShift.gitSyncPaused === "true" &&
+      offlineVisualShift.apiLabel === "API" &&
+      offlineVisualShift.gitSyncLabel === "Git Sync" &&
       offlineVisualShift.summary.startsWith("Local only · 2m:") &&
       offlineVisualShift.offlineSwatchColor !== popoverHeaderVisuals.onlineSwatchColor &&
       offlineVisualShift.togglePressed === "true" &&

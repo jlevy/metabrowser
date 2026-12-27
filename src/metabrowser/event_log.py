@@ -97,7 +97,8 @@ ProcessRole = Literal["served", "one_shot"]
 Policy = Literal["enabled", "disabled", "suppressed", "startup_failed"]
 PolicySource = Literal["default", "environment", "served_directory", "startup"]
 WriterState = Literal["recording", "paused", "unavailable", "not_started"]
-ActivityCategory = Literal["upstream", "local"]
+TrafficCategory = Literal["api", "git_sync", "local", "link"]
+TRAFFIC_CATEGORIES: Final[tuple[str, ...]] = ("api", "git_sync", "local", "link")
 KINDS: Final[tuple[str, ...]] = (
     "request",
     "job",
@@ -280,25 +281,101 @@ def _is_upstream_git_remote(attrs: Mapping[str, Any]) -> bool:
     return not (sub == "show" and ("-n" in rest or "--no-query" in rest))
 
 
+def classify_traffic(
+    kind: str,
+    name: str,
+    attrs: Mapping[str, Any] | None = None,
+) -> TrafficCategory:
+    """Classify an event-log span or record into a provider-agnostic traffic category.
+
+    Single source of truth shared by :class:`ActivityMeter`,
+    :mod:`metabrowser.event_log_views`, and ``/api/event-log/view/*``:
+
+    - Honors explicit ``attrs["traffic"]`` first so future forge/service plugins
+      (GitLab, Bitbucket, HTTP API clients) plug straight in without string matching.
+    - ``probe`` and ``connectivity`` records -> ``"link"``.
+    - Explicit ``attrs["service"]`` -> ``"api"``.
+    - Upstream ``git`` wire transport (``git fetch``, ``git clone``, ``git ls-remote``,
+      ``git pull``, ``git push``, remote-querying ``git remote prune/update/show``, or
+      ``git.fetch_into_store``) -> ``"git_sync"``.
+    - Remote forge/service API calls (``gh ...``, ``glab ...``, or non-git subprocesses
+      carrying ``network=True`` or ``host``) -> ``"api"``.
+    - Everything else (loopback ``/api/*`` HTTP requests, local ``git`` CLI reads, local
+      background jobs, ``browser``, ``loop``, ``lifecycle``) -> ``"local"``.
+    """
+
+    meta = attrs if attrs is not None else {}
+    explicit = meta.get("traffic")
+    if explicit == "api":
+        return "api"
+    if explicit == "git_sync":
+        return "git_sync"
+    if explicit == "local":
+        return "local"
+    if explicit == "link":
+        return "link"
+    if kind in ("probe", "connectivity"):
+        return "link"
+    service = meta.get("service")
+    if isinstance(service, str) and service:
+        return "api"
+    if kind == "subprocess":
+        if name in _UPSTREAM_GIT_NAMES or (name == "git remote" and _is_upstream_git_remote(meta)):
+            return "git_sync"
+        if name == "git" or name.startswith("git "):
+            return "git_sync" if meta.get("network") is True else "local"
+        if (
+            name == "gh"
+            or name.startswith("gh ")
+            or name == "glab"
+            or name.startswith("glab ")
+            or meta.get("network") is True
+            or (isinstance(meta.get("host"), str) and bool(meta["host"]))
+        ):
+            return "api"
+        return "local"
+    if kind == "job" and name == "git.fetch_into_store":
+        return "git_sync"
+    return "local"
+
+
+def classify_provider(
+    kind: str,
+    name: str,
+    attrs: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Identify the optional service/tool provider for a span (e.g. ``"github"``, ``"git"``)."""
+
+    del kind
+    meta = attrs if attrs is not None else {}
+    for key in ("provider", "service"):
+        explicit = meta.get(key)
+        if isinstance(explicit, str) and explicit:
+            return explicit
+    if name == "gh" or name.startswith("gh "):
+        return "github"
+    if name == "glab" or name.startswith("glab "):
+        return "gitlab"
+    if name == "git" or name.startswith("git ") or name == "git.fetch_into_store":
+        return "git"
+    host = meta.get("host")
+    if isinstance(host, str) and host:
+        lowered = host.lower()
+        if lowered == "github.com" or lowered.endswith(".github.com"):
+            return "github"
+        if lowered == "gitlab.com" or lowered.endswith(".gitlab.com"):
+            return "gitlab"
+    return None
+
+
 def is_network_subprocess(name: str, attrs: Mapping[str, Any]) -> bool:
     """Whether a ``subprocess`` span performs upstream network I/O rather than local CLI work.
 
-    Single source of truth shared by :class:`ActivityMeter` and
-    :func:`metabrowser.event_log_views.filter_network` so local ``git`` reads
-    (``git diff``, ``git rev-parse``, ``git cat-file``, ``git for-each-ref``, etc.) never
-    leak into upstream meters or ``filter=network`` views.
+    Delegates to :func:`classify_traffic` so :class:`ActivityMeter` and
+    :mod:`metabrowser.event_log_views` agree on every subprocess.
     """
 
-    if attrs.get("network") is True:
-        return True
-    host = attrs.get("host")
-    if isinstance(host, str) and host:
-        return True
-    if name == "gh" or name.startswith("gh ") or name in _UPSTREAM_GIT_NAMES:
-        return True
-    if name == "git remote":
-        return _is_upstream_git_remote(attrs)
-    return False
+    return classify_traffic("subprocess", name, attrs) in ("api", "git_sync")
 
 
 def is_network_job(name: str, attrs: Mapping[str, Any]) -> bool:
@@ -311,26 +388,29 @@ def is_network_job(name: str, attrs: Mapping[str, Any]) -> bool:
     ``comparison_cache.manifest``) carry neither ``"network"`` nor ``"host"``.
     """
 
-    del name
+    if classify_traffic("job", name, attrs) in ("api", "git_sync"):
+        return True
     if "network" in attrs:
         return True
     host = attrs.get("host")
     return isinstance(host, str) and bool(host)
 
 
-def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> ActivityCategory | None:
+def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> TrafficCategory | None:
     """Classify a span for :class:`ActivityMeter`, avoiding double-counting parent jobs."""
 
     if kind == "request":
         return "local"
     if kind == "probe":
-        return "upstream"
-    if kind == "subprocess" and is_network_subprocess(name, attrs):
-        return "upstream"
+        return "link"
+    if kind == "subprocess":
+        traffic = classify_traffic(kind, name, attrs)
+        if traffic in ("api", "git_sync"):
+            return traffic
     return None
 
 
-def _span_bytes(category: ActivityCategory, attrs: Mapping[str, Any]) -> tuple[int, int]:
+def _span_bytes(category: TrafficCategory, attrs: Mapping[str, Any]) -> tuple[int, int]:
     """Extract ``(bytes_in, bytes_out)`` from a span's recorded attributes."""
 
     if category == "local":
@@ -353,11 +433,11 @@ def _span_bytes(category: ActivityCategory, attrs: Mapping[str, Any]) -> tuple[i
 
 class ActivityMeter:
     """In-memory rolling bucket counter (:data:`ACTIVITY_WINDOW_S` / :data:`ACTIVITY_BUCKET_S`)
-    for upstream and local server activity.
+    for remote API, Git Sync, Error, and Local server activity.
 
     Uses a Tier 5 leaf :class:`threading.Lock` (never held across ``await`` or I/O),
     performs zero disk writes, and stays active even when ``METABROWSER_EVENT_LOG=0``.
-    Each bucket holds ``[upstream_ok, upstream_err, local_req, bytes_in, bytes_out]``.
+    Each bucket holds ``[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]``.
     """
 
     def __init__(
@@ -378,10 +458,10 @@ class ActivityMeter:
         self._window_s = window_s
         self._count = window_s // bucket_s
         self._clock = clock
-        self._buckets: list[list[int]] = [[0, 0, 0, 0, 0] for _ in range(self._count)]
+        self._buckets: list[list[int]] = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
         self._head_slot: int | None = None
         self._next_token = 1
-        self._in_flight: dict[int, tuple[ActivityCategory, str]] = {}
+        self._in_flight: dict[int, tuple[TrafficCategory, str]] = {}
 
     def _advance_locked(self, slot: int) -> None:
         if self._head_slot is None:
@@ -391,15 +471,15 @@ class ActivityMeter:
         if delta <= 0:
             return
         if delta >= self._count:
-            self._buckets = [[0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._buckets = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
         else:
             del self._buckets[:delta]
-            self._buckets.extend([0, 0, 0, 0, 0] for _ in range(delta))
+            self._buckets.extend([0, 0, 0, 0, 0, 0] for _ in range(delta))
         self._head_slot = slot
 
     def _record_locked(
         self,
-        category: ActivityCategory,
+        category: TrafficCategory,
         *,
         outcome: str,
         bytes_in: int,
@@ -408,19 +488,32 @@ class ActivityMeter:
         slot = int(self._clock() // self._bucket_s)
         self._advance_locked(slot)
         bucket = self._buckets[-1]
-        if category == "upstream":
+        if category == "api":
             if outcome == "ok":
                 bucket[0] += 1
             else:
+                bucket[2] += 1
+        elif category == "git_sync":
+            if outcome == "ok":
                 bucket[1] += 1
+            else:
+                bucket[2] += 1
+        elif category == "link":
+            # Healthy connectivity probes do not invent a 4th steady-traffic bar color;
+            # failed or timed-out probes surface in Red Errors.
+            if outcome != "ok":
+                bucket[2] += 1
         else:
-            bucket[2] += 1
+            if outcome in ("failed", "timeout", "never_completed"):
+                bucket[2] += 1
+            else:
+                bucket[3] += 1
         if bytes_in > 0:
-            bucket[3] += bytes_in
+            bucket[4] += bytes_in
         if bytes_out > 0:
-            bucket[4] += bytes_out
+            bucket[5] += bytes_out
 
-    def enter(self, category: ActivityCategory, name: str) -> int:
+    def enter(self, category: TrafficCategory, name: str) -> int:
         """Mark one *category* operation named *name* as in flight; returns its token."""
 
         with self._lock:
@@ -452,7 +545,7 @@ class ActivityMeter:
 
     def record(
         self,
-        category: ActivityCategory,
+        category: TrafficCategory,
         *,
         outcome: str = "ok",
         bytes_in: int = 0,
@@ -478,15 +571,17 @@ class ActivityMeter:
             offset_ms = max(0, min(self._bucket_s * 1000 - 1, offset_ms))
             self._advance_locked(slot)
             buckets = [list(bucket) for bucket in self._buckets]
-            upstream_names = [name for cat, name in self._in_flight.values() if cat == "upstream"]
+            api_names = [name for cat, name in self._in_flight.values() if cat == "api"]
+            git_sync_names = [name for cat, name in self._in_flight.values() if cat == "git_sync"]
             local_names = [name for cat, name in self._in_flight.values() if cat == "local"]
-            names = [*upstream_names, *local_names][:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]
+            names = [*api_names, *git_sync_names, *local_names][:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]
             snap = {
                 "bucket_s": self._bucket_s,
                 "rate_window_s": self._rate_window_s,
                 "window_s": self._window_s,
                 "in_flight": {
-                    "upstream": len(upstream_names),
+                    "api": len(api_names),
+                    "git_sync": len(git_sync_names),
                     "local": len(local_names),
                     "names": names,
                 },
@@ -505,7 +600,7 @@ class ActivityMeter:
         with self._lock:
             if clock is not None:
                 self._clock = clock
-            self._buckets = [[0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._buckets = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
             self._head_slot = None
             self._in_flight.clear()
 
@@ -525,7 +620,7 @@ def activity_snapshot_with_clock() -> tuple[dict[str, Any], int, int]:
     return _activity_meter.snapshot_with_clock()
 
 
-def enter_activity(category: ActivityCategory, name: str) -> int:
+def enter_activity(category: TrafficCategory, name: str) -> int:
     """Register an in-flight activity directly on the process-wide :class:`ActivityMeter`."""
 
     return _activity_meter.enter(category, name)
@@ -616,7 +711,7 @@ class Span:
         self._next_open_ms = OPEN_AFTER_MS
         self._stopped: float | None = None
         self._ended = False
-        self._meter_category: ActivityCategory | None = None
+        self._meter_category: TrafficCategory | None = None
         self._meter_token: int | None = None
 
     @property
@@ -1905,8 +2000,8 @@ __all__ = [
     "RETRY_FIRST_S",
     "RETRY_MAX_S",
     "SCHEMA_VERSION",
+    "TRAFFIC_CATEGORIES",
     "WATCH_INTERVAL_S",
-    "ActivityCategory",
     "ActivityMeter",
     "EventLog",
     "HealthSnapshot",
@@ -1918,10 +2013,13 @@ __all__ = [
     "ProcessRole",
     "RecentFailure",
     "Span",
+    "TrafficCategory",
     "WriterState",
     "activity_snapshot",
     "activity_snapshot_with_clock",
     "begin",
+    "classify_provider",
+    "classify_traffic",
     "client_id",
     "close_log",
     "current",

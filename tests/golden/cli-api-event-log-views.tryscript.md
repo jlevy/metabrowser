@@ -210,6 +210,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -251,6 +257,7 @@ status: 200
       "type": "span",
       "key": "7007:22",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 29899.4,
       "dur_ms": 3.6,
@@ -275,6 +282,7 @@ status: 200
       "type": "report",
       "key": "7007@29",
       "kind": "browser",
+      "traffic": "local",
       "name": "wait githubPull:diffSummary",
       "start_ms": 29900.0,
       "dur_ms": 10000.0,
@@ -330,6 +338,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -371,6 +385,8 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
@@ -404,6 +420,7 @@ status: 200
       "type": "span",
       "key": "7007:25",
       "kind": "probe",
+      "traffic": "link",
       "name": "probe api.github.com:443",
       "start_ms": 59919.8,
       "dur_ms": 2031.2,
@@ -474,6 +491,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -520,6 +543,7 @@ status: 200
       "type": "span",
       "key": "7007:22",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 29899.4,
       "dur_ms": 3.6,
@@ -544,6 +568,7 @@ status: 200
       "type": "span",
       "key": "7007:38",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 119899.1,
       "dur_ms": 2.9,
@@ -599,6 +624,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -653,6 +684,7 @@ status: 200
       "type": "report",
       "key": "7007@41",
       "kind": "browser",
+      "traffic": "local",
       "name": "wait githubPull:diffSummary",
       "start_ms": 29900.0,
       "dur_ms": 32100.0,
@@ -677,6 +709,7 @@ status: 200
       "type": "span",
       "key": "7007:23",
       "kind": "job",
+      "traffic": "api",
       "name": "mirror_refresh.MirrorSession._pull_job",
       "start_ms": 29901.0,
       "dur_ms": 32050.0,
@@ -707,6 +740,8 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
@@ -776,6 +811,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -832,6 +873,8 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
@@ -874,6 +917,8 @@ status: 200
       "type": "span",
       "key": "7007:46",
       "kind": "subprocess",
+      "traffic": "local",
+      "provider": "git",
       "name": "git diff-tree",
       "start_ms": 199930.0,
       "dur_ms": null,
@@ -940,6 +985,12 @@ status: 200
       "cancelled",
       "abandoned",
       "never_completed"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1141,6 +1192,12 @@ status: 200
       "cancelled",
       "abandoned",
       "never_completed"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1367,6 +1424,7 @@ status: 200
         "type": "span",
         "key": "7007:45",
         "kind": "job",
+        "traffic": "local",
         "name": "comparison_cache.manifest",
         "start_ms": 199910.0,
         "dur_ms": null,
@@ -1393,6 +1451,8 @@ status: 200
         "type": "span",
         "key": "7007:46",
         "kind": "subprocess",
+        "traffic": "local",
+        "provider": "git",
         "name": "git diff-tree",
         "start_ms": 199930.0,
         "dur_ms": null,
@@ -1465,6 +1525,12 @@ status: 200
       "cancelled",
       "abandoned",
       "never_completed"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1542,6 +1608,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -1583,6 +1655,7 @@ status: 200
       "type": "report",
       "key": "7007@57",
       "kind": "browser",
+      "traffic": "local",
       "name": "fetch GET /api/plugin/github/pull-comparison",
       "start_ms": 199900.0,
       "dur_ms": 30000.0,
@@ -1654,6 +1727,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -1697,6 +1776,7 @@ status: 200
       "type": "span",
       "key": "7007:1",
       "kind": "request",
+      "traffic": "local",
       "name": "GET /view/",
       "start_ms": 899.2,
       "dur_ms": 11.8,
@@ -1753,6 +1833,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -1794,6 +1880,7 @@ status: 200
       "type": "mark",
       "key": "7007@1",
       "kind": "lifecycle",
+      "traffic": "local",
       "name": "server.start",
       "start_ms": 0.0,
       "dur_ms": null,

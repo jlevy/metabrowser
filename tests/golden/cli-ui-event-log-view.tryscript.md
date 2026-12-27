@@ -65,12 +65,12 @@ $ node tests/dom/event-log-view-session.js
       "connectivity"
     ],
     "outcome chips": [
-      "ok",
-      "failed",
-      "timeout",
-      "cancelled",
-      "abandoned",
-      "never completed"
+      "Succeeded",
+      "Failed",
+      "Timed out",
+      "Cancelled",
+      "Abandoned",
+      "In progress"
     ],
     "minimum choices": [
       "Any",

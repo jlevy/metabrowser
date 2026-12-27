@@ -21,19 +21,28 @@
 }
 
 .event-log-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 8px 16px;
   padding: 12px var(--content-padding-x);
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-document);
 }
 
+/* Fixed 4-column summary strip for the compact Cloud Status popover so live ticks
+   and tab switches never shift widths, wrap/unwrap, or pop columns in and out. */
+.event-log-summary-compact {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 8px 12px;
+}
+
 .event-log-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .event-log-stat-label {
@@ -42,12 +51,60 @@
   text-transform: var(--label-text-transform);
   letter-spacing: var(--label-letter-spacing);
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .event-log-stat-value {
   font-size: var(--body-font-size);
   font-weight: var(--weight-bold);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.event-log-stat-value[data-zero="true"] {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+
+.event-log-stat-value[data-zero="false"] {
+  color: var(--event-log-unfinished);
+}
+
+/* Compact multi-select traffic category chips whose dots match the MenuMeters bar colors. */
+.chip.event-log-traffic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chip.event-log-traffic-chip::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+
+.chip.event-log-traffic-chip-api::before {
+  background: var(--meter-api);
+}
+
+.chip.event-log-traffic-chip-git-sync::before {
+  background: var(--meter-git-sync);
+}
+
+.chip.event-log-traffic-chip-local::before {
+  background: var(--meter-local);
+}
+
+.network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
+  background: var(--meter-offline-local);
 }
 
 .event-log-filters {
@@ -117,6 +174,27 @@
   justify-self: start;
   background: var(--hover-bg);
   color: var(--muted);
+}
+
+.event-log-kind[data-traffic="api"] {
+  background: var(--meter-api-bg);
+  color: var(--meter-api-text);
+}
+
+.event-log-kind[data-traffic="git_sync"] {
+  background: var(--meter-git-sync-bg);
+  color: var(--meter-git-sync-text);
+}
+
+.event-log-kind[data-traffic="local"] {
+  background: var(--meter-local-bg);
+  color: var(--meter-local-text);
+}
+
+.event-log-kind[data-traffic="link"] {
+  background: var(--hover-bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
 }
 
 .event-log-name {

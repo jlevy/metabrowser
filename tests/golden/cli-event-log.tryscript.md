@@ -113,6 +113,12 @@ status: 200
       "abandoned",
       "never_completed"
     ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
+    ],
     "edges_ms": [
       1.0,
       10.0,
@@ -190,6 +196,7 @@ status: 200
         "type": "span",
         "key": "4242:12",
         "kind": "job",
+        "traffic": "local",
         "name": "comparison_cache.manifest",
         "start_ms": 68531.0,
         "dur_ms": null,

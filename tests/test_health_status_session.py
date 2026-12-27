@@ -81,17 +81,30 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     ]
     assert step["headerCount"] == 12
     assert step["wideCount"] == 24
-    trailing = step["trailingFive"]
-    assert [bar["kind"] for bar in trailing] == ["idle", "local", "upstream", "error", "upstream"]
+    trailing = step["trailingSix"]
+    assert [bar["kind"] for bar in trailing] == [
+        "idle",
+        "local",
+        "git_sync",
+        "api",
+        "error",
+        "api",
+    ]
     assert trailing[0]["height"] == 0
-    assert trailing[0]["shares"] == {"local": 0, "upstream": 0, "error": 0}
+    assert trailing[0]["shares"] == {"local": 0, "gitSync": 0, "api": 0, "error": 0}
     for bar in trailing[1:]:
         assert 0.15 <= bar["height"] <= 1.0
         assert abs(sum(bar["shares"].values()) - 1.0) <= 0.002
     assert trailing[-1]["height"] == 1
-    assert trailing[2]["shares"]["local"] > 0 and trailing[2]["shares"]["upstream"] > 0
-    assert trailing[2]["bytesIn"] == 65536 and trailing[2]["bytesOut"] == 4096
+    assert (
+        trailing[3]["shares"]["local"] > 0
+        and trailing[3]["shares"]["gitSync"] > 0
+        and trailing[3]["shares"]["api"] > 0
+    )
+    assert trailing[3]["bytesIn"] == 65536 and trailing[3]["bytesOut"] == 4096
     assert step["onlineSummary"]["text"].startswith("2m:")
+    assert "API" in step["onlineSummary"]["text"]
+    assert "git sync" in step["onlineSummary"]["text"]
     assert step["onlineSummary"]["rateWindowSeconds"] == 10
     assert step["onlineSummary"]["bucketSeconds"] == 5
     assert step["onlineSummary"]["rateInLabel"].startswith("↓ ") and step["onlineSummary"][
@@ -117,7 +130,7 @@ def test_activity_conveyor_phase_locks_wraps_cleanly_and_pauses_when_idle(
     assert step["initial"] == {
         "slot": 100,
         "phase": 0.25,
-        "liveKind": "upstream",
+        "liveKind": "api",
         "lastHistoryKind": "local",
         "running": True,
     }
@@ -126,7 +139,7 @@ def test_activity_conveyor_phase_locks_wraps_cleanly_and_pauses_when_idle(
         "slot": 101,
         "phase": 0,
         "liveKind": "idle",
-        "lastHistoryKind": "upstream",
+        "lastHistoryKind": "api",
         "secondLastHistoryKind": "local",
     }
     assert step["reducedMotion"] == {"phase": 0, "running": False}
@@ -171,7 +184,7 @@ def test_health_monitor_etag_cadence_visibility_pause_and_plane_a_hooks(
         "slotOffsetMs": 340,
     }
     assert step["afterGlide"] == {"delayMs": 500}
-    assert step["afterOpen"] == {"delayMs": 250, "inFlightUpstream": 1}
+    assert step["afterOpen"] == {"delayMs": 250, "inFlightApi": 1}
     assert step["timersWhileHidden"] == 0
     assert step["afterManualOffline"] == {"level": "offline", "manualOffline": True}
     assert step["planeA"] == {
@@ -229,12 +242,13 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "github",
     ]
     assert step["legendOnline"]["offlineAttr"] == "false"
-    assert step["legendOnline"]["legendKeys"] == ["local", "upstream", "error"]
-    assert step["legendOnline"]["apiLabel"] == "Remote API"
+    assert step["legendOnline"]["legendKeys"] == ["api", "git_sync", "local", "error"]
+    assert step["legendOnline"]["legendLabels"] == ["API", "Git Sync", "Local", "Errors"]
+    assert all(step["legendOnline"]["legendTips"])
     assert step["legendOnline"]["inflightInLegend"] is True
     assert step["legendOnline"]["inflightInMeterRow"] is False
-    assert step["legendOnline"]["inflightText"] == "3 active"
-    assert step["legendOnline"]["inflightTip"] == "1 remote · 2 local active"
+    assert step["legendOnline"]["inflightText"] == "4 active"
+    assert step["legendOnline"]["inflightTip"] == "1 API · 1 git sync · 2 local active"
     assert step["legendOnline"]["summary"].startswith("2m:")
     assert step["legendOnline"]["bwOrder"] == [
         "network-status-bw-totals",
@@ -260,7 +274,8 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 5s):")
     assert step["legendOnline"]["wideLiveSegments"] == {
         "local": "true",
-        "upstream": "true",
+        "gitSync": "true",
+        "api": "true",
         "error": "true",
     }
     assert step["legendOnline"]["badgeHasClonedCloud"] is True
@@ -270,7 +285,9 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOffline"]["badgeManualOffline"] == "true"
     assert step["legendOffline"]["legendOfflineAttr"] == "true"
     assert step["legendOffline"]["apiPaused"] == "true"
-    assert step["legendOffline"]["apiLabel"] == "Remote API (paused)"
+    assert step["legendOffline"]["gitSyncPaused"] == "true"
+    assert "paused" in step["legendOffline"]["apiTip"]
+    assert "paused" in step["legendOffline"]["gitSyncTip"]
     assert step["legendOffline"]["summary"].startswith("Local only · 2m:")
     assert step["liveStreaming"] == {
         "refreshedOnActivityChange": True,
@@ -307,6 +324,51 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         "rereadFiles",
         "notifyRefresh:false",
     ]
+    # Compact popover removes cluttered raw Kind/Status/At least/Order bar, renders 3 color-coded
+    # category chips (never allowing 0), shows semantic traffic badges without noisy "ok", and
+    # locks a 4-column summary strip (Records | Spans | Unfinished | Covers, no From column).
+    compact = step["compactPopoverCheck"]
+    assert compact["hasRawFilterBar"] is False
+    assert compact["chipValues"] == ["api", "git_sync", "local"]
+    assert compact["chipLabels"] == ["API", "Git Sync", "Local"]
+    assert compact["summaryIsCompactGrid"] is True
+    assert [s["label"] for s in compact["summaryStats"]] == [
+        "Records",
+        "Spans",
+        "Unfinished",
+        "Covers",
+    ]
+    assert compact["summaryStats"][2]["zero"] == "false"
+    assert compact["summaryStats"][3]["tip"] == "From 2026-12-25 10:00:00 UTC"
+    assert [s["label"] for s in compact["summaryStatsZeroUnfinished"]] == [
+        "Records",
+        "Spans",
+        "Unfinished",
+        "Covers",
+    ]
+    assert compact["summaryStatsZeroUnfinished"][2] == {
+        "label": "Unfinished",
+        "value": "0",
+        "zero": "true",
+    }
+    assert compact["compactRowsBefore"] == [
+        {"key": "1:10", "badge": "api", "traffic": "api", "outcome": "running"},
+        {"key": "1:9", "badge": "api", "traffic": "api", "outcome": ""},
+    ]
+    assert compact["categoriesAfterFinalToggle"] == ["api", "git_sync", "local"]
+    assert compact["compactRequests"] == [
+        {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
+        {"route": "timeline", "params": {"order": "newest", "traffic": "api", "limit": "40"}},
+        {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
+        {"route": "timeline", "params": {"order": "newest", "filter": "all", "limit": "40"}},
+    ]
+
+    # Full-page Event Log renames Outcome -> Status with human-readable labels.
+    assert step["fullStatusChips"] == {
+        "label": "Status",
+        "options": ["Succeeded", "Failed", "Timed out", "Cancelled", "Abandoned", "In progress"],
+    }
+
     assert step["liveRequests"] == [
         {"route": "errors", "params": {"filter": "network", "limit": "40"}},
         {"route": "slowest", "params": {"filter": "network", "limit": "40"}},
@@ -322,6 +384,7 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         },
     ]
     assert step["liveViewChanges"] == ["latency", "timeline"]
+    assert step["liveCategoriesChanges"] == [["api", "git_sync", "local"]]
     assert step["liveFilterChanges"] == ["all"]
     assert step["silentRefreshCheck"] == {
         "rowKeysAfter": ["1:11", "1:10", "1:9"],
@@ -359,7 +422,7 @@ def test_sse_health_update_delta_merges_cleanly_and_idle_304_skips_redundant_emi
         "level": "offline",
         "cause": "connect_timeout",
         "recoveryEpoch": 1,
-        "buckets": [[0, 0, 3, 256, 1024]],
+        "buckets": [[0, 0, 0, 3, 256, 1024]],
         "eventLogDirectory": "~/.local/state/metabrowser/events",
         "subsystemIds": ["watcher"],
     }

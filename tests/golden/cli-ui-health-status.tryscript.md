@@ -20,15 +20,18 @@ The calm 12-bar completed-history header thumbnail (left of the sculpted 3-puff 
 status-colored Cloud icon, with no live bar or divider) and full-width 24-bar popover
 meter (configured via `ACTIVITY_BUCKET_S`: 23 gliding history bars plus 1 unboxed
 regular live bar separated by a clean gap) drive a phase-locked leftward conveyor
-(`createActivityConveyor`) with stacked Local, Remote API, and Error bars, a 3-swatch
-legend paired with a fixed-width active/idle pill below the bars, rolling totals
-(`ACTIVITY_WINDOW_S`) and live transfer speeds (`ACTIVITY_RATE_WINDOW_S`) with
+(`createActivityConveyor`) with stacked Local, Git Sync, API, and Errors bars, a
+4-swatch legend paired with a fixed-width active/idle pill below the bars, rolling
+totals (`ACTIVITY_WINDOW_S`) and live transfer speeds (`ACTIVITY_RATE_WINDOW_S`) with
 color-coded received (`↓`) and sent (`↑`) bandwidth, an offline palette shift, constant
 height across tab switches, and 0% idle CPU. Hover tooltips are pointer-only and never
 update while open. Clicking the button lazily loads the `event-log` plugin’s live
-minibrowser (`GET /api/event-log/view/{timeline|errors|kinds|slowest}`), wires menu
-dismissal through `metabrowser.menus.dismissible`, supports the `GitHub API` tab and
-full-viewport log overlay, and integrates offline Refresh probes in
+minibrowser (`GET /api/event-log/view/{timeline|errors|kinds|slowest}`) in compact
+popover mode (three color-coded multi-select traffic chips for `API`, `Git Sync`, and
+`Local`, semantic category badges without noisy `"ok"` labels, and a fixed 4-column
+summary strip), wires menu dismissal through `metabrowser.menus.dismissible`, supports
+the `GitHub API` tab and full-viewport log overlay (with full engineering filters and
+human-readable `Status` chips), and integrates offline Refresh probes in
 `static/refresh-plan.js`.
 
 `tests/test_health_status_session.py` holds the transcript to its invariants.
@@ -131,7 +134,7 @@ $ node tests/dom/health-status-session.js
       "step": "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
       "headerCount": 12,
       "wideCount": 24,
-      "trailingFive": [
+      "trailingSix": [
         {
           "kind": "idle",
           "height": 0,
@@ -139,7 +142,8 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 0,
           "shares": {
             "local": 0,
-            "upstream": 0,
+            "gitSync": 0,
+            "api": 0,
             "error": 0
           }
         },
@@ -150,18 +154,32 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 0,
           "shares": {
             "local": 1,
-            "upstream": 0,
+            "gitSync": 0,
+            "api": 0,
             "error": 0
           }
         },
         {
-          "kind": "upstream",
+          "kind": "git_sync",
+          "height": 0.455,
+          "bytesIn": 16384,
+          "bytesOut": 512,
+          "shares": {
+            "local": 0.3333,
+            "gitSync": 0.6667,
+            "api": 0,
+            "error": 0
+          }
+        },
+        {
+          "kind": "api",
           "height": 0.611,
           "bytesIn": 65536,
           "bytesOut": 4096,
           "shares": {
-            "local": 0.3333,
-            "upstream": 0.6667,
+            "local": 0.25,
+            "gitSync": 0.25,
+            "api": 0.5,
             "error": 0
           }
         },
@@ -172,29 +190,32 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 0,
           "shares": {
             "local": 0,
-            "upstream": 0.3333,
+            "gitSync": 0,
+            "api": 0.3333,
             "error": 0.6667
           }
         },
         {
-          "kind": "upstream",
+          "kind": "api",
           "height": 1,
           "bytesIn": 4000000,
           "bytesOut": 0,
           "shares": {
             "local": 0,
-            "upstream": 1,
+            "gitSync": 0,
+            "api": 1,
             "error": 0
           }
         }
       ],
       "onlineSummary": {
-        "totalLocal": 4,
+        "totalLocal": 5,
+        "totalGitSync": 3,
         "totalApi": 53,
         "totalErr": 2,
-        "totalBytesIn": 4067584,
-        "totalBytesOut": 4096,
-        "totalBytes": 4071680,
+        "totalBytesIn": 4083968,
+        "totalBytesOut": 4608,
+        "totalBytes": 4088576,
         "rateBytesInPerSec": 400000,
         "rateBytesOutPerSec": 0,
         "bucketSeconds": 5,
@@ -203,16 +224,17 @@ $ node tests/dom/health-status-session.js
         "windowLabel": "2m",
         "idle": false,
         "offline": false,
-        "text": "2m: 4 local · 53 API · 2 errors",
+        "text": "2m: 53 API · 3 git sync · 5 local · 2 errors",
         "rateInLabel": "↓ 391 KB/s",
         "rateOutLabel": "↑ 0 B/s",
-        "totalsLabel": "2m ↓ 3.9 MB ↑ 4.0 KB",
+        "totalsLabel": "2m ↓ 3.9 MB ↑ 4.5 KB",
         "bytesInLabel": "↓ 3.9 MB",
-        "bytesOutLabel": "↑ 4.0 KB",
-        "bandwidthTip": "Live speed (10s): ↓ 391 KB/s received · ↑ 0 B/s sent — 2m total: 3.9 MB received · 4.0 KB sent"
+        "bytesOutLabel": "↑ 4.5 KB",
+        "bandwidthTip": "Live speed (10s): ↓ 391 KB/s received · ↑ 0 B/s sent — 2m total: 3.9 MB received · 4.5 KB sent"
       },
       "offlineSummary": {
         "totalLocal": 4,
+        "totalGitSync": 0,
         "totalApi": 0,
         "totalErr": 0,
         "totalBytesIn": 0,
@@ -234,15 +256,15 @@ $ node tests/dom/health-status-session.js
         "bytesOutLabel": "↑ 12 KB",
         "bandwidthTip": "Live speed (10s): ↓ 0 B/s received · ↑ 1.2 KB/s sent — 2m total: 0 B received · 12 KB sent"
       },
-      "liveTip": "Now (live 5s): 1 local · 2 API · ↓ 64 KB · ↑ 4.0 KB",
-      "historyTip": "6s ago: 3 local · ↓ 2.0 KB"
+      "liveTip": "Now (live 5s): 2 API · 1 git sync · 1 local · ↓ 64 KB · ↑ 4.0 KB",
+      "historyTip": "6s ago: 2 git sync · 1 local · ↓ 16 KB · ↑ 512 B"
     },
     {
       "step": "createActivityConveyor phase-locks to server slots, hands off live bar seamlessly, respects reduced motion, and pauses rAF when idle or hidden",
       "initial": {
         "slot": 100,
         "phase": 0.25,
-        "liveKind": "upstream",
+        "liveKind": "api",
         "lastHistoryKind": "local",
         "running": true
       },
@@ -254,7 +276,7 @@ $ node tests/dom/health-status-session.js
         "slot": 101,
         "phase": 0,
         "liveKind": "idle",
-        "lastHistoryKind": "upstream",
+        "lastHistoryKind": "api",
         "secondLastHistoryKind": "local"
       },
       "reducedMotion": {
@@ -310,7 +332,7 @@ $ node tests/dom/health-status-session.js
       },
       "afterOpen": {
         "delayMs": 250,
-        "inFlightUpstream": 1
+        "inFlightApi": 1
       },
       "timersWhileHidden": 0,
       "afterManualOffline": {
@@ -525,16 +547,28 @@ $ node tests/dom/health-status-session.js
       "legendOnline": {
         "offlineAttr": "false",
         "legendKeys": [
+          "api",
+          "git_sync",
           "local",
-          "upstream",
           "error"
         ],
-        "apiLabel": "Remote API",
+        "legendLabels": [
+          "API",
+          "Git Sync",
+          "Local",
+          "Errors"
+        ],
+        "legendTips": [
+          "Remote forge and service API calls",
+          "Remote Git fetch, clone, ls-remote, and push",
+          "Local server requests and on-machine work",
+          "Failed or timed-out operations"
+        ],
         "inflightInLegend": true,
         "inflightInMeterRow": false,
-        "inflightText": "3 active",
-        "inflightTip": "1 remote · 2 local active",
-        "summary": "2m: 2 local · 1 API · 2 errors",
+        "inflightText": "4 active",
+        "inflightTip": "1 API · 1 git sync · 2 local active",
+        "summary": "2m: 1 API · 1 git sync · 2 local · 2 errors",
         "bwOrder": [
           "network-status-bw-totals",
           "network-status-bw-down",
@@ -552,10 +586,11 @@ $ node tests/dom/health-status-session.js
           "hasOpenFullBtn": true
         },
         "wideDividerCount": 0,
-        "wideLiveTip": "Now (live 5s): 1 local · 1 API · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
+        "wideLiveTip": "Now (live 5s): 1 API · 1 git sync · 1 local · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
         "wideLiveSegments": {
           "local": "true",
-          "upstream": "true",
+          "gitSync": "true",
+          "api": "true",
           "error": "true"
         },
         "badgeHasClonedCloud": true
@@ -566,7 +601,9 @@ $ node tests/dom/health-status-session.js
         "badgeManualOffline": "true",
         "legendOfflineAttr": "true",
         "apiPaused": "true",
-        "apiLabel": "Remote API (paused)",
+        "gitSyncPaused": "true",
+        "apiTip": "Remote API calls (paused while offline)",
+        "gitSyncTip": "Remote Git sync (paused while offline)",
         "summary": "Local only · 2m: 3 local",
         "bwDown": "↓ 0 B/s",
         "bwUp": "↑ 410 B/s",
@@ -577,6 +614,11 @@ $ node tests/dom/health-status-session.js
         {
           "action": "mount",
           "view": "errors",
+          "compact": true,
+          "categories": [
+            "api",
+            "git_sync"
+          ],
           "filter": "network",
           "limit": 40
         },
@@ -602,6 +644,11 @@ $ node tests/dom/health-status-session.js
         {
           "action": "mount",
           "view": "timeline",
+          "compact": false,
+          "categories": [
+            "api",
+            "git_sync"
+          ],
           "filter": "network",
           "limit": 200
         },
@@ -631,6 +678,132 @@ $ node tests/dom/health-status-session.js
         "rereadFiles",
         "notifyRefresh:false"
       ],
+      "compactPopoverCheck": {
+        "hasRawFilterBar": false,
+        "chipValues": [
+          "api",
+          "git_sync",
+          "local"
+        ],
+        "chipLabels": [
+          "API",
+          "Git Sync",
+          "Local"
+        ],
+        "summaryIsCompactGrid": true,
+        "summaryStats": [
+          {
+            "label": "Records",
+            "value": "4",
+            "zero": null,
+            "tip": null
+          },
+          {
+            "label": "Spans",
+            "value": "2",
+            "zero": null,
+            "tip": null
+          },
+          {
+            "label": "Unfinished",
+            "value": "1",
+            "zero": "false",
+            "tip": null
+          },
+          {
+            "label": "Covers",
+            "value": "500 ms",
+            "zero": null,
+            "tip": "From 2026-12-25 10:00:00 UTC"
+          }
+        ],
+        "summaryStatsZeroUnfinished": [
+          {
+            "label": "Records",
+            "value": "7",
+            "zero": null
+          },
+          {
+            "label": "Spans",
+            "value": "3",
+            "zero": null
+          },
+          {
+            "label": "Unfinished",
+            "value": "0",
+            "zero": "true"
+          },
+          {
+            "label": "Covers",
+            "value": "500 ms",
+            "zero": null
+          }
+        ],
+        "compactRowsBefore": [
+          {
+            "key": "1:10",
+            "badge": "api",
+            "traffic": "api",
+            "outcome": "running"
+          },
+          {
+            "key": "1:9",
+            "badge": "api",
+            "traffic": "api",
+            "outcome": ""
+          }
+        ],
+        "categoriesAfterFinalToggle": [
+          "api",
+          "git_sync",
+          "local"
+        ],
+        "compactRequests": [
+          {
+            "route": "timeline",
+            "params": {
+              "order": "newest",
+              "filter": "network",
+              "limit": "40"
+            }
+          },
+          {
+            "route": "timeline",
+            "params": {
+              "order": "newest",
+              "traffic": "api",
+              "limit": "40"
+            }
+          },
+          {
+            "route": "timeline",
+            "params": {
+              "order": "newest",
+              "filter": "network",
+              "limit": "40"
+            }
+          },
+          {
+            "route": "timeline",
+            "params": {
+              "order": "newest",
+              "filter": "all",
+              "limit": "40"
+            }
+          }
+        ]
+      },
+      "fullStatusChips": {
+        "label": "Status",
+        "options": [
+          "Succeeded",
+          "Failed",
+          "Timed out",
+          "Cancelled",
+          "Abandoned",
+          "In progress"
+        ]
+      },
       "liveRequests": [
         {
           "route": "errors",
@@ -685,6 +858,13 @@ $ node tests/dom/health-status-session.js
         "latency",
         "timeline"
       ],
+      "liveCategoriesChanges": [
+        [
+          "api",
+          "git_sync",
+          "local"
+        ]
+      ],
       "liveFilterChanges": [
         "all"
       ],
@@ -733,6 +913,7 @@ $ node tests/dom/health-status-session.js
         "recoveryEpoch": 1,
         "buckets": [
           [
+            0,
             0,
             0,
             3,

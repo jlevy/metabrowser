@@ -1323,22 +1323,31 @@
   --status-info: oklch(62.8% 0.167 259.5);
   --status-info-bg: oklch(93.46% 0.0305 255.11);
   --status-info-text: oklch(50% 0.163 265.7);
-  /* Cloud Status MenuMeters activity telemetry palette (three memorable bar categories +
-     distinct download/upload speed inks + unmistakable offline shift). All graphic bars
-     clear >= 3:1 contrast on header, popover, and hover grounds in both themes; text inks
-     clear >= 4.5:1 on --viz-surface-raised.
-       - --meter-local (hue 252, calm low-chroma slate): local work recedes quietly.
+  /* Cloud Status MenuMeters activity telemetry palette (four provider-agnostic traffic &
+     outcome bar colors + distinct download/upload speed inks + unmistakable offline shift).
+     All graphic bars clear >= 3:1 contrast on header, popover, and hover grounds in both
+     themes; text inks clear >= 4.5:1 on --viz-surface-raised and badge tints.
+       - --meter-local (hue 192, crisp teal): loopback /api/* requests and local work.
+       - --meter-git-sync (hue 255, design-system blue aligned with --status-info): remote
+         Git wire transport (fetch, clone, ls-remote, pull, push).
        - --meter-api (hue 296, vivid upstream purple aligned with --status-merged & upload
-         ink): high contrast against local slate so remote API traffic pops immediately.
-       - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out calls.
+         ink): remote forge/service API calls (gh, glab, service plugins).
+       - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out spans.
        - --meter-bw-down-text (hue 220) / --meter-bw-up-text (hue 296): live transfer
-         speed accents (received teal vs sent purple).
+         speed accents (received vs sent).
        - --meter-offline-* (hue 68, warm ochre-amber aligned with file-age/warning):
-         shifts the whole meter family at a glance when operating local-only offline. */
+         shifts local activity at a glance when operating local-only offline. */
   --meter-idle: oklch(86% 0.008 252);
-  --meter-local: oklch(60% 0.016 252);
+  --meter-local: oklch(55% 0.09 192);
+  --meter-git-sync: oklch(54% 0.165 255);
   --meter-api: oklch(47% 0.22 296);
   --meter-error: oklch(55% 0.2 27.2);
+  --meter-local-bg: oklch(94% 0.025 192);
+  --meter-local-text: oklch(42% 0.072 192);
+  --meter-git-sync-bg: var(--status-info-bg);
+  --meter-git-sync-text: var(--status-info-text);
+  --meter-api-bg: var(--status-merged-bg);
+  --meter-api-text: var(--status-merged-text);
   --meter-bw-down-text: oklch(45% 0.13 220);
   --meter-bw-up-text: oklch(46% 0.18 296);
   --meter-offline-local: oklch(53% 0.115 68);
@@ -1779,11 +1788,14 @@
   --status-success-text: oklch(72% 0.16 149.18);
   --status-warning-text: oklch(78% 0.15 50);
   --status-error-text: oklch(72% 0.18 27.2);
-  /* Cloud Status MenuMeters dark stops — calm receding slate vs bright upstream purple. */
+  /* Cloud Status MenuMeters dark stops — teal local, blue git sync, purple API, red errors. */
   --meter-idle: oklch(40% 0.016 252);
-  --meter-local: oklch(61% 0.018 252);
+  --meter-local: oklch(72% 0.11 192);
+  --meter-git-sync: oklch(70% 0.15 255);
   --meter-api: oklch(76% 0.18 296);
   --meter-error: oklch(72% 0.18 27.2);
+  --meter-local-bg: oklch(31% 0.045 192);
+  --meter-local-text: oklch(82% 0.09 192);
   --meter-bw-down-text: oklch(76% 0.12 220);
   --meter-bw-up-text: oklch(78% 0.15 296);
   --meter-offline-local: oklch(76% 0.115 68);
@@ -10024,7 +10036,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   border-radius: var(--radius-chrome);
 }
 .nav-network-bar[data-kind="local"],
-.nav-network-bar[data-kind="upstream"],
+.nav-network-bar[data-kind="git_sync"],
+.nav-network-bar[data-kind="api"],
 .nav-network-bar[data-kind="error"] {
   background: transparent;
 }
@@ -10046,7 +10059,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   transition: none;
 }
 
-/* Stacked telemetry segments inside each bar (bottom -> top: Local -> Remote API -> Error). */
+/* Stacked telemetry segments inside each bar (bottom -> top: Local -> Git Sync -> API -> Errors). */
 .nav-network-seg {
   display: none;
   width: 100%;
@@ -10059,10 +10072,16 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .nav-network-seg-local {
   background: var(--meter-local);
 }
-.nav-network-seg-upstream {
+.nav-network-seg-git-sync {
+  background: var(--meter-git-sync);
+}
+.nav-network-seg-git-sync[data-active="true"] {
+  min-height: 2px;
+}
+.nav-network-seg-api {
   background: var(--meter-api);
 }
-.nav-network-seg-upstream[data-active="true"] {
+.nav-network-seg-api[data-active="true"] {
   min-height: 2px;
 }
 .nav-network-seg-error {
@@ -10172,11 +10191,14 @@ pre.metabrowser-source-lines.source-excerpt > code {
   box-sizing: border-box;
   border-radius: var(--radius-chrome);
 }
+.network-status-swatch-api {
+  background: var(--meter-api);
+}
+.network-status-swatch-git-sync {
+  background: var(--meter-git-sync);
+}
 .network-status-swatch-local {
   background: var(--meter-local);
-}
-.network-status-swatch-upstream {
-  background: var(--meter-api);
 }
 .network-status-swatch-error {
   background: var(--meter-error);
@@ -10184,7 +10206,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-meter-legend[data-offline="true"] .network-status-swatch-local {
   background: var(--meter-offline-local);
 }
-.network-status-legend-item[data-paused="true"] .network-status-swatch-upstream {
+.network-status-legend-item[data-paused="true"] .network-status-swatch-api,
+.network-status-legend-item[data-paused="true"] .network-status-swatch-git-sync {
   background: transparent;
   border: 1px dashed var(--muted);
 }
@@ -10420,7 +10443,8 @@ th.network-status-gh-cell {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  gap: 6px;
   margin-bottom: 8px;
 }
 
@@ -10432,15 +10456,18 @@ th.network-status-gh-cell {
     background: GrayText;
   }
   .nav-network-bar[data-kind="local"],
-  .nav-network-bar[data-kind="upstream"],
+  .nav-network-bar[data-kind="git_sync"],
+  .nav-network-bar[data-kind="api"],
   .nav-network-bar[data-kind="error"] {
     background: transparent;
   }
   .nav-network-seg-local,
-  .nav-network-seg-upstream,
+  .nav-network-seg-git-sync,
+  .nav-network-seg-api,
   .nav-network-seg-error,
   .network-status-swatch-local,
-  .network-status-swatch-upstream,
+  .network-status-swatch-git-sync,
+  .network-status-swatch-api,
   .network-status-swatch-error {
     background: CanvasText;
   }

@@ -610,3 +610,37 @@ def test_the_views_vocabulary_is_the_writers(story: event_log_views.Table) -> No
     log = event_log_views.log_summary(story)
     assert log["kinds"] == list(event_log.KINDS)
     assert log["outcomes"] == list(event_log.OUTCOMES)
+    assert log["traffic"] == list(event_log.TRAFFIC_CATEGORIES)
+
+
+def test_rows_emit_semantic_traffic_and_provider_and_jobs_inherit_remote_children(
+    story: event_log_views.Table,
+) -> None:
+    # Request stays local even when wrapping remote work; job wrapping gh api inherits "api".
+    roots = _roots(story)["rows"]
+    refresh_req = next(r for r in roots if r["key"] == "7007:22")
+    assert refresh_req["traffic"] == "local"
+    assert "provider" not in refresh_req
+
+    job_rows = event_log_views.timeline(
+        story, event_log_views.parse_filter({}), parent="7007:22", offset=0, limit=10
+    )["rows"]
+    assert job_rows[0]["key"] == "7007:23"
+    assert job_rows[0]["traffic"] == "api"
+
+    inner = event_log_views.timeline(
+        story, event_log_views.parse_filter({}), parent="7007:23", offset=0, limit=10
+    )["rows"]
+    assert [(r["name"], r["traffic"], r.get("provider")) for r in inner] == [
+        ("gh api", "api", "github"),
+        ("probe api.github.com:443", "link", None),
+    ]
+
+    api_table = event_log_views.filter_traffic(story, ("api",))
+    api_roots = _roots(api_table)["rows"]
+    assert any(r["key"] == "7007:23" for r in api_roots)
+    assert not any(r["key"] == "7007:22" for r in api_roots)
+
+    with pytest.raises(ViewError) as raised:
+        event_log_views.parse_traffic("unknown")
+    assert raised.value.code == "invalid_query"

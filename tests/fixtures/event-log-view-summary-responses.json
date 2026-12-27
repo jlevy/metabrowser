@@ -24,6 +24,12 @@
             "abandoned",
             "never_completed"
           ],
+          "traffic": [
+            "api",
+            "git_sync",
+            "local",
+            "link"
+          ],
           "edges_ms": [
             1.0,
             10.0,
@@ -461,6 +467,12 @@
             "abandoned",
             "never_completed"
           ],
+          "traffic": [
+            "api",
+            "git_sync",
+            "local",
+            "link"
+          ],
           "edges_ms": [
             1.0,
             10.0,
@@ -644,6 +656,12 @@
             "cancelled",
             "abandoned",
             "never_completed"
+          ],
+          "traffic": [
+            "api",
+            "git_sync",
+            "local",
+            "link"
           ],
           "edges_ms": [
             1.0,
@@ -870,6 +888,7 @@
               "type": "span",
               "key": "7007:45",
               "kind": "job",
+              "traffic": "local",
               "name": "comparison_cache.manifest",
               "start_ms": 199910.0,
               "dur_ms": null,
@@ -896,6 +915,8 @@
               "type": "span",
               "key": "7007:46",
               "kind": "subprocess",
+              "traffic": "local",
+              "provider": "git",
               "name": "git diff-tree",
               "start_ms": 199930.0,
               "dur_ms": null,

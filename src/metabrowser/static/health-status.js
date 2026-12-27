@@ -53,7 +53,8 @@
    * @typedef {"ok" | "reconnecting" | "unreachable"} SseState
    * @typedef {"folder" | "checkout" | "mirror"} SourceMode
    * @typedef {"errors" | "timeline" | "kinds" | "latency" | "github"} PopoverTab
-   * @typedef {"idle" | "local" | "upstream" | "error"} ActivityBarKind
+   * @typedef {"idle" | "local" | "git_sync" | "api" | "error"} ActivityBarKind
+   * @typedef {"api" | "git_sync" | "local"} TrafficFilterCategory
    * @typedef {{
    *   id: string,
    *   level: HealthLevel | "unknown",
@@ -76,7 +77,7 @@
    *   bucket_s?: number,
    *   rate_window_s?: number,
    *   window_s?: number,
-   *   in_flight?: { upstream?: number, local?: number, names?: ReadonlyArray<string> },
+   *   in_flight?: { api?: number, git_sync?: number, local?: number, names?: ReadonlyArray<string> },
    *   buckets?: ReadonlyArray<ReadonlyArray<number>>,
    * }} ActivitySnapshot
    * @typedef {{
@@ -112,7 +113,12 @@
    *   manualOffline: boolean,
    *   defaultTab: "errors" | "timeline",
    *   mode: SourceMode,
-   *   inFlight: Readonly<{ upstream: number, local: number, names: ReadonlyArray<string> }>,
+   *   inFlight: Readonly<{
+   *     api: number,
+   *     gitSync: number,
+   *     local: number,
+   *     names: ReadonlyArray<string>,
+   *   }>,
    *   subsystems: ReadonlyArray<HealthSubsystem>,
    *   connectivity: Readonly<{
    *     state: string,
@@ -125,15 +131,17 @@
    * }} DescribedHealth
    * @typedef {{
    *   local: number,
-   *   upstream: number,
+   *   gitSync: number,
+   *   api: number,
    *   error: number,
    * }} ActivityBarShares
    * @typedef {{
    *   height: number,
    *   kind: ActivityBarKind,
-   *   upstreamOk: number,
-   *   upstreamErr: number,
-   *   localReq: number,
+   *   apiOk: number,
+   *   gitSyncOk: number,
+   *   errorCount: number,
+   *   localCount: number,
    *   bytes: number,
    *   bytesIn: number,
    *   bytesOut: number,
@@ -150,7 +158,7 @@
    *   headSlot?: number | null,
    *   slotOffsetMs?: number | null,
    *   receivedAtMs?: number,
-   *   inFlight?: { upstream?: number, local?: number },
+   *   inFlight?: { api?: number, gitSync?: number, git_sync?: number, local?: number },
    *   refreshing?: boolean,
    * }} ActivityConveyorIngest
    * @typedef {{
@@ -190,6 +198,7 @@
    * }} ActivityIntervalSettings
    * @typedef {{
    *   totalLocal: number,
+   *   totalGitSync: number,
    *   totalApi: number,
    *   totalErr: number,
    *   totalBytesIn: number,
@@ -241,6 +250,8 @@
    * @typedef {{
    *   refresh(): void,
    *   setView(view: "errors" | "timeline" | "kinds" | "latency"): void,
+   *   setCategories?(categories: ReadonlyArray<TrafficFilterCategory>): void,
+   *   getCategories?(): ReadonlyArray<TrafficFilterCategory>,
    *   setFilter(filter: "network" | "all"): void,
    *   getView(): string,
    *   getFilter(): "network" | "all",
@@ -251,10 +262,13 @@
    *     container: HTMLElement,
    *     options?: {
    *       view?: "errors" | "timeline" | "kinds" | "latency",
+   *       categories?: ReadonlyArray<TrafficFilterCategory>,
    *       filter?: "network" | "all",
    *       limit?: number,
+   *       compact?: boolean,
    *       showFilterToggle?: boolean,
    *       onViewChange?: (view: "errors" | "timeline" | "kinds" | "latency") => void,
+   *       onCategoriesChange?: (categories: ReadonlyArray<TrafficFilterCategory>) => void,
    *       onFilterChange?: (filter: "network" | "all") => void,
    *     },
    *   ) => LiveMinibrowserHandle,
@@ -350,7 +364,7 @@
       if (!Array.isArray(bucket)) {
         continue;
       }
-      for (let index = 0; index < 5; index += 1) {
+      for (let index = 0; index < 6; index += 1) {
         if (nonNegative(bucket[index]) > 0) {
           return true;
         }
@@ -360,14 +374,15 @@
   }
 
   /** @type {Readonly<ActivityBarShares>} */
-  const IDLE_SHARES = Object.freeze({ local: 0, upstream: 0, error: 0 });
+  const IDLE_SHARES = Object.freeze({ local: 0, gitSync: 0, api: 0, error: 0 });
   /** @type {Readonly<ScaledActivityBar>} */
   const IDLE_BAR = Object.freeze({
     height: 0,
     kind: /** @type {ActivityBarKind} */ ("idle"),
-    upstreamOk: 0,
-    upstreamErr: 0,
-    localReq: 0,
+    apiOk: 0,
+    gitSyncOk: 0,
+    errorCount: 0,
+    localCount: 0,
     bytes: 0,
     bytesIn: 0,
     bytesOut: 0,
@@ -383,9 +398,10 @@
       left !== undefined &&
       left.kind === right.kind &&
       left.height === right.height &&
-      left.upstreamOk === right.upstreamOk &&
-      left.upstreamErr === right.upstreamErr &&
-      left.localReq === right.localReq &&
+      left.apiOk === right.apiOk &&
+      left.gitSyncOk === right.gitSyncOk &&
+      left.errorCount === right.errorCount &&
+      left.localCount === right.localCount &&
       left.bytesIn === right.bytesIn &&
       left.bytesOut === right.bytesOut
     );
@@ -573,7 +589,8 @@
     }
 
     const rawInFlight = serverHealth?.activity?.in_flight;
-    const inFlightUpstream = nonNegative(rawInFlight?.upstream);
+    const inFlightApi = nonNegative(rawInFlight?.api);
+    const inFlightGitSync = nonNegative(rawInFlight?.git_sync);
     const inFlightLocal = nonNegative(rawInFlight?.local);
     const inFlightNames = Array.isArray(rawInFlight?.names)
       ? rawInFlight.names.filter((name) => typeof name === "string" && name.length > 0).slice(0, 6)
@@ -630,7 +647,7 @@
 
     /** @type {string[]} */
     const detailLines = [];
-    if (inFlightUpstream > 0 || opts.refreshing === true) {
+    if (inFlightApi > 0 || inFlightGitSync > 0 || opts.refreshing === true) {
       detailLines.push("Remote updates in progress.");
     } else if (inFlightLocal > 0) {
       detailLines.push("Reading local project data.");
@@ -654,7 +671,8 @@
       defaultTab: level === "online" ? "timeline" : "errors",
       mode,
       inFlight: Object.freeze({
-        upstream: inFlightUpstream,
+        api: inFlightApi,
+        gitSync: inFlightGitSync,
         local: inFlightLocal,
         names: Object.freeze(inFlightNames),
       }),
@@ -677,9 +695,9 @@
   /**
    * Scale recent activity buckets into normalized MenuMeters stacked bars.
    *
-   * Each bucket is `[up_ok, up_err, local_req, bytes_in, bytes_out]`. Returns exactly
-   * `barCount` entries, left-padded with idle zeros when fewer buckets are present.
-   * Completely idle buckets produce height `0` (rendered as a 1 px hairline).
+   * Each bucket is `[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]`.
+   * Returns exactly `barCount` entries, left-padded with idle zeros when fewer buckets are
+   * present. Completely idle buckets produce height `0` (rendered as a 1 px hairline).
    *
    * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
    * @param {number} [barCount]
@@ -699,19 +717,21 @@
     }
     for (const bucket of source) {
       const tuple = Array.isArray(bucket) ? bucket : [];
-      const upstreamOk = nonNegative(tuple[0]);
-      const upstreamErr = nonNegative(tuple[1]);
-      const localReq = nonNegative(tuple[2]);
-      const bytesIn = nonNegative(tuple[3]);
-      const bytesOut = nonNegative(tuple[4]);
-      const totalOps = upstreamOk + upstreamErr + localReq;
+      const apiOk = nonNegative(tuple[0]);
+      const gitSyncOk = nonNegative(tuple[1]);
+      const errorCount = nonNegative(tuple[2]);
+      const localCount = nonNegative(tuple[3]);
+      const bytesIn = nonNegative(tuple[4]);
+      const bytesOut = nonNegative(tuple[5]);
+      const totalOps = apiOk + gitSyncOk + errorCount + localCount;
       const totalBytes = bytesIn + bytesOut;
       if (totalOps === 0 && totalBytes === 0) {
         result.push(IDLE_BAR);
         continue;
       }
       /** @type {ActivityBarKind} */
-      const kind = upstreamErr > 0 ? "error" : upstreamOk > 0 ? "upstream" : "local";
+      const kind =
+        errorCount > 0 ? "error" : apiOk > 0 ? "api" : gitSyncOk > 0 ? "git_sync" : "local";
       const opsScore = Math.log1p(totalOps) / Math.log1p(20);
       const bytesScore = totalBytes > 0 ? Math.log1p(totalBytes / 1024) / Math.log1p(1024) : 0;
       const height = Math.min(1, Math.max(0.15, Number(Math.max(opsScore, bytesScore).toFixed(3))));
@@ -719,18 +739,20 @@
       const shares =
         totalOps > 0
           ? Object.freeze({
-              local: Number((localReq / totalOps).toFixed(4)),
-              upstream: Number((upstreamOk / totalOps).toFixed(4)),
-              error: Number((upstreamErr / totalOps).toFixed(4)),
+              local: Number((localCount / totalOps).toFixed(4)),
+              gitSync: Number((gitSyncOk / totalOps).toFixed(4)),
+              api: Number((apiOk / totalOps).toFixed(4)),
+              error: Number((errorCount / totalOps).toFixed(4)),
             })
-          : Object.freeze({ local: 1, upstream: 0, error: 0 });
+          : Object.freeze({ local: 1, gitSync: 0, api: 0, error: 0 });
       result.push(
         Object.freeze({
           height,
           kind,
-          upstreamOk,
-          upstreamErr,
-          localReq,
+          apiOk,
+          gitSyncOk,
+          errorCount,
+          localCount,
           bytes: totalBytes,
           bytesIn,
           bytesOut,
@@ -817,7 +839,7 @@
       isActiveBucket(last) || isActiveBucket(prev)
         ? `${snap.activityClock?.headSlot ?? "n"}:${Array.isArray(last) ? last.join(",") : ""}|${Array.isArray(prev) ? prev.join(",") : ""}`
         : "idle";
-    const inflight = `${snap.inFlight.upstream},${snap.inFlight.local},${snap.inFlight.names.join(",")}`;
+    const inflight = `${snap.inFlight.api},${snap.inFlight.gitSync},${snap.inFlight.local},${snap.inFlight.names.join(",")}`;
     return `${snap.level}|${snap.manualOffline ? 1 : 0}|${snap.connectivity.recovery_epoch}|${snap.eventLog.state}|${inflight}|${tail}`;
   }
 
@@ -848,6 +870,7 @@
     const { bucketSeconds, rateWindowSeconds, totalWindowSeconds: windowSeconds } = intervals;
     const windowLabel = formatWindowLabel(windowSeconds);
     let totalApi = 0;
+    let totalGitSync = 0;
     let totalErr = 0;
     let totalLocal = 0;
     let totalBytesIn = 0;
@@ -858,10 +881,11 @@
         continue;
       }
       totalApi += nonNegative(bucket[0]);
-      totalErr += nonNegative(bucket[1]);
-      totalLocal += nonNegative(bucket[2]);
-      totalBytesIn += nonNegative(bucket[3]);
-      totalBytesOut += nonNegative(bucket[4]);
+      totalGitSync += nonNegative(bucket[1]);
+      totalErr += nonNegative(bucket[2]);
+      totalLocal += nonNegative(bucket[3]);
+      totalBytesIn += nonNegative(bucket[4]);
+      totalBytesOut += nonNegative(bucket[5]);
     }
     const rateBucketCount = Math.max(1, Math.round(rateWindowSeconds / bucketSeconds));
     const effectiveRateSeconds = rateBucketCount * bucketSeconds;
@@ -872,13 +896,18 @@
       if (!Array.isArray(bucket)) {
         continue;
       }
-      recentBytesIn += nonNegative(bucket[3]);
-      recentBytesOut += nonNegative(bucket[4]);
+      recentBytesIn += nonNegative(bucket[4]);
+      recentBytesOut += nonNegative(bucket[5]);
     }
     const rateBytesInPerSec = recentBytesIn / effectiveRateSeconds;
     const rateBytesOutPerSec = recentBytesOut / effectiveRateSeconds;
     const totalBytes = totalBytesIn + totalBytesOut;
-    const idle = totalLocal === 0 && totalApi === 0 && totalErr === 0 && totalBytes === 0;
+    const idle =
+      totalLocal === 0 &&
+      totalGitSync === 0 &&
+      totalApi === 0 &&
+      totalErr === 0 &&
+      totalBytes === 0;
     const rateInLabel = `↓ ${formatSize(rateBytesInPerSec)}/s`;
     const rateOutLabel = `↑ ${formatSize(rateBytesOutPerSec)}/s`;
     const bytesInLabel = `↓ ${formatSize(totalBytesIn)}`;
@@ -889,11 +918,14 @@
       ` — ${windowLabel} total: ${formatSize(totalBytesIn)} received · ${formatSize(totalBytesOut)} sent`;
     /** @type {string[]} */
     const parts = [];
-    if (totalLocal > 0) {
-      parts.push(`${totalLocal} local`);
-    }
     if (totalApi > 0) {
       parts.push(`${totalApi} API`);
+    }
+    if (totalGitSync > 0) {
+      parts.push(`${totalGitSync} git sync`);
+    }
+    if (totalLocal > 0) {
+      parts.push(`${totalLocal} local`);
     }
     if (totalErr > 0) {
       parts.push(`${totalErr} ${totalErr === 1 ? "error" : "errors"}`);
@@ -903,6 +935,7 @@
     const text = offline ? `Local only · ${body}` : body;
     return Object.freeze({
       totalLocal,
+      totalGitSync,
       totalApi,
       totalErr,
       totalBytesIn,
@@ -955,14 +988,17 @@
     }
     /** @type {string[]} */
     const parts = [];
-    if (entry.localReq > 0) {
-      parts.push(`${entry.localReq} local`);
+    if (entry.apiOk > 0) {
+      parts.push(`${entry.apiOk} API`);
     }
-    if (entry.upstreamOk > 0) {
-      parts.push(`${entry.upstreamOk} API`);
+    if (entry.gitSyncOk > 0) {
+      parts.push(`${entry.gitSyncOk} git sync`);
     }
-    if (entry.upstreamErr > 0) {
-      parts.push(`${entry.upstreamErr} ${entry.upstreamErr === 1 ? "error" : "errors"}`);
+    if (entry.localCount > 0) {
+      parts.push(`${entry.localCount} local`);
+    }
+    if (entry.errorCount > 0) {
+      parts.push(`${entry.errorCount} ${entry.errorCount === 1 ? "error" : "errors"}`);
     }
     if (entry.bytesIn > 0) {
       parts.push(`↓ ${formatSize(entry.bytesIn)}`);
@@ -1226,7 +1262,11 @@
         }
       }
       const rawInFlight = input.inFlight;
-      inFlightActive = nonNegative(rawInFlight?.upstream) + nonNegative(rawInFlight?.local) > 0;
+      inFlightActive =
+        nonNegative(rawInFlight?.api) +
+          nonNegative(rawInFlight?.gitSync ?? rawInFlight?.git_sync) +
+          nonNegative(rawInFlight?.local) >
+        0;
       refreshingActive = input.refreshing === true;
 
       const hasServerSlot = typeof input.headSlot === "number" && Number.isInteger(input.headSlot);
@@ -1555,7 +1595,11 @@
 
     function nextDelayMs() {
       const inFlight = serverHealth?.activity?.in_flight;
-      const activeInFlight = nonNegative(inFlight?.upstream) + nonNegative(inFlight?.local) > 0;
+      const activeInFlight =
+        nonNegative(inFlight?.api) +
+          nonNegative(inFlight?.git_sync) +
+          nonNegative(inFlight?.local) >
+        0;
       if (popoverOpen || activeInFlight || refreshing) {
         return livePollMs;
       }
@@ -2097,31 +2141,33 @@
   }
 
   /**
-   * Build one stacked `.nav-network-bar` with Local, Remote API, and Error segments.
+   * Build one stacked `.nav-network-bar` with Local (bottom) -> Git Sync -> API -> Errors (top).
    *
    * @param {Document} doc
    * @param {string} [extraClass]
    */
   function makeStackedBar(doc, extraClass = "") {
     const segLocal = makeEl(doc, "span", "nav-network-seg nav-network-seg-local");
-    const segUpstream = makeEl(doc, "span", "nav-network-seg nav-network-seg-upstream");
+    const segGitSync = makeEl(doc, "span", "nav-network-seg nav-network-seg-git-sync");
+    const segApi = makeEl(doc, "span", "nav-network-seg nav-network-seg-api");
     const segError = makeEl(doc, "span", "nav-network-seg nav-network-seg-error");
     const bar = makeEl(
       doc,
       "span",
       extraClass ? `nav-network-bar ${extraClass}` : "nav-network-bar",
-      [segLocal, segUpstream, segError],
+      [segLocal, segGitSync, segApi, segError],
     );
     bar.dataset.kind = "idle";
     bar.style.setProperty("--nav-network-bar-level", "0");
-    return { bar, segLocal, segUpstream, segError };
+    return { bar, segLocal, segGitSync, segApi, segError };
   }
 
   /**
    * @typedef {{
    *   bar: HTMLElement,
    *   segLocal: HTMLElement,
-   *   segUpstream: HTMLElement,
+   *   segGitSync: HTMLElement,
+   *   segApi: HTMLElement,
    *   segError: HTMLElement,
    * }} StackedBarView
    * @typedef {{
@@ -2245,7 +2291,7 @@
   }
 
   /**
-   * Paint one stacked bar and its Local / Remote API / Error segments.
+   * Paint one stacked bar and its Local -> Git Sync -> API -> Errors segments.
    *
    * @param {StackedBarView} view
    * @param {ScaledActivityBar} entry
@@ -2259,8 +2305,11 @@
     view.segLocal.dataset.active = shares.local > 0 ? "true" : "false";
     view.segLocal.style.setProperty("--nav-network-seg-share", String(shares.local));
 
-    view.segUpstream.dataset.active = shares.upstream > 0 ? "true" : "false";
-    view.segUpstream.style.setProperty("--nav-network-seg-share", String(shares.upstream));
+    view.segGitSync.dataset.active = shares.gitSync > 0 ? "true" : "false";
+    view.segGitSync.style.setProperty("--nav-network-seg-share", String(shares.gitSync));
+
+    view.segApi.dataset.active = shares.api > 0 ? "true" : "false";
+    view.segApi.style.setProperty("--nav-network-seg-share", String(shares.api));
 
     view.segError.dataset.active = shares.error > 0 ? "true" : "false";
     view.segError.style.setProperty("--nav-network-seg-share", String(shares.error));
@@ -2400,26 +2449,49 @@
     });
     meterRow.append(wideMeter);
 
-    // Legend (3 clear bar categories) + fixed-width active/idle pill below the bar row.
+    // Legend (4 clear bar categories: API, Git Sync, Local, Errors) + fixed-width active/idle pill.
     const legendEl = makeEl(doc, "div", "network-status-meter-legend");
     const legendItems = makeEl(doc, "div", "network-status-legend-items");
     /**
      * @param {string} key
      * @param {string} swatchClass
      * @param {string} labelText
+     * @param {string} tipText
      */
-    const makeLegendItem = (key, swatchClass, labelText) => {
+    const makeLegendItem = (key, swatchClass, labelText, tipText) => {
       const swatch = makeEl(doc, "span", `network-status-swatch ${swatchClass}`);
       swatch.setAttribute("aria-hidden", "true");
       const label = makeEl(doc, "span", "network-status-legend-label", [labelText]);
       const item = makeEl(doc, "span", "network-status-legend-item", [swatch, label]);
       item.dataset.legend = key;
+      item.dataset.tipText = tipText;
       return { item, swatch, label };
     };
-    const localLegend = makeLegendItem("local", "network-status-swatch-local", "Local");
-    const apiLegend = makeLegendItem("upstream", "network-status-swatch-upstream", "Remote API");
-    const errorLegend = makeLegendItem("error", "network-status-swatch-error", "Error");
-    legendItems.append(localLegend.item, apiLegend.item, errorLegend.item);
+    const apiLegend = makeLegendItem(
+      "api",
+      "network-status-swatch-api",
+      "API",
+      "Remote forge and service API calls",
+    );
+    const gitSyncLegend = makeLegendItem(
+      "git_sync",
+      "network-status-swatch-git-sync",
+      "Git Sync",
+      "Remote Git fetch, clone, ls-remote, and push",
+    );
+    const localLegend = makeLegendItem(
+      "local",
+      "network-status-swatch-local",
+      "Local",
+      "Local server requests and on-machine work",
+    );
+    const errorLegend = makeLegendItem(
+      "error",
+      "network-status-swatch-error",
+      "Errors",
+      "Failed or timed-out operations",
+    );
+    legendItems.append(apiLegend.item, gitSyncLegend.item, localLegend.item, errorLegend.item);
     const inflightChip = makeEl(doc, "span", "network-status-inflight", ["Idle"]);
     inflightChip.dataset.active = "false";
     legendEl.append(legendItems, inflightChip);
@@ -2540,6 +2612,8 @@
 
     /** @type {PopoverTab} */
     let activeTab = "timeline";
+    /** @type {ReadonlyArray<TrafficFilterCategory>} */
+    let liveCategories = ["api", "git_sync"];
     /** @type {"network" | "all"} */
     let liveFilter = "network";
     /** @type {LiveMinibrowserHandle | null} */
@@ -2749,11 +2823,16 @@
         }
         minibrowser = mod.mountLiveMinibrowser(eventLogSlot, {
           view: activeTab === "github" ? view : activeTab,
+          categories: liveCategories,
           filter: liveFilter,
           limit: 40,
+          compact: true,
           showFilterToggle: true,
           onViewChange(nextView) {
             syncTabSelection(nextView);
+          },
+          onCategoriesChange(nextCategories) {
+            liveCategories = nextCategories;
           },
           onFilterChange(nextFilter) {
             liveFilter = nextFilter;
@@ -3037,8 +3116,9 @@
         model.offline ? "1" : "0",
         model.idle ? "1" : "0",
         model.windowLabel,
-        model.totalLocal,
         model.totalApi,
+        model.totalGitSync,
+        model.totalLocal,
         model.totalErr,
         model.rateInLabel,
         model.rateOutLabel,
@@ -3056,7 +3136,8 @@
       if (model.offline) {
         nodes.push(makeEl(doc, "span", "network-status-summary-offline", ["Local only"]), " · ");
       }
-      const hasCounts = model.totalLocal > 0 || model.totalApi > 0 || model.totalErr > 0;
+      const hasCounts =
+        model.totalApi > 0 || model.totalGitSync > 0 || model.totalLocal > 0 || model.totalErr > 0;
       if (model.idle || !hasCounts) {
         nodes.push(`${model.windowLabel}: Idle`);
       } else {
@@ -3069,11 +3150,14 @@
           nodes.push(part);
           needSep = true;
         };
-        if (model.totalLocal > 0) {
-          appendPart(`${model.totalLocal} local`);
-        }
         if (model.totalApi > 0) {
           appendPart(`${model.totalApi} API`);
+        }
+        if (model.totalGitSync > 0) {
+          appendPart(`${model.totalGitSync} git sync`);
+        }
+        if (model.totalLocal > 0) {
+          appendPart(`${model.totalLocal} local`);
         }
         if (model.totalErr > 0) {
           const errLabel = `${model.totalErr} ${model.totalErr === 1 ? "error" : "errors"}`;
@@ -3104,6 +3188,7 @@
       button.dataset.manualOffline = manualFlag;
       button.setAttribute("aria-label", snap.ariaLabel);
 
+      panel.dataset.offline = offlineFlag;
       headerMeterView.container.dataset.offline = offlineFlag;
       headerMeterView.container.dataset.manualOffline = manualFlag;
       wideMeter.dataset.offline = offlineFlag;
@@ -3134,7 +3219,16 @@
       });
 
       apiLegend.item.dataset.paused = offlineFlag;
-      apiLegend.label.textContent = isOffline ? "Remote API (paused)" : "Remote API";
+      apiLegend.item.dataset.tipText = isOffline
+        ? "Remote API calls (paused while offline)"
+        : "Remote forge and service API calls";
+      gitSyncLegend.item.dataset.paused = offlineFlag;
+      gitSyncLegend.item.dataset.tipText = isOffline
+        ? "Remote Git sync (paused while offline)"
+        : "Remote Git fetch, clone, ls-remote, and push";
+      localLegend.item.dataset.tipText = isOffline
+        ? "Local server requests and on-machine work (active while offline)"
+        : "Local server requests and on-machine work";
       paintLegendSummary(
         formatActivitySummary(snap.buckets, {
           offline: isOffline,
@@ -3151,11 +3245,14 @@
       summaryEl.textContent = snap.summary;
       paintOfflineToggle(snap.manualOffline);
 
-      const totalActive = snap.inFlight.upstream + snap.inFlight.local;
+      const totalActive = snap.inFlight.api + snap.inFlight.gitSync + snap.inFlight.local;
       if (totalActive > 0) {
         const parts = [];
-        if (snap.inFlight.upstream > 0) {
-          parts.push(`${snap.inFlight.upstream} remote`);
+        if (snap.inFlight.api > 0) {
+          parts.push(`${snap.inFlight.api} API`);
+        }
+        if (snap.inFlight.gitSync > 0) {
+          parts.push(`${snap.inFlight.gitSync} git sync`);
         }
         if (snap.inFlight.local > 0) {
           parts.push(`${snap.inFlight.local} local`);
@@ -3445,12 +3542,17 @@
         }
         fullMini = mod.mountLiveMinibrowser(fullHost, {
           view: selectedFullView,
+          categories: liveCategories,
           filter: liveFilter,
           limit: 200,
+          compact: false,
           showFilterToggle: true,
           onViewChange(nextView) {
             selectedFullView = nextView;
             markFullTab(nextView);
+          },
+          onCategoriesChange(nextCategories) {
+            liveCategories = nextCategories;
           },
         });
         activeFullMini = fullMini;
