@@ -39,7 +39,7 @@ from metabrowser.cache.origin import (
     RemoteFailureState,
     describe_remote_failure,
 )
-from metabrowser.cache.projection import MAX_PAGE_LIMIT, sources_response
+from metabrowser.cache.projection import MAX_PAGE_LIMIT, MAX_URL_FILTERS, sources_response
 from metabrowser.cache.records import canonical_now
 from metabrowser.cli import clone_report
 from metabrowser.cli.clone_report import LOG_INTERVAL_S, CloneReport, saying_while_waiting
@@ -177,6 +177,22 @@ def test_the_port_walk_is_metabs() -> None:
     assert _swift_int(launch, "portSearchCount") == DEFAULT_PORT_SEARCH_COUNT
     # The repositories' walk starts a whole walk past the folders' range, and so past 8443.
     assert _swift_value(launch, "repositoryBasePort") == "defaultBasePort + 2 * portSearchCount"
+    assert (
+        _swift_value(launch, "cloningRepositoryBasePort") == "repositoryBasePort + portSearchCount"
+    )
+
+
+def test_the_event_log_bridge_handler_name_matches_health_status_js() -> None:
+    """``WebConfiguration.openEventLogHandlerName`` matches the handler name that
+    ``static/health-status.js`` posts to when clicking "Open full logs" in the Cloud
+    Status popover.
+    """
+
+    handler = _swift_value("Web/WebConfiguration.swift", "openEventLogHandlerName").strip('"')
+    health_js = (PYPROJECT.parent / "src/metabrowser/static/health-status.js").read_text(
+        encoding="utf-8"
+    )
+    assert f"messageHandlers?.{handler}" in health_js
 
 
 def test_the_link_hosts_are_the_github_reducers() -> None:
@@ -185,8 +201,8 @@ def test_the_link_hosts_are_the_github_reducers() -> None:
     assert hosts == set(github_urls._WEB_HOSTS) | {github_urls._RAW_HOST}
 
 
-def test_the_cache_page_is_the_routes_largest() -> None:
-    assert _swift_int("Folders/RepositoryCache.swift", "pageLimit") == MAX_PAGE_LIMIT
+def test_the_cache_url_batch_limit_is_metabs() -> None:
+    assert _swift_int("Folders/RepositoryCache.swift", "maxURLFilters") == MAX_URL_FILTERS
 
 
 def test_the_about_box_cuts_a_commit_as_every_line_does() -> None:
@@ -221,14 +237,12 @@ def test_the_cache_answer_the_app_reads_is_metabs(
     home = tmp_path / "home"
     monkeypatch.setenv(METABROWSER_CACHE_DIR_ENV, str(home))
     build_populated_home(home)
-    status, answer = sources_response(limit=MAX_PAGE_LIMIT, after=None)
-    assert status == 200
-    page = cast("dict[str, Any]", answer)
-    assert "next_after" in page
-
     target = resolve_target("https://github.com/Pallets/Flask/pull/1", "", local=False)
     assert isinstance(target, Presentable)
     assert target.root == FLASK_HTTPS.address
+    status, answer = sources_response(limit=MAX_PAGE_LIMIT, after=None, urls=[target.root])
+    assert status == 200
+    page = cast("dict[str, Any]", answer)
     rows = [
         row
         for row in page["sources"]

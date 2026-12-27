@@ -150,4 +150,24 @@ import Testing
             ToolPaths()
         }
     }
+
+    @Test func attentionExcludesNeutralInfoRows() {
+        let offlineOnly = DoctorReport(
+            ok: true,
+            rows: [
+                .init(id: "git", title: "Git", state: .ok, summary: "fine"),
+                .init(id: "github", title: "GitHub CLI", state: .info, summary: "Offline."),
+            ],
+            hasChecks: true)
+        #expect(CheckSetupView.attention(offlineOnly) == nil)
+
+        let mixed = DoctorReport(
+            ok: true,
+            rows: [
+                .init(id: "git", title: "Git", state: .warning, summary: "old"),
+                .init(id: "github", title: "GitHub CLI", state: .info, summary: "Offline."),
+            ],
+            hasChecks: true)
+        #expect(CheckSetupView.attention(mixed) == "Needs a look: Git (warning).")
+    }
 }

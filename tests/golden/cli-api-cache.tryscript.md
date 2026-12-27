@@ -399,6 +399,117 @@ status: 200
 ? 0
 ```
 
+## Test: direct `?url=` lookups normalize inputs, respect `limit`, and refuse invalid filters
+
+Repeatable `url` filters resolve normalized Git URLs directly without scanning
+`sources/`. Uncached URLs are omitted, an omitted `limit` defaults to `MAX_URL_FILTERS`
+(64), an explicit `limit` truncates in slug order, and non-Git URLs or combining `url`
+with `after` return HTTP 400 `invalid_parameter`.
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api '/api/cache/sources?url=https://github.com/Pallets/Flask.git&url=https://github.com/pallets/click&url=https://github.com/octo/absent' -C root
+api: /api/cache/sources?url=https://github.com/Pallets/Flask.git&url=https://github.com/pallets/click&url=https://github.com/octo/absent
+status: 200
+{
+  "home": "present",
+  "layout_format": "f04",
+  "sources": [
+    {
+      "slug": "github-com-pallets-click-gpnozfvu34k",
+      "publication": "unattached",
+      "identity": {
+        "id": "sha256:76d8973c8c6c75bf3de6ea688ad89b5990a44d85a3e0d203fd4c44e24b109c46",
+        "display_url": "https://github.com/pallets/click",
+        "clone_url": "https://github.com/pallets/click",
+        "transport": "https",
+        "created_at": "2026-09-17T12:00:00Z"
+      },
+      "alias": null,
+      "state": null,
+      "problems": []
+    },
+    {
+      "slug": "github-com-pallets-flask-wl2qiw4376x",
+      "publication": "published",
+      "identity": {
+        "id": "sha256:e7b7fe0ffe8a446772b8a863f51222c90d256e511e1a4da3daec599735962fa9",
+        "display_url": "https://github.com/pallets/flask",
+        "clone_url": "https://github.com/pallets/flask",
+        "transport": "https",
+        "created_at": "2026-09-17T12:00:00Z"
+      },
+      "alias": {
+        "store_id": "sha256:4c2d8559cb0179baca3afa2f633e1cfd7271b82e4fb7f0c451dfa9354aa70aff",
+        "generation": 1,
+        "updated_at": "2026-09-17T12:00:06Z"
+      },
+      "state": {
+        "last_opened_at": "2026-09-17T12:30:00Z"
+      },
+      "problems": []
+    }
+  ],
+  "unrecognized_entries": 0,
+  "limit": 64,
+  "next_after": null
+}
+? 0
+```
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api '/api/cache/sources?url=https://github.com/pallets/flask&url=https://github.com/pallets/click&limit=1' -C root
+api: /api/cache/sources?url=https://github.com/pallets/flask&url=https://github.com/pallets/click&limit=1
+status: 200
+{
+  "home": "present",
+  "layout_format": "f04",
+  "sources": [
+    {
+      "slug": "github-com-pallets-click-gpnozfvu34k",
+      "publication": "unattached",
+      "identity": {
+        "id": "sha256:76d8973c8c6c75bf3de6ea688ad89b5990a44d85a3e0d203fd4c44e24b109c46",
+        "display_url": "https://github.com/pallets/click",
+        "clone_url": "https://github.com/pallets/click",
+        "transport": "https",
+        "created_at": "2026-09-17T12:00:00Z"
+      },
+      "alias": null,
+      "state": null,
+      "problems": []
+    }
+  ],
+  "unrecognized_entries": 0,
+  "limit": 1,
+  "next_after": null
+}
+? 0
+```
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api '/api/cache/sources?url=not-a-repo-url' -C root
+api: /api/cache/sources?url=not-a-repo-url
+status: 400
+{
+  "error": "Each url filter must be a valid Git repository URL.",
+  "code": "invalid_parameter"
+}
+Error: /api/cache/sources?url=not-a-repo-url returned HTTP 400
+? 1
+```
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api '/api/cache/sources?url=https://github.com/pallets/flask&after=github-com-pallets-click-gpnozfvu34k' -C root
+api: /api/cache/sources?url=https://github.com/pallets/flask&after=github-com-pallets-click-gpnozfvu34k
+status: 400
+{
+  "error": "after cannot be combined with url.",
+  "code": "invalid_parameter"
+}
+Error: /api/cache/sources?url=https://github.com/pallets/flask&after=github-com-pallets-click-gpnozfvu34k returned HTTP 400
+? 1
+```
+
 ## Test: a newer home is refused before any entry is read
 
 ```console

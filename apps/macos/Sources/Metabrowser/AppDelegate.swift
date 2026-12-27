@@ -32,10 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// first time it opens (`showSwitchFolder`).
     private var switchFolderPanel: SwitchFolderWindowController?
     private let launchGate = LaunchGate()
-    /// The repositories' lane (`LaunchLane`), whose servers walk ports apart from a
-    /// folder's, so they start behind a gate of their own, and a first clone holds up no
-    /// folder (`gate(for:)`).
+    /// Already-cached repository mirrors (`LaunchLane.repositories`), whose servers bind
+    /// promptly without cloning (`gate(for:)`).
     private let repositoryLaunchGate = LaunchGate()
+    /// Uncached repositories performing a first clone (`LaunchLane.cloningRepositories`),
+    /// kept behind a gate and port walk of their own so a slow cold clone never blocks
+    /// launching a cached mirror or a local folder (`gate(for:)`).
+    private let cloningLaunchGate = LaunchGate()
     private let runtimeModel = RuntimeModel()
     /// Settings > Plugins, kept while the window is closed, so reopening it lists them at once.
     private let pluginList = PluginListModel()
@@ -85,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let checkSetupModel = CheckSetupModel()
     private var signalSources: [any DispatchSourceSignal] = []
     private var showPanelAfterDiscovery = false
+    private var showPanelAfterRestore = false
+    private var reachability: SystemReachability?
     private var isTerminating = false
     /// Set once a quit has begun stopping the servers, so a link that `metab` resolves
     /// after that starts none.
@@ -104,10 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var openURLWindow = OpenURLWindowController(
         onOpen: { [weak self] in self?.checkEnteredLink($0) },
         onDrop: { [weak self] in self?.stopCheckingEnteredLink($0) })
-    /// The panel's one request, waiting for its own dry run or for a runtime to check it.
-    private var enteredLinkCheck: (request: OpenURLPanel.Request, task: Task<Void, Never>)?
+    /// The panel's one request, waiting for its own dry run / cache lookup or for a runtime to check it.
+    private let enteredLinkCheck = OpenURLSubmissionRunner()
     private var waitingEnteredLink: OpenURLPanel.Request?
-    private var hasPendingEnteredLink: Bool { enteredLinkCheck != nil || waitingEnteredLink != nil }
+    private var hasPendingEnteredLink: Bool { enteredLinkCheck.isActive || waitingEnteredLink != nil }
     /// The runtime's file, or where `metab` may appear while there is none.
     private var watch: SetupWatch?
     private var watchedRuntime: Runtime?
@@ -151,6 +156,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openPendingFolders()
         }
         startWatching()
+        startReachability()
+    }
+
+    private func startReachability() {
+        let monitor = SystemReachability(
+            onTransition: { [weak self] transition in
+                self?.broadcastConnectivity(transition)
+            },
+            onRecheckFailures: { [weak self] in
+                self?.recheckFailuresAfterReconnect()
+            })
+        reachability = monitor
+        monitor.start()
+    }
+
+    /// Pushes a reachability or wake hint concurrently to all running managed servers via
+    /// `POST /api/source/connectivity`, and checks health of visible sessions after wake.
+    private func broadcastConnectivity(_ transition: ConnectivityTransition) {
+        guard !isQuitting else { return }
+        let serving = folderSessions.compactMap { session -> (session: FolderSession, origin: URL, authorization: WebAuthorization)? in
+            guard let target = session.servingOrigin else { return nil }
+            return (session, target.origin, target.authorization)
+        }
+        guard !serving.isEmpty else { return }
+        let payload = transition.payload
+        let client = ConnectivityClient()
+        let targets = serving.map { (origin: $0.origin, authorization: $0.authorization) }
+        Task {
+            await withTaskGroup(of: Void.self) { group in
+                for target in targets {
+                    group.addTask {
+                        _ = await client.notify(
+                            baseURL: target.origin,
+                            payload: payload,
+                            authorization: target.authorization)
+                    }
+                }
+            }
+        }
+        if payload.reason == "wake", payload.hint == .online {
+            for entry in serving where !entry.session.isInBackground {
+                Task { _ = await entry.session.checkHealth() }
+            }
+        }
+    }
+
+    /// Retries open repository sessions whose start failed with a reconnect-recoverable
+    /// failure (`ServerFailure.rechecksOnReconnect`), leaving healthy and permanently failed
+    /// windows untouched.
+    private func recheckFailuresAfterReconnect() {
+        guard !isQuitting else { return }
+        folderSessions.forEach { $0.recheckAfterReconnect() }
     }
 
     /// Coming back from Terminal, where an install or upgrade most likely ran.
@@ -181,7 +238,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A launch or reopen with nothing to show offers the Open panel.
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         if selection.setup != nil {
-            if sessions.openServers.isEmpty && selection.waitingFolders.isEmpty && linksAreIdle && !hasPendingEnteredLink {
+            if folderWindows.isRestoring {
+                showPanelAfterRestore = true
+            } else if sessions.openServers.isEmpty && selection.waitingFolders.isEmpty && linksAreIdle && !hasPendingEnteredLink {
                 openFolder(nil)
             }
         } else {
@@ -196,6 +255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// before the app exits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         isQuitting = true
+        reachability?.stop()
+        reachability = nil
+        enteredLinkCheck.cancelAll()
+        folderWindows.cancelRestore()
         folderWindows.saveForQuit()
         guard !sessions.isEmpty else { return .terminateNow }
         AppLog.app.info(
@@ -276,6 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let session = folderWindows.mostRecentFolder() {
                 recentFolders.shown(session.root, .reopenedFromTheDock)
                 session.showFrontWindow()
+            } else if folderWindows.isRestoring {
+                showPanelAfterRestore = true
             } else if selection.setup != nil {
                 openFolder(nil)
             } else {
@@ -510,36 +575,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard openURLWindow.setWaitingForRuntime(false, for: request) else { return }
         waitingEnteredLink = nil
-        enteredLinkCheck?.task.cancel()
         let link = request.link
-        let task = Task {
-            let answer = await askMetab(about: link, with: setup)
-            // Editing or closing the panel cancels this dry run.
-            guard !Task.isCancelled else { return }
-            enteredLinkCheck = nil
-            let text = link.absoluteString
-            switch answer {
-            case .plan(let plan):
-                AppLog.app.info(
-                    "Open URL…: \(text, privacy: .private) resolves to \(plan.kind.rawValue, privacy: .public) in \(plan.repository.absoluteString, privacy: .public)")
-            case .refused(let refusal):
-                AppLog.app.info("Open URL…: metab refused \(text, privacy: .private): \(refusal.code, privacy: .public)")
-            case .unreadable(let reason, let output):
-                AppLog.app.error(
-                    "Open URL…: could not resolve \(text, privacy: .private): metab \(reason, privacy: .public); its last output: \(output.suffix(PresentDryRun.shownLines).joined(separator: " | "), privacy: .private)")
-            }
-            guard !isQuitting,
-                  let plan = openURLWindow.answered(answer, for: request, metab: Self.describe(setup))
-            else { return }
-            if openEntered(plan) {
-                openURLWindow.presented(for: request)
-            } else if selection.isBusy {
-                waitForEnteredRuntime(request)
-            } else {
-                openURLWindow.failed("Metabrowser could not open a repository window. Try again.", for: request)
-            }
-        }
-        enteredLinkCheck = (request, task)
+        enteredLinkCheck.start(
+            request,
+            resolve: { [weak self] url in
+                guard let self else { return .unreadable(reason: "app is closing", output: []) }
+                return await self.askMetab(about: url, with: setup)
+            },
+            accept: { [weak self] answer, request in
+                guard let self, !self.isQuitting else { return nil }
+                let text = link.absoluteString
+                switch answer {
+                case .plan(let plan):
+                    AppLog.app.info(
+                        "Open URL…: \(text, privacy: .private) resolves to \(plan.kind.rawValue, privacy: .public) in \(plan.repository.absoluteString, privacy: .public)")
+                case .refused(let refusal):
+                    AppLog.app.info("Open URL…: metab refused \(text, privacy: .private): \(refusal.code, privacy: .public)")
+                case .unreadable(let reason, let output):
+                    AppLog.app.error(
+                        "Open URL…: could not resolve \(text, privacy: .private): metab \(reason, privacy: .public); its last output: \(output.suffix(PresentDryRun.shownLines).joined(separator: " | "), privacy: .private)")
+                }
+                return self.openURLWindow.answered(answer, for: request, metab: Self.describe(setup))
+            },
+            needsClone: { [weak self] root in
+                guard let self, !self.isQuitting else { return false }
+                if self.sessions[root.key] != nil { return false }
+                return await self.lookUpCache(root, with: setup) != .cached
+            },
+            present: { [weak self] plan, isCloning, request in
+                guard let self, !self.isQuitting else { return }
+                if self.openEntered(plan, cloning: isCloning) {
+                    self.openURLWindow.presented(for: request)
+                } else if self.selection.isBusy {
+                    self.waitForEnteredRuntime(request)
+                } else {
+                    self.openURLWindow.failed(
+                        "Metabrowser could not open a repository window. Try again.", for: request)
+                }
+            })
     }
 
     private func waitForEnteredRuntime(_ request: OpenURLPanel.Request) {
@@ -561,12 +634,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The panel no longer awaits this submission, so it cannot open when a runtime is
-    /// found or after its current dry run returns.
+    /// found or after its current dry run or cache lookup returns.
     private func stopCheckingEnteredLink(_ request: OpenURLPanel.Request) {
         if waitingEnteredLink == request { waitingEnteredLink = nil }
-        guard let check = enteredLinkCheck, check.request == request else { return }
-        check.task.cancel()
-        enteredLinkCheck = nil
+        enteredLinkCheck.cancel(request)
     }
 
     /// Shows `plan` in its repository's window, or in a new session of the repository.
@@ -626,9 +697,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens the plan from a native Open URL submission or a selected recent repository.
     /// That choice authorizes this open. Once its window is shown, a pending question
     /// for an earlier link into the same repository has nothing left to decide.
-    private func openEntered(_ plan: PresentPlan) -> Bool {
+    private func openEntered(_ plan: PresentPlan, cloning: Bool = false) -> Bool {
         let root = SessionRoot.repository(plan.repository)
-        guard !isQuitting, openRepository(root, on: plan.link, waitForRuntime: false) else { return false }
+        guard !isQuitting, openRepository(root, on: plan.link, cloning: cloning, waitForRuntime: false) else {
+            return false
+        }
         if clones.openedExplicitly(root), let alert = cloneQuestionAlert, NSApp.modalWindow === alert.window {
             NSApp.abortModal()
         }
@@ -636,13 +709,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Whether `metab`'s cache holds `root` (`RepositoryCache`).
-    private func lookUpCache(_ root: SessionRoot, with setup: RuntimeSetup) async -> RepositoryCache.Answer {
+    /// Origin and authorization of any running **local folder** server (`isLocal && isServing`),
+    /// suitable for fast loopback `GET /api/cache/sources` lookups. Never returns a mirror
+    /// server, because acquired-content servers answer HTTP 409 on `/api/cache/*`.
+    private var runningLocalServer: (origin: URL, authorization: WebAuthorization)? {
+        folderSessions.first { $0.isLocal && $0.isServing }?.servingOrigin
+    }
+
+    /// Whether `metab`'s cache holds `repositories` in one batch lookup (`RepositoryCache`),
+    /// using a running local folder server over loopback when one exists.
+    private func lookUpCache(_ repositories: [URL], with setup: RuntimeSetup) async -> [URL: RepositoryCache.Answer] {
         let folder = appIdentity.supportDirectory()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let local = runningLocalServer
         return await RepositoryCache.lookUp(
-            root.url, folder: folder.path(percentEncoded: false), with: setup,
-            inherited: ProcessInfo.processInfo.environment)
+            repositories,
+            folder: folder.path(percentEncoded: false),
+            with: setup,
+            inherited: ProcessInfo.processInfo.environment,
+            localServerBaseURL: local?.origin,
+            authorization: local?.authorization ?? .none)
+    }
+
+    /// Whether `metab`'s cache holds `root` (`RepositoryCache`).
+    private func lookUpCache(_ root: SessionRoot, with setup: RuntimeSetup) async -> RepositoryCache.Answer {
+        let answers = await lookUpCache([root.url], with: setup)
+        return answers[root.url] ?? .notCached
     }
 
     /// The repository's window, whose server opens `link`, or a new session whose first
@@ -654,14 +746,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (`showOpened`).
     @discardableResult
     private func openRepository(
-        _ root: SessionRoot, on link: URL, waitForRuntime: Bool = true
+        _ root: SessionRoot, on link: URL, cloning: Bool = false, waitForRuntime: Bool = true
     ) -> Bool {
         if let session = sessions[root.key] as? FolderSession {
             showOpened(session, in: .link(link, showingProgress: !waitForRuntime), as: .opened)
             return true
         }
         let setup = waitForRuntime ? selection.setupForOpening(link) : operations.launchableSetup()
-        guard setup != nil, let session = session(for: root, link: link) else {
+        guard setup != nil, let session = session(for: root, cloning: cloning, link: link) else {
             if waitForRuntime, !selection.isBusy { showRuntimeSettings() }
             return false
         }
@@ -693,7 +785,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             isShowingLinkModal = true
             let clone = askToClone(root)
             isShowingLinkModal = false
-            if let link = clones.answer(root, clone: clone), !isQuitting { openRepository(root, on: link) }
+            if let link = clones.answer(root, clone: clone), !isQuitting {
+                openRepository(root, on: link, cloning: true)
+            }
         } else {
             guard linksAreIdle else { return }
             linkProblems.noteTurnedAway(links.takeDropped(), .queueFull)
@@ -737,13 +831,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The open session for `root`, or a new one, whose first ready server opens `link`
     /// when one is given (`FolderSession.init`).
-    private func session(for root: SessionRoot, link: URL? = nil) -> FolderSession? {
+    private func session(
+        for root: SessionRoot, cloning: Bool = false, restoredCached: Bool = false, link: URL? = nil
+    ) -> FolderSession? {
         let key = root.key
         if let open = sessions[key] as? FolderSession { return open }
         guard let setup = selection.setup, CLIServeLaunch.unservableReason(root.url) == nil else { return nil }
+        let lane = root.lane(cloning: cloning)
         let session = FolderSession(
-            root: root, link: link, setup: setup, gate: gate(for: root.lane),
-            accepted: { [weak self] in self?.operations.launchableSetup() })
+            root: root, lane: lane, restoredCached: restoredCached, link: link, setup: setup,
+            gate: gate(for: lane), accepted: { [weak self] in self?.operations.launchableSetup() })
         session.onWaitingForRuntime = { [weak self] in
             // A search, recheck, or choice that is running settles it, and opens Settings if it finds nothing.
             if self?.selection.isBusy == false { self?.showRuntimeSettings() }
@@ -753,6 +850,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.onLinkFailure = { [weak self] failed, link, outcome in
             let name = failed.served.identity().fullName
             if let alert = LinkAlert.linkFailure(outcome, link: link, repository: name) { self?.noteLinkProblem(alert) }
+        }
+        session.onServerReady = { [weak self] _, ready, authorization in
+            guard let self, !self.isQuitting,
+                  let payload = self.reachability?.initialServerPayload
+            else { return }
+            let client = ConnectivityClient()
+            Task {
+                _ = await client.notify(baseURL: ready.origin, payload: payload, authorization: authorization)
+            }
         }
         session.onAllPagesClosed = { [weak self] closed in
             self?.sessions.retire(closed)
@@ -776,6 +882,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch lane {
         case .folders: launchGate
         case .repositories: repositoryLaunchGate
+        case .cloningRepositories: cloningLaunchGate
         }
     }
 
@@ -849,8 +956,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return request(url, into: window, as: .opened)
         }
         recheckChangedRuntime()
+        let root = SessionRoot.repository(repository)
         let plan = PresentPlan(kind: .folder, repository: repository, link: repository, isRoot: true)
-        guard !openEntered(plan) else { return }
+        if sessions[root.key] != nil {
+            _ = openEntered(plan, cloning: false)
+            return
+        }
+        if let setup = operations.launchableSetup() {
+            Task { [weak self] in
+                guard let self, !self.isQuitting else { return }
+                let isCloning = await self.lookUpCache(root, with: setup) != .cached
+                guard !self.isQuitting else { return }
+                guard !self.openEntered(plan, cloning: isCloning) else { return }
+                _ = self.selection.setupForOpening(repository)
+                if self.selection.waitingFolders.contains(repository) {
+                    self.waitingRecentRepositories.insert(repository)
+                }
+                if self.selection.droppedLinks > 0 { self.showNextLinkModal() }
+                if !self.selection.isBusy { self.showRuntimeSettings() }
+            }
+            return
+        }
         _ = selection.setupForOpening(repository)
         if selection.waitingFolders.contains(repository) { waitingRecentRepositories.insert(repository) }
         if selection.droppedLinks > 0 { showNextLinkModal() }
@@ -867,10 +993,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func restoreLastSession() {
-        folderWindows.restore { [weak self] root in
-            self?.recentFolders.shown(root, .restored)
-            return self?.session(for: root)
-        }
+        folderWindows.restore(
+            using: { [weak self] root in
+                self?.recentFolders.shown(root.url, .restored)
+                return self?.session(for: root, cloning: false, restoredCached: !root.isLocal)
+            },
+            lookUpRepositories: { [weak self] urls in
+                guard let self, !self.isQuitting,
+                      let setup = self.operations.launchableSetup() ?? self.selection.setup
+                else { return [] }
+                let answers = await self.lookUpCache(urls, with: setup)
+                var cached: Set<URL> = []
+                for (url, answer) in answers.sorted(by: { $0.key.absoluteString < $1.key.absoluteString }) {
+                    switch answer {
+                    case .cached:
+                        cached.insert(url)
+                    case .notCached:
+                        break
+                    case .unknown(let reason):
+                        AppLog.app.error(
+                            "could not check whether metab cache holds \(url.absoluteString, privacy: .public) during session restore: \(reason, privacy: .public); skipping restore to avoid an unasked clone")
+                    case .futureFormat(let found, let supported, _):
+                        AppLog.app.error(
+                            "metab refused cache lookup for \(url.absoluteString, privacy: .public) during session restore due to newer cache format (\(found ?? "unknown", privacy: .public) vs \(supported ?? "unknown", privacy: .public)); skipping restore")
+                    }
+                }
+                return cached
+            },
+            onComplete: { [weak self] in
+                guard let self, !self.isQuitting else { return }
+                if self.showPanelAfterRestore, self.sessions.openServers.isEmpty,
+                   self.selection.waitingFolders.isEmpty, self.linksAreIdle, !self.hasPendingEnteredLink {
+                    self.openFolder(nil)
+                }
+                self.showPanelAfterRestore = false
+            })
     }
 
     private func refuse(_ message: String, _ detail: String) {

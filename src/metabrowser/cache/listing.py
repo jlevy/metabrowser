@@ -76,4 +76,29 @@ def list_private_directory(
     return tuple(sorted(names))
 
 
-__all__ = ["ListingLimitError", "UnchangingEntryPolicy", "list_private_directory"]
+@_without_file_names
+def verify_private_directory(
+    home: Path, relative_path: str, *, shared: UnchangingEntryPolicy = "refuse"
+) -> bool:
+    """Verify an owner-only directory below *home* without enumerating its entries.
+
+    Returns ``True`` when the directory exists and satisfies *shared*, ``False`` when it
+    is missing, and raises :class:`~metabrowser.home.PrivateStorageError` when any
+    component violates ownership, permissions, or no-symlink rules.
+    """
+
+    _require_home_argument(home)
+    require_canonical_inventory_path(relative_path, "application-home path", allow_root=True)
+    try:
+        with _verified_directory(home, relative_path, shared=shared, create=False):
+            return True
+    except FileNotFoundError:
+        return False
+
+
+__all__ = [
+    "ListingLimitError",
+    "UnchangingEntryPolicy",
+    "list_private_directory",
+    "verify_private_directory",
+]

@@ -383,3 +383,54 @@ public nonisolated struct OpenURLPanel: Equatable, Sendable {
         return dropped
     }
 }
+
+/// Owns the single in-flight async task for an Open URL submission across both its
+/// `metab open --dry-run` resolution and its subsequent `RepositoryCache` lookup.
+/// Keeping the active `(request, task)` retained across every suspension point guarantees
+/// that cancelling, closing, or superseding the panel during cache lookup cancels the task
+/// and never presents a window or starts an unwanted cold clone.
+public final class OpenURLSubmissionRunner {
+    private var active: (request: OpenURLPanel.Request, task: Task<Void, Never>)?
+
+    public var isActive: Bool { active != nil }
+
+    public init() {}
+
+    public func start(
+        _ request: OpenURLPanel.Request,
+        resolve: @escaping (URL) async -> PresentAnswer,
+        accept: @escaping (PresentAnswer, OpenURLPanel.Request) -> PresentPlan?,
+        needsClone: @escaping (SessionRoot) async -> Bool,
+        present: @escaping (PresentPlan, Bool, OpenURLPanel.Request) -> Void
+    ) {
+        active?.task.cancel()
+        let link = request.link
+        let task = Task { [weak self] in
+            defer {
+                if self?.active?.request == request {
+                    self?.active = nil
+                }
+            }
+            guard !Task.isCancelled, self?.active?.request == request else { return }
+            let answer = await resolve(link)
+            guard !Task.isCancelled, let self, self.active?.request == request else { return }
+            guard let plan = accept(answer, request) else { return }
+            let root = SessionRoot.repository(plan.repository)
+            let cloning = await needsClone(root)
+            guard !Task.isCancelled, self.active?.request == request else { return }
+            present(plan, cloning, request)
+        }
+        active = (request, task)
+    }
+
+    public func cancel(_ request: OpenURLPanel.Request) {
+        guard let current = active, current.request == request else { return }
+        current.task.cancel()
+        active = nil
+    }
+
+    public func cancelAll() {
+        active?.task.cancel()
+        active = nil
+    }
+}

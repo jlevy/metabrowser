@@ -3527,6 +3527,19 @@
     }
 
     const onOpenFullClick = () => {
+      const nativeHost = /** @type {Window & {
+       *   webkit?: {
+       *     messageHandlers?: {
+       *       metabrowserOpenEventLog?: { postMessage: (message: unknown) => void },
+       *     },
+       *   },
+       * }} */ (win);
+      const handler = nativeHost.webkit?.messageHandlers?.metabrowserOpenEventLog;
+      if (typeof handler?.postMessage === "function") {
+        closePanel();
+        handler.postMessage({});
+        return;
+      }
       void openFullLogsOverlay();
     };
     /** @param {Event} rawEvent */

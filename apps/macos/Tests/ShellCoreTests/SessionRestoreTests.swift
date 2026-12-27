@@ -229,6 +229,61 @@ import Testing
         let pages = SavedSession(windows: [SavedWindow(pages: (0..<10_000).map { savedPage("/r\($0)") }, selected: 0, frame: nil)])
         #expect(pages.limited(to: .standard).windows[0].pages.count == RestoreBudget.standard.pages)
     }
+
+    /// Cached mirror windows share the unchanged `SavedPage.root: String` wire schema with
+    /// local folders, bypass filesystem `RootAdmission`, and drop evicted repositories
+    /// cleanly so launch never triggers unasked cold clones.
+    @Test func cachedMirrorWindowsPersistWithUnchangedWireFormatAndSkipEvictedCaches() throws {
+        let cached = URL(string: "https://github.com/octo/cached")!
+        let evicted = URL(string: "https://github.com/octo/evicted")!
+        let prPage = try #require(PageAddress(reference: "/pull/42?tab=files"))
+        let session = SavedSession(
+            windows: [
+                SavedWindow(pages: [savedPage(evicted.absoluteString, .view(of: "README.md"))], selected: 0, frame: nil),
+                SavedWindow(pages: [savedPage(cached.absoluteString, prPage)], selected: 0, frame: "0 0 900 700 0 0 1512 949 "),
+                SavedWindow(pages: [savedPage("/wrk/app", .view(of: "notes.md"))], selected: 0, frame: nil),
+            ],
+            background: [
+                savedPage(evicted.absoluteString, nil),
+                savedPage("https://github.com/octo/cached/pull/99", nil),  // non-canonical: must be rejected
+            ])
+
+        // Wire format keeps `root` as a plain string compatible across dev and release builds.
+        let encoded = try JSONEncoder().encode(session)
+        let jsonObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let encodedWindows = try #require(jsonObject["windows"] as? [[String: Any]])
+        let tabs = try #require(encodedWindows[1]["tabs"] as? [[String: Any]])
+        #expect(tabs[0]["root"] as? String == cached.absoluteString)
+        #expect(tabs[0]["page"] as? String == "/pull/42?tab=files")
+        #expect(try JSONDecoder().decode(SavedSession.self, from: encoded) == session)
+
+        #expect(session.repositoryURLs == [evicted, cached])
+
+        var localChecks: [String] = []
+        let admitted = session.admitted(
+            local: { root in
+                localChecks.append(root)
+                return root == "/wrk/app" ? .open(root) : .invalid
+            },
+            cachedRepositories: [cached])
+
+        // Canonical repository URLs never reach filesystem admission.
+        #expect(!localChecks.contains(cached.absoluteString))
+        #expect(!localChecks.contains(evicted.absoluteString))
+        #expect(localChecks.contains("/wrk/app"))
+        #expect(admitted.deferred.isEmpty)
+        #expect(admitted.session == SavedSession(
+            windows: [
+                SavedWindow(pages: [savedPage(cached.absoluteString, prPage)], selected: 0, frame: "0 0 900 700 0 0 1512 949 "),
+                SavedWindow(pages: [savedPage("/wrk/app", .view(of: "notes.md"))], selected: 0, frame: nil),
+            ],
+            background: []))
+
+        var queue = RestoreQueue(admitted.session, isProtected: admitted.deferred.contains)
+        #expect(queue.next() == cached.absoluteString)
+        #expect(queue.next() == "/wrk/app")
+        #expect(queue.next() == nil)
+    }
 }
 
 @Suite struct SessionStoreTests {
