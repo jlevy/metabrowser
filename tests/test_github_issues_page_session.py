@@ -899,6 +899,158 @@ const settle = async (turns = 16) => {
   assert.equal(emptyText, "Issues are disabled for this repository.");
 
   pageHandle.dispose();
+
+  // Transitioning from a filtered /issues?q=... view into issuesDisabled must clear
+  // stale "0 matching issues" text from .view-header-line without refiring GET /issues (B2).
+  const page2 = await openPage();
+  const filteredGets = [];
+  let disableOnNextPanelGet = false;
+  page2.serve(async (url, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "GET" && url.startsWith("/api/plugin/github/issues")) {
+      filteredGets.push(url);
+      const parsed = new URL(url, "http://localhost");
+      const q = parsed.searchParams.get("q") ?? "";
+      if (q) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => '"e-filtered"' },
+          json: async () => ({
+            state: "current",
+            reason: null,
+            source: "https://github.com/octo/demo",
+            has_issues_enabled: true,
+            list: "open",
+            refreshing: false,
+            last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+            total: 1,
+            matched: 0,
+            repository_total: 1,
+            filter_totals: { open: 1, closed: 0, all: 1 },
+            facets: {},
+            catalog_fetched: 1,
+            backfill_capped: false,
+            complete: true,
+            generation: "1:1",
+            limit: 100,
+            next_after: null,
+            rows: [],
+          }),
+        };
+      }
+      if (disableOnNextPanelGet) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({
+            state: "absent",
+            reason: "issues_disabled",
+            source: "https://github.com/octo/demo",
+            has_issues_enabled: false,
+            list: "open",
+            refreshing: false,
+            rows: [],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"e-open"' },
+        json: async () => ({
+          state: "current",
+          reason: null,
+          source: "https://github.com/octo/demo",
+          has_issues_enabled: true,
+          list: "open",
+          refreshing: false,
+          last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+          total: 1,
+          matched: 1,
+          repository_total: 1,
+          filter_totals: { open: 1, closed: 0, all: 1 },
+          facets: {},
+          catalog_fetched: 1,
+          backfill_capped: false,
+          complete: true,
+          generation: "1:1",
+          limit: 100,
+          next_after: null,
+          rows: [],
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({}),
+    };
+  });
+
+  const panelHost2 = page2.doc.createElement("div");
+  let panelHandle2 = null;
+  panelHandle2 = page2.panelMod.mountIssuesPanel(
+    panelHost2,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: true,
+        checkout: false,
+        toolbar: page2.doc.createElement("div"),
+        metadata: page2.doc.createElement("div"),
+        operationalStatus: null,
+        refreshParts: null,
+        scrollRoot: panelHost2,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {
+          panelHandle2?.dispose();
+        },
+      },
+    },
+    page2.sandbox.metabrowser,
+  );
+  await settle();
+
+  page2.sandbox.location.search = "?q=zzzz_no_match";
+  page2.sandbox.location.href = "http://localhost/issues?q=zzzz_no_match";
+  const pageHost2 = page2.doc.createElement("div");
+  page2.doc.body.appendChild(pageHost2);
+  const pageHandle2 = page2.pageMod.mountIssuesPage(pageHost2, {}, page2.sandbox.metabrowser);
+  await settle();
+
+  const headerLine2 = collectByClass(pageHost2, "view-header-line")[0];
+  assert.ok(headerLine2, "expected .view-header-line in /issues header frame");
+  assert.equal(headerLine2.textContent, "0 matching issues");
+
+  const getsBeforeDisable = filteredGets.length;
+  disableOnNextPanelGet = true;
+  panelHandle2.setFilter("closed");
+  await settle();
+
+  assert.equal(
+    filteredGets.length,
+    getsBeforeDisable + 1,
+    `expected 1 panel GET and no /issues refetch after issuesDisabled, got ${filteredGets.length - getsBeforeDisable}`,
+  );
+  assert.equal(
+    collectByClass(pageHost2, "github-list-empty-text")[0]?.textContent ?? "",
+    "Issues are disabled for this repository.",
+  );
+  assert.equal(
+    headerLine2.textContent,
+    "",
+    "transitioning from filtered /issues?q=... into issuesDisabled must clear stale header line",
+  );
+  assert.equal(headerLine2.childNodes.length, 0);
+
+  pageHandle2.dispose();
   process.stdout.write("OK\n");
 })().catch((e) => {
   console.error(e);

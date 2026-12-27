@@ -1012,7 +1012,10 @@ export function mountListToolbar(host, options) {
     searchTimer = setTimeout(flushSearch, SEARCH_DEBOUNCE_MS);
   });
   searchInput.addEventListener("keydown", (event) => {
-    if (stopped || disposed || event.altKey || event.ctrlKey || event.metaKey) {
+    if (stopped || disposed) {
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
     if (event.key === "Enter") {

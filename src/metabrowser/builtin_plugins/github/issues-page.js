@@ -810,6 +810,19 @@ export function mountIssuesPage(container, _ctx, mb) {
         advisoryEl.textContent = "";
         advisoryEl.hidden = true;
         shell.syncLoadMore(false, false);
+        if (headerFrame !== null) {
+          const line = {
+            entity: /** @type {const} */ ("issue"),
+            count: null,
+            refreshing: false,
+            replacing: false,
+          };
+          const lineKey = JSON.stringify(line);
+          if (lineKey !== lastHeaderLineKey) {
+            lastHeaderLineKey = lineKey;
+            renderListHeaderLine(headerFrame.slots.line, line, mb, doc);
+          }
+        }
         filterTabs?.sync(pageQuery.state, null);
         toolbar.sync(pageQuery);
       }
