@@ -4,14 +4,57 @@
 
 **Author:** Engineering design review (LLM-assisted)
 
-**Status:** Complete.
-Findings and design recommendations are open; no production code has been changed yet.
+**Status:** Complete (point-in-time full audit at `a7c9323e7`, reconciled for 48
+intervening commits through `8737b79` on `main`). Findings and design recommendations
+are open; no production code has been changed yet.
 
 **Reviewed head:** `a7c9323e7` on `main` (initially audited at `9be96cd39` and
 delta-reconciled across all 158 intervening commits through `a7c9323e7`, including the
 Pulse, Activity, Releases, Contributors, `/api/updates`, standalone `/pulls`, FTS5
 catalog search, `REFRESH_OUTCOME_POLICIES` parity gate, and explicit Git sources
 changes).
+
+**Reconciliation note (`a7c9323e7` → `8737b79` on `main`):** Forty-eight commits landed
+on `main` between the full-audit snapshot (`a7c9323e7`) and this PR’s merge base
+(`8737b79`). Downstream implementation layers must cover the newly landed surfaces and
+respect these updated baselines and symbols:
+
+- **Newly landed Issues and PR Commits network surfaces (`#1200`–`#1220`):**
+  - *Issues backend and updates:* `issue_catalog.py`, `issue_list.py`,
+    `issue_list_refresh.py`, `issue_list_route.py`, `issue_record.py`, `issue_route.py`,
+    `issue_timeline.py`, `issue_prefetch.py`, `issue_freshness.py`, `issue_markdown.py`,
+    `issues.py`, and `IssuesUpdateSource` (`activity.py:4261`).
+  - *PR Commits backend:* `pull_commits.py`, `pull_commits_refresh.py`, and
+    `pull_commits_route.py`.
+  - *Frontend controllers:* `issues-panel.js` (no `online`/`offline` checks),
+    `issues-page.js` (no `online`/`offline` checks), `issue-page.js`,
+    `pull-commits-view.js` (no `online`/`offline` checks), and `conversation-view.js`
+    (no `online`/`offline` checks).
+    `#tree-content` (`src/metabrowser/server.py:2953-2958`) now holds **four** tab
+    containers (`#tab-files`, `#tab-git`, `#tab-pulls`, and `#tab-issues`).
+- **Intervening refactors that changed cited symbols or narrowed sub-issues:**
+  - PR `#1239` (`b9ddfc5f0`) removed `autoRefreshAttempted` from
+    `src/metabrowser/static/plugin-sdk-views.js` and replaced it with
+    `createStandingAsk()` (`plugin-sdk-views.js:6744`), and PR `#1235` (`8b2d7522f`)
+    added `armRevalidation()` (`plugin-sdk-views.js:5751`). Offline gating, visibility
+    pausing of active pollers, `withRequestDeadline`, reconnect latch clearing, and
+    Refresh health reporting remain open (`R32`).
+  - PR `#1237` (`05df6ab6b`) replaced shape-based targeted contributor detection with
+    explicit `selected: bool` validation (`contributors.py:268-296`), and PR `#1233`
+    (`c9d5739ae`) introduced unified `RefreshHold` / `snapshot_verdict()`
+    (`repository_snapshot.py:205-235`) and `state="held"` in
+    `GithubActivityUpdateSource` (`activity.py:4192-4195`); cold failed stamps still
+    emit `state="failed"` and bypass `/api/updates` memoization at
+    `updates/routes.py:585` (`R34`).
+  - PR `#1236` (`19312d51b`) isolated provider stores per format
+    (`sources/<slug>/provider/<format-id>/`, seeded by `provider_seed.py`) and PR
+    `#1200` bumped `CATALOG_SCHEMA` to `9`; `catalog_search` still silently returns
+    empty on `version < 6` or SQLite/schema errors (`R35`).
+- **Updated baselines at `8737b79`:** `devtools/check_startup_scripts.py` reports
+  223,600 of 225,791 bytes (**2,191 bytes under budget**, vs.
+  3,448 bytes at `a7c9323e7`); `tests/test_github_drawn_from_disk.py:ELEMENTS` has
+  **34** entries (up from 23); `REFRESH_FAILURE_OUTCOMES` (`pull_record.py:1213-1215`)
+  defines **25** codes (up from 24); `CATALOG_SCHEMA` is **9** (up from 8).
 
 **Scope:** End-to-end audit of Metabrowser’s online fetching and prefetching, offline
 and degraded-network resilience, cloud-mirror local usability, connectivity
@@ -37,8 +80,9 @@ budgeting, recovery, observability, and fault-testing layers are not.** Warm mir
 opens read disk with zero network, `GET` routes serve cached JSON, WAL SQLite (now with
 read-only FTS5 offline PR search), and bare Git objects atomically, every browser
 library and font is vendored locally, and `tests/test_github_drawn_from_disk.py` proves
-that 23 pull-request, Pulls-tab, and stack-page elements render from disk with every
-outbound socket refused.
+that 34 pull-request, Pulls-tab, Issues, and stack-page elements (`ELEMENTS` at
+`8737b79`, up from 23 at `a7c9323e7`) render from disk with every outbound socket
+refused.
 
 Despite that strong storage base, real offline, low-bandwidth, and flaky-API sessions
 fail in predictable ways, and online prefetching leaves substantial instant-transition
@@ -49,21 +93,25 @@ headroom unused:
    with a macOS control-host check (`captive.apple.com`) to separate “machine offline”
    from “GitHub unreachable.”
    Nothing consults it to gate new work.
-   Fourteen separate subsystems (`StoreSession`, `CheckoutStore`, `ServedPull`,
+   Fifteen pre-Issues subsystems (`StoreSession`, `CheckoutStore`, `ServedPull`,
    `ListProbe`, `pull_list_refresh`, `pull_status_scan`, `pull_cores`, `pull_prefetch`,
-   `pull_timeline`, `pull_stacks`, `pull_labels`, and the newly landed `repo_metadata`,
-   `activity`, `releases`, and `contributors` refreshers) independently spawn doomed
-   `git` and `gh` processes, wedge `StoreTurn` and `NetworkSlots` for 30 to 300 seconds,
-   and recover on incompatible 60 s to 60 min timers (some of which freeze across macOS
-   sleep because they use `time.monotonic()`).
+   `pull_timeline`, `pull_stacks`, `pull_labels`, `repo_metadata`, `activity`,
+   `releases`, and `contributors`) plus the newly landed Issues and PR Commits
+   refreshers (`issue_list_refresh`, `issue_prefetch`, `issue_timeline`, `issues`, and
+   `pull_commits_refresh`) independently spawn doomed `git` and `gh` processes, wedge
+   `StoreTurn` and `NetworkSlots` for 30 to 300 seconds, and recover on incompatible 60
+   s to 60 min timers (some of which freeze across macOS sleep because they use
+   `time.monotonic()`).
 2. **The client conflates two distinct connectivity planes.** Local server reachability
    (Plane A: browser to `metab`, over loopback or an SSH tunnel) and upstream
    reachability (Plane B: `metab` to Git origin and GitHub) are collapsed into
    `navigator.onLine`. Going offline stops local comparison warming in `pulls-panel.js`,
    while `stack-page.js`, `pull-stacks.js`, `pull-files-tree.js`, `source-freshness.js`,
    standalone `pulls-page.js`, all 9 shared Pulse/Activity/Releases/Contributors
-   projections in `plugin-sdk-views.js`, and five paths in `pull-page.js` continue
-   firing upstream refresh requests or ignore offline/visibility transitions altogether.
+   projections in `plugin-sdk-views.js`, five paths in `pull-page.js`, and the newly
+   landed Issues and PR Commits frontends (`issues-panel.js`, `issues-page.js`,
+   `pull-commits-view.js`, and `conversation-view.js`) continue firing upstream refresh
+   requests or ignore offline/visibility transitions altogether.
 3. **Online aggressiveness is artificially throttled by mis-scoped budgets, unscheduled
    lanes, and missing HTTP caching.** `gh_budget.py` sums GitHub’s two separate
    5,000/hour quotas (REST `core` and GraphQL) into a single `AUTOMATIC_CORE_PER_HOUR`
@@ -77,14 +125,15 @@ headroom unused:
    data, and prefetched PR records skip operational checks (`PullChecks`) and timelines
    (`pull-timeline`).
 4. **Several concrete bugs break offline and transient-failure UX today.** A failed
-   `/api/tree` deletes all three navigation tab containers (`#tree-content` in
-   `app.js:1102-1109`); `gh_account()`—even after `307b54f75` added online
-   coalescing—still double-spawns `gh` offline and swallows `network_error` before
-   populating `_VERIFIED_ACCOUNTS` (`gh.py:1346-1384`); `_fetch_atomically` runs a
-   second unbounded `git remote prune` on every fetch error (`cache/update.py:303-339`);
-   `pull_prefetch.py` `_STOPS` misses the newly introduced `"failed:github_unavailable"`
-   outcome (`pull_prefetch.py:497-507`); `stack-page.js` renders a blank body offline
-   and loops non-`202` member failures indefinitely; `POST /api/source/link` and
+   `/api/tree` deletes all four navigation tab containers (`#tree-content` in
+   `app.js:1102-1109`; three at `a7c9323e7`, four including `#tab-issues` at `8737b79`);
+   `gh_account()`—even after `307b54f75` added online coalescing—still double-spawns
+   `gh` offline and swallows `network_error` before populating `_VERIFIED_ACCOUNTS`
+   (`gh.py:1346-1384`); `_fetch_atomically` runs a second unbounded `git remote prune`
+   on every fetch error (`cache/update.py:303-339`); `pull_prefetch.py` `_STOPS` misses
+   the newly introduced `"failed:github_unavailable"` outcome
+   (`pull_prefetch.py:497-507`); `stack-page.js` renders a blank body offline and loops
+   non-`202` member failures indefinitely; `POST /api/source/link` and
    `SourceLink.swift` report offline fetch failures as `404`; `plugin-sdk.js`
    permanently poisons failed plugin loads; and a cold failed
    `GithubActivityUpdateSource` disables route memoization on every `/api/updates` poll
@@ -93,9 +142,10 @@ headroom unused:
    (`refresh-plan.js`) tracks only winner-take-all timing strings from two
    `provideTooltip` call sites in `pulls-panel.js` and drops every connectivity,
    failure, rate-limit, setup, SSE, projection, and probe signal.
-   Because the eager startup-script gate sits **3,448 bytes under budget** (222,343 of
-   225,791 bytes at `a7c9323e7`), the unified health model belongs in `shell-tools`
-   backed by a memory-only, ETag-validated health summary from the server.
+   Because the eager startup-script gate sits **2,191 bytes under budget** (223,600 of
+   225,791 bytes at `8737b79`; 3,448 bytes at `a7c9323e7`), the unified health model
+   belongs in `shell-tools` backed by a memory-only, ETag-validated health summary from
+   the server.
 6. **No lightweight, systematic online/offline simulation harness exists.** While
    `test_github_drawn_from_disk.py` verifies static cold-cache reads with sockets
    blocked, no fast, deterministic fault-injection seam lets an agent simulate dynamic
@@ -128,7 +178,7 @@ always operates across two independent connectivity planes.**
 | Plane | Path | What Depends on It | How Loss Is Detected |
 | --- | --- | --- | --- |
 | **Plane A (Local / Server)** | Browser ↔ `metab` (`127.0.0.1` loopback or `metab --remote` SSH tunnel) | Reading files, trees, local Git history, cached mirrors, cached PRs, Pulse/Activity caches, KPress renders, SSE live updates | HTTP fetch transport failures and timeouts; SSE `/api/events` errors and heartbeat watchdog. Never `navigator.onLine` alone (`metab --remote` tunnels to `127.0.0.1`). |
-| **Plane B (Upstream)** | `metab` ↔ Git origin and GitHub API (`git`, `gh`) and browser ↔ `avatars.githubusercontent.com` | Mirror refreshes, checkout origin acquisition, PR/catalog/check/stack/timeline/Pulse/Activity/Releases/Contributors refreshes, uncached PR opens, avatars | `network_cause` transport classification and TCP/DNS + control-host probe, `gh_budget` holds, `gh` auth status, macOS `NWPathMonitor`, and `navigator.onLine === false` as an immediate browser hint. |
+| **Plane B (Upstream)** | `metab` ↔ Git origin and GitHub API (`git`, `gh`) and browser ↔ `avatars.githubusercontent.com` | Mirror refreshes, checkout origin acquisition, PR/catalog/check/stack/timeline/Issues/PR Commits/Pulse/Activity/Releases/Contributors refreshes, uncached PR or issue opens, avatars | `network_cause` transport classification and TCP/DNS plus control-host probe, `gh_budget` holds, `gh` auth status, co-located macOS `NWPathMonitor`, and `navigator.onLine === false` as an advisory browser-local hint only (never authoritative for server Plane B state under `metab --remote` or false-negative adapters). |
 
 **Core invariant:** When Plane A is up and Plane B is down (the standard airplane or
 dropped-Wi-Fi cloud-mirror case), *every local read, diff, search, render, and local
@@ -170,18 +220,21 @@ to a single cheap recovery canary.
 ### GitHub Plugin Backend and `/api/updates` (`builtin_plugins/github/`, `updates/`)
 
 - **Disk-backed reads and WAL/FTS5:** Every `GET` route serves local JSON, WAL SQLite
-  (schema v8 with FTS5 `pulls_fts`, `repo_ops` table, and `ProviderBlobStore`), or Git
-  store data atomically.
+  (`CATALOG_SCHEMA = 9` with FTS5 `pulls_fts`, `issues`, `repo_ops`,
+  `ProviderBlobStore`, and per-format provider stores
+  `sources/<slug>/provider/<format-id>/` seeded via `provider_seed.py` as of `#1200` and
+  `#1236`; schema v8 at `a7c9323e7`), or Git store data atomically.
   `GET /api/plugin/github/pulls?q=...` is 100% read-only offline (verified under
   `chmod 0o500` in `tests/test_github_pull_catalog_fts.py`). Only
   `POST /api/plugin/github/pull-timeline` still runs blocking GraphQL inside an HTTP
   handler under its own `asyncio.Lock` outside `RefreshCoordinator`.
-- **Canonical outcome parity gate:** `pull_record.py:842-873` defines
-  `REFRESH_FAILURE_OUTCOMES` (24 codes, including `"github_unavailable"` and
-  `"not_github"`), unified via `gh_lists.refresh_outcome_for_error()`.
-  `tests/test_refresh_outcome_parity.py` enforces exact set equality between Python
-  `REFRESH_FAILURE_OUTCOMES` and JS `window.metabrowser.REFRESH_OUTCOME_POLICIES`
-  (`static/plugin-sdk-views.js:5847+`) and bans local outcome sets in shipped JS.
+- **Canonical outcome parity gate:** `pull_record.py:1213-1215` defines
+  `REFRESH_FAILURE_OUTCOMES` (25 codes at `8737b79`, up from 24 at `a7c9323e7`,
+  including `"github_unavailable"` and `"not_github"`), unified via
+  `gh_lists.refresh_outcome_for_error()`. `tests/test_refresh_outcome_parity.py`
+  enforces exact set equality between Python `REFRESH_FAILURE_OUTCOMES` and JS
+  `window.metabrowser.REFRESH_OUTCOME_POLICIES` (`static/plugin-sdk-views.js`) and bans
+  local outcome sets in shipped JS.
 - **Budgeting and prefetching:** `gh_budget.py` enforces `BACKGROUND_FLOOR`, a combined
   rolling-hour `AUTOMATIC_CORE_PER_HOUR`, and a speculative sub-share
   `SPECULATIVE_CORE_PER_HOUR`. `pull_prefetch.py` processes local Git file lists in
@@ -194,9 +247,21 @@ to a single cheap recovery canary.
   `repo_ops` with `reuse_verified_account()` (`ACCOUNT_VERIFY_TTL_S`), per-page ETags,
   and last-known-good preservation, while `/api/updates` composes strictly offline from
   local Git and WAL SQLite.
-  However, failure holds are 180–300 s with no `reconnect` fast-path, rate holds do not
-  bridge between sibling Pulse surfaces across restarts, and cold failed
-  `github-activity` disables `/api/updates` memoization.
+  PR `#1233` added unified `RefreshHold` / `snapshot_verdict()`
+  (`repository_snapshot.py:205-235`) and `state="held"` in `GithubActivityUpdateSource`,
+  and PR `#1237` added explicit `selected: bool` validation in
+  `contributors.py:268-296`. However, failure holds are 180–300 s with no `reconnect`
+  fast-path, rate holds do not bridge between sibling Pulse surfaces across restarts,
+  and cold failed `github-activity` still hits `state="failed"` and disables
+  `/api/updates` memoization (`updates/routes.py:585`).
+- **Issues and PR Commits surfaces (`#1200`–`#1220`, landed after `a7c9323e7`):**
+  `issue_catalog.py`, `issue_list.py`, `issue_list_refresh.py`, `issue_list_route.py`,
+  `issue_record.py`, `issue_route.py`, `issue_timeline.py`, `issue_prefetch.py`,
+  `issue_freshness.py`, `issue_markdown.py`, `issues.py`, `IssuesUpdateSource`
+  (`activity.py:4261`), and `pull_commits.py` / `pull_commits_refresh.py` /
+  `pull_commits_route.py` extend the same disk-backed WAL and refresh architecture and
+  require identical `ConnectivityCoordinator` gating, rate-hold sharing, and offline
+  resilience in downstream Stack #1245 layers.
 
 ### Browser Shell and Live Delivery (`static/`, `events_route.py`, `sse.py`, `file_watches.py`)
 
@@ -233,12 +298,15 @@ to a single cheap recovery canary.
   Docs comparison reuse, `documentRendered`, and news-only breathing landed, while the
   unified keyed read keep, SSE push invalidation, tiered `pulls-prefetch`, and
   `stack-page.js` parity remain open.
-- **Offline gaps:** `pulls-panel.js`, `pull-page.js`, and `stack-page.js` listen to
-  `online`/`offline`, but `stack-page.js`, `pull-stacks.js`, `pull-files-tree.js`,
-  standalone `pulls-page.js`, all 9 shared projections in `plugin-sdk-views.js`, and
-  several `pull-page.js` paths still fire upstream requests offline or hold permanent
-  failure latches across reconnect (`autoRefreshAttempted`, `selectedFetchRequested`,
-  `comparisonAttempted`, `docsFor`, `commitTimeline.settled`).
+- **Offline gaps:** `pulls-panel.js`, `pull-page.js`, `stack-page.js`, and
+  `issue-page.js` listen to `online`/`offline`, but `stack-page.js`, `pull-stacks.js`,
+  `pull-files-tree.js`, standalone `pulls-page.js`, all 9 shared projections in
+  `plugin-sdk-views.js`, several `pull-page.js` paths, and the newly landed
+  `issues-panel.js`, `issues-page.js`, `pull-commits-view.js`, and
+  `conversation-view.js` still fire upstream requests offline or hold failure latches
+  across reconnect (`createStandingAsk()`—which replaced `autoRefreshAttempted` in
+  `#1239`—plus `selectedFetchRequested`, `comparisonAttempted`, `docsFor`, and
+  `commitTimeline.settled`).
 
 ### CLI, Server HTTP Caching, and Native macOS App (`cli/`, `server.py`, `apps/macos/`)
 
@@ -293,10 +361,11 @@ fixes that do not require these shifts are catalogued in
 
 ### A1: Unified Two-Plane Connectivity Coordinator and Circuit Breaker
 
-**Problem:** Fourteen server subsystems and nine+ browser controllers/projections
-independently discover network loss, wait out full subprocess timeouts, and sit in
-mismatched static holds (60 s to 60 min) that pause during macOS sleep
-(`time.monotonic()`) and never wake together when connectivity returns.
+**Problem:** Server subsystems (the 15 pre-Issues refreshers plus the 5 Issues and PR
+Commits refreshers) and nine+ browser controllers/projections independently discover
+network loss, wait out full subprocess timeouts, and sit in mismatched static holds (60
+s to 60 min) that pause during macOS sleep (`time.monotonic()`) and never wake together
+when connectivity returns.
 
 **Design:**
 
@@ -307,16 +376,26 @@ mismatched static holds (60 s to 60 min) that pause during macOS sleep
    - Maintain per-host state:
      `state: Literal["online", "degraded", "offline", "manual_offline"]`,
      `cause: NetworkCause | None`, `last_probe: ProbeResult | None`, `last_ok_at`,
-     `failing_since`, `consecutive_failures`, and `next_probe_at` tracked against
-     **wall-clock time** (`time.time()`, clamped against backward jumps) plus a
-     sleep-wake drift detector (`abs(delta_wall - delta_monotonic) > WAKE_DRIFT_S`).
+     `failing_since`, `consecutive_failures`, and `next_probe_at` tracked against a
+     **sleep-aware monotonic clock** (`time.clock_gettime(time.CLOCK_MONOTONIC)` on
+     macOS/Darwin, which uses `mach_continuous_time()` and advances across sleep without
+     NTP jumps; `time.CLOCK_BOOTTIME` on Linux; falling back to clamped wall-clock time
+     only where unsupported) plus a **strictly directional** sleep-wake drift detector
+     comparing the sleep-aware continuous clock against the uptime clock
+     (`(delta_continuous - delta_uptime) > WAKE_DRIFT_S`, e.g., `CLOCK_MONOTONIC` vs.
+     `time.monotonic()`/`CLOCK_UPTIME_RAW` on macOS, or `CLOCK_BOOTTIME` vs.
+     `CLOCK_MONOTONIC` on Linux; on wall-clock fallback, strictly positive
+     `(delta_wall - delta_monotonic) > WAKE_DRIFT_S`, never `abs(...)`, so backward NTP
+     or manual clock steps cannot falsely clear failure holds during an active outage).
    - **Circuit-breaker rule:**
      - Any transport success from `git` or `gh` immediately transitions the host to
        `online`, clears negative probes, resets consecutive failures, and fires a
        wake-up callback to `StoreSession`, `CheckoutStore`, `ServedPull`, `ListProbe`,
        `pull_status_scan`, `pull_cores`, `pull_prefetch`, `pull_stacks`, `pull_labels`,
-       `repo_metadata`, `activity`, `releases`, and `contributors` (with small ±15%
-       jitter so multiple open servers do not stampede GitHub after laptop wake).
+       `repo_metadata`, `activity`, `releases`, `contributors`, and the newly landed
+       Issues and PR Commits refreshers (`issue_list_refresh`, `issue_prefetch`,
+       `issue_timeline`, `issues`, and `pull_commits_refresh`), with small ±15% jitter
+       so multiple open servers do not stampede GitHub after laptop wake.
      - Any `TRANSPORT_CAUSES` failure reports `(host, cause)` and triggers at most one
        coalesced `network_cause.probe()`. If the probe fails (especially with
        `control.reachable == False`), state becomes `offline`; if only one call failed
@@ -325,22 +404,43 @@ mismatched static holds (60 s to 60 min) that pause during macOS sleep
        without spawning `git` or `gh` or occupying `StoreTurn`/`NetworkSlots`. A single
        lightweight TCP/DNS **half-open canary** probes on bounded backoff while a page
        is visible (e.g., 5 s → 10 s → 20 s → 30 s cap, tuned by measurement).
-     - **Explicit reader actions (`retry=True`, Refresh click)** always bypass the
-       breaker; if they succeed, they immediately heal every subsystem.
-   - **External reachability hint route (`POST /api/source/connectivity`):** Allows the
-     macOS app’s `NWPathMonitor` / wake observer and browser `online`/`offline`
-     listeners to push immediate reachability transitions into the server, triggering an
-     instant canary probe on `offline → online` or pausing speculative work immediately
-     on `online → offline`.
+     - **Explicit reader actions (`retry=True`, Refresh click while automatically
+       `offline`)** bypass an automatic outage breaker; if they succeed, they
+       immediately heal every subsystem.
+       (In `manual_offline`, ordinary Refresh runs local rereads only—see below.)
+   - **External reachability hint route (`POST /api/source/connectivity`):**
+     - **Browser `online`/`offline` hints are strictly advisory:** they must **never**
+       directly transition server Plane B state to `offline` or pause server-side Plane
+       B work. On `metab --remote` SSH tunnels (where browser and server run on different
+       hosts) or when `navigator.onLine` reports a false negative on VPNs or virtual
+       adapters, trusting a client `offline` hint would falsely trip the server’s Plane
+       B circuit breaker for all tabs and sessions.
+       Instead, browser hints act solely as a coalesced trigger for a bounded
+       server-side `network_cause.probe()` (for example, prompting an immediate canary
+       probe on `offline → online` or scheduling a server verification probe on
+       `online → offline`).
+     - **Verified co-located OS hints:** Only a server-side probe or transport failure,
+       an explicit user `--offline` / `manual_offline` toggle, or a verified local OS
+       `NWPathMonitor` / wake signal from a co-located native macOS app (`apps/macos/`)
+       may directly pause server-side Plane B speculative work.
+     - **Origin and CSRF checks:** Because this route sits under `/api/*`,
+       `_HostValidationMiddleware` (`src/metabrowser/server.py:943-1051`) enforces
+       same-origin proof and `Content-Type: application/json` checks for browser
+       callers, while co-located native macOS app posts (sending
+       `Content-Type: application/json` with no `Origin` or `Sec-Fetch-Site` header,
+       matching `curl` and `metab --api`) remain accepted.
    - **Explicit offline mode (`--offline` / `METABROWSER_OFFLINE=1`):** Sets
      `state = "manual_offline"` for metered links, captive portals, or intentional
-     air-gapped work, skipping all background network work until disabled or explicitly
-     overridden by Force Refresh.
+     air-gapped work, guaranteeing zero upstream network traffic—including on ordinary
+     Refresh clicks, which run local Plane A rereads only—until the user explicitly
+     disables Work Offline (for example via the network status control) or invokes an
+     explicit Force Refresh / Go Online action.
 2. **Browser-side two-plane model (`ConnectivityHealth` in `shell-tools`):**
    - Track `planeA` (`ok | reconnecting | unreachable`, driven by SSE `/api/events`
      state, heartbeat watchdog, and HTTP transport failures) separately from `planeB`
-     (`online | degraded | offline | manual_offline`, driven by server health +
-     `navigator.onLine`).
+     (`online | degraded | offline | manual_offline`, driven by server health, with
+     `navigator.onLine === false` treated only as an advisory browser-local hint that
+     never overrides a healthy server-reported Plane B on `metab --remote`).
    - Keep **every local-only operation** (local file reads, cached PR reads, local Git
      diffs, `createComparisonWarmer`, `warmGuide`, `warmReveal`, `readRevealAhead`,
      cache-only `pulls-prefetch`, local `/api/updates`, offline FTS5 PR search) running
@@ -386,13 +486,25 @@ multi-page refreshes.
 4. **Add bounded transient retry for idempotent reads:**
    - Inside `gh_api` / `gh_graphql` (every call is read-only), retry `502`/`503`/`504`
      and `connection_reset` 1 to 2 times with short jittered backoff (e.g., 0.4 s, 1.2
-     s) within the job’s deadline, skipped immediately if `ConnectivityCoordinator` is
-     `offline`.
+     s) subject to three strict coordination rules with `ConnectivityCoordinator`,
+     `NetworkSlots`, and caller deadlines:
+     1. *Stay within the caller’s remaining deadline:* retries must never extend HTTP
+        handler waits past `STORE_PROBE_WAIT_S` or a job’s overall timeout budget, and
+        must abort before sleeping if the remaining budget cannot cover backoff plus the
+        next attempt.
+     2. *Re-check the circuit breaker before every retry attempt:* if another worker
+        trips `ConnectivityCoordinator` to `offline` or the user enables
+        `manual_offline` during backoff, abort remaining retries immediately without
+        spawning another `gh` subprocess.
+     3. *Report failure to `ConnectivityCoordinator` only once retries exhaust:* a
+        single recoverable 502/503 or connection reset must not trip the shared breaker
+        prematurely; if a retry succeeds, report success normally, and only record the
+        failure once the retry budget is spent.
    - Ensure every GitHub job routes `GhServerError` through
      `gh_lists.refresh_outcome_for_error()` → `"github_unavailable"`, and add
      `"failed:github_unavailable"` to `pull_prefetch.py` `_STOPS`.
-   - Add one fast jittered retry (~2 s) on transient `StoreSession` branch probes before
-     entering a failure hold.
+   - Add one fast jittered retry (~2 s, bounded by caller deadline and breaker checks)
+     on transient `StoreSession` branch probes before entering a failure hold.
 
 ### A3: Pre-Connect Bounds and Lock-Free Waits on Git Origin Transport
 
@@ -450,16 +562,48 @@ revisits and tab switches re-transfer immutable or already-fetched responses bec
    - Allow `pull_prefetch` to compute local `PullFileList` from already-cached store
      commits when offline (marking `base_from` honestly) instead of falling through to
      doomed GitHub REST calls.
-   - Add a bounded, disk-backed same-origin avatar cache route
-     (`/api/plugin/github/avatar`, keyed by validated `avatars.githubusercontent.com`
-     URL digest, capped by count and bytes under cache reclaim) to close the final
-     remaining gap in `tests/test_github_drawn_from_disk.py:GAPS`.
+   - **Offline avatars (client fallback first; strict security bounds if proxied):**
+     Rendering a deterministic client-side initial monogram or `personGlyph()` when
+     offline eliminates broken images and avoids adding a fourth outbound server HTTP
+     chokepoint. If a bounded, disk-backed same-origin avatar cache route
+     (`/api/plugin/github/avatar`, under cache reclaim) is later added to close the
+     final remaining gap in `tests/test_github_drawn_from_disk.py:GAPS`, it must enforce
+     all four of the following constraints before implementation:
+     1. *Catalog/record URL allowlist (no open proxy or cache-eviction abuse):* accept
+        only avatar URLs (keyed by opaque digest) already recorded in the local GitHub
+        catalog or PR/issue/contributor records—never arbitrary query-supplied URLs or
+        freeform size parameters.
+     2. *SSRF prevention:* restrict upstream requests strictly to
+        `https://avatars.githubusercontent.com`, disable unvalidated redirects
+        (`follow_redirects=False` or per-hop host and public-IP re-validation), and
+        enforce explicit connect/read timeouts and per-image byte caps.
+     3. *Same-origin XSS prevention:* enforce a strict raster-only MIME and magic-byte
+        allowlist (`image/png`, `image/jpeg`, `image/webp`, `image/gif`—explicitly
+        banning `image/svg+xml` and HTML) and serve responses with
+        `X-Content-Type-Options: nosniff` and
+        `Content-Security-Policy: default-src 'none'; sandbox`
+        (`raw_sandbox_csp(active_content=False)`).
+     4. *Explicit 4th outbound chokepoint:* wire the avatar HTTP fetcher as a declared
+        4th chokepoint sharing `gh`/system proxy and TLS settings, tracked under its own
+        `avatars.githubusercontent.com` host entry in `ConnectivityCoordinator`, and
+        intercepted by `A8`’s `FaultInjector`.
 2. **Fix HTTP caching on immutable and ETag-backed routes:**
    - Pinned Git revision content (`git/content_routes.py`) is immutable per
-     `(store_tag, commit_oid, blob_oid, build_tag)`: serve `git_revision_raw` raster
-     images with `immutable_headers` (matching filesystem `raw_file`) and give
-     `git_revision_file`, `git_revision_tree`, `git_revision_rollup`, and
-     `git_revision_kpress_render` build-scoped ETags (`etag_headers`).
+     `(store_tag, commit_oid, blob_oid, build_tag)`, but per
+     `src/metabrowser/http_caching.py:186-206` and filesystem `raw_file`
+     (`src/metabrowser/server.py:5587-5599`), `git_revision_raw` may emit
+     `immutable_headers(etag)` (`private, max-age=31536000, immutable`) **only** when
+     the request URL carries a verified `?v=<address_version>` token
+     (`http_caching.address_version(...)`) incorporating
+     `(store_tag, commit_oid, blob_oid, build_tag)` and the media type is
+     profile-independent (raster images), paired with
+     `raw_sandbox_csp(active_content=False)` on 200, 304, and range responses.
+     Never emit bare `immutable_headers` on unversioned `/api/raw?path=...` URLs:
+     unversioned requests, mismatched `?v=` tokens, and non-profile-independent media
+     types (such as SVG or HTML) must fall back to `etag_headers(etag)`
+     (`Cache-Control: no-cache`). Give `git_revision_file`, `git_revision_tree`,
+     `git_revision_rollup`, and `git_revision_kpress_render` build-scoped ETags
+     (`etag_headers`).
    - Add a content/mtime-scoped ETag to filesystem `/api/kpress/render`.
    - Switch GitHub plugin `GET` routes (`sidekick.py`) from `Cache-Control: no-store` +
      `ETag` to `etag_headers(etag)` (`Cache-Control: no-cache` + `ETag`), and add
@@ -505,8 +649,9 @@ loaders forever, and leave SSE streams, projections, and `POST` actions wedged.
    `loadStateGlyphs` with cooldown retries.
 3. **Connectivity- and visibility-aware projections and standalone routes:**
    - Wire `online`/`offline`, `visibilitychange`, `withRequestDeadline`, and
-     `autoRefreshAttempted` reset-on-reconnect into all 9 shared projections in
-     `static/plugin-sdk-views.js:6090-9520`.
+     `createStandingAsk().forget()` reset-on-reconnect (PR `#1239` replaced
+     `autoRefreshAttempted` with `createStandingAsk()`, and PR `#1235` added
+     `armRevalidation()`) into all 9 shared projections in `static/plugin-sdk-views.js`.
    - Attach full `online`/`offline`/`visibilitychange`/`pagehide`/`pageshow` lifecycle
      listeners to `createStandalonePullsSession` (`pulls-page.js:470-526`) and register
      it as `"page"` (with `provideTooltip`) so Refresh treats it as visible.
@@ -523,17 +668,20 @@ loaders forever, and leave SSE streams, projections, and `POST` actions wedged.
      `window` `online`, `visibilitychange`, and wall-clock sleep/wake jumps.
    - Reset all transient failure latches in `pull-page.js` and projections and resume
      paused pollers across `source-freshness.js`, `pulls-panel.js`, `pulls-page.js`,
-     `stack-page.js`, `pull-stacks.js`, `pull-files-tree.js`, `file-watches.js`, and
-     `catalog-feed.js` on reconnect.
+     `stack-page.js`, `pull-stacks.js`, `pull-files-tree.js`, `file-watches.js`,
+     `catalog-feed.js`, and the newly landed Issues and PR Commits frontends
+     (`issues-panel.js`, `issues-page.js`, `issue-page.js`, `pull-commits-view.js`, and
+     `conversation-view.js`) on reconnect.
 
-### A6: Unified Refresh Button Health Indicator (Green, Yellow, Offline) and Hover Details
+### A6: Unified Connectivity Health Indicator (Green, Yellow, Offline) and Hover Details
 
 This design fulfills the user’s observability requirement while respecting all
-repository gates: the eager startup-script budget (3,448 bytes of headroom at
-`a7c9323e7`), OKLCH status contrast rules (`tests/test_design_vocabulary.py`),
-`.icon-btn` primitive parity (`docs/design-system.md`),
-`tests/test_refresh_outcome_parity.py`, `tests/test_reader_messages.py`,
-`devtools/check_tooltips.py`, and `devtools/check_parity.py`.
+repository gates: the eager startup-script budget (2,191 bytes of headroom at `8737b79`;
+3,448 bytes at `a7c9323e7`), OKLCH status contrast rules
+(`tests/test_design_vocabulary.py`), `.icon-btn` primitive parity
+(`docs/design-system.md`), `tests/test_refresh_outcome_parity.py`,
+`tests/test_reader_messages.py`, `devtools/check_tooltips.py`, and
+`devtools/check_parity.py`.
 
 #### 1. Server Health Contract (Consumer-Agnostic Core + Provider Hook)
 
@@ -597,63 +745,87 @@ budget).
   - `source` (Plane B mirror or checkout origin store, mounted on working-tree checkouts
     with an origin store as well as pinned revisions),
   - `pulls` (`pulls-panel.js` and standalone `pulls-page.js`),
-  - `page` (registered directly by `pull-page.js`, `stack-page.js`, and folder
-    `pulse-view.js` / `activity-view.js` / `contributors-view.js` /
-    `repo-pulse-panel.js`).
-- **Precedence rules for the single button state:**
+  - `issues` (`issues-panel.js` and standalone `issues-page.js`),
+  - `page` (registered directly by `pull-page.js`, `issue-page.js`,
+    `pull-commits-view.js`, `stack-page.js`, and folder `pulse-view.js` /
+    `activity-view.js` / `contributors-view.js` / `repo-pulse-panel.js`).
+- **Precedence rules for the single indicator state:**
 
-| Button State | When Shown | Example Causes |
+| Indicator State | When Shown | Example Causes |
 | --- | --- | --- |
-| **Offline** | Plane A is `unreachable` **or** (view depends on Plane B and Plane B is `offline` / `manual_offline` / `navigator.onLine === false`) | Laptop offline while browsing a cloud mirror; SSH tunnel or local `metab` stopped; explicit Work Offline mode |
-| **Yellow (Degraded)** | Not Offline, and any active subsystem is `degraded` | GitHub 5xx (`github_unavailable`), single/intermittent transport error while other sites are reachable, GitHub rate-limit hold or `below_floor`/`self_ceiling`, `gh` signed out / missing scope, mirror or origin fetch failed while cached copy is served, probe failing, SSE reconnecting, file watch refused, inventory truncated, or partial stack/Pulse failure |
+| **Offline** | Plane A is `unreachable` **or** (view depends on Plane B and Plane B is `offline` / `manual_offline`, or `navigator.onLine === false` as a browser-local fallback on direct loopback sessions without overriding a healthy server-reported Plane B on `metab --remote`) | Laptop offline while browsing a cloud mirror; SSH tunnel or local `metab` stopped; explicit Work Offline mode (`manual_offline`) |
+| **Yellow (Degraded)** | Not Offline, and any active subsystem is `degraded` | GitHub 5xx (`github_unavailable`), single/intermittent transport error while other sites are reachable, GitHub rate-limit hold or `below_floor`/`self_ceiling`, `gh` signed out / missing scope, mirror or origin fetch failed while cached copy is served, probe failing, SSE reconnecting, file watch refused, inventory truncated, or partial stack/Pulse/Issues failure |
 | **Green (Online)** | Plane A `ok` and every active subsystem `online` | Mirror and GitHub fresh (or quiet background refresh running on fresh data); local folder live watcher healthy |
 
 *(Note: on a **plain local folder** with no remote origin, `navigator.onLine === false`
 keeps the indicator **Green** as long as Plane A and the local watcher are healthy,
 because plain folders have no Plane B dependency.)*
 
-#### 3. Visual Presentation, Accessibility, and Hover Tooltip
+#### 3. Visual Presentation, Accessibility, and Hover/Focus Details
 
-- **Preserve `.icon-btn` parity with the Settings gear:** Keep `#nav-refresh` borderless
-  with no resting fill (`styles.css:2257-2355`). Render a compact **status indicator
-  pip** (~6 px) anchored to the bottom-right corner of the icon (`position: relative`),
-  separated from the circular arrow by a `1.5 px` ring in `var(--sidebar-bg)`
-  (`var(--hover-bg)` on hover).
-  While a user-triggered refresh runs, keep the neutral grey spinner
-  (`docs/design-system.md`, “Progress Spinners Stay Neutral”).
-- **Non-color redundancy (WCAG + `forced-colors: active`):** Never communicate state by
-  color alone:
+- **Preserve `#nav-refresh`’s verb-only accessible name and `.icon-btn` contract (status
+  moves to `#nav-network-btn` in the implementation):**
+  `docs/design-system.md:1474, 1491` mandates that *“A label is the verb alone”* (*“a
+  circular arrow named Refresh”*), pinned by `tests/dom/refresh-plan-session.js`,
+  `tests/dom/key-reveal-session.js`, and `tests/test_pulls_nav.py`. Do **not** mutate
+  `#nav-refresh`’s `aria-label` from `"Refresh"` to `"Refresh (online)"`,
+  `"Refresh (degraded)"`, or `"Refresh (offline)"`. Keep `aria-label="Refresh"` intact
+  on `#nav-refresh` (placing supplemental status in `aria-description` if ever
+  co-located). In the implementation, connectivity status, rich status details, and
+  explicit Work Offline / Go Online controls move to a dedicated companion
+  `#nav-network-btn` `.icon-btn` beside `#nav-refresh` and the Settings gear, keeping
+  `#nav-refresh` borderless with no resting fill (`styles.css:2257-2355`) and keeping
+  its neutral grey spinner (`docs/design-system.md`, “Progress Spinners Stay Neutral”)
+  while a user-triggered refresh runs.
+  When rendering the status indicator pip (~6 px) on the companion control (or corner
+  anchor), separate it from the icon stroke by a `1.5 px` cutout ring in
+  `var(--sidebar-bg)` (`var(--hover-bg)` on hover).
+- **Non-color redundancy (WCAG and `forced-colors: active`):** Never communicate state
+  by color alone:
   - **Green (Online):** solid filled circle pip (`--status-success-dot`).
   - **Yellow (Degraded):** distinct warning shape (diamond or rounded triangle in
     `--status-warning`, with dark-theme OKLCH override verified to ≥3:1 against
     `--sidebar-bg`).
-  - **Offline (Plane B offline, local cache active):** hollow ring pip (`--muted` stroke
-    over `--sidebar-bg`)—calm, confirming local data is intact.
+  - **Offline (Plane B offline or `manual_offline`, local cache active):** hollow ring
+    pip (`--muted` stroke over `--sidebar-bg`)—calm, confirming local data is intact.
   - **Offline (Plane A server unreachable):** hollow slashed/crossed pip
     (`--status-error` stroke)—distinct from “browsing local mirror offline.”
-  - Set explicit `aria-label` (`"Refresh (online)"`, `"Refresh (degraded)"`,
-    `"Refresh (offline)"`) and full plain-text `aria-description`. Disable any pip
-    animation under `prefers-reduced-motion: reduce`.
-- **Click behavior when offline or degraded:** Never spin 240 ms and silently no-op
-  (`refresh-plan.js` + `pulls-panel.js`). Clicking `#nav-refresh` while Plane B is
-  offline runs a single explicit connectivity probe (plus local rereads if Plane A is
-  up): if connectivity returned, it immediately clears holds and refreshes everything;
-  if still offline, it updates the tooltip with the fresh check time.
-- **Structured hover details (compliant with `devtools/check_tooltips.py` and
-  `docs/design-system-messages.md`):** Switch `#nav-refresh` from single-newline
-  `data-tip-text` to `window.MetabrowserTooltip.show(html, button)` built on hover entry
-  (never resizing while visible, honoring “A Tooltip Holds Still”), using only
-  `.tip-name` and `.tip-detail` in plain reader vocabulary (no `SSE`, `cache`,
-  `HTTP 5xx`, `sha`, or route paths):
+  - Keep `#nav-refresh` at `aria-label="Refresh"`, give `#nav-network-btn` its own
+    explicit accessible label and full plain-text `aria-description`, and disable any
+    pip animation under `prefers-reduced-motion: reduce`.
+- **Click behavior reconciled with `A1` (`manual_offline` never probes on Refresh):**
+  - Never spin 240 ms and silently no-op (`refresh-plan.js` and `pulls-panel.js`).
+  - When Plane B is in **`manual_offline`** (`--offline` / `METABROWSER_OFFLINE=1` /
+    Work Offline), clicking `#nav-refresh` runs **local Plane A rereads only** (zero
+    network traffic, zero upstream probes), strictly honoring `A1`’s zero-network
+    guarantee. Leaving `manual_offline` or forcing an upstream check requires an explicit
+    user action—toggling Work Offline off in `#nav-network-btn` (or invoking an explicit
+    Force Refresh / Go Online action).
+  - When Plane B is automatically **`offline`** (detected outage, not `manual_offline`),
+    clicking `#nav-refresh` runs local Plane A rereads plus a single explicit upstream
+    connectivity probe: if connectivity returned, it immediately clears holds and
+    refreshes everything; if still offline, it updates the status details with the fresh
+    check time.
+- **Structured hover and focus details (compliant with `devtools/check_tooltips.py`,
+  `docs/design-system-messages.md`, and keyboard accessibility):** When rendering rich
+  details via `window.MetabrowserTooltip.show(html, button)` instead of single-newline
+  `data-tip-text`, build the content on entry without resizing while visible (honoring
+  “A Tooltip Holds Still”), bind **full keyboard parity alongside pointer hover**
+  (`focusin` as well as `mouseenter` to show; `focusout`, `mouseleave`, and `Escape` to
+  dismiss), and use only `.tip-name` and `.tip-detail` in plain reader vocabulary (no
+  `SSE`, `cache`, `HTTP 5xx`, `sha`, or route paths):
   - **Cloud mirror, online (green):** `.tip-name`: `Online · Up to date`; `.tip-detail`:
     `Last fetched 2 min ago` (plus active PR/Pulls GitHub CLI receipt line when
     applicable).
   - **Cloud mirror, degraded (yellow):** `.tip-name`: `Degraded · Using saved copy`;
     `.tip-detail`:
     `GitHub rate limit reached; next attempt at 2:05 PM. Last fetched 8 min ago.`
-  - **Cloud mirror, offline (offline):** `.tip-name`: `Offline · Browsing local mirror`;
-    `.tip-detail`:
+  - **Cloud mirror, offline (detected outage):** `.tip-name`:
+    `Offline · Browsing local mirror`; `.tip-detail`:
     `Last fetched 18 min ago. Saved files, history, and pull requests stay readable here. Select Refresh to check again.`
+  - **Cloud mirror, Work Offline (`manual_offline`):** `.tip-name`:
+    `Offline · Work Offline enabled`; `.tip-detail`:
+    `Saved files, history, and pull requests stay readable here. Turn off Work Offline to reconnect.`
   - **Repository folder, origin unreachable (yellow/offline):** `.tip-name`:
     `Offline · Local files active`; `.tip-detail`:
     `Working tree is live. Could not reach origin; last fetched 14 min ago.`
@@ -683,8 +855,9 @@ network.
      running servers, run `checkHealth()` on visible pages, and auto-retry `.failed`
      repository sessions whose `GitHubFailure.Kind == .network` (with a 2 s debounce,
      keeping `rechecksOnActivation == false` on ordinary focus switches).
-   - On `unsatisfied`: push `offline` hint immediately so running servers pause
-     speculative polling without burning battery or timeouts.
+   - On `unsatisfied`: push `offline` hint immediately to co-located local servers so
+     they pause speculative polling without burning battery or timeouts (never applying
+     a local host’s `NWPathMonitor` state to a remote SSH-tunneled server).
    - When `isConstrained` (macOS Low Data Mode), allow servers to dial down speculative
      prefetching while keeping interactive reads fast.
 2. **Persist cached mirror windows in `session.json`:** Extend `SavedPage` in
@@ -723,7 +896,7 @@ would be over-engineered, brittle, and slow in CI.
 
 **Design (Tight, Clean, Three-Layer In-Process Harness — Zero External Daemons):**
 
-Every external network interaction in Metabrowser already flows through **exactly three
+Every external network interaction in Metabrowser today flows through **exactly three
 narrow chokepoints**:
 
 1. `src/metabrowser/git/process.py` (`spawn_git_process` under `ACQUISITION_POLICY` for
@@ -732,6 +905,13 @@ narrow chokepoints**:
    `gh_active_account`), and
 3. `src/metabrowser/network_cause.py` (`probe()`, which already provides `PROBE_ENV`,
    `CONTROL_ENV`, and `remember_probe()`).
+
+*(Note: Using client-side initial-monogram fallback for offline avatars keeps the server
+strictly within these three chokepoints.
+If the optional `/api/plugin/github/avatar` disk proxy discussed in `A4` is ever
+implemented, its outbound HTTP fetcher must be declared as an explicit 4th chokepoint
+wired into both `ConnectivityCoordinator` and `FaultInjector` so no outbound socket can
+bypass the harness.)*
 
 A small, clean, strictly test-scoped harness builds directly on those three seams:
 
@@ -757,8 +937,11 @@ A small, clean, strictly test-scoped harness builds directly on those three seam
       `x-ratelimit-*` headers and HTTP 403/429.
     - `slow_bandwidth(delay_ms=...)`: bounded latency injection for low-bandwidth
       concurrency/priority testing.
-    - `sleep_wake(jump_s=3600)`: advances fake wall clock relative to monotonic clock
-      (proving macOS sleep/wake hold clearing in milliseconds).
+    - `sleep_wake(jump_s=3600)`: advances the fake sleep-aware monotonic
+      (`CLOCK_MONOTONIC` / `CLOCK_BOOTTIME`) or wall clock forward relative to the
+      uptime clock (`time.monotonic()` / `CLOCK_UPTIME_RAW`), proving directional macOS
+      sleep/wake hold clearing in milliseconds—paired with a negative wall-clock step
+      case proving backward NTP adjustments do not clear active holds.
   - Asserts hard invariants on every scenario: subprocess spawn counts (0 wasted `gh` or
     `git` spawns while circuit breaker is open), `StoreTurn` / `NetworkSlots` wait
     bounds, `GET /api/health` state transitions (`online → offline → online`,
@@ -785,19 +968,26 @@ A small, clean, strictly test-scoped harness builds directly on those three seam
 
 ## Focused Structural, Point-Fix, and Bug Findings
 
-Every finding below was verified directly in source at `a7c9323e7` and can be tracked as
-an individual bead.
+All 35 findings below (`R1`–`R35`: 2 Blocker, 25 High, 7 Medium, 1 Low) were verified
+directly in source at `a7c9323e7` (with inline `8737b79` reconciliation notes where
+intervening commits changed line numbers or symbols) and can be tracked as individual
+beads.
 
 ### Blocker
 
-#### R1 — `failTree` wipes all three navigation tab containers on any `/api/tree` failure
+#### R1 — `failTree` wipes all four navigation tab containers on any `/api/tree` failure
 
-- **Location:** `src/metabrowser/static/app.js:1102-1109` (`loadTree` → `failTree`)
+- **Location:** `src/metabrowser/static/app.js:1102-1109` (`loadTree` → `failTree`);
+  `src/metabrowser/server.py:2953-2958` (`#tree-content`, at `server.py:2853-2858` in
+  `a7c9323e7`)
 - **Mechanism:** `failTree` assigns
-  `document.getElementById("tree-content").innerHTML = ...`. In `server.py:2803-2810`,
-  `#tree-content` is the shared parent of `#tab-files`, `#tab-pulls`, and `#tab-git`. A
-  single transient `/api/tree` failure during Refresh or a tunnel drop permanently
-  deletes all three tab containers until full browser reload.
+  `document.getElementById("tree-content").innerHTML = ...`. In `server.py:2953-2958`,
+  `#tree-content` is the shared parent of all four tab containers—`#tab-files`,
+  `{git_container}` (`#tab-git`), `{pulls_container}` (`#tab-pulls`), and
+  `{issues_container}` (`#tab-issues`, landed after `a7c9323e7`; three containers at
+  `server.py:2853-2858` in `a7c9323e7`). A single transient `/api/tree` failure during
+  Refresh or a tunnel drop permanently deletes all four tab containers until full
+  browser reload.
 - **Fix:** Write failure UI only into `#tab-files` (matching `failGroupedTree` at
   `app.js:1546-1554`). When `reconcileMountedRoot === true`, keep existing rendered rows
   in place and report the failure through operational status and the Refresh health
@@ -894,9 +1084,14 @@ an individual bead.
   pause while the machine sleeps.
   A failure hold or 1-hour `CheckoutStore` backoff entered before closing the laptop
   remains active hours later after waking on working Wi-Fi.
-- **Fix:** Track retry deadlines against wall-clock time (clamped against backward
-  jumps) and detect wall-vs-monotonic wake drift (>30 s) to clear transient holds
-  immediately on wake.
+- **Fix:** Track retry and backoff deadlines with a sleep-aware monotonic clock
+  (`time.clock_gettime(time.CLOCK_MONOTONIC)` on macOS/Darwin, which uses
+  `mach_continuous_time()`, and `time.CLOCK_BOOTTIME` on Linux; falling back to clamped
+  wall-clock time only where unsupported) and detect wake **strictly directionally** via
+  `(delta_continuous - delta_uptime) > WAKE_DRIFT_S` (or strictly positive
+  `(delta_wall - delta_monotonic) > WAKE_DRIFT_S` on fallback, never `abs(...)`) so
+  laptop wake clears transient holds immediately without letting backward NTP steps
+  clear holds during an active outage.
 
 #### R8 — `StoreSession._follow` never sets `_fetch_failed`, causing cross-process offline retry storms
 
@@ -1134,19 +1329,23 @@ an individual bead.
 
 #### R32 — Shared Pulse/Activity/Releases/Contributors projection store lacks offline/visibility gating, request deadlines, and reconnect recovery
 
-- **Location:** `src/metabrowser/static/plugin-sdk-views.js:6090-9520`
-  (`registerPulseProjections`, `autoRefreshAttempted` at `:6480, 7361, 8271, 8800`);
-  `builtin_plugins/folder/pulse-view.js`, `activity-view.js`, `contributors-view.js`,
-  `repo-pulse-panel.js`
-- **Mechanism:** None of the 9 shared projections check `navigator.onLine`, listen to
-  `online`/`offline`, pause 200–250 ms polling when hidden, or wrap `fetch` in
-  `withRequestDeadline`. `autoRefreshAttempted` is latched `true` before the background
-  `POST` finishes and is not reset on failure—so a page opened offline never
-  auto-refreshes after reconnecting until manual Refresh or unmount.
-  None of these views register Refresh tooltips or health signals.
-- **Fix:** Add centralized Plane B connectivity gating, visibility pause, request
-  deadlines, reconnect latch clearing, and `provideHealth` registration inside the
-  projection store so all 9 projections inherit graceful offline/online behavior once.
+- **Location:** `src/metabrowser/static/plugin-sdk-views.js` (`armRevalidation()` at
+  `:5751`, `createStandingAsk()` at `:6744` with call sites at
+  `:7423, 8293, 9256, 9773`); `builtin_plugins/folder/pulse-view.js`,
+  `activity-view.js`, `contributors-view.js`, `repo-pulse-panel.js`
+- **Mechanism:** PR `#1239` (`b9ddfc5f0`) replaced the earlier `autoRefreshAttempted`
+  boolean with `createStandingAsk()` (`plugin-sdk-views.js:6744`), and PR `#1235`
+  (`8b2d7522f`) added `armRevalidation()` (`plugin-sdk-views.js:5751`, which defers
+  revalidation timers until the page is visible).
+  Even after those improvements, none of the 9 shared projections check
+  `navigator.onLine` / Plane B connectivity, pause active 200–250 ms polling when
+  hidden, wrap `fetch` in `withRequestDeadline`, or call `standingAsk.forget()` on
+  `online` reconnect (a failed ask remains answered for its hold until manual Refresh or
+  unmount). None of these views register Refresh tooltips or health signals.
+- **Fix:** Add centralized Plane B connectivity gating, visibility pause for active
+  pollers, request deadlines, `standingAsk.forget()` on reconnect, and `provideHealth`
+  registration inside the projection store so all 9 projections inherit graceful
+  offline/online behavior once.
 
 #### R33 — Standalone `/pulls` page (`pulls-page.js`) has zero connectivity/visibility listeners and registers Refresh in the wrong visibility bucket
 
@@ -1166,30 +1365,39 @@ an individual bead.
 
 #### R34 — New `repo_metadata`, `activity`, `releases`, `contributors`, and `/api/updates` backend surfaces impose 180–300 s failure holds, unbridged rate holds, and offline `/api/updates` memoization bypass
 
-- **Location:** `src/metabrowser/builtin_plugins/github/repo_metadata.py:902-918`;
-  `activity.py:1646-1697, 1889-1951, 3353-3359, 3492-3496, 3966-3972`;
-  `releases.py:1215-1273, 1796-1830`; `contributors.py:255-256, 1271-1277, 1398-1409`;
+- **Location:** `src/metabrowser/builtin_plugins/github/repo_metadata.py`;
+  `repository_snapshot.py:205-235` (`RefreshHold`, `snapshot_verdict`);
+  `activity.py:4189-4195, 4261` (`GithubActivityUpdateSource`, `IssuesUpdateSource`);
+  `releases.py`; `contributors.py:268-296` (`ContributorsRefreshRequest`);
   `src/metabrowser/updates/routes.py:412, 521-536, 585`
 - **Mechanism:**
   - `repo_metadata` (300 s), `activity` (180 s or `X-Poll-Interval`), and `releases`
     (300 s) hold `network_error` failures for 3–5 min with no `reconnect` parameter;
     offline `activity` spawns 4 `gh` processes per attempt (`gh_account` double-spawn +
-    parallel `/activity` and `/events`); targeted contributor clicks bypass failure
-    backoff and `gh_budget` floor.
+    parallel `/activity` and `/events`). *(Reconciliation at `8737b79`: PR `#1237`
+    replaced shape-based targeted contributor detection with explicit `selected: bool`
+    validation at `contributors.py:268-296`, though `selected=True` still bypasses
+    `gh_budget` floor/ceiling.)*
   - Rate-limit holds written by Pulse surfaces do not propagate across sibling Pulse
     surfaces after restart (only `list-all.refresh` bridges one way), and `retry=True`
     bypasses unknown-reset `rate_limited` stamps.
-  - When `repo_activity` has no cached payload and failed offline,
-    `GithubActivityUpdateSource` returns `state="failed"`, which triggers
-    `updates/routes.py:585` to disable route memoization on *every* `/api/updates`
-    request—re-running streaming `git log -z` and `git for-each-ref` on every poll
-    offline. `PullRequestsUpdateSource` ignores catalog failure stamps and reports
-    `"ready"` when stale, and `?sync=1` is parsed but unread by any source.
-- **Fix:** Route all four Pulse refreshers through `ConnectivityCoordinator` (A1) and a
-  shared persisted rate-limit hold (including unknown-reset holds); allow `/api/updates`
-  to memoize stable `network_error` failure states keyed on the stamp timestamp; reflect
-  catalog failure/stale stamps in `PullRequestsUpdateSource`; either wire or remove
-  `?sync=1`.
+  - *(Reconciliation at `8737b79`: PR `#1233` added unified
+    `RefreshHold`/`snapshot_verdict()` at `repository_snapshot.py:205-235` and
+    `state="held"` in `GithubActivityUpdateSource` at `activity.py:4192-4195`.)*
+    However, when `repo_activity` has no cached payload and failed offline,
+    `GithubActivityUpdateSource` still returns `state="failed"`
+    (`activity.py:4189-4191`), which triggers `updates/routes.py:585` to disable route
+    memoization on *every* `/api/updates` request—re-running streaming `git log -z` and
+    `git for-each-ref` on every poll offline.
+    `PullRequestsUpdateSource` ignores catalog failure stamps and reports `"ready"` when
+    stale, `?sync=1` is parsed but unread by any source, and the newly landed
+    `IssuesUpdateSource` (`activity.py:4261`) should adopt the same failure-memoization
+    and stale-stamp discipline.
+- **Fix:** Route all four Pulse refreshers (plus Issues/PR Commits refreshers) through
+  `ConnectivityCoordinator` (A1) and a shared persisted rate-limit hold (including
+  unknown-reset holds); allow `/api/updates` to memoize stable `network_error` failure
+  states keyed on the stamp timestamp; reflect catalog failure/stale stamps in
+  `PullRequestsUpdateSource` and `IssuesUpdateSource`; either wire or remove `?sync=1`.
 
 ### Medium
 
@@ -1231,7 +1439,14 @@ an individual bead.
   `no-store` with `ETag` (preventing browser HTTP cache storage); and `pull-markdown`,
   `pull-rendered-diff`, `pull-image`, `guided-review`, and `pull-size` emit no ETag at
   all.
-- **Fix:** Apply `immutable_headers` to pinned raster blobs and `etag_headers` across
+- **Fix:** Per `src/metabrowser/http_caching.py:186-206` and filesystem `raw_file`
+  (`src/metabrowser/server.py:5587-5599`), allow `git_revision_raw` to emit
+  `immutable_headers(etag)` **only** when the request carries a verified
+  `?v=<address_version>` token incorporating
+  `(store_tag, commit_oid, blob_oid, build_tag)` for profile-independent raster types,
+  paired with `raw_sandbox_csp(active_content=False)`, and fall back to
+  `etag_headers(etag)` for unversioned URLs, mismatched tokens, or
+  non-profile-independent types (such as SVG or HTML). Apply `etag_headers` across
   pinned content, KPress render, and GitHub `GET` routes (A4).
 
 #### R28 — Client-side prefetch waste and misses (`view=types`, `stack-page.js`, `pull-size`, `documentRendered` view mismatch, scroll storm, `hoverPrefetch` ETag)
@@ -1297,14 +1512,18 @@ an individual bead.
 
 #### R35 — Pre-v6 offline catalog FTS5 search silently returns empty and swallows schema/SQLite errors
 
-- **Location:** `src/metabrowser/builtin_plugins/github/sidekick.py:840-849`
-  (`pulls_handler`); `pull_catalog.py:1607-1608, 1633-1634, 1699-1700`
-- **Mechanism:** Searching `GET /api/plugin/github/pulls?q=...` offline before opening a
-  Pulls list window does not call `upgrade_catalog()`, so pre-v6 catalogs return empty
-  results for text search and branch chips, and `catalog_search` silently swallows
-  `NewerCatalogError`/`UnknownCatalogError`/`sqlite3.Error` into `empty`.
+- **Location:** `src/metabrowser/builtin_plugins/github/sidekick.py` (`pulls_handler`);
+  `pull_catalog.py:2077-2156` (`catalog_search`)
+- **Mechanism:** *(Reconciliation at `8737b79`: PR `#1236` isolated provider stores per
+  format under `sources/<slug>/provider/<format-id>/`, seeded and upgraded on store
+  birth via `provider_seed.py`, and PR `#1200` bumped `CATALOG_SCHEMA` to `9`.)* Even
+  with per-format store birth, `catalog_search` (`pull_catalog.py:2119, 2154-2156`)
+  still silently returns `empty` whenever `version < 6` without triggering an upgrade or
+  surfacing degraded status, and swallows `NewerCatalogError`, `UnknownCatalogError`,
+  and `sqlite3.Error` into `empty`.
 - **Fix:** Trigger read-safe upgrade when writable (matching `read_catalog_window`) or
-  surface an honest degraded reason rather than silent empty results on schema mismatch.
+  surface an honest degraded reason rather than silent empty results on schema mismatch
+  or SQLite read errors.
 
 ### Low
 
@@ -1357,7 +1576,7 @@ an individual bead.
 | Option | Pros | Cons |
 | --- | --- | --- |
 | **Auto-detection only** | Zero configuration; handles sudden drops and recoveries automatically | Cannot avoid initial probe/timeout latency on captive portals or metered hotspots; users have no override when they want guaranteed zero network traffic |
-| **Auto-detection + explicit `--offline` / Work Offline toggle (Recommended)** | Instant zero-network startup on airplanes and metered networks; still fully automatic for ordinary transient outages; clean testing seam | Adds one CLI flag, one env var (`METABROWSER_OFFLINE`), and one state (`manual_offline`) in `ConnectivityCoordinator` |
+| **Auto-detection + explicit `--offline` / Work Offline toggle (Recommended)** | Instant zero-network startup on airplanes and metered networks (including ordinary Refresh running local rereads only); still fully automatic for ordinary transient outages; clean testing seam | Adds one CLI flag, one env var (`METABROWSER_OFFLINE`), one state (`manual_offline`) in `ConnectivityCoordinator`, and an explicit Work Offline / Go Online control |
 
 ### 2. Health Telemetry Endpoint: Enriched `/api/source/status` + SSE vs. Separate `/api/health`
 
@@ -1366,17 +1585,18 @@ an individual bead.
 | **Enrich `GET /api/source/status` only** | Reuses existing ETag poll on pinned revisions; zero new route on mirrors | `source-freshness.js` does not mount on plain folders or working-tree checkouts; mixes Git pin fields with folder watcher and GitHub governor health |
 | **Dedicated `GET /api/health` + `health.update` on `/api/events` (Recommended)** | Works identically across all three modes (plain folder, repository folder, mirror); memory-only; single parity row and golden; pushes live changes over existing SSE on folders with zero extra polling | Adds one small registered route (and parity row) |
 
-### 3. Refresh Button Visual Treatment When Healthy (Green)
+### 3. Connectivity Status Indicator Visual Treatment When Healthy (Green)
 
 | Option | Pros | Cons |
 | --- | --- | --- |
-| **Always-visible green pip on `#nav-refresh` (Recommended for network-backed modes; optional or quiet on plain local folders)** | Directly gives the user continuous confidence that online sync is green and live, matching the requested green / yellow / offline vocabulary | Slightly more visual weight in resting navigation chrome than monochrome icons; requires careful OKLCH sizing (~6 px pip with background cutout ring) so it stays calm |
-| **Neutral at rest, colored only on yellow/offline** | Maximally quiet chrome when nothing is wrong | Fails to give explicit positive “green = synced and online” confirmation without hovering |
+| **Dedicated companion `#nav-network-btn` with always-visible green / yellow / offline pip (Recommended)** | Keeps `#nav-refresh`’s verb-only `aria-label="Refresh"` contract (`docs/design-system.md:1474, 1491`) and `.icon-btn` simplicity intact, provides a clean home for Work Offline / Go Online controls and keyboard-accessible status details, and gives continuous confidence that online sync is green and live | Adds one compact icon button beside `#nav-refresh` and the Settings gear; requires careful OKLCH sizing (~6 px pip with background cutout ring) so it stays calm |
+| **Neutral at rest, colored only on yellow/offline** | Maximally quiet chrome when nothing is wrong | Fails to give explicit positive “green = synced and online” confirmation without hovering or focusing |
 
-*Recommendation:* Render a small (6 px) solid `--status-success-dot` pip in the corner
-of `#nav-refresh` with a cutout ring—calm enough to coexist with the monochrome gear
-while visibly confirming green / yellow / offline at a glance.
-Verify contrast in both themes against `--sidebar-bg` in headless Chrome before
+*Recommendation:* Keep `#nav-refresh` strictly at `aria-label="Refresh"` and place the
+live connectivity status indicator (with a small 6 px `--status-success-dot` pip and
+cutout ring when healthy, distinct shapes for yellow/offline, keyboard-accessible
+hover/focus details, and Work Offline control) on the companion `#nav-network-btn`
+control. Verify contrast in both themes against `--sidebar-bg` in headless Chrome before
 shipping.
 
 ### 4. Separate Git and API `NetworkSlots` vs. One Priority Pool
@@ -1389,16 +1609,30 @@ priority-ordered by `gh_lanes` with `background`/`prefetch` capped below the tot
 guarantees that interactive PR and list reads always have an open lane without raising
 Git I/O contention.
 
-### 5. Local Avatar Cache Proxy vs. Client-Only Fallback
+### 5. Local Avatar Cache Proxy vs. Client-Only Initial-Monogram Fallback
 
-Client-only fallback (`personGlyph()`) avoids disk storage and handles offline cleanly,
-but every cloud-mirror PR and Pulls list loses author recognition offline once the
-browser’s HTTP cache evicts images—and remains the sole entry in
-`tests/test_github_drawn_from_disk.py:GAPS`. A bounded, same-origin disk proxy
-(`/api/plugin/github/avatar`, strictly validating `avatars.githubusercontent.com` HTTPS
-URLs, storing compressed bytes with a tight size/count cap under existing cache reclaim)
-closes that gap completely while also isolating the browser from external avatar
-requests on blackholed networks.
+Client-only fallback (deterministic initial monogram or `personGlyph()` when offline)
+avoids disk storage, adds zero SSRF or same-origin XSS surface, eliminates broken images
+and blackholed external fetches offline, and keeps Metabrowser’s outbound network
+surface strictly at `A8`’s three chokepoints (`git/process.py`, `gh.py`,
+`network_cause.py`). Its only tradeoff is losing author portraits offline once the
+browser’s HTTP cache evicts images—remaining the sole entry in
+`tests/test_github_drawn_from_disk.py:GAPS`.
+
+A same-origin disk proxy (`/api/plugin/github/avatar`) would close that final gap, but
+must **not** be implemented without all four security and harness bounds specified in
+`A4`: (1) strict allowlisting against avatar URLs already recorded in the local GitHub
+catalog/records (no arbitrary query URLs or freeform size parameters, preventing open
+proxy and cache-eviction abuse); (2) `https://avatars.githubusercontent.com`-only
+fetches with `follow_redirects=False` (or per-hop host/public-IP re-validation) and
+explicit connect/read timeouts and byte caps (preventing SSRF); (3) strict raster-only
+MIME and magic-byte validation (`image/png`, `image/jpeg`, `image/webp`, `image/gif`,
+banning `image/svg+xml` and HTML) with `X-Content-Type-Options: nosniff` and
+`raw_sandbox_csp(active_content=False)` (preventing same-origin XSS); and (4) wiring as
+an explicit 4th outbound chokepoint sharing proxy/TLS settings and integrated into both
+`ConnectivityCoordinator` and `A8`’s `FaultInjector`. Default to the client-side
+initial-monogram fallback first and defer the proxy until that 4th chokepoint and its
+security contract are implemented and reviewed.
 
 ### 6. In-Process Chokepoint Fault Harness vs. External Proxy / OS Firewall Harness
 
@@ -1422,17 +1656,20 @@ the same commits (per [AGENTS.md](../../../AGENTS.md)):
 - [Live Delivery](../architecture/arch-live-delivery.md): named SSE `heartbeat` event,
   client silence watchdog, and `health.update`.
 - [Browser Shell](../architecture/arch-browser-shell.md) and
-  [Design System](../../design-system.md#refresh-retry-and-reload-page): Refresh button
-  green / yellow / offline pip, non-color shapes, structured hover tooltip, and
-  non-destructive Refresh semantics.
+  [Design System](../../design-system.md#refresh-retry-and-reload-page): companion
+  `#nav-network-btn` green / yellow / offline pip, non-color shapes, keyboard-accessible
+  structured hover/focus details, Work Offline control, intact `#nav-refresh`
+  `aria-label="Refresh"`, and non-destructive Refresh semantics (zero network in
+  `manual_offline`).
 - [Native macOS App Architecture](../architecture/arch-macos-app.md): `NWPathMonitor`,
   `didWakeNotification`, cached mirror restore in `session.json`, `WebPane` offline
   view, and `SourceLink` `.fetchFailed`.
 - [Views, Models, and Routes](../architecture/arch-views-models-routes.md) and
   [Parity Registry](../architecture/arch-parity-registry.md): new `GET /api/health` /
-  `POST /api/source/connectivity` / `GET pull-timeline` / `GET avatar` routes,
-  `shell.health-status` interaction row, browserless sessions in `tests/dom/`,
-  `tests/test_refresh_outcome_parity.py`, and tryscript goldens.
+  `POST /api/source/connectivity` / `GET pull-timeline` (and optional `GET avatar` if
+  the 4th-chokepoint proxy is implemented) routes, `shell.health-status` interaction
+  row, browserless sessions in `tests/dom/`, `tests/test_refresh_outcome_parity.py`, and
+  tryscript goldens.
 - [Prefetch What Each View Shows First](../specs/active/plan-2026-11-30-prefetch-visible-first.md):
   reconcile remaining open items (unified keyed read keep, `stack-page.js` parity,
   tiered prefetch, SSE invalidation) with A2 and A4.
@@ -1461,34 +1698,45 @@ every boundary and never requires big-bang rewrites:
   eviction (`R16`), `plugin-sdk.js` loader poisoning (`R17`), `source-freshness.js`
   `refreshNow`/`acceptOffer` (`R19`), `pulls-panel.js` local warmers and `row-lines.js`
   pulsing (`R13`), `pull-page.js` offline display/gating/latches (`R14`),
-  `pull-files-tree.js`/`pull-stacks.js` gating (`R15`), and standalone `pulls-page.js`
-  lifecycle/refresh registration (`R33`).
+  `pull-files-tree.js`/`pull-stacks.js` gating (`R15`), standalone `pulls-page.js`
+  lifecycle/refresh registration (`R33`), and offline/visibility gating across the newly
+  landed Issues and PR Commits frontends (`issues-panel.js`, `issues-page.js`,
+  `pull-commits-view.js`, and `conversation-view.js`).
 
 ### Phase 1 — Shared Connectivity Coordinator, Pre-Connect Bounds, and Sleep/Wake Recovery
 
 - Build `ConnectivityCoordinator` (`A1`) integrating `network_cause`, `StoreSession`,
-  `CheckoutStore`, `gh.py`, `gh_budget.py`, and all Pulse/Activity/Releases/Contributors
-  refreshers with wall-clock timers, sleep-wake drift detection (`R7`), single-canary
-  recovery, jittered exponential backoff (`R25`, `R34`), and explicit `--offline` /
-  `METABROWSER_OFFLINE` mode.
+  `CheckoutStore`, `gh.py`, `gh_budget.py`, all Pulse/Activity/Releases/Contributors
+  refreshers, and the Issues and PR Commits refreshers (`issue_list_refresh`,
+  `issue_prefetch`, `issue_timeline`, `issues`, and `pull_commits_refresh`) with
+  sleep-aware monotonic timers (`CLOCK_MONOTONIC` on macOS / `CLOCK_BOOTTIME` on Linux),
+  strictly directional wake drift detection (`R7`), single-canary recovery, jittered
+  exponential backoff (`R25`, `R34`), advisory browser hint handling on
+  `POST /api/source/connectivity`, and explicit `--offline` / `METABROWSER_OFFLINE`
+  mode.
 - Enforce pre-connect reachability gates and release `StoreTurn`/`NetworkSlots` during
   cross-process lock waits (`A3`, `R10`, `R21`).
-- Add bounded transient retries in `gh.py`, unify `GhServerError` →
-  `github_unavailable`, and fix `gh_budget.py` locking + shared persisted rate holds
-  (`R29`, `R34`).
+- Add bounded transient retries in `gh.py` (respecting caller deadlines, checking the
+  breaker before each retry, and reporting failure only once retries exhaust), unify
+  `GhServerError` → `github_unavailable`, and fix `gh_budget.py` locking + shared
+  persisted rate holds (`R29`, `R34`).
 - Add named SSE `heartbeat` + client silence watchdog, tiered `withRequestDeadline`
   across client fetch paths (`A5`, `R18`, `R24`), and connectivity/visibility/deadline
-  handling inside the shared projection store (`R32`).
+  handling plus `standingAsk.forget()` reconnect recovery inside the shared projection
+  store (`R32`).
 
-### Phase 2 — Unified Health Endpoint and Refresh Button Status Indicator
+### Phase 2 — Unified Health Endpoint and Connectivity Status Indicator
 
 - Add memory-only, ETag-validated `GET /api/health` (plus `RepositoryProvider` health
   hook, checkout-store pre-adoption status, and probe failure telemetry, `R9`).
 - Implement `createHealthMonitor` in `shell-tools` (`A6`) with direct registration from
-  `server` (SSE), `source`, `pulls`, `pull-page`, `stack-page`, and Pulse/Activity/
-  Contributors/Overview views; add the green / yellow / offline pip with non-color
-  shapes, dark-theme OKLCH tokens, structured hover tooltip, and offline-probe click
-  behavior; add parity row, browserless session, Layer 3 Chrome E2E scenario check, and
+  `server` (SSE), `source`, `pulls`, `issues`, `pull-page`, `issue-page`,
+  `pull-commits-view`, `stack-page`, and Pulse/Activity/Contributors/Overview views;
+  keep `#nav-refresh` `aria-label="Refresh"` intact (with zero-network local rereads in
+  `manual_offline`) and ship the companion `#nav-network-btn` green / yellow / offline
+  pip with non-color shapes, dark-theme OKLCH tokens, keyboard-accessible (`focusin` /
+  `focusout` / `Escape`) structured hover/focus details, and Work Offline / Go Online
+  controls; add parity row, browserless session, Layer 3 Chrome E2E scenario check, and
   goldens.
 
 ### Phase 3 — Aggressive Online Prefetching, Budget Split, and Complete Offline Warming
@@ -1498,12 +1746,16 @@ every boundary and never requires big-bang rewrites:
 - Schedule primary `NetworkSlots` by `gh_lanes` priority and separate slow Git transfers
   from interactive API slots; eliminate per-page `active_account()` in
   `pull_files_refresh` (`R11`).
-- Fix HTTP caching across pinned Git revisions, `/api/kpress/render`, and GitHub `GET`
-  routes (`A4`, `R27`); avoid redundant `state.yml` rewrites on repeated offline errors
+- Fix HTTP caching across pinned Git revisions (`?v=<address_version>` and
+  `raw_sandbox_csp(active_content=False)` for `immutable_headers` on `git_revision_raw`,
+  `etag_headers` fallback otherwise), `/api/kpress/render`, and GitHub `GET` routes
+  (`A4`, `R27`); avoid redundant `state.yml` rewrites on repeated offline errors
   (`R26`).
 - Warm `PullStatus`/`PullChecks`, `GET pull-timeline` (`R23`), visible stack member
-  records, `labels.json`, and bounded local avatar proxy (`A4`); unify client keeps
-  (`R28`) and replace `200 ms`/`250 ms`/`1 s` polling with SSE push.
+  records, and `labels.json`; use client-side initial-monogram fallback for offline
+  avatars (deferring any same-origin avatar proxy until its SSRF/XSS bounds and 4th
+  chokepoint are specified and wired, `A4`); unify client keeps (`R28`) and replace
+  `200 ms`/`250 ms`/`1 s` polling with SSE push.
 
 ### Phase 4 — Native macOS App and CLI Continuity
 
@@ -1524,8 +1776,11 @@ every boundary and never requires big-bang rewrites:
   effort is not separately controllable on this runtime), followed by two read-only
   delta auditors reconciling all 158 intervening commits to `origin/main` (`a7c9323e7`).
   Every Blocker and High finding and the startup-script budget
-  (`devtools/check_startup_scripts.py`: 20/25 requests, 222,343/225,791 bytes, 3,448
-  bytes under budget at `a7c9323e7`) were cross-verified directly against source files.
+  (`devtools/check_startup_scripts.py`: 20/25 requests, 223,600/225,791 bytes, 2,191
+  bytes under budget at `8737b79`; 222,343/225,791 bytes, 3,448 bytes under budget at
+  `a7c9323e7`) were cross-verified directly against source files, and a `8737b79`
+  reconciliation pass accounted for all 48 intervening commits (including the Issues and
+  PR Commits stacks and PRs `#1233`, `#1235`, `#1236`, `#1237`, and `#1239`).
 - **Measurements needed before tuning new constants** (per
   [AGENTS.md](../../../AGENTS.md#browser-and-plugin-boundary), “Measure before
   bounding”):
