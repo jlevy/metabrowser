@@ -416,10 +416,32 @@ final class FolderWindows {
             AppLog.app.info(
                 "not restoring \(limited.pageCount - session.pageCount) page(s) whose folders are gone, whose caches were evicted, or whose saved paths are not canonical")
         }
+        // Snapshot any roots and windows already opened while async cache lookup ran
+        // (e.g., via `open -a` or File > Open) so restore neither creates duplicate windows
+        // for them nor raises restored windows in front of the user's active window.
+        let alreadyOpen = openSessions().filter { !$0.pages.isEmpty }
+        let alreadyOpenRoots = Set(alreadyOpen.map(\.path))
+        let existingWindowIDs = Set(alreadyOpen.flatMap(\.windows).compactMap(\.window).map(ObjectIdentifier.init))
+        let anchorWindow: NSWindow? = NSApp.keyWindow
+            ?? NSApp.orderedWindows.first { existingWindowIDs.contains(ObjectIdentifier($0)) && $0.isVisible }
+        let orderRestored: (NSWindow?) -> Void = { window in
+            guard let window else { return }
+            if let anchorWindow {
+                if anchorWindow.windowNumber > 0 {
+                    window.order(.below, relativeTo: anchorWindow.windowNumber)
+                } else {
+                    window.orderBack(nil)
+                }
+            } else {
+                window.orderFront(nil)
+            }
+        }
         // Sessions first, so the folders open in the order the windows stand in, then the
         // background folders' (`SavedSession.roots`); the windows are then built back to front.
         for root in session.roots {
-            guard let sessionRoot = SessionRoot.fromSavedRoot(root) else { continue }
+            guard let sessionRoot = SessionRoot.fromSavedRoot(root),
+                  !alreadyOpenRoots.contains(sessionRoot.key)
+            else { continue }
             _ = makeSession(sessionRoot)
         }
         var front: BrowserWindowController?
@@ -428,9 +450,12 @@ final class FolderWindows {
             var made: [BrowserWindowController] = []
             var shown: BrowserWindowController?
             for (pageIndex, saved) in savedWindow.pages.enumerated() {
-                guard let sessionRoot = SessionRoot.fromSavedRoot(saved.root),
-                      let folder = makeSession(sessionRoot)
-                else {
+                guard let sessionRoot = SessionRoot.fromSavedRoot(saved.root) else {
+                    AppLog.app.error("not restoring a window of \(saved.root, privacy: .public): it cannot be served")
+                    continue
+                }
+                guard !alreadyOpenRoots.contains(sessionRoot.key) else { continue }
+                guard let folder = makeSession(sessionRoot) else {
                     AppLog.app.error("not restoring a window of \(saved.root, privacy: .public): it cannot be served")
                     continue
                 }
@@ -441,22 +466,26 @@ final class FolderWindows {
             }
             guard let lead = shown ?? made.first else { continue }
             if let frame = savedWindow.frame { lead.window?.setFrame(from: frame) }
-            for controller in made where controller !== lead { controller.window?.orderFront(nil) }
-            lead.window?.orderFront(nil)
+            for controller in made where controller !== lead { orderRestored(controller.window) }
+            orderRestored(lead.window)
             if index == 0 { front = lead }
         }
         // Folders in the background reopen with a page each and no window; each starts
         // when a window first shows it (`RestoreQueue`).
         for saved in session.background {
-            guard let sessionRoot = SessionRoot.fromSavedRoot(saved.root),
-                  let folder = makeSession(sessionRoot)
-            else {
+            guard let sessionRoot = SessionRoot.fromSavedRoot(saved.root) else {
+                AppLog.app.error("not restoring \(saved.root, privacy: .public) in the background: it cannot be served")
+                continue
+            }
+            guard !alreadyOpenRoots.contains(sessionRoot.key) else { continue }
+            guard let folder = makeSession(sessionRoot) else {
                 AppLog.app.error("not restoring \(saved.root, privacy: .public) in the background: it cannot be served")
                 continue
             }
             _ = folder.makePage(page: saved.page, discarded: true)
         }
-        let queue = RestoreQueue(session, isProtected: admitted.deferred.contains)
+        var queue = RestoreQueue(session, isProtected: admitted.deferred.contains)
+        for root in alreadyOpenRoots { queue.remove(root) }
         for path in queue.deferred {
             sessionForKey(path)?.pages.forEach { $0.showWaitingForSelection() }
         }
@@ -475,7 +504,7 @@ final class FolderWindows {
         restoreRun = run
         AppLog.app.info(
             "restoring \(session.windows.count) window(s) and \(session.background.count) folder(s) in the background: \(queue.pending.count) server(s) to start, \(queue.deferred.count) waiting to be shown")
-        if NSApp.keyWindow == nil {
+        if anchorWindow == nil, NSApp.keyWindow == nil {
             front?.window?.makeKeyAndOrderFront(nil)
         }
         startRestoredServers()

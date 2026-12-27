@@ -109,10 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var openURLWindow = OpenURLWindowController(
         onOpen: { [weak self] in self?.checkEnteredLink($0) },
         onDrop: { [weak self] in self?.stopCheckingEnteredLink($0) })
-    /// The panel's one request, waiting for its own dry run or for a runtime to check it.
-    private var enteredLinkCheck: (request: OpenURLPanel.Request, task: Task<Void, Never>)?
+    /// The panel's one request, waiting for its own dry run / cache lookup or for a runtime to check it.
+    private let enteredLinkCheck = OpenURLSubmissionRunner()
     private var waitingEnteredLink: OpenURLPanel.Request?
-    private var hasPendingEnteredLink: Bool { enteredLinkCheck != nil || waitingEnteredLink != nil }
+    private var hasPendingEnteredLink: Bool { enteredLinkCheck.isActive || waitingEnteredLink != nil }
     /// The runtime's file, or where `metab` may appear while there is none.
     private var watch: SetupWatch?
     private var watchedRuntime: Runtime?
@@ -257,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isQuitting = true
         reachability?.stop()
         reachability = nil
+        enteredLinkCheck.cancelAll()
         folderWindows.cancelRestore()
         folderWindows.saveForQuit()
         guard !sessions.isEmpty else { return .terminateNow }
@@ -338,6 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let session = folderWindows.mostRecentFolder() {
                 recentFolders.shown(session.root, .reopenedFromTheDock)
                 session.showFrontWindow()
+            } else if folderWindows.isRestoring {
+                showPanelAfterRestore = true
             } else if selection.setup != nil {
                 openFolder(nil)
             } else {
@@ -572,44 +575,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard openURLWindow.setWaitingForRuntime(false, for: request) else { return }
         waitingEnteredLink = nil
-        enteredLinkCheck?.task.cancel()
         let link = request.link
-        let task = Task {
-            let answer = await askMetab(about: link, with: setup)
-            // Editing or closing the panel cancels this dry run.
-            guard !Task.isCancelled else { return }
-            enteredLinkCheck = nil
-            let text = link.absoluteString
-            switch answer {
-            case .plan(let plan):
-                AppLog.app.info(
-                    "Open URL…: \(text, privacy: .private) resolves to \(plan.kind.rawValue, privacy: .public) in \(plan.repository.absoluteString, privacy: .public)")
-            case .refused(let refusal):
-                AppLog.app.info("Open URL…: metab refused \(text, privacy: .private): \(refusal.code, privacy: .public)")
-            case .unreadable(let reason, let output):
-                AppLog.app.error(
-                    "Open URL…: could not resolve \(text, privacy: .private): metab \(reason, privacy: .public); its last output: \(output.suffix(PresentDryRun.shownLines).joined(separator: " | "), privacy: .private)")
-            }
-            guard !isQuitting,
-                  let plan = openURLWindow.answered(answer, for: request, metab: Self.describe(setup))
-            else { return }
-            let root = SessionRoot.repository(plan.repository)
-            let isCloning: Bool
-            if sessions[root.key] != nil {
-                isCloning = false
-            } else {
-                isCloning = await lookUpCache(root, with: setup) != .cached
-            }
-            guard !Task.isCancelled, !isQuitting else { return }
-            if openEntered(plan, cloning: isCloning) {
-                openURLWindow.presented(for: request)
-            } else if selection.isBusy {
-                waitForEnteredRuntime(request)
-            } else {
-                openURLWindow.failed("Metabrowser could not open a repository window. Try again.", for: request)
-            }
-        }
-        enteredLinkCheck = (request, task)
+        enteredLinkCheck.start(
+            request,
+            resolve: { [weak self] url in
+                guard let self else { return .unreadable(reason: "app is closing", output: []) }
+                return await self.askMetab(about: url, with: setup)
+            },
+            accept: { [weak self] answer, request in
+                guard let self, !self.isQuitting else { return nil }
+                let text = link.absoluteString
+                switch answer {
+                case .plan(let plan):
+                    AppLog.app.info(
+                        "Open URL…: \(text, privacy: .private) resolves to \(plan.kind.rawValue, privacy: .public) in \(plan.repository.absoluteString, privacy: .public)")
+                case .refused(let refusal):
+                    AppLog.app.info("Open URL…: metab refused \(text, privacy: .private): \(refusal.code, privacy: .public)")
+                case .unreadable(let reason, let output):
+                    AppLog.app.error(
+                        "Open URL…: could not resolve \(text, privacy: .private): metab \(reason, privacy: .public); its last output: \(output.suffix(PresentDryRun.shownLines).joined(separator: " | "), privacy: .private)")
+                }
+                return self.openURLWindow.answered(answer, for: request, metab: Self.describe(setup))
+            },
+            needsClone: { [weak self] root in
+                guard let self, !self.isQuitting else { return false }
+                if self.sessions[root.key] != nil { return false }
+                return await self.lookUpCache(root, with: setup) != .cached
+            },
+            present: { [weak self] plan, isCloning, request in
+                guard let self, !self.isQuitting else { return }
+                if self.openEntered(plan, cloning: isCloning) {
+                    self.openURLWindow.presented(for: request)
+                } else if self.selection.isBusy {
+                    self.waitForEnteredRuntime(request)
+                } else {
+                    self.openURLWindow.failed(
+                        "Metabrowser could not open a repository window. Try again.", for: request)
+                }
+            })
     }
 
     private func waitForEnteredRuntime(_ request: OpenURLPanel.Request) {
@@ -631,12 +634,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The panel no longer awaits this submission, so it cannot open when a runtime is
-    /// found or after its current dry run returns.
+    /// found or after its current dry run or cache lookup returns.
     private func stopCheckingEnteredLink(_ request: OpenURLPanel.Request) {
         if waitingEnteredLink == request { waitingEnteredLink = nil }
-        guard let check = enteredLinkCheck, check.request == request else { return }
-        check.task.cancel()
-        enteredLinkCheck = nil
+        enteredLinkCheck.cancel(request)
     }
 
     /// Shows `plan` in its repository's window, or in a new session of the repository.
@@ -1002,10 +1003,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       let setup = self.operations.launchableSetup() ?? self.selection.setup
                 else { return [] }
                 let answers = await self.lookUpCache(urls, with: setup)
-                return Set(answers.compactMap { url, answer in
-                    if case .cached = answer { return url }
-                    return nil
-                })
+                var cached: Set<URL> = []
+                for (url, answer) in answers.sorted(by: { $0.key.absoluteString < $1.key.absoluteString }) {
+                    switch answer {
+                    case .cached:
+                        cached.insert(url)
+                    case .notCached:
+                        break
+                    case .unknown(let reason):
+                        AppLog.app.error(
+                            "could not check whether metab cache holds \(url.absoluteString, privacy: .public) during session restore: \(reason, privacy: .public); skipping restore to avoid an unasked clone")
+                    case .futureFormat(let found, let supported, _):
+                        AppLog.app.error(
+                            "metab refused cache lookup for \(url.absoluteString, privacy: .public) during session restore due to newer cache format (\(found ?? "unknown", privacy: .public) vs \(supported ?? "unknown", privacy: .public)); skipping restore")
+                    }
+                }
+                return cached
             },
             onComplete: { [weak self] in
                 guard let self, !self.isQuitting else { return }

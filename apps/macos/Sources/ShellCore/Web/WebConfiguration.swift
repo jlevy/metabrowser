@@ -97,20 +97,6 @@ public final class EventLogRequests: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// Non-retaining `WKScriptMessageHandler` forwarding proxy so registering an instance
-/// handler on `WKUserContentController` never creates a retain cycle.
-public final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
-    public private(set) weak var target: (any WKScriptMessageHandler)?
-
-    public init(_ target: any WKScriptMessageHandler) {
-        self.target = target
-    }
-
-    public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        target?.userContentController(controller, didReceive: message)
-    }
-}
-
 /// Where every web pane keeps what its sites store: their sign-in cookies, local storage,
 /// and cache, as one browser profile does.
 ///

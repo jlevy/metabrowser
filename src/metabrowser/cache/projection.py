@@ -220,13 +220,13 @@ class _Refusal(Exception):
 # ── Public projections ─────────────────────────────────────────────
 
 
-def page_limit(raw: str | None) -> int:
+def page_limit(raw: str | None, *, default: int = DEFAULT_PAGE_LIMIT) -> int:
     """Parse and clamp a ``limit`` query parameter, as the Git routes do."""
 
     try:
-        limit = int(raw) if raw else DEFAULT_PAGE_LIMIT
+        limit = int(raw) if raw else default
     except ValueError:
-        return DEFAULT_PAGE_LIMIT
+        return default
     return max(1, min(limit, MAX_PAGE_LIMIT))
 
 
@@ -715,6 +715,7 @@ def _sources_by_urls(limit: int, after: str | None, urls: Sequence[str]) -> Cach
         raise _invalid_parameter(
             f"At most {MAX_URL_FILTERS} url filters are permitted per request."
         )
+    effective_limit = max(1, min(limit, MAX_PAGE_LIMIT))
     reducers = url_reducers()
     requested: list[tuple[GitSource, str]] = []
     seen_ids: set[str] = set()
@@ -722,7 +723,12 @@ def _sources_by_urls(limit: int, after: str | None, urls: Sequence[str]) -> Cach
         classified = classify_root_argument(raw_url, reducers=reducers)
         if not isinstance(classified, GitSource):
             raise _invalid_parameter("Each url filter must be a valid Git repository URL.")
-        src_id = source_identity(classified.transport, classified.normalized)
+        try:
+            src_id = source_identity(classified.transport, classified.normalized)
+        except ValueError as error:
+            raise _invalid_parameter(
+                "Each url filter must be a valid Git repository URL."
+            ) from error
         if src_id in seen_ids:
             continue
         seen_ids.add(src_id)
@@ -736,7 +742,7 @@ def _sources_by_urls(limit: int, after: str | None, urls: Sequence[str]) -> Cach
             "layout_format": None,
             "sources": [],
             "unrecognized_entries": 0,
-            "limit": limit,
+            "limit": effective_limit,
             "next_after": None,
         }
     try:
@@ -750,7 +756,7 @@ def _sources_by_urls(limit: int, after: str | None, urls: Sequence[str]) -> Cach
             "layout_format": layout.format,
             "sources": [],
             "unrecognized_entries": 0,
-            "limit": limit,
+            "limit": effective_limit,
             "next_after": None,
         }
 
@@ -779,12 +785,13 @@ def _sources_by_urls(limit: int, after: str | None, urls: Sequence[str]) -> Cach
                 rows.append(read[0])
                 break
     rows.sort(key=lambda row: row["slug"])
+    rows = rows[:effective_limit]
     return {
         "home": "present",
         "layout_format": layout.format,
         "sources": rows,
         "unrecognized_entries": 0,
-        "limit": limit,
+        "limit": effective_limit,
         "next_after": None,
     }
 

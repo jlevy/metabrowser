@@ -204,9 +204,13 @@ and the server, which resolves the link against its mirror, announces the right 
   An earlier build put it in a tab of that checkout’s window, which no window takes now.
 - **Asking before a clone.** An external link that would start a new session asks first
   unless `metab`’s cache holds the repository (`RepositoryCache`), which the app learns
-  from `metab FOLDER --api /api/cache/sources --format json`, page by page, run in the
-  app’s support folder; a published source whose `identity.display_url` is the root,
-  with no problems, is one `metab URL` serves from without cloning.
+  through O(1)-per-URL repeatable `?url=` batch lookups on `/api/cache/sources?url=...`
+  (up to `RepositoryCache.maxURLFilters` URLs per request).
+  When a local-folder server is already running (`AppDelegate.runningLocalServer`), the
+  lookup queries it over loopback HTTP; otherwise it falls back to
+  `metab api "/api/cache/sources?url=..." --root FOLDER --json` run in the app’s support
+  folder. A published source whose `identity.display_url` is the root, with no problems,
+  is one `metab URL` serves from without cloning.
   An answer it cannot read asks; `tests/test_macos_app_pins.py` holds the keys and the
   value the app reads to what the route prints.
   The confirmation names the repository and says that it clones and reads with the

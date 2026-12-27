@@ -133,14 +133,4 @@ private final class WindowRequests: NSObject, WKUIDelegate, WKNavigationDelegate
         #expect(sandboxAllowed.count == 0)
         withExtendedLifetime((webView, sandboxView)) {}
     }
-
-    @Test func weakScriptMessageHandlerDoesNotRetainTarget() {
-        var handler: EventLogRequests? = EventLogRequests { _, _ in }
-        weak let weakHandler = handler
-        let proxy = WeakScriptMessageHandler(handler!)
-        #expect(proxy.target != nil)
-        handler = nil
-        #expect(weakHandler == nil)
-        #expect(proxy.target == nil)
-    }
 }

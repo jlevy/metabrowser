@@ -74,4 +74,35 @@ import Testing
         #expect(generic.location == "github.com/octo/demo/pull/42")
         #expect(generic.reloadLabel == "Reload")
     }
+
+    /// When a pane already has a committed page A and a provisional navigation to page B
+    /// fails, `NSURLErrorFailingURLErrorKey` (page B) must win over stale `webView.url`
+    /// (page A) for both location display and remote-vs-loopback classification.
+    @Test func prefersFailingURLUserInfoOverStaleFallbackURL() throws {
+        let committedA = URL(string: "https://github.com/octo/demo/pull/42")!
+        let failingB = URL(string: "https://github.com/octo/demo/issues/99?token=secret#section")!
+        let remoteError = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorNotConnectedToInternet,
+            userInfo: [NSURLErrorFailingURLErrorKey: failingB])
+
+        #expect(WebPaneError.failingURL(for: remoteError, fallback: committedA) == failingB)
+        let classified = try #require(WebPaneError.classify(remoteError, url: committedA))
+        #expect(classified.kind == .offline)
+        #expect(classified.location == "github.com/octo/demo/issues/99")
+
+        // Loopback fallback must not mask a remote failing URL, and vice versa.
+        let remoteOverLocal = try #require(WebPaneError.classify(remoteError, url: loopbackIPv4))
+        #expect(remoteOverLocal.kind == .offline)
+        #expect(remoteOverLocal.location == "github.com/octo/demo/issues/99")
+
+        let localError = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorCannotConnectToHost,
+            userInfo: [NSURLErrorFailingURLErrorKey: loopbackIPv4])
+        #expect(WebPaneError.failingURL(for: localError, fallback: committedA) == loopbackIPv4)
+        let localOverRemote = try #require(WebPaneError.classify(localError, url: committedA))
+        #expect(localOverRemote.kind == .localServerUnreachable)
+        #expect(localOverRemote.location == "127.0.0.1/view/README.md")
+    }
 }

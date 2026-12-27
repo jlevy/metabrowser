@@ -586,6 +586,66 @@ import WebKit
         await harness.closeAll()
     }
 
+    /// Opening a folder (e.g. via `open -a`) while async launch restore awaits its batch
+    /// cache lookup neither duplicates that root's window nor raises restored windows in
+    /// front of the user's opened window.
+    @Test func asyncRestoreSkipsAlreadyOpenedRootAndOrdersRestoredWindowsBehindIt() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let localURL = try harness.folder("opened-during-restore")
+        let cachedRepo = URL(string: "https://github.com/octo/cached-during-restore")!
+        let saved = SavedSession(windows: [
+            SavedWindow(pages: [SavedPage(root: cachedRepo.absoluteString, page: nil)], selected: 0, frame: nil),
+            SavedWindow(pages: [SavedPage(root: SessionRoot.folder(localURL).key, page: nil)], selected: 0, frame: nil),
+        ])
+        try harness.store.save(saved)
+
+        let lookupStarted = Recorder<Bool>()
+        let completed = Recorder<Bool>()
+        var releaseLookup: CheckedContinuation<Set<URL>, Never>?
+        harness.windows.restore(
+            using: { root in
+                harness.session(root, cloning: false, restoredCached: !root.isLocal)
+            },
+            lookUpRepositories: { _ in
+                lookupStarted.append(true)
+                return await withCheckedContinuation { continuation in
+                    releaseLookup = continuation
+                }
+            },
+            onComplete: {
+                completed.append(true)
+            })
+
+        #expect(await eventually { lookupStarted.count == 1 && releaseLookup != nil })
+        #expect(harness.windows.isRestoring)
+
+        // User opens `localURL` before the async cache lookup finishes.
+        let openedSession = harness.session(localURL)
+        let openedController = openedSession.makeWindow()
+        harness.windows.place(openedController)
+        let openedWindow = try #require(openedController.window)
+        #expect(openedSession.windows.count == 1)
+
+        // Complete the async restore.
+        releaseLookup?.resume(returning: [cachedRepo])
+        #expect(await eventually { completed.count == 1 })
+        #expect(!harness.windows.isRestoring)
+
+        #expect(openedSession.windows.count == 1, "restore must not create a duplicate window for an already-opened root")
+        let restoredSession = try #require(harness.sessions[cachedRepo.absoluteString])
+        #expect(restoredSession.windows.count == 1)
+        let restoredWindow = try #require(restoredSession.windows.first?.window)
+        #expect(restoredWindow.isVisible)
+        let ordered = NSApp.orderedWindows
+        if let openedIndex = ordered.firstIndex(where: { $0 === openedWindow }),
+           let restoredIndex = ordered.firstIndex(where: { $0 === restoredWindow })
+        {
+            #expect(openedIndex < restoredIndex, "restored windows must stay behind the already-opened window")
+        }
+        await harness.closeAll()
+    }
+
     @Test func systemReachabilityFeedsTransitionsAndDebouncedRecheck() async {
         let transitions = Recorder<ConnectivityTransition>()
         let rechecks = Recorder<Bool>()

@@ -46,12 +46,22 @@ public nonisolated struct WebPaneError: Equatable, Sendable {
         self.location = location
     }
 
+    /// Resolves the URL that actually failed to load, preferring Foundation's failing-URL
+    /// metadata over a caller-supplied fallback (such as a previously committed `webView.url`).
+    public static func failingURL(for error: any Error, fallback: URL? = nil) -> URL? {
+        let nsError = error as NSError
+        if let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
+            return failing
+        }
+        return fallback
+    }
+
     /// Classifies an error delivered to `didFailProvisionalNavigation` or `didFail`.
     /// Returns `nil` for cancelled loads (`NSURLErrorCancelled`, `-999`) and WebKit
     /// policy/plugin load interruptions.
     public static func classify(_ error: any Error, url: URL? = nil) -> WebPaneError? {
         let nsError = error as NSError
-        let failingURL = url ?? (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+        let failingURL = Self.failingURL(for: nsError, fallback: url)
         return classify(domain: nsError.domain, code: nsError.code, url: failingURL)
     }
 

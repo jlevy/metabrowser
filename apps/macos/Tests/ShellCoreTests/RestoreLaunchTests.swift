@@ -10,7 +10,7 @@ import Testing
 
     private func policy() -> SupervisorPolicy {
         var policy = SupervisorPolicy()
-        policy.startupTimeout = .seconds(2)
+        policy.startupTimeout = startupCeiling
         policy.shutdownGrace = .milliseconds(100)
         policy.probeInterval = .milliseconds(5)
         return policy
@@ -115,20 +115,97 @@ import Testing
         #expect(!gate.isHeld)
     }
 
-    /// Holding the cold-clone gate (`LaunchLane.cloningRepositories`) never blocks
-    /// launching an already-cached repository mirror on `LaunchLane.repositories`.
+    /// Holding the cold-clone gate (`LaunchLane.cloningRepositories`) blocks another cold
+    /// clone on the same lane while never blocking an already-cached repository mirror
+    /// routed to `LaunchLane.repositories` via `SessionRoot.lane(cloning:)`.
     @Test func aColdCloneHoldingItsGateDoesNotBlockACachedMirror() async {
-        let cloningGate = LaunchGate()
-        let cachedGate = LaunchGate()
-        await cloningGate.acquire()  // slow cold clone in progress on cloningRepositories lane
-        let spawned = Recorder<Int>()
-        let cachedMirror = supervisor(gate: cachedGate, spawned: spawned)
+        let gates = Dictionary(uniqueKeysWithValues: LaunchLane.allCases.map { ($0, LaunchGate()) })
+        let coldCloneRoot = SessionRoot.repository(URL(string: "https://github.com/octo/cold-clone")!)
+        let secondCloneRoot = SessionRoot.repository(URL(string: "https://github.com/octo/second-clone")!)
+        let cachedMirrorRoot = SessionRoot.repository(URL(string: "https://github.com/octo/cached-mirror")!)
+
+        let cloningLane = coldCloneRoot.lane(cloning: true)
+        let secondCloneLane = secondCloneRoot.lane(cloning: true)
+        let cachedLane = cachedMirrorRoot.lane(cloning: false)
+        #expect(cloningLane == .cloningRepositories)
+        #expect(secondCloneLane == .cloningRepositories)
+        #expect(cachedLane == .repositories)
+        #expect(!cloningLane.ports.overlaps(cachedLane.ports))
+
+        let cloningGate = gates[cloningLane]!
+        let cachedGate = gates[cachedLane]!
+
+        // First cold clone holds the cloningRepositories gate until its child announces a port.
+        let coldChild = FakeProcess(pid: 5101)
+        let coldCloneSpawned = Recorder<Int>()
+        let coldClone = ServerSupervisor(
+            spec: spec,
+            launch: CLIServeLaunch(basePort: cloningLane.basePort),
+            policy: policy(),
+            gate: cloningGate,
+            makeProcess: { _ in
+                coldCloneSpawned.append(1)
+                return coldChild
+            },
+            probe: { _ in true })
+        let coldCloneStart = Task { await coldClone.start() }
+        #expect(await eventually { coldCloneSpawned.count == 1 && cloningGate.isHeld && coldClone.state == .starting })
+
+        // A second cold clone routed to the same lane waits at the held cloningRepositories gate.
+        let secondCloneWaited = Recorder<Bool>()
+        let secondCloneSpawned = Recorder<Int>()
+        let secondClone = ServerSupervisor(
+            spec: spec,
+            launch: CLIServeLaunch(basePort: secondCloneLane.basePort),
+            policy: policy(),
+            gate: gates[secondCloneLane]!,
+            makeProcess: { _ in
+                secondCloneSpawned.append(1)
+                let child = FakeProcess(pid: 5102)
+                child.say("Serving /tmp/root at http://127.0.0.1:\(secondCloneLane.basePort + 1)/view/")
+                return child
+            },
+            probe: { _ in true })
+        secondClone.onGateWait = { secondCloneWaited.append($0) }
+        let secondCloneStart = Task { await secondClone.start() }
+        #expect(await eventually { secondCloneWaited.all.contains(true) })
+        #expect(secondCloneSpawned.count == 0)
+
+        // Meanwhile, an already-cached mirror routed via SessionRoot.lane(cloning: false)
+        // uses LaunchLane.repositories and reaches .ready without waiting on the cold-clone gate.
+        let cachedWaited = Recorder<Bool>()
+        let cachedSpawned = Recorder<Int>()
+        let cachedMirror = ServerSupervisor(
+            spec: spec,
+            launch: CLIServeLaunch(basePort: cachedLane.basePort),
+            policy: policy(),
+            gate: cachedGate,
+            makeProcess: { _ in
+                cachedSpawned.append(1)
+                let child = FakeProcess(pid: 5103)
+                child.say("Serving /tmp/root at http://127.0.0.1:\(cachedLane.basePort)/view/")
+                return child
+            },
+            probe: { _ in true })
+        cachedMirror.onGateWait = { cachedWaited.append($0) }
         await cachedMirror.start()
-        #expect(spawned.count == 1)
+        #expect(cachedSpawned.count == 1)
+        #expect(cachedWaited.all.isEmpty)
+        #expect(cloningGate.isHeld)
         if case .ready = cachedMirror.state {} else {
             Issue.record("expected cached mirror to reach .ready while cold-clone gate is held")
         }
+
+        // Release the first cold clone and verify both cold clones complete and free the gate.
+        coldChild.say("Serving /tmp/root at http://127.0.0.1:\(cloningLane.basePort)/view/")
+        await coldCloneStart.value
+        await secondCloneStart.value
+        #expect(secondCloneSpawned.count == 1)
+        #expect(!cloningGate.isHeld)
+        #expect(!cachedGate.isHeld)
+
         await cachedMirror.stop()
-        cloningGate.release()
+        await coldClone.stop()
+        await secondClone.stop()
     }
 }

@@ -204,8 +204,8 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         if opening.replacesWebView { dropWebView() }
         let webView = webView ?? makeWebView()
         showLocation()
+        hideErrorOverlay()
         if let load = opening.load {
-            hideErrorOverlay()
             webView.load(URLRequest(url: load))
         }
     }
@@ -213,12 +213,13 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     /// Gives the web view the keyboard, once the host shows the pane.
     func focus() { webView?.window?.makeFirstResponder(webView) }
 
-    /// Reload Page, and after Metabrowser > Clear Website Data…: the page loads again, or,
-    /// if it never loaded, the page the pane was opened on.
+    /// Reload Page, and after Metabrowser > Clear Website Data…: retries a failed
+    /// navigation, loads the initial page if none committed yet, or reloads the committed page.
     func reload() {
         guard let webView else { return }
+        let page = state.pageToLoad(hasPage: hasPage)
         hideErrorOverlay()
-        if let page = state.pageToLoad(hasPage: hasPage) {
+        if let page {
             webView.load(URLRequest(url: page))
         } else {
             webView.reload()
@@ -361,6 +362,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
 
     private func showFailure(_ error: any Error, url: URL?) {
         guard let classified = WebPaneError.classify(error, url: url) else { return }
+        state.noteFailure(WebPaneError.failingURL(for: error, fallback: url))
         AppLog.app.error("web pane load failed: \(error, privacy: .public)")
         let symbolName: String = switch classified.kind {
         case .offline: "wifi.slash"
@@ -374,7 +376,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         errorSummary.stringValue = classified.summary
         if let locationText = classified.location, !locationText.isEmpty {
             errorLocation.stringValue = locationText
-            errorLocation.toolTip = url?.absoluteString
+            errorLocation.toolTip = locationText
             errorLocation.isHidden = false
         } else {
             errorLocation.stringValue = ""
@@ -386,6 +388,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     }
 
     private func hideErrorOverlay() {
+        state.clearFailure()
         errorOverlay.isHidden = true
     }
 

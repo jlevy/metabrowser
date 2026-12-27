@@ -455,4 +455,102 @@ nonisolated private let metab = "metab 0.13.0 at /opt/metab"
         #expect(!oldPresentation)
         #expect(panel.phase == .opening(request))
     }
+
+    @Test func cancellingDuringCacheLookupPreventsPresentingOrStartingColdClone() async throws {
+        var panel = OpenURLPanel()
+        panel.edit(pullRequest.absoluteString)
+        let opened = panel.open()
+        let request = try #require(opened)
+
+        let runner = OpenURLSubmissionRunner()
+        let lookupStarted = Recorder<Bool>()
+        let lookupCancelled = Recorder<Bool>()
+        let presented = Recorder<PresentPlan>()
+        var releaseLookup: CheckedContinuation<Bool, Never>?
+
+        runner.start(
+            request,
+            resolve: { _ in .plan(plan) },
+            accept: { answer, req in panel.answered(answer, for: req, metab: metab) },
+            needsClone: { _ in
+                lookupStarted.append(true)
+                let result = await withCheckedContinuation { continuation in
+                    releaseLookup = continuation
+                }
+                lookupCancelled.append(Task.isCancelled)
+                return result
+            },
+            present: { plan, _, _ in presented.append(plan) })
+
+        #expect(await eventually { lookupStarted.count == 1 && releaseLookup != nil })
+        #expect(runner.isActive, "runner must remain active through cache lookup so cancel works")
+
+        // User closes or cancels the Open URL panel while cache lookup is suspended.
+        let dropped = panel.cancel()
+        #expect(dropped == request)
+        runner.cancel(request)
+        #expect(!runner.isActive)
+
+        releaseLookup?.resume(returning: true)
+        #expect(await eventually { lookupCancelled.count == 1 })
+        #expect(lookupCancelled.all == [true])
+        #expect(presented.all.isEmpty, "a cancelled submission must never open a window or start a clone")
+    }
+
+    @Test func replacingASubmissionDuringCacheLookupPresentsOnlyTheNewerRequest() async throws {
+        var firstPanel = OpenURLPanel()
+        firstPanel.edit(pullRequest.absoluteString)
+        let firstOpened = firstPanel.open()
+        let firstRequest = try #require(firstOpened)
+
+        var secondPanel = OpenURLPanel()
+        let otherRepo = URL(string: "https://github.com/jlevy/tbd")!
+        let secondPlan = PresentPlan(kind: .folder, repository: otherRepo, link: otherRepo, isRoot: true)
+        secondPanel.edit(otherRepo.absoluteString)
+        let secondOpened = secondPanel.open()
+        let secondRequest = try #require(secondOpened)
+
+        let runner = OpenURLSubmissionRunner()
+        let firstLookupStarted = Recorder<Bool>()
+        let presented = Recorder<URL>()
+        var releaseFirstLookup: CheckedContinuation<Bool, Never>?
+
+        runner.start(
+            firstRequest,
+            resolve: { _ in .plan(plan) },
+            accept: { answer, req in firstPanel.answered(answer, for: req, metab: metab) },
+            needsClone: { _ in
+                firstLookupStarted.append(true)
+                return await withCheckedContinuation { continuation in
+                    releaseFirstLookup = continuation
+                }
+            },
+            present: { plan, _, _ in presented.append(plan.repository) })
+
+        #expect(await eventually { firstLookupStarted.count == 1 && releaseFirstLookup != nil })
+
+        // User closes/reopens and submits a second URL before the first lookup unwinds.
+        var releaseSecondLookup: CheckedContinuation<Bool, Never>?
+        let secondLookupStarted = Recorder<Bool>()
+        runner.start(
+            secondRequest,
+            resolve: { _ in .plan(secondPlan) },
+            accept: { answer, req in secondPanel.answered(answer, for: req, metab: metab) },
+            needsClone: { _ in
+                secondLookupStarted.append(true)
+                return await withCheckedContinuation { continuation in
+                    releaseSecondLookup = continuation
+                }
+            },
+            present: { plan, _, _ in presented.append(plan.repository) })
+
+        #expect(await eventually { secondLookupStarted.count == 1 && releaseSecondLookup != nil })
+        // First lookup finishes first; it must neither present nor clear the second request.
+        releaseFirstLookup?.resume(returning: true)
+        #expect(runner.isActive)
+        releaseSecondLookup?.resume(returning: false)
+        #expect(await eventually { presented.count == 1 })
+        #expect(presented.all == [otherRepo])
+        #expect(await eventually { !runner.isActive })
+    }
 }

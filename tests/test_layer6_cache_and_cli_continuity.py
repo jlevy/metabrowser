@@ -16,6 +16,7 @@ from starlette.testclient import TestClient
 
 from metabrowser import server
 from metabrowser.cache import projection
+from metabrowser.cache.identity import SOURCE_ADDRESS_MAX_BYTES
 from metabrowser.cache.paths import SOURCES
 from metabrowser.cache.urls import GitSource
 from metabrowser.cli.app import create_cli
@@ -129,15 +130,41 @@ def test_cache_sources_url_filter_bounds_errors_and_unchanged_full_list(
     assert bad_resp.status_code == 400
     assert bad_resp.json()["code"] == "invalid_parameter"
 
-    # Empty or non-Git URL parameters and combining ?url= with ?after= return 400.
+    # Empty, overlong, or non-Git URL parameters and combining ?url= with ?after= return 400.
+    overlong_url = "https://example.com/owner/" + ("a" * (SOURCE_ADDRESS_MAX_BYTES + 16))
     for params in (
         (("url", ""),),
         (("url", "relative/local/path"),),
+        (("url", overlong_url),),
         (("url", FLASK_HTTPS.address), ("after", FLASK_HTTPS.slug)),
     ):
         rejected = client.get("/api/cache/sources", params=params)
         assert rejected.status_code == 400, (params, rejected.text)
         assert rejected.json()["code"] == "invalid_parameter"
+
+    # ?url= defaults its limit to MAX_URL_FILTERS (never silently capping 64-URL batches at 25),
+    # and respects an explicit ?limit= in deterministic slug order.
+    unbounded = client.get(
+        "/api/cache/sources",
+        params=[("url", FLASK_HTTPS.address), ("url", CLICK.address)],
+    )
+    assert unbounded.status_code == 200, unbounded.text
+    unbounded_body = unbounded.json()
+    assert unbounded_body["limit"] == projection.MAX_URL_FILTERS
+    assert unbounded_body["next_after"] is None
+    assert [row["slug"] for row in unbounded_body["sources"]] == sorted(
+        [CLICK.slug, FLASK_HTTPS.slug]
+    )
+
+    limited = client.get(
+        "/api/cache/sources",
+        params=[("url", FLASK_HTTPS.address), ("url", CLICK.address), ("limit", "1")],
+    )
+    assert limited.status_code == 200, limited.text
+    limited_body = limited.json()
+    assert limited_body["limit"] == 1
+    assert limited_body["next_after"] is None
+    assert [row["slug"] for row in limited_body["sources"]] == [min(CLICK.slug, FLASK_HTTPS.slug)]
 
     # Omitting url preserves full paginated list behavior unchanged.
     full = client.get("/api/cache/sources?limit=2")
@@ -335,7 +362,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const repoRoot = process.cwd();
-const sessionSrc = fs.readFileSync(path.join(repoRoot, "tests/dom/health-status-session.js"), "utf8");
 const healthSrc = fs.readFileSync(path.join(repoRoot, "src/metabrowser/static/health-status.js"), "utf8");
 
 function makeDom() {
