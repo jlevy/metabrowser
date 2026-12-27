@@ -1,11 +1,16 @@
 # Feature: Badge, Chip, and Icon System Rigor
 
-**Date:** 2026-12-24
+**Date:** 2026-12-24 (last updated 2026-12-27)
 
 **Author:** Joshua Levy, with Antigravity
 
 **Status:** Done (2026-12-25) — Implemented across formal PR stack `#1197` (Layers 1–10)
-under `mb-sxf3`.
+under `mb-sxf3`. Follow-on design-system consistency passes landed on `main` in #1260
+(`7013e163e`, `mb-uhj1`: nav header control reorder and unified frameless chrome
+hover-border contract), #1262 (`215d2631d`, `mb-8ywo` and `mb-4w48`: square static
+status displays and multi-part row-button exclusion from clickable-chip pill rules), and
+#1263 (`338ed1855`, `mb-mp9s`: square chart and legend color swatches via
+`--swatch-size` and `--swatch-radius`).
 
 ## Overview
 

@@ -6,11 +6,17 @@
 
 **Status:** Phase 1 foundations, event-loop (`loop`) spans, Phase 2 event-log views,
 macOS **Help > Open Event Log**, Pulls operational status (`mb-fos2`), truthful writer
-health (`mb-71qm`), and the Cloud Status MenuMeters popover (`#network-status-panel`)
-with `GET /api/health` activity-meter telemetry, `event-log-record-v1.schema.yaml`, and
-live `GET /api/event-log/view/{timeline,slowest,kinds,errors}` routes (#1242,
-`b5bc67a48`, `mb-5d1n` and `mb-1ytj`) have landed on `main` (alongside #618, #629, #633,
-#634, #1022,
+health (`mb-71qm`), the Cloud Status MenuMeters popover (`#network-status-panel`) with
+`GET /api/health` activity-meter telemetry, `event-log-record-v1.schema.yaml`, and live
+`GET /api/event-log/view/{timeline,slowest,kinds,errors}` routes (#1242, `b5bc67a48`,
+`mb-5d1n` and `mb-1ytj`), and the provider-agnostic `API` / `Git Sync` / `Local` +
+`Errors` + `Link` traffic taxonomy, fixed-height `2 px` additive request bricks with
+integer column widths and `forced-colors` overflow cue, square static status badges and
+fixed-width `.network-status-badge-slot`, color-coded popover filter chips, disjoint
+full-log `Status` labels, and layout-stable popover tabs and summary strip (#1262,
+`215d2631d`, closing `mb-8ip0`, `mb-6mh1`, `mb-f2u9`, `mb-rzjb`, `mb-561h`, `mb-8ywo`,
+and `mb-p210`; weight-invariant `em` meter strip cells and `stopEpoch` stale-poll guard
+in #1260, `7013e163e`) have landed on `main` (alongside #618, #629, #633, #634, #1022,
 [Status Messages, Error Surfacing, and Compatibility Rigor](../done/plan-2026-12-23-status-errors-and-compatibility-rigor.md),
 and
 [Online Performance and Offline Graceful Handling](../done/plan-2026-12-25-online-offline-graceful-handling.md)).

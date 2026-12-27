@@ -5,9 +5,10 @@
 **Author:** Drafted with LLM assistance for the project owner’s review
 
 **Status:** The readiness model and all seven implementation layers are on `main`,
-including #886. Partial Phase 3 tuning has also landed via other workstreams
-(`reuse_verified_account()` coalescing `gh auth` checks in #1188, and
-`gh_lanes`-prioritized `NetworkSlots` plus REST/GraphQL-split `gh_budget` in #1243,
+including #886, plus the readiness fix ignoring superseded cancelled workflow runs via
+`rollupState` (#1259, `94fe5f9ad`, `mb-5wyg`). Partial Phase 3 tuning has also landed
+via other workstreams (`reuse_verified_account()` coalescing `gh auth` checks in #1188,
+and `gh_lanes`-prioritized `NetworkSlots` plus REST/GraphQL-split `gh_budget` in #1243,
 `mb-5qt7`). Phase 3’s large-repository browsing workload (`mb-mg37`) and before/after
 GitHub-request tuning (`mb-3i1s`) remain open under `mb-om2v`.
 
