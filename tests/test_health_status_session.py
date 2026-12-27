@@ -25,7 +25,7 @@ SESSION_TIMEOUT_S = 30
 def steps() -> dict[str, dict[str, Any]]:
     require_node()
     result = subprocess.run(
-        ["node", str(SESSION)],
+        ["node", str(SESSION), "all"],
         capture_output=True,
         text=True,
         timeout=SESSION_TIMEOUT_S,
@@ -55,11 +55,18 @@ def test_describe_health_preserves_two_plane_precedence_and_plain_folder_invaria
     # A remote provider on a folder or any mirror/checkout honors Plane B offline signals.
     assert by_name["folder with remote provider offline"]["level"] == "offline"
     assert by_name["mirror offline via navigator"]["level"] == "offline"
+    assert by_name["mirror offline via navigator"]["label"] == "Offline"
     assert by_name["mirror working offline manually"]["level"] == "offline"
     assert by_name["mirror working offline manually"]["manualOffline"] is True
+    assert by_name["mirror working offline manually"]["label"] == "Offline"
+    assert (
+        by_name["mirror working offline manually"]["summary"]
+        == "Working offline. Local files stay available."
+    )
 
     # Degraded or SSE reconnecting opens on Errors by default.
     assert by_name["mirror degraded subsystem"]["level"] == "degraded"
+    assert by_name["mirror degraded subsystem"]["label"] == "Degraded"
     assert by_name["mirror degraded subsystem"]["defaultTab"] == "errors"
     assert by_name["SSE reconnecting degrades plane A"]["level"] == "degraded"
 
@@ -67,6 +74,13 @@ def test_describe_health_preserves_two_plane_precedence_and_plain_folder_invaria
     assert (
         by_name["Plane A unreachable overrides online and manual offline"]["level"]
         == "disconnected"
+    )
+    assert (
+        by_name["Plane A unreachable overrides online and manual offline"]["label"] == "No server"
+    )
+    assert (
+        by_name["Plane A unreachable overrides online and manual offline"]["summary"]
+        == "The local Metabrowser server is not responding."
     )
     assert (
         by_name["Plane A unreachable overrides online and manual offline"]["defaultTab"] == "errors"
@@ -79,6 +93,13 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     step = steps[
         "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown"
     ]
+    assert step["barSliceMode"] == "fixed"
+    assert step["resolvedSliceModes"] == {
+        "defaultMode": "fixed",
+        "bytesMode": "bytes",
+        "latencyMode": "latency",
+        "invalidFallback": "fixed",
+    }
     assert step["headerCount"] == 12
     assert step["wideCount"] == 24
     trailing = step["trailingSix"]
@@ -93,7 +114,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert trailing[0]["height"] == 0
     assert trailing[0]["shares"] == {"local": 0, "gitSync": 0, "api": 0, "error": 0}
     for bar in trailing[1:]:
-        assert 0.15 <= bar["height"] <= 1.0
+        assert 0.08 <= bar["height"] <= 1.0
         assert abs(sum(bar["shares"].values()) - 1.0) <= 0.002
     assert trailing[-1]["height"] == 1
     assert (
@@ -119,40 +140,145 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert step["liveTip"].startswith("Now (live 5s):")
     assert "↓ " in step["liveTip"] and "↑ " in step["liveTip"]
 
-    # Discrete request tick planning: 1..3 requests render discrete in both meters, 5 low-byte
-    # requests fall back to solid in the compact header while staying discrete in the tall
-    # popover, 12 requests render discrete in the popover and solid in the header, and 25-req
-    # bursts or byte-only buckets fall back smoothly to proportional solid category bands.
+    # Additive fixed-height request brick planning (2 px brick + 1 px gap; cap 5 in header,
+    # 12 in popover). Saturated bursts NEVER collapse into an unsubdivided solid slab — they
+    # fill all `cap` bricks via largest-remainder with >= 1 brick per present category
+    # (tie-break: error -> api -> gitSync -> local) and mark `overflow: True`.
     plans = step["tickPlans"]
     assert plans["idle"]["header"]["mode"] == "idle"
     assert plans["idle"]["popover"]["mode"] == "idle"
-    assert plans["1-req"]["header"]["mode"] == "discrete" and plans["1-req"]["header"]["api"] == 1
-    assert plans["1-req"]["popover"]["mode"] == "discrete" and plans["1-req"]["popover"]["api"] == 1
+    assert plans["1-req"]["header"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 1,
+        "bricks": 1,
+        "overflow": False,
+        "heightPx": 2,
+        "local": 0,
+        "gitSync": 0,
+        "api": 1,
+        "error": 0,
+    }
+    assert plans["1-req"]["popover"] == plans["1-req"]["header"]
     assert plans["3-req-mixed"]["header"] == {
         "mode": "discrete",
+        "sliceMode": "fixed",
         "totalOps": 3,
+        "bricks": 3,
+        "overflow": False,
+        "heightPx": 8,
         "local": 1,
         "gitSync": 0,
         "api": 2,
         "error": 0,
     }
     assert plans["3-req-mixed"]["popover"] == plans["3-req-mixed"]["header"]
-    assert plans["5-req-low-bytes"]["header"]["mode"] == "solid"
-    assert plans["5-req-low-bytes"]["popover"]["mode"] == "discrete"
-    assert plans["5-req-high-bytes"]["header"]["mode"] == "discrete"
-    assert plans["12-req-all-cats"]["header"]["mode"] == "solid"
+    # 5 requests fill the 14 px header track cleanly regardless of bytes (identical additive bricks).
+    assert plans["5-req-low-bytes"]["header"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 5,
+        "bricks": 5,
+        "overflow": False,
+        "heightPx": 14,
+        "local": 2,
+        "gitSync": 0,
+        "api": 3,
+        "error": 0,
+    }
+    assert plans["5-req-low-bytes"]["popover"] == plans["5-req-low-bytes"]["header"]
+    assert plans["5-req-high-bytes"]["header"] == plans["5-req-low-bytes"]["header"]
+    # 12 requests saturate the 5-brick header (overflow=True, >= 1 per present cat) and fit
+    # exact 1:1 in the 12-brick popover (35 px, overflow=False).
+    assert plans["12-req-all-cats"]["header"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 12,
+        "bricks": 5,
+        "overflow": True,
+        "heightPx": 14,
+        "local": 1,
+        "gitSync": 1,
+        "api": 2,
+        "error": 1,
+    }
     assert plans["12-req-all-cats"]["popover"] == {
         "mode": "discrete",
+        "sliceMode": "fixed",
         "totalOps": 12,
+        "bricks": 12,
+        "overflow": False,
+        "heightPx": 35,
         "local": 3,
         "gitSync": 3,
         "api": 4,
         "error": 2,
     }
-    assert plans["25-req-burst"]["header"]["mode"] == "solid"
-    assert plans["25-req-burst"]["popover"]["mode"] == "solid"
-    assert plans["bytes-only"]["header"]["mode"] == "solid"
-    assert plans["bytes-only"]["popover"]["mode"] == "solid"
+    # 25-req burst: largest-remainder tie-breaks gitSync over local.
+    assert plans["25-req-burst"]["header"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 25,
+        "bricks": 5,
+        "overflow": True,
+        "heightPx": 14,
+        "local": 1,
+        "gitSync": 1,
+        "api": 3,
+        "error": 0,
+    }
+    assert plans["25-req-burst"]["popover"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 25,
+        "bricks": 12,
+        "overflow": True,
+        "heightPx": 35,
+        "local": 2,
+        "gitSync": 3,
+        "api": 7,
+        "error": 0,
+    }
+    # 30-req skewed burst (1 error, 1 API, 1 gitSync, 27 local): >= 1 brick guaranteed for every
+    # present category in both header and popover.
+    assert plans["30-req-skewed-all-cats"]["header"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 30,
+        "bricks": 5,
+        "overflow": True,
+        "heightPx": 14,
+        "local": 2,
+        "gitSync": 1,
+        "api": 1,
+        "error": 1,
+    }
+    assert plans["30-req-skewed-all-cats"]["popover"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 30,
+        "bricks": 12,
+        "overflow": True,
+        "heightPx": 35,
+        "local": 9,
+        "gitSync": 1,
+        "api": 1,
+        "error": 1,
+    }
+    # Byte-only bucket renders 1 fixed 2 px brick in local (never a stretched slab).
+    assert plans["bytes-only"]["header"] == {
+        "mode": "discrete",
+        "sliceMode": "fixed",
+        "totalOps": 0,
+        "bricks": 1,
+        "overflow": False,
+        "heightPx": 2,
+        "local": 1,
+        "gitSync": 0,
+        "api": 0,
+        "error": 0,
+    }
+    assert plans["bytes-only"]["popover"] == plans["bytes-only"]["header"]
 
 
 def test_activity_conveyor_phase_locks_wraps_cleanly_and_pauses_when_idle(
@@ -265,11 +391,11 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         {"mode": "discrete", "count": 1},
     ]
 
-    # Popover header pairs status badge + Work offline cleanly (no redundant Check now button).
+    # Popover header pairs fixed-width status badge slot + Work offline cleanly (no Check now).
     assert step["headerGrouping"] == {
         "headerTopChildren": ["network-status-status-group"],
         "statusGroupChildren": [
-            "file-header-badge network-status-badge",
+            "file-header-badge-slot network-status-badge-slot",
             "network-status-offline-host",
         ],
     }
@@ -318,6 +444,8 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "error": "true",
     }
     assert step["legendOnline"]["wideLiveTickMode"] == "discrete"
+    assert step["legendOnline"]["wideLiveOverflow"] == "false"
+    assert step["legendOnline"]["wideBarWidthVar"].endswith("px")
     assert step["legendOnline"]["wideLiveTickCounts"] == {
         "local": 1,
         "gitSync": 1,
@@ -325,10 +453,19 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "error": 2,
     }
     assert step["legendOnline"]["badgeHasClonedCloud"] is True
+    assert step["legendOnline"]["badgeLabel"] == "Degraded"
+    assert step["legendOnline"]["badgeSizers"] == [
+        "Online",
+        "Degraded",
+        "Offline",
+        "No server",
+        "Reconnecting",
+    ]
 
     assert step["legendOffline"]["headerMeterOffline"] == "true"
     assert step["legendOffline"]["buttonManualOffline"] == "true"
     assert step["legendOffline"]["badgeManualOffline"] == "true"
+    assert step["legendOffline"]["badgeLabel"] == "Offline"
     assert step["legendOffline"]["legendOfflineAttr"] == "true"
     assert step["legendOffline"]["apiPaused"] == "true"
     assert step["legendOffline"]["gitSyncPaused"] == "true"

@@ -9952,9 +9952,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-meter-wide {
   --meter-history-count: 23;
   --meter-gap: 2px;
+  --meter-bar-width: 19px;
   position: relative;
   display: flex;
   align-items: stretch;
+  justify-content: space-between;
   gap: 8px;
   height: 40px;
   width: 100%;
@@ -9976,9 +9978,15 @@ pre.metabrowser-source-lines.source-excerpt > code {
   padding-block: 1px;
 }
 .network-status-meter-wide > .nav-network-tape-viewport {
-  /* Basis = 22 internal 2 px gaps so the 23 history bars and 1 separated live bar share
-     the exact same pixel width at every popover width. */
-  flex: 23 1 calc((var(--meter-history-count) - 1) * var(--meter-gap));
+  /* Exact integer width for 23 history bars + 22 internal 2 px gaps so every history bar
+     and the separated live bar render at the identical integer `--meter-bar-width`. */
+  flex: none;
+  width: calc(
+    var(--meter-history-count) *
+    var(--meter-bar-width) +
+    (var(--meter-history-count) - 1) *
+    var(--meter-gap)
+  );
   min-width: 0;
 }
 .nav-network-tape {
@@ -10003,11 +10011,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .nav-network-bar-live-slot {
   display: flex;
   align-items: flex-end;
-  flex: 1 1 0px;
+  flex: none;
+  width: var(--meter-bar-width);
   min-width: 0;
   height: 100%;
 }
-/* Overlay stage allowing a just-completed live bar to glide whole across the 8 px gap
+/* Overlay stage allowing a just-completed live bar to glide whole across the gap
    into the open right slot of the history belt without being clipped or sliced. */
 .nav-network-bar-handoff-layer {
   position: absolute;
@@ -10024,17 +10033,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 
 /* Completed history bars carry ZERO height transition so finished buckets keep their
-   exact stacked shape while gliding leftward at constant velocity. Active bars use a
-   transparent ground with 1 px gaps so every request tick and stacked category band is
-   separated by the exact container surface color (--header-bg, --hover-bg, or
-   --viz-surface-raised) with zero hardcoded divider color. */
+   exact stacked brick geometry while gliding leftward at constant velocity. Active bars
+   use a transparent ground with 1 px gaps and additive fixed 2 px bricks (`--meter-brick-height`)
+   so each new request stacks on top without shrinking or squeezing earlier bricks. */
 .nav-network-bar {
+  --meter-brick-height: 2px;
   --meter-tick-gap: 1px;
   display: flex;
   flex-direction: column-reverse;
   width: 2px;
   flex: none;
-  height: max(1px, calc(var(--nav-network-bar-level, 0) * 100%));
+  height: max(1px, var(--nav-network-bar-height, 1px));
   background: var(--meter-idle);
   overflow: hidden;
   border-radius: var(--radius-chrome);
@@ -10046,13 +10055,18 @@ pre.metabrowser-source-lines.source-excerpt > code {
   background: transparent;
   gap: var(--meter-tick-gap);
 }
+/* Crisp 1 px top hairline cue when a bucket exceeds the track's fixed-brick cap — painted
+   outside the bar box so it never alters brick heights or causes layout shift. */
+.nav-network-bar[data-overflow="true"] {
+  box-shadow: 0 -1px 0 0 var(--muted);
+}
 .network-status-meter-wide .nav-network-tape > .nav-network-bar {
-  flex: 1 0 0;
-  width: auto;
+  flex: none;
+  width: var(--meter-bar-width);
   min-width: 0;
 }
 .network-status-meter-wide .nav-network-bar-live {
-  width: 100%;
+  width: var(--meter-bar-width);
   flex: none;
 }
 /* ONLY the popover's separated live accumulating bar animates height upward within the
@@ -10064,65 +10078,37 @@ pre.metabrowser-source-lines.source-excerpt > code {
   transition: none;
 }
 
-/* Stacked telemetry segments inside each bar (bottom -> top: Local -> Git Sync -> API -> Errors). */
+/* Stacked telemetry segments inside each bar (bottom -> top: Local -> Git Sync -> API -> Errors).
+   Each active category segment stacks fixed-height request bricks (`--meter-brick-height`)
+   separated by transparent `1 px` surface gaps (`--meter-tick-gap`). */
 .nav-network-seg {
   display: none;
   width: 100%;
-  flex: var(--nav-network-seg-share, 0) 1 0;
-  min-height: 0;
+  flex: none;
 }
 .nav-network-seg[data-active="true"] {
-  display: block;
-}
-.nav-network-seg-local {
-  --meter-seg-fill: var(--meter-local);
-  background: var(--meter-seg-fill);
-}
-.nav-network-seg-git-sync {
-  --meter-seg-fill: var(--meter-git-sync);
-  background: var(--meter-seg-fill);
-}
-.nav-network-seg-api {
-  --meter-seg-fill: var(--meter-api);
-  background: var(--meter-seg-fill);
-}
-.nav-network-seg-error {
-  --meter-seg-fill: var(--meter-error);
-  background: var(--meter-seg-fill);
-}
-.network-status-meter-wide
-  .nav-network-bar[data-ticks="solid"]
-  .nav-network-seg-git-sync[data-active="true"],
-.network-status-meter-wide
-  .nav-network-bar[data-ticks="solid"]
-  .nav-network-seg-api[data-active="true"],
-.network-status-meter-wide
-  .nav-network-bar[data-ticks="solid"]
-  .nav-network-seg-error[data-active="true"] {
-  min-height: 2px;
-}
-.nav-network-meter .nav-network-bar[data-ticks="solid"] .nav-network-seg[data-active="true"] {
-  min-height: 1px;
-}
-
-/* Discrete request ticks: each active category segment becomes a transparent column of
-   equal-height request blocks separated by crisp 1 px background gaps. The flex-basis
-   reserves each segment's exact internal gaps (`(count - 1) * 1 px`) so every request
-   block across all stacked categories inside a bar shares the exact same pixel height. */
-.nav-network-bar[data-ticks="discrete"] .nav-network-seg[data-active="true"] {
   display: flex;
   flex-direction: column-reverse;
   gap: var(--meter-tick-gap);
   background: transparent;
-  flex: var(--nav-network-seg-ticks, 1) 1
-    calc((var(--nav-network-seg-ticks, 1) - 1) * var(--meter-tick-gap));
-  min-height: 0;
+}
+.nav-network-seg-local {
+  --meter-seg-fill: var(--meter-local);
+}
+.nav-network-seg-git-sync {
+  --meter-seg-fill: var(--meter-git-sync);
+}
+.nav-network-seg-api {
+  --meter-seg-fill: var(--meter-api);
+}
+.nav-network-seg-error {
+  --meter-seg-fill: var(--meter-error);
 }
 .nav-network-tick {
   display: block;
   width: 100%;
-  flex: 1 1 0;
-  min-height: 1px;
+  height: var(--meter-brick-height);
+  flex: none;
   background: var(--meter-seg-fill);
 }
 
@@ -10176,7 +10162,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
+  border-radius: var(--radius-chrome);
   background: var(--hover-bg);
   border: 1px solid var(--border);
   color: var(--text);
@@ -10254,8 +10242,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-legend-item[data-paused="true"] .network-status-legend-label {
   text-decoration: line-through;
 }
-/* Fixed-width activity badge sits below the bar row so transitions between Idle,
-   Refreshing, and N active never shift either the bars or neighboring text. */
+/* Fixed-width square static activity badge sits below the bar row so transitions between
+   Idle, Refreshing, and N active never shift either the bars or neighboring text. */
 .network-status-inflight {
   display: inline-flex;
   align-items: center;
@@ -10265,7 +10253,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   box-sizing: border-box;
   padding: 1px 6px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-chrome);
   background: var(--bg);
   color: var(--muted);
   font-size: var(--label-font-size);
@@ -10608,10 +10596,9 @@ th.network-status-gh-cell:nth-child(5) {
   .nav-network-meter[data-offline="true"] .nav-network-seg-local,
   .network-status-meter-wide[data-offline="true"] .nav-network-seg-local {
     --meter-seg-fill: CanvasText;
-    background: CanvasText;
   }
-  .nav-network-bar[data-ticks="discrete"] .nav-network-seg[data-active="true"] {
-    background: transparent;
+  .nav-network-bar[data-overflow="true"] {
+    box-shadow: 0 -1px 0 0 CanvasText;
   }
   .nav-network-tick,
   .network-status-swatch-local,

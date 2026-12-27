@@ -78,6 +78,9 @@ class TestElement {
       setProperty(name, value) {
         this[name] = value;
       },
+      getPropertyValue(name) {
+        return this[name] ?? "";
+      },
       removeProperty(name) {
         delete this[name];
       },
@@ -541,10 +544,14 @@ function stepScaleActivityBars(api) {
   const headerTickCfg = {
     maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks,
     trackHeightPx: api.ACTIVITY_METER_CONFIG.headerTrackHeightPx,
+    brickHeightPx: api.ACTIVITY_METER_CONFIG.brickHeightPx,
+    gapPx: api.ACTIVITY_METER_CONFIG.tickGapPx,
   };
   const popoverTickCfg = {
     maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks,
     trackHeightPx: api.ACTIVITY_METER_CONFIG.popoverTrackHeightPx,
+    brickHeightPx: api.ACTIVITY_METER_CONFIG.brickHeightPx,
+    gapPx: api.ACTIVITY_METER_CONFIG.tickGapPx,
   };
   const tickSamples = api.scaleActivityBars(
     [
@@ -555,9 +562,10 @@ function stepScaleActivityBars(api) {
       [3, 0, 0, 2, 4_000_000, 0],
       [4, 3, 2, 3, 16384, 2048],
       [15, 5, 0, 5, 65536, 4096],
+      [1, 1, 1, 27, 8192, 0],
       [0, 0, 0, 0, 4096, 0],
     ],
-    8,
+    9,
   );
   const tickLabels = [
     "idle",
@@ -567,6 +575,7 @@ function stepScaleActivityBars(api) {
     "5-req-high-bytes",
     "12-req-all-cats",
     "25-req-burst",
+    "30-req-skewed-all-cats",
     "bytes-only",
   ];
   const tickPlans = Object.fromEntries(
@@ -580,6 +589,13 @@ function stepScaleActivityBars(api) {
   );
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
+    barSliceMode: api.ACTIVITY_METER_CONFIG.barSliceMode,
+    resolvedSliceModes: {
+      defaultMode: api.resolveActivityBarSliceMode(null),
+      bytesMode: api.resolveActivityBarSliceMode({ barSliceMode: "bytes" }),
+      latencyMode: api.resolveActivityBarSliceMode({ bar_slice_mode: "latency" }),
+      invalidFallback: api.resolveActivityBarSliceMode({ barSliceMode: "unknown" }),
+    },
     headerCount: headerBars.length,
     wideCount: wideBars.length,
     trailingSix: headerBars.slice(-6).map((bar) => ({
@@ -1413,6 +1429,11 @@ async function stepMountedControl() {
     },
     wideLiveTickMode: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
       ?.dataset.ticks,
+    wideLiveOverflow: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
+      ?.dataset.overflow,
+    wideBarWidthVar: panel
+      .querySelector(".network-status-meter-wide")
+      ?.style.getPropertyValue("--meter-bar-width"),
     wideLiveTickCounts: {
       local: panel.querySelectorAll(
         ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local .nav-network-tick",
@@ -1429,6 +1450,10 @@ async function stepMountedControl() {
     },
     badgeHasClonedCloud:
       panel.querySelector(".network-status-badge .nav-network-icon svg") !== null,
+    badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
+    badgeSizers: panel
+      .querySelectorAll(".network-status-badge-slot > .file-header-badge-sizer")
+      .map((el) => el.textContent),
   };
 
   // Switch to GitHub API tab and verify summary rendered.
@@ -1474,6 +1499,7 @@ async function stepMountedControl() {
     headerMeterOffline: button.querySelector(".nav-network-meter")?.dataset.offline,
     buttonManualOffline: button.dataset.manualOffline,
     badgeManualOffline: panel.querySelector(".network-status-badge")?.dataset.manualOffline,
+    badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
     legendOfflineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
     apiPaused: panel.querySelector('[data-legend="api"]')?.dataset.paused,
     gitSyncPaused: panel.querySelector('[data-legend="git_sync"]')?.dataset.paused,
@@ -2474,19 +2500,32 @@ async function stepFullOverlayTabRaceAndKeys() {
 }
 
 async function main() {
+  const section = process.argv[2] ?? "core";
   const ctx = loadHealthStatus();
   const api = ctx.MetabrowserHealthStatus;
-  const steps = [
-    stepDescribeHealth(api),
-    stepScaleActivityBars(api),
-    stepActivityConveyor(api),
-    stepTooltipHtml(api),
-    await stepHealthMonitor(ctx),
-    await stepMountedControl(),
-    await stepRefreshOfflineAndLiveMinibrowser(),
-    await stepSseHealthUpdateAndIdle304(),
-    await stepFullOverlayTabRaceAndKeys(),
-  ];
+  const runCore = section === "all" || section === "core";
+  const runExtras = section === "all" || section === "extras";
+  if (!runCore && !runExtras) {
+    throw new Error(`Unknown section "${section}" (expected "core", "extras", or "all")`);
+  }
+  const steps = [];
+  if (runCore) {
+    steps.push(
+      stepDescribeHealth(api),
+      stepScaleActivityBars(api),
+      stepActivityConveyor(api),
+      stepTooltipHtml(api),
+      await stepHealthMonitor(ctx),
+      await stepMountedControl(),
+    );
+  }
+  if (runExtras) {
+    steps.push(
+      await stepRefreshOfflineAndLiveMinibrowser(),
+      await stepSseHealthUpdateAndIdle304(),
+      await stepFullOverlayTabRaceAndKeys(),
+    );
+  }
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

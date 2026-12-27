@@ -21,25 +21,38 @@
   const CONNECTIVITY_ROUTE = "/api/source/connectivity";
   const GH_REQUESTS_ROUTE = "/api/plugin/github/gh-requests";
 
-  // Centralized activity-meter timing and discrete-tick settings so bucket quantization,
-  // live speed window, rolling totals window, and tick readability caps stay in one place.
-  // Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px;
-  // `.network-status-meter-wide` 40 px - 4 px padding = 36 px) so discrete tick checks
-  // stay deterministic with zero layout reflow.
+  // Centralized activity-meter timing and fixed-brick settings so bucket quantization,
+  // live speed window, rolling totals window, and additive brick capacities stay in one
+  // place. Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px ->
+  // 5 bricks = 14 px; `.network-status-meter-wide` 40 px - 4 px padding = 36 px ->
+  // 12 bricks = 35 px + 1 px top overflow cue).
   const ACTIVITY_METER_CONFIG = Object.freeze({
     bucketSeconds: 5,
     rateWindowSeconds: 10,
     totalWindowSeconds: 120,
+    barSliceMode: /** @type {ActivityBarSliceMode} */ ("fixed"),
     headerBarCount: 12,
     popoverBarCount: 24,
     headerMaxDiscreteTicks: 5,
     popoverMaxDiscreteTicks: 12,
     headerTrackHeightPx: 14,
     popoverTrackHeightPx: 36,
+    brickHeightPx: 2,
     tickGapPx: 1,
-    minDiscreteTickPx: 1.4,
     handoffDurationMs: 240,
   });
+
+  // Every compact label `describeHealth` paints inside `.network-status-badge`.
+  // Each label renders a zero-height `.file-header-badge-sizer` inside
+  // `.file-header-badge-slot` so state toggles (e.g. clicking Work offline) never
+  // change badge width or shift adjacent controls.
+  const NETWORK_STATUS_BADGE_LABELS = Object.freeze([
+    "Online",
+    "Degraded",
+    "Offline",
+    "No server",
+    "Reconnecting",
+  ]);
 
   const LIVE_POLL_MS = 250;
   const GLIDE_POLL_MS = 500;
@@ -53,8 +66,8 @@
   const POPOVER_MAX_DISCRETE_TICKS = ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks;
   const HEADER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.headerTrackHeightPx;
   const POPOVER_TRACK_HEIGHT_PX = ACTIVITY_METER_CONFIG.popoverTrackHeightPx;
+  const METER_BRICK_HEIGHT_PX = ACTIVITY_METER_CONFIG.brickHeightPx;
   const METER_TICK_GAP_PX = ACTIVITY_METER_CONFIG.tickGapPx;
-  const MIN_DISCRETE_TICK_PX = ACTIVITY_METER_CONFIG.minDiscreteTickPx;
   const DEFAULT_BUCKET_S = ACTIVITY_METER_CONFIG.bucketSeconds;
   const DEFAULT_BUCKET_MS = DEFAULT_BUCKET_S * 1000;
   const DEFAULT_RATE_WINDOW_S = ACTIVITY_METER_CONFIG.rateWindowSeconds;
@@ -69,6 +82,7 @@
    * @typedef {"folder" | "checkout" | "mirror"} SourceMode
    * @typedef {"errors" | "timeline" | "kinds" | "latency" | "github"} PopoverTab
    * @typedef {"idle" | "local" | "git_sync" | "api" | "error"} ActivityBarKind
+   * @typedef {"fixed" | "bytes" | "latency"} ActivityBarSliceMode
    * @typedef {"api" | "git_sync" | "local"} TrafficFilterCategory
    * @typedef {{
    *   id: string,
@@ -389,10 +403,14 @@
   }
 
   /**
-   * @typedef {"idle" | "discrete" | "solid"} ActivityBarTickMode
+   * @typedef {"idle" | "discrete"} ActivityBarTickMode
    * @typedef {{
    *   mode: ActivityBarTickMode,
+   *   sliceMode: ActivityBarSliceMode,
    *   totalOps: number,
+   *   bricks: number,
+   *   overflow: boolean,
+   *   heightPx: number,
    *   local: number,
    *   gitSync: number,
    *   api: number,
@@ -401,8 +419,9 @@
    * @typedef {{
    *   maxDiscreteTicks: number,
    *   trackHeightPx: number,
-   *   minTickPx?: number,
+   *   brickHeightPx?: number,
    *   gapPx?: number,
+   *   sliceMode?: ActivityBarSliceMode,
    * }} ActivityBarTickConfig
    */
 
@@ -411,7 +430,11 @@
   /** @type {Readonly<ActivityBarTickPlan>} */
   const IDLE_TICK_PLAN = Object.freeze({
     mode: /** @type {ActivityBarTickMode} */ ("idle"),
+    sliceMode: ACTIVITY_METER_CONFIG.barSliceMode,
     totalOps: 0,
+    bricks: 0,
+    overflow: false,
+    heightPx: 0,
     local: 0,
     gitSync: 0,
     api: 0,
@@ -662,12 +685,12 @@
       mode === "folder" ? "Connected to this local folder." : "Connected and up to date.";
 
     if (level === "disconnected") {
-      label = "Server disconnected";
+      label = "No server";
       ariaLabel = "Network and logs (server disconnected)";
       summary = "The local Metabrowser server is not responding.";
     } else if (level === "offline") {
       if (manualOffline) {
-        label = "Working offline";
+        label = "Offline";
         ariaLabel = "Network and logs (working offline)";
         summary = "Working offline. Local files stay available.";
       } else {
@@ -735,21 +758,42 @@
   }
 
   /**
+   * Resolve the configured bar slice mode (`"fixed"` | `"bytes"` | `"latency"`),
+   * honoring `METABROWSER_SETTINGS.ACTIVITY_METER.barSliceMode` (or `bar_slice_mode`)
+   * and defaulting to `ACTIVITY_METER_CONFIG.barSliceMode` (`"fixed"`).
+   *
+   * @param {Record<string, unknown> | null | undefined} [settingsOverride]
+   * @returns {ActivityBarSliceMode}
+   */
+  function resolveActivityBarSliceMode(settingsOverride = null) {
+    const raw = asRecord(settingsOverride);
+    const candidate = raw.barSliceMode ?? raw.bar_slice_mode;
+    if (candidate === "fixed" || candidate === "bytes" || candidate === "latency") {
+      return candidate;
+    }
+    return ACTIVITY_METER_CONFIG.barSliceMode;
+  }
+
+  /**
    * Scale recent activity buckets into normalized MenuMeters stacked bars.
    *
    * Each bucket is `[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]`.
    * Returns exactly `barCount` entries, left-padded with idle zeros when fewer buckets are
    * present. Completely idle buckets produce height `0` (rendered as a 1 px hairline).
+   * Under the default `"fixed"` slice mode, `height` grows linearly in request count up to
+   * `POPOVER_MAX_DISCRETE_TICKS` (12) and byte-only buckets occupy 1 fixed `local` brick.
    *
    * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
    * @param {number} [barCount]
+   * @param {Record<string, unknown> | null | undefined} [options]
    * @returns {ScaledActivityBar[]}
    */
-  function scaleActivityBars(buckets, barCount = HEADER_BAR_COUNT) {
+  function scaleActivityBars(buckets, barCount = HEADER_BAR_COUNT, options = null) {
     const count =
       typeof barCount === "number" && Number.isFinite(barCount) && barCount > 0
         ? Math.floor(barCount)
         : HEADER_BAR_COUNT;
+    const sliceMode = resolveActivityBarSliceMode(options);
     const source = Array.isArray(buckets) ? buckets.slice(-count) : [];
     const padCount = Math.max(0, count - source.length);
     /** @type {ScaledActivityBar[]} */
@@ -774,9 +818,20 @@
       /** @type {ActivityBarKind} */
       const kind =
         errorCount > 0 ? "error" : apiOk > 0 ? "api" : gitSyncOk > 0 ? "git_sync" : "local";
-      const opsScore = Math.log1p(totalOps) / Math.log1p(20);
-      const bytesScore = totalBytes > 0 ? Math.log1p(totalBytes / 1024) / Math.log1p(1024) : 0;
-      const height = Math.min(1, Math.max(0.15, Number(Math.max(opsScore, bytesScore).toFixed(3))));
+      const units = totalOps > 0 ? totalOps : 1;
+      const minStep = Number((1 / POPOVER_MAX_DISCRETE_TICKS).toFixed(3));
+      const height =
+        sliceMode === "bytes"
+          ? Math.min(
+              1,
+              Math.max(
+                minStep,
+                totalBytes > 0
+                  ? Number((Math.log1p(totalBytes / 1024) / Math.log1p(1024)).toFixed(3))
+                  : minStep,
+              ),
+            )
+          : Math.min(1, Number((units / POPOVER_MAX_DISCRETE_TICKS).toFixed(3)));
       /** @type {Readonly<ActivityBarShares>} */
       const shares =
         totalOps > 0
@@ -806,64 +861,167 @@
   }
 
   /**
-   * Decide whether a scaled activity bar renders discrete 1 px-separated request ticks
-   * or falls back to proportional solid category bands so dense bursts never collapse
-   * into sub-pixel mush.
+   * Plan additive fixed-height request bricks (`brickHeightPx`, separated by `gapPx`) for
+   * one scaled activity bar.
+   *
+   * - Idle (`kind === "idle"` or no ops and no bytes): `mode: "idle"`, `bricks: 0`, `heightPx: 0`.
+   * - Byte-only (`totalOps === 0 && bytes > 0`): 1 fixed `local` brick (`overflow: false`).
+   * - Unsaturated (`1 <= totalOps <= cap`): 1 fixed brick per request in its exact category
+   *   (`heightPx = totalOps * brickPx + (totalOps - 1) * gapPx`, `overflow: false`).
+   * - Saturated (`totalOps > cap`): NEVER collapses into an unsubdivided solid slab — fills
+   *   all `cap` fixed bricks (`overflow: true`), allocating across every present category via
+   *   largest-remainder with a >= 1-brick guarantee per present category and tie-break
+   *   priority `error -> api -> gitSync -> local`.
    *
    * @param {ScaledActivityBar | null | undefined} entry
    * @param {ActivityBarTickConfig | null | undefined} options
    * @returns {Readonly<ActivityBarTickPlan>}
    */
   function planActivityBarTicks(entry, options) {
-    if (!entry || entry.kind === "idle" || entry.height <= 0) {
-      return IDLE_TICK_PLAN;
+    const sliceMode = resolveActivityBarSliceMode(
+      options ? { barSliceMode: options.sliceMode } : null,
+    );
+    if (!entry || entry.kind === "idle" || (entry.height <= 0 && nonNegative(entry.bytes) <= 0)) {
+      return sliceMode === IDLE_TICK_PLAN.sliceMode
+        ? IDLE_TICK_PLAN
+        : Object.freeze({ ...IDLE_TICK_PLAN, sliceMode });
     }
+    const brickPx =
+      typeof options?.brickHeightPx === "number" &&
+      Number.isFinite(options.brickHeightPx) &&
+      options.brickHeightPx > 0
+        ? options.brickHeightPx
+        : METER_BRICK_HEIGHT_PX;
+    const gapPx =
+      typeof options?.gapPx === "number" && Number.isFinite(options.gapPx) && options.gapPx >= 0
+        ? options.gapPx
+        : METER_TICK_GAP_PX;
+    const trackPx = nonNegative(options?.trackHeightPx);
+    const explicitCap = Math.floor(nonNegative(options?.maxDiscreteTicks));
+    const trackCap = trackPx > 0 ? Math.floor((trackPx + gapPx) / (brickPx + gapPx)) : explicitCap;
+    const cap = Math.max(
+      1,
+      explicitCap > 0 && trackCap > 0
+        ? Math.min(explicitCap, trackCap)
+        : explicitCap > 0
+          ? explicitCap
+          : trackCap > 0
+            ? trackCap
+            : POPOVER_MAX_DISCRETE_TICKS,
+    );
+
     const local = Math.round(nonNegative(entry.localCount));
     const gitSync = Math.round(nonNegative(entry.gitSyncOk));
     const api = Math.round(nonNegative(entry.apiOk));
     const error = Math.round(nonNegative(entry.errorCount));
     const totalOps = local + gitSync + api + error;
-    const cap = Math.max(0, Math.floor(nonNegative(options?.maxDiscreteTicks)));
-    const trackPx = nonNegative(options?.trackHeightPx);
-    const minTickPx =
-      typeof options?.minTickPx === "number" &&
-      Number.isFinite(options.minTickPx) &&
-      options.minTickPx > 0
-        ? options.minTickPx
-        : MIN_DISCRETE_TICK_PX;
-    const gapPx =
-      typeof options?.gapPx === "number" && Number.isFinite(options.gapPx) && options.gapPx >= 0
-        ? options.gapPx
-        : METER_TICK_GAP_PX;
-    if (totalOps <= 0 || totalOps > cap || trackPx <= 0) {
+
+    // Byte-only bucket renders 1 fixed local brick rather than stretching across the track.
+    if (totalOps === 0) {
+      if (nonNegative(entry.bytes) <= 0) {
+        return sliceMode === IDLE_TICK_PLAN.sliceMode
+          ? IDLE_TICK_PLAN
+          : Object.freeze({ ...IDLE_TICK_PLAN, sliceMode });
+      }
       return Object.freeze({
-        mode: /** @type {ActivityBarTickMode} */ ("solid"),
-        totalOps,
-        local: 0,
+        mode: /** @type {ActivityBarTickMode} */ ("discrete"),
+        sliceMode,
+        totalOps: 0,
+        bricks: 1,
+        overflow: false,
+        heightPx: brickPx,
+        local: 1,
         gitSync: 0,
         api: 0,
         error: 0,
       });
     }
-    const barPx = entry.height * trackPx;
-    const perTickPx = (barPx - (totalOps - 1) * gapPx) / totalOps;
-    if (perTickPx < minTickPx) {
+
+    if (totalOps <= cap) {
+      const heightPx = totalOps * brickPx + (totalOps - 1) * gapPx;
       return Object.freeze({
-        mode: /** @type {ActivityBarTickMode} */ ("solid"),
+        mode: /** @type {ActivityBarTickMode} */ ("discrete"),
+        sliceMode,
         totalOps,
-        local: 0,
-        gitSync: 0,
-        api: 0,
-        error: 0,
+        bricks: totalOps,
+        overflow: false,
+        heightPx,
+        local,
+        gitSync,
+        api,
+        error,
       });
     }
+
+    // Saturated burst (`totalOps > cap`): allocate all `cap` fixed bricks across every present
+    // category via largest-remainder with a >= 1-brick guarantee and tie-break priority
+    // `error -> api -> gitSync -> local`.
+    /** @type {ReadonlyArray<"error" | "api" | "gitSync" | "local">} */
+    const priority = ["error", "api", "gitSync", "local"];
+    /** @type {Record<"error" | "api" | "gitSync" | "local", number>} */
+    const counts = { error, api, gitSync, local };
+    const present = priority.filter((key) => counts[key] > 0);
+    /** @type {Record<"error" | "api" | "gitSync" | "local", number>} */
+    const alloc = { error: 0, api: 0, gitSync: 0, local: 0 };
+
+    if (present.length >= cap) {
+      for (let i = 0; i < cap; i += 1) {
+        alloc[present[i]] = 1;
+      }
+    } else {
+      /** @type {Record<"error" | "api" | "gitSync" | "local", number>} */
+      const quotas = { error: 0, api: 0, gitSync: 0, local: 0 };
+      let sum = 0;
+      for (const key of present) {
+        quotas[key] = (counts[key] / totalOps) * cap;
+        alloc[key] = Math.max(1, Math.floor(quotas[key]));
+        sum += alloc[key];
+      }
+      const EPS = 1e-9;
+      while (sum < cap) {
+        let bestKey = present[0];
+        let bestRem = -Infinity;
+        for (const key of present) {
+          const rem = quotas[key] - alloc[key];
+          if (rem > bestRem + EPS) {
+            bestRem = rem;
+            bestKey = key;
+          }
+        }
+        alloc[bestKey] += 1;
+        sum += 1;
+      }
+      while (sum > cap) {
+        let worstKey = present[present.length - 1];
+        let worstExcess = -Infinity;
+        for (let i = present.length - 1; i >= 0; i -= 1) {
+          const key = present[i];
+          if (alloc[key] <= 1) {
+            continue;
+          }
+          const excess = alloc[key] - quotas[key];
+          if (excess > worstExcess + EPS) {
+            worstExcess = excess;
+            worstKey = key;
+          }
+        }
+        alloc[worstKey] -= 1;
+        sum -= 1;
+      }
+    }
+
+    const heightPx = cap * brickPx + (cap - 1) * gapPx;
     return Object.freeze({
       mode: /** @type {ActivityBarTickMode} */ ("discrete"),
+      sliceMode,
       totalOps,
-      local,
-      gitSync,
-      api,
-      error,
+      bricks: cap,
+      overflow: true,
+      heightPx,
+      local: alloc.local,
+      gitSync: alloc.gitSync,
+      api: alloc.api,
+      error: alloc.error,
     });
   }
 
@@ -2271,7 +2429,9 @@
     );
     bar.dataset.kind = "idle";
     bar.dataset.ticks = "idle";
+    bar.dataset.overflow = "false";
     bar.style.setProperty("--nav-network-bar-level", "0");
+    bar.style.setProperty("--nav-network-bar-height", "0px");
     return { bar, segLocal, segGitSync, segApi, segError };
   }
 
@@ -2321,12 +2481,15 @@
    *   visibleHistoryCount: number,
    *   showLiveSlot: boolean,
    *   gapPx: number,
+   *   minLiveGapPx: number,
+   *   barWidthPx: number,
+   *   lastContainerWidth: number,
    *   fallbackPitchPx: number,
    *   withTips: boolean,
    *   tickConfig: Readonly<ActivityBarTickConfig>,
    *   lastPaintedSlot: number | null,
    *   lastDataVersion: number,
-   *   lastLiveHeight: number,
+   *   lastLiveHeightPx: number,
    *   rolloverRafId: number | null,
    * }} MeterConveyorView
    */
@@ -2336,19 +2499,22 @@
    * - Compact header thumbnail (`showLiveSlot: false`): exactly `visibleHistoryCount` (12)
    *   completed bars with NO live slot, NO divider, and whole-bar fade-in on slot rollover.
    * - Wide popover chart (`showLiveSlot: true`): exactly `visibleHistoryCount` (23) gliding
-   *   completed bars + 8 px separation + 1 unboxed regular live bar + a GPU handoff bar
-   *   that glides whole across the gap into the newly opened history slot at rollover.
+   *   completed bars + clean separation + 1 unboxed regular live bar (all sharing one exact
+   *   integer `--meter-bar-width`) + a GPU handoff bar that glides whole into the newly
+   *   opened history slot at rollover.
    *
    * @param {Document} doc
    * @param {HTMLElement} container
    * @param {number} visibleHistoryCount
    * @param {{
    *   gapPx: number,
+   *   minLiveGapPx?: number,
    *   fallbackPitchPx: number,
    *   withTips: boolean,
    *   showLiveSlot: boolean,
    *   maxDiscreteTicks: number,
    *   trackHeightPx: number,
+   *   sliceMode?: ActivityBarSliceMode,
    * }} config
    * @returns {MeterConveyorView}
    */
@@ -2397,15 +2563,21 @@
       visibleHistoryCount: visible,
       showLiveSlot: config.showLiveSlot,
       gapPx: config.gapPx,
+      minLiveGapPx: config.minLiveGapPx ?? 8,
+      barWidthPx: 0,
+      lastContainerWidth: 0,
       fallbackPitchPx: config.fallbackPitchPx,
       withTips: config.withTips,
       tickConfig: Object.freeze({
         maxDiscreteTicks: config.maxDiscreteTicks,
         trackHeightPx: config.trackHeightPx,
+        brickHeightPx: METER_BRICK_HEIGHT_PX,
+        gapPx: METER_TICK_GAP_PX,
+        sliceMode: config.sliceMode ?? ACTIVITY_METER_CONFIG.barSliceMode,
       }),
       lastPaintedSlot: null,
       lastDataVersion: -1,
-      lastLiveHeight: 0,
+      lastLiveHeightPx: 0,
       rolloverRafId: null,
     };
   }
@@ -2442,56 +2614,94 @@
   }
 
   /**
-   * Paint one stacked bar and its Local -> Git Sync -> API -> Errors segments, rendering
-   * discrete 1 px-separated request ticks when readable or falling back cleanly to
-   * proportional category bands on dense bursts.
+   * Paint one stacked bar and its Local -> Git Sync -> API -> Errors fixed-height request
+   * bricks (`brickHeightPx`, separated by `gapPx`). Saturated bursts fill all `cap` bricks
+   * proportionally with `data-overflow="true"` rather than collapsing into a solid slab.
    *
    * @param {Document} doc
    * @param {StackedBarView} view
    * @param {ScaledActivityBar} entry
    * @param {string | null} tipText
    * @param {Readonly<ActivityBarTickConfig>} tickConfig
+   * @returns {Readonly<ActivityBarTickPlan>}
    */
   function paintStackedBar(doc, view, entry, tipText, tickConfig) {
     const plan = planActivityBarTicks(entry, tickConfig);
     view.bar.dataset.kind = entry.kind;
     view.bar.dataset.ticks = plan.mode;
+    view.bar.dataset.overflow = plan.overflow ? "true" : "false";
+    view.bar.dataset.sliceMode = plan.sliceMode;
     view.bar.style.setProperty("--nav-network-bar-level", String(entry.height));
-    const shares = entry.shares ?? IDLE_SHARES;
+    view.bar.style.setProperty("--nav-network-bar-height", `${plan.heightPx}px`);
 
-    view.segLocal.dataset.active = shares.local > 0 ? "true" : "false";
-    view.segLocal.style.setProperty("--nav-network-seg-share", String(shares.local));
-    view.segLocal.style.setProperty("--nav-network-seg-ticks", String(plan.local));
+    view.segLocal.dataset.active = plan.local > 0 ? "true" : "false";
     syncSegmentTicks(doc, view.segLocal, plan.local);
 
-    view.segGitSync.dataset.active = shares.gitSync > 0 ? "true" : "false";
-    view.segGitSync.style.setProperty("--nav-network-seg-share", String(shares.gitSync));
-    view.segGitSync.style.setProperty("--nav-network-seg-ticks", String(plan.gitSync));
+    view.segGitSync.dataset.active = plan.gitSync > 0 ? "true" : "false";
     syncSegmentTicks(doc, view.segGitSync, plan.gitSync);
 
-    view.segApi.dataset.active = shares.api > 0 ? "true" : "false";
-    view.segApi.style.setProperty("--nav-network-seg-share", String(shares.api));
-    view.segApi.style.setProperty("--nav-network-seg-ticks", String(plan.api));
+    view.segApi.dataset.active = plan.api > 0 ? "true" : "false";
     syncSegmentTicks(doc, view.segApi, plan.api);
 
-    view.segError.dataset.active = shares.error > 0 ? "true" : "false";
-    view.segError.style.setProperty("--nav-network-seg-share", String(shares.error));
-    view.segError.style.setProperty("--nav-network-seg-ticks", String(plan.error));
+    view.segError.dataset.active = plan.error > 0 ? "true" : "false";
     syncSegmentTicks(doc, view.segError, plan.error);
 
     if (tipText !== null) {
       view.bar.dataset.tipText = tipText;
     }
+    return plan;
   }
 
   /**
-   * Measure one bar pitch (`(viewportWidth + gap) / visibleHistoryCount`) with a
-   * deterministic fallback for browserless DOM tests where layout width is zero.
+   * Compute and apply an exact integer `--meter-bar-width` on a wide conveyor meter so
+   * every one of the `visibleHistoryCount` history bars and the 1 live bar shares the
+   * exact same integer pixel width (`0.0 px` variance) and exact integer conveyor pitch.
+   *
+   * @param {MeterConveyorView} meter
+   * @param {number} [fallbackContainerWidth]
+   * @returns {number}
+   */
+  function syncWideMeterBarWidth(meter, fallbackContainerWidth = 0) {
+    if (!meter.showLiveSlot) {
+      return 0;
+    }
+    const measured =
+      typeof meter.container.clientWidth === "number" && meter.container.clientWidth > 0
+        ? meter.container.clientWidth
+        : typeof meter.container.getBoundingClientRect === "function"
+          ? meter.container.getBoundingClientRect().width
+          : 0;
+    const containerWidth = Math.floor(measured > 0 ? measured : fallbackContainerWidth);
+    if (containerWidth <= 0) {
+      return meter.barWidthPx;
+    }
+    if (containerWidth === meter.lastContainerWidth && meter.barWidthPx > 0) {
+      return meter.barWidthPx;
+    }
+    const totalBars = meter.visibleHistoryCount + 1;
+    const internalGaps = (meter.visibleHistoryCount - 1) * meter.gapPx;
+    const barWidth = Math.max(
+      2,
+      Math.floor((containerWidth - internalGaps - meter.minLiveGapPx) / totalBars),
+    );
+    meter.lastContainerWidth = containerWidth;
+    meter.barWidthPx = barWidth;
+    meter.container.style.setProperty("--meter-bar-width", `${barWidth}px`);
+    return barWidth;
+  }
+
+  /**
+   * Measure one bar pitch (`barWidth + gapPx` when locked to an integer column width, else
+   * `(viewportWidth + gap) / visibleHistoryCount`) with a deterministic fallback for
+   * browserless DOM tests where layout width is zero.
    *
    * @param {MeterConveyorView} meter
    * @returns {number}
    */
   function measureMeterPitch(meter) {
+    if (meter.showLiveSlot && meter.barWidthPx > 0) {
+      return meter.barWidthPx + meter.gapPx;
+    }
     const clientWidth =
       typeof meter.viewport.clientWidth === "number" && meter.viewport.clientWidth > 0
         ? meter.viewport.clientWidth
@@ -2592,11 +2802,25 @@
       badgeIcon,
       badgeText,
     ]);
+    const badgeSlot = makeEl(doc, "span", "file-header-badge-slot network-status-badge-slot", [
+      badge,
+      ...NETWORK_STATUS_BADGE_LABELS.map((labelText) => {
+        const sizerIcon = makeEl(doc, "span", "nav-network-icon");
+        const sizer = makeEl(
+          doc,
+          "span",
+          "file-header-badge network-status-badge file-header-badge-sizer",
+          [sizerIcon, makeEl(doc, "span", "", [labelText])],
+        );
+        sizer.setAttribute("aria-hidden", "true");
+        return sizer;
+      }),
+    ]);
     const summaryEl = makeEl(doc, "p", "network-status-summary");
 
     const offlineToggleHost = makeEl(doc, "span", "network-status-offline-host");
     const statusGroup = makeEl(doc, "div", "network-status-status-group", [
-      badge,
+      badgeSlot,
       offlineToggleHost,
     ]);
     headerTop.append(statusGroup);
@@ -2618,7 +2842,7 @@
     });
     meterRow.append(wideMeter);
 
-    // Legend (4 clear bar categories: API, Git Sync, Local, Errors) + fixed-width active/idle pill.
+    // Legend (4 clear bar categories: API, Git Sync, Local, Errors) + fixed-width square active/idle badge.
     const legendEl = makeEl(doc, "div", "network-status-meter-legend");
     const legendItems = makeEl(doc, "div", "network-status-legend-items");
     /**
@@ -3112,6 +3336,7 @@
       panel.style.width = `${Math.round(width)}px`;
       panel.style.height = `${Math.round(maxHeight)}px`;
       panel.style.maxHeight = `${Math.round(maxHeight)}px`;
+      syncWideMeterBarWidth(wideMeterView, Math.round(width) - 26);
     }
 
     const rafFn =
@@ -3136,6 +3361,9 @@
      * @param {boolean} forceBars
      */
     function renderConveyorMeter(meter, frame, forceBars = false) {
+      if (meter.showLiveSlot && (forceBars || meter.barWidthPx === 0)) {
+        syncWideMeterBarWidth(meter);
+      }
       const pitch = measureMeterPitch(meter);
       const offsetPx = frame.phase * pitch;
       meter.tape.style.transform =
@@ -3232,7 +3460,8 @@
 
       if (meter.showLiveSlot && meter.liveBar) {
         const liveEntry = frame.live;
-        if (slotChanged && liveEntry.height < meter.lastLiveHeight) {
+        const nextLivePlan = planActivityBarTicks(liveEntry, meter.tickConfig);
+        if (slotChanged && nextLivePlan.heightPx < meter.lastLiveHeightPx) {
           meter.liveBar.bar.dataset.rollover = "true";
           if (meter.rolloverRafId !== null) {
             cafFn?.(meter.rolloverRafId);
@@ -3258,8 +3487,14 @@
               formatSize,
             })
           : null;
-        paintStackedBar(meter.doc, meter.liveBar, liveEntry, liveTip, meter.tickConfig);
-        meter.lastLiveHeight = liveEntry.height;
+        const paintedPlan = paintStackedBar(
+          meter.doc,
+          meter.liveBar,
+          liveEntry,
+          liveTip,
+          meter.tickConfig,
+        );
+        meter.lastLiveHeightPx = paintedPlan.heightPx;
       }
 
       meter.lastPaintedSlot = frame.currentSlot;
@@ -3375,12 +3610,24 @@
       legendEl.dataset.manualOffline = manualFlag;
 
       const settingsMeter = asRecord(win.METABROWSER_SETTINGS).ACTIVITY_METER;
-      const intervals = resolveActivityIntervals(
-        snap.serverHealth?.activity,
+      const settingsMeterObj =
         settingsMeter && typeof settingsMeter === "object"
           ? /** @type {Record<string, unknown>} */ (settingsMeter)
-          : null,
-      );
+          : null;
+      const intervals = resolveActivityIntervals(snap.serverHealth?.activity, settingsMeterObj);
+      const nextSliceMode = resolveActivityBarSliceMode(settingsMeterObj);
+      if (headerMeterView.tickConfig.sliceMode !== nextSliceMode) {
+        headerMeterView.tickConfig = Object.freeze({
+          ...headerMeterView.tickConfig,
+          sliceMode: nextSliceMode,
+        });
+      }
+      if (wideMeterView.tickConfig.sliceMode !== nextSliceMode) {
+        wideMeterView.tickConfig = Object.freeze({
+          ...wideMeterView.tickConfig,
+          sliceMode: nextSliceMode,
+        });
+      }
       wideMeter.setAttribute(
         "aria-label",
         `Recent ${POPOVER_BAR_COUNT * intervals.bucketSeconds}-second activity meter`,
@@ -3921,7 +4168,9 @@
 
   hostBag().MetabrowserHealthStatus = Object.freeze({
     ACTIVITY_METER_CONFIG,
+    NETWORK_STATUS_BADGE_LABELS,
     resolveActivityIntervals,
+    resolveActivityBarSliceMode,
     describeHealth,
     scaleActivityBars,
     planActivityBarTicks,

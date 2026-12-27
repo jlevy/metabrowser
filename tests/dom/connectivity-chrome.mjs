@@ -668,6 +668,7 @@ try {
 
   const popoverHeaderVisuals = await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
+    const badgeSlot = panel.querySelector(".network-status-badge-slot");
     const badge = panel.querySelector(".network-status-badge");
     const offlineBtn = panel.querySelector(".network-status-offline-host button");
     const checkBtn = panel.querySelector(".network-status-check");
@@ -676,7 +677,7 @@ try {
     const meterRow = panel.querySelector(".network-status-meter-row");
     const wideMeter = panel.querySelector(".network-status-meter-wide");
     const wideViewport = wideMeter.querySelector(".nav-network-tape-viewport");
-    const wideHistoryBar = wideMeter.querySelector(".nav-network-tape .nav-network-bar");
+    const wideHistoryBars = [...wideMeter.querySelectorAll(".nav-network-tape .nav-network-bar")];
     const wideLiveSlot = wideMeter.querySelector(".nav-network-bar-live-slot");
     const wideLiveBar = wideMeter.querySelector(".nav-network-bar-live");
     const legend = panel.querySelector(".network-status-meter-legend");
@@ -684,6 +685,7 @@ try {
     const totals = panel.querySelector(".network-status-meter-totals");
     const localSwatch = legend?.querySelector(".network-status-swatch-local");
     const bRect = badge.getBoundingClientRect();
+    const bsRect = badgeSlot?.getBoundingClientRect() ?? null;
     const oRect = offlineBtn.getBoundingClientRect();
     const mRect = meterRow.getBoundingClientRect();
     const wmRect = wideMeter.getBoundingClientRect();
@@ -691,6 +693,13 @@ try {
     const wlRect = wideLiveSlot.getBoundingClientRect();
     const iRect = inflight.getBoundingClientRect();
     const liveSlotCs = getComputedStyle(wideLiveSlot);
+    const allWideBars = [...wideHistoryBars, wideLiveBar].filter(Boolean);
+    const wideWidths = allWideBars.map((bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100);
+    const wideMinW = Math.min(...wideWidths);
+    const wideMaxW = Math.max(...wideWidths);
+    const wideAllIntegers = wideWidths.every((w) => Math.abs(w - Math.round(w)) <= 0.01);
+    const badgeRadius = getComputedStyle(badge).borderRadius;
+    const inflightRadius = getComputedStyle(inflight).borderRadius;
 
     // Measure fixed width across Idle, Refreshing, and N active labels (0 px shift).
     const origInflightText = inflight.textContent;
@@ -750,6 +759,10 @@ try {
     return {
       badgeHasCloud: badge.querySelector(".nav-network-icon svg") !== null,
       badgeHasDot: badge.querySelector(".nav-network-state-dot") !== null,
+      badgeRadius,
+      inflightRadius,
+      badgeSlotSizerCount: badgeSlot?.querySelectorAll(".file-header-badge-sizer").length ?? 0,
+      badgeHeightMatch: bsRect ? Math.abs(bsRect.height - bRect.height) <= 0.5 : false,
       offlineBesideBadge: oRect.left >= bRect.right - 1,
       hasCheckBtn: checkBtn !== null,
       firstTabId,
@@ -761,8 +774,12 @@ try {
         (liveSlotCs.backgroundColor === "rgba(0, 0, 0, 0)" ||
           liveSlotCs.backgroundColor === "transparent"),
       liveGapPx: Math.round((wlRect.left - wvRect.right) * 10) / 10,
-      historyBarWidth: Math.round(wideHistoryBar.getBoundingClientRect().width * 10) / 10,
-      liveBarWidth: Math.round(wideLiveBar.getBoundingClientRect().width * 10) / 10,
+      wideColumnCount: allWideBars.length,
+      wideMinW,
+      wideMaxW,
+      wideAllIntegers,
+      historyBarWidth: wideWidths[0] ?? 0,
+      liveBarWidth: wideWidths.at(-1) ?? 0,
       inflightBelowMeterRow: iRect.top >= mRect.bottom - 1,
       inflightWidths: widths,
       bwWidths,
@@ -786,6 +803,10 @@ try {
     "popover header: paired status + Work offline (no Check now), Timeline first, 5s bars / 2m totals left + 10s speed right (fixed width), minimal footer, nearly full height",
     popoverHeaderVisuals.badgeHasCloud &&
       !popoverHeaderVisuals.badgeHasDot &&
+      popoverHeaderVisuals.badgeRadius === "0px" &&
+      popoverHeaderVisuals.inflightRadius === "0px" &&
+      popoverHeaderVisuals.badgeSlotSizerCount >= 4 &&
+      popoverHeaderVisuals.badgeHeightMatch &&
       popoverHeaderVisuals.offlineBesideBadge &&
       !popoverHeaderVisuals.hasCheckBtn &&
       popoverHeaderVisuals.firstTabId === "timeline" &&
@@ -794,7 +815,9 @@ try {
       !popoverHeaderVisuals.wideHasDivider &&
       popoverHeaderVisuals.liveSlotUnboxed &&
       popoverHeaderVisuals.liveGapPx >= 5 &&
-      Math.abs(popoverHeaderVisuals.historyBarWidth - popoverHeaderVisuals.liveBarWidth) <= 1.2 &&
+      popoverHeaderVisuals.wideColumnCount === 24 &&
+      popoverHeaderVisuals.wideAllIntegers &&
+      popoverHeaderVisuals.wideMaxW - popoverHeaderVisuals.wideMinW === 0 &&
       popoverHeaderVisuals.inflightBelowMeterRow &&
       Math.abs(
         popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths.Refreshing,
@@ -1008,9 +1031,9 @@ try {
     },
   );
 
-  // Verify discrete 1 px-separated request ticks (1, 3, 5, 12 requests) and proportional
-  // solid category fallback (25 requests) in real Chrome paint for BOTH the tall popover
-  // chart and the compact header thumbnail.
+  // Verify additive fixed-height 2 px request bricks (1, 3, 7, 12, and 30-request bars,
+  // plus byte-only bucket and live bar) with exact 1 px gaps, zero unsubdivided solid bars,
+  // data-overflow="true" on saturated bursts, and exact integer widths across all 24 columns.
   const tickVerification = await evaluate(`(async () => {
     const net = window.MetabrowserNetworkStatus;
     const monitor = net.monitor;
@@ -1021,14 +1044,18 @@ try {
     const raf = () => new Promise((r) => requestAnimationFrame(r));
     const headSlot = 50000;
     const nowMs = performance.now();
-    // Trailing 4 history buckets: 1 req, 3 req (2 API + 1 Local), 12 req (all 4 cats),
-    // 25 req (dense burst), plus live bucket: 5 req (3 API + 2 Local).
+    // Trailing 6 history buckets: byte-only, 1 req, 3 req (2 API + 1 Local),
+    // 7 req (3 API + 2 Git Sync + 2 Local), 12 req (all 4 cats),
+    // 30 req skewed burst (1 API + 1 Git Sync + 1 Error + 27 Local),
+    // plus live bucket: 5 req (3 API + 2 Local).
     conveyor.ingest({
       buckets: [
+        [0, 0, 0, 0, 4096, 0],
         [1, 0, 0, 0, 512, 0],
         [2, 0, 0, 1, 4096, 512],
+        [3, 2, 0, 2, 8192, 1024],
         [4, 3, 2, 3, 16384, 2048],
-        [15, 5, 0, 5, 65536, 4096],
+        [1, 1, 1, 27, 65536, 4096],
         [3, 0, 0, 2, 8192, 1024],
       ],
       bucketS: 5,
@@ -1067,33 +1094,17 @@ try {
       for (let i = 1; i < ticks.length; i += 1) {
         tickGaps.push(Math.round((ticks[i].top - ticks[i - 1].bottom) * 100) / 100);
       }
-      const activeSegs = [...bar.querySelectorAll('.nav-network-seg[data-active="true"]')].map(
-        (el) => {
-          const r = el.getBoundingClientRect();
-          return {
-            top: Math.round(r.top * 100) / 100,
-            bottom: Math.round(r.bottom * 100) / 100,
-            height: Math.round(r.height * 100) / 100,
-          };
-        },
-      );
-      activeSegs.sort((a, b) => a.top - b.top);
-      const segGaps = [];
-      for (let i = 1; i < activeSegs.length; i += 1) {
-        segGaps.push(Math.round((activeSegs[i].top - activeSegs[i - 1].bottom) * 100) / 100);
-      }
       return {
         mode: bar.dataset.ticks || "",
+        overflow: bar.dataset.overflow || "",
         kind: bar.dataset.kind || "",
+        barWidth: Math.round(barRect.width * 100) / 100,
         barHeight: Math.round(barRect.height * 100) / 100,
         tickCount: ticks.length,
         minTickHeight: ticks.length > 0 ? Math.min(...ticks.map((t) => t.height)) : 0,
         maxTickHeight: ticks.length > 0 ? Math.max(...ticks.map((t) => t.height)) : 0,
         tickGaps,
         tickColors: [...new Set(ticks.map((t) => t.bg))],
-        activeSegCount: activeSegs.length,
-        minSegHeight: activeSegs.length > 0 ? Math.min(...activeSegs.map((s) => s.height)) : 0,
-        segGaps,
       };
     };
 
@@ -1103,6 +1114,9 @@ try {
     const wideViewport = panel.querySelector(".network-status-meter-wide .nav-network-tape-viewport");
     const headerViewport = btn.querySelector(".nav-network-meter .nav-network-tape-viewport");
     const headerVpCs = getComputedStyle(headerViewport);
+    const wideWidths = [...wideHistory, wideLive].map(
+      (bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100,
+    );
     const result = {
       wideTrackHeightPx: Math.round(wideViewport.getBoundingClientRect().height * 10) / 10,
       headerTrackHeightPx:
@@ -1112,72 +1126,76 @@ try {
             parseFloat(headerVpCs.paddingBottom)) *
             10,
         ) / 10,
+      wideColumnWidths: {
+        count: wideWidths.length,
+        minW: Math.min(...wideWidths),
+        maxW: Math.max(...wideWidths),
+        allIntegers: wideWidths.every((w) => Math.abs(w - Math.round(w)) <= 0.01),
+      },
       popover: {
-        req1: inspectBar(wideHistory.at(-4)),
-        req3: inspectBar(wideHistory.at(-3)),
+        bytesOnly: inspectBar(wideHistory.at(-6)),
+        req1: inspectBar(wideHistory.at(-5)),
+        req3: inspectBar(wideHistory.at(-4)),
+        req7: inspectBar(wideHistory.at(-3)),
         req12: inspectBar(wideHistory.at(-2)),
-        req25: inspectBar(wideHistory.at(-1)),
+        req30: inspectBar(wideHistory.at(-1)),
         live5: inspectBar(wideLive),
       },
       header: {
-        req1: inspectBar(headerHistory.at(-4)),
-        req3: inspectBar(headerHistory.at(-3)),
+        bytesOnly: inspectBar(headerHistory.at(-6)),
+        req1: inspectBar(headerHistory.at(-5)),
+        req3: inspectBar(headerHistory.at(-4)),
+        req7: inspectBar(headerHistory.at(-3)),
         req12: inspectBar(headerHistory.at(-2)),
-        req25: inspectBar(headerHistory.at(-1)),
+        req30: inspectBar(headerHistory.at(-1)),
       },
     };
     monitor.start();
     await monitor.pollNow();
     return result;
   })()`);
-  const allGapsAround1px = (gaps) =>
-    gaps.length > 0 && gaps.every((g) => Math.abs(g - 1) <= TOLERANCE_PX);
+  const BRICK_TOL_PX = 0.1;
+  const fixed2pxBricks = (bar, expectedCount, expectedOverflow, expectedColors) => {
+    const expectedHeight = expectedCount * 2 + (expectedCount - 1) * 1;
+    const gapsOk =
+      expectedCount <= 1 ||
+      (bar.tickGaps.length === expectedCount - 1 &&
+        bar.tickGaps.every((g) => Math.abs(g - 1) <= BRICK_TOL_PX));
+    return (
+      bar.mode === "discrete" &&
+      bar.overflow === (expectedOverflow ? "true" : "false") &&
+      bar.tickCount === expectedCount &&
+      Math.abs(bar.barHeight - expectedHeight) <= BRICK_TOL_PX &&
+      Math.abs(bar.minTickHeight - 2.0) <= BRICK_TOL_PX &&
+      Math.abs(bar.maxTickHeight - 2.0) <= BRICK_TOL_PX &&
+      gapsOk &&
+      bar.tickColors.length === expectedColors
+    );
+  };
   check(
-    "MenuMeters discrete ticks (popover): 36 px track; 1/3/5/12 req bars render equal-height discrete ticks with crisp 1 px gaps; 25 req falls back to solid bands with 1 px category gaps",
+    "MenuMeters fixed bricks (popover): 36 px track; 1/3/7/12/30-req, live-5, and byte-only bars all render exact 2.0 px bricks with 1.0 px gaps, zero solid slabs, data-overflow on 30-req (12 bricks across all 4 categories), and exact integer widths across all 24 columns",
     Math.abs(tickVerification.wideTrackHeightPx - 36) <= TOLERANCE_PX &&
-      tickVerification.popover.req1.mode === "discrete" &&
-      tickVerification.popover.req1.tickCount === 1 &&
-      tickVerification.popover.req1.minTickHeight >= 4 &&
-      tickVerification.popover.req3.mode === "discrete" &&
-      tickVerification.popover.req3.tickCount === 3 &&
-      tickVerification.popover.req3.minTickHeight >= 3 &&
-      tickVerification.popover.req3.maxTickHeight - tickVerification.popover.req3.minTickHeight <=
-        TOLERANCE_PX &&
-      allGapsAround1px(tickVerification.popover.req3.tickGaps) &&
-      tickVerification.popover.req3.tickColors.length === 2 &&
-      tickVerification.popover.live5.mode === "discrete" &&
-      tickVerification.popover.live5.tickCount === 5 &&
-      tickVerification.popover.live5.minTickHeight >= 2 &&
-      tickVerification.popover.live5.maxTickHeight - tickVerification.popover.live5.minTickHeight <=
-        TOLERANCE_PX &&
-      allGapsAround1px(tickVerification.popover.live5.tickGaps) &&
-      tickVerification.popover.req12.mode === "discrete" &&
-      tickVerification.popover.req12.tickCount === 12 &&
-      tickVerification.popover.req12.minTickHeight >= 1.4 &&
-      allGapsAround1px(tickVerification.popover.req12.tickGaps) &&
-      tickVerification.popover.req12.tickColors.length === 4 &&
-      tickVerification.popover.req25.mode === "solid" &&
-      tickVerification.popover.req25.tickCount === 0 &&
-      tickVerification.popover.req25.activeSegCount === 3 &&
-      tickVerification.popover.req25.minSegHeight >= 2 &&
-      allGapsAround1px(tickVerification.popover.req25.segGaps),
+      tickVerification.wideColumnWidths.count === 24 &&
+      tickVerification.wideColumnWidths.allIntegers &&
+      tickVerification.wideColumnWidths.maxW - tickVerification.wideColumnWidths.minW === 0 &&
+      fixed2pxBricks(tickVerification.popover.bytesOnly, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.popover.req1, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.popover.req3, 3, false, 2) &&
+      fixed2pxBricks(tickVerification.popover.req7, 7, false, 3) &&
+      fixed2pxBricks(tickVerification.popover.req12, 12, false, 4) &&
+      fixed2pxBricks(tickVerification.popover.req30, 12, true, 4) &&
+      fixed2pxBricks(tickVerification.popover.live5, 5, false, 2),
     tickVerification,
   );
   check(
-    "MenuMeters discrete ticks (header thumbnail): 14 px track; 1 and 3 req bars render discrete ticks with 1 px gaps; 12 and 25 req fall back to solid bands",
+    "MenuMeters fixed bricks (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars all render exact 2.0 px bricks with 1.0 px gaps and cap at 5 bricks (data-overflow on 7/12/30-req)",
     Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
-      tickVerification.header.req1.mode === "discrete" &&
-      tickVerification.header.req1.tickCount === 1 &&
-      tickVerification.header.req1.minTickHeight >= 2 &&
-      tickVerification.header.req3.mode === "discrete" &&
-      tickVerification.header.req3.tickCount === 3 &&
-      tickVerification.header.req3.minTickHeight >= 1 &&
-      allGapsAround1px(tickVerification.header.req3.tickGaps) &&
-      tickVerification.header.req12.mode === "solid" &&
-      tickVerification.header.req12.tickCount === 0 &&
-      tickVerification.header.req25.mode === "solid" &&
-      tickVerification.header.req25.tickCount === 0 &&
-      tickVerification.header.req25.minSegHeight >= 1,
+      fixed2pxBricks(tickVerification.header.bytesOnly, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.header.req1, 1, false, 1) &&
+      fixed2pxBricks(tickVerification.header.req3, 3, false, 2) &&
+      fixed2pxBricks(tickVerification.header.req7, 5, true, 3) &&
+      fixed2pxBricks(tickVerification.header.req12, 5, true, 4) &&
+      fixed2pxBricks(tickVerification.header.req30, 5, true, 4),
     tickVerification.header,
   );
 
@@ -1579,9 +1597,21 @@ try {
       ghSlot.hidden = true;
       eventLogSlot.hidden = false;
       await raf();
+      const wideCols = [
+        ...panel.querySelectorAll(".network-status-meter-wide .nav-network-tape .nav-network-bar"),
+        panel.querySelector(".network-status-meter-wide .nav-network-bar-live"),
+      ]
+        .filter(Boolean)
+        .map((bar) => Math.round(bar.getBoundingClientRect().width * 100) / 100);
+      const wideColsUniformInt =
+        wideCols.length === 24 &&
+        wideCols.every((w) => Math.abs(w - Math.round(w)) <= 0.01) &&
+        Math.max(...wideCols) - Math.min(...wideCols) === 0;
       return {
         vw: ${vw},
         panelW: Math.round(panel.getBoundingClientRect().width),
+        wideColsUniformInt,
+        wideColW: wideCols[0] ?? 0,
         totalsOverflow,
         nameW,
         shortNameFits,
@@ -1607,9 +1637,10 @@ try {
     window.MetabrowserNetworkStatus.monitor.start();
   })()`);
   check(
-    "narrow viewports (540..320 px): By kind Name >= 90 px, GitHub Priority >= 60 px, zero horizontal overflow across tables & telemetry row, and GET /api/tree fits at 540 px",
+    "narrow viewports (540..320 px): all 24 wide meter bars hold identical integer width, By kind Name >= 90 px, GitHub Priority >= 60 px, zero horizontal overflow across tables & telemetry row, and GET /api/tree fits at 540 px",
     narrowAudit.every(
       (p) =>
+        p.wideColsUniformInt &&
         p.totalsOverflow <= 1 &&
         p.nameW >= 90 &&
         p.kindBodyOverflow <= 1 &&
@@ -1674,7 +1705,26 @@ try {
   step("scenario-2-minibrowser-tabs");
 
   // Toggle "Work offline" inside the popover on the Git repo -> POST /api/source/connectivity,
-  // GET /api/health flips to manual_offline, #nav-network-btn[data-health] becomes offline.
+  // GET /api/health flips to manual_offline, #nav-network-btn[data-health] becomes offline,
+  // badge label changes Online -> Offline -> Online with 0.0 px width or toggle-position shift.
+  const measureStatusHeader = `(() => {
+    const panel = document.getElementById("network-status-panel");
+    const badge = panel.querySelector(".network-status-badge");
+    const toggle = panel.querySelector(".network-status-offline-toggle");
+    const bRect = badge.getBoundingClientRect();
+    const tRect = toggle.getBoundingClientRect();
+    return {
+      label: panel.querySelector(".network-status-badge-text")?.textContent?.trim() ?? "",
+      summary: panel.querySelector(".network-status-summary")?.textContent?.trim() ?? "",
+      badgeWidth: Math.round(bRect.width * 100) / 100,
+      badgeHeight: Math.round(bRect.height * 100) / 100,
+      toggleLeft: Math.round(tRect.left * 100) / 100,
+      badgeRadius: getComputedStyle(badge).borderRadius,
+      inflightRadius: getComputedStyle(panel.querySelector(".network-status-inflight")).borderRadius,
+    };
+  })()`;
+  const statusHeaderBefore = await evaluate(measureStatusHeader);
+
   const connPostsBefore = networkLog.filter(
     (entry) => entry.method === "POST" && entry.url.includes("/api/source/connectivity"),
   ).length;
@@ -1687,8 +1737,9 @@ try {
   await waitFor(`(() => {
     const btn = document.getElementById("nav-network-btn");
     const badge = document.querySelector("#network-status-panel .network-status-badge-text");
-    return btn?.dataset.health === "offline" && badge?.textContent?.trim() === "Working offline";
+    return btn?.dataset.health === "offline" && badge?.textContent?.trim() === "Offline";
   })()`);
+  const statusHeaderOffline = await evaluate(measureStatusHeader);
   const healthManualOffline = await evaluate(
     `(async () => (await fetch("/api/health", { cache: "no-store" })).json())()`,
   );
@@ -1696,14 +1747,16 @@ try {
     (entry) => entry.method === "POST" && entry.url.includes("/api/source/connectivity"),
   );
   check(
-    "Work offline toggle ON: posts /api/source/connectivity, /api/health -> manual_offline, button -> offline",
+    "Work offline toggle ON: posts /api/source/connectivity, /api/health -> manual_offline, button -> offline, concise Offline label with full summary",
     connPostsOffline.length > connPostsBefore &&
       connPostsOffline.at(-1)?.status === 200 &&
       Boolean(connPostsOffline.at(-1)?.postData?.includes('"manual_offline":true')) &&
       healthManualOffline.level === "manual_offline" &&
       healthManualOffline.connectivity?.manual_offline === true &&
-      healthManualOffline.mode === "checkout",
-    { lastPost: connPostsOffline.at(-1), health: healthManualOffline },
+      healthManualOffline.mode === "checkout" &&
+      statusHeaderOffline.label === "Offline" &&
+      statusHeaderOffline.summary === "Working offline. Local files stay available.",
+    { lastPost: connPostsOffline.at(-1), health: healthManualOffline, statusHeaderOffline },
   );
 
   const offlineVisualShift = await evaluate(`(() => {
@@ -1758,8 +1811,8 @@ try {
     { onlineSwatch: popoverHeaderVisuals.onlineSwatchColor, offlineVisualShift },
   );
 
-  // A5: Verify offline solid & discrete local bars and offline local swatch stay visible
-  // in forced-colors: active (never overridden back to Canvas white-on-white).
+  // A5: Verify offline saturated overflow & normal discrete local bricks and offline local
+  // swatch stay visible in forced-colors: active (never overridden back to Canvas white-on-white).
   await send("Emulation.setEmulatedMedia", {
     features: [{ name: "forced-colors", value: "active" }],
   });
@@ -1767,14 +1820,14 @@ try {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const { conveyor } = window.MetabrowserNetworkStatus;
     const buckets = Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]);
-    buckets[21] = [0, 0, 0, 20, 0, 0]; // solid local bar (> readability cap)
-    buckets[22] = [0, 0, 0, 3, 0, 0]; // discrete local bar
+    buckets[21] = [0, 0, 0, 20, 0, 0]; // saturated local burst (12 fixed bricks + overflow)
+    buckets[22] = [0, 0, 0, 3, 0, 0]; // unsaturated discrete local bar (3 fixed bricks)
     conveyor.ingest({ buckets, bucketS: 5, headSlot: 900, slotOffsetMs: 100 });
     await raf();
     const panel = document.getElementById("network-status-panel");
     const wideMeter = panel.querySelector(".network-status-meter-wide");
     const bars = wideMeter.querySelectorAll(".nav-network-tape .nav-network-bar");
-    const solidSeg = bars[21]?.querySelector(".nav-network-seg-local");
+    const overflowTicks = bars[21]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
     const discreteTick = bars[22]?.querySelector(".nav-network-seg-local .nav-network-tick");
     const offlineSwatch = panel.querySelector(".network-status-swatch-local");
     const bodyBg = getComputedStyle(document.body).backgroundColor;
@@ -1782,24 +1835,28 @@ try {
     return {
       forcedColorsMatches: window.matchMedia("(forced-colors: active)").matches,
       wideOffline: wideMeter.dataset.offline,
-      solidMode: bars[21]?.dataset.ticks ?? null,
+      overflowMode: bars[21]?.dataset.ticks ?? null,
+      overflowFlag: bars[21]?.dataset.overflow ?? null,
+      overflowTickCount: overflowTicks.length,
       discreteMode: bars[22]?.dataset.ticks ?? null,
       bodyBg,
       bodyText,
-      solidLocalBg: solidSeg ? getComputedStyle(solidSeg).backgroundColor : null,
+      overflowTickBg: overflowTicks[0] ? getComputedStyle(overflowTicks[0]).backgroundColor : null,
       discreteTickBg: discreteTick ? getComputedStyle(discreteTick).backgroundColor : null,
       offlineSwatchBg: offlineSwatch ? getComputedStyle(offlineSwatch).backgroundColor : null,
     };
   })()`);
   await send("Emulation.setEmulatedMedia", { features: [] });
   check(
-    "forced-colors offline: solid local bar, discrete local ticks, and offline local swatch all render in CanvasText (visible against Canvas)",
+    "forced-colors offline: saturated overflow bricks, unsaturated discrete bricks, and offline local swatch all render in CanvasText (visible against Canvas)",
     forcedColorsOffline.forcedColorsMatches &&
       forcedColorsOffline.wideOffline === "true" &&
-      forcedColorsOffline.solidMode === "solid" &&
+      forcedColorsOffline.overflowMode === "discrete" &&
+      forcedColorsOffline.overflowFlag === "true" &&
+      forcedColorsOffline.overflowTickCount === 12 &&
       forcedColorsOffline.discreteMode === "discrete" &&
-      forcedColorsOffline.solidLocalBg === forcedColorsOffline.bodyText &&
-      forcedColorsOffline.solidLocalBg !== forcedColorsOffline.bodyBg &&
+      forcedColorsOffline.overflowTickBg === forcedColorsOffline.bodyText &&
+      forcedColorsOffline.overflowTickBg !== forcedColorsOffline.bodyBg &&
       forcedColorsOffline.discreteTickBg === forcedColorsOffline.bodyText &&
       forcedColorsOffline.offlineSwatchBg === forcedColorsOffline.bodyText,
     forcedColorsOffline,
@@ -1818,6 +1875,7 @@ try {
     const badge = document.querySelector("#network-status-panel .network-status-badge-text");
     return btn?.dataset.health === "online" && badge?.textContent?.trim() === "Online";
   })()`);
+  const statusHeaderRecovered = await evaluate(measureStatusHeader);
   const healthRecovered = await evaluate(
     `(async () => (await fetch("/api/health", { cache: "no-store" })).json())()`,
   );
@@ -1832,6 +1890,65 @@ try {
       healthRecovered.level === "online" &&
       healthRecovered.connectivity?.manual_offline === false,
     { lastPost: connPostsRecovered.at(-1), health: healthRecovered },
+  );
+  check(
+    "fixed-width status badge & square static displays: toggling Work offline twice shifts .network-status-badge width and .network-status-offline-toggle left by <= 0.1 px (0.0 px) with 0px border-radius",
+    Math.abs(statusHeaderBefore.badgeWidth - statusHeaderOffline.badgeWidth) <= 0.1 &&
+      Math.abs(statusHeaderBefore.badgeWidth - statusHeaderRecovered.badgeWidth) <= 0.1 &&
+      Math.abs(statusHeaderBefore.toggleLeft - statusHeaderOffline.toggleLeft) <= 0.1 &&
+      Math.abs(statusHeaderBefore.toggleLeft - statusHeaderRecovered.toggleLeft) <= 0.1 &&
+      statusHeaderBefore.badgeRadius === "0px" &&
+      statusHeaderOffline.badgeRadius === "0px" &&
+      statusHeaderBefore.inflightRadius === "0px" &&
+      statusHeaderOffline.inflightRadius === "0px",
+    {
+      before: statusHeaderBefore,
+      offline: statusHeaderOffline,
+      recovered: statusHeaderRecovered,
+    },
+  );
+  process.stderr.write(
+    `chrome-metrics ${JSON.stringify({
+      wideCols: tickVerification.wideColumnWidths,
+      popoverBricks: {
+        req1: {
+          h: tickVerification.popover.req1.barHeight,
+          min: tickVerification.popover.req1.minTickHeight,
+          max: tickVerification.popover.req1.maxTickHeight,
+          n: tickVerification.popover.req1.tickCount,
+        },
+        req3: {
+          h: tickVerification.popover.req3.barHeight,
+          min: tickVerification.popover.req3.minTickHeight,
+          max: tickVerification.popover.req3.maxTickHeight,
+          n: tickVerification.popover.req3.tickCount,
+        },
+        req7: {
+          h: tickVerification.popover.req7.barHeight,
+          min: tickVerification.popover.req7.minTickHeight,
+          max: tickVerification.popover.req7.maxTickHeight,
+          n: tickVerification.popover.req7.tickCount,
+        },
+        req12: {
+          h: tickVerification.popover.req12.barHeight,
+          min: tickVerification.popover.req12.minTickHeight,
+          max: tickVerification.popover.req12.maxTickHeight,
+          n: tickVerification.popover.req12.tickCount,
+        },
+        req30: {
+          h: tickVerification.popover.req30.barHeight,
+          min: tickVerification.popover.req30.minTickHeight,
+          max: tickVerification.popover.req30.maxTickHeight,
+          n: tickVerification.popover.req30.tickCount,
+          overflow: tickVerification.popover.req30.overflow,
+        },
+      },
+      statusHeader: {
+        before: statusHeaderBefore,
+        offline: statusHeaderOffline,
+        recovered: statusHeaderRecovered,
+      },
+    })}\n`,
   );
   step("scenario-2-work-offline");
 

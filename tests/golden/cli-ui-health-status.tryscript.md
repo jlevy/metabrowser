@@ -19,11 +19,15 @@ internet access keeps the status online as long as Plane A is healthy.
 The calm 12-bar completed-history header thumbnail (left of the sculpted 3-puff cumulus
 status-colored Cloud icon, with no live bar or divider) and full-width 24-bar popover
 meter (configured via `ACTIVITY_BUCKET_S`: 23 gliding history bars plus 1 unboxed
-regular live bar separated by a clean gap) drive a phase-locked leftward conveyor
-(`createActivityConveyor`) with stacked Local, Git Sync, API, and Errors bars (rendering
-discrete 1 px-separated request ticks up to each meter’s readability cap and falling
-back smoothly to proportional solid category bands on denser bursts), a 4-swatch legend
-paired with a fixed-width active/idle pill below the bars, rolling totals
+regular live bar separated by a clean gap, all at one exact integer `--meter-bar-width`)
+drive a phase-locked leftward conveyor (`createActivityConveyor`) with stacked Local,
+Git Sync, API, and Errors bars rendering additive fixed-height `2px` request bricks
+separated by `1px` surface gaps (`ACTIVITY_METER_CONFIG.barSliceMode = "fixed"`, keeping
+every saturated burst subdivided across all present categories with
+`data-overflow="true"` rather than collapsing into solid slabs), a fixed-width square
+Cloud status badge (`.network-status-badge` in `.file-header-badge-slot` with concise
+labels `Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`), a 4-swatch legend
+paired with a fixed-width square active/idle status badge below the bars, rolling totals
 (`ACTIVITY_WINDOW_S`) and live transfer speeds (`ACTIVITY_RATE_WINDOW_S`) with
 color-coded received (`↓`) and sent (`↑`) bandwidth, an offline palette shift, constant
 height across tab switches, and 0% idle CPU. Hover tooltips are pointer-only and never
@@ -37,6 +41,8 @@ human-readable `Status` chips), and integrates offline Refresh probes in
 `static/refresh-plan.js`.
 
 `tests/test_health_status_session.py` holds the transcript to its invariants.
+
+## Pure Model, Brick Planning, Conveyor, Monitor, and Mounted Popover
 
 ```console
 $ node tests/dom/health-status-session.js
@@ -95,7 +101,7 @@ $ node tests/dom/health-status-session.js
         {
           "name": "mirror working offline manually",
           "level": "offline",
-          "label": "Working offline",
+          "label": "Offline",
           "defaultTab": "errors",
           "manualOffline": true,
           "summary": "Working offline. Local files stay available.",
@@ -124,7 +130,7 @@ $ node tests/dom/health-status-session.js
         {
           "name": "Plane A unreachable overrides online and manual offline",
           "level": "disconnected",
-          "label": "Server disconnected",
+          "label": "No server",
           "defaultTab": "errors",
           "manualOffline": true,
           "summary": "The local Metabrowser server is not responding.",
@@ -134,6 +140,13 @@ $ node tests/dom/health-status-session.js
     },
     {
       "step": "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
+      "barSliceMode": "fixed",
+      "resolvedSliceModes": {
+        "defaultMode": "fixed",
+        "bytesMode": "bytes",
+        "latencyMode": "latency",
+        "invalidFallback": "fixed"
+      },
       "headerCount": 12,
       "wideCount": 24,
       "trailingSix": [
@@ -151,7 +164,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "local",
-          "height": 0.455,
+          "height": 0.25,
           "bytesIn": 2048,
           "bytesOut": 0,
           "shares": {
@@ -163,7 +176,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "git_sync",
-          "height": 0.455,
+          "height": 0.25,
           "bytesIn": 16384,
           "bytesOut": 512,
           "shares": {
@@ -175,7 +188,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "api",
-          "height": 0.611,
+          "height": 0.333,
           "bytesIn": 65536,
           "bytesOut": 4096,
           "shares": {
@@ -187,7 +200,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "kind": "error",
-          "height": 0.455,
+          "height": 0.25,
           "bytesIn": 0,
           "bytesOut": 0,
           "shares": {
@@ -214,7 +227,11 @@ $ node tests/dom/health-status-session.js
         "idle": {
           "header": {
             "mode": "idle",
+            "sliceMode": "fixed",
             "totalOps": 0,
+            "bricks": 0,
+            "overflow": false,
+            "heightPx": 0,
             "local": 0,
             "gitSync": 0,
             "api": 0,
@@ -222,7 +239,11 @@ $ node tests/dom/health-status-session.js
           },
           "popover": {
             "mode": "idle",
+            "sliceMode": "fixed",
             "totalOps": 0,
+            "bricks": 0,
+            "overflow": false,
+            "heightPx": 0,
             "local": 0,
             "gitSync": 0,
             "api": 0,
@@ -232,7 +253,11 @@ $ node tests/dom/health-status-session.js
         "1-req": {
           "header": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 1,
+            "bricks": 1,
+            "overflow": false,
+            "heightPx": 2,
             "local": 0,
             "gitSync": 0,
             "api": 1,
@@ -240,7 +265,11 @@ $ node tests/dom/health-status-session.js
           },
           "popover": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 1,
+            "bricks": 1,
+            "overflow": false,
+            "heightPx": 2,
             "local": 0,
             "gitSync": 0,
             "api": 1,
@@ -250,7 +279,11 @@ $ node tests/dom/health-status-session.js
         "3-req-mixed": {
           "header": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 3,
+            "bricks": 3,
+            "overflow": false,
+            "heightPx": 8,
             "local": 1,
             "gitSync": 0,
             "api": 2,
@@ -258,7 +291,11 @@ $ node tests/dom/health-status-session.js
           },
           "popover": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 3,
+            "bricks": 3,
+            "overflow": false,
+            "heightPx": 8,
             "local": 1,
             "gitSync": 0,
             "api": 2,
@@ -267,16 +304,24 @@ $ node tests/dom/health-status-session.js
         },
         "5-req-low-bytes": {
           "header": {
-            "mode": "solid",
+            "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 5,
-            "local": 0,
+            "bricks": 5,
+            "overflow": false,
+            "heightPx": 14,
+            "local": 2,
             "gitSync": 0,
-            "api": 0,
+            "api": 3,
             "error": 0
           },
           "popover": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 5,
+            "bricks": 5,
+            "overflow": false,
+            "heightPx": 14,
             "local": 2,
             "gitSync": 0,
             "api": 3,
@@ -286,7 +331,11 @@ $ node tests/dom/health-status-session.js
         "5-req-high-bytes": {
           "header": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 5,
+            "bricks": 5,
+            "overflow": false,
+            "heightPx": 14,
             "local": 2,
             "gitSync": 0,
             "api": 3,
@@ -294,7 +343,11 @@ $ node tests/dom/health-status-session.js
           },
           "popover": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 5,
+            "bricks": 5,
+            "overflow": false,
+            "heightPx": 14,
             "local": 2,
             "gitSync": 0,
             "api": 3,
@@ -303,16 +356,24 @@ $ node tests/dom/health-status-session.js
         },
         "12-req-all-cats": {
           "header": {
-            "mode": "solid",
+            "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 12,
-            "local": 0,
-            "gitSync": 0,
-            "api": 0,
-            "error": 0
+            "bricks": 5,
+            "overflow": true,
+            "heightPx": 14,
+            "local": 1,
+            "gitSync": 1,
+            "api": 2,
+            "error": 1
           },
           "popover": {
             "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 12,
+            "bricks": 12,
+            "overflow": false,
+            "heightPx": 35,
             "local": 3,
             "gitSync": 3,
             "api": 4,
@@ -321,35 +382,77 @@ $ node tests/dom/health-status-session.js
         },
         "25-req-burst": {
           "header": {
-            "mode": "solid",
+            "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 25,
-            "local": 0,
-            "gitSync": 0,
-            "api": 0,
+            "bricks": 5,
+            "overflow": true,
+            "heightPx": 14,
+            "local": 1,
+            "gitSync": 1,
+            "api": 3,
             "error": 0
           },
           "popover": {
-            "mode": "solid",
+            "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 25,
-            "local": 0,
-            "gitSync": 0,
-            "api": 0,
+            "bricks": 12,
+            "overflow": true,
+            "heightPx": 35,
+            "local": 2,
+            "gitSync": 3,
+            "api": 7,
             "error": 0
+          }
+        },
+        "30-req-skewed-all-cats": {
+          "header": {
+            "mode": "discrete",
+            "sliceMode": "fixed",
+            "totalOps": 30,
+            "bricks": 5,
+            "overflow": true,
+            "heightPx": 14,
+            "local": 2,
+            "gitSync": 1,
+            "api": 1,
+            "error": 1
+          },
+          "popover": {
+            "mode": "discrete",
+            "sliceMode": "fixed",
+            "totalOps": 30,
+            "bricks": 12,
+            "overflow": true,
+            "heightPx": 35,
+            "local": 9,
+            "gitSync": 1,
+            "api": 1,
+            "error": 1
           }
         },
         "bytes-only": {
           "header": {
-            "mode": "solid",
+            "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 0,
-            "local": 0,
+            "bricks": 1,
+            "overflow": false,
+            "heightPx": 2,
+            "local": 1,
             "gitSync": 0,
             "api": 0,
             "error": 0
           },
           "popover": {
-            "mode": "solid",
+            "mode": "discrete",
+            "sliceMode": "fixed",
             "totalOps": 0,
-            "local": 0,
+            "bricks": 1,
+            "overflow": false,
+            "heightPx": 2,
+            "local": 1,
             "gitSync": 0,
             "api": 0,
             "error": 0
@@ -448,7 +551,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "level": "offline",
-          "html": "<div class=\"tip-name\">Network and logs — Working offline</div><div class=\"tip-detail\">Working offline. Local files stay available.</div>"
+          "html": "<div class=\"tip-name\">Network and logs — Offline</div><div class=\"tip-detail\">Working offline. Local files stay available.</div>"
         },
         {
           "level": "degraded",
@@ -456,7 +559,7 @@ $ node tests/dom/health-status-session.js
         },
         {
           "level": "disconnected",
-          "html": "<div class=\"tip-name\">Network and logs — Server disconnected</div><div class=\"tip-detail\">The local Metabrowser server is not responding.</div>"
+          "html": "<div class=\"tip-name\">Network and logs — No server</div><div class=\"tip-detail\">The local Metabrowser server is not responding.</div>"
         }
       ]
     },
@@ -698,7 +801,7 @@ $ node tests/dom/health-status-session.js
           "network-status-status-group"
         ],
         "statusGroupChildren": [
-          "file-header-badge network-status-badge",
+          "file-header-badge-slot network-status-badge-slot",
           "network-status-offline-host"
         ]
       },
@@ -752,18 +855,29 @@ $ node tests/dom/health-status-session.js
           "error": "true"
         },
         "wideLiveTickMode": "discrete",
+        "wideLiveOverflow": "false",
+        "wideBarWidthVar": "2px",
         "wideLiveTickCounts": {
           "local": 1,
           "gitSync": 1,
           "api": 1,
           "error": 2
         },
-        "badgeHasClonedCloud": true
+        "badgeHasClonedCloud": true,
+        "badgeLabel": "Degraded",
+        "badgeSizers": [
+          "Online",
+          "Degraded",
+          "Offline",
+          "No server",
+          "Reconnecting"
+        ]
       },
       "legendOffline": {
         "headerMeterOffline": "true",
         "buttonManualOffline": "true",
         "badgeManualOffline": "true",
+        "badgeLabel": "Offline",
         "legendOfflineAttr": "true",
         "apiPaused": "true",
         "gitSyncPaused": "true",
@@ -834,7 +948,18 @@ $ node tests/dom/health-status-session.js
         "opened": true,
         "closedOnEscape": true
       }
-    },
+    }
+  ]
+}
+? 0
+```
+
+## Live Minibrowser Filters, SSE Deltas, and Full Logs Overlay
+
+```console
+$ node tests/dom/health-status-session.js extras
+{
+  "steps": [
     {
       "step": "refresh-plan probes connectivity while offline and event-log live minibrowser queries live routes",
       "refreshEvents": [
