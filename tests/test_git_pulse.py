@@ -26,6 +26,7 @@ from metabrowser.git import process as git_process
 from metabrowser.git import pulse as pulse_module
 from metabrowser.git import ref_state as ref_state_module
 from metabrowser.git import repo as git_repo
+from metabrowser.git import shallow as git_shallow
 from metabrowser.git.history import clear_kept_scopes
 from metabrowser.git.process import (
     GitCommandError,
@@ -591,7 +592,7 @@ def test_unreadable_and_corrupt_shallow_file_fail_closed(
 
     # Unreadable shallow boundary (read_boundary returns None): fails closed as shallow.
     with monkeypatch.context() as mp:
-        mp.setattr(pulse_module, "read_boundary", lambda _p: None)
+        mp.setattr(git_shallow, "read_boundary", lambda _p: None)
         with _serving(repo) as client:
             resp = client.get("/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600")
             assert resp.status_code == 200
@@ -1640,7 +1641,7 @@ def test_prior_default_invalidated_by_replace_grafts_and_unreadable_shallow(
             return await real_stream(*args, **kwargs)
 
         with monkeypatch.context() as mp:
-            mp.setattr(pulse_module, "read_boundary", lambda _p: None)
+            mp.setattr(git_shallow, "read_boundary", lambda _p: None)
             mp.setattr(pulse_module, "_stream_log_walk", counting_walk)
             service = PulseIndexService()
             r_a = await service.get_pulse(

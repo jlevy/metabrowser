@@ -8,14 +8,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
-from metabrowser.builtin_plugins.github import pull_stacks
+from metabrowser.builtin_plugins.github import pull_list_route, pull_stacks
 from metabrowser.builtin_plugins.github.pull_catalog import MAX_WINDOW, catalog_rows
 from metabrowser.builtin_plugins.github.pull_list import (
     ListedRepository,
     PullListRow,
     project_pull_list_row,
 )
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
 
@@ -101,7 +100,7 @@ def job_key(repository: ListedRepository) -> str:
 
 
 def stack_view(app: Any) -> StackView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     return StackView(
         repository,
         coordinator,

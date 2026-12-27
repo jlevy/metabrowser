@@ -352,7 +352,11 @@ export function createFilteredPulls({ read, changed }) {
  * @param {boolean} whole
  * @returns {{text: string, clear: boolean}}
  */
-function emptySentence({ query, answer }, list, whole) {
+function emptySentence({ query, answer, failure }, list, whole) {
+  if (answer === null && failure !== null) {
+    // The filtered read itself failed with no answer; operational status explains it.
+    return { text: "", clear: false };
+  }
   if (answer === null || answer.source === null || answer.generation === null) {
     // Nothing is saved to filter, which the list says for itself or under its own failure.
     return { text: list.empty ?? "", clear: false };

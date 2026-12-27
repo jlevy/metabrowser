@@ -152,6 +152,7 @@ async function main() {
   );
   const query = (changes) => ({ ...defaultListQuery("pull"), ...changes });
   const BUGS = query({ labels: ["bug"] });
+  const CLOSED_BUGS = query({ state: "closed", labels: ["bug"] });
   const MILESTONE = query({ milestone: "v1" });
   const NONE = query({ labels: ["nosuch"] });
   const AT_REST = { refreshing: false, failing: false, operation: null, empty: null };
@@ -446,6 +447,21 @@ async function main() {
     record.route_fails_alike[name] = JSON.stringify(steps) === JSON.stringify(record.route_fails);
   }
 
+  // A failed initial filtered read over an empty open list: operational status explains the
+  // failure, and the open list's empty sentence must not show beneath it.
+  {
+    const page = mount();
+    const { catalog } = page.server;
+    Object.assign(catalog, { saved: true, newest: 0, total: 0, complete: true });
+    page.follow({ empty: "No open pull requests." });
+    page.filtered.open(CLOSED_BUGS);
+    await page.land(ROUTE_FAILS.raised);
+    page.say("the first read fails over an empty open list");
+    page.follow({ empty: "No open pull requests." });
+    page.say("the open list is checked again");
+    record.failed_over_empty_list = page.steps;
+  }
+
   // The server stops, for the list and for the filter, in either order.
   {
     const page = mount();
@@ -662,6 +678,11 @@ async function main() {
         failure !== null && !retryable(said, shown),
         failure !== null &&
           said.operation?.text.endsWith(LAST_LOADED) !== (rows.length > 0 || none),
+        // A failed read with no answer must not fall back to the list's own empty sentence.
+        shown.answer === null &&
+          failure !== null &&
+          (describeFilteredPulls(shown, { ...list, empty: "No open pull requests." }, String).empty
+            ?.text ?? "") !== "",
       ];
       walk.untrue += untrue.some(Boolean) ? 1 : 0;
       // At rest, with no failure to say so, rows older than the list last told of.

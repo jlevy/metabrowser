@@ -76,6 +76,18 @@ def test_a_route_that_fails_is_told_the_same_in_whatever_form_it_comes(
         assert failed["status"].startswith("The list could not be loaded.")
 
 
+def test_a_failed_read_with_no_answer_does_not_fall_back_to_the_lists_empty_sentence(
+    record: dict[str, Any],
+) -> None:
+    for when in (
+        "the first read fails over an empty open list",
+        "the open list is checked again",
+    ):
+        step = _step(record, "failed_over_empty_list", when)
+        assert step["list"] == ""
+        assert step["status"].startswith("The list could not be loaded.")
+
+
 def test_a_read_has_a_cause_and_ends_with_the_lists_own_rows(record: dict[str, Any]) -> None:
     walk = record["walk"]
     assert walk["reads"] > walk["walks"]
@@ -94,6 +106,7 @@ def test_a_read_has_a_cause_and_ends_with_the_lists_own_rows(record: dict[str, A
         ("route_fails", "six checks of a list that does not move"),
         ("route_fails", "six checks after that"),
         ("route_fails", "six checks after Load more"),
+        ("failed_over_empty_list", "the open list is checked again"),
         ("server_stops", "the list goes and comes with these rows still its own"),
         ("another_filter", "the same filter, drawn closer"),
     ],

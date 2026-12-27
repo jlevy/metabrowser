@@ -27,6 +27,7 @@ from metabrowser.git import process as git_process
 from metabrowser.git import pulse as pulse_module
 from metabrowser.git import ref_state as ref_state_module
 from metabrowser.git import repo as git_repo
+from metabrowser.git import shallow as git_shallow
 from metabrowser.git import wire as git_wire
 from metabrowser.git.history import clear_kept_scopes
 from metabrowser.git.process import (
@@ -988,7 +989,7 @@ def test_contributor_areas_truncation_and_shallow_boundary_honesty(
 
     # Part 3: Fail-closed unreadable shallow boundary skips areas log completely.
     with monkeypatch.context() as mp:
-        mp.setattr(pulse_module, "read_boundary", lambda _p: None)
+        mp.setattr(git_shallow, "read_boundary", lambda _p: None)
         with _serving(origin) as client:
             r_unreadable = client.get(f"/api/git/contributor?id={alice_id}&sync=1")
             assert r_unreadable.status_code == 200

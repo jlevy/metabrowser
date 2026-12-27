@@ -23,6 +23,8 @@ until they are read again.
 `route_fails` is a route that raises while the list answers, which reaches the browser
 as a 200 of another type, and `route_fails_alike` is whether each other form of that
 failure gives the same steps.
+`failed_over_empty_list` is a failed initial Closed filter over an empty Open list,
+where the open tab’s empty sentence must not show beneath the failure status.
 `server_stops` is a server that answers neither.
 `more` is Load more, `many_rows` is more rows than one read may ask for, and
 `another_filter` keeps the rows of the last one on screen until the next is answered.
@@ -87,6 +89,10 @@ $ node tests/dom/github-filtered-pulls-session.js
     {"when":"Load more again","asks":["state=open&label=bug&limit=200"],"header":"600 matching pull requests","list":"200 rows, #1800 to #1203","foot":"[Load more]"}
   ],
   "route_fails_alike": {"thrown":true,"refused":true},
+  "failed_over_empty_list": [
+    {"when":"the first read fails over an empty open list","asks":["state=closed&label=bug&limit=100"],"header":"","list":"","status":"The list could not be loaded. [Retry]"},
+    {"when":"the open list is checked again","header":"","list":"","status":"The list could not be loaded. [Retry]"}
+  ],
   "server_stops": [
     {"when":"opened","asks":["state=open&label=bug&limit=100"],"header":"","list":"skeleton"},
     {"when":"it is answered","header":"13 matching pull requests","list":"13 rows, #39 to #3"},
