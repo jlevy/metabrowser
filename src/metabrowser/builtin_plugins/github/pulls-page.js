@@ -908,6 +908,9 @@ export function mountPullsPage(container, _ctx, mb) {
     entity: "pull",
     mb,
     onLoadMore() {
+      if (stopped || disposed) {
+        return;
+      }
       if (filteredPulls.snapshot() !== null) {
         filteredPulls.more();
       } else {
@@ -951,7 +954,7 @@ export function mountPullsPage(container, _ctx, mb) {
           }),
         readSignal,
       );
-      if (response.status === 200 && isEnvelope(response.body)) {
+      if (!stopped && !disposed && response.status === 200 && isEnvelope(response.body)) {
         storeRows(response.body);
       }
       return response;
@@ -1161,6 +1164,9 @@ export function mountPullsPage(container, _ctx, mb) {
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed(numbers) {
+            if (stopped || disposed) {
+              return;
+            }
             const ctrl = currentController();
             if (objects && ctrl) {
               const source = ctrl.source();
@@ -1185,6 +1191,9 @@ export function mountPullsPage(container, _ctx, mb) {
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed(numbers) {
+            if (stopped || disposed) {
+              return;
+            }
             const ctrl = currentController();
             if (objects && ctrl) {
               const source = ctrl.source();
@@ -1245,6 +1254,9 @@ export function mountPullsPage(container, _ctx, mb) {
       ? mb.mountOperationalStatus(statusHost, {
           scope: "pulls.page",
           activate: () => {
+            if (stopped || disposed) {
+              return;
+            }
             const ctrl = currentController();
             if (!ctrl) {
               return;
@@ -1428,6 +1440,9 @@ export function mountPullsPage(container, _ctx, mb) {
 
   /** @param {import("./github-list-chrome.js").ListQueryState} nextQuery @param {{fromAddress?: boolean}} [opts] */
   function applyPullsQuery(nextQuery, opts = {}) {
+    if (stopped || disposed) {
+      return;
+    }
     pageQuery = { ...nextQuery, labels: [...nextQuery.labels] };
     root.dataset.density = pageQuery.density;
     listHandle?.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
@@ -1657,6 +1672,9 @@ export function mountPullsPage(container, _ctx, mb) {
             },
             state: viewState,
             onActivate(object) {
+              if (stopped || disposed) {
+                return;
+              }
               if (activeSession?.controller.snapshot().shown && typeof object.number === "number") {
                 activeSession.controller.activate(object.number);
                 return;
@@ -1720,6 +1738,7 @@ export function mountPullsPage(container, _ctx, mb) {
     if (ageTimer !== null && typeof window !== "undefined") {
       window.clearInterval(ageTimer);
     }
+    toolbar?.cancelPending?.();
     unsubActivePanel();
     unsubListFacets?.();
     unsubListFacets = null;
@@ -1731,6 +1750,7 @@ export function mountPullsPage(container, _ctx, mb) {
     pageRowReadiness?.dispose();
     filteredPulls.close();
     filteredListeners.clear();
+    collectionSource?.release?.();
     standalone?.dispose();
     standalone = null;
     controllerChangeListeners.clear();
@@ -1752,6 +1772,10 @@ export function mountPullsPage(container, _ctx, mb) {
       }
       disposed = true;
       cancelPending();
+      filteredPulls.close();
+      filteredListeners.clear();
+      standalone?.dispose();
+      standalone = null;
       toolbar?.dispose();
       operationalStatus?.dispose();
       listHandle?.dispose();

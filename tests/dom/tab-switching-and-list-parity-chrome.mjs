@@ -110,6 +110,19 @@ const INSTALL_PROBES = `(() => {
       refreshVis,
     };
   };
+  window.__clickVisible = (target, desc) => {
+    const el = typeof target === "function" ? target() : document.querySelector(target);
+    if (!el || !el.isConnected) {
+      throw new Error("Missing click target (" + desc + "): " + String(target));
+    }
+    const st = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    if (st.display === "none" || st.visibility === "hidden" || rect.width <= 0 || rect.height <= 0) {
+      throw new Error("Hidden click target (" + desc + "): rect=" + JSON.stringify(rect));
+    }
+    el.click();
+    return true;
+  };
   window.__trace = async (actionFn, settleMs = 450) => {
     window.__net.length = 0;
     const frames = [];
@@ -257,6 +270,7 @@ try {
   );
   await new Promise((r) => setTimeout(r, 900));
   await browser.evaluate(INSTALL_PROBES);
+  await browser.waitFor(`!window.__snap().blank && !window.__snap().spinnerVis`, 15000);
 
   // Visit Pulls (1st) and Issues (1st) to warm both controllers, verifying zero blank frames.
   const t1 = await browser.evaluate(
@@ -364,6 +378,58 @@ try {
     JSON.stringify(revisitIssueReads),
   );
 
+  // A2 regression: filtered Closed -> Clear filters stays on /issues?state=closed with closed rows.
+  await browser.evaluate(`(() => {
+    const input = document.querySelector('.github-list-search-input');
+    input.value = "zzzz_no_match";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await browser.waitFor(`location.search.includes('q=zzzz_no_match')`, 10000);
+  await browser.evaluate(
+    `window.__clickVisible('.view-header-tabs .tab-btn[data-issues-filter="closed"]', 'Issues Closed tab while filtered')`,
+  );
+  await browser.waitFor(
+    `location.search.includes('state=closed') && location.search.includes('q=zzzz_no_match') && document.querySelector('.mb-object-empty button') !== null`,
+    10000,
+  );
+  await browser.evaluate(
+    `window.__clickVisible('.mb-object-empty button', 'Clear filters on filtered Closed /issues')`,
+  );
+  await browser.waitFor(
+    `location.pathname + location.search === '/issues?state=closed' && document.querySelectorAll('.mb-object-item').length > 0 && document.querySelector('.mb-object-empty') === null`,
+    10000,
+  );
+  const afterClearClosed = await browser.evaluate(`(() => {
+    const openTab = document.querySelector('.view-header-tabs .tab-btn[data-issues-filter="open"]');
+    const closedTab = document.querySelector('.view-header-tabs .tab-btn[data-issues-filter="closed"]');
+    return {
+      path: location.pathname + location.search,
+      openActive: openTab?.classList.contains('active') ?? false,
+      closedActive: closedTab?.classList.contains('active') ?? false,
+      closedSelected: closedTab?.getAttribute('aria-selected') ?? null,
+      rowCount: document.querySelectorAll('.mb-object-item').length,
+      hasEmpty: document.querySelector('.mb-object-empty') !== null,
+    };
+  })()`);
+  check(
+    "clearing filters from filtered Closed /issues preserves Closed tab and renders closed issues",
+    afterClearClosed.path === "/issues?state=closed" &&
+      !afterClearClosed.openActive &&
+      afterClearClosed.closedActive &&
+      afterClearClosed.closedSelected === "true" &&
+      afterClearClosed.rowCount > 0 &&
+      !afterClearClosed.hasEmpty,
+    JSON.stringify(afterClearClosed),
+  );
+  // Return to Open tab so the Open -> Closed trace below exercises that transition cleanly.
+  await browser.evaluate(
+    `window.__clickVisible('.view-header-tabs .tab-btn[data-issues-filter="open"]', 'Issues Open tab')`,
+  );
+  await browser.waitFor(
+    `location.pathname + location.search === '/issues' && document.querySelector('.mb-object-empty') !== null`,
+    10000,
+  );
+
   // Check Open -> Closed -> All toolbar stability AND filtered bold .summary-number on Issues.
   const t5 = await browser.evaluate(
     `window.__trace(() => document.querySelector('.view-header-tabs .tab-btn[data-issues-filter="closed"]').click(), 450)`,
@@ -450,6 +516,24 @@ try {
   );
   assertChromeStable("zero-open Files -> Issues", t10, { checkRefreshing: true });
 
+  // A6 regression: clicking #nav-refresh once on unfiltered /issues sends strictly 1 POST
+  // (run at the end of Part 1 so hidden-tab refresh waves cannot affect cached-revisit checks).
+  await browser.evaluate(`window.__net.length = 0`);
+  await browser.evaluate(`window.__clickVisible('#nav-refresh', 'nav refresh on /issues')`);
+  await browser.waitFor(
+    `window.__net.some((f) => f.method === "POST" && f.url.startsWith("/api/plugin/github/issues-refresh")) && document.getElementById("nav-refresh")?.dataset.refreshing !== "true"`,
+    10000,
+  );
+  await new Promise((r) => setTimeout(r, 250));
+  const navRefreshPosts = await browser.evaluate(
+    `window.__net.filter((f) => f.method === "POST" && f.url.startsWith("/api/plugin/github/issues-refresh"))`,
+  );
+  check(
+    "#nav-refresh on unfiltered /issues sends strictly 1 POST /api/plugin/github/issues-refresh",
+    navRefreshPosts.length === 1,
+    JSON.stringify(navRefreshPosts),
+  );
+
   // ── Part 2: Populated repository (all tabs, folder sub-tabs, file sub-tabs, detail pages) ──
   await browser.send("Page.navigate", { url: `${POPULATED_BASE}/view/` });
   await browser.waitFor(
@@ -458,80 +542,200 @@ try {
   );
   await new Promise((r) => setTimeout(r, 900));
   await browser.evaluate(INSTALL_PROBES);
+  await browser.waitFor(`!window.__snap().blank && !window.__snap().spinnerVis`, 15000);
 
   const overviewTitleY = await browser.evaluate(`window.__snap().titleBox?.y`);
   const popSteps = [
-    [
-      "populated Overview -> Treemap",
-      `() => document.querySelector('.view-header-tabs .tab-btn[data-view="treemap"], .tab-btn[data-view="treemap"]')?.click()`,
-      450,
-    ],
-    [
-      "populated Treemap -> Overview",
-      `() => document.querySelector('.view-header-tabs .tab-btn[data-view="overview"], .tab-btn[data-view="overview"]')?.click()`,
-      450,
-    ],
-    [
-      "populated open README.md",
-      `() => [...document.querySelectorAll('#tab-files .tree-item')].find((el) => el.textContent.includes('README.md'))?.click()`,
-      500,
-    ],
-    [
-      "populated README Document -> Source",
-      `() => document.querySelector('.view-header-tabs .tab-btn[data-view="source"]')?.click()`,
-      450,
-    ],
-    [
-      "populated README Source -> Document",
-      `() => document.querySelector('.view-header-tabs .tab-btn[data-view="rendered"]')?.click()`,
-      450,
-    ],
-    [
-      "populated Files -> Pulls (/pull/top)",
-      `() => document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]')?.click()`,
-      650,
-    ],
-    [
-      "populated PR -> Changes subtab",
-      `() => document.querySelector('.view-header-tabs .tab-btn[data-pull-tab="changes"], .tab-btn[data-tab="changes"]')?.click()`,
-      500,
-    ],
-    ["populated PR -> /pulls list", `() => window.MetabrowserMainTabs.openRoute("/pulls")`, 500],
-    [
-      "populated Pulls -> Issues (/issues)",
-      `() => document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]')?.click()`,
-      650,
-    ],
-    [
-      "populated Issues -> issue detail",
-      `() => document.querySelector('.mb-object-item a.mb-object-row')?.click()`,
-      550,
-    ],
-    [
-      "populated Issue detail -> Commits",
-      `() => document.querySelector('.nav-tab-bar .tab-btn[data-tab="git"]')?.click()`,
-      600,
-    ],
-    [
-      "populated Commits -> Files (README)",
-      `() => document.querySelector('.nav-tab-bar .tab-btn[data-tab="files"]')?.click()`,
-      500,
-    ],
-    ["populated Files -> /pulls list", `() => window.MetabrowserMainTabs.openRoute("/pulls")`, 450],
-    [
-      "populated /pulls -> /issues list (revisit)",
-      `() => window.MetabrowserMainTabs.openRoute("/issues")`,
-      450,
-    ],
+    {
+      label: "populated Overview -> Treemap",
+      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]', 'Overview -> Treemap')`,
+      ms: 450,
+      verify: `(() => ({
+        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]')?.classList.contains('active') === true &&
+          document.querySelector('#preview-pane > [data-tab-content="treemap"][data-active-view="true"]') !== null,
+        detail: {
+          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated Treemap -> Overview",
+      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="overview"]', 'Treemap -> Overview')`,
+      ms: 450,
+      verify: `(() => ({
+        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="overview"]')?.classList.contains('active') === true &&
+          document.querySelector('#preview-pane > [data-tab-content="overview"][data-active-view="true"]') !== null,
+        detail: {
+          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated open README.md",
+      action: `() => window.__clickVisible(() => [...document.querySelectorAll('#tab-files .tree-item')].find((el) => el.textContent.includes('README.md')), 'tree item README.md')`,
+      ms: 500,
+      verify: `(() => ({
+        ok: location.pathname.endsWith('/README.md') &&
+          document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="rendered"]')?.classList.contains('active') === true,
+        detail: {
+          path: location.pathname,
+          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated README Document -> Source",
+      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="source"]', 'README Document -> Source')`,
+      ms: 450,
+      verify: `(() => ({
+        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="source"]')?.classList.contains('active') === true &&
+          document.querySelector('#preview-pane > [data-tab-content="source"][data-active-view="true"]') !== null,
+        detail: {
+          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated README Source -> Document",
+      action: `() => window.__clickVisible('#preview-pane > .tab-bar > .tab-btn[data-tab="rendered"]', 'README Source -> Document')`,
+      ms: 450,
+      verify: `(() => ({
+        ok: document.querySelector('#preview-pane > .tab-bar > .tab-btn[data-tab="rendered"]')?.classList.contains('active') === true &&
+          document.querySelector('#preview-pane > [data-tab-content="rendered"][data-active-view="true"]') !== null,
+        detail: {
+          activeBtn: document.querySelector('#preview-pane > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          activeView: document.querySelector('#preview-pane > [data-active-view="true"]')?.dataset.tabContent ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated Files -> Pulls (/pull/top)",
+      action: `() => window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="pulls"]', 'nav Pulls tab')`,
+      ms: 650,
+      verify: `(() => ({
+        ok: /^\\/pull\\/\\d+$/.test(location.pathname) &&
+          document.querySelector('#preview-pane .tab-btn[href$="/files"]') !== null,
+        detail: {
+          path: location.pathname,
+          hasFilesTab: document.querySelector('#preview-pane .tab-btn[href$="/files"]') !== null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated PR -> Changes subtab",
+      action: `() => window.__clickVisible('#preview-pane .tab-btn[href$="/files"]', 'PR -> Changes subtab')`,
+      ms: 500,
+      verify: `(() => {
+        const filesTab = document.querySelector('#preview-pane .tab-btn[href$="/files"]');
+        return {
+          ok: /^\\/pull\\/\\d+\\/files$/.test(location.pathname) &&
+            (filesTab?.classList.contains('active') === true || filesTab?.getAttribute('aria-selected') === 'true'),
+          detail: {
+            path: location.pathname,
+            active: filesTab?.classList.contains('active') ?? null,
+            ariaSelected: filesTab?.getAttribute('aria-selected') ?? null,
+          },
+        };
+      })()`,
+    },
+    {
+      label: "populated PR -> /pulls list",
+      action: `() => window.MetabrowserMainTabs.openRoute("/pulls")`,
+      ms: 500,
+      verify: `(() => ({
+        ok: location.pathname === '/pulls' && document.querySelectorAll('#preview-pane .mb-object-item').length > 0,
+        detail: { path: location.pathname, rows: document.querySelectorAll('#preview-pane .mb-object-item').length },
+      }))()`,
+    },
+    {
+      label: "populated Pulls -> Issues (/issues)",
+      action: `() => window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="issues"]', 'nav Issues tab')`,
+      ms: 650,
+      verify: `(() => ({
+        ok: location.pathname === '/issues' && document.querySelectorAll('#preview-pane .mb-object-item').length > 0,
+        detail: { path: location.pathname, rows: document.querySelectorAll('#preview-pane .mb-object-item').length },
+      }))()`,
+    },
+    {
+      label: "populated Issues -> issue detail",
+      action: `() => window.__clickVisible('#preview-pane .mb-object-item a.mb-object-row', 'first issue row')`,
+      ms: 550,
+      verify: `(() => ({
+        ok: /^\\/issue\\/\\d+$/.test(location.pathname) && document.querySelector('#preview-pane .issue-host') !== null,
+        detail: { path: location.pathname, hasIssueHost: document.querySelector('#preview-pane .issue-host') !== null },
+      }))()`,
+    },
+    {
+      label: "populated Issue detail -> Commits",
+      action: `() => window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="git"]', 'nav Commits tab')`,
+      ms: 600,
+      verify: `(() => ({
+        ok: document.querySelector('.nav-tab-bar .tab-btn[data-tab="git"]')?.classList.contains('active') === true &&
+          document.querySelector('#tab-git') !== null &&
+          getComputedStyle(document.querySelector('#tab-git')).display !== 'none',
+        detail: {
+          path: location.pathname,
+          activeNav: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated Commits -> Files (README)",
+      action: `() => window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="files"]', 'nav Files tab')`,
+      ms: 500,
+      verify: `(() => ({
+        ok: document.querySelector('.nav-tab-bar .tab-btn[data-tab="files"]')?.classList.contains('active') === true &&
+          location.pathname.endsWith('/README.md'),
+        detail: {
+          path: location.pathname,
+          activeNav: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated Files -> /pulls list",
+      action: `() => window.MetabrowserMainTabs.openRoute("/pulls")`,
+      ms: 450,
+      verify: `(() => ({
+        ok: location.pathname === '/pulls' &&
+          document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() === 'Pull Requests',
+        detail: {
+          path: location.pathname,
+          title: document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() ?? null,
+        },
+      }))()`,
+    },
+    {
+      label: "populated /pulls -> /issues list (revisit)",
+      action: `() => window.MetabrowserMainTabs.openRoute("/issues")`,
+      ms: 450,
+      verify: `(() => ({
+        ok: location.pathname === '/issues' &&
+          document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() === 'Issues',
+        detail: {
+          path: location.pathname,
+          title: document.querySelector('#preview-pane .view-header-title')?.textContent?.trim() ?? null,
+        },
+      }))()`,
+    },
   ];
 
   const titleYs = { overview: overviewTitleY };
-  for (const [label, fn, ms] of popSteps) {
-    const tr = await browser.evaluate(`window.__trace(${fn}, ${ms})`);
+  for (const { label, action, ms, verify } of popSteps) {
+    const tr = await browser.evaluate(`window.__trace(${action}, ${ms})`);
     assertChromeStable(label, tr, {
       checkRefreshing: label.includes("revisit"),
       sameListGeometry: label.includes("/pulls -> /issues"),
     });
+    const post = await browser.evaluate(verify);
+    check(
+      `${label}: post-transition state verified`,
+      post.ok === true,
+      JSON.stringify(post.detail),
+    );
     if (label === "populated README Document -> Source") {
       titleYs.readmeSource = tr.last.titleBox?.y;
     } else if (label === "populated README Source -> Document") {

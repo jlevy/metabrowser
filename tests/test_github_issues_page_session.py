@@ -339,3 +339,579 @@ const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
     assert out["closedEmpty"] == ""
     assert out["closedState"] == "absent"
     assert out["closedRows"] == 0
+
+
+def test_issues_page_clear_filters_from_filtered_closed_keeps_closed_state() -> None:
+    """Clearing filters on filtered Closed /issues keeps Closed active and renders closed rows (A2)."""
+    require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const { collectByClass, makeIssueObject, openPage } = require("./tests/dom/github-issues-page-session.js");
+
+const settle = async (turns = 16) => {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((r) => setImmediate(r));
+  }
+};
+
+(async () => {
+  const page = await openPage();
+  const { doc, sandbox, pageMod, panelMod } = page;
+  const closedRows = [
+    makeIssueObject(20, { state: "closed", state_reason: "completed" }),
+    makeIssueObject(19, { state: "closed", state_reason: "completed" }),
+  ];
+
+  page.serve(async (url) => {
+    const parsed = new URL(url, "http://localhost");
+    const state = parsed.searchParams.get("state") ?? "open";
+    const q = parsed.searchParams.get("q") ?? "";
+    const rows = q === "zzzz_no_match" ? [] : state === "closed" ? closedRows : [];
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => `"etag-${state}-${q}"` },
+      json: async () => ({
+        state: "current",
+        reason: null,
+        source: "https://github.com/octo/demo",
+        has_issues_enabled: true,
+        list: state,
+        refreshing: false,
+        last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+        total: state === "closed" ? 2 : 0,
+        matched: rows.length,
+        repository_total: 2,
+        filter_totals: { open: 0, closed: 2, all: 2 },
+        facets: { authors: ["ada"], labels: [], assignees: [], milestones: [], types: [] },
+        catalog_fetched: 2,
+        backfill_capped: false,
+        complete: true,
+        generation: "1:1",
+        limit: 100,
+        next_after: null,
+        rows,
+      }),
+    };
+  });
+
+  // Mount live sidebar Issues panel on Open (0 open / 2 closed).
+  const panelHost = doc.createElement("div");
+  const panelHandle = panelMod.mountIssuesPanel(
+    panelHost,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: true,
+        checkout: false,
+        toolbar: doc.createElement("div"),
+        metadata: doc.createElement("div"),
+        operationalStatus: null,
+        refreshParts: null,
+        scrollRoot: panelHost,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {},
+      },
+    },
+    sandbox.metabrowser,
+  );
+  await settle();
+
+  // Mount /issues sharing the sidebar panel's activeSession.
+  const pageHost = doc.createElement("div");
+  doc.body.appendChild(pageHost);
+  const pageHandle = pageMod.mountIssuesPage(pageHost, {}, sandbox.metabrowser);
+  await settle();
+
+  // Search for a non-matching term via Enter on search input -> spawns filteredController.
+  const searchInput = collectByClass(pageHost, "github-list-search-input")[0];
+  searchInput.value = "zzzz_no_match";
+  searchInput.dispatch("keydown", { key: "Enter" });
+  await settle();
+
+  // Switch to Closed tab while filtered -> URL becomes /issues?state=closed&q=zzzz_no_match.
+  const closedTab = collectByClass(pageHost, "tab-btn").find(
+    (btn) =>
+      btn.dataset?.issuesFilter === "closed" ||
+      btn.getAttribute("data-issues-filter") === "closed",
+  );
+  closedTab.dispatch("click");
+  await settle();
+  assert.equal(sandbox.location.pathname + sandbox.location.search, "/issues?state=closed&q=zzzz_no_match");
+
+  // Click Clear filters inside the empty state -> must stay on /issues?state=closed with both closed rows!
+  const clearBtn = collectByClass(pageHost, "btn").find((btn) => btn.textContent === "Clear filters");
+  assert.ok(clearBtn, "Clear filters button must render on filtered empty state");
+  clearBtn.dispatch("click");
+  await settle();
+
+  const openTab = collectByClass(pageHost, "tab-btn").find(
+    (btn) =>
+      btn.dataset?.issuesFilter === "open" || btn.getAttribute("data-issues-filter") === "open",
+  );
+  const numbersAfterClear = collectByClass(pageHost, "github-issue-wide-number").map((el) => el.textContent);
+  assert.equal(sandbox.location.pathname + sandbox.location.search, "/issues?state=closed");
+  assert.equal(closedTab.classList.contains("active"), true);
+  assert.equal(openTab.classList.contains("active"), false);
+  assert.deepEqual(numbersAfterClear, ["#20", "#19"]);
+
+  // Direct activeSession replacement while on /issues?state=closed also preserves Closed state.
+  const panelHost2 = doc.createElement("div");
+  const panelHandle2 = panelMod.mountIssuesPanel(
+    panelHost2,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: false,
+        checkout: false,
+        toolbar: doc.createElement("div"),
+        metadata: doc.createElement("div"),
+        operationalStatus: null,
+        refreshParts: null,
+        scrollRoot: panelHost2,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {},
+      },
+    },
+    sandbox.metabrowser,
+  );
+  await settle();
+  const numbersAfterReplace = collectByClass(pageHost, "github-issue-wide-number").map((el) => el.textContent);
+  assert.equal(closedTab.classList.contains("active"), true);
+  assert.deepEqual(numbersAfterReplace, ["#20", "#19"]);
+
+  pageHandle.dispose();
+  panelHandle2.dispose();
+  panelHandle.dispose();
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"
+
+
+def test_issues_page_cancel_pending_blocks_debounced_search_and_controller_repaints() -> None:
+    """cancelPending() cancels search debounce timers and unsubscribes controller repaints (A3)."""
+    require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const { collectByClass, makeIssueObject, openPage } = require("./tests/dom/github-issues-page-session.js");
+
+const settle = async (turns = 16) => {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((r) => setImmediate(r));
+  }
+};
+
+(async () => {
+  const page = await openPage();
+  const { doc, sandbox, pageMod, panelMod } = page;
+  const requests = [];
+  page.serve(async (url) => {
+    requests.push(url);
+    const parsed = new URL(url, "http://localhost");
+    const state = parsed.searchParams.get("state") ?? "open";
+    const rows =
+      state === "closed"
+        ? [makeIssueObject(8, { state: "closed", state_reason: "completed" })]
+        : [makeIssueObject(10)];
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => `"etag-${state}"` },
+      json: async () => ({
+        state: "current",
+        reason: null,
+        source: "https://github.com/octo/demo",
+        has_issues_enabled: true,
+        list: state,
+        refreshing: false,
+        last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+        total: 1,
+        matched: 1,
+        repository_total: 2,
+        filter_totals: { open: 1, closed: 1, all: 2 },
+        facets: { authors: ["ada"], labels: [], assignees: [], milestones: [], types: [] },
+        catalog_fetched: 2,
+        backfill_capped: false,
+        complete: true,
+        generation: "1:1",
+        limit: 100,
+        next_after: null,
+        rows,
+      }),
+    };
+  });
+
+  const panelHost = doc.createElement("div");
+  const panelHandle = panelMod.mountIssuesPanel(
+    panelHost,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: true,
+        checkout: false,
+        toolbar: doc.createElement("div"),
+        metadata: doc.createElement("div"),
+        operationalStatus: null,
+        refreshParts: null,
+        scrollRoot: panelHost,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {},
+      },
+    },
+    sandbox.metabrowser,
+  );
+  await settle();
+
+  const pageHost = doc.createElement("div");
+  doc.body.appendChild(pageHost);
+  const pageHandle = pageMod.mountIssuesPage(pageHost, {}, sandbox.metabrowser);
+  await settle();
+  assert.deepEqual(
+    collectByClass(pageHost, "github-issue-wide-number").map((el) => el.textContent),
+    ["#10"],
+  );
+
+  // Arm the 180ms search debounce timer, then enter staged handoff via cancelPending().
+  const searchInput = collectByClass(pageHost, "github-list-search-input")[0];
+  searchInput.value = "bug";
+  searchInput.dispatch("input");
+  pageHandle.cancelPending();
+
+  // Trigger a controller filter change while the outgoing page is inert during handoff.
+  panelHandle.setFilter("closed");
+  await new Promise((r) => setTimeout(r, 260));
+  await settle();
+
+  // Inert departing DOM must stay frozen on #10 and zero filtered q=bug fetches may fire.
+  assert.deepEqual(
+    collectByClass(pageHost, "github-issue-wide-number").map((el) => el.textContent),
+    ["#10"],
+  );
+  assert.deepEqual(
+    requests.filter((u) => u.includes("q=bug")),
+    [],
+  );
+
+  pageHandle.dispose();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(
+    requests.filter((u) => u.includes("q=bug")),
+    [],
+  );
+
+  panelHandle.dispose();
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"
+
+
+def test_issues_page_nav_refresh_sends_single_post_when_sharing_panel() -> None:
+    """Clicking #nav-refresh on unfiltered /issues sends strictly 1 POST when sharing panel (A6)."""
+    require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { makeIssueObject, openPage } = require("./tests/dom/github-issues-page-session.js");
+
+const settle = async (turns = 16) => {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((r) => setImmediate(r));
+  }
+};
+
+(async () => {
+  const page = await openPage();
+  const { doc, sandbox, pageMod, panelMod } = page;
+  doc.getElementById = () => null;
+  doc.querySelector = () => null;
+  vm.runInContext(
+    fs.readFileSync(path.join(process.cwd(), "src/metabrowser/static/refresh-plan.js"), "utf8"),
+    sandbox,
+    { filename: "refresh-plan.js" },
+  );
+  const plan = sandbox.MetabrowserRefreshPlan.createPlan({
+    shown: (id) =>
+      sandbox.MetabrowserRefreshPlan.isShown(id, { front: "issues", owner: "issue" }),
+    waiting() {},
+  });
+
+  const refreshPosts = [];
+  page.serve(async (url, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "POST" && url.includes("issues-refresh")) {
+      refreshPosts.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({
+          refresh: "not_due",
+          issues: {
+            state: "current",
+            reason: null,
+            source: "https://github.com/octo/demo",
+            has_issues_enabled: true,
+            list: "open",
+            refreshing: false,
+            last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+            total: 1,
+            matched: 1,
+            repository_total: 1,
+            filter_totals: { open: 1, closed: 0, all: 1 },
+            facets: {},
+            catalog_fetched: 1,
+            backfill_capped: false,
+            complete: true,
+            generation: "1:1",
+            limit: 100,
+            next_after: null,
+            rows: [makeIssueObject(10)],
+          },
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => '"e1"' },
+      json: async () => ({
+        state: "current",
+        reason: null,
+        source: "https://github.com/octo/demo",
+        has_issues_enabled: true,
+        list: "open",
+        refreshing: false,
+        last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+        total: 1,
+        matched: 1,
+        repository_total: 1,
+        filter_totals: { open: 1, closed: 0, all: 1 },
+        facets: {},
+        catalog_fetched: 1,
+        backfill_capped: false,
+        complete: true,
+        generation: "1:1",
+        limit: 100,
+        next_after: null,
+        rows: [makeIssueObject(10)],
+      }),
+    };
+  });
+
+  const panelHost = doc.createElement("div");
+  const panelHandle = panelMod.mountIssuesPanel(
+    panelHost,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: true,
+        checkout: false,
+        toolbar: doc.createElement("div"),
+        metadata: doc.createElement("div"),
+        operationalStatus: null,
+        refreshParts: { provide: (id, fn) => plan.provide(id, fn) },
+        scrollRoot: panelHost,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {},
+      },
+    },
+    sandbox.metabrowser,
+  );
+  await settle();
+
+  const pageMb = {
+    ...sandbox.metabrowser,
+    objects: {
+      ...sandbox.metabrowser.objects,
+      registerRefreshPart: (id, fn) => plan.provide(id, fn),
+    },
+  };
+  const pageHost = doc.createElement("div");
+  doc.body.appendChild(pageHost);
+  const pageHandle = pageMod.mountIssuesPage(pageHost, {}, pageMb);
+  await settle();
+
+  await plan.press();
+  await settle();
+  assert.equal(refreshPosts.length, 1, `expected 1 POST issues-refresh, got ${refreshPosts.length}`);
+
+  pageHandle.dispose();
+  panelHandle.dispose();
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"
+
+
+def test_issues_page_disabled_panel_self_disposal_does_not_refetch() -> None:
+    """When panel self-disposes on has_issues_enabled=false, /issues does not fire a 2nd GET (A7)."""
+    require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const { collectByClass, openPage } = require("./tests/dom/github-issues-page-session.js");
+
+const settle = async (turns = 16) => {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((r) => setImmediate(r));
+  }
+};
+
+(async () => {
+  const page = await openPage();
+  const { doc, sandbox, pageMod, panelMod } = page;
+  const issueGets = [];
+  let resolveCold = null;
+  page.serve((url, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "GET" && url.startsWith("/api/plugin/github/issues")) {
+      issueGets.push(url);
+      if (issueGets.length === 1) {
+        return new Promise((resolve) => {
+          resolveCold = resolve;
+        });
+      }
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        state: "absent",
+        reason: "issues_disabled",
+        source: "https://github.com/octo/demo",
+        has_issues_enabled: false,
+        list: "open",
+        refreshing: false,
+        rows: [],
+      }),
+    });
+  });
+
+  const panelHost = doc.createElement("div");
+  let panelHandle = null;
+  panelHandle = panelMod.mountIssuesPanel(
+    panelHost,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: true,
+        checkout: false,
+        toolbar: doc.createElement("div"),
+        metadata: doc.createElement("div"),
+        operationalStatus: null,
+        refreshParts: null,
+        scrollRoot: panelHost,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {
+          panelHandle?.dispose();
+        },
+      },
+    },
+    sandbox.metabrowser,
+  );
+
+  // Mount /issues while the cold panel fetch is still in flight.
+  const pageHost = doc.createElement("div");
+  doc.body.appendChild(pageHost);
+  const pageHandle = pageMod.mountIssuesPage(pageHost, {}, sandbox.metabrowser);
+  await settle();
+  assert.equal(issueGets.length, 1);
+
+  // Deliver has_issues_enabled: false -> panel self-disposes and notifies /issues.
+  resolveCold({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({
+      state: "absent",
+      reason: "issues_disabled",
+      source: "https://github.com/octo/demo",
+      has_issues_enabled: false,
+      list: "open",
+      refreshing: false,
+      rows: [],
+    }),
+  });
+  await settle();
+
+  assert.equal(issueGets.length, 1, `expected 1 GET /issues, got ${issueGets.length}`);
+  const emptyText = collectByClass(pageHost, "github-list-empty-text")[0]?.textContent ?? "";
+  assert.equal(emptyText, "Issues are disabled for this repository.");
+
+  pageHandle.dispose();
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

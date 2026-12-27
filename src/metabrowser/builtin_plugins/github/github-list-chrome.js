@@ -922,6 +922,7 @@ export function mountListToolbar(host, options) {
   let openMenu = null;
   /** @type {(() => void) | null} */
   let unbindMenus = null;
+  let stopped = false;
   let disposed = false;
 
   const bar = doc.createElement("div");
@@ -972,7 +973,7 @@ export function mountListToolbar(host, options) {
 
   /** @param {Partial<ListQueryState>} patch */
   function emit(patch) {
-    if (disposed) {
+    if (stopped || disposed) {
       return;
     }
     const next = {
@@ -990,6 +991,9 @@ export function mountListToolbar(host, options) {
       clearTimeout(searchTimer);
       searchTimer = null;
     }
+    if (stopped || disposed) {
+      return;
+    }
     const nextQ = searchInput.value.trim();
     searchClear.hidden = searchInput.value.length === 0;
     if (nextQ !== current.q) {
@@ -998,6 +1002,9 @@ export function mountListToolbar(host, options) {
   }
 
   searchInput.addEventListener("input", () => {
+    if (stopped || disposed) {
+      return;
+    }
     searchClear.hidden = searchInput.value.length === 0;
     if (searchTimer !== null) {
       clearTimeout(searchTimer);
@@ -1005,7 +1012,7 @@ export function mountListToolbar(host, options) {
     searchTimer = setTimeout(flushSearch, SEARCH_DEBOUNCE_MS);
   });
   searchInput.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) {
+    if (stopped || disposed || event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
     if (event.key === "Enter") {
@@ -1022,12 +1029,18 @@ export function mountListToolbar(host, options) {
     }
   });
   searchInput.addEventListener("focus", () => {
+    if (stopped || disposed) {
+      return;
+    }
     if (openMenu !== null) {
       openMenu = null;
       renderFilters();
     }
   });
   searchClear.addEventListener("click", () => {
+    if (stopped || disposed) {
+      return;
+    }
     searchInput.value = "";
     flushSearch();
     searchInput.focus();
@@ -1083,7 +1096,7 @@ export function mountListToolbar(host, options) {
   }
 
   function renderFilters() {
-    if (!fc) {
+    if (!fc || stopped || disposed) {
       return;
     }
     const restoreFocus =
@@ -1278,6 +1291,9 @@ export function mountListToolbar(host, options) {
         }
       },
       onMenuToggle(key, open) {
+        if (stopped || disposed) {
+          return;
+        }
         openMenu = open ? key : openMenu === key ? null : openMenu;
         renderFilters();
       },
@@ -1333,13 +1349,27 @@ export function mountListToolbar(host, options) {
 
   renderFilters();
 
+  /** Stop pending timers and interactive bindings while keeping DOM intact for staged handoff. */
+  function cancelPending() {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    unbindMenus?.();
+    unbindMenus = null;
+  }
+
   return Object.freeze({
     /**
      * @param {ListQueryState} nextQuery
      * @param {ListFacets | null | undefined} [nextFacets]
      */
     sync(nextQuery, nextFacets) {
-      if (disposed) {
+      if (stopped || disposed) {
         return;
       }
       const next = { ...nextQuery, labels: [...nextQuery.labels] };
@@ -1365,14 +1395,13 @@ export function mountListToolbar(host, options) {
         renderFilters();
       }
     },
+    cancelPending,
     dispose() {
-      disposed = true;
-      if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-        searchTimer = null;
+      if (disposed) {
+        return;
       }
-      unbindMenus?.();
-      unbindMenus = null;
+      disposed = true;
+      cancelPending();
       bar.remove();
     },
   });
