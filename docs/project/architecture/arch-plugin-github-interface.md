@@ -1197,20 +1197,32 @@ for the rows’ keys.
 
 ### The `/pulls` Wide-Row Page
 
-Navigating to `/pulls` mounts `mountPullsPage` (`builtin_plugins/github/pulls-page.js`)
-in the main pane rather than a static placeholder.
-The page shares the Pulls tab’s live `createPullsController` and `mb.objects` store
-(falling back to a standalone session on a direct cold load), renders the standard
-`.view-header` frame (`mb.mountViewHeaderFrame`) with live Open / Closed / All
-`.tab-btn` filters and the View on GitHub button after the title, and mounts the
-repository’s pull requests as wide rows through `mb.objects.mountList`
-(`static/object-list.js`). Each wide row displays the state icon, title
-(`mb.titleNodes`), pull request number, actor identity (`mb.actorIdentity`),
-`head → base` merge refs (`mb.mergeRefs`), labels (lazily enriched from `GET labels`
-when uncolored labels appear), updated age (`mb.ageLabel`), and reserved trailing slots
-for `changes` (`mb.changeLineNodes`) and `readiness` (`readinessIcon`) facets that fill
-in place without moving layout or replacing avatar DOM nodes
-([Object Data Model](arch-object-model.md)).
+Navigating to `/pulls` mounts `mountPullsPage` (`builtin_plugins/github/pulls-page.js`),
+and navigating to `/issues` mounts `mountIssuesPage`
+(`builtin_plugins/github/issues-page.js`). Both pages share one list-page chrome
+contract in `builtin_plugins/github/github-list-chrome.js` (`createListPageShell`,
+`createListStateTabs`, two-row `mountListToolbar`, `renderListPageEmpty` onto
+`.mb-object-empty`, and `renderListHeaderLine`), while both sidebar panels share
+`renderListNavTotalLine` for their `.nav-metadata` total line
+([Cross-Tab Visual Stability and Shared List Pages](../../design-system.md#cross-tab-visual-stability-and-shared-list-pages)).
+Each page shares its sidebar tab’s live controller for unfiltered default-sort queries
+(falling back to a standalone session on a direct cold load and creating a page-owned
+filtered controller when search, facets, or non-default sort are active) and implements
+the staged `{ ready, activate, cancelPending, dispose }` handoff lifecycle through
+`static/pull-route.js` and `static/issue-route.js` so switching across tabs produces no
+blank frames or redundant reloads.
+
+Each page renders the standard `.view-header` frame (`mb.mountViewHeaderFrame`) with
+live Open / Closed / All `.tab-btn` filters (carrying the canonical counts so unfiltered
+`.view-header-line` stays non-duplicative and speaks only for filtered matching counts
+or delayed refresh status) and the View on GitHub button after the title, and mounts its
+rows through `mb.objects.mountList` (`static/object-list.js`). Each `/pulls` wide row
+displays the state icon, title (`mb.titleNodes`), pull request number, actor identity
+(`mb.actorIdentity`), `head → base` merge refs (`mb.mergeRefs`), labels (lazily enriched
+from `GET labels` when uncolored labels appear), updated age (`mb.ageLabel`), and
+reserved trailing slots for `changes` (`mb.changeLineNodes`) and `readiness`
+(`readinessIcon`) facets that fill in place without moving layout or replacing avatar
+DOM nodes ([Object Data Model](arch-object-model.md)).
 
 **Under a filter the page shows a window of the saved list, read beside the list.** With
 a search, a facet filter, or an order the reader chose, its rows are the server’s answer

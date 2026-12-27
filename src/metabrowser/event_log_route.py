@@ -328,8 +328,9 @@ async def api_event_log(request: Request) -> JSONResponse:
 
 # The outcomes a failure summary counts: work that failed or gave up. ``abandoned`` (a
 # server that stopped) and ``cancelled`` (a client that left) are not failures of the
-# work.
-FAILURE_OUTCOMES: Final = ("failed", "timeout", "never_completed")
+# work. Defined once in :mod:`metabrowser.event_log` so ``ActivityMeter`` and failure
+# views agree by construction.
+FAILURE_OUTCOMES: Final = event_log.FAILURE_OUTCOMES
 # The most segments a summary reads: every segment the directory can hold at
 # event_log.MAX_TOTAL_BYTES, segments of event_log.MAX_FILE_BYTES each.
 _MAX_SEGMENTS: Final = event_log.MAX_TOTAL_BYTES // event_log.MAX_FILE_BYTES
@@ -689,7 +690,19 @@ LIVE_VIEW_DEFAULT_LIMIT: Final = 40
 LIVE_VIEW_FILTERS: Final[tuple[str, ...]] = ("network", "all")
 LiveViewName = Literal["timeline", "slowest", "kinds", "errors"]
 _LIVE_VIEW_COMMON_PARAMS: Final[frozenset[str]] = frozenset(
-    {"filter", "limit", "kind", "outcome", "name", "q", "client", "cause", "min_ms", "file"}
+    {
+        "filter",
+        "traffic",
+        "limit",
+        "kind",
+        "outcome",
+        "name",
+        "q",
+        "client",
+        "cause",
+        "min_ms",
+        "file",
+    }
 )
 _LIVE_VIEW_TIMELINE_PARAMS: Final[frozenset[str]] = _LIVE_VIEW_COMMON_PARAMS | frozenset(
     {"parent", "offset", "order", "focus"}
@@ -775,6 +788,7 @@ def read_live_view(
 
     try:
         query = views.parse_filter(filter_params)
+        traffic_filter = views.parse_traffic(params.get("traffic"))
         offset, limit = views.parse_page(params, default_limit=LIVE_VIEW_DEFAULT_LIMIT)
         order = views.parse_order(params.get("order")) if view == "timeline" else "oldest"
     except views.ViewError as exc:
@@ -837,6 +851,8 @@ def read_live_view(
         table = views.build_table(combined)
         if filter_mode == "network":
             table = views.filter_network(table)
+        if traffic_filter:
+            table = views.filter_traffic(table, traffic_filter)
         if view == "timeline":
             answer = views.timeline(
                 table,
@@ -869,6 +885,8 @@ def read_live_view(
     answer["log"]["continues"] = False
     answer["file"] = chosen
     answer["filter"] = filter_mode
+    if traffic_filter:
+        answer["traffic"] = list(traffic_filter)
     return 200, answer
 
 

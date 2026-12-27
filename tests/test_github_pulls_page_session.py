@@ -92,8 +92,9 @@ def test_pulls_page_mounts_counts_activation_facets_and_filter_sync(
         "/pulls wide-row page mount, counts, activation, live facets, filter URL sync, and disposal"
     ]
     assert step["headerTitle"] == "Pull Requests"
-    assert step["headerLineText"] == "3 pull requests · 2 open"
-    assert step["headerSummaryNumbers"] == ["3", "2"]
+    assert step["headerLineText"] == ""
+    assert step["headerSummaryNumbers"] == []
+    assert step["headerTabs"] == ["Open 2", "Closed 1", "All 3"]
     assert step["counterpartPage"] == "/pulls"
     assert step["initialRowNumbers"] == ["#42", "#41"]
     assert step["openedRoutes"] == ["/pull/42", "/pull/42"]
@@ -458,3 +459,219 @@ def test_a_stale_list_not_asked_for_yet_is_pending_until_it_is(
     assert after["asks"] == 1
     assert after["header"] == "0 matching pull requests"
     assert after["list"].startswith("No pull requests match the current filters.")
+
+
+def test_pulls_page_cancel_pending_blocks_debounced_search_and_unfiltered_overwrite() -> None:
+    """cancelPending() stops debounced search fetches and blocks unfiltered DOM overwrites (A3)."""
+    require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { collectByClass, openPage } = require("./tests/dom/github-issues-page-session.js");
+
+const settle = async (turns = 16) => {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((r) => setImmediate(r));
+  }
+};
+
+function makePullRow(number, title = `PR ${number}`) {
+  return {
+    type: "pull-request",
+    id: String(number),
+    href: `/pull/${number}`,
+    title,
+    updated_at: "2026-12-19T12:00:00Z",
+    created_at: "2026-12-18T10:00:00Z",
+    closed_at: null,
+    merged_at: null,
+    actor: { name: "ada", login: "ada", avatar_url: null, is_bot: false, contributor_id: "gh:ada" },
+    number,
+    state: "open",
+    is_draft: false,
+    head: { ref: `feat/${number}`, sha: "a".repeat(40), repo: "octo/demo" },
+    base: { ref: "main", sha: "b".repeat(40), repo: "octo/demo" },
+    labels: [],
+    assignees: [],
+    milestone: null,
+    review_decision: null,
+    comments_count: 0,
+  };
+}
+
+function makePullsEnvelope(state, rows, overrides = {}) {
+  return {
+    state: "current",
+    reason: null,
+    source: "https://github.com/octo/demo",
+    list: state,
+    refreshing: false,
+    last_refresh: { outcome: "succeeded", message: null, at: "2026-12-19T12:00:00Z" },
+    total: rows.length,
+    matched: rows.length,
+    fetched: rows.length,
+    repository_total: rows.length,
+    filter_totals: { open: rows.length, closed: 0, all: rows.length },
+    facets: { authors: ["ada"], labels: [], assignees: [], milestones: [] },
+    catalog_fetched: rows.length,
+    backfill_capped: false,
+    complete: true,
+    generation: "1:1",
+    limit: 100,
+    next_after: null,
+    rows,
+    ...overrides,
+  };
+}
+
+(async () => {
+  const page = await openPage();
+  const { doc, sandbox } = page;
+  sandbox.location.pathname = "/pulls";
+  sandbox.location.search = "";
+  const githubDir = path.join(process.cwd(), "src/metabrowser/builtin_plugins/github");
+  const pullsPageMod = await import(pathToFileURL(path.join(githubDir, "pulls-page.js")).href);
+  const pullsPanelMod = await import(pathToFileURL(path.join(githubDir, "pulls-panel.js")).href);
+
+  // Track mb.objects.put calls after cancelPending().
+  const origPut = sandbox.metabrowser.objects.put.bind(sandbox.metabrowser.objects);
+  let trackingPuts = false;
+  let putsAfterCancel = 0;
+  sandbox.metabrowser.objects.put = (...args) => {
+    if (trackingPuts) {
+      putsAfterCancel += 1;
+    }
+    return origPut(...args);
+  };
+
+  const requests = [];
+  let controllerVersion = 1;
+  page.serve(async (url) => {
+    requests.push(url);
+    const parsed = new URL(url, "http://localhost");
+    const q = parsed.searchParams.get("q") ?? "";
+    if (q === "only42") {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"e-f1"' },
+        json: async () => makePullsEnvelope("open", [makePullRow(42, "Only match")]),
+      };
+    }
+    const rows =
+      controllerVersion === 1
+        ? [makePullRow(42), makePullRow(41)]
+        : [makePullRow(43), makePullRow(42), makePullRow(41)];
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => `"e-u${controllerVersion}"` },
+      json: async () => makePullsEnvelope("open", rows, { generation: `${controllerVersion}:1` }),
+    };
+  });
+
+  // Part 1: Typing in search, calling cancelPending(), waiting >200ms, then dispose()
+  // must spawn ZERO filtered fetches and ZERO post-cancel objects.put() writes.
+  {
+    const host = doc.createElement("div");
+    doc.body.appendChild(host);
+    const handle = pullsPageMod.mountPullsPage(host, {}, sandbox.metabrowser);
+    await settle();
+
+    const searchInput = collectByClass(host, "github-list-search-input")[0];
+    searchInput.value = "needle";
+    searchInput.dispatch("input");
+    trackingPuts = true;
+    handle.cancelPending();
+
+    await new Promise((r) => setTimeout(r, 260));
+    await settle();
+    handle.dispose();
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.deepEqual(
+      requests.filter((u) => u.includes("q=needle")),
+      [],
+      "debounced search timer must not fire after cancelPending()",
+    );
+    assert.equal(putsAfterCancel, 0, "no objects.put writes may occur after cancelPending()");
+    trackingPuts = false;
+  }
+
+  // Part 2: Filtered /pulls sharing activeSession.controller must not overwrite departing
+  // filtered rows with unfiltered rows when activeSession updates after cancelPending().
+  {
+    const panelContainer = doc.createElement("div");
+    const panelHandle = pullsPanelMod.mountPullsPanel(
+      panelContainer,
+      {
+        pullsNav: {
+          filter: "open",
+          current: null,
+          file: null,
+          shown: true,
+          toolbar: doc.createElement("div"),
+          metadata: doc.createElement("div"),
+          operationalStatus: doc.createElement("div"),
+          refreshParts: null,
+          scrollRoot: panelContainer,
+          open: () => Promise.resolve(),
+          fileHref: () => null,
+          pageFor: () => null,
+          onPageChange: () => () => {},
+          filterChanged() {},
+        },
+      },
+      sandbox.metabrowser,
+    );
+    await settle();
+
+    const ctrl = pullsPanelMod.getActivePullsPanel()?.controller;
+    assert.ok(ctrl, "mountPullsPanel must register active Pulls panel");
+    sandbox.location.pathname = "/pulls";
+    sandbox.location.search = "?q=only42";
+
+    const host = doc.createElement("div");
+    doc.body.appendChild(host);
+    const handle = pullsPageMod.mountPullsPage(host, {}, sandbox.metabrowser);
+    await settle();
+    assert.deepEqual(
+      collectByClass(host, "github-pull-wide-number").map((el) => el.textContent),
+      ["#42"],
+    );
+
+    handle.cancelPending();
+
+    // Update the shared controller while the outgoing filtered page sits inert during handoff.
+    controllerVersion = 2;
+    ctrl.setFilter("closed", { fromAddress: true });
+    ctrl.setFilter("open", { fromAddress: true });
+    await settle();
+
+    // Departing inert DOM must still show only #42 (not overwritten with #43, #42, #41).
+    assert.deepEqual(
+      collectByClass(host, "github-pull-wide-number").map((el) => el.textContent),
+      ["#42"],
+    );
+
+    handle.dispose();
+    panelHandle.dispose();
+  }
+
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

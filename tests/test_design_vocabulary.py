@@ -3038,7 +3038,11 @@ def test_count_summaries_bold_their_numbers_through_one_token() -> None:
         "static/app.js": "window.MetabrowserFormatters.countPartsNodes(document, parts)",
         "static/git-panel.js": "window.MetabrowserFormatters.countPartsNodes(document, [",
         "builtin_plugins/diff/diff-view.js": "words.append(...paint(parts));",
-        "builtin_plugins/github/pulls-panel.js": "mb.countPartsNodes(summary.total)",
+        "builtin_plugins/github/github-list-chrome.js": "mb.countPartsNodes(",
+        "builtin_plugins/github/pulls-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/issues-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/pulls-page.js": "renderListHeaderLine(",
+        "builtin_plugins/github/issues-page.js": "renderListHeaderLine(",
         "builtin_plugins/github/pull-page.js": "mb.countPartsNodes(counted)",
     }
     for path, painted in painters.items():
@@ -6182,7 +6186,7 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     )
     assert "nav-toolbar-row" in issues_panel
     assert "controls.groupHtml" in issues_panel
-    assert "mb.countPartsNodes" in issues_panel
+    assert "renderListNavTotalLine" in issues_panel
 
     # Static GitHub pills must use compact chrome tokens without duplicate declarations.
     github_css = github_dir / "styles.css"
@@ -6292,3 +6296,63 @@ def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
     )
     assert "companion-rail-heading" in rail_js
     assert "github-rail-heading" not in rail_js
+
+
+def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> None:
+    """Static status displays in `#network-status-panel` and `event_log` stay square
+    (`--radius-chrome` -> `0`, never `--radius-pill`), and `.network-status-badge` reserves
+    a fixed slot width via `.file-header-badge-slot` + `.file-header-badge-sizer` so
+    clicking Work offline never shifts adjacent controls (`mb-8ywo`, `mb-p210`).
+    """
+    styles_path = STATIC / "styles.css"
+    event_log_css_path = REPO_ROOT / BUILTIN_PLUGINS / "event_log" / "styles.css"
+    health_js = (STATIC / "health-status.js").read_text(encoding="utf-8")
+
+    root_tokens: dict[str, str] = {}
+    for selector, decls in _rules_of(styles_path):
+        if selector == ":root":
+            root_tokens.update(decls)
+    assert root_tokens.get("--radius-chrome") == "0"
+
+    shell_rules = dict(_rules_of(styles_path))
+    for selector in (".network-status-inflight", ".network-status-badge"):
+        decls = shell_rules[selector]
+        assert decls.get("border-radius") == "var(--radius-chrome)", (selector, decls)
+        assert decls.get("border-radius") != "var(--radius-pill)", (selector, decls)
+
+    # No non-interactive status display in `#network-status-panel` or `event_log/styles.css`
+    # may use pill rounding (`--radius-pill` is reserved for clickable buttons/chips and
+    # decorative circular dots), and the shell's direct-child clickable-chip rules must
+    # exclude multi-part row buttons (e.g. `.event-log-row-head > .event-log-kind`).
+    for sheet in (styles_path, event_log_css_path):
+        for selector, decls in _rules_of(sheet):
+            if decls.get("border-radius") != "var(--radius-pill)":
+                continue
+            if any(token in selector for token in (".network-status-", ".event-log-")):
+                assert "::before" in selector or ".chip" in selector or ".btn" in selector, (
+                    f"{sheet.name} {selector} uses --radius-pill on a non-button static display"
+                )
+            if "> :is(.file-header-badge" in selector:
+                assert re.search(r":not\(\s*:has\(>\s*:not\(", selector), (
+                    f"direct-child clickable-chip rule must guard against multi-part rows: {selector}"
+                )
+
+    # Fixed-width Cloud Status badge reuses `.file-header-badge-slot` + sizers for every
+    # compact label `describeHealth()` can emit.
+    assert "file-header-badge-slot network-status-badge-slot" in health_js
+    assert "file-header-badge-sizer" in health_js
+    labels_match = re.search(
+        r"const NETWORK_STATUS_BADGE_LABELS = Object\.freeze\(\[([^\]]*)\]\)",
+        health_js,
+    )
+    assert labels_match is not None
+    sizer_labels = set(re.findall(r'"([^"]+)"', labels_match.group(1)))
+    describe_block = health_js[
+        health_js.index("function describeHealth(") : health_js.index(
+            "function resolveActivityBarSliceMode("
+        )
+    ]
+    emitted_labels = set(re.findall(r'\blabel = "([^"]+)"', describe_block))
+    assert emitted_labels <= sizer_labels, (emitted_labels, sizer_labels)
+    assert "Working offline" not in emitted_labels
+    assert "Server disconnected" not in emitted_labels

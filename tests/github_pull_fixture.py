@@ -1074,6 +1074,7 @@ def graph_status_data(
                 "isInMergeQueue": False,
                 "mergeQueueEntry": None,
                 "autoMergeRequest": shape.get("autoMergeRequest"),
+                "rollupState": {"state": rollup["state"]} if rollup is not None else None,
                 "statusCheckRollup": rollup,
             },
         },
@@ -1127,7 +1128,11 @@ def live_status_answers() -> list[LiveStatusAnswer]:
             "rateLimit": {"cost": 1},
             "repository": {
                 **entry["repository"],
-                "pull": {**entry["fields"], "statusCheckRollup": rollup},
+                "pull": {
+                    **entry["fields"],
+                    "rollupState": {"state": rollup["state"]},
+                    "statusCheckRollup": rollup,
+                },
             },
         }
         listed = tuple(
@@ -1189,6 +1194,7 @@ def scan_node(
         "isInMergeQueue": shape.get("isInMergeQueue", False),
         "mergeQueueEntry": shape.get("mergeQueueEntry"),
         "autoMergeRequest": shape.get("autoMergeRequest"),
+        "rollupState": {"state": rollup["state"]} if rollup is not None else None,
         "statusCheckRollup": rollup,
     }
 

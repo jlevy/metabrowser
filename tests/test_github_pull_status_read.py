@@ -31,7 +31,7 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     write_pull_status,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-from metabrowser.builtin_plugins.github.pull_readiness import checks_sentence
+from metabrowser.builtin_plugins.github.pull_readiness import checks_sentence, readiness
 from metabrowser.builtin_plugins.github.pull_record import RefreshOutcome, clear_pulls
 from metabrowser.builtin_plugins.github.pull_status import (
     MAX_CHECK_ITEMS,
@@ -146,6 +146,7 @@ def _answer(
                 "isInMergeQueue": False,
                 "mergeQueueEntry": None,
                 "autoMergeRequest": None,
+                "rollupState": None if rollup is None else {"state": rollup},
                 "statusCheckRollup": None
                 if rollup is None
                 else {"state": rollup, "contexts": contexts},
@@ -388,6 +389,749 @@ def test_a_rerun_check_is_listed_once_and_its_latest_run_judges_it(
     assert "failing" not in checks_sentence(read.checks)
 
 
+def _workflow_suite(
+    name: str,
+    event: str,
+    *,
+    run_id: int,
+    created: str,
+    conclusion: str | None = "SUCCESS",
+    workflow_id: int = 313123208,
+) -> dict[str, Any]:
+    return {
+        "conclusion": conclusion,
+        "app": {"name": "GitHub Actions"},
+        "workflowRun": {
+            "databaseId": run_id,
+            "event": event,
+            "createdAt": created,
+            "workflow": {"databaseId": workflow_id, "name": name},
+        },
+    }
+
+
+def test_a_superseded_cancelled_workflow_run_is_excluded_beside_a_newer_passing_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When ``cancel-in-progress`` cancels an older workflow run mid-plan on the same commit,
+    GitHub leaves cancelled check runs (both matching job names and unexpanded ``${{ matrix.* }}``
+    placeholders) beside the newer passing run and recomputes ``statusCheckRollup.state`` as
+    ``FAILURE`` whenever ``contexts`` is selected. Neither the superseded runs nor that spurious
+    ``FAILURE`` may fail readiness (mb-5wyg)."""
+
+    cancelled = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=52118960256,
+        created="2026-12-27T13:56:36Z",
+        conclusion="CANCELLED",
+    )
+    passing = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=52118961183,
+        created="2026-12-27T13:56:37Z",
+        conclusion="SUCCESS",
+    )
+    cancelled_names = (
+        "plan",
+        "lint",
+        "distribution",
+        "demo",
+        "ci-ok",
+        "unit (${{ matrix.python-version }}, ${{ matrix.shard }})",
+        "goldens (${{ matrix.python-version }}, ${{ matrix.shard }})",
+        "serial (${{ matrix.python-version }})",
+        "chrome (${{ matrix.python-version }}, ${{ matrix.shard }})",
+        "admitted-git (${{ matrix.git }}, ${{ matrix.shard }})",
+    )
+    passing_names = (
+        "plan",
+        "lint",
+        "distribution",
+        "demo",
+        "ci-ok",
+        *(f"unit (3.13, {i}/5)" for i in range(1, 6)),
+        *(f"goldens (3.13, {i}/3)" for i in range(1, 4)),
+        "serial (3.13)",
+        *(f"chrome (3.13, {i}/8)" for i in range(1, 9)),
+        *(f"admitted-git (2.43.7, {i}/2)" for i in range(1, 3)),
+    )
+    nodes = [
+        _run(
+            idx,
+            "2026-12-27T13:56:38Z",
+            name=name,
+            conclusion="CANCELLED",
+            isRequired=name == "ci-ok",
+            checkSuite=cancelled,
+        )
+        for idx, name in enumerate(cancelled_names, start=1)
+    ] + [
+        _run(
+            idx,
+            "2026-12-27T13:57:05Z",
+            name=name,
+            conclusion="SUCCESS",
+            isRequired=name == "ci-ok",
+            checkSuite=passing,
+        )
+        for idx, name in enumerate(passing_names, start=101)
+    ]
+    answer = _answer(
+        nodes,
+        rollup="FAILURE",
+        runs={"CANCELLED": len(cancelled_names), "SUCCESS": len(passing_names)},
+        rollupState={"state": "SUCCESS"},
+        mergeStateStatus="CLEAN",
+    )
+    read = _read(monkeypatch, answer)
+    assert read.status.checks.state == "success"
+    assert read.status.checks.counts == {
+        "pass": 24,
+        "fail": 0,
+        "pending": 0,
+        "skipping": 0,
+        "cancel": 0,
+    }
+    assert (read.status.checks.required_failing, read.status.checks.required_pending) == (0, 0)
+    assert len(read.checks.items) == 24
+    assert all(item.bucket == "pass" for item in read.checks.items)
+    assert not any("${{" in item.name for item in read.checks.items)
+    judged = readiness(
+        state="open", head=HEAD, base_ref="main", status=read.status, listed=read.checks
+    )
+    assert judged is not None and (judged.verdict, judged.tone) == ("ready", "success")
+    checks_row = next(row for row in judged.requirements if row.kind == "checks")
+    assert checks_row.status == "met"
+    assert checks_row.summary == "All checks were successful: 24 successful."
+
+
+def test_a_superseded_cancelled_suite_drops_its_if_always_failing_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An ``if: always()`` gate job (like ``ci-ok``) can conclude ``FAILURE`` inside a
+    ``CANCELLED`` suite when earlier jobs cancel. Once a newer run of the same workflow
+    supersedes that suite, the old gate failure is excluded too."""
+
+    cancelled = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=46227999729,
+        created="2026-11-29T05:10:47Z",
+        conclusion="CANCELLED",
+    )
+    passing = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=46228000624,
+        created="2026-11-29T05:10:48Z",
+        conclusion="SUCCESS",
+    )
+    answer = _answer(
+        [
+            _run(
+                1, "2026-11-29T05:10:48Z", name="plan", conclusion="CANCELLED", checkSuite=cancelled
+            ),
+            _run(
+                2,
+                "2026-11-29T05:10:49Z",
+                name="unit (${{ matrix.shard }})",
+                conclusion="CANCELLED",
+                checkSuite=cancelled,
+            ),
+            _run(
+                3,
+                "2026-11-29T05:10:51Z",
+                name="ci-ok",
+                conclusion="FAILURE",
+                isRequired=True,
+                checkSuite=cancelled,
+            ),
+            _run(4, "2026-11-29T05:11:02Z", name="plan", conclusion="SUCCESS", checkSuite=passing),
+            _run(
+                5,
+                "2026-11-29T05:11:19Z",
+                name="unit (1/1)",
+                conclusion="SUCCESS",
+                checkSuite=passing,
+            ),
+            _run(
+                6,
+                "2026-11-29T05:12:00Z",
+                name="ci-ok",
+                conclusion="SUCCESS",
+                isRequired=True,
+                checkSuite=passing,
+            ),
+            _run(
+                7,
+                "2026-11-29T05:11:19Z",
+                name="optional",
+                conclusion="SKIPPED",
+                checkSuite=passing,
+            ),
+        ],
+        rollup="FAILURE",
+        runs={"CANCELLED": 2, "FAILURE": 1, "SUCCESS": 3, "SKIPPED": 1},
+        rollupState={"state": "SUCCESS"},
+        mergeStateStatus="CLEAN",
+    )
+    read = _read(monkeypatch, answer)
+    assert read.status.checks.state == "success"
+    assert read.status.checks.counts == {
+        "pass": 3,
+        "fail": 0,
+        "pending": 0,
+        "skipping": 1,
+        "cancel": 0,
+    }
+    assert [(item.name, item.bucket) for item in read.checks.items] == [
+        ("plan", "pass"),
+        ("unit (1/1)", "pass"),
+        ("ci-ok", "pass"),
+        ("optional", "skipping"),
+    ]
+    judged = readiness(
+        state="open", head=HEAD, base_ref="main", status=read.status, listed=read.checks
+    )
+    assert judged is not None and judged.verdict == "ready"
+
+
+def test_a_genuinely_cancelled_latest_workflow_run_still_fails_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled workflow run with no newer passing run — whether cancelled once or twice —
+    remains cancelled and fails readiness."""
+
+    first = _workflow_suite(
+        "CI", "pull_request", run_id=100, created="2026-12-27T13:00:00Z", conclusion="CANCELLED"
+    )
+    second = _workflow_suite(
+        "CI", "pull_request", run_id=200, created="2026-12-27T13:05:00Z", conclusion="CANCELLED"
+    )
+    single = _answer(
+        [
+            _run(1, "2026-12-27T13:00:01Z", name="plan", conclusion="CANCELLED", checkSuite=first),
+            _run(
+                2,
+                "2026-12-27T13:00:01Z",
+                name="unit (${{ matrix.shard }})",
+                conclusion="CANCELLED",
+                checkSuite=first,
+            ),
+        ],
+        rollup="FAILURE",
+        runs={"CANCELLED": 2},
+        rollupState={"state": "FAILURE"},
+        mergeStateStatus="UNSTABLE",
+    )
+    read_single = _read(monkeypatch, single)
+    assert read_single.status.checks.state == "failure"
+    assert read_single.status.checks.counts["cancel"] == 2
+    assert [item.bucket for item in read_single.checks.items] == ["cancel", "cancel"]
+    judged = readiness(
+        state="open",
+        head=HEAD,
+        base_ref="main",
+        status=read_single.status,
+        listed=read_single.checks,
+    )
+    assert judged is not None and (judged.verdict, judged.tone) == ("checks_failing", "danger")
+    assert "Some checks were cancelled: 2 cancelled." in checks_sentence(read_single.checks)
+
+    # Two cancelled runs in a row: the older is superseded, the newer stays cancelled.
+    twice = _answer(
+        [
+            _run(
+                1,
+                "2026-12-27T13:00:01Z",
+                name="old-matrix (${{ matrix.shard }})",
+                conclusion="CANCELLED",
+                checkSuite=first,
+            ),
+            _run(2, "2026-12-27T13:05:01Z", name="plan", conclusion="CANCELLED", checkSuite=second),
+        ],
+        rollup="FAILURE",
+        runs={"CANCELLED": 2},
+        rollupState={"state": "FAILURE"},
+        mergeStateStatus="UNSTABLE",
+    )
+    read_twice = _read(monkeypatch, twice)
+    assert read_twice.status.checks.state == "failure"
+    assert [(item.name, item.bucket) for item in read_twice.checks.items] == [("plan", "cancel")]
+    judged_twice = readiness(
+        state="open",
+        head=HEAD,
+        base_ref="main",
+        status=read_twice.status,
+        listed=read_twice.checks,
+    )
+    assert judged_twice is not None and judged_twice.verdict == "checks_failing"
+
+
+@pytest.mark.parametrize(
+    ("sibling_conclusion", "expected_bucket", "expected_word"),
+    [("FAILURE", "fail", "1 failing"), ("CANCELLED", "cancel", "1 cancelled")],
+)
+def test_mixed_workflows_keep_a_failing_or_cancelled_sibling_workflow_failing(
+    monkeypatch: pytest.MonkeyPatch,
+    sibling_conclusion: str,
+    expected_bucket: str,
+    expected_word: str,
+) -> None:
+    """Workflow A superseded-cancelled then passing never masks Workflow B genuinely failing
+    or cancelled; Workflow A's ghost cancelled runs are still dropped from the list."""
+
+    ci_old = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=100,
+        created="2026-12-27T13:00:00Z",
+        conclusion="CANCELLED",
+        workflow_id=1,
+    )
+    ci_new = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=101,
+        created="2026-12-27T13:00:01Z",
+        conclusion="SUCCESS",
+        workflow_id=1,
+    )
+    macos = _workflow_suite(
+        "macOS app",
+        "pull_request",
+        run_id=200,
+        created="2026-12-27T13:00:01Z",
+        conclusion=sibling_conclusion,
+        workflow_id=2,
+    )
+    answer = _answer(
+        [
+            _run(
+                1,
+                "2026-12-27T13:00:01Z",
+                name="unit (${{ matrix.shard }})",
+                conclusion="CANCELLED",
+                checkSuite=ci_old,
+            ),
+            _run(
+                2,
+                "2026-12-27T13:00:10Z",
+                name="unit (1/1)",
+                conclusion="SUCCESS",
+                checkSuite=ci_new,
+            ),
+            _run(
+                3,
+                "2026-12-27T13:00:10Z",
+                name="build-macos",
+                conclusion=sibling_conclusion,
+                isRequired=True,
+                checkSuite=macos,
+            ),
+        ],
+        rollup="FAILURE",
+        runs={
+            "CANCELLED": 2 if sibling_conclusion == "CANCELLED" else 1,
+            "FAILURE": 1 if sibling_conclusion == "FAILURE" else 0,
+            "SUCCESS": 1,
+        },
+        rollupState={"state": "FAILURE"},
+        mergeStateStatus="BLOCKED",
+    )
+    read = _read(monkeypatch, answer)
+    assert read.status.checks.state == "failure"
+    assert read.status.checks.required_failing == 1
+    assert [(item.name, item.bucket) for item in read.checks.items] == [
+        ("unit (1/1)", "pass"),
+        ("build-macos", expected_bucket),
+    ]
+    judged = readiness(
+        state="open", head=HEAD, base_ref="main", status=read.status, listed=read.checks
+    )
+    assert judged is not None and judged.verdict == "checks_failing"
+    checks_row = next(row for row in judged.requirements if row.kind == "checks")
+    assert expected_word in checks_row.summary and "1 successful" in checks_row.summary
+    assert "${{" not in checks_row.summary
+
+
+def test_same_workflow_run_rerun_keeps_passing_jobs_and_different_events_stay_separate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In-place 'Re-run failed jobs' keeps the same ``workflowRun.databaseId``, so passing
+    jobs from attempt 1 stay beside attempt 2's re-run; a passing ``pull_request`` run never
+    suppresses a cancelled ``push`` run of the same workflow."""
+
+    same_run = _workflow_suite(
+        "CI", "pull_request", run_id=500, created="2026-12-27T13:00:00Z", conclusion="SUCCESS"
+    )
+    push_cancelled = _workflow_suite(
+        "CI", "push", run_id=499, created="2026-12-27T12:59:59Z", conclusion="CANCELLED"
+    )
+    answer = _answer(
+        [
+            _run(1, "2026-12-27T13:00:01Z", name="lint", conclusion="SUCCESS", checkSuite=same_run),
+            _run(2, "2026-12-27T13:00:02Z", name="unit", conclusion="FAILURE", checkSuite=same_run),
+            _run(3, "2026-12-27T13:05:00Z", name="unit", conclusion="SUCCESS", checkSuite=same_run),
+            _run(
+                4,
+                "2026-12-27T13:00:00Z",
+                name="lint",
+                conclusion="CANCELLED",
+                checkSuite=push_cancelled,
+            ),
+        ],
+        rollup="FAILURE",
+        runs={"SUCCESS": 2, "FAILURE": 1, "CANCELLED": 1},
+        rollupState={"state": "FAILURE"},
+    )
+    read = _read(monkeypatch, answer)
+    assert [(item.name, item.bucket) for item in read.checks.items] == [
+        ("lint", "pass"),
+        ("unit", "pass"),
+        ("lint", "cancel"),
+    ]
+
+
+def test_superseded_cancelled_truncation_keeps_null_conclusion_suite_and_drops_cancelled_suite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On an incomplete read (``complete=False``), a superseded run whose ``checkSuite.conclusion``
+    is ``CANCELLED`` is still dropped, whereas one with ``conclusion=None`` and only cancelled
+    observed runs is kept because unseen non-cancelled runs may have been truncated. On a
+    complete read, the ``conclusion=None`` all-cancelled run is dropped while one with any
+    non-cancelled run is kept."""
+
+    cancelled_suite_old = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=100,
+        created="2026-12-27T13:00:00Z",
+        conclusion="CANCELLED",
+        workflow_id=1,
+    )
+    cancelled_suite_new = _workflow_suite(
+        "CI",
+        "pull_request",
+        run_id=101,
+        created="2026-12-27T13:00:05Z",
+        conclusion="SUCCESS",
+        workflow_id=1,
+    )
+    null_conclusion_old = _workflow_suite(
+        "Lint",
+        "pull_request",
+        run_id=200,
+        created="2026-12-27T13:00:00Z",
+        conclusion=None,
+        workflow_id=2,
+    )
+    null_conclusion_new = _workflow_suite(
+        "Lint",
+        "pull_request",
+        run_id=201,
+        created="2026-12-27T13:00:05Z",
+        conclusion="SUCCESS",
+        workflow_id=2,
+    )
+    base_nodes = [
+        _run(
+            1,
+            "2026-12-27T13:00:01Z",
+            name="unit (${{ matrix.shard }})",
+            conclusion="CANCELLED",
+            checkSuite=cancelled_suite_old,
+        ),
+        _run(
+            2,
+            "2026-12-27T13:00:10Z",
+            name="unit (1/1)",
+            conclusion="SUCCESS",
+            checkSuite=cancelled_suite_new,
+        ),
+        _run(
+            3,
+            "2026-12-27T13:00:01Z",
+            name="lint (${{ matrix.shard }})",
+            conclusion="CANCELLED",
+            checkSuite=null_conclusion_old,
+        ),
+        _run(
+            4,
+            "2026-12-27T13:00:10Z",
+            name="lint (1/1)",
+            conclusion="SUCCESS",
+            checkSuite=null_conclusion_new,
+        ),
+    ]
+
+    # Incomplete read (unreadable node triggers ``dropped=True`` -> ``complete=False``).
+    truncated = _read(
+        monkeypatch,
+        _answer(
+            [*base_nodes, {"__typename": "Deployment"}],
+            rollup="FAILURE",
+            runs={"CANCELLED": 2, "SUCCESS": 2},
+            rollupState={"state": "SUCCESS"},
+        ),
+    )
+    assert truncated.checks.truncated
+    assert [(item.name, item.bucket) for item in truncated.checks.items] == [
+        ("unit (1/1)", "pass"),
+        ("lint (${{ matrix.shard }})", "cancel"),
+        ("lint (1/1)", "pass"),
+    ]
+
+    # Complete read drops the ``conclusion=None`` run whose observed checks were all cancelled.
+    complete = _read(
+        monkeypatch,
+        _answer(
+            base_nodes,
+            rollup="FAILURE",
+            runs={"CANCELLED": 2, "SUCCESS": 2},
+            rollupState={"state": "SUCCESS"},
+        ),
+    )
+    assert not complete.checks.truncated
+    assert [(item.name, item.bucket) for item in complete.checks.items] == [
+        ("unit (1/1)", "pass"),
+        ("lint (1/1)", "pass"),
+    ]
+
+    # Complete read keeps a ``conclusion=None`` older run if any of its checks did not cancel.
+    mixed = _read(
+        monkeypatch,
+        _answer(
+            [
+                *base_nodes[2:],
+                _run(
+                    5,
+                    "2026-12-27T13:00:02Z",
+                    name="typecheck",
+                    conclusion="FAILURE",
+                    checkSuite=null_conclusion_old,
+                ),
+            ],
+            rollup="FAILURE",
+            runs={"CANCELLED": 1, "FAILURE": 1, "SUCCESS": 1},
+            rollupState={"state": "FAILURE"},
+        ),
+    )
+    assert [(item.name, item.bucket) for item in mixed.checks.items] == [
+        ("lint (${{ matrix.shard }})", "cancel"),
+        ("lint (1/1)", "pass"),
+        ("typecheck", "fail"),
+    ]
+
+
+def test_superseded_actions_run_preserves_cancelled_external_check_and_status_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled external-app ``CheckRun`` (``workflowRun: null``) and a commit
+    ``StatusContext`` sitting beside a superseded cancelled GitHub Actions workflow run are
+    never swept away by ``_superseded_cancelled_runs``."""
+
+    ci_old = _workflow_suite(
+        "CI", "pull_request", run_id=100, created="2026-12-27T13:00:00Z", conclusion="CANCELLED"
+    )
+    ci_new = _workflow_suite(
+        "CI", "pull_request", run_id=101, created="2026-12-27T13:00:05Z", conclusion="SUCCESS"
+    )
+    external_suite = {
+        "conclusion": "CANCELLED",
+        "app": {"name": "Codecov"},
+        "workflowRun": None,
+    }
+    answer = _answer(
+        [
+            _run(
+                1,
+                "2026-12-27T13:00:01Z",
+                name="unit (${{ matrix.shard }})",
+                conclusion="CANCELLED",
+                checkSuite=ci_old,
+            ),
+            _run(
+                2,
+                "2026-12-27T13:00:10Z",
+                name="unit (1/1)",
+                conclusion="SUCCESS",
+                checkSuite=ci_new,
+            ),
+            _run(
+                3,
+                "2026-12-27T13:00:02Z",
+                name="codecov/patch",
+                conclusion="CANCELLED",
+                isRequired=True,
+                checkSuite=external_suite,
+            ),
+            _context("vercel/preview", "FAILURE"),
+        ],
+        rollup="FAILURE",
+        runs={"CANCELLED": 2, "SUCCESS": 1},
+        statuses={"FAILURE": 1},
+        rollupState={"state": "FAILURE"},
+        mergeStateStatus="BLOCKED",
+    )
+    read = _read(monkeypatch, answer)
+    assert [(item.name, item.kind, item.bucket) for item in read.checks.items] == [
+        ("unit (1/1)", "run", "pass"),
+        ("codecov/patch", "run", "cancel"),
+        ("vercel/preview", "status", "fail"),
+    ]
+    assert read.status.checks.required_failing == 1
+
+
+def test_superseded_cancelled_run_with_pending_rollup_reconciles_counts_and_stays_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While a newer workflow run is still in progress beside a superseded cancelled run,
+    ``rollupState: PENDING`` reconciles stale ``cancel`` counts to zero and reports
+    ``checks_pending`` instead of failing."""
+
+    ci_old = _workflow_suite(
+        "CI", "pull_request", run_id=100, created="2026-12-27T13:00:00Z", conclusion="CANCELLED"
+    )
+    ci_new = _workflow_suite(
+        "CI", "pull_request", run_id=101, created="2026-12-27T13:00:05Z", conclusion=None
+    )
+    answer = _answer(
+        [
+            _run(1, "2026-12-27T13:00:01Z", name="plan", conclusion="CANCELLED", checkSuite=ci_old),
+            _run(
+                2,
+                "2026-12-27T13:00:01Z",
+                name="unit (${{ matrix.shard }})",
+                conclusion="CANCELLED",
+                checkSuite=ci_old,
+            ),
+            _run(3, "2026-12-27T13:00:06Z", name="plan", conclusion="SUCCESS", checkSuite=ci_new),
+            _run(
+                4,
+                "2026-12-27T13:00:08Z",
+                name="unit (1/1)",
+                status="IN_PROGRESS",
+                isRequired=True,
+                checkSuite=ci_new,
+            ),
+        ],
+        rollup="FAILURE",
+        runs={"CANCELLED": 2, "SUCCESS": 1, "IN_PROGRESS": 1},
+        rollupState={"state": "PENDING"},
+        mergeStateStatus="BLOCKED",
+    )
+    read = _read(monkeypatch, answer)
+    assert read.status.checks.state == "pending"
+    assert read.status.checks.counts == {
+        "pass": 1,
+        "fail": 0,
+        "pending": 1,
+        "skipping": 0,
+        "cancel": 0,
+    }
+    assert (read.status.checks.required_failing, read.status.checks.required_pending) == (0, 1)
+    assert [(item.name, item.bucket) for item in read.checks.items] == [
+        ("plan", "pass"),
+        ("unit (1/1)", "pending"),
+    ]
+    judged = readiness(
+        state="open", head=HEAD, base_ref="main", status=read.status, listed=read.checks
+    )
+    assert judged is not None and judged.verdict == "checks_pending"
+
+
+@pytest.mark.parametrize("bad_created", [None, "", "not-a-timestamp"])
+def test_newer_cancelled_run_with_unreadable_created_at_is_not_dropped(
+    monkeypatch: pytest.MonkeyPatch, bad_created: str | None
+) -> None:
+    """When a newer cancelled workflow run lacks a valid ``createdAt``, ``_workflow_run_ref``
+    returns ``None`` rather than sorting ``("", run_id)`` behind an older run and dropping it."""
+
+    older = _workflow_suite(
+        "CI", "pull_request", run_id=100, created="2026-12-27T10:00:00Z", conclusion="SUCCESS"
+    )
+    newer_bad_time = {
+        "conclusion": "CANCELLED",
+        "app": {"name": "GitHub Actions"},
+        "workflowRun": {
+            "databaseId": 200,
+            "event": "pull_request",
+            "createdAt": bad_created,
+            "workflow": {"databaseId": 313123208, "name": "CI"},
+        },
+    }
+    answer = _answer(
+        [
+            _run(1, "2026-12-27T10:00:01Z", name="plan", conclusion="SUCCESS", checkSuite=older),
+            _run(
+                2,
+                "2026-12-27T10:05:01Z",
+                name="unit",
+                conclusion="CANCELLED",
+                checkSuite=newer_bad_time,
+            ),
+        ],
+        rollup="FAILURE",
+        runs={"SUCCESS": 1, "CANCELLED": 1},
+        rollupState={"state": "FAILURE"},
+    )
+    read = _read(monkeypatch, answer)
+    assert [(item.name, item.bucket) for item in read.checks.items] == [
+        ("plan", "pass"),
+        ("unit", "cancel"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "authoritative", [{"state": "EXPECTED"}, None], ids=["rollupState", "null"]
+)
+def test_expected_rollup_and_unknown_failure_conclusions_are_never_downgraded(
+    monkeypatch: pytest.MonkeyPatch, authoritative: dict[str, str] | None
+) -> None:
+    """``pull_status_read`` derives ``ChecksSummary`` exclusively from ``rollup_summary``
+    (matching ``pull_status_scan``): an ``EXPECTED`` rollup with duplicate passing runs stays
+    ``expected``, and a ``FAILURE`` rollup with an unrecognized future failing conclusion is
+    never downgraded to ``pending``."""
+
+    expected_answer = _answer(
+        [
+            _run(1, "2026-12-27T10:00:00Z", name="lint", conclusion="FAILURE"),
+            _run(2, "2026-12-27T10:05:00Z", name="lint", conclusion="SUCCESS"),
+        ],
+        rollup="EXPECTED",
+        runs={"FAILURE": 1, "SUCCESS": 1},
+        rollupState=authoritative,
+        mergeStateStatus="BLOCKED",
+    )
+    expected_read = _read(monkeypatch, expected_answer)
+    assert expected_read.status.checks.state == "expected"
+    assert expected_read.status.checks.counts == {
+        "pass": 1,
+        "fail": 0,
+        "pending": 0,
+        "skipping": 0,
+        "cancel": 0,
+    }
+
+    future_failure_answer = _answer(
+        [
+            _run(1, "2026-12-27T10:00:00Z", name="lint", conclusion="SUCCESS"),
+            _run(2, "2026-12-27T10:05:00Z", name="lint", conclusion="SUCCESS"),
+            _run(3, "2026-12-27T10:05:00Z", name="future-gate", conclusion="FUTURE_FAILURE_STATE"),
+        ],
+        rollup="FAILURE",
+        runs={"SUCCESS": 2, "FAILURE": 1},
+        rollupState=None if authoritative is None else {"state": "FAILURE"},
+        mergeStateStatus="UNSTABLE",
+    )
+    future_read = _read(monkeypatch, future_failure_answer)
+    assert future_read.status.checks.state == "failure"
+    assert future_read.status.checks.counts["fail"] == 1
+
+
 def test_a_cancelled_required_check_counts_as_failing(monkeypatch: pytest.MonkeyPatch) -> None:
     answer = _answer(
         [_run(1, conclusion="CANCELLED", isRequired=True), _run(2, conclusion="CANCELLED")],
@@ -462,6 +1206,9 @@ _CONTEXTS = (*_PULL, "statusCheckRollup", "contexts")
         _break((*_PULL, "baseRefName"), ""),
         _break((*_PULL, "mergeable"), "MAYBE"),
         _break((*_PULL, "mergeStateStatus"), KeyError),
+        _break((*_PULL, "rollupState"), KeyError),
+        _break((*_PULL, "rollupState"), "not-a-dict"),
+        _break((*_PULL, "rollupState"), {"state": "SPARKLY"}),
         _break((*_PULL, "statusCheckRollup", "state"), "SPARKLY"),
         _break((*_CONTEXTS, "checkRunCountsByState"), None),
         _break((*_CONTEXTS, "statusContextCountsByState", 0, "count"), -1),

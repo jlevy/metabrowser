@@ -331,8 +331,18 @@ The kind is picked only for a file of an attached folder, since a `path_glob` is
 filesystem match: the same name in a pinned revision is a generic JSONL file, with no
 event-log views. The routes are `timeline` (a page of the roots, or the children of a
 `parent`, in time order), `slowest`, `kinds`, and `errors`. They take `/api/event-log`’s
-filters (`kind`, `outcome`, `name`, `client`, `cause`, `min_ms`); a filtered timeline
-keeps the spans that match and the spans above them.
+filters (`kind`, `outcome`, `name`, `client`, `cause`, `min_ms`) plus provider-agnostic
+multi-category `traffic` filtering (`api`, `git_sync`, `local`, `link`, derived through
+the single source-of-truth `classify_traffic` classifier in `event_log.py` that honors
+explicit `attrs["traffic"]` first); a filtered timeline keeps the spans that match and
+the spans above them, and selecting any remote category (`api` or `git_sync`)
+automatically includes `link` connectivity transitions.
+Every row carries its semantic `traffic` category (and optional `provider`), and
+`ActivityMeter` tracks rolling buckets across
+`[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]` so MenuMeters
+bars, legend swatches, compact Cloud Status popover category chips (`API`, `Git Sync`,
+`Local`), semantic row badges, and full-page event-log `Status` filters share one
+taxonomy with Category strictly separated from Outcome.
 Errors is the failures route’s grouping (`event_log_route.FailureTally`) over one file,
 plus the unfinished work.
 A segment is read whole up to `MAX_VIEW_BYTES`, the size the writer rolls at, and the

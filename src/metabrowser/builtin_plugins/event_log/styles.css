@@ -21,19 +21,28 @@
 }
 
 .event-log-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 8px 16px;
   padding: 12px var(--content-padding-x);
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-document);
 }
 
+/* Fixed 4-column summary strip for the compact Cloud Status popover so live ticks
+   and tab switches never shift widths, wrap/unwrap, or pop columns in and out. */
+.event-log-summary-compact {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 8px 12px;
+}
+
 .event-log-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .event-log-stat-label {
@@ -42,12 +51,67 @@
   text-transform: var(--label-text-transform);
   letter-spacing: var(--label-letter-spacing);
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .event-log-stat-value {
   font-size: var(--body-font-size);
   font-weight: var(--weight-bold);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.event-log-stat-value[data-zero="true"] {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+
+.event-log-stat-value[data-zero="false"] {
+  color: var(--event-log-unfinished);
+}
+
+/* Compact multi-select traffic category chips whose dots match the MenuMeters bar colors. */
+.chip.event-log-traffic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chip.event-log-traffic-chip::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+
+.chip.event-log-traffic-chip-api::before {
+  background: var(--meter-api);
+}
+
+.chip.event-log-traffic-chip-git-sync::before {
+  background: var(--meter-git-sync);
+}
+
+.chip.event-log-traffic-chip-local::before {
+  background: var(--meter-local);
+}
+
+.network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
+  background: var(--meter-offline-local);
+}
+
+@media (forced-colors: active) {
+  .chip.event-log-traffic-chip::before,
+  .network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
+    background: CanvasText;
+  }
 }
 
 .event-log-filters {
@@ -117,6 +181,27 @@
   justify-self: start;
   background: var(--hover-bg);
   color: var(--muted);
+}
+
+.event-log-kind[data-traffic="api"] {
+  background: var(--meter-api-bg);
+  color: var(--meter-api-text);
+}
+
+.event-log-kind[data-traffic="git_sync"] {
+  background: var(--meter-git-sync-bg);
+  color: var(--meter-git-sync-text);
+}
+
+.event-log-kind[data-traffic="local"] {
+  background: var(--meter-local-bg);
+  color: var(--meter-local-text);
+}
+
+.event-log-kind[data-traffic="link"] {
+  background: var(--hover-bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
 }
 
 .event-log-name {
@@ -285,6 +370,7 @@
   align-items: end;
   justify-items: center;
   gap: 4px;
+  min-width: 0;
 }
 
 .event-log-hist-column[data-empty="true"] {
@@ -301,11 +387,17 @@
 
 .event-log-hist-count {
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
 }
 
 .event-log-hist-label {
+  max-width: 100%;
   color: var(--muted);
   text-align: center;
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ── By kind ────────────────────────────────────────────────── */
@@ -319,10 +411,12 @@
 .event-log-more-names {
   margin: 4px 0;
   color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 .event-log-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 
@@ -330,11 +424,26 @@
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 th.event-log-cell {
   color: var(--muted);
   font-weight: var(--label-font-weight);
+}
+
+th.event-log-cell:nth-child(2),
+th.event-log-cell:nth-child(3) {
+  width: 5rem;
+}
+
+th.event-log-cell:nth-child(4),
+th.event-log-cell:nth-child(5),
+th.event-log-cell:nth-child(6),
+th.event-log-cell:nth-child(7) {
+  width: 5.5rem;
 }
 
 .event-log-cell-start {
@@ -353,6 +462,9 @@ th.event-log-cell {
   margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 .event-log-cause-name {
@@ -369,13 +481,15 @@ th.event-log-cell {
 .event-log-examples {
   margin: 4px 0 0;
   padding-left: 20px;
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 /* A narrow pane keeps what a row says and drops its bar and its offset, and sets the
-   kind and the ending on a second line under the name and its time. */
+   kind and the ending on a second line under the name and its time. Fixed trailing
+   column width prevents ticking durations or outcomes from shifting sibling columns. */
 @container (max-width: 560px) {
   .event-log-row-head {
-    grid-template-columns: 16px minmax(0, 1fr) max-content;
+    grid-template-columns: 16px minmax(0, 1fr) 6.5rem;
     grid-template-areas:
       "chevron name took"
       ". kind outcome";
@@ -392,6 +506,8 @@ th.event-log-cell {
 
   .event-log-dur {
     grid-area: took;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .event-log-kind {
@@ -402,10 +518,101 @@ th.event-log-cell {
   .event-log-outcome {
     grid-area: outcome;
     text-align: end;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .event-log-bar,
   .event-log-when {
     display: none;
+  }
+
+  .event-log-cell {
+    padding: 4px;
+  }
+
+  /* Percentage column shares under table-layout: fixed keep Name readable (~160 px at
+     540 px desktop popover width so short routes like "GET /api/tree" fit cleanly) with
+     zero layout shift and zero horizontal overflow across compact widths. */
+  th.event-log-cell:nth-child(1) {
+    width: 32%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 10%;
+  }
+
+  th.event-log-cell:nth-child(4) {
+    width: 12%;
+  }
+
+  th.event-log-cell:nth-child(5) {
+    width: 11%;
+  }
+
+  th.event-log-cell:nth-child(6) {
+    width: 13%;
+  }
+
+  th.event-log-cell:nth-child(7) {
+    width: 12%;
+  }
+}
+
+/* Narrow popover widths (<= 420 px viewport): drop secondary percentile columns (95th,
+   Longest) so Name and primary metrics never collapse or overflow. */
+@container (max-width: 400px) {
+  .event-log-cell {
+    padding: 4px 3px;
+  }
+
+  .event-log-table th.event-log-cell:nth-child(5),
+  .event-log-table td.event-log-cell:nth-child(5),
+  .event-log-table th.event-log-cell:nth-child(6),
+  .event-log-table td.event-log-cell:nth-child(6) {
+    display: none;
+  }
+
+  th.event-log-cell:nth-child(1) {
+    width: 38%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 15%;
+  }
+
+  th.event-log-cell:nth-child(4),
+  th.event-log-cell:nth-child(7) {
+    width: 16%;
+  }
+}
+
+/* Very narrow viewports (<= 320 px): keep Name, Count, Failed, Median readable and
+   reflow the 4-cell compact summary strip to 2x2 so labels never clip. */
+@container (max-width: 340px) {
+  .event-log-summary-compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 310px) {
+  .event-log-table th.event-log-cell:nth-child(7),
+  .event-log-table td.event-log-cell:nth-child(7) {
+    display: none;
+  }
+
+  th.event-log-cell:nth-child(1) {
+    width: 46%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 17%;
+  }
+
+  th.event-log-cell:nth-child(4) {
+    width: 20%;
   }
 }

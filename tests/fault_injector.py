@@ -121,6 +121,12 @@ class FaultCall:
     queued_ms: float = 0.0
 
 
+# Deterministic clean monotonic epoch for ``DualClock`` when callers omit
+# ``start_monotonic``: avoids seeding synthetic clocks with host ``time.monotonic()``,
+# whose fractional bits cause IEEE-754 rounding errors such as ``(x + 30.0) - x < 30.0``.
+_DEFAULT_MONOTONIC_START_S: Final[float] = 1000.0
+
+
 class DualClock:
     """Paired wall and monotonic clocks reproducing macOS ``mach_absolute_time`` sleep freeze."""
 
@@ -130,9 +136,10 @@ class DualClock:
         base = start_wall or datetime.now(UTC).replace(microsecond=0)
         self._lock = threading.Lock()
         self._wall: datetime = (base if base.tzinfo else base.replace(tzinfo=UTC)).astimezone(UTC)
-        self._monotonic: float = (
-            time.monotonic() if start_monotonic is None else float(start_monotonic)
+        self._start_monotonic: float = (
+            _DEFAULT_MONOTONIC_START_S if start_monotonic is None else float(start_monotonic)
         )
+        self._elapsed_monotonic: float = 0.0
 
     def now(self) -> datetime:
         with self._lock:
@@ -144,14 +151,20 @@ class DualClock:
 
     def monotonic(self) -> float:
         with self._lock:
-            return self._monotonic
+            return self._start_monotonic + self._elapsed_monotonic
+
+    def elapsed_monotonic(self) -> float:
+        """Cumulative monotonic seconds advanced since construction (starting at ``0.0``)."""
+
+        with self._lock:
+            return self._elapsed_monotonic
 
     def advance(self, seconds: float) -> None:
         if seconds < 0:
             raise ValueError("seconds must be non-negative")
         with self._lock:
             self._wall += timedelta(seconds=seconds)
-            self._monotonic += seconds
+            self._elapsed_monotonic += seconds
 
     def sleep_wake(self, jump_s: float = 3600.0) -> None:
         if jump_s < 0:
@@ -240,8 +253,7 @@ class FaultInjector:
         self._clock: DualClock = clock or DualClock()
         self._state: _State = _State()
         self._flaky_probe_state: _State | None = None
-        self._last_probe_monotonic: float | None = None
-        self._elapsed_since_forget: float = 0.0
+        self._last_probe_elapsed: float = self._clock.elapsed_monotonic()
         self._calls: list[FaultCall] = []
         self._refused_sockets: list[str] = []
 
@@ -268,8 +280,7 @@ class FaultInjector:
         with self._lock:
             self._state = state
             self._flaky_probe_state = None
-            self._last_probe_monotonic = None
-            self._elapsed_since_forget = 0.0
+            self._last_probe_elapsed = self._clock.elapsed_monotonic()
         network_cause.forget_probes()
 
     def online(self) -> None:
@@ -341,25 +352,22 @@ class FaultInjector:
         if jump_s > 0:
             with self._lock:
                 self._flaky_probe_state = None
-                self._last_probe_monotonic = None
-                self._elapsed_since_forget = 0.0
+                self._last_probe_elapsed = self._clock.elapsed_monotonic()
             network_cause.forget_probes()
 
     def advance(self, seconds: float) -> None:
         self._clock.advance(seconds)
-        now_mono = self._clock.monotonic()
         should_forget = False
         with self._lock:
-            self._elapsed_since_forget += seconds
-            if self._last_probe_monotonic is not None:
-                if now_mono - self._last_probe_monotonic >= network_cause.PROBE_INTERVAL_S:
-                    should_forget = True
-            elif self._elapsed_since_forget >= network_cause.PROBE_INTERVAL_S:
+            now_elapsed = self._clock.elapsed_monotonic()
+            # Compare exact cumulative elapsed seconds from ``DualClock`` (starting at
+            # ``0.0``) instead of subtracting large fractional ``start_monotonic`` values,
+            # so direct ``clock.advance(...)``, ``injector.advance(...)``, and any mix of
+            # the two are immune to IEEE-754 rounding (``(x + 30.0) - x < 30.0``).
+            if now_elapsed - self._last_probe_elapsed >= network_cause.PROBE_INTERVAL_S:
                 should_forget = True
-            if should_forget:
                 self._flaky_probe_state = None
-                self._last_probe_monotonic = None
-                self._elapsed_since_forget = 0.0
+                self._last_probe_elapsed = now_elapsed
         if should_forget:
             network_cause.forget_probes()
 
@@ -427,8 +435,7 @@ class FaultInjector:
                     if tool == "gh" and snap.cause in network_cause.TRANSPORT_CAUSES:
                         self._flaky_probe_state = snap
                     self._state = _State()
-                    self._last_probe_monotonic = None
-                    self._elapsed_since_forget = 0.0
+                    self._last_probe_elapsed = self._clock.elapsed_monotonic()
                     recovered = True
         if recovered:
             network_cause.forget_probes()
@@ -667,15 +674,13 @@ def fault_injection(
     async def _patched_probe(
         host: str, port: int, via_proxy: bool, timeout_s: float, control: tuple[str, int] | None
     ) -> ProbeResult:
-        now_mono = injector._clock.monotonic()
         with injector._lock:
             if injector._flaky_probe_state is not None:
                 state = injector._flaky_probe_state
                 injector._flaky_probe_state = None
             else:
                 state = replace(injector._state)
-            injector._last_probe_monotonic = now_mono
-            injector._elapsed_since_forget = 0.0
+            injector._last_probe_elapsed = injector._clock.elapsed_monotonic()
         started, queued_ms = time.perf_counter(), _queued_ms()
         with event_log.span(
             "probe", f"probe {host}:{port}", attrs={"timeout_s": timeout_s, "via_proxy": via_proxy}

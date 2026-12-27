@@ -1925,10 +1925,12 @@ export function mountIssuePage(container, ctx, mb) {
       controller.refresh();
     },
     cancelPending() {
+      resolveReady();
       listening.abort();
       controller.dispose();
     },
     dispose() {
+      resolveReady();
       listening.abort();
       controller.dispose();
       sticky?.dispose();
