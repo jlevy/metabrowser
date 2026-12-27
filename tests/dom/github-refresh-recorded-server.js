@@ -41,7 +41,14 @@ const clockTime = (ms) => new Date(ms).toISOString().slice(11, 19);
  */
 function envelope(
   name,
-  { fresh = false, refreshing = false, hold = null, last = SUCCEEDED, page = null } = {},
+  {
+    fresh = false,
+    refreshing = false,
+    hold = null,
+    last = SUCCEEDED,
+    page = null,
+    partial = false,
+  } = {},
 ) {
   const state = fresh ? "current" : "stale";
   const base = {
@@ -61,11 +68,11 @@ function envelope(
     case "github-releases":
       return {
         ...base,
-        backing: "releases",
+        backing: partial ? "repo_metadata" : "releases",
         generation: "g-1",
         rows: page === null ? [] : [{ id: page === "first" ? "release-2" : "release-1" }],
         ...(page === null ? {} : { next_after: page === "first" ? "release-2" : null }),
-        complete: true,
+        complete: !partial,
       };
     default:
       // A profile past its freshness is what the automatic contributors ask is for.
@@ -170,16 +177,23 @@ const response = (status, body) => ({
  *
  * While `fail` is set the requests it names get no answer of the routes': the connection
  * is refused, as to a server that has stopped (`status` null), or the server answers that
- * status with no JSON, as it does for an error it did not expect. Neither reaches a job,
- * and the log says which in place of an answer. With `onceRunning` it fails only from the
- * read after one that found the projection's job running.
+ * status with no JSON, as it does for an error it did not expect. A source reads no body
+ * of a 409 and no code of a 400 here: what it does with either, a refusal, does not depend
+ * on them. None reaches a job, and the log says which in place of an answer. With
+ * `onceRunning` it fails only from the read after one that found the projection's job
+ * running.
  *
  * A request `unanswered` names is taken and never answered, and reaches no job; one it
  * names `"body"` is answered as any other, and the body of that answer never arrives.
  * Either waits as a request does: until the page gives it up, which the log says with why
  * (`TimeoutError` for its deadline, `AbortError` for a surface that went). Every answer
  * takes `answerAfterMs` on the session's clock, and the log then says when it was given.
- * With `releasesPaged` the releases are two pages, the second read by its cursor.
+ * With `releasesPaged` the releases are two pages, the second read by its cursor; with
+ * `releasesPartial` they are the first of them only, from the repository's metadata.
+ *
+ * `openRepository` shows another repository, whose saved data is all due.
+ * `retryElsewhere` presses Retry on another page of the same server, another tab or
+ * `metab`: the server judges it as a reader's ask, and the log leaves it out.
  *
  * A world made with *deadlines* gives each request the deadline its source asks for on
  * the session's clock, so a story passes it by moving the clock, and `deadlines` holds the
@@ -204,6 +218,7 @@ function createWorld({ deadlines = false } = {}) {
     unanswered: null,
     answerAfterMs: 0,
     releasesPaged: false,
+    releasesPartial: false,
   };
   /** @type {Set<string>} */
   const refreshed = new Set();
@@ -217,7 +232,7 @@ function createWorld({ deadlines = false } = {}) {
   const failures = new Map();
   /** @type {Set<() => void>} */
   const shownCallbacks = new Set();
-  const page = { visible: true };
+  const page = { visible: true, online: true };
   const log = [];
   /** @type {number[]} the length of each deadline a request was given */
   const deadlineLengths = [];
@@ -257,6 +272,7 @@ function createWorld({ deadlines = false } = {}) {
       refreshing: running,
       hold: automaticHold(name),
       page: server.releasesPaged ? (after === null ? "first" : "second") : null,
+      partial: server.releasesPartial,
       last: failures.get(name) ?? SUCCEEDED,
     });
   /** End *name*'s job: its data is fresh, or its failure is stamped at a whole second. */
@@ -405,15 +421,15 @@ function createWorld({ deadlines = false } = {}) {
     },
     ...(deadlines
       ? {
-          AbortSignal: {
-            any(signals) {
+          AbortSignal: class extends AbortSignal {
+            static any(signals) {
               const any = AbortSignal.any(signals);
               if (signals.some((signal) => bounded.has(signal))) {
                 bounded.add(any);
               }
               return any;
-            },
-            timeout(ms) {
+            }
+            static timeout(ms) {
               deadlineLengths.push(ms);
               const controller = new AbortController();
               bounded.add(controller.signal);
@@ -421,7 +437,7 @@ function createWorld({ deadlines = false } = {}) {
                 controller.abort(new DOMException("signal timed out", "TimeoutError")),
               );
               return controller.signal;
-            },
+            }
           },
         }
       : {}),
@@ -433,16 +449,24 @@ function createWorld({ deadlines = false } = {}) {
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
     isVisible: () => page.visible,
+    isOnline: () => page.online,
     whenVisible(callback) {
       shownCallbacks.add(callback);
       return () => shownCallbacks.delete(callback);
     },
   });
+  // The polls of a running job take no recorded time. The longer wait after a poll that
+  // failed is one a reader sits through, so it passes on the session's clock.
+  const POLL_MS = 1;
   storeApi.registerPulseProjections(store, {
     fetch,
     now: clock.now,
-    gitPollIntervalMs: 1,
-    metadataPollIntervalMs: 1,
+    gitPollIntervalMs: POLL_MS,
+    metadataPollIntervalMs: POLL_MS,
+    setTimeout: (fn, delayMs) =>
+      delayMs > POLL_MS ? clock.setTimeout(fn, delayMs) : setTimeout(fn, delayMs),
+    clearTimeout: (timer) =>
+      typeof timer === "number" ? clock.clearTimeout(timer) : clearTimeout(timer),
   });
   const mb = sandbox.metabrowser;
 
@@ -462,11 +486,30 @@ function createWorld({ deadlines = false } = {}) {
       armed: clock.armed(),
     };
   };
+  const openRepository = (repository) => {
+    refreshed.clear();
+    store.setScope({ repository });
+  };
+  const retryElsewhere = async (name) => {
+    const mark = log.length;
+    await fetch(`${ROUTES[name].route}-refresh`, {
+      method: "POST",
+      body: JSON.stringify({ retry: true }),
+    });
+    log.splice(mark);
+  };
   const hide = () => {
     page.visible = false;
+    store.notifyVisibility(false);
+  };
+  /** The browser loses its connection, or has it back, as its events tell the store. */
+  const connection = (online) => {
+    page.online = online;
+    store.notifyConnectivity(online);
   };
   const show = async () => {
     page.visible = true;
+    store.notifyVisibility(true);
     for (const callback of [...shownCallbacks]) {
       shownCallbacks.delete(callback);
       callback();
@@ -481,6 +524,9 @@ function createWorld({ deadlines = false } = {}) {
     work: (handle) => mb.refreshWork(handle).state,
     deadlines: () => [...new Set(deadlineLengths)],
     watch,
+    connection,
+    openRepository,
+    retryElsewhere,
     hide,
     show,
     log,

@@ -744,10 +744,10 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * - An ask another run overtook, as a reader's Retry does, was never judged: it is
  *   forgotten, and `revisit` lets the view ask again once what overtook it has landed.
  * - A request that failed stays asked for the hold it was sent under, so a server that
- *   cannot answer is not asked in a loop; the view's notice offers Retry. So does one
- *   that was aborted with nothing in its place, or sent through a released handle: no
- *   run is on its way whose answer could differ, and forgetting it would ask at once,
- *   and again as each ask ended the same way (mb-euc2).
+ *   cannot answer is not asked in a loop; a reader's Retry or Refresh asks it again. One
+ *   that was aborted with nothing in its place, or sent through a released handle, stays
+ *   asked too: no run is on its way whose answer could differ, and forgetting it would
+ *   ask at once, and again as each ask ended the same way (mb-euc2).
  * - A reader's Retry is an ask of its own, and leaves this one as it is. What it changes
  *   shows in the snapshot: rows that lack something else, or another hold.
  * - A reader's Refresh of the Contributors tab is an ask of its own too, and names only

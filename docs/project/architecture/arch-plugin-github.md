@@ -1499,11 +1499,14 @@ null when nothing names it.
   failure with Retry, while rows wait for an answer and none shows one
   (`describeContributorsView`). Both take the envelope’s stamp and say its time as the
   reader’s clock does (`nextAttemptTime`), so no surface formats it or prints the ISO
-  string. `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold,
-  and only an automatic one: the server alone judges a reader’s own ask, the first
-  lookup of a contributor’s own page among them.
-  What that page asks again by itself stops at the gate too, because the server would
-  let a `selected` lookup through the `backoff` its last failure left.
+  string. `mb.autoRefreshHeld` is the gate that stops an automatic POST under a hold, and
+  only an automatic one: the server alone judges a reader’s own ask, the first lookup of
+  a contributor’s own page among them.
+  What that page asks again by itself is a `selected` lookup too, which the server would
+  let through the `backoff` its last failure left, so it waits for as long as an
+  envelope names any hold.
+  The gate would not do for it: it goes by the caller’s clock, and one ahead of the
+  server’s (`metab remote`) finds a hold’s time passed as soon as it is named.
 - **A hold is read again when it lifts.** `autoRefreshHeld` counts a hold only until its
   `retry_at` on the caller’s clock (the sources’ injectable `now`). Each GitHub source
   names its snapshot’s `revalidateAt` (`holdLiftsAt`), and the object store reads it
@@ -1520,28 +1523,40 @@ null when nothing names it.
   that says the job ended.
   That envelope must be read while the `backoff` stands, since one read after the lift
   names no hold. So the page does not ask again after a failure it first reads of later
-  than that, as when the reader was elsewhere meanwhile, nor after a job it stopped
-  following, one that outlasted the polls (`PROJECTION_MAX_POLLS`) or was lost with the
-  server; there it takes a Retry or a reload.
+  than that, as when the reader was elsewhere or the page hidden meanwhile, nor after a
+  job it stopped following, one that outlasted the polls (`PROJECTION_MAX_POLLS`) or was
+  lost with the server.
+  Nor does it after a failure to reach GitHub: while `connectivity_would_defer` keeps
+  work from being sent there, `snapshot_verdict` answers `not_due` and names no hold, so
+  no lift follows. In each of these it takes a Retry, a reload, or a connection of the
+  browser’s that comes back.
   The same answer names the same hold, so the answer to one POST never starts the next,
   and a server that goes on naming a hold the page’s clock has passed is read again and
   not asked again. An ask is judged by its own request alone: one aborted before its
   answer is forgotten, one whose request failed stays asked for the hold it was sent
   under, and nothing is sent because a request settled.
-  So a server that cannot answer is read again only as the store retries a read that was
-  due ([Revalidation](arch-object-model.md#revalidation)), at a widening interval, and
-  is asked nothing until a read succeeds.
-  A view’s ask for its rows’ GitHub identities is the view’s own
-  ([Contributors](#contributors)).
+  So a server that cannot answer is not asked in a loop: only a read that was due
+  ([Revalidation](arch-object-model.md#revalidation)) or that follows a running job is
+  tried again, after a wait that widens.
+  An ask that got no answer was not refused, though, and is due once more when a surface
+  takes a projection that every surface had let go.
+  Nothing is due while the browser is offline.
+  A connection that comes back makes whatever was judged before it due once more and
+  clears a `backoff` hold left by a `network_error` (`clearNetworkErrorBackoffHold`); it
+  passes no other hold (`rate_limit`, `budget_floor`, `self_ceiling`, or a non-network
+  `backoff`), and an ask on its way or a job still followed goes on to its own end
+  (`cli-ui-github-refresh-reconnects.tryscript.md`). A view’s ask for its rows’ GitHub
+  identities is the view’s own ([Contributors](#contributors)).
 - **Every request of a source has a deadline.** Each read and each ask of the four
   sources is sent through `githubRequest` (`static/plugin-sdk-views.js`), which gives it
   `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` over `errors.withRequestDeadline`, the body
-  included. A request the server never answers therefore ends as a failed one: the
-  surface says a failure with Retry in place of work on its way, and what follows is
-  what follows a refused connection, nothing by itself and a read that was due retried
-  at the store’s widening interval.
-  The deadline rejects with a `TimeoutError`, which the store takes for a failure and
-  shows as one: the run ends `failed`, and a view’s ask given up there stays asked
+  included. A request the server never answers therefore ends as a failed one, and what
+  follows is what follows a refused connection.
+  In place of work on its way, the surface says a failure with Retry where it has
+  nothing else to show, and Cloud Status says it where it has
+  ([Reader Messages](../../design-system-messages.md#where-the-detail-goes)). The
+  deadline rejects with a `TimeoutError`, which the store takes for a failure and shows
+  as one: the run ends `failed`, and a view’s ask given up there stays asked
   ([Contributors](#contributors)). An abort leaves no error on the projection, so a
   deadline that aborted would end with nothing said on the page.
   A surface that goes still ends its request at once.
@@ -1552,9 +1567,8 @@ null when nothing names it.
   `tests/dom/github-source-deadline-session.js`
   (`cli-ui-github-source-deadline.tryscript.md`) leaves each kind of request unanswered
   on a recorded clock.
-  The Git projections registered beside these sources send their requests with no
-  deadline of the page’s: their routes run Git, each command under the server’s own
-  timeout.
+  The projections registered beside these sources, Git’s and the updates feed, have the
+  shorter `PROJECTION_REQUEST_TIMEOUT_MS`.
 
 ## Background Prefetch
 
