@@ -15,9 +15,15 @@ Layer 2 Blocker and High offline fixes (#1240, `182a17ea0`; `mb-wlpw`), Layer 3
 `b5bc67a48`; `mb-5d1n`, `mb-1ytj`), Layer 5 online performance, budget split, and
 `pull-timeline` split (#1243, `45559d506`; `mb-5qt7`), and Layer 6 macOS
 `NWPathMonitor`, mirror session restore, and CLI offline continuity (#1244, `0da69c9df`;
-`mb-twfd`). Two post-merge P3 follow-up bugs (`mb-gum4` and `mb-6hxi`) and two deferred
-measurement questions (`MAX_CATALOG_MEMBERS` and avatar caching) remain tracked
-independently.
+`mb-twfd`). Post-merge hardening and UI follow-ups also landed on `main`:
+`api_source_link` refresh/observe race and `FaultInjector`/`DualClock` float64 fixes
+(#1264, `a22b33c2d`; `mb-qvsx`, `mb-7o1l`), Cloud Status provider-agnostic taxonomy,
+fixed-height additive bricks, square fixed-width status badges, and layout-stable
+popover tabs (#1262, `215d2631d`; `mb-8ip0`, `mb-6mh1`, `mb-f2u9`, `mb-rzjb`, `mb-561h`,
+`mb-8ywo`, `mb-p210`), and weight-invariant `em` meter strip widths plus `stopEpoch`
+stale-poll cancellation after `monitor.stop()` (#1260, `7013e163e`). Two post-merge P3
+follow-up bugs (`mb-gum4` and `mb-6hxi`) and two deferred measurement questions
+(`MAX_CATALOG_MEMBERS` and avatar caching) remain tracked independently.
 
 ## Overview
 

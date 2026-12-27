@@ -24,25 +24,30 @@ have yet to ship.
 | Performance | [Performance campaigns](docs/project/specs/active/plan-2026-11-14-performance-campaigns.md) (`mb-mpo0`), [load time](docs/project/specs/active/plan-2026-08-21-load-time-performance.md) (`mb-ww58`, `mb-48vd`), [apparent performance](docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md) (`mb-mpo0`), [post-load performance](docs/project/specs/active/plan-2026-11-26-post-load-performance.md) (`mb-ih4a`), [flat-tree costs](docs/project/specs/active/plan-2026-09-15-flat-tree-delivery-cost.md) (`mb-odrb`), and [visible-first prefetch](docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md) (`mb-fnfr`). |
 | Repository library and cache | [Repository library and Git URLs](docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md) (`mb-k7zy`, `mb-0ybg`) and [cache format isolation](docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md) (`mb-x0ay`, `mb-9oao`). Mirror acquisition, pinned reading, cache inventory, explicit cleanup, and format-keyed GitHub stores (Phases 1–2, #1236) ship. Format leases, idle collection, catalog refresh, SSH acquisition, and large repositories remain open. |
 | Git history and comparisons | [General diff rendering](docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md) (`mb-ypme`), [rendered diff parity](docs/project/specs/active/plan-2026-12-04-rendered-diff-parity.md) (`mb-oj6w`), and [working-tree status and diffs](docs/project/specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md) (`mb-097x`). Commits, comparison views, and rendered diff Layers 1–3 ship. Complete Full Documents, commit rendering parity, working-tree groups, and `/compare/` remain open. |
-| Pull requests and stacks | [Merge readiness](docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md) (`mb-u16j`) and [draft guide validation](docs/project/specs/active/plan-2026-11-24-guided-reviews-skill.md) (`mb-uqwl`). Stack Overview, guided reviews, and readiness verdicts ship. Workload tuning and checking a guide before publication remain open. |
+| Pull requests and stacks | [Merge readiness](docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md) (`mb-u16j`) and [draft guide validation](docs/project/specs/active/plan-2026-11-24-guided-reviews-skill.md) (`mb-uqwl`). Stack Overview, guided reviews, readiness verdicts (including superseded cancelled-run filtering in #1259), and unified Pulls/Issues list chrome with flicker-free tab switching (#1265) ship. Workload tuning and checking a guide before publication remain open. |
 | Quick Search | [File search](docs/project/specs/active/plan-2026-07-17-scalable-file-search.md) (`mb-qlsx`). File, pull-request, and issue completions ship. Server-side filename and full-text providers remain open. |
 | Views and extension contracts | [Plugin sources and isolation](docs/project/specs/active/plan-2026-11-12-plugin-sources.md) (`mb-xbw3`), [object model](docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md) (`mb-g5d8`), [structured views](docs/project/specs/active/plan-2026-11-26-structured-data-views.md) (`mb-wb0x`), and [SoftSchema collections](docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md) (`mb-zuiq`). Tables, structured views, and Object Model Phase 1 ship. Isolation, Phases 2–4 model adapters, and large-collection work remain active. |
-| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`) and [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`). Catalogs, session views, event reports, Cloud Status MenuMeters popover with `/api/health` activity telemetry (#1242), truthful writer health, in-UI reset, and Doctor compatibility checks ship. Measurement and timeline follow-ups remain open. |
+| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`) and [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`). Catalogs, session views, event reports, Cloud Status MenuMeters popover with `/api/health` activity telemetry (#1242), provider-agnostic `API`/`Git Sync`/`Local` taxonomy, fixed-height request bricks, square fixed-width status badges, and layout-stable popover tabs (#1262, #1260), truthful writer health, in-UI reset, and Doctor compatibility checks ship. Measurement and timeline follow-ups remain open. |
 | Verification and CI | [Functional UI parity](docs/project/specs/active/plan-2026-09-10-functional-ui-cli-parity.md) (`mb-n9xg`) and residual CI maintenance follow-ups (`mb-3mqe`, `mb-m4ct`) following the delivered [fast two-minute CI and release overhaul](docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md). Parity migration, runtime tuning, and owner branch protection stay open. |
 | Demos | [Shared demo toolkit](docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md) (`mb-jg41`) and [README demo release artifact](docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md) (`mb-3fy1`). The demo is published on the `demos` release using locked `vidtk-cli`; `v0.15.0` test-asset cleanup, Safari verification, fdu migration, and release re-recording remain open. |
 
 ## Follow-Ups to Delivered Work
 
 - [Online performance and offline graceful handling](docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md)
-  has landed in #1232, #1238, and #1240–#1244 (`mb-wh0i` closed).
-  Two post-merge P3 follow-up bugs (`mb-gum4` and `mb-6hxi`) remain tracked
-  independently.
+  has landed in #1232, #1238, and #1240–#1244 (`mb-wh0i` closed), with post-merge
+  concurrency, Cloud Status taxonomy/fixed-brick, and meter-stability follow-ups in
+  #1264, #1262, and #1260. Two post-merge P3 follow-up bugs (`mb-gum4` and `mb-6hxi`)
+  remain tracked independently.
 - [GitHub issues browsing and pull request parity](docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md)
   has landed across three stacks (#1200–#1204, #1212–#1216, and #1218–#1220; `mb-hbtv`
-  closed). Three small follow-ups (`mb-14z0`, `mb-03dc`, and `mb-1w9n`) remain tracked
+  closed), with unified Pulls/Issues empty-state and tally chrome plus flicker-free
+  cross-tab switching in #1265 (`mb-anlr`, `mb-nzhc`, and `mb-vijg` closed).
+  Three small follow-ups (`mb-14z0`, `mb-03dc`, and `mb-1w9n`) remain tracked
   independently.
 - [Badge, chip, and icon system rigor](docs/project/specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md)
-  has landed in formal stack #1197 (`mb-sxf3`).
+  has landed in formal stack #1197 (`mb-sxf3`), followed by nav-header hover-border
+  unification (#1260, `mb-uhj1`), square static status badges (#1262, `mb-8ywo`), and
+  square chart and legend color swatches (#1263, `mb-mp9s`).
 - [Navigation history stack stabilization and macOS native polish](docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md)
   has landed in formal stack #942 (#930, #940, #941, #1209; `mb-b4sq` closed; superseded
   draft #927 closed). Optional SoftSchema `pinned_index` closed-scope/cross-thread

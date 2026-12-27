@@ -10,11 +10,14 @@ All three phases (13 pull requests) merged to `main` on 2026-12-26: Phase 1 (`mb
 Expands and replaces the Phase 4 and Phase 5 sketches in
 [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md)
 and builds directly on Object Model Phase 1 (`mb-ihv9`), with all four design decisions
-(`ID-1`–`ID-4`) settled as Option A. Three separate follow-up beads remain tracked
-independently: `mb-14z0` (prune deleted or transferred issues on completed sweeps),
-`mb-03dc` (`WeakKeyDictionary` scoping for `pull_files_route._FILE_JOBS`), and `mb-1w9n`
-(grouped `added N commits` runs on PR Conversation and per-row `<>` browse-at-commit
-buttons on `/pull/<n>/commits`).
+(`ID-1`–`ID-4`) settled as Option A. Post-merge list-chrome parity and tab-switch
+stabilization also landed in #1265 (`8c7750175`; `mb-anlr`, `mb-nzhc`, and `mb-vijg`),
+unifying `/pulls` and `/issues` empty-state layout and summary tallies through shared
+chrome and eliminating cross-tab flicker and layout shift.
+Three separate follow-up beads remain tracked independently: `mb-14z0` (prune deleted or
+transferred issues on completed sweeps), `mb-03dc` (`WeakKeyDictionary` scoping for
+`pull_files_route._FILE_JOBS`), and `mb-1w9n` (grouped `added N commits` runs on PR
+Conversation and per-row `<>` browse-at-commit buttons on `/pull/<n>/commits`).
 
 ## Overview
 

@@ -134,8 +134,9 @@ Implementation, review, and measurement work currently tracked.
 - [Pull request merge readiness](specs/active/plan-2026-11-26-pull-request-merge-readiness.md):
   a readiness verdict for every open pull request in GitHub’s colors, on its page and in
   the Pulls tab, with operational status (checks, conflicts, reviews, the merge queue)
-  modeled apart from the core record; Phases 1–2 shipped, and Phase 3 workload
-  measurement and tuning (`mb-om2v`, `mb-3i1s`, `mb-mg37`) remain open
+  modeled apart from the core record; Phases 1–2 and superseded cancelled-run filtering
+  (#1259, `mb-5wyg`) shipped, and Phase 3 workload measurement and tuning (`mb-om2v`,
+  `mb-3i1s`, `mb-mg37`) remain open
 - [SoftSchema collection tables](specs/active/plan-2026-11-26-softschema-collection-tables.md):
   the built-in plugin opens linked tables in the working tree and at pinned Git
   revisions; schema-first discovery and disk-backed paging remain open
@@ -150,9 +151,12 @@ Implementation, review, and measurement work currently tracked.
   planned
 - [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): Phase
   1 foundations, event-loop (`loop`) spans, Phase 2 event-log views, macOS **Help > Open
-  Event Log**, Pulls operational status, truthful writer health, and the
+  Event Log**, Pulls operational status, truthful writer health, the
   `#network-status-panel` Cloud Status MenuMeters popover with `GET /api/health`
-  activity telemetry and embedded live event-log minibrowser (#1242) shipped (see
+  activity telemetry and embedded live event-log minibrowser (#1242), and the
+  provider-agnostic `API`/`Git Sync`/`Local` taxonomy, fixed-height request bricks,
+  square fixed-width status badges, and layout-stable popover tabs (#1262, #1260)
+  shipped (see
   [status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
   and
   [online performance and offline graceful handling](specs/done/plan-2026-12-25-online-offline-graceful-handling.md));
@@ -215,7 +219,10 @@ Delivered work. A plan can name separate follow-up beads.
   watchdog, `GET /api/health`, the Cloud Status control (`#nav-network-btn`) and
   MenuMeters popover (`#network-status-panel`) with live event-log minibrowser and
   Two-Tier Error UX, split GitHub REST/GraphQL budgets and trust-safe HTTP caching, and
-  macOS `NWPathMonitor`, cached mirror session restore, and CLI offline continuity.
+  macOS `NWPathMonitor`, cached mirror session restore, and CLI offline continuity, with
+  post-merge follow-ups in #1264 (`api_source_link` race and `DualClock` flake), #1262
+  (Cloud Status taxonomy, fixed-height bricks, and square fixed-width badges), and #1260
+  (meter-strip stability and `stopEpoch` poll cancellation).
   Two post-merge P3 bugs (`mb-gum4`, `mb-6hxi`) remain tracked independently.
 
 - [GitHub issues browsing and pull request parity](specs/done/plan-2026-12-24-github-issues-and-pr-parity.md):
@@ -226,8 +233,9 @@ Delivered work. A plan can name separate follow-up beads.
   Requests and Issues (faceted filtering, sorting, density, shared
   `conversation-view.js`, 15 rem metadata rail, reactions, timeline events, threaded
   review discussions, and `#N` links), and the PR `Commits` (`M`) tab
-  (`/pull/<n>/commits` and `/pull/<n>/commits/<sha>`). Three small follow-ups
-  (`mb-14z0`, `mb-03dc`, `mb-1w9n`) remain tracked independently.
+  (`/pull/<n>/commits` and `/pull/<n>/commits/<sha>`), followed by #1265 (shared
+  Pulls/Issues empty-state and tally chrome plus flicker-free cross-tab switching).
+  Three small follow-ups (`mb-14z0`, `mb-03dc`, `mb-1w9n`) remain tracked independently.
 
 - [Badge, chip, and icon system rigor](specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md):
   merged across formal stack `#1197` (`mb-sxf3`), establishing optical alignment,
@@ -236,7 +244,9 @@ Delivered work. A plan can name separate follow-up beads.
   unified outer gutters, compact chooser chips with a single-line mode heading,
   padding-based inline link icon gaps, uniform 4-row Overview summaries with `Total`
   qualifiers and cleaner standing line, first-line multiline row icons, and lower
-  Markdown TOC auto thresholds.
+  Markdown TOC auto thresholds, followed by nav-header hover-border unification (#1260),
+  square static status displays and multi-part row-button exclusion (#1262), and square
+  chart and legend color swatches (#1263).
 
 - [Navigation history stack stabilization and macOS native polish](specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md):
   All four layers of formal stack #942 merged onto `main` (#930 at `113db55ee`, #940 at
