@@ -42,7 +42,11 @@
 // from GitHub reaches a class, a style, or markup. The only markup parsed is the shell's own
 // chip group and icons.
 
-import { createComparisonWarmer, diffComparisonLoader } from "./comparison-prefetch.js";
+import {
+  createComparisonWarmer,
+  diffComparisonLoader,
+  pullSizeLoader,
+} from "./comparison-prefetch.js";
 import {
   rateLimitText,
   refreshFailureText,
@@ -264,6 +268,18 @@ const FAILURES = Object.freeze({
 });
 const REFRESH_FAILED = "Could not refresh the list.";
 const WATCH_SETUP_RETRY_MS = 120_000;
+/**
+ * Ambient connectivity and rate-limit outcomes: when cached pull requests are already
+ * displayed, these are suppressed from the inline operational banner and surfaced via
+ * `mb.objects.registerHealthProvider("github-pulls", ...)`.
+ */
+export const AMBIENT_PULLS_OUTCOMES = new Set([
+  "offline",
+  "network_error",
+  "rate_limited",
+  "github_unavailable",
+  "timeout",
+]);
 
 const NO_GITHUB = "This server serves no GitHub repository.";
 // A checkout's tab is drawn for an `origin` on github.com that the plugin's grammar may still
@@ -334,6 +350,7 @@ const CHECKOUT_NOT_LISTED =
  *   countSummary: {total: MetabrowserCountParts, scope: MetabrowserCountParts | null} | null,
  *   catalogReady: boolean,
  *   connection: {state: "working" | "connected" | "paused" | "unavailable", text: string,
+ *     summary?: string, outcome?: string | null,
  *     canRefresh: boolean, retrying?: true, refreshing?: true, help: "install" | "update" | null,
  *     action?: RefreshOutcomePolicy["action"], failureAt: string | null} | null,
  *   operation: MetabrowserOperationalStatus | null,
@@ -474,7 +491,8 @@ function watchPaused(envelope) {
 
 /**
  * Typed operational state for the shared navigation surface. Content advisories never
- * enter it, and a healthy refresh clears it without clearing the list.
+ * enter it, ambient connectivity/rate-limit issues over cached rows belong to Cloud Status
+ * (`describePullsHealth`), and a healthy refresh clears it without clearing the list.
  * @param {PullsModel["connection"]} connection
  * @param {boolean} holding
  * @returns {MetabrowserOperationalStatus | null}
@@ -487,6 +505,11 @@ export function describeOperationalStatus(connection, holding) {
     connection.state === "connected" ||
     connection.text === ""
   ) {
+    return null;
+  }
+  // Tier 1: when cached pull requests are already visible, ambient connectivity or
+  // rate-limit degradation surfaces in Cloud Status instead of an inline error banner.
+  if (holding && AMBIENT_PULLS_OUTCOMES.has(connection.outcome ?? "")) {
     return null;
   }
   const busy = connection.retrying === true || connection.refreshing === true;
@@ -521,8 +544,70 @@ export function describeOperationalStatus(connection, holding) {
                 disabled: !connection.canRefresh,
               }
             : null,
-    details: { at: connection.failureAt },
+    details: null,
   };
+}
+
+/**
+ * Project a Pulls list model into a Cloud Status subsystem snapshot for
+ * `mb.objects.registerHealthProvider("github-pulls", ...)`. Pure.
+ *
+ * @param {PullsModel | null} model
+ * @param {PullsEnvelope | null} [envelope]
+ */
+export function describePullsHealth(model, envelope = null) {
+  if (model === null) {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.empty === NO_GITHUB || model.empty === CHECKOUT_NOT_LISTED) {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const conn = model.connection;
+  const lastOkAt = envelope?.fetched_at ?? null;
+  const resetAt = envelope?.last_refresh?.reset_at ?? null;
+  const refreshing =
+    conn?.refreshing === true || conn?.retrying === true || conn?.state === "working";
+  if (conn === null || conn.state === "connected" || conn.state === "working") {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  const outcome = conn.outcome ?? null;
+  const level =
+    outcome === "offline" || outcome === "network_error" || outcome === "timeout"
+      ? "offline"
+      : "degraded";
+  return Object.freeze({
+    id: "github-pulls",
+    level: /** @type {"online" | "degraded" | "offline"} */ (level),
+    summary: conn.summary ?? conn.text,
+    last_ok_at: lastOkAt,
+    refreshing,
+    reset_at: resetAt,
+    dependsOnRemote: true,
+  });
 }
 
 /**
@@ -618,6 +703,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: online ? (working ? "working" : "unavailable") : "paused",
       text: online ? (working ? FETCHING : (page.error ?? "")) : "Offline.",
+      summary: online ? (working ? "" : (page.error ?? "")) : "Offline.",
+      outcome: online ? null : "offline",
       canRefresh: online && !working,
       help: null,
       failureAt: null,
@@ -649,6 +736,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "paused",
       text: `Offline.${cached}`,
+      summary: "Offline.",
+      outcome: "offline",
       canRefresh: false,
       help: null,
       failureAt: null,
@@ -657,6 +746,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "unavailable",
       text: page.error + cached,
+      summary: page.error,
+      outcome: null,
       canRefresh: !heldByRate && !asking,
       help: null,
       failureAt: failure?.action === "reset_data" ? failure.at : null,
@@ -667,6 +758,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "paused",
       text: failure.text + cached,
+      summary: failure.text,
+      outcome: failure.outcome,
       canRefresh: !heldByRate && !asking,
       help: failure.help,
       action: failure.action,
@@ -677,6 +770,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "working",
       text: FETCHING,
+      summary: "",
+      outcome: null,
       canRefresh: false,
       help: null,
       failureAt: null,
@@ -685,6 +780,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "connected",
       text: "",
+      summary: "",
+      outcome: null,
       canRefresh: !working,
       help: null,
       failureAt: null,
@@ -694,8 +791,11 @@ export function describePulls(envelope, page) {
   if (page.refreshingRows !== undefined && page.refreshingRows.length > 0) {
     model.refreshingRows = page.refreshingRows;
   }
-  model.live = model.connection.state === "connected" ? model.listName : model.connection.text;
   model.operation = describeOperationalStatus(model.connection, holding);
+  model.live =
+    model.connection.state === "connected" || (holding && model.operation === null)
+      ? model.listName
+      : model.connection.text;
   const belowTotal = envelope.total === null || page.rows.length < envelope.total;
   const providerMayHaveMore =
     !envelope.complete &&
@@ -1145,6 +1245,8 @@ export function createPullsController(deps, options = {}) {
   let primeHeldCores = false;
   let warming = false;
   let warmPaused = false;
+  /** Wall-clock deadline while a source-wide outage or rate hold pauses viewport core sends. */
+  let warmHoldUntil = 0;
   /** Last settled catalog row, retained across browser suspension. @type {number | null} */
   let warmAfter = null;
   /** @type {string | null} */
@@ -1181,6 +1283,7 @@ export function createPullsController(deps, options = {}) {
   // The lane's report is followed while it works, for the lists it makes and its holds.
   /** @type {unknown} */
   let prefetchTimer = null;
+  let prefetchWatching = false;
   /** The lane's files outcomes already passed on, to the stack lines and the rows' change
    * lines, by number and time. @type {Set<string>} */
   const listedSeen = new Set();
@@ -1341,6 +1444,7 @@ export function createPullsController(deps, options = {}) {
     if (live() || ((warming || warmIdentity !== null) && visible() && !disposed)) {
       readAhead = readAhead || (!active() && warming);
       warmPaused = false;
+      warmHoldUntil = 0;
       probeOnWake = true;
       render();
       void poll(!active());
@@ -1390,7 +1494,12 @@ export function createPullsController(deps, options = {}) {
   function pauseCoreQueue(failure) {
     warmPaused = true;
     cancelWarmTimer();
-    if (!coreLive() || shouldPauseRefreshWatch(failure?.outcome ?? "")) {
+    if (shouldPauseRefreshWatch(failure?.outcome ?? "")) {
+      warmHoldUntil = Number.POSITIVE_INFINITY;
+      return;
+    }
+    if (!coreLive()) {
+      warmHoldUntil = failure != null ? Number.POSITIVE_INFINITY : 0;
       return;
     }
     const reset = typeof failure?.reset_at === "string" ? Date.parse(failure.reset_at) : NaN;
@@ -1402,9 +1511,11 @@ export function createPullsController(deps, options = {}) {
         ? Math.max(CORE_BUSY_RETRY_MS, reset - deps.now())
         : warmRetryDelay;
     warmRetryDelay = Math.min(warmRetryDelay * 2, SLOW_POLL_MS);
+    warmHoldUntil = failure != null ? deps.now() + delay : 0;
     warmTimer = deps.schedule(() => {
       warmTimer = null;
       warmPaused = false;
+      warmHoldUntil = 0;
       // Refresh the held generation before retrying revoked or failed demand.
       // This reads local metadata; askIfDue retains provider freshness admission.
       readAhead = readAhead || (!shown && warming);
@@ -1422,6 +1533,7 @@ export function createPullsController(deps, options = {}) {
     passedOverUntil = null;
     warming = true;
     warmPaused = false;
+    warmHoldUntil = 0;
     visibleCoreKey = "";
     visibleCores = [];
     visibleCoreAt = 0;
@@ -1910,7 +2022,20 @@ export function createPullsController(deps, options = {}) {
     visibleCoreKey = key;
     visibleCores = rows;
     visibleCoreAt = 0;
+    // Respect active rate-limit and GitHub outage holds so scrolling does not trigger
+    // `pull-cores-prepare` storms; the updated viewport runs once the hold lifts.
+    const sourceHeld =
+      (warmPaused && deps.now() < warmHoldUntil) ||
+      rateHoldMs(list.envelope, deps.now()) > 0 ||
+      shouldPauseRefreshWatch(list.envelope?.last_refresh?.outcome ?? "");
+    if (sourceHeld) {
+      if (rows.length === 0) {
+        clearCoreWindow();
+      }
+      return;
+    }
     warmPaused = false;
+    warmHoldUntil = 0;
     if (rows.length === 0) {
       clearCoreWindow();
       queueCores();
@@ -2837,6 +2962,7 @@ export function createPullsController(deps, options = {}) {
       rateHoldMs(list.envelope, deps.now()) === 0
     ) {
       warmPaused = false;
+      warmHoldUntil = 0;
     }
     queueCores();
     recheckTail();
@@ -3140,7 +3266,6 @@ export function createPullsController(deps, options = {}) {
     const list = held();
     if (
       deps.warmComparisons === undefined ||
-      !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
       list.rows.length === 0
@@ -3149,8 +3274,8 @@ export function createPullsController(deps, options = {}) {
     }
     if (!live()) {
       // Hidden, the tab warms what a switch to it opens first: its landing (`topPull`), and
-      // a pull request picked in Quick Search. Only while it reads ahead (`coreLive`).
-      if (coreLive()) {
+      // a pull request picked in Quick Search. Local comparison warming stays active offline.
+      if (!disposed && visible() && warming) {
         const landing = topPull();
         deps.warmComparisons([
           ...new Set([
@@ -3426,7 +3551,7 @@ export function createPullsController(deps, options = {}) {
   }
 
   /**
-   * A panel that is hidden, parked, or offline warms nothing more: its queue is emptied, and
+   * A panel that is hidden or parked warms nothing more: its queue is emptied, and
    * only the warm being read goes on.
    */
   function stopWarming() {
@@ -3517,6 +3642,7 @@ export function createPullsController(deps, options = {}) {
         // them on its change line.
         if (response.status === 202) {
           filesHeldUntil = null;
+          prefetchWatching = true;
           deps.listingFiles?.(files);
           watchPrefetch();
         } else if (
@@ -3619,8 +3745,15 @@ export function createPullsController(deps, options = {}) {
       holdFiles();
     }
     const busy = running !== null || (Array.isArray(report?.queued) && report.queued.length > 0);
-    // Idle, every row still waiting for the lane reads its line again.
-    if (report !== null && (listed.length > 0 || !busy)) {
+    // Idle or failed report: every row still waiting for the lane reads its line again so
+    // placeholders never stay stuck when the watch ends.
+    if (report === null) {
+      prefetchWatching = false;
+      deps.listedFiles?.([], true);
+    } else if (listed.length > 0 || !busy) {
+      if (!busy) {
+        prefetchWatching = false;
+      }
       deps.listedFiles?.(listed, !busy);
     }
     if (busy) {
@@ -3640,6 +3773,12 @@ export function createPullsController(deps, options = {}) {
     }
     // The rows in view are measured again when the panel next paints them.
     viewRows = [];
+    if (prefetchWatching) {
+      prefetchWatching = false;
+      if (!disposed) {
+        deps.listedFiles?.([], true);
+      }
+    }
   }
 
   /** The server admits no background work, or no more lists this hour: files asks wait. */
@@ -4339,6 +4478,7 @@ export function createPullsController(deps, options = {}) {
       warming = readAhead;
       primeHeldCores = warming;
       warmPaused = false;
+      warmHoldUntil = 0;
       render();
       return poll(true);
     },
@@ -4629,6 +4769,7 @@ export function createPullsController(deps, options = {}) {
     onFocus: wake,
     onOnline() {
       warmPaused = false;
+      warmHoldUntil = 0;
       queueCores();
       arrivalBaseline = null;
       reconnectOnWake = true;
@@ -4636,7 +4777,6 @@ export function createPullsController(deps, options = {}) {
     },
     onOffline() {
       cancelWarmTimer();
-      stopWarming();
       cancelCoreRetry();
       stopPrefetchWatch();
       warmRead?.abort();
@@ -4658,6 +4798,7 @@ export function createPullsController(deps, options = {}) {
         return;
       }
       warmPaused = false;
+      warmHoldUntil = 0;
       queueCores();
       wake();
     },
@@ -4860,6 +5001,8 @@ export function createPullsController(deps, options = {}) {
     },
     /** A returning tab restores its status even when its unchanged model needs no paint. */
     operation: () => (disposed ? null : model().operation),
+    /** Cloud Status subsystem snapshot for `registerHealthProvider("github-pulls", ...)`. */
+    health: () => describePullsHealth(disposed ? null : model(), disposed ? null : held().envelope),
     snapshot: () => ({
       filter,
       current,
@@ -6814,7 +6957,9 @@ export function mountPullsPanel(container, ctx, mb) {
       },
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => window.navigator?.onLine !== false,
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       formatCount: (count) => mb.formatInteger(count),
       retellAges: tellAges,
       refreshDetailChanged: updateRefreshTooltip,
@@ -6966,6 +7111,7 @@ export function mountPullsPanel(container, ctx, mb) {
             };
           },
           load: diffComparisonLoader(mb),
+          loadSize: pullSizeLoader(),
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
@@ -7095,6 +7241,7 @@ export function mountPullsPanel(container, ctx, mb) {
     }),
     refreshParts?.provideTooltip?.("page", () => refreshPage()?.refreshDetail?.() ?? null),
     refreshParts?.provideTooltip?.("pulls", controller.refreshDetail),
+    mb.objects?.registerHealthProvider?.("github-pulls", () => controller.health()),
   ];
   // The state chips are situational: through the SDK's shortcut surface each takes a number,
   // 1 to 9, from its place among the screen's numbered controls, so the panel picks no digit,
@@ -7325,8 +7472,6 @@ export function mountPullsPanel(container, ctx, mb) {
   );
 
   window.addEventListener("focus", controller.onFocus, { signal });
-  window.addEventListener("online", controller.onOnline, { signal });
-  window.addEventListener("offline", controller.onOffline, { signal });
   window.addEventListener(
     "pagehide",
     () => {
@@ -7503,6 +7648,34 @@ export function mountPullsPanel(container, ctx, mb) {
       startPanelWork(panelShown);
     }, HIDDEN_PREFETCH_CEILING_MS);
   }
+  const notifyPanelConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (nowOnline) {
+      controller.onOnline();
+    } else {
+      controller.onOffline();
+    }
+    for (const tree of trees.values()) {
+      tree.controller.onConnectivityChange?.();
+    }
+  };
+  window.addEventListener(
+    "online",
+    () =>
+      notifyPanelConnectivity(
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
+    { signal },
+  );
+  window.addEventListener("offline", () => notifyPanelConnectivity(false), { signal });
+  window.addEventListener(
+    "metabrowser:connectivity",
+    () =>
+      notifyPanelConnectivity(
+        window.navigator?.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
+    { signal },
+  );
   showFileOwner(nav.current, nav.file ?? null);
   const unwatchPage = tab.onPageChange(followCurrentFile);
   followCurrentFile();

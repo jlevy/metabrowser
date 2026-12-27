@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import provider_format, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, provider_format, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -1044,12 +1044,33 @@ def last_refresh(
 
 
 def remaining_freshness(stamp: PullRefreshStamp | None) -> float:
+    if stamp is not None and gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return 0.0
     return snapshot_freshness(stamp, REPO_METADATA_FRESH_FOR_S)
 
 
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
+    now = pull_list.utc_now()
     record = read_repo_metadata(repository.home, repository.slug, repository.source)
-    return rate_hold(repository, last_refresh(repository.home, repository.source, record))
+    candidates: list[PullRefreshStamp] = []
+    if (
+        local := rate_hold(repository, last_refresh(repository.home, repository.source, record))
+    ) is not None:
+        candidates.append(local)
+    if (
+        persisted := gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now)
+    ) is not None:
+        candidates.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=persisted.reset_at,
+                at=persisted.observed_at,
+            )
+        )
+    if not candidates:
+        return None
+    return max(candidates, key=lambda stamp: stamp.reset_at or "")
 
 
 def refresh_verdict(repository: ListedRepository, *, retry: bool = False) -> RefreshVerdict:
@@ -1062,7 +1083,7 @@ def _verdict_at(
     repository: ListedRepository, stamp: PullRefreshStamp | None, retry: bool
 ) -> RefreshVerdict:
     return snapshot_verdict(
-        held=rate_hold(repository, stamp),
+        held=_rate_hold(repository),
         retry=retry,
         stamp=stamp,
         fresh_for_s=REPO_METADATA_FRESH_FOR_S,
@@ -1325,6 +1346,8 @@ async def refresh_repo_metadata(
     """Refresh repository standing and recent releases via one 1-point GraphQL query."""
     if not await asyncio.to_thread(refresh_wanted, repository, retry=retry):
         return
+    if gh_budget.connectivity_defer(retry=retry):
+        return
     reader: str | None = None
     try:
         repository = await claim_source(repository)
@@ -1366,6 +1389,16 @@ async def refresh_repo_metadata(
             unavailable="The repository's metadata is unavailable",
         )
         note_refresh_outcome(stamp)
+        if stamp.outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="graphql",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
     await record_failure(
         partial(
             publish_repo_metadata,

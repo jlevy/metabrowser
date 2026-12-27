@@ -29,6 +29,7 @@ import pytest
 
 from metabrowser.builtin_plugins.github import (
     gh,
+    gh_budget,
     pull_files_refresh,
     pull_files_route,
     pull_list,
@@ -245,10 +246,10 @@ def test_golden_pull_files_listed_refreshed_and_refused(
     # Another account. A refresh that fails under it leaves the list labelled with the reader
     # who read it, and stale.
     session.answer(
-        _with(
-            online,
-            auth=account(ANOTHER_READER),
-            api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1},
+        _api(
+            _with(online, auth=account(ANOTHER_READER)),
+            first_page,
+            {"status": 503, "body": {"message": "Service Unavailable"}},
         )
     )
     assert session.post({"number": TREE_PULL, "retry": True}).exit_code == 1
@@ -373,9 +374,18 @@ def test_golden_pull_files_failures(
         assert _after(refused)["last_refresh"]["outcome"] == state
         assert _after(refused)["fetched"] == 249, state
 
-    # The account changed during the pages.
+    # The account changed during the pages (token/config identity changed mid-read).
     session.answer(_with(online, auth=[account(), account(ANOTHER_READER)]))
-    switched = session.post({"number": TREE_PULL, "retry": True})
+    real_read_page = pull_files_refresh._read_page  # pyright: ignore[reportPrivateUsage]
+    with monkeypatch.context() as patched:
+
+        async def _read_page_then_switch(*args: Any, **kwargs: Any) -> Any:
+            result = await real_read_page(*args, **kwargs)
+            patched.setenv("GH_TOKEN", "switched-token")
+            return result
+
+        patched.setattr(pull_files_refresh, "_read_page", _read_page_then_switch)
+        switched = session.post({"number": TREE_PULL, "retry": True})
     assert _after(switched)["last_refresh"]["outcome"] == "account_changed"
     assert _after(switched)["state"] == "stale"
 
@@ -417,10 +427,12 @@ def test_golden_pull_files_failures(
     held = session.post({"number": halted, "retry": True})
     assert _first(held)["refresh"] == "not_due"
 
-    # The cache will not take the list: the command still says why.
+    # The cache will not take the list: the command still says why. Clear the earlier
+    # repository-wide rate-hold file first so this independent cache-unwritable case runs.
     session.answer(online)
     slug = origin_identity(CANONICAL).slug
     pulls_directory = session.home / source_pulls_directory(slug)
+    (pulls_directory / gh_budget.RATE_HOLD_FILENAME).unlink(missing_ok=True)
     pulls_directory.chmod(0o500)
     try:
         unwritable = session.post({"number": CAPPED_PULL, "retry": True})

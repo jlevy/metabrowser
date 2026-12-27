@@ -516,8 +516,17 @@ def test_a_store_job_with_the_turn_waits_for_a_slot_and_runs_when_one_frees(
             stand.events.append("list")
             await lists.wait()
 
-        stand.coordinator.start("store:pulls/open", list_job)
-        stand.coordinator.start("store:pulls/closed", list_job)
+        async def git_job() -> None:
+            async with stand.coordinator.git_slot():
+                stand.events.append("list")
+                await lists.wait()
+
+        if mirror_first:
+            stand.coordinator.start("store:git/1", git_job, network=False)
+            stand.coordinator.start("store:git/2", git_job, network=False)
+        else:
+            stand.coordinator.start("store:pulls/open", list_job)
+            stand.coordinator.start("store:pulls/closed", list_job)
         await _spin()
         if mirror_first:
             stand.session.request_refresh(for_selection=True)

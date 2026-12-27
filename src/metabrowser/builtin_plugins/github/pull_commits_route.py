@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, TypedDict
 from weakref import WeakKeyDictionary
 
-from metabrowser.builtin_plugins.github import pull_list, pull_list_route
+from metabrowser.builtin_plugins.github import gh_budget, pull_list, pull_list_route
 from metabrowser.builtin_plugins.github.contributors import (
     read_commit_attributions_and_profiles,
 )
@@ -649,9 +649,13 @@ def commits_refresh_wanted(
         else None
     )
     last = read_commits_refresh(repository.home, repository.slug, ask.number)
-    now = datetime.now(UTC)
+    now = pull_list.utc_now()
     local_available = view.git_dir is not None and rec is not None and rec.comparison is not None
-    if not local_available and rate_limit_holds(last, now=now):
+    if not local_available and (
+        rate_limit_holds(last, now=now)
+        or gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now) is not None
+        or gh_budget.connectivity_would_defer(retry=ask.retry)
+    ):
         return False, rec, known
     if ask.retry:
         return True, rec, known
@@ -669,6 +673,8 @@ def commits_refresh_wanted(
         and cached.head != known.head
         and (last is None or last.outcome == "succeeded")
     ):
+        return True, rec, known
+    if last is not None and gh_budget.network_error_recovered(last.outcome, last.at):
         return True, rec, known
     return refresh_is_due(last, now=now), rec, known
 

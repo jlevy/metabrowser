@@ -143,6 +143,43 @@ reflect an earlier head.
 See [Git History and Comparisons](reference-git-history.md) and
 [Pull Requests and Stacks](reference-plugin-github.md).
 
+## Stay Fast Online and Graceful Offline
+
+Separate local server reachability from upstream network reachability.
+When online, fetch and prefetch within rate-limit headroom so cached mirrors, pull
+requests, diffs, and views stay current and foreground transitions feel instant.
+When upstream connectivity drops or degrades—low bandwidth, brief outages, API
+flakiness, captive portals, or laptop sleep and wake—keep every locally saved view
+usable, including cloud mirrors, because Git objects, pull-request catalogs, and static
+assets live on disk.
+
+Never let an upstream outage wipe mounted views, wedge interactive controls, or block
+local reads, search, and diffs.
+Surface connectivity health and live server activity through the header’s unified
+**Cloud Status** control (`#nav-network-btn`, placed left of **Refresh** and the menu
+gear): a smooth MenuMeters-style stacked activity meter paired with a sculpted
+status-colored cloud glyph (online, degraded, passive offline, manual offline, or server
+disconnected) backed by memory-only `GET /api/health`. Clicking Cloud Status opens a
+scrollable popover (`#network-status-panel`) with the **Work offline** toggle,
+per-subsystem health summaries, and an embedded live JSONL event-log minibrowser
+(Timeline, Errors, By kind, Latency, and GitHub API) so transport diagnostics and slow
+operations stay one click away without cluttering content views.
+
+Error presentation follows a **Two-Tier Error UX Grammar**: ambient connectivity,
+transient, and rate-limit degradations stay out of healthy local Git and cached content
+views and surface in Cloud Status instead, while empty, unfetched, or recovery-required
+states (such as corrupt saved data offering **Reset saved data**, or missing GitHub
+authentication) render a single calm inline notice with at most one primary action.
+See [Operational Status](design-system.md#operational-status) and
+[Reader Messages](design-system-messages.md).
+Ongoing work to coordinate connectivity, refresh health telemetry, and online/offline
+fault simulation is tracked in the
+[online/offline graceful handling plan](project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md),
+alongside
+[prefetching what each view shows first](project/specs/active/plan-2026-11-30-prefetch-visible-first.md),
+[Mirror Acquisition and Refresh](project/architecture/arch-mirror-acquisition-and-refresh.md),
+and [Live Delivery](project/architecture/arch-live-delivery.md).
+
 ## Keep Very Large Diffs Readable
 
 Keep comparisons of 100,000-line files browsable.

@@ -222,6 +222,7 @@ $ node tests/dom/contributors-session.js reader
           ],
           "identitiesOnTheirWay": false,
           "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data.",
           "firstBatchAnswered": 20,
           "rowsPastTheFirstBatch": [
             "Uma",
@@ -272,12 +273,14 @@ $ node tests/dom/contributors-session.js reader
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data."
         },
         {
-          "when": "the server is back, and the reader presses Retry",
+          "when": "the server is back, and the reader refreshes",
           "inView": true,
           "asked": [
+            "+0.00s the reader refreshes the page",
             "+0.00s POST {\"sample_oids\":[\"fae0000\"],\"retry\":true} -> started",
             "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
             "+2.00s GitHub is asked about [\"fae0000\"] and answers",

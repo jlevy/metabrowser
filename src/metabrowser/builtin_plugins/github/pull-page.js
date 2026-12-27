@@ -45,6 +45,8 @@ import {
   createComparisonPrefetch,
   diffComparisonLoader,
   documentComparisons,
+  documentPullSizes,
+  pullSizeLoader,
 } from "./comparison-prefetch.js";
 import {
   extractSuggestionBlocks,
@@ -310,28 +312,6 @@ const CHANGES_KEY = "pullChanges";
 // How long an idle browser may take before Files changed is fetched anyway. A page rendering
 // its conversation is not idle, and the comparison should not wait for all of it.
 export const PREFETCH_IDLE_TIMEOUT_MS = 300;
-// Pull requests' sizes, by their size route, kept for the document: a route names two
-// immutable commits, so its size never changes. Bounded as a Pulls window's rows are; each
-// entry is two numbers.
-const KEPT_PULL_SIZES_LIMIT = 256;
-/** @type {Map<string, {pushed_bytes: number | null, diff_bytes: number | null}>} */
-const KEPT_PULL_SIZES = new Map();
-
-/**
- * @param {string} route
- * @param {{pushed_bytes: number | null, diff_bytes: number | null}} size
- */
-function keepPullSize(route, size) {
-  KEPT_PULL_SIZES.delete(route);
-  KEPT_PULL_SIZES.set(route, size);
-  while (KEPT_PULL_SIZES.size > KEPT_PULL_SIZES_LIMIT) {
-    const oldest = KEPT_PULL_SIZES.keys().next();
-    if (oldest.done) {
-      break;
-    }
-    KEPT_PULL_SIZES.delete(oldest.value);
-  }
-}
 
 /**
  * A comparison's file count, from the manifest of what was read of it, or null.
@@ -399,6 +379,9 @@ const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
 // 13–21 ms in Node. Both routes can answer with the capped record. Allow transfer
 // time and the server's intentional CORE_WAIT_TIMEOUT_S and FULL_WAIT_TIMEOUT_S.
 const RECORD_RESPONSE_TIMEOUT_MS = 30_000;
+// Bounded wait for Markdown body/comment renders (`pull-markdown`) so two hung
+// renders can never permanently exhaust `MARKDOWN_CONCURRENCY`.
+export const MARKDOWN_REQUEST_TIMEOUT_MS = 15_000;
 // The repository's list of pull requests, whose scan says which records GitHub changed.
 const CATALOG_REFRESH_ROUTE = "/api/plugin/github/pulls-refresh";
 const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
@@ -406,8 +389,13 @@ const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
 const VERIFIED_HEADER = "x-metabrowser-verified";
 const MARKDOWN_ROUTE = "/api/plugin/github/pull-markdown";
 const TIMELINE_ROUTE = "/api/plugin/github/pull-timeline";
+const TIMELINE_REFRESH_ROUTE = "/api/plugin/github/pull-timeline-refresh";
 // Give a transient queue or provider failure one chance to clear while the reader stays.
 export const TIMELINE_RETRY_MS = 1000;
+// Bounded polling backoff while a coordinator timeline refresh job runs (`refreshing: true`).
+const TIMELINE_POLL_BASE_MS = 1000;
+const TIMELINE_POLL_CAP_MS = 8000;
+const MAX_TIMELINE_POLLS = 12;
 // Guided Review leads, when the description carries a guide: it is the author's reading order.
 export const TABS = Object.freeze([
   "guided",
@@ -480,15 +468,27 @@ export function warmGuide(envelope) {
     return;
   }
   warmingDescriptions.add(key);
-  void fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`)
-    .then(async (response) => {
-      if (response.ok) {
-        const body = await response.json();
-        if (body.record_revision === revision) {
-          rememberRendered(source, number, "body", description, body);
-        }
+  const runWarm = async (/** @type {AbortSignal | undefined} */ signal) => {
+    const response = await fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`, {
+      cache: "no-store",
+      signal,
+    });
+    if (response.ok) {
+      const body = await response.json();
+      if (body.record_revision === revision) {
+        rememberRendered(source, number, "body", description, body);
       }
-    })
+    }
+  };
+  const deadline = globalThis.window?.MetabrowserRequestErrors?.withRequestDeadline;
+  const canDeadline =
+    typeof deadline === "function" &&
+    typeof AbortSignal === "function" &&
+    typeof AbortSignal.timeout === "function" &&
+    typeof AbortSignal.any === "function";
+  void (
+    canDeadline ? deadline(runWarm, { timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS }) : runWarm(undefined)
+  )
     .catch(() => {})
     .finally(() => warmingDescriptions.delete(key));
 }
@@ -612,6 +612,18 @@ const REFRESH_FAILURES = Object.freeze({
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
 const REFRESH_PROGRESS = "Refreshing…";
+/**
+ * Ambient connectivity and rate-limit outcomes: when a cached pull request is already
+ * displayed, these surface through the Cloud Status health provider rather than injecting
+ * an inline error banner into the header.
+ */
+export const AMBIENT_CONNECTIVITY_OUTCOMES = new Set([
+  "offline",
+  "network_error",
+  "rate_limited",
+  "github_unavailable",
+  "timeout",
+]);
 
 /**
  * A review's state, said by a chip after its heading where the verb does not say it
@@ -816,6 +828,7 @@ const TRUNCATED = Object.freeze({
  *   canFetchComparison: boolean,
  *   freshness: string | null,
  *   failure: string | null,
+ *   failureOutcome?: string | null,
  *   failureAt?: string | null,
  *   failureHelp?: "install" | "update",
  *   failureAction?: "reset_data",
@@ -1166,8 +1179,6 @@ export function describePullMetadata(envelope, projection = null) {
       reviewers: [...reviewerMap.values()],
       requestedTeams,
       assignees,
-      labels: list(pull.labels),
-      knownLabels: known,
       milestone,
       development: projection?.closingIssues ?? [],
       participants,
@@ -1762,10 +1773,11 @@ export function comparisonHeld(envelope, nowMs) {
  * that will settle on Changes owns it for display, since its address follows. Pure.
  *
  * @param {PullEnvelope | null} envelope
- * @param {{tab: string, nowMs: number, ownsChanges?: boolean, comparisonAttempted?: boolean}} page
+ * @param {{tab: string, nowMs: number, ownsChanges?: boolean, comparisonAttempted?: boolean, online?: boolean}} page
  */
 export function comparisonQueued(envelope, page) {
   return (
+    page.online !== false &&
     diffTab(page.tab) &&
     page.ownsChanges !== false &&
     page.comparisonAttempted !== true &&
@@ -2001,6 +2013,7 @@ export function describePull(envelope, page) {
     // Held, not failed: the time named is the one the page next asks at. It begins and
     // lifts by itself and asks nothing of the reader, so it keeps the row to one line.
     model.failureHold = true;
+    model.failureOutcome = "rate_limited";
     model.failure = rateLimitText(
       Number.isFinite(heldUntil) ? new Date(heldUntil).toISOString() : null,
       page.nowMs,
@@ -2008,7 +2021,7 @@ export function describePull(envelope, page) {
   } else if (last !== null && last.outcome !== "succeeded" && !envelope.refreshing) {
     // The pull request shown stays, so the sentence says only what went wrong.
     model.failure = refreshFailureText(last.outcome, REFRESH_FAILURES, REFRESH_FAILED);
-    // When it ended, which the failure's Details reads the event log around (mb-9zp5).
+    model.failureOutcome = last.outcome;
     model.failureAt = last.at ?? null;
     const help = setupHelp(last.outcome);
     if (help !== undefined) {
@@ -2184,8 +2197,8 @@ export function describePull(envelope, page) {
     const queued = comparisonQueued(envelope, page);
     const failed = page.comparisonAttempted === true || comparisonHeld(envelope, page.nowMs);
     model.changesPending = model.refreshing || (queued && !page.error);
-    model.canRetryComparison = !model.changesPending && failed;
-    model.canFetchComparison = !model.changesPending && !failed && !queued;
+    model.canRetryComparison = !offline && !model.changesPending && failed;
+    model.canFetchComparison = !offline && !model.changesPending && !failed && !queued;
     model.canRefresh = false;
     if (model.changesPending) {
       model.filesUnavailable = "Fetching changes…";
@@ -2217,6 +2230,87 @@ export function describePull(envelope, page) {
     record.unavailable?.comparison === "no_store" &&
     (envelope.preparing_comparison === true || (diffTab(page.tab) && model.changesPending));
   return model;
+}
+
+/**
+ * Project a pull request page's model into a Cloud Status subsystem snapshot for
+ * `mb.objects.registerHealthProvider("github-pull", ...)`. Pure.
+ *
+ * @param {PullModel | null} model
+ * @param {PullEnvelope | null} [envelope]
+ * @param {boolean} [online]
+ */
+export function describePullHealth(model, envelope = null, online = true) {
+  if (model === null || model.status === "loading") {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: envelope?.fetched_at ?? null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.status === "absent" && model.message === ABSENCE.not_github) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const lastOkAt = envelope?.fetched_at ?? envelope?.record?.fetched_at ?? null;
+  const resetAt = envelope?.last_refresh?.reset_at ?? null;
+  if (!online) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("offline"),
+      summary: model.failure ?? "Offline.",
+      last_ok_at: lastOkAt,
+      refreshing: false,
+      reset_at: resetAt,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.failure !== null) {
+    const level =
+      model.failureOutcome === "network_error" || model.failureOutcome === "timeout"
+        ? "offline"
+        : "degraded";
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ (level),
+      summary: model.failure,
+      last_ok_at: lastOkAt,
+      refreshing: model.refreshing,
+      reset_at: resetAt,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.message !== null && (model.status === "unavailable" || model.retryRead === true)) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("degraded"),
+      summary: model.message,
+      last_ok_at: lastOkAt,
+      refreshing: model.refreshing,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  return Object.freeze({
+    id: "github-pull",
+    level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+    summary: "",
+    last_ok_at: lastOkAt,
+    refreshing: model.refreshing,
+    reset_at: null,
+    dependsOnRemote: true,
+  });
 }
 
 /**
@@ -2562,6 +2656,7 @@ export function createPullController(deps, options) {
   let readAgain = false;
   let hasPolled = false;
   let failedRead = 0;
+  let consecutiveReadErrors = 0;
   let inFlightRefreshes = 0;
   let disposed = false;
 
@@ -2743,7 +2838,7 @@ export function createPullController(deps, options) {
 
   /** The selected fetch `fetchForReader` has still to ask for, once the page can. */
   function fetchQueued() {
-    if (selectedFetchRequested || envelope === null) {
+    if (!online() || selectedFetchRequested || envelope === null) {
       return false;
     }
     if (promotablePrefetch()) {
@@ -2852,6 +2947,10 @@ export function createPullController(deps, options) {
     autoAskStale = forStale;
     askAfter(async () => {
       autoAsk = "none";
+      if (!online()) {
+        render();
+        return;
+      }
       if (!forStale) {
         // A probe ask recurs, and what it waited for may have changed meanwhile: a refresh
         // started, the page fetched, or a limit took hold. Then it asks again when that is
@@ -2954,7 +3053,7 @@ export function createPullController(deps, options) {
   function model() {
     const next = describePull(envelope, pageState());
     if (failedRead) {
-      next.canRefresh = !polling;
+      next.canRefresh = !polling && online();
       next.retryRead = true;
       next.revalidating = polling;
     }
@@ -3070,7 +3169,11 @@ export function createPullController(deps, options) {
     if (disposed || !deps.isVisible()) {
       return;
     }
-    const delay = pollsFast() ? fastDelay : SLOW_POLL_MS;
+    const baseDelay = pollsFast() ? fastDelay : SLOW_POLL_MS;
+    const delay =
+      consecutiveReadErrors > 0
+        ? Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveReadErrors))
+        : baseDelay;
     const lifts = untilHoldLifts();
     const next = lifts === null ? delay : Math.min(delay, lifts);
     timerDue = deps.now() + next;
@@ -3265,6 +3368,7 @@ export function createPullController(deps, options) {
     } catch {
       if (!disposed && request >= shownRequest) {
         failedRead = request;
+        consecutiveReadErrors += 1;
         catalogScanning = false;
         error = "The server did not answer.";
         errorFromComparison = false;
@@ -3308,6 +3412,7 @@ export function createPullController(deps, options) {
         etag = response.etag;
         catalogScanning = / scanning$/u.test(response.verified ?? "");
       }
+      consecutiveReadErrors = 0;
       error = null;
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3316,11 +3421,13 @@ export function createPullController(deps, options) {
         adoptVerified(response.verified);
         catalogScanning = / scanning$/u.test(response.verified ?? "");
       }
+      consecutiveReadErrors = 0;
       error = null;
       errorFromComparison = false;
       errorFromRefresh = false;
     } else {
       failedRead = request;
+      consecutiveReadErrors += 1;
       error = unavailableText("The pull request");
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3431,7 +3538,12 @@ export function createPullController(deps, options) {
     void (async () => {
       let started = false;
       try {
-        const response = await deps.request("POST", LABELS_REFRESH_ROUTE, { body: {} });
+        const response = await deps.errors.waitForSignal(
+          requests.acknowledge((signal) =>
+            deps.request("POST", LABELS_REFRESH_ROUTE, { body: {}, signal }),
+          ),
+          owner.signal,
+        );
         started = response.status === 202;
       } catch {
         // The chips keep their neutral color; the page's next visit asks again.
@@ -3450,6 +3562,7 @@ export function createPullController(deps, options) {
   function fetchForReader() {
     const promoting = promotablePrefetch();
     if (
+      !online() ||
       selectedFetchRequested ||
       (readerAsked && !promoting) ||
       envelope === null ||
@@ -3468,6 +3581,7 @@ export function createPullController(deps, options) {
     askAfter(() => {
       fetching = false;
       if (
+        !online() ||
         (reader === null && !directColdMiss()) ||
         (promoting &&
           (!deps.isVisible() || (!promotablePrefetch() && envelope?.state !== "absent")))
@@ -3542,6 +3656,7 @@ export function createPullController(deps, options) {
       ) {
         if (accept(pull, request)) {
           failedRead = 0;
+          consecutiveReadErrors = 0;
           readerRefresh = readerRefresh || (ask.retry === true && pull.refreshing);
           waitForFull =
             response.status === 202 &&
@@ -3718,6 +3833,7 @@ export function createPullController(deps, options) {
     envelope = null;
     etag = null;
     failedRead = 0;
+    consecutiveReadErrors = 0;
     comparisonAttempted = false;
     comparisonRefusal = null;
     catalogBacked = false;
@@ -3759,6 +3875,7 @@ export function createPullController(deps, options) {
    */
   function comparisonDue() {
     return (
+      online() &&
       error === null &&
       envelope !== null &&
       (envelope.preparing_comparison === true || !envelope.refreshing) &&
@@ -3787,6 +3904,7 @@ export function createPullController(deps, options) {
       disposed ||
       shownTab() !== "" ||
       !deps.isVisible() ||
+      !online() ||
       deps.ownsConversation?.() !== true ||
       !hasPolled ||
       polling ||
@@ -3830,6 +3948,7 @@ export function createPullController(deps, options) {
   async function requestComparison() {
     if (
       !disposed &&
+      online() &&
       diffTab(shownTab()) &&
       deps.isVisible() &&
       inFlightRefreshes === 0 &&
@@ -3926,11 +4045,15 @@ export function createPullController(deps, options) {
       const { text, revision } = asked.get(part) ?? { text: null, revision: null };
       const source = envelope?.source ?? null;
       inFlight += 1;
-      void deps
-        .request(
-          "GET",
-          `${MARKDOWN_ROUTE}?number=${options.number}&part=${encodeURIComponent(part)}`,
-          {},
+      void deps.errors
+        .withRequestDeadline(
+          (signal) =>
+            deps.request(
+              "GET",
+              `${MARKDOWN_ROUTE}?number=${options.number}&part=${encodeURIComponent(part)}`,
+              { signal },
+            ),
+          { owner: owner.signal, timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS },
         )
         .then((response) => {
           const body = /** @type {Record<string, any> | null} */ (response.body);
@@ -4129,16 +4252,33 @@ export function createPullController(deps, options) {
     return poll();
   }
 
-  /** The browser's network came or went: online, read and ask if due; offline, say so. */
+  /** The browser's network came or went: online resets latches and polls; offline cancels asks and idle work. */
   function onConnectivityChange() {
     if (disposed) {
       return;
     }
     if (online()) {
-      void poll();
-    } else {
-      render();
+      staleAskedAt = null;
+      catalogAskedAt = null;
+      labelsAsked = false;
+      selectedFetchRequested = false;
+      readerAsked = false;
+      comparisonAttempted = false;
+      comparisonRefusal = null;
+      idleAttemptedRevision = null;
+      consecutiveReadErrors = 0;
+      pollNow();
+      return;
     }
+    cancelAsk();
+    cancelIdleComparison();
+    if (fetching) {
+      fetching = false;
+      readerAsked = false;
+      selectedFetchRequested = false;
+    }
+    render();
+    deps.timelineStateChanged?.();
   }
 
   function dispose() {
@@ -4172,6 +4312,7 @@ export function createPullController(deps, options) {
     },
     poll: () => poll(),
     timelineAllowed: () =>
+      online() &&
       hasPolled &&
       !refreshAskWaiting() &&
       inFlightRefreshes === 0 &&
@@ -4180,6 +4321,7 @@ export function createPullController(deps, options) {
     requestRefresh,
     resetSavedData,
     refreshDetail,
+    health: () => describePullHealth(model(), envelope, online()),
     requestComparison,
     browseCode,
     requestMarkdown,
@@ -5547,28 +5689,8 @@ export function mountPullPage(container, ctx, mb) {
   // (docs/design-system.md, "Change Size Line"): "2 commits · 36 files changed · 1.8 MB
   // compressed (6.2 MB raw diff)". It is there whenever the summary's row is, holding the
   // same pending placeholder while the summary waits, so neither row moves the tabs
-  // (`sizeRow`).
-  // A wait for the summary still running at the event log's late threshold says so in the
-  // placeholder's place, with Details (mb-9zp5): a placeholder that only pulsed left the
-  // reader no way to tell slow from stuck, nor anyone a record of it. A line tall, as the
-  // placeholder is, so it moves nothing.
-  const summaryLateText = h("span", { class: "github-pull-summary-late-text" });
-  const summaryLate = h("span", { class: "github-pull-summary-late", role: "status" }, [
-    summaryLateText,
-  ]);
-  let summaryLateShown = false;
-  // The Details a failure or a late wait offers: the event log's records for it, read when
-  // the reader asks (static/event-reports.js, showDetails), as the header's last row while
-  // open. One panel, for the control that opened it last.
-  const detailsId = `github-pull-details-${number}`;
-  const detailsPanel = h("div", {
-    class: "event-log-details github-pull-details",
-    id: detailsId,
-    role: "region",
-    "aria-label": "Event log details",
-  });
-  /** @type {{button: HTMLElement, reading: AbortController} | null} */
-  let detailsOpen = null;
+  // (`sizeRow`). Slow summary waits report into `/api/event-log` and surface in the Cloud
+  // Status popover rather than injecting an inline late banner.
   header.append(stateRow);
   // The status line: what the page has to say beyond the note, a failure and its remedy, a
   // message, and the offers, one of the header's metadata lines, a line tall as the author's
@@ -5628,11 +5750,13 @@ export function mountPullPage(container, ctx, mb) {
   });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
   const stickySlot = h("div", { class: "github-sticky-slot" });
-  const railSlot = h("div", { class: "github-rail-slot", hidden: "" });
+  const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
+  body.classList.add("github-detail-main");
+  const detailLayout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
   // Follow the reading column at every width; Files changed keeps the full pane.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  container.replaceChildren(header, stickySlot, body, railSlot, live);
+  container.replaceChildren(header, stickySlot, detailLayout, live);
 
   /** @type {PullEnvelope | null} */
   let latestEnvelope = null;
@@ -5715,9 +5839,10 @@ export function mountPullPage(container, ctx, mb) {
   let guided = null;
   let active = false;
   /** @type {{revision: string, source: string, projection: TimelineProjection | null,
-   *   settled: boolean, cacheMiss: boolean, retryPending: boolean, heldUntil: number | null,
-   *   heldMs: number,
-   *   read: {cachedOnly: boolean, abort: AbortController} | null} | null} */
+   *   etag: string | null, settled: boolean, cacheChecked: boolean, refreshRequested: boolean,
+   *   retryPending: boolean, transientRetrySpent: boolean, polling: boolean, pollAttempts: number,
+   *   heldUntil: number | null, heldMs: number,
+   *   read: {kind: "cache" | "refresh" | "poll", abort: AbortController} | null} | null} */
   let commitTimeline = null;
   // The allowlist a text's Markdown passes through before it is inserted, and what its links
   // open (`inertProse`); a text stays plain if the allowlist cannot load, and keeps its
@@ -7247,9 +7372,14 @@ export function mountPullPage(container, ctx, mb) {
         children.push(openedRow, stateRow, branchesRow, labelsRow);
       }
     }
+    // Tier 1: when a cached pull request is already visible, ambient connectivity failures
+    // surface through Cloud Status (`github-pull` health provider) rather than an inline banner.
+    const ambientCachedFailure =
+      pull !== null &&
+      model.failure !== null &&
+      model.failureHold !== true &&
+      AMBIENT_CONNECTIVITY_OUTCOMES.has(model.failureOutcome ?? "");
     status.dataset.status = model.status;
-    // A failure is the one text the row lets wrap: it carries its remedy.
-    statusLine.failed(status, model.failure !== null && model.failureHold !== true);
     // The author's row can end in a progress or connectivity note. A rate limit's hold
     // begins and lifts by itself and asks nothing of the reader, so it
     // changes no row: on the status line it added one, moving the tab bar 27 px as it began
@@ -7270,7 +7400,10 @@ export function mountPullPage(container, ctx, mb) {
           ? model.message
           : null;
     const message = noteRow && pull === null && noteText !== null ? null : model.message;
-    const failure = hold !== null && noteText === hold ? null : model.failure;
+    const failure =
+      ambientCachedFailure || (hold !== null && noteText === hold) ? null : model.failure;
+    // A failure is the one text the row lets wrap: it carries its remedy.
+    statusLine.failed(status, failure !== null && model.failureHold !== true);
     // A hold is cut short with its text as a tooltip where it cannot be whole, rather than
     // leave the line as an age does, so the page always says why nothing refreshes (B3 of
     // review B on #506).
@@ -7290,13 +7423,13 @@ export function mountPullPage(container, ctx, mb) {
       authorPending.remove();
     }
     paintRefreshing(model);
-    const failureHelp = model.failureHelp;
+    const failureHelp = ambientCachedFailure ? undefined : model.failureHelp;
     // Offers end the status line, so a message or failure changing its width moves nothing
     // after it: the freshness text before them once moved an offer by 100 px.
     /** @type {Element[]} */
     const ending = [];
     // What the status row's sentence asks of the reader, first among its offers (mb-ablv):
-    // Retry after a refresh that failed or was refused (`refreshFailed`), and Fetch, before a
+    // Retry after an actionable refresh failure (`refreshFailed`), and Fetch, before a
     // record, after the word that the pull request has not been fetched. The Pulls tab's
     // Refresh does the same and refreshes the list too; this one is beside the sentence that
     // names its cause, so a reader with the navigation pane hidden, where the Pulls tab's keys
@@ -7305,7 +7438,7 @@ export function mountPullPage(container, ctx, mb) {
       model.retryRead ||
       (pull === null
         ? (failure !== null && model.failureHold !== true) || message !== null
-        : model.refreshFailed);
+        : model.refreshFailed && !ambientCachedFailure);
     const resetData = !model.retryRead && model.failureAction === "reset_data";
     const remedyLabel = resetData
       ? savedDataCopy().label
@@ -7371,29 +7504,42 @@ export function mountPullPage(container, ctx, mb) {
     const end = headerPart("status end", null, () => statusLine.end());
     const agesRow = children.includes(openedRow);
     placeChildren(end, ending);
+    const resetFailed = message === savedDataCopy().failed;
     /** @type {Element[]} */
-    const statusText = [
-      ...(message === null
-        ? []
-        : [headerPart("message", message, () => statusLine.message(message))]),
-      ...(failure === null
-        ? []
-        : [headerPart("failure", failure, () => statusLine.failure(failure))]),
-      // What the event log holds of the failure: its cause, the address, and the timings
-      // (mb-9zp5). Not for a rate limit's hold, which is not a failure.
-      ...(failure === null || model.failureHold === true
-        ? []
-        : [headerPart("failure details", failure, () => detailsToggle("failure", failureQuery))]),
-      ...(failureHelp === undefined
-        ? []
-        : [
-            headerPart("failure help", failureHelp, () =>
-              outside(mb, "https://cli.github.com/", "", [
-                failureHelp === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
-              ]),
-            ),
+    const statusText = [];
+    if (pull === null) {
+      // Tier 2 unfetched/empty state: one unified calm sentence, never stacked spans or inline Details.
+      const unified = resetFailed
+        ? message
+        : resetData && failure !== null
+          ? failure
+          : message !== null && failure !== null
+            ? `${message} ${failure}`
+            : (failure ?? message);
+      if (unified !== null) {
+        statusText.push(
+          failure !== null || resetFailed
+            ? headerPart("failure", unified, () => statusLine.failure(unified))
+            : headerPart("message", unified, () => statusLine.message(unified)),
+        );
+      }
+    } else {
+      if (message !== null) {
+        statusText.push(headerPart("message", message, () => statusLine.message(message)));
+      }
+      if (failure !== null) {
+        statusText.push(headerPart("failure", failure, () => statusLine.failure(failure)));
+      }
+    }
+    if (failureHelp !== undefined) {
+      statusText.push(
+        headerPart("failure help", failureHelp, () =>
+          outside(mb, "https://cli.github.com/", "", [
+            failureHelp === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
           ]),
-    ];
+        ),
+      );
+    }
     placeChildren(status, [...statusText, end]);
     // The line is there only while it has something to say, from what this paint put on it:
     // the note says the rest. With no row of ages it holds the page’s message, so it is
@@ -7404,14 +7550,7 @@ export function mountPullPage(container, ctx, mb) {
       children.push(sizeRow, summaryRow);
     }
     paintSummaryWait(model);
-    if (detailsOpen !== null) {
-      children.push(detailsPanel);
-    }
     placeChildren(header, children);
-    // A control that is gone, as a failure's when a refresh succeeds, closes its panel.
-    if (detailsOpen !== null && !detailsOpen.button.isConnected) {
-      closeDetails();
-    }
     followCounterpart();
     if (model.pull !== null) {
       const pull = model.pull;
@@ -7491,7 +7630,7 @@ export function mountPullPage(container, ctx, mb) {
         });
       }
     }
-    const said = [model.message, model.failure].filter(Boolean).join(" ");
+    const said = [message, failure].filter(Boolean).join(" ");
     // Said again only when it changes: a live region announces each change of its text.
     if (live.textContent !== said) {
       live.textContent = said;
@@ -7656,11 +7795,8 @@ export function mountPullPage(container, ctx, mb) {
       railCache = { key: "", node: null };
       return;
     }
-    const key = JSON.stringify({
-      ...meta.rail,
-      knownLabels: [...(meta.rail.knownLabels?.entries() ?? [])],
-    });
-    if (railCache.key !== key || railCache.node === null) {
+    const key = JSON.stringify(meta.rail);
+    if (railCache.key !== key) {
       railCache = {
         key,
         node: renderMetadataRail(meta.rail, {
@@ -7670,8 +7806,15 @@ export function mountPullPage(container, ctx, mb) {
       };
     }
     const railNode = railCache.node;
+    if (railNode === null) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      return;
+    }
     railSlot.hidden = false;
-    if (railNode !== null && railSlot.firstChild !== railNode) {
+    if (railSlot.firstChild !== railNode) {
       railSlot.replaceChildren(railNode);
     }
   }
@@ -8538,8 +8681,7 @@ export function mountPullPage(container, ctx, mb) {
    * read of it starts again (mb-pb35, mb-onr2).
    */
   let summaryFailed = "";
-  /** The size routes asked for and not yet answered. */
-  const sizeAsked = new Set();
+  const loadPullSize = pullSizeLoader();
   /** The file count of the Diff summary drawn, by its comparison, for the size line. */
   let summaryFiles = { key: "", files: /** @type {number | null} */ (null) };
   /**
@@ -8711,43 +8853,21 @@ export function mountPullPage(container, ctx, mb) {
   let refreshWait = null;
 
   /**
-   * The Diff summary's row holds its placeholder, or the line that says it is late: the
-   * reader is waiting, and the event log hears of it if the wait runs late. It ends when
+   * The Diff summary's row holds its placeholder while the reader is waiting; the event log
+   * hears of it if the wait runs late (surfacing in the Cloud Status popover). It ends when
    * the row holds anything else: the summary (`ok`), nothing after a read that drew none
    * (`failed`), or the brief line or nothing because nothing is coming (`cancelled`).
    */
   function noteSummaryWait() {
     const held = summaryRow.firstChild;
-    const waiting = held === summaryPending || held === summaryLate;
+    const waiting = held === summaryPending;
     if (waiting && summaryWait === null && !listening.signal.aborted) {
-      summaryWait = reportedWait("githubPull:diffSummary", {
-        onLate: (ms) => {
-          summaryLateShown = true;
-          summaryLateText.textContent = `The summary of changes has not arrived after ${Math.round(ms / 1000)} s.`;
-          if (summaryLate.childNodes.length === 1) {
-            summaryLate.append(
-              " ",
-              detailsToggle("summary details", () => ({
-                client: mb.eventReports?.page ?? null,
-                since: null,
-                until: null,
-              })),
-            );
-          }
-          if (summaryRow.firstChild === summaryPending) {
-            summaryRow.replaceChildren(summaryLate);
-          }
-        },
-      });
+      summaryWait = reportedWait("githubPull:diffSummary");
     } else if (!waiting && summaryWait !== null) {
       summaryWait.end(
         summaryShown.handle !== null ? "ok" : summaryFailed !== "" ? "failed" : "cancelled",
       );
       summaryWait = null;
-      summaryLateShown = false;
-      if (detailsOpen !== null && !detailsOpen.button.isConnected) {
-        closeDetails();
-      }
     }
   }
 
@@ -8764,88 +8884,6 @@ export function mountPullPage(container, ctx, mb) {
       refreshWait.end(model.failure !== null && model.failureHold !== true ? "failed" : "ok");
       refreshWait = null;
     }
-  }
-
-  /**
-   * The records behind the failure shown: the failures in the window before the refresh
-   * ended, to a minute after it, for the records written as it ended (its job's end, and the
-   * probe that explains it), and this page's own.
-   *
-   * @returns {MetabrowserEventDetailsQuery}
-   */
-  function failureQuery() {
-    return mb.failureDetailsQuery(shown?.failureAt ?? null);
-  }
-
-  /**
-   * A text action that opens the Details panel on *query*'s records, and closes it.
-   *
-   * @param {string} name
-   * @param {() => MetabrowserEventDetailsQuery} query
-   */
-  function detailsToggle(name, query) {
-    const button = h(
-      "button",
-      {
-        type: "button",
-        class: "github-pull-text-action github-pull-details-toggle",
-        "aria-expanded": "false",
-        "aria-controls": detailsId,
-        "data-details": name,
-      },
-      ["Details"],
-    );
-    button.addEventListener("click", () => {
-      const opening = detailsOpen?.button !== button;
-      closeDetails();
-      if (opening) {
-        openDetails(button, query);
-      }
-    });
-    return button;
-  }
-
-  function closeDetails() {
-    if (detailsOpen === null) {
-      return;
-    }
-    detailsOpen.reading.abort();
-    detailsOpen.button.setAttribute("aria-expanded", "false");
-    detailsOpen = null;
-    detailsPanel.remove();
-  }
-
-  /**
-   * @param {HTMLElement} button
-   * @param {() => MetabrowserEventDetailsQuery} query
-   */
-  function openDetails(button, query) {
-    const reading = new AbortController();
-    detailsOpen = { button, reading };
-    button.setAttribute("aria-expanded", "true");
-    detailsPanel.replaceChildren(mb.createLoadingProgress("missing", "Reading the event log"));
-    header.append(detailsPanel);
-    loadEventReports()
-      .then(() => {
-        if (reading.signal.aborted) {
-          return;
-        }
-        const reports = mb.eventReports;
-        if (reports === undefined) {
-          detailsPanel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log is not available here."]),
-          );
-          return;
-        }
-        return reports.showDetails(detailsPanel, query(), { signal: reading.signal });
-      })
-      .catch(() => {
-        if (!reading.signal.aborted) {
-          detailsPanel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log could not be read."]),
-          );
-        }
-      });
   }
 
   /**
@@ -8874,14 +8912,13 @@ export function mountPullPage(container, ctx, mb) {
     // The cached list's line for the head the page knows takes the placeholder's place, and
     // stays when the wait ends with no summary; another head's is never shown.
     const brief = briefFor(model);
-    const holds = brief ?? (waits ? (summaryLateShown ? summaryLate : summaryPending) : null);
+    const holds = brief ?? (waits ? summaryPending : null);
     if (holds !== null) {
       if (summaryRow.firstChild !== holds || summaryRow.childNodes.length !== 1) {
         summaryRow.replaceChildren(holds);
       }
     } else {
       summaryPending.remove();
-      summaryLate.remove();
       briefShown.node?.remove();
     }
     paintSize(model);
@@ -8932,36 +8969,29 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   /**
-   * The size *route* answered, kept for the document, or null while it is on its way or
-   * failed; a request is sent once, and an answer repaints the size line for the page shown.
+   * The size *route* answered, kept across the document in `documentPullSizes` (shared with
+   * Pulls panel warming), or null while it is on its way or failed; concurrent callers join
+   * one fetch and a measured answer repaints the size line for the page shown.
    *
    * @param {string} route
    * @param {PullModel | null} model
    * @returns {{pushed_bytes: number | null, diff_bytes: number | null} | null}
    */
   function pullSize(route, model) {
-    const kept = KEPT_PULL_SIZES.get(route);
+    const kept = documentPullSizes.held(route);
     if (kept !== undefined) {
       return kept;
     }
-    if (!sizeAsked.has(route)) {
-      sizeAsked.add(route);
-      void (async () => {
-        try {
-          const response = await fetch(route, { signal: listening.signal });
-          const body = await response.json().catch(() => null);
-          const size = response.ok ? body?.size : null;
-          if (size?.state === "measured") {
-            keepPullSize(route, { pushed_bytes: size.pushed_bytes, diff_bytes: size.diff_bytes });
-            paintSize(shown ?? model);
-          }
-        } catch {
-          // The line says its counts without a size; the next page asks again.
-        } finally {
-          sizeAsked.delete(route);
+    void documentPullSizes
+      .read(route, (signal) => loadPullSize(route, signal), listening.signal)
+      .then((size) => {
+        if (size !== null && !listening.signal.aborted) {
+          paintSize(shown ?? model);
         }
-      })();
-    }
+      })
+      .catch(() => {
+        // The line says its counts without a size; the next page asks again.
+      });
     return null;
   }
 
@@ -10537,9 +10567,14 @@ export function mountPullPage(container, ctx, mb) {
               revision,
               source,
               projection: null,
+              etag: null,
               settled: false,
-              cacheMiss: false,
+              cacheChecked: false,
+              refreshRequested: false,
               retryPending: false,
+              transientRetrySpent: false,
+              polling: false,
+              pollAttempts: 0,
               // When the wait the server named for a read its budget refused ends, in
               // `Date.now()` time; null for a transient failure's one retry. The wait
               // itself, which bounds what is left of it when the clock steps back.
@@ -10562,65 +10597,46 @@ export function mountPullPage(container, ctx, mb) {
       cancelTimeline();
       return;
     }
-    const providerAllowed = controller.timelineAllowed();
-    if (held.read && (held.read.cachedOnly || providerAllowed)) {
+    if (held.settled) {
+      cancelTimeline();
+      return;
+    }
+    const isBrowserOnline =
+      globalThis.navigator?.onLine !== false &&
+      /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
+    const providerAllowed = isBrowserOnline && controller.timelineAllowed();
+    /** @type {"cache" | "refresh" | "poll" | null} */
+    let wantedKind = null;
+    if (!held.cacheChecked) {
+      // Cache-only GET is a Plane A local read: safe offline and while stale.
+      wantedKind = "cache";
+    } else if (held.polling) {
+      if (!isBrowserOnline || held.pollAttempts >= MAX_TIMELINE_POLLS) {
+        held.polling = false;
+        if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
+          held.settled = true;
+        }
+        cancelTimeline();
+        return;
+      }
+      wantedKind = "poll";
+    } else if (providerAllowed) {
+      wantedKind = "refresh";
+    }
+    if (wantedKind === null) {
+      cancelTimeline();
+      return;
+    }
+    if (held.read?.kind === wantedKind) {
       return;
     }
     cancelTimeline();
-    const retrying = held.retryPending;
-    // A wait the server's budget asked for is not the transient failure's one retry.
-    const afterHold = retrying && held.heldUntil !== null;
-    if (held.settled || (retrying && !providerAllowed)) {
-      return;
-    }
-    // A held projection can paint during a stale metadata refresh. A cache miss waits
-    // for settlement before it asks the provider.
-    const cachedOnly = !providerAllowed;
-    if (cachedOnly && (held.cacheMiss || (shown?.status !== "stale" && !shown?.refreshing))) {
-      return;
-    }
-    const read = { cachedOnly, abort: new AbortController() };
+    const kind = wantedKind;
+    const retrying = kind === "refresh" && held.retryPending;
+    const read = { kind, abort: new AbortController() };
     held.read = read;
     const owns = () => commitTimeline === held && held.read === read && addressShows("");
-    const load = async () => {
-      if (!owns()) {
-        return;
-      }
-      if (!cachedOnly && !controller.timelineAllowed()) {
-        followTimeline();
-        return;
-      }
-      if (retrying) {
-        // The retry budget is spent when the provider request starts, even if it is aborted.
-        // A read the server's budget held spent none: it is asked for until it is read.
-        held.retryPending = false;
-        held.settled = held.heldUntil === null;
-        held.heldUntil = null;
-      }
-      /** @type {TimelineProjection | null} */
-      let projection = null;
-      try {
-        const response = await fetch(TIMELINE_ROUTE, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          cache: "no-store",
-          body: JSON.stringify({
-            number,
-            record_revision: held.revision,
-            ...(cachedOnly ? { cached_only: true } : {}),
-          }),
-          signal: read.abort.signal,
-        });
-        if (response.status === 200 && owns()) {
-          projection = readTimelineProjection(await response.json(), held.revision);
-        }
-      } catch {
-        // The held discussion is already readable when the optional projection fails.
-      }
-      if (!owns()) {
-        return;
-      }
-      held.read = null;
+    const adoptProjection = (/** @type {TimelineProjection | null} */ projection) => {
       if (
         projection !== null &&
         projection.state !== "unavailable" &&
@@ -10658,29 +10674,232 @@ export function mountPullPage(container, ctx, mb) {
           mb.perf.measure("githubPull:timelineReady", () => {}, { number });
         }
       }
-      if (cachedOnly && held.projection === null) {
-        held.cacheMiss = true;
+    };
+    const timelineGetUrl = () =>
+      `${TIMELINE_ROUTE}?number=${encodeURIComponent(String(number))}&record_revision=${encodeURIComponent(held.revision)}`;
+    const load = async () => {
+      if (!owns()) {
+        return;
+      }
+      if (kind === "cache") {
+        /** @type {TimelineProjection | null} */
+        let projection = null;
+        let ok = false;
+        try {
+          const response = await fetch(timelineGetUrl(), {
+            method: "GET",
+            headers: held.etag ? { "if-none-match": held.etag } : {},
+            cache: "no-store",
+            signal: read.abort.signal,
+          });
+          if (response.status === 200 && owns()) {
+            held.etag = response.headers.get("etag") ?? held.etag;
+            projection = readTimelineProjection(await response.json(), held.revision);
+            ok = projection !== null;
+          }
+        } catch {
+          // The held discussion is already readable when the optional projection fails.
+        }
+        if (!owns()) {
+          return;
+        }
+        held.read = null;
+        held.cacheChecked = true;
+        adoptProjection(projection);
+        if (!ok) {
+          held.settled = true;
+          if (held.projection === null) {
+            retireRows();
+          }
+          return;
+        }
+        if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
+          held.settled = true;
+          return;
+        }
+        if (projection?.refreshing) {
+          held.polling = true;
+          held.pollAttempts = 0;
+          followTimeline();
+          return;
+        }
+        if (projection?.retryable && projection.heldMs !== null) {
+          held.retryPending = true;
+          held.heldMs = projection.heldMs;
+          held.heldUntil = Date.now() + projection.heldMs;
+        }
         followTimeline();
-      } else if (!cachedOnly && projection?.retryable && projection.heldMs !== null) {
-        // The server's budget refused the read, at no cost to GitHub: ask again when it
-        // says, for as long as it refuses and this record's page stays.
+        return;
+      }
+      if (kind === "poll") {
+        let status = 0;
+        /** @type {TimelineProjection | null} */
+        let projection = null;
+        try {
+          const response = await fetch(timelineGetUrl(), {
+            method: "GET",
+            headers: held.etag ? { "if-none-match": held.etag } : {},
+            cache: "no-store",
+            signal: read.abort.signal,
+          });
+          status = response.status;
+          if (status === 200 && owns()) {
+            held.etag = response.headers.get("etag") ?? held.etag;
+            projection = readTimelineProjection(await response.json(), held.revision);
+          }
+        } catch {
+          // Back off on transient transport errors while polling.
+        }
+        if (!owns()) {
+          return;
+        }
+        held.read = null;
+        if (status === 304) {
+          held.pollAttempts += 1;
+          followTimeline();
+          return;
+        }
+        if (status !== 200 || projection === null) {
+          held.pollAttempts += 1;
+          if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
+            held.polling = false;
+            held.settled = true;
+            if (held.projection === null) {
+              retireRows();
+            }
+          } else {
+            followTimeline();
+          }
+          return;
+        }
+        adoptProjection(projection);
+        if (projection.refreshing) {
+          held.pollAttempts += 1;
+          followTimeline();
+          return;
+        }
+        held.polling = false;
+        held.pollAttempts = 0;
+        if (projection.state !== "unavailable" && !projection.retryable) {
+          held.settled = true;
+          return;
+        }
+        if (projection.retryable && projection.heldMs !== null) {
+          held.settled = false;
+          held.retryPending = true;
+          held.heldMs = projection.heldMs;
+          held.heldUntil = Date.now() + projection.heldMs;
+          followTimeline();
+          return;
+        }
+        if (projection.retryable && !held.transientRetrySpent) {
+          held.settled = false;
+          held.retryPending = true;
+          held.heldUntil = null;
+          held.heldMs = 0;
+          followTimeline();
+          return;
+        }
+        if (projection.state === "unavailable" && !held.refreshRequested) {
+          // If an earlier in-flight job ended without publishing for this revision (e.g.
+          // cancelled or superseded), issue one refresh request for this revision before
+          // settling.
+          followTimeline();
+          return;
+        }
+        held.settled = true;
+        if (held.projection === null) {
+          retireRows();
+        }
+        return;
+      }
+      // kind === "refresh": coordinator-managed POST pull-timeline-refresh (Plane B upstream).
+      if (
+        !controller.timelineAllowed() ||
+        navigator.onLine === false ||
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline === true
+      ) {
+        held.read = null;
+        followTimeline();
+        return;
+      }
+      if (retrying) {
+        // The transient retry budget is spent when the provider request starts, even if aborted.
+        // A read the server's budget held spent none: it is asked for until it is read.
+        const afterHold = held.heldUntil !== null;
+        held.retryPending = false;
+        held.heldUntil = null;
+        if (!afterHold) {
+          held.transientRetrySpent = true;
+        }
+      }
+      held.refreshRequested = true;
+      let status = 0;
+      /** @type {TimelineProjection | null} */
+      let projection = null;
+      try {
+        const response = await fetch(TIMELINE_REFRESH_ROUTE, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ number, record_revision: held.revision }),
+          signal: read.abort.signal,
+        });
+        status = response.status;
+        if ((status === 200 || status === 202) && owns()) {
+          const decoded = await response.json();
+          const rawTimeline =
+            decoded !== null && typeof decoded === "object" && "timeline" in decoded
+              ? decoded.timeline
+              : decoded;
+          projection = readTimelineProjection(rawTimeline, held.revision);
+        }
+      } catch {
+        // The held discussion is already readable when the optional refresh fails.
+      }
+      if (!owns()) {
+        return;
+      }
+      held.read = null;
+      adoptProjection(projection);
+      if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
+        held.settled = true;
+        return;
+      }
+      if (status === 202 || projection?.refreshing) {
+        held.polling = true;
+        held.pollAttempts = 0;
+        followTimeline();
+        return;
+      }
+      if (projection?.retryable && projection.heldMs !== null) {
+        // The server's budget or rate limit refused the read: ask again when it says.
         held.settled = false;
         held.retryPending = true;
         held.heldMs = projection.heldMs;
         held.heldUntil = Date.now() + projection.heldMs;
         followTimeline();
-      } else if (!cachedOnly && (!retrying || afterHold) && projection?.retryable) {
+        return;
+      }
+      if (projection?.retryable && !held.transientRetrySpent) {
+        held.settled = false;
         held.retryPending = true;
+        held.heldUntil = null;
+        held.heldMs = 0;
         followTimeline();
-      } else {
-        held.settled = true;
-        if (held.projection === null) {
-          // This record has no projection, so the rows an earlier one placed are not its own.
-          retireRows();
-        }
+        return;
+      }
+      held.settled = true;
+      if (held.projection === null) {
+        // This record has no projection, so the rows an earlier one placed are not its own.
+        retireRows();
       }
     };
-    if (retrying) {
+    if (kind === "poll") {
+      const delay = Math.min(TIMELINE_POLL_CAP_MS, TIMELINE_POLL_BASE_MS * 2 ** held.pollAttempts);
+      const timer = window.setTimeout(() => void load(), delay);
+      read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+    } else if (retrying) {
       // A paint during a refresh ask cancels the wait (`timelineAllowed`), and the next one
       // waits only what is left of it, so the server's minute is a period, not a minimum
       // that each refresh ask starts again (review B3 of #737), and never more than the
@@ -10772,35 +10991,46 @@ export function mountPullPage(container, ctx, mb) {
         if (method === "POST") {
           headers["content-type"] = "application/json";
         }
-        const response = await fetch(route, {
-          method,
-          headers,
-          cache: "no-store",
-          body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: options.signal ?? listening.signal,
-        });
-        let decoded = null;
-        if (response.status !== 304) {
-          try {
-            decoded = await mb.perf.measureAsync("githubPull:decode", () => response.json(), {
-              route: route.split("?")[0],
-            });
-          } catch {
-            decoded = null;
+        const send = async (/** @type {AbortSignal} */ requestSignal) => {
+          const response = await fetch(route, {
+            method,
+            headers,
+            cache: "no-store",
+            body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+            signal: requestSignal,
+          });
+          let decoded = null;
+          if (response.status !== 304) {
+            try {
+              decoded = await mb.perf.measureAsync("githubPull:decode", () => response.json(), {
+                route: route.split("?")[0],
+              });
+            } catch {
+              decoded = null;
+            }
           }
-        }
-        return {
-          status: response.status,
-          etag: response.headers.get("etag"),
-          body: decoded,
-          verified: response.headers.get(VERIFIED_HEADER),
+          return {
+            status: response.status,
+            etag: response.headers.get("etag"),
+            body: decoded,
+            verified: response.headers.get(VERIFIED_HEADER),
+          };
         };
+        if (options.signal) {
+          return send(options.signal);
+        }
+        return mb.errors.withRequestDeadline(send, {
+          owner: listening.signal,
+          timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS,
+        });
       },
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => navigator.onLine !== false,
+      isOnline: () =>
+        globalThis.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       ownsChanges: () => onDiffRoute(),
       ownsConversation: () => active && mb.sourceKind() === "filesystem" && addressShows(""),
       scheduleComparison(callback) {
@@ -10887,6 +11117,8 @@ export function mountPullPage(container, ctx, mb) {
       sourceRoutes: window.METABROWSER_SOURCE_ROUTES === true,
     },
   );
+  const releaseHealth =
+    mb.objects?.registerHealthProvider?.("github-pull", () => controller.health()) ?? (() => {});
   document.addEventListener(
     "visibilitychange",
     () => {
@@ -10907,11 +11139,62 @@ export function mountPullPage(container, ctx, mb) {
     { signal: listening.signal },
   );
   // The browserless sessions' window has no event target; a browser's always does.
+  const handleConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (listening.signal.aborted) {
+      return;
+    }
+    if (!nowOnline) {
+      cancelTimeline();
+      if (commitTimeline !== null) {
+        commitTimeline.polling = false;
+      }
+      controller.onConnectivityChange();
+      return;
+    }
+    if (docsChanged === null) {
+      docsFor = "";
+    }
+    if (
+      commitTimeline !== null &&
+      (commitTimeline.projection === null || commitTimeline.projection.retryable)
+    ) {
+      commitTimeline.settled = false;
+      commitTimeline.refreshRequested = false;
+      commitTimeline.retryPending = false;
+      commitTimeline.transientRetrySpent = false;
+      commitTimeline.heldUntil = null;
+      commitTimeline.heldMs = 0;
+      commitTimeline.polling = false;
+      commitTimeline.pollAttempts = 0;
+    }
+    controller.onConnectivityChange();
+    if (shown !== null) {
+      askDocs(shown);
+    }
+    followTimeline();
+  };
   for (const type of ["online", "offline"]) {
-    window.addEventListener?.(type, () => controller.onConnectivityChange(), {
-      signal: listening.signal,
-    });
+    window.addEventListener?.(
+      type,
+      () => {
+        handleConnectivity(
+          type === "online" &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+        );
+      },
+      { signal: listening.signal },
+    );
   }
+  window.addEventListener?.(
+    "metabrowser:connectivity",
+    () => {
+      handleConnectivity(
+        navigator.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      );
+    },
+    { signal: listening.signal },
+  );
   window.addEventListener?.(
     "hashchange",
     () => {
@@ -11002,7 +11285,7 @@ export function mountPullPage(container, ctx, mb) {
     summaryWait = null;
     refreshWait?.end("never_completed");
     refreshWait = null;
-    closeDetails();
+    releaseHealth();
     stacks.dispose();
     for (const menu of stackMenus.values()) {
       menu.dispose();

@@ -2213,7 +2213,6 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
     "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
-    "source-freshness.js": ('"btn source-freshness-details-toggle disclosure-toggle"',),
     "source-ref-selector.js": (
         '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
     ),
@@ -2300,6 +2299,7 @@ _NOT_TOGGLES: dict[str, str] = {
     "search-palette.js": "the search field is a combobox, and its text stays editable",
     "shell-keymap.js": "reads which filter dropdown is open, for its rows' letters",
     "nav-collapse.js": "reflects aria-expanded on the chevron server.py writes and app.js draws",
+    "health-status.js": "reflects aria-expanded on the Cloud Status trigger server.py writes",
     "table/table-view.js": "the Columns button and a header's menu button open dialogs, not disclosures",
 }
 # Each chevron and `summary` a source builds, in source order, with the builder whose
@@ -5172,6 +5172,18 @@ def test_every_border_radius_is_a_radius_token() -> None:
     assert not problems, "\n".join(problems)
 
 
+def test_buttons_share_the_button_radius_token() -> None:
+    """`.btn` takes `--radius-button` defined on `:root`, decoupled from static chrome."""
+
+    root = _root_rule(STATIC / "styles.css")
+    assert "--radius-button" in root, "--radius-button must be defined on :root"
+    assert root["--radius-button"] != "var(--radius-chrome)", (
+        "--radius-button must stay decoupled from square static chrome"
+    )
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    assert shell[".btn"]["border-radius"] == "var(--radius-button)"
+
+
 _FIELD_CONSUMERS = (".menu-select", ".menu-number", ".source-ref-selector-filter")
 _FIELD_OWNED = ("border", "background", "outline", "outline-offset", "border-radius")
 
@@ -5974,3 +5986,85 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     assert row_top.get("align-items") == "start"
     row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
     assert row_icon.get("height") == "1lh"
+
+
+def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
+    """Family A companion rails share one geometry/token/heading contract, no wide TOC
+    fade-in animation, no `.content-body` grid row stretch on `.github-pull`, and
+    compact heading-proximate KPress table rhythm (mb-wkd4)."""
+
+    root: dict[str, str] = {}
+    for selector, decls in _rules_of(STATIC / "styles.css"):
+        if selector == ":root":
+            root.update(decls)
+    for token in (
+        "--companion-rail-width",
+        "--companion-rail-gap",
+        "--companion-rail-span",
+        "--companion-rail-padding-start",
+        "--companion-rail-padding-end",
+    ):
+        assert token in root, f"missing shared companion-rail token {token} on :root"
+
+    rail_heading = dict(_rules_of(STATIC / "styles.css"))[".companion-rail-heading"]
+    for prop, token in (
+        ("color", "var(--label-color)"),
+        ("font-size", "var(--label-font-size)"),
+        ("font-weight", "var(--label-font-weight)"),
+        ("letter-spacing", "var(--label-letter-spacing)"),
+        ("text-transform", "var(--label-text-transform)"),
+    ):
+        assert rail_heading.get(prop) == token, (
+            f".companion-rail-heading {prop}={rail_heading.get(prop)}"
+        )
+
+    # Wide-band docked TOC must not replay a custom chrome-reveal-fade-in animation (Review A3).
+    toc_rules = [
+        (selector, decls)
+        for selector, decls in _rules_of(STATIC / "styles.css")
+        if ".metabrowser-kpress-host" in selector and ".kpress-toc" in selector
+    ]
+    assert toc_rules, "expected .metabrowser-kpress-host .kpress-toc rules in styles.css"
+    for selector, decls in toc_rules:
+        assert "chrome-reveal-fade-in" not in decls.get("animation", ""), (
+            f"TOC rule {selector} must not replay chrome-reveal-fade-in"
+        )
+        assert "chrome-reveal-fade-in" not in decls.get("animation-name", ""), (
+            f"TOC rule {selector} must not replay chrome-reveal-fade-in"
+        )
+
+    # File Overview's legend rail stays in flow (no position: absolute overlap with README TOC)
+    # and is scoped strictly to visible legends so hidden legends never split the details grid.
+    overview_rules = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder" / "overview.css"))
+    legend_share = overview_rules[
+        ".file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-share"
+    ]
+    assert legend_share.get("position") != "absolute"
+    assert legend_share.get("grid-column") == "2"
+    assert ".file-overview-body .file-type-summary-share" not in overview_rules
+
+    # GitHub metadata rail uses shared companion-rail primitives, zero bespoke headings,
+    # zero per-section horizontal dividers, zero 68rem local queries, and never turns
+    # `.github-pull` (.content-body flex: 1) into an unanchored CSS Grid.
+    github_css_path = REPO_ROOT / BUILTIN_PLUGINS / "github" / "styles.css"
+    github_css = github_css_path.read_text(encoding="utf-8")
+    github_rules: dict[str, dict[str, str]] = {}
+    for selector, decls in _rules_of(github_css_path):
+        github_rules.setdefault(selector, {}).update(decls)
+    assert ".github-rail-heading" not in github_css
+    assert "min-width: 68rem" not in github_css
+    assert "border-bottom" not in github_rules[".github-rail-section"]
+    assert github_rules[".github-rail-narrow-disclosure"].get("border") == "0"
+    assert github_rules[".github-rail-narrow-disclosure"].get("background") == "transparent"
+    assert "@container kpress-doc (width >= 70rem)" in github_css
+    for selector, decls in _rules_of(github_css_path):
+        if selector.startswith(".github-pull:has("):
+            assert decls.get("display") != "grid", (
+                f"{selector} must not turn full-height .content-body .github-pull into display: grid"
+            )
+
+    rail_js = (REPO_ROOT / BUILTIN_PLUGINS / "github" / "metadata-rail.js").read_text(
+        encoding="utf-8"
+    )
+    assert "companion-rail-heading" in rail_js
+    assert "github-rail-heading" not in rail_js

@@ -86,7 +86,7 @@ import contextlib
 import logging
 import time
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
@@ -104,7 +104,9 @@ from metabrowser.builtin_plugins.github.pull_list import (
     read_list_refresh,
 )
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
-from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
+from metabrowser.connectivity import current_connectivity, is_manual_offline
+from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, mirror_session
+from metabrowser.network_cause import GITHUB_API_HOST
 
 if TYPE_CHECKING:
     from metabrowser.builtin_plugins.github.pull_list import LocalComparison
@@ -171,6 +173,14 @@ FILES_PER_HOUR: Final = 20
 # leaves it out.
 POINTS_PER_RECORD: Final = 4
 POINTS_PER_FILES_LIST: Final = 1
+# Bounded online-to-offline warming limits (strictly bounded, cooperative with
+# ``ConnectivityCoordinator``, and cancelable on shutdown/offline). Top prefetched open
+# pull requests have their operational status / checks warmed (1 GraphQL point each) so
+# going offline mid-session leaves readiness badges, stacks, and labels populated.
+WARM_STATUS_PER_ASK: Final = 4
+WARM_STATUS_PER_HOUR: Final = 12
+POINTS_PER_STATUS: Final = 1
+WARM_STACK_MEMBERS_PER_ASK: Final = 4
 # How long after a page's last ask its lane, idle, still keeps a scan's records from the
 # cores walk (:func:`reserved`). The Pulls panel asks once for each scan it sees end
 # (``prefetchAfterScan`` in pulls-panel.js). A scan is due ``FULL_REFRESH_S`` after the
@@ -196,7 +206,9 @@ _FIELDS: Final = frozenset({"records", "files", "changed", "local"})
 
 type ItemKind = Literal["record", "files"]
 type PrefetchStart = Literal["started", "joined", "not_due", "deferred"]
-type DeferReason = Literal["below_floor", "rate_hold", "self_ceiling", "hourly_cap", "scan_cap"]
+type DeferReason = Literal[
+    "below_floor", "rate_hold", "self_ceiling", "hourly_cap", "scan_cap", "offline"
+]
 # An item's end: refreshed or failed, or why it started nothing, or why the lane stopped.
 type ItemOutcome = str
 
@@ -281,10 +293,18 @@ class Lane:
     scan_used: int = 0
     record_starts: deque[datetime] = field(default_factory=deque[datetime])
     file_starts: deque[datetime] = field(default_factory=deque[datetime])
+    status_starts: deque[datetime] = field(default_factory=deque[datetime])
     recent: deque[OutcomeWire] = field(
         default_factory=lambda: deque[OutcomeWire](maxlen=MAX_RECENT)
     )
     viewed: OrderedDict[int, None] = field(default_factory=OrderedDict[int, None])
+    # Top prefetched pull-request numbers for bounded online-to-offline warming,
+    # whether this ask runs inside a resident server where automatic warming applies,
+    # and when the last full warming pass completed (to prevent repeat empty asks from
+    # spinning).
+    warm_candidates: tuple[int, ...] = ()
+    warm_requested: bool = False
+    warmed_at: datetime | None = None
     # The lists this ask made local, by number: the comparison its head fetch prepared, or
     # ``None`` once tried with none to give. Each ask starts again (:func:`request_prefetch`).
     prepared: dict[int, LocalComparison | None] = field(
@@ -318,8 +338,10 @@ class Lane:
     # and a page asks about once a second.
     waiting_for_turn: asyncio.Task[Any] | None = None
     # Until when a head fetch that failed is not tried again, so an ask that moves on does
-    # not repeat it at once; the lists go to GitHub meanwhile.
+    # not repeat it at once; while held for a network failure, only locally held lists run.
     heads_held_until: datetime | None = None
+    heads_held_offline: bool = False
+    heads_held_at: str | None = None
     # When a page last asked for the lane, refused or not (:func:`request_prefetch`).
     asked_at: datetime | None = None
 
@@ -354,33 +376,40 @@ def forget_lanes() -> None:
     _LANES.clear()
 
 
-def reserved(now: datetime) -> int:
-    """What the cores walk leaves the prefetch of speculative work's share at *now*.
+def reserved(now: datetime, *, resource: gh_budget.BudgetResource = "core") -> int:
+    """What other speculative work leaves the prefetch of *resource*'s share at *now*.
 
-    For each lane with work queued or running, what its caps can still spend this hour at
-    the prices they are set at, and the price of the item running. For an idle lane a
-    page asked for within :data:`ASKED_WITHIN_S`, one scan's records, at most what the
-    hour's cap has left (:data:`RECORDS_PER_SCAN`). For any other lane, nothing.
+    Split by GitHub resource (``"core"`` REST vs. ``"graphql"``) so REST prefetch caps
+    reserve REST ``core`` headroom while GraphQL cores walks reserve only the bounded
+    GraphQL status-warming headroom (and never starve each other).
 
-    The running item's price covers the points its cap has counted and its job has not
-    yet spent. A record is counted twice, at most :data:`POINTS_PER_RECORD` for each busy
-    lane and only in the prefetch's favour, while its checks run, before its start is
-    counted against the cap, and once its job has spent, until it ends (review A8 of
-    #761).
+    For ``resource="core"`` (default):
+    - For each lane with work queued or running, what its caps can still spend this hour at
+      the prices they are set at, and the price of the item running.
+    - For an idle lane a page asked for within :data:`ASKED_WITHIN_S`, one scan's records,
+      at most what the hour's cap has left (:data:`RECORDS_PER_SCAN`).
+    - For any other lane, nothing.
 
-    Reserving the caps' whole price in every hour, whatever the prefetch was doing, held a
-    cold catalog's walk of 800 rows, 100 batches of a point, to 8 points an hour, about 13
-    hours (review D1 of #737). Reserving nothing let a walk that spent first refuse the
-    prefetch (review B1). Reserving only while a lane had work let a walk longer than one
-    hour's share take the share between a page's asks, hour after hour (review A1 of
-    #761). So a lane with work has its caps, one a page keeps asking for has a scan's
-    records, and the walk spends what the rest leave. Read on the event loop, which
-    changes the lanes.
+    For ``resource="graphql"``:
+    - For each lane with work queued or running, what its status-warming hourly cap can
+      still spend (:data:`WARM_STATUS_PER_HOUR` × :data:`POINTS_PER_STATUS`).
+    - For an idle lane asked within :data:`ASKED_WITHIN_S`, one ask's statuses
+      (:data:`WARM_STATUS_PER_ASK` × :data:`POINTS_PER_STATUS`), bounded by what remains.
+    - For any other lane, nothing.
     """
 
-    price = {"record": POINTS_PER_RECORD, "files": POINTS_PER_FILES_LIST}
     asked = timedelta(seconds=ASKED_WITHIN_S)
     total = 0
+    if resource == "graphql":
+        for lane in list(_LANES.values()):
+            statuses = max(0, WARM_STATUS_PER_HOUR - lane.used(lane.status_starts, now))
+            if lane.queue or lane.running is not None:
+                total += statuses * POINTS_PER_STATUS
+            elif lane.asked_at is not None and timedelta(0) <= now - lane.asked_at <= asked:
+                total += min(WARM_STATUS_PER_ASK, statuses) * POINTS_PER_STATUS
+        return total
+
+    price = {"record": POINTS_PER_RECORD, "files": POINTS_PER_FILES_LIST}
     for lane in list(_LANES.values()):
         records = max(0, RECORDS_PER_HOUR - lane.used(lane.record_starts, now))
         if lane.queue or lane.running is not None:
@@ -423,18 +452,60 @@ def _items(lane: Lane, ask: PrefetchRequest) -> list[Item]:
     return [item for pair in zip_longest(records, files) for item in pair if item is not None]
 
 
+@dataclass(frozen=True, slots=True)
+class _GovernorVerdict:
+    admitted: bool
+    reason: DeferReason | None = None
+
+
 def _repository_hold(served: ServedPulls, now: datetime) -> bool:
-    """Whether the catalog's persisted stamp, which any process may have written, holds."""
+    """Whether the catalog's persisted stamp or shared rate-hold file holds."""
 
-    return rate_limit_holds(read_list_refresh(served.home, served.slug, "all"), now=now)
+    return (
+        rate_limit_holds(read_list_refresh(served.home, served.slug, "all"), now=now)
+        or gh_budget.read_persisted_rate_hold(served.home, served.slug, now=now) is not None
+    )
 
 
-async def _governor(served: ServedPulls) -> gh_budget.Admission:
+async def _governor(
+    served: ServedPulls, *, resource: gh_budget.BudgetResource = "core"
+) -> _GovernorVerdict:
+    if gh_budget.connectivity_would_defer(retry=False):
+        return _GovernorVerdict(False, "offline")
     now = pulls.utc_now()
-    verdict = gh_budget.admission(("core",), now=now, speculative=True)
-    if verdict.admitted and await asyncio.to_thread(_repository_hold, served, now):
-        return gh_budget.Admission(False, "rate_hold")
-    return verdict
+    verdict = gh_budget.admission((resource,), now=now, speculative=True)
+    if not verdict.admitted:
+        return _GovernorVerdict(False, verdict.reason)
+    if await asyncio.to_thread(_repository_hold, served, now):
+        return _GovernorVerdict(False, "rate_hold")
+    return _GovernorVerdict(True)
+
+
+def _warming_allowed() -> bool:
+    """Whether cooperative online-to-offline warming may touch GitHub right now."""
+
+    if is_manual_offline():
+        return False
+    coord = current_connectivity()
+    if coord is not None:
+        if coord.manual_offline or coord.constrained:
+            return False
+        if coord.host_state(GITHUB_API_HOST).state != "online":
+            return False
+    return True
+
+
+def _should_auto_warm(app: Any, ask: PrefetchRequest) -> bool:
+    """Run automatic warming only for resident server asks that allow GitHub reads."""
+
+    if ask.local or app is None:
+        return False
+    session = mirror_session(app)
+    if session is not None:
+        return session.serving
+    from metabrowser.builtin_plugins.github.checkout import served_checkout
+
+    return served_checkout(app) is not None
 
 
 async def request_prefetch(
@@ -447,9 +518,24 @@ async def request_prefetch(
     # A page is looking at the list, whatever the ask names or the governor says, so the
     # cores walk leaves the lane a scan's records until it stops asking (:func:`reserved`).
     lane.asked_at = pulls.utc_now()
+    if ask.records:
+        lane.warm_candidates = ask.records[:WARM_STATUS_PER_ASK]
+    elif ask.files and not lane.warm_candidates:
+        lane.warm_candidates = ask.files[:WARM_STATUS_PER_ASK]
+    lane.warm_requested = _should_auto_warm(app, ask)
     items = _items(lane, ask)
     if not items:
         lane.queue.clear()
+        if (
+            lane.warm_requested
+            and _warming_allowed()
+            and await _warming_due(host.pulls, lane, lane.asked_at)
+        ):
+            lane.changed.set()
+            started = host.coordinator.start(
+                _key(host.pulls), partial(_run_lane, app, host, lane), network=False
+            )
+            return started, None, 0
         return "not_due", None, 0
     verdict = await _governor(host.pulls)
     if not verdict.admitted:
@@ -494,13 +580,20 @@ def _still_settled(
     }
 
 
+_UPSTREAM_STOPS: Final = frozenset(
+    {
+        "failed:rate_limited",
+        "failed:network_error",
+        "failed:github_unavailable",
+    }
+)
 _STOPS: Final = frozenset(
     {
         "deferred:below_floor",
         "deferred:rate_hold",
         "deferred:self_ceiling",
-        "failed:rate_limited",
-        "failed:network_error",
+        "deferred:offline",
+        *_UPSTREAM_STOPS,
         "failed:unexpected",
         "preempted",
     }
@@ -544,58 +637,360 @@ async def _work_lane(app: Any, host: PullHost, lane: Lane) -> None:
     github: asyncio.Task[ItemOutcome] | None = None
     reading: Item | None = None
     try:
-        while lane.queue or github is not None:
-            # The lists already made local go before another wait for the store's turn,
-            # which a preempted preparation asks for while a reader's job holds the store.
-            if (
-                lane.queue
-                and not _free(lane, lane.queue[0])
-                and any(
-                    item.kind == "files" and item.number not in lane.prepared for item in lane.queue
-                )
-            ):
-                try:
-                    await _prepare_lists(host, lane)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    # A bug, which the log names; each list then goes as it would have.
-                    log.exception("preparing the prefetch's local lists failed")
-                # Again from the top: what it made local goes first, and a preparation a
-                # reader preempted waits for the store's next turn before anything else.
-                continue
-            if lane.queue and _free(lane, lane.queue[0]):
-                first = lane.queue.popleft()
-                lane.running = reading or first
-                try:
-                    await _run_local(app, host, lane, first)
-                finally:
+        while True:
+            while lane.queue or github is not None:
+                # The lists already made local go before another wait for the store's turn,
+                # which a preempted preparation asks for while a reader's job holds the store.
+                if (
+                    lane.queue
+                    and not _free(lane, lane.queue[0])
+                    and any(
+                        item.kind == "files" and item.number not in lane.prepared
+                        for item in lane.queue
+                    )
+                ):
+                    try:
+                        await _prepare_lists(host, lane)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        # A bug, which the log names; each list then goes as it would have.
+                        log.exception("preparing the prefetch's local lists failed")
+                    # Again from the top: what it made local goes first, and a preparation a
+                    # reader preempted waits for the store's next turn before anything else.
+                    continue
+                if lane.queue and _free(lane, lane.queue[0]):
+                    first = lane.queue.popleft()
+                    lane.running = reading or first
+                    try:
+                        await _run_local(app, host, lane, first)
+                    finally:
+                        lane.running = reading
+                    continue
+                if github is None and lane.queue:
+                    reading = lane.queue.popleft()
                     lane.running = reading
-                continue
-            if github is None and lane.queue:
-                reading = lane.queue.popleft()
-                lane.running = reading
-                github = asyncio.create_task(_run_item(app, host, lane, reading))
-                continue
-            # The item from GitHub runs, and nothing else may start until it ends or a new
-            # ask brings lists the store can give.
-            assert github is not None and reading is not None
-            lane.changed.clear()
-            changed = asyncio.create_task(lane.changed.wait())
-            try:
-                await asyncio.wait((github, changed), return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                changed.cancel()
-            if github.done():
-                item, outcome = reading, github.result()
-                github, reading = None, None
-                lane.running = None
-                _after(lane, item, outcome)
+                    github = asyncio.create_task(_run_item(app, host, lane, reading))
+                    continue
+                # The item from GitHub runs, and nothing else may start until it ends or a new
+                # ask brings lists the store can give.
+                assert github is not None and reading is not None
+                lane.changed.clear()
+                changed = asyncio.create_task(lane.changed.wait())
+                try:
+                    await asyncio.wait((github, changed), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    changed.cancel()
+                if github.done():
+                    item, outcome = reading, github.result()
+                    github, reading = None, None
+                    lane.running = None
+                    _after(lane, item, outcome)
+            if lane.warm_requested and not lane.queue and _warming_allowed():
+                lane.warm_requested = False
+                await warm_offline_caches(app, host, lane)
+                # A new ask may have queued items while warming ran and joined this lane;
+                # loop back to drain lane.queue instead of dropping them on exit.
+                if lane.queue:
+                    continue
+            break
     finally:
         if github is not None:
             github.cancel()
             await asyncio.wait((github,))
         lane.running = None
+
+
+@dataclass(frozen=True, slots=True)
+class WarmSummary:
+    """What one bounded online-to-offline warming pass populated."""
+
+    statuses: tuple[int, ...] = ()
+    stack_members: tuple[int, ...] = ()
+    stacks_refreshed: bool = False
+    labels_refreshed: bool = False
+
+
+def _listed_repository(served: ServedPulls) -> ListedRepository | None:
+    published = served.published
+    if isinstance(published, ListedRepository):
+        return published
+    try:
+        owner, repo = pulls._owner_and_repo(published)  # pyright: ignore[reportPrivateUsage]
+    except Exception:
+        return None
+    return ListedRepository(published.home, published.slug, owner, repo)
+
+
+def _needs_status_warm(
+    served: ServedPulls, number: int, now: datetime
+) -> tuple[str, str, str] | None:
+    """Return ``(owner, repo, reader)`` if *number* is an open cached PR missing fresh checks."""
+
+    from metabrowser.builtin_plugins.github.pull_list import parse_stamp
+    from metabrowser.builtin_plugins.github.pull_record import PullRecord, read_pull_record
+    from metabrowser.builtin_plugins.github.pull_status import describes
+    from metabrowser.builtin_plugins.github.pull_status_store import kept_status
+
+    record = read_pull_record(served.home, served.slug, number)
+    if not isinstance(record, PullRecord) or record.pull.state != "open":
+        return None
+    kept = kept_status(served.home, served.slug, number)
+    if (
+        kept.listed_checks is not None
+        and kept.status is not None
+        and describes(kept.status, head=record.pull.head.sha, base_ref=record.pull.base.ref)
+        and now - parse_stamp(kept.status.observed_at) <= timedelta(seconds=FRESHNESS_WINDOW_S)
+    ):
+        return None
+    try:
+        owner, repo = pulls._owner_and_repo(served.published)  # pyright: ignore[reportPrivateUsage]
+    except Exception:
+        return None
+    return owner, repo, record.reader
+
+
+def _missing_stack_members(
+    repository: ListedRepository,
+    candidates: Sequence[int],
+    *,
+    limit: int,
+) -> tuple[int, ...]:
+    """Select up to *limit* visible stack members lacking a cached ``PullRecord``."""
+
+    from metabrowser.builtin_plugins.github import pull_stacks
+    from metabrowser.builtin_plugins.github.pull_record import PullRecord, read_pull_record
+
+    cached = pull_stacks.read_stacks(repository)
+    if cached is None or cached.snapshot is None:
+        return ()
+    all_stacks = [stack for page in cached.snapshot.pages for stack in page.stacks]
+    if not all_stacks:
+        return ()
+    candidate_set = set(candidates)
+    visible = [stack for stack in all_stacks if candidate_set.intersection(stack.pulls)]
+    chosen = visible if visible else [stack for stack in all_stacks if stack.open]
+    missing: list[int] = []
+    seen: set[int] = set()
+    for stack in chosen:
+        for number in stack.pulls:
+            if number in seen:
+                continue
+            seen.add(number)
+            if not isinstance(
+                read_pull_record(repository.home, repository.slug, number), PullRecord
+            ):
+                missing.append(number)
+                if len(missing) >= limit:
+                    return tuple(missing)
+    return tuple(missing)
+
+
+def _any_status_warm_needed(served: ServedPulls, candidates: Sequence[int], now: datetime) -> bool:
+    return any(_needs_status_warm(served, number, now) is not None for number in candidates)
+
+
+def _any_core_warm_needed(repository: ListedRepository, candidates: Sequence[int]) -> bool:
+    from metabrowser.builtin_plugins.github import pull_labels, pull_stacks
+
+    if pull_stacks.refresh_wanted(repository, retry=False):
+        return True
+    if _missing_stack_members(repository, candidates, limit=WARM_STACK_MEMBERS_PER_ASK):
+        return True
+    return bool(pull_labels.refresh_wanted(repository, retry=False))
+
+
+async def _warming_due(served: ServedPulls, lane: Lane, now: datetime) -> bool:
+    """Whether a bounded warming pass has due work and is outside its freshness guard."""
+
+    if lane.warmed_at is not None and timedelta(0) <= now - lane.warmed_at < timedelta(
+        seconds=FRESHNESS_WINDOW_S
+    ):
+        return False
+    repository = _listed_repository(served)
+    if repository is None:
+        return False
+    candidates = tuple(dict.fromkeys(lane.warm_candidates[:WARM_STATUS_PER_ASK]))
+    if (
+        candidates
+        and lane.used(lane.status_starts, now) < WARM_STATUS_PER_HOUR
+        and (await _governor(served, resource="graphql")).admitted
+        and await asyncio.to_thread(_any_status_warm_needed, served, candidates, now)
+    ):
+        return True
+    return (await _governor(served, resource="core")).admitted and await asyncio.to_thread(
+        _any_core_warm_needed, repository, candidates
+    )
+
+
+async def warm_offline_caches(
+    app: Any,
+    host: PullHost,
+    lane: Lane,
+    *,
+    record_numbers: Sequence[int] | None = None,
+) -> WarmSummary:
+    """Bounded, cooperative online-to-offline warmer for statuses, stacks, and labels.
+
+    Populates:
+    1. ``PullStatus`` / ``PullChecks`` on the top prefetched open pull requests
+       (bounded by :data:`WARM_STATUS_PER_ASK` and :data:`WARM_STATUS_PER_HOUR`, spending
+       from the isolated ``graphql`` speculative ceiling).
+    2. Visible native stack snapshot (``pull_stacks``) and missing stack member records
+       (bounded by :data:`WARM_STACK_MEMBERS_PER_ASK`, reusing ``_record`` caps/refunds).
+    3. Repository labels snapshot (``pull_labels``) when absent or stale.
+
+    Yields immediately if ``ConnectivityCoordinator`` becomes offline/constrained/degraded,
+    if a new foreground prefetch ask arrives (``lane.queue`` non-empty), or on cancellation.
+    """
+
+    if not _warming_allowed() or lane.queue:
+        return WarmSummary()
+    assert host.coordinator is not None
+    served = host.pulls
+    repository = _listed_repository(served)
+    if repository is None:
+        return WarmSummary()
+
+    warmed_statuses: list[int] = []
+    warmed_stack_members: list[int] = []
+    stacks_refreshed = False
+    labels_refreshed = False
+
+    candidates = tuple(
+        dict.fromkeys(
+            (lane.warm_candidates if record_numbers is None else record_numbers)[
+                :WARM_STATUS_PER_ASK
+            ]
+        )
+    )
+
+    # 1. Warm PullStatus / PullChecks on top prefetched open PRs (GraphQL budget).
+    if candidates:
+        from metabrowser.builtin_plugins.github.pull_status_read import keep_pull_status
+
+        for number in candidates:
+            if not _warming_allowed() or lane.queue:
+                break
+            now = pulls.utc_now()
+            if lane.used(lane.status_starts, now) >= WARM_STATUS_PER_HOUR:
+                break
+            if host.running(number):
+                continue
+            verdict = await _governor(served, resource="graphql")
+            if not verdict.admitted:
+                break
+            needed = await asyncio.to_thread(_needs_status_warm, served, number, now)
+            if needed is None:
+                continue
+            owner, repo, reader = needed
+            try:
+                with (
+                    gh_budget.speculative(),
+                    gh_lanes.serving("prefetch"),
+                    gh_budget.track_spending() as spend,
+                ):
+                    status = await keep_pull_status(
+                        served.published,
+                        owner,
+                        repo,
+                        number,
+                        reader=reader,
+                        now=pulls.utc_now,
+                        slot=host.coordinator.slot(),
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.debug("online status warming failed for pull %s", number, exc_info=True)
+                break
+            if spend.total > 0:
+                lane.status_starts.append(now)
+            if status is None:
+                break
+            warmed_statuses.append(number)
+
+    # 2. Warm visible stack snapshot and missing member records (REST core budget).
+    if _warming_allowed() and not lane.queue:
+        from metabrowser.builtin_plugins.github import pull_stacks, pull_stacks_route
+
+        verdict = await _governor(served, resource="core")
+        if verdict.admitted:
+            try:
+                if await asyncio.to_thread(pull_stacks.refresh_wanted, repository, retry=False):
+                    stack_key = pull_stacks_route.job_key(repository)
+                    with gh_budget.speculative(), gh_lanes.serving("background"):
+                        started = host.coordinator.start(
+                            stack_key,
+                            partial(
+                                pull_stacks.refresh_stacks,
+                                repository,
+                                slot=host.coordinator.slot(),
+                                retry=False,
+                            ),
+                            network=False,
+                        )
+                    if started in {"started", "joined"}:
+                        await _wait(host, stack_key)
+                        stacks_refreshed = True
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.debug("online stacks snapshot warming failed", exc_info=True)
+
+            if _warming_allowed() and not lane.queue:
+                missing_members = await asyncio.to_thread(
+                    _missing_stack_members,
+                    repository,
+                    candidates,
+                    limit=WARM_STACK_MEMBERS_PER_ASK,
+                )
+                for member in missing_members:
+                    if not _warming_allowed() or lane.queue:
+                        break
+                    with gh_budget.speculative(), gh_lanes.serving("background"):
+                        outcome = await _record(host, lane, Item("record", member, named=True))
+                    if outcome == "refreshed":
+                        warmed_stack_members.append(member)
+                    elif outcome in _STOPS or outcome in _KIND_STOPS:
+                        break
+
+    # 3. Warm repository labels snapshot (REST core budget).
+    if _warming_allowed() and not lane.queue:
+        from metabrowser.builtin_plugins.github import pull_labels
+
+        verdict = await _governor(served, resource="core")
+        if verdict.admitted:
+            try:
+                if await asyncio.to_thread(pull_labels.refresh_wanted, repository, retry=False):
+                    labels_key = pull_labels.labels_job_key(repository.source)
+                    with gh_budget.speculative(), gh_lanes.serving("background"):
+                        started = host.coordinator.start(
+                            labels_key,
+                            partial(
+                                pull_labels.refresh_labels,
+                                repository,
+                                slot=host.coordinator.slot(),
+                                retry=False,
+                            ),
+                            network=False,
+                        )
+                    if started in {"started", "joined"}:
+                        await _wait(host, labels_key)
+                        labels_refreshed = True
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.debug("online labels warming failed", exc_info=True)
+
+    if not lane.queue and _warming_allowed():
+        lane.warmed_at = pulls.utc_now()
+    return WarmSummary(
+        statuses=tuple(warmed_statuses),
+        stack_members=tuple(warmed_stack_members),
+        stacks_refreshed=stacks_refreshed,
+        labels_refreshed=labels_refreshed,
+    )
 
 
 async def _run_local(app: Any, host: PullHost, lane: Lane, first: Item) -> None:
@@ -626,11 +1021,12 @@ async def _run_local(app: Any, host: PullHost, lane: Lane, first: Item) -> None:
 
 def _after(lane: Lane, item: Item, outcome: ItemOutcome) -> None:
     lane.note(item, outcome)
-    # A list the store gives costs GitHub nothing, so neither the governor's refusal nor
-    # the cap of lists drops one queued; anything else that stops the lane does.
+    # A list the store gives costs GitHub nothing, so neither the governor's refusal,
+    # an upstream/network failure, nor the cap of lists drops one queued; only an
+    # unexpected bug or preemption drops local items too.
     if outcome in _STOPS:
-        governor = outcome.startswith("deferred:")
-        lane.queue = deque(other for other in lane.queue if governor and _free(lane, other))
+        keep_local = outcome.startswith("deferred:") or outcome in _UPSTREAM_STOPS
+        lane.queue = deque(other for other in lane.queue if keep_local and _free(lane, other))
     elif outcome in _KIND_STOPS:
         lane.queue = deque(
             other for other in lane.queue if other.kind != item.kind or _free(lane, other)
@@ -768,7 +1164,10 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             made = LocalComparison(published.git_dir, endpoints.base, head, base_ref=base_ref)
             lane.prepared[number] = made
             lane.local_ready.add(number)
-            lane.settled[number] = (made, None if base_sha is not None else fetched_at)
+            if base_sha is not None:
+                lane.settled[number] = (made, None)
+            elif fetched_at is not None:
+                lane.settled[number] = (made, fetched_at)
 
     def shas(chosen: dict[int, tuple[str, str, str | None]]) -> list[str]:
         return [sha for head, _, base in chosen.values() for sha in (head, base) if sha]
@@ -837,16 +1236,22 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             lane.waiting_for_turn = None
 
 
+async def _store_fetched_at(published: PublishedSource) -> datetime | None:
+    """When *published* last fetched its branches, as a UTC ``datetime``, or ``None``."""
+
+    from metabrowser.cache.acquire import store_last_fetch_at
+
+    stamp = await asyncio.to_thread(store_last_fetch_at, published)
+    return None if stamp is None else datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
 async def _fresh_since(published: PublishedSource, lane: Lane, bases: set[str]) -> datetime | None:
     """The oldest of *bases*' last fetches, by the store's refresh of every branch or the
     lane's own, when each is inside :data:`FRESHNESS_WINDOW_S`; else ``None``."""
 
-    from metabrowser.cache.acquire import store_last_fetch_at
-
     if not bases:
         return None
-    stamp = await asyncio.to_thread(store_last_fetch_at, published)
-    stored = None if stamp is None else datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    stored = await _store_fetched_at(published)
     now = pulls.utc_now()
     times = [
         max(filter(None, (stored, lane.bases_fetched.get(base))), default=None) for base in bases
@@ -854,6 +1259,37 @@ async def _fresh_since(published: PublishedSource, lane: Lane, bases: set[str]) 
     if any(at is None or now - at >= timedelta(seconds=FRESHNESS_WINDOW_S) for at in times):
         return None
     return min(at for at in times if at is not None)
+
+
+async def _prepare_held_offline(
+    published: PublishedSource,
+    lane: Lane,
+    rest: dict[int, tuple[str, str, str | None]],
+    held: set[str],
+    prepare: Callable[
+        [PublishedSource, int, tuple[str, str, str | None], set[str], datetime | None],
+        Awaitable[None],
+    ],
+) -> None:
+    """Prepare locally held lists offline using the store's real fetch time and drop unheld ones."""
+
+    stored_at = await _store_fetched_at(published)
+    locally_held = {
+        number: source
+        for number, source in rest.items()
+        if source[0] in held and (source[2] is None or source[2] in held)
+    }
+    if locally_held:
+        await asyncio.gather(
+            *(prepare(published, n, source, held, stored_at) for n, source in locally_held.items())
+        )
+    unprepared = {number for number in rest if number not in lane.local_ready}
+    if unprepared:
+        lane.queue = deque(
+            other
+            for other in lane.queue
+            if not (other.kind == "files" and other.number in unprepared)
+        )
 
 
 async def _fetch_and_prepare(
@@ -873,7 +1309,7 @@ async def _fetch_and_prepare(
         attach_store_for_lists,
     )
     from metabrowser.cache.pull_refs import PullRefError, commits_present, fetch_pull_heads
-    from metabrowser.git.process import GitError
+    from metabrowser.git.process import GitError, GitTimeoutError
 
     published = host.pulls.published
     if isinstance(published, CheckoutRepository):
@@ -883,21 +1319,43 @@ async def _fetch_and_prepare(
     if published is None or isinstance(published, ListedRepository):
         return
     now = pulls.utc_now()
+    if (
+        lane.heads_held_until is not None
+        and lane.heads_held_offline
+        and lane.heads_held_at is not None
+        and gh_budget.network_error_recovered("network_error", lane.heads_held_at)
+    ):
+        lane.heads_held_until = None
+        lane.heads_held_offline = False
+        lane.heads_held_at = None
     if lane.heads_held_until is not None and now < lane.heads_held_until:
+        if lane.heads_held_offline:
+            held = await commits_present(published, shas(rest))
+            await _prepare_held_offline(published, lane, rest, held, prepare)
         return
     started = time.monotonic()
     held = await commits_present(published, shas(rest))
     missing = [number for number, (head, _, _) in rest.items() if head not in held]
     try:
+        # Prefetch is background work and intentionally takes no Tier 3 network slot
+        # (``slot_factory=None``); ``store_turn(me.cancel)`` preempts it immediately.
         await fetch_pull_heads(
             published, missing, base_branches=sorted({base for _, base, _ in rest.values()})
         )
     except (PullRefError, GitError) as exc:
-        # A list from a base branch the origin has since moved would be wrong, so none is
-        # made; GitHub's are read instead.
         lane.heads_held_until = now + timedelta(seconds=FRESHNESS_WINDOW_S)
+        is_network_error = (
+            isinstance(exc, PullRefError) and exc.state == "network_error"
+        ) or isinstance(exc, GitTimeoutError)
+        lane.heads_held_offline = is_network_error
+        lane.heads_held_at = utc_stamp(now) if is_network_error else None
         log.debug("the prefetch could not fetch %d heads: %r", len(rest), exc)
+        if is_network_error:
+            await _prepare_held_offline(published, lane, rest, held, prepare)
         return
+    lane.heads_held_until = None
+    lane.heads_held_offline = False
+    lane.heads_held_at = None
     log.debug(
         "the prefetch fetched %d heads and their base branches in %.0f ms",
         len(missing),
@@ -955,6 +1413,8 @@ async def _record(host: PullHost, lane: Lane, item: Item) -> ItemOutcome:
         # so one whose status alone is due, as a prefetched record's is, has nothing to read.
         if not companion.record_due(pulls.utc_now(), window_s=FRESHNESS_WINDOW_S):
             return "skipped:not_due"
+    if gh_budget.connectivity_would_defer(retry=False):
+        return "failed:network_error"
     verdict = await _governor(served)
     if not verdict.admitted:
         return f"deferred:{verdict.reason}"
@@ -968,7 +1428,8 @@ async def _record(host: PullHost, lane: Lane, item: Item) -> ItemOutcome:
         return "deferred:scan_cap"
     if lane.used(lane.record_starts, now) >= RECORDS_PER_HOUR:
         return "deferred:hourly_cap"
-    started = host.start_background(item.number)
+    with gh_budget.track_spending() as spend:
+        started = host.start_background(item.number)
     if started != "started":
         return started if started == "joined" else f"skipped:{started}"
     lane.scan_used += 1
@@ -980,6 +1441,12 @@ async def _record(host: PullHost, lane: Lane, item: Item) -> ItemOutcome:
             lane.scan_used -= 1
         _refund(lane.record_starts, now)
         return "preempted"
+    if spend.total == 0:
+        # Zero GitHub points spent (304 Not Modified, cached-only hit, or offline skip):
+        # refund the cap slot so free/offline runs never burn prefetch budget (D6).
+        if lane.scan == scan:
+            lane.scan_used = max(0, lane.scan_used - 1)
+        _refund(lane.record_starts, now)
     outcome = (await served.companion(item.number)).outcome()
     # An outcome from before this job says nothing of it, as after an unexpected error.
     if outcome is None or outcome["at"] < utc_stamp(now):
@@ -1035,14 +1502,15 @@ async def _files(app: Any, host: PullHost, lane: Lane, item: Item) -> ItemOutcom
         counted.append(admitted)
         return True
 
-    started = start_files_refresh(
-        view,
-        ask,
-        wanted=True,
-        local=local,
-        background=True,
-        fallback=may_ask_github if local is not None else None,
-    )
+    with gh_budget.track_spending() as spend:
+        started = start_files_refresh(
+            view,
+            ask,
+            wanted=True,
+            local=local,
+            background=True,
+            fallback=may_ask_github if local is not None else None,
+        )
     if started != "started":
         for at in counted:
             _refund(lane.file_starts, at)
@@ -1054,6 +1522,11 @@ async def _files(app: Any, host: PullHost, lane: Lane, item: Item) -> ItemOutcom
     if refused:
         # Git could not give the list and GitHub's was not read: nothing was published.
         return refused[0]
+    if spend.total == 0 and counted:
+        # Zero GitHub points spent (304 Not Modified, cached-only hit, or offline skip):
+        # refund the cap slot so free/offline runs never burn prefetch budget (D6).
+        for at in counted:
+            _refund(lane.file_starts, at)
     stamp = await asyncio.to_thread(
         read_files_refresh, view.repository.home, view.repository.slug, item.number
     )
@@ -1065,6 +1538,8 @@ async def _files(app: Any, host: PullHost, lane: Lane, item: Item) -> ItemOutcom
 async def _admit_from_github(host: PullHost, lane: Lane) -> datetime | ItemOutcome:
     """When a list from GitHub was counted toward the hour's cap, or why it may not be read."""
 
+    if gh_budget.connectivity_would_defer(retry=False):
+        return "failed:network_error"
     verdict = await _governor(host.pulls)
     if not verdict.admitted:
         return f"deferred:{verdict.reason}"
@@ -1089,14 +1564,25 @@ class FilesBudgetWire(TypedDict):
 
 
 class CeilingWire(TypedDict):
+    """Rolling-hour automatic budget ceilings reported on ``GET pulls-prefetch``.
+
+    ``per_hour``, ``hour_used``, ``speculative_per_hour``, ``speculative_hour_used``, and
+    ``prefetch_reserved`` report the REST ``core`` ceiling and speculative share (the
+    resource consumed by prefetch record and files reads). ``walk_hour_used`` reports what
+    the cores walk spent in the rolling hour, which bills GitHub's separate ``graphql``
+    ceiling (``AUTOMATIC_GRAPHQL_PER_HOUR`` / ``SPECULATIVE_GRAPHQL_PER_HOUR``) and can
+    therefore exceed ``speculative_hour_used`` (REST ``core``).
+    """
+
+    # REST core automatic ceiling and spend over the rolling hour.
     per_hour: int
     hour_used: int
-    # Speculative work's share of it, and what that work has spent: at or past it the
-    # governor refuses the lane with ``self_ceiling`` though the ceiling itself has room.
+    # Speculative work's share of the REST core ceiling, and what it has spent: at or past
+    # it the governor refuses the lane with ``self_ceiling`` though the ceiling itself has room.
     speculative_per_hour: int
     speculative_hour_used: int
-    # What the cores walk leaves the lanes of that share now, nothing while none has work
-    # or was asked for lately (:func:`reserved`), and what the walk has spent.
+    # REST core share currently reserved for active or recent lanes (:func:`reserved`,
+    # ``resource="core"``), alongside the GraphQL points the cores walk has spent this hour.
     prefetch_reserved: int
     walk_hour_used: int
 
@@ -1131,13 +1617,17 @@ async def prefetch_envelope(host: PullHost | None) -> PrefetchEnvelope:
     Only the catalog's persisted rate hold is read from disk, off the loop, first.
     """
 
-    verdict = gh_budget.Admission(True)
+    verdict = _GovernorVerdict(True)
     if host is not None:
         verdict = await _governor(host.pulls)
     now = pulls.utc_now()
     lane = lane_of(host.pulls) if host is not None else Lane()
     if host is None:
-        verdict = gh_budget.admission(("core",), now=now, speculative=True)
+        if gh_budget.connectivity_would_defer(retry=False):
+            verdict = _GovernorVerdict(False, "offline")
+        else:
+            budget = gh_budget.admission(("core",), now=now, speculative=True)
+            verdict = _GovernorVerdict(budget.admitted, budget.reason)
     return PrefetchEnvelope(
         source=host.pulls.source if host is not None else None,
         running=_wire(lane.running) if lane.running is not None else None,
@@ -1158,10 +1648,10 @@ async def prefetch_envelope(host: PullHost | None) -> PrefetchEnvelope:
             observed=gh_budget.observations(now),
             ceiling=CeilingWire(
                 per_hour=gh_budget.AUTOMATIC_CORE_PER_HOUR,
-                hour_used=gh_budget.automatic_spent(now),
+                hour_used=gh_budget.automatic_spent(now, resource="core"),
                 speculative_per_hour=gh_budget.SPECULATIVE_CORE_PER_HOUR,
-                speculative_hour_used=gh_budget.speculative_spent(now),
-                prefetch_reserved=reserved(now),
+                speculative_hour_used=gh_budget.speculative_spent(now, resource="core"),
+                prefetch_reserved=reserved(now, resource="core"),
                 walk_hour_used=gh_budget.walk_spent(now),
             ),
         ),
@@ -1175,13 +1665,18 @@ __all__ = [
     "MAX_PREFETCH_NUMBERS",
     "POINTS_PER_FILES_LIST",
     "POINTS_PER_RECORD",
+    "POINTS_PER_STATUS",
     "PREFETCH_ROUTE",
     "RECORDS_PER_HOUR",
     "RECORDS_PER_SCAN",
+    "WARM_STACK_MEMBERS_PER_ASK",
+    "WARM_STATUS_PER_ASK",
+    "WARM_STATUS_PER_HOUR",
     "Lane",
     "PrefetchEnvelope",
     "PrefetchRequest",
     "PrefetchRequestError",
+    "WarmSummary",
     "forget_lanes",
     "lane_of",
     "note_viewed",
@@ -1189,4 +1684,5 @@ __all__ = [
     "prefetch_request",
     "request_prefetch",
     "reserved",
+    "warm_offline_caches",
 ]

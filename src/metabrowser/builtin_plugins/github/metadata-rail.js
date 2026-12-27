@@ -1,22 +1,25 @@
-// Responsive 15 rem right-hand GitHub metadata rail (`@container (min-width: 68rem)`),
-// collapsing cleanly to a top disclosure strip on narrow panes, shared by Pull Request
-// and Issue pages in GitHub's exact section order.
+// Responsive 15 rem right-hand GitHub companion rail (wide panes >= 70rem, matching
+// Markdown and Overview rails), collapsing cleanly to a borderless top disclosure strip
+// on narrow panes, shared by Pull Request and Issue pages (`docs/design-system.md`,
+// "Companion Rails").
 //
-// - Pull Requests: Reviewers -> Assignees -> Labels -> Projects -> Milestone ->
-//   Development -> Participants -> Lock
-// - Issues: Assignees -> Labels -> Type -> Projects -> Milestone -> Relationships ->
-//   Development -> Participants (omitted when 0 human participants) -> Lock
+// Only populated sections are rendered (zero empty-placeholder noise on read-only pages),
+// and Labels live canonically in `.github-pull-header` across every tab rather than being
+// duplicated in the rail. Populated sections follow GitHub's canonical order:
+//
+// - Pull Requests: Reviewers -> Assignees -> Projects -> Milestone -> Development ->
+//   Participants -> Lock
+// - Issues: Assignees -> Type -> Projects -> Milestone -> Relationships -> Development ->
+//   Participants (omitted when 0 human participants) -> Lock
 //
 // Loaded on demand inside `builtin_plugins/github/` (zero eager startup bytes).
 
 import {
   authorLabel,
   avatarUrl,
-  describeLabel,
   entityMention,
   h,
   issueMentionState,
-  labelChip,
   stateBadge,
 } from "./github-ui.js";
 
@@ -60,8 +63,6 @@ function railEntityLink(kind, entity) {
  *   reviewers?: RailReviewer[],
  *   requestedTeams?: RailTeam[],
  *   assignees?: RailActor[],
- *   labels?: unknown[],
- *   knownLabels?: ReadonlyMap<string, import("./github-ui.js").RepositoryLabel>,
  *   issueType?: RailIssueType | null,
  *   projects?: RailProject[],
  *   milestone?: RailMilestone | null,
@@ -75,22 +76,24 @@ function railEntityLink(kind, entity) {
  * }} MetadataRailInput
  *
  * @typedef {{
- *   id: "reviewers" | "assignees" | "labels" | "type" | "projects" | "milestone" | "relationships" | "development" | "participants" | "lock",
+ *   id: "reviewers" | "assignees" | "type" | "projects" | "milestone" | "relationships" | "development" | "participants" | "lock",
  *   heading: string,
- *   emptyText: string | null,
  *   count: number,
  * }} MetadataRailSectionSummary
  *
  * @typedef {{
  *   kind: MetadataRailKind,
  *   sections: MetadataRailSectionSummary[],
+ *   summaryBits: string[],
  *   summaryText: string,
  * }} MetadataRailDescription
  */
 
 /**
- * Pure description of which metadata rail sections appear, in GitHub's exact order,
- * and their counts. Used by browserless tests and by `mountMetadataRail`.
+ * Pure description of which populated metadata rail sections appear, in GitHub's order,
+ * and their counts. Empty sections are omitted (read-only pages do not show edit prompts),
+ * and Labels live canonically in `.github-pull-header`. Used by browserless tests and by
+ * `renderMetadataRail`.
  *
  * @param {MetadataRailInput} input
  * @returns {MetadataRailDescription}
@@ -99,7 +102,6 @@ export function describeMetadataRail(input) {
   const reviewers = Array.isArray(input.reviewers) ? input.reviewers : [];
   const requestedTeams = Array.isArray(input.requestedTeams) ? input.requestedTeams : [];
   const assignees = Array.isArray(input.assignees) ? input.assignees : [];
-  const labels = Array.isArray(input.labels) ? input.labels : [];
   const projects = Array.isArray(input.projects) ? input.projects : [];
   const milestone = input.milestone ?? null;
   const issueType = input.issueType ?? null;
@@ -114,34 +116,27 @@ export function describeMetadataRail(input) {
   /** @type {MetadataRailSectionSummary[]} */
   const sections = [];
 
-  if (input.kind === "pull") {
+  const reviewerCount = reviewers.length + requestedTeams.length;
+  if (input.kind === "pull" && reviewerCount > 0) {
     sections.push({
       id: "reviewers",
       heading: "Reviewers",
-      emptyText: "No reviews",
-      count: reviewers.length + requestedTeams.length,
+      count: reviewerCount,
     });
   }
 
-  sections.push({
-    id: "assignees",
-    heading: "Assignees",
-    emptyText: "No one assigned",
-    count: assignees.length,
-  });
-
-  sections.push({
-    id: "labels",
-    heading: "Labels",
-    emptyText: "None yet",
-    count: labels.length,
-  });
+  if (assignees.length > 0) {
+    sections.push({
+      id: "assignees",
+      heading: "Assignees",
+      count: assignees.length,
+    });
+  }
 
   if (input.kind === "issue" && issueType !== null) {
     sections.push({
       id: "type",
       heading: "Type",
-      emptyText: null,
       count: 1,
     });
   }
@@ -150,41 +145,42 @@ export function describeMetadataRail(input) {
     sections.push({
       id: "projects",
       heading: "Projects",
-      emptyText: null,
       count: projects.length,
     });
   }
 
-  sections.push({
-    id: "milestone",
-    heading: "Milestone",
-    emptyText: "No milestone",
-    count: milestone === null ? 0 : 1,
-  });
+  if (milestone !== null) {
+    sections.push({
+      id: "milestone",
+      heading: "Milestone",
+      count: 1,
+    });
+  }
 
   if (input.kind === "issue" && (parentIssue !== null || subTotal > 0)) {
     sections.push({
       id: "relationships",
       heading: "Relationships",
-      emptyText: null,
       count: (parentIssue !== null ? 1 : 0) + subTotal,
     });
   }
 
-  sections.push({
-    id: "development",
-    heading: "Development",
-    emptyText: input.kind === "pull" ? "No linked issues" : "No branches or pull requests",
-    count: development.length,
-  });
+  if (development.length > 0) {
+    sections.push({
+      id: "development",
+      heading: "Development",
+      count: development.length,
+    });
+  }
 
   // On Issues, omit Participants when there are 0 human participants (matches GitHub).
-  if (input.kind === "pull" ? rawParticipants.length > 0 : humanParticipants.length > 0) {
+  const shownParticipantCount =
+    input.kind === "issue" ? humanParticipants.length : rawParticipants.length;
+  if (shownParticipantCount > 0) {
     sections.push({
       id: "participants",
       heading: "Participants",
-      emptyText: null,
-      count: input.kind === "issue" ? humanParticipants.length : rawParticipants.length,
+      count: shownParticipantCount,
     });
   }
 
@@ -192,45 +188,67 @@ export function describeMetadataRail(input) {
     sections.push({
       id: "lock",
       heading: "Conversation locked",
-      emptyText: null,
       count: 1,
     });
   }
 
   /** @type {string[]} */
-  const bits = [];
-  if (assignees.length > 0) {
-    bits.push(`${assignees.length} ${assignees.length === 1 ? "assignee" : "assignees"}`);
+  const summaryBits = [];
+  if (input.kind === "pull" && reviewerCount > 0) {
+    summaryBits.push(`${reviewerCount} ${reviewerCount === 1 ? "reviewer" : "reviewers"}`);
   }
-  if (labels.length > 0) {
-    bits.push(`${labels.length} ${labels.length === 1 ? "label" : "labels"}`);
+  if (assignees.length > 0) {
+    summaryBits.push(`${assignees.length} ${assignees.length === 1 ? "assignee" : "assignees"}`);
+  }
+  if (input.kind === "issue" && issueType) {
+    summaryBits.push(issueType.name);
+  }
+  if (projects.length > 0) {
+    summaryBits.push(`${projects.length} ${projects.length === 1 ? "project" : "projects"}`);
   }
   if (milestone) {
-    bits.push(milestone.title);
+    summaryBits.push(milestone.title);
+  }
+  const relationshipCount = input.kind === "issue" ? (parentIssue !== null ? 1 : 0) + subTotal : 0;
+  if (relationshipCount > 0) {
+    summaryBits.push(
+      `${relationshipCount} ${relationshipCount === 1 ? "relationship" : "relationships"}`,
+    );
   }
   if (development.length > 0) {
-    bits.push(`${development.length} linked`);
+    summaryBits.push(`${development.length} linked`);
   }
-  const summaryText = bits.length > 0 ? `Details · ${bits.join(" · ")}` : "Details";
+  if (locked) {
+    summaryBits.push("Locked");
+  }
+  if (summaryBits.length === 0 && shownParticipantCount > 0) {
+    summaryBits.push(
+      `${shownParticipantCount} ${shownParticipantCount === 1 ? "participant" : "participants"}`,
+    );
+  }
+  const summaryText = summaryBits.length > 0 ? `Details · ${summaryBits.join(" · ")}` : "Details";
 
-  return { kind: input.kind, sections, summaryText };
+  return { kind: input.kind, sections, summaryBits, summaryText };
 }
 
 /**
- * Render the responsive right-hand metadata rail DOM (and narrow-pane collapsible disclosure)
- * for a Pull Request or Issue.
+ * Render the responsive right-hand companion rail DOM (and narrow-pane borderless top
+ * disclosure) for a Pull Request or Issue. Returns `null` when no populated sections
+ * exist so the page keeps a clean single reading column without an empty rail.
  *
  * @param {MetadataRailInput} input
  * @param {{mb: MetabrowserPublicSdk, onOpenRoute?: (href: string) => void}} deps
- * @returns {HTMLElement}
+ * @returns {HTMLElement | null}
  */
 export function renderMetadataRail(input, deps) {
   const { mb, onOpenRoute } = deps;
   const described = describeMetadataRail(input);
+  if (described.sections.length === 0) {
+    return null;
+  }
   const reviewers = Array.isArray(input.reviewers) ? input.reviewers : [];
   const requestedTeams = Array.isArray(input.requestedTeams) ? input.requestedTeams : [];
   const assignees = Array.isArray(input.assignees) ? input.assignees : [];
-  const labels = Array.isArray(input.labels) ? input.labels : [];
   const projects = Array.isArray(input.projects) ? input.projects : [];
   const milestone = input.milestone ?? null;
   const issueType = input.issueType ?? null;
@@ -250,67 +268,45 @@ export function renderMetadataRail(input, deps) {
     const bodyChildren = [];
     switch (spec.id) {
       case "reviewers": {
-        if (reviewers.length === 0 && requestedTeams.length === 0) {
-          bodyChildren.push(h("p", { class: "github-rail-empty" }, [spec.emptyText ?? ""]));
-        } else {
-          const list = h("ul", { class: "github-rail-list" });
-          for (const rev of reviewers) {
-            const stateKey = (rev.state ?? "PENDING").toUpperCase();
-            const badgeLabel =
-              stateKey === "APPROVED"
-                ? "approved"
-                : stateKey === "CHANGES_REQUESTED"
-                  ? "changes requested"
-                  : stateKey === "COMMENTED"
-                    ? "commented"
-                    : "pending";
-            list.append(
-              h("li", { class: "github-rail-row" }, [
-                authorLabel(mb, rev.login, rev.avatar_url ?? null),
-                stateBadge(stateKey, badgeLabel, "review"),
-              ]),
-            );
-          }
-          for (const team of requestedTeams) {
-            list.append(
-              h("li", { class: "github-rail-row" }, [
-                h("span", { class: "github-team-mention" }, [team.name || team.slug]),
-                stateBadge("PENDING", "pending", "review"),
-              ]),
-            );
-          }
-          bodyChildren.push(list);
+        const list = h("ul", { class: "github-rail-list" });
+        for (const rev of reviewers) {
+          const stateKey = (rev.state ?? "PENDING").toUpperCase();
+          const badgeLabel =
+            stateKey === "APPROVED"
+              ? "approved"
+              : stateKey === "CHANGES_REQUESTED"
+                ? "changes requested"
+                : stateKey === "COMMENTED"
+                  ? "commented"
+                  : "pending";
+          list.append(
+            h("li", { class: "github-rail-row" }, [
+              authorLabel(mb, rev.login, rev.avatar_url ?? null),
+              stateBadge(stateKey, badgeLabel, "review"),
+            ]),
+          );
         }
+        for (const team of requestedTeams) {
+          list.append(
+            h("li", { class: "github-rail-row" }, [
+              h("span", { class: "github-team-mention" }, [team.name || team.slug]),
+              stateBadge("PENDING", "pending", "review"),
+            ]),
+          );
+        }
+        bodyChildren.push(list);
         break;
       }
       case "assignees": {
-        if (assignees.length === 0) {
-          bodyChildren.push(h("p", { class: "github-rail-empty" }, [spec.emptyText ?? ""]));
-        } else {
-          const list = h("ul", { class: "github-rail-list" });
-          for (const actor of assignees) {
-            list.append(
-              h("li", { class: "github-rail-row" }, [
-                authorLabel(mb, actor.login, actor.avatar_url ?? null),
-              ]),
-            );
-          }
-          bodyChildren.push(list);
-        }
-        break;
-      }
-      case "labels": {
-        if (labels.length === 0) {
-          bodyChildren.push(h("p", { class: "github-rail-empty" }, [spec.emptyText ?? ""]));
-        } else {
-          bodyChildren.push(
-            h(
-              "div",
-              { class: "github-rail-labels" },
-              labels.map((raw) => labelChip(describeLabel(raw, input.knownLabels))),
-            ),
+        const list = h("ul", { class: "github-rail-list" });
+        for (const actor of assignees) {
+          list.append(
+            h("li", { class: "github-rail-row" }, [
+              authorLabel(mb, actor.login, actor.avatar_url ?? null),
+            ]),
           );
         }
+        bodyChildren.push(list);
         break;
       }
       case "type": {
@@ -333,7 +329,7 @@ export function renderMetadataRail(input, deps) {
         for (const proj of projects) {
           list.append(
             h("li", { class: "github-rail-row" }, [
-              h("span", {}, [proj.title]),
+              h("span", { class: "github-rail-item-title" }, [proj.title]),
               proj.status
                 ? h("span", { class: "file-header-badge github-role-badge" }, [proj.status])
                 : null,
@@ -344,9 +340,7 @@ export function renderMetadataRail(input, deps) {
         break;
       }
       case "milestone": {
-        if (milestone === null) {
-          bodyChildren.push(h("p", { class: "github-rail-empty" }, [spec.emptyText ?? ""]));
-        } else {
+        if (milestone !== null) {
           const openN =
             typeof milestone.open_issues === "number" &&
             Number.isFinite(milestone.open_issues) &&
@@ -403,7 +397,13 @@ export function renderMetadataRail(input, deps) {
           const total = mb.formatInteger(subSummary.total);
           wrap.append(
             h("div", { class: "github-rail-sublabel" }, [
-              `Sub-issues · ${done} of ${total} completed`,
+              "Sub-issues ",
+              h("span", { class: "heading-tally-dot", "aria-hidden": "true" }, ["·"]),
+              " ",
+              h("span", { class: "summary-number" }, [done]),
+              " of ",
+              h("span", { class: "summary-number" }, [total]),
+              " completed",
             ]),
           );
         }
@@ -434,36 +434,30 @@ export function renderMetadataRail(input, deps) {
         break;
       }
       case "development": {
-        if (development.length === 0) {
-          bodyChildren.push(h("p", { class: "github-rail-empty" }, [spec.emptyText ?? ""]));
-        } else {
-          const list = h("ul", { class: "github-rail-list" });
-          const targetKind = input.kind === "pull" ? "issue" : "pull";
-          for (const item of development) {
-            const link = railEntityLink(targetKind, item);
-            const state =
-              targetKind === "issue"
-                ? issueMentionState(item.state, item.state_reason)
-                : item.state;
-            list.append(
-              h("li", { class: "github-rail-row" }, [
-                entityMention({
-                  kind: targetKind,
-                  state,
-                  state_reason: targetKind === "issue" ? (item.state_reason ?? null) : null,
-                  title: item.title,
-                  number: item.number,
-                  href: link.href,
-                  external: link.external,
-                  repository: item.repository ?? null,
-                  onOpen: onOpenRoute,
-                  mb,
-                }),
-              ]),
-            );
-          }
-          bodyChildren.push(list);
+        const list = h("ul", { class: "github-rail-list" });
+        const targetKind = input.kind === "pull" ? "issue" : "pull";
+        for (const item of development) {
+          const link = railEntityLink(targetKind, item);
+          const state =
+            targetKind === "issue" ? issueMentionState(item.state, item.state_reason) : item.state;
+          list.append(
+            h("li", { class: "github-rail-row" }, [
+              entityMention({
+                kind: targetKind,
+                state,
+                state_reason: targetKind === "issue" ? (item.state_reason ?? null) : null,
+                title: item.title,
+                number: item.number,
+                href: link.href,
+                external: link.external,
+                repository: item.repository ?? null,
+                onOpen: onOpenRoute,
+                mb,
+              }),
+            ]),
+          );
         }
+        bodyChildren.push(list);
         break;
       }
       case "participants": {
@@ -491,7 +485,7 @@ export function renderMetadataRail(input, deps) {
       }
     }
 
-    const headingEl = h("h3", { class: "github-rail-heading" }, [
+    const headingEl = h("h3", { class: "companion-rail-heading" }, [
       spec.heading,
       ...(spec.id === "participants"
         ? [
@@ -516,12 +510,23 @@ export function renderMetadataRail(input, deps) {
 
   const sectionsId = `github-rail-sections-${++railInstanceCounter}`;
   const railContent = h("div", { class: "github-rail-sections", id: sectionsId }, sectionNodes);
-  // Wide panes (>= 68rem) show the rail persistently beside the conversation; narrow panes
-  // collapse it to a compact top disclosure strip via CSS container queries.
+  // Wide panes (>= 70rem) show the rail persistently beside the conversation; narrow panes
+  // collapse it to a flat, borderless top disclosure strip aligned to `--content-padding-x`,
+  // reusing `.companion-rail-heading` + `.heading-tally`.
+  /** @type {(HTMLElement | string)[]} */
+  const summaryParts = [h("span", { class: "companion-rail-heading" }, ["Details"])];
+  if (described.summaryBits.length > 0) {
+    summaryParts.push(
+      h("span", { class: "heading-tally github-rail-narrow-summary-bits" }, [
+        h("span", { class: "heading-tally-dot", "aria-hidden": "true" }, ["·"]),
+        ` ${described.summaryBits.join(" · ")}`,
+      ]),
+    );
+  }
   const narrowSummary = h(
     "summary",
     { class: "section-disclosure-trigger disclosure-toggle github-rail-narrow-summary" },
-    [described.summaryText],
+    summaryParts,
   );
   narrowSummary.setAttribute("aria-controls", sectionsId);
   narrowSummary.setAttribute("aria-expanded", "false");
@@ -539,9 +544,5 @@ export function renderMetadataRail(input, deps) {
     },
     [narrowDisclosure, railContent],
   );
-  // Sync disclosure open state cleanly for narrow panes using a single CSS container query;
-  // on wide panes `.github-rail-sections` is always displayed while `.github-rail-narrow-disclosure`
-  // is hidden, and on narrow panes `.github-rail-narrow-disclosure[open] + .github-rail-sections`
-  // reveals the same single DOM subtree without duplicating nodes or images!
   return wideAside;
 }

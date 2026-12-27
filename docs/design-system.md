@@ -675,9 +675,9 @@ so a browser’s minimum font preference gives every row and wrapped ref the sam
 envelope. A label or ref chip keeps its own size inside that envelope.
 The small measurement context stops at the header: its content children default to body
 type through a zero-specificity rule, so explicit title, label, and control roles still
-win. Agent Session facts and family links and an open Pull error’s Details retain their
-reading size. Header summary controls fill the envelope so opening their children keeps
-the toggle on its metadata baseline.
+win. Agent Session facts and family links retain their reading size.
+Header summary controls fill the envelope so opening their children keeps the toggle on
+its metadata baseline.
 The same `--page-header-line-gap` separates every pair of metadata rows, including the
 size line, and each header keeps the content inset below its summary.
 Wrapped commit refs keep that row envelope and gap on every continuation; a failure
@@ -1033,6 +1033,20 @@ kind of box is added to the table.
 it, and `tests/test_github_pull_text_chrome.py` measures the padding the boxes lay out,
 in a wide and a narrow pane, with nothing padded twice and no overflow.
 
+### Block Rhythm and Heading Proximity
+
+Prose blocks inside `.kpress-prose` keep vertical margins proportional to the paragraph
+rhythm and never break heading proximity:
+
+- Tables (`.kpress-table-wrap`), diagrams, figures, tabs, and videos use one compact
+  block margin in `static/styles.css` rather than KPress’s oversized standalone-essay
+  table spacing, and nested first/last blocks inside `.chrome-prose` `<blockquote>`,
+  `<li>`, and `<details>` trim their outer margins against the enclosing box’s padding.
+- Any table, blockquote, diagram, or figure immediately following a heading (`h1`–`h6`)
+  tightens its top margin so every heading stays nearer the section it opens than the
+  section before it. `tests/test_github_pull_text_chrome.py` measures this in Chrome
+  across paragraphs, lists, code blocks, blockquotes, and tables.
+
 ### Rendered Diff Spacing
 
 Rendered diff table headers and alternating rows use the diff plugin’s
@@ -1144,11 +1158,12 @@ against a document’s in both themes.
 
 Metabrowser requests KPress’s normalized TOC collapse depth `1`, which keeps the
 top-level section spine visible and lets scroll-follow open the active deeper branch.
-At KPress’s wide document band, the docked TOC is a borderless rail with a hidden but
-scrollable scrollbar.
-The docked rail fades in with the shared reveal motion.
-The narrow overlay drawer keeps its border and visible scrollbar so it remains distinct
-from the document it covers.
+At KPress’s wide document band, the docked TOC is a borderless companion rail with a
+hidden but scrollable scrollbar that renders immediately without a fade-in animation so
+it stays consistent with sibling companion rails on Overview, Pull Requests, and Issues
+across resizes and navigation-pane toggles ([Companion Rails](#companion-rails)). The
+narrow overlay drawer keeps its border and visible scrollbar so it remains distinct from
+the document it covers.
 The drawer and its backdrop open and close with the shared disclosure timing.
 
 The overlay’s toggle belongs to its document.
@@ -1477,8 +1492,9 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands just before the Metabrowser menu’s gear
-  on every page, as a circular arrow named Refresh.
+  header, where the navigation’s Refresh stands between the **Cloud Status** control
+  (`#nav-network-btn`) and the Metabrowser menu’s gear on every page, as a circular
+  arrow named Refresh.
   The server writes it into the page, glyph and all, so nothing in the header appears or
   moves after the first paint.
   While a refresh is running, the button stays in place with `aria-disabled` and a
@@ -1782,10 +1798,12 @@ is static by having no rule.
 
 - **Semantic corner radius.** Static status badges, non-clickable pull-request labels,
   `Required`, repository topics, and ref-chooser tags stay square (`--radius-chrome`).
-  Clickable button-like badges (such as the pull-request Checks readiness link), the
-  pull-request stack trigger, clickable table refs, image fallback chips, filter pills,
-  and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are an
-  explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
+  Labelled text buttons (`.btn`) take `--radius-button` (pointing to `--radius-pill` on
+  `:root` so button rounding stays decoupled from static chrome and tunable in one
+  place). Clickable button-like badges (such as the pull-request Checks readiness link),
+  the pull-request stack trigger, clickable table refs, image fallback chips, filter
+  pills, and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are
+  an explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
 - **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
   darkens a chip’s fill and its ink together in the light theme and lightens both in the
   dark. So it works over any fill, a status tint, a label’s color, every ref chip’s solid
@@ -2317,6 +2335,9 @@ box fill.
 
 Build a partial-content notice through `mb.partialNoticeHtml` rather than by hand, so a
 new view gets the markup, the severity, and the placement together.
+Build an inline recovery or empty-state notice through `mb.renderInlineNotice`
+(`static/plugin-sdk-views.js`), which draws a `.notice-row` holding one calm `.notice`
+sentence and at most one primary `.btn` action.
 
 What a notice, an empty state, or an error may say, and where the detail it leaves out
 goes, is the subject of [Reader Messages](design-system-messages.md): one statement in
@@ -2325,22 +2346,70 @@ exception’s text.
 
 ### Operational Status
 
-Navigation operations report their state in the shared status area below the scrollable
-list (`pulls-panel.js`), while main-pane collection views such as `/pulls` place it
-directly below the view header and above the scrollable list (`pulls-page.js`). The area
-uses the navigation’s text size and spacing and keeps pull request counts, freshness,
-and the rows in place.
-It appears while an operation needs attention and clears when that operation recovers or
-the reader changes scope.
+Operational health and error display follow a **Two-Tier Error UX Grammar** that keeps
+ambient network noise off healthy views while preserving honest recovery when content is
+missing:
 
-Use the shared delayed progress indicator when work takes time.
-Pair a failure with one available action in the same status area (such as **Retry**, or
-**Reset saved data** on `newer_cache` and `unknown_cache` outcomes) and the mandatory
-built-in **Details** disclosure so structured failure context stays one click away.
-**Reset saved data** recovers every view at once, whichever view it was pressed in, and
-a reset that fails says one fixed sentence, never the server’s words.
-The renderer owns the live announcement and keeps focus reachable when the action goes
-away. Content advisories keep the bordered notice beside the affected text or object.
+- **Tier 1 (healthy local or cached content already renders):** Ambient connectivity,
+  transient upstream, and rate-limit failures (`offline`, `network_error`,
+  `rate_limited`, `github_unavailable`, `timeout`, and transient HTTP errors) do not
+  interrupt usable local Git or cached GitHub views with inline banners.
+  Surfaces report their degraded or offline state through
+  `mb.objects.registerHealthProvider` (`static/plugin-sdk-views.js`) and unregister on
+  disposal, surfacing the exact subsystem state in the header’s **Cloud Status** control
+  instead.
+- **Tier 2 (no content to show, corrupt saved data, or required setup):** Views with no
+  local or cached content to display, saved data that needs **Reset saved data**
+  (`newer_cache` and `unknown_cache`), or missing authentication show one calm inline
+  notice (`mb.renderInlineNotice` or the surface’s shared notice slot) with at most one
+  primary action. **Reset saved data** recovers every view at once, whichever view it was
+  pressed in, and a reset that fails says one fixed sentence, never the server’s words.
+
+Navigation operations report Tier 2 state in the status area below the scrollable list
+(`pulls-panel.js`), while main-pane collection views such as `/pulls` place it directly
+below the view header and above the scrollable list (`pulls-page.js`). The area uses the
+navigation’s text size and spacing, keeps pull request counts, freshness, and rows in
+place, announces state changes politely, and restores focus cleanly when its action
+retires. Content advisories keep the bordered notice beside the affected text or object.
+
+**Cloud Status control and popover.** The shell header places `#nav-network-btn`
+(`static/health-status.js`, loaded on demand in `shell-tools`) tightly beside
+`#nav-refresh` and `#settings-control` at the right edge of the narrow navigation
+column. Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
+(`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
+newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
+the left of a sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in
+`shell_glyphs.py`). The Cloud glyph encodes connectivity by both color and shape/fill
+using the WCAG-verified OKLCH status inks: solid green (`--status-success-text`) when
+online, solid amber (`--status-warning-text`) when degraded, hollow red
+(`--status-error-text`) when passively offline, hollow red with a diagonal slash when
+**Work offline** is active, and dashed hollow red when the local server is disconnected,
+with `forced-colors: active` rules.
+Activity bars stack calm slate Local (`--meter-local`), high-contrast upstream purple
+Remote API (`--meter-api`), and Error (`--meter-error`) segments, and shift to warm
+amber-ochre (`--meter-offline-*`) while offline.
+Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
+opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
+nearly full viewport height consistently across all tabs, pairing the status badge and
+**Work offline** toggle at the top, a full-width 24-bar activity meter
+(`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S` = 5 s per bar: 23 gliding
+completed history bars plus 1 unboxed regular live bar separated by a clean gap that
+glides whole into the history belt on rollover), a 3-swatch legend paired with a
+fixed-width active/idle pill below the bars, a rolling telemetry row ordered from slower
+rolling `ACTIVITY_WINDOW_S` (120 s / 2m) muted totals on the left to colored live
+received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer
+speeds over `ACTIVITY_RATE_WINDOW_S` (10 s) on the right with hover details, active
+subsystem summaries, an embedded live event-log minibrowser (`mountLiveMinibrowser` in
+`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*` and streaming
+new events silently in place on activity updates while pausing automatically when
+scrolled down), a GitHub API summary tab, and a minimal footer showing the subtle log
+folder location beside **Open full logs** (no CLI command or raw JSON dump link, and
+writer status only when paused or unavailable).
+Live-updating readouts — active-task badges, transfer speeds, and rolling totals —
+reserve fixed inline widths with tabular numerals (`--tabular-numerals`) so changing
+values never shift neighboring icons or labels.
+Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
+rather than inline **Details** disclosures injected into content headers or footers.
 
 ### Continuing Partial Content
 
@@ -3228,18 +3297,21 @@ compete with the selected-state mark instead of helping anyone scan the list.
 
 ### Selection Kind Is Visible Before the Click
 
-A group declares its kind in `data-select`, and the two kinds look different:
+A group declares its kind in `data-select`, and shape/layout communicates single- versus
+multi-select before a click, while every active, selected, or pressed chip shares one
+consistent selected vocabulary (`--highlight-bg` fill with `--link` border and ink) so
+`--hover-bg` stays strictly hover:
 
-| Kind | ARIA | Selected fill |
+| Kind | Layout & ARIA | Active / selected fill |
 | --- | --- | --- |
-| `data-select="one"`: exclusive | `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
-| `data-select="many"`: additive | `role="group"`, `aria-pressed` | `--hover-bg` / `--text` |
+| `data-select="one"`: exclusive | Joined segmented control (`data-layout="joined"`), `role="radiogroup"`, `aria-checked` | `--highlight-bg` / `--link` |
+| `data-select="many"`: additive | Independent pill cluster (`data-layout="wrap"`), `role="group"`, `aria-pressed` | `--highlight-bg` / `--link` |
+| `.chip-toggle`: standalone boolean | Independent pill, `aria-pressed` | `--highlight-bg` / `--link` |
+| `.chip-menu-trigger[data-active="true"]` / `.chip[data-active="true"]` | Independent pill | `--highlight-bg` / `--link` |
 
-The accent fill for exclusive choices is the same treatment `.menu-seg[aria-checked]`
-uses for the theme and font pickers, so “accent means one of these” already means that
-elsewhere in the app.
-A user should never have to click a group to learn whether picking a second value
-replaces the first or adds to it.
+Using `--highlight-bg` and `--link` across every active chip variant matches
+`.menu-seg[aria-checked="true"]` and avoids subtle gray active pills that blend into
+hover or resting surfaces.
 
 Because the stylesheet keys off those ARIA attributes, correct ARIA and correct
 appearance are the same thing here: a group with the wrong role renders wrong, not just
@@ -3617,6 +3689,18 @@ A tab that is an address is `<a class="tab-btn" href>`, so back, forward, and op
 new tab keep working.
 `a.tab-btn` states what a `<button>` gets from the browser, so the two render as one
 tab.
+
+Tab spacing adapts contextually to the width of the pane that holds the bar rather than
+forking a separate compact tab component.
+`.tree-pane` and `.preview-pane` register as `tab-host` inline-size containers in
+`static/styles.css`. `--tab-padding-x` is registered via `@property` as an inherited
+length defaulting on `:root` to `--file-tab-padding-x`; inside a narrow `tab-host`, a
+container query scales `--tab-padding-x` on direct children of `.tree-pane` and
+`.preview-pane` continuously down to `--tab-compact-padding-x` so nested inline-size
+containers inherit the resolved host-pane length and narrow sidebars or narrowed main
+views keep adjacent tabs tight without jumping or re-wrapping as a divider is dragged.
+`.tab-bar.nav-tab-bar` cancels `var(--tab-padding-x)` in its left padding so the first
+tab’s label stays on `--pane-header-padding-x` across every width.
 
 Files and Pulls each keep their last selection and navigation scroll position.
 A reader who switches to one returns to that tab’s destination, or to its default on the
@@ -4179,13 +4263,62 @@ panes:
 
 - **Wide panes:** float legends, metadata rails, companion charts, paired lists, and
   master-detail panes side by side whenever horizontal room improves scanning—for
-  example, aligned 15 rem right rails on `Overview` (`Repo Summary` About with recent
-  releases, `Files Summary` legend, `README` TOC), side-by-side `Top Contributors` and
+  example, aligned companion right rails on `Overview` (`Repo Summary` About with recent
+  releases, `Files Summary` legend, `README` TOC), Markdown documents (`TOC`), and
+  GitHub `Pull Request` and `Issue` pages, side-by-side `Top Contributors` and
   `Recent Branches`, single-row KPI strips, side-by-side commit-cadence and weekday
   charts, two-column `Branches` and `Tags`, side-by-side `Contributors` directory and
   hairline-separated profile panel, and wider X-axis tick density on timelines.
 - **Narrow panes:** stack those same pairs vertically with zero horizontal clipping and
   no nested scrollboxes.
+
+### Companion Rails
+
+Right-placed companion surfaces belong to one of three explicit layout families:
+
+- **Reading-column companion rails** (Markdown document `TOC`, Folder `Overview`’s About
+  rail, File Overview legend, and `README` `TOC`, and GitHub `Pull Request` and `Issue`
+  metadata rails) share one geometry and vocabulary contract anchored on
+  `static/styles.css`’s `--companion-rail-width`, `--companion-rail-gap`,
+  `--companion-rail-span`, `--companion-rail-padding-start`, and
+  `--companion-rail-padding-end` tokens at `@container kpress-doc (width >= 70rem)`:
+  - **Anchored beside the reading column, never stranded:** the rail sits in an in-flow
+    second grid track `--companion-rail-gap` to the right of the reading column (never
+    `position: absolute`, never pushed across an empty viewport void), caps the main
+    track against `--companion-rail-span` so wide `--doc-max-chars` settings never
+    overflow `#preview-pane`, declares `--reading-unit` so the column and rail center
+    together when the navigation pane is collapsed, and paints immediately with no
+    wide-band fade-in animation.
+  - **Shared visual vocabulary with domain-appropriate structure:** each rail keeps the
+    structure and weight hierarchy its domain calls for (nested outline links in a
+    `TOC`, swatch shares in `File Overview`, release chips and ages in `Overview` About,
+    and reviewers, status badges, assignees, milestones, relationships, and participants
+    on Pull Requests and Issues), while drawing every heading (`.companion-rail-heading`
+    for key/value facets, `.section-heading` without a rule for drill-down lists),
+    badge, actor identity, and weight from the shared design tokens, on `--bg` with
+    whitespace separation and zero inter-section horizontal rules.
+    Empty read-only rail sections are omitted, and `Labels` stay canonically in
+    `.github-pull-header`.
+  - **Narrow panes:** below the wide band, a collapsible metadata rail sits at the top
+    of the body band (aligned to `--content-padding-x`) as a flat, borderless disclosure
+    on `--bg` with `.section-disclosure-trigger` (no shaded box or duplicate native
+    marker) and expands into a compact wrapping grid.
+- **Wide-dashboard master-detail inspectors** (such as `Contributors`’ profile panel)
+  live inside `--content-wide-max-width` with a wider detail track separated by a single
+  calm `--viz-border-subtle` hairline.
+- **Peer two-column dashboard bands** (such as `Pulse`’s paired charts and `Branches` /
+  `Tags` columns) split `--content-wide-max-width` horizontally on wide containers and
+  stack vertically when narrow.
+
+### Content-Independent Vertical Spacing
+
+Vertical spacing between a page’s header, tab bar, and body is invariant with content
+length. Because `#preview-pane` is a column flex container and `.content-body` sets
+`flex: 1`, a full-height `.content-body` host must never turn its outer page stack into
+an unanchored CSS Grid whose implicit `auto` rows stretch across spare viewport height
+on short pages. Multi-column body/rail grids live on an inner band with
+`align-content: start` (`tests/test_companion_rail_chrome.py` and
+`test_companion_rails_and_vertical_rhythm_share_one_contract` hold these invariants).
 
 ## Overlays, Menus, and Dialogs
 

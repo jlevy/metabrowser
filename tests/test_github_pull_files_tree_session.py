@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from metabrowser.builtin_plugins.github import gh_budget
 from metabrowser.builtin_plugins.github.pull_files_refresh import refresh_pull_files
 from metabrowser.builtin_plugins.github.pull_files_route import (
     FilesView,
@@ -133,6 +134,11 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     )
     session.post({"number": halted, "retry": True})
     recorded["stopped"] = session.get(f"?number={halted}").payload()
+    # Clear the 6-day repository-wide rate-hold file written by `halted` so the independent
+    # typed-failure recordings below can run without waiting six days.
+    (session.home / source_pulls_directory(repository.slug) / gh_budget.RATE_HOLD_FILENAME).unlink(
+        missing_ok=True
+    )
 
     # Each typed failure, after the list is held.
     failing: dict[str, dict[str, Any]] = {
@@ -156,7 +162,28 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     }
     for state, answers in failing.items():
         session.answer(answers)
-        recorded[f"failed {state}"] = _after(session.post({"number": TREE_PULL, "retry": True}))
+        if state == "account_changed":
+            from metabrowser.builtin_plugins.github import pull_files_refresh
+
+            real_read_page = pull_files_refresh._read_page  # pyright: ignore[reportPrivateUsage]
+            with monkeypatch.context() as patched:
+
+                async def _read_page_then_switch(
+                    *args: Any,
+                    _orig: Any = real_read_page,
+                    _patch: pytest.MonkeyPatch = patched,
+                    **kwargs: Any,
+                ) -> Any:
+                    result = await _orig(*args, **kwargs)
+                    _patch.setenv("GH_TOKEN", "switched-token")
+                    return result
+
+                patched.setattr(pull_files_refresh, "_read_page", _read_page_then_switch)
+                recorded[f"failed {state}"] = _after(
+                    session.post({"number": TREE_PULL, "retry": True})
+                )
+        else:
+            recorded[f"failed {state}"] = _after(session.post({"number": TREE_PULL, "retry": True}))
         session.advance(121)
     session.answer(online)
     with monkeypatch.context() as patched:

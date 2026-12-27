@@ -36,6 +36,7 @@ if __name__ == "__main__":
 import asyncio
 import contextlib
 import datetime as _dt
+import hashlib
 import json as _json
 import logging
 import os
@@ -93,6 +94,12 @@ from metabrowser.checkout_revisions import checkout_revisions, lifespan_checkout
 from metabrowser.checkout_store import lifespan_checkout_store
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
 from metabrowser.commit_ids import short_commit
+from metabrowser.connectivity import (
+    ConnectivityCoordinator,
+    bind_connectivity,
+    connectivity_coordinator,
+    lifespan_connectivity,
+)
 from metabrowser.content_errors import ContentReadError, SourceChangedError, content_error_wire
 from metabrowser.content_sniff import (
     MEDIA_SIGNATURE_BYTES,
@@ -147,6 +154,7 @@ from metabrowser.gz_io import (
     ArtifactDecompressionLimitError,
     ArtifactPath,
 )
+from metabrowser.health_routes import HEALTH_ROUTES
 from metabrowser.http_caching import (
     BUILD_TAG,
     address_version,
@@ -259,6 +267,7 @@ from metabrowser.settings import (
     ROLLUP_MAX_NODES,
     ROLLUP_MAX_TOP,
     SLOW_OPERATION_LOG_SECONDS,
+    SSE_HEARTBEAT_INTERVAL_S,
     SYNTAX_HIGHLIGHT_MAX_BYTES,
     TEXT_PREVIEW_CHUNK_BYTES,
     TEXT_PREVIEW_REQUEST_MAX_BYTES,
@@ -266,7 +275,7 @@ from metabrowser.settings import (
     blocks_remote_images,
     client_settings_dict,
 )
-from metabrowser.shell_glyphs import REFRESH_SVG
+from metabrowser.shell_glyphs import CLOUD_SVG, REFRESH_SVG
 from metabrowser.source import (
     ContentRef,
     SourceSession,
@@ -1255,6 +1264,7 @@ def _end_request_span(
     query: str,
     record: server_timing.Record,
     failure: BaseException | None,
+    req_bytes: int = 0,
 ) -> None:
     """End a request's event-log span with what the request log line says.
 
@@ -1264,6 +1274,8 @@ def _end_request_span(
     """
 
     attrs: dict[str, Any] = {"status": status, "bytes": body_bytes}
+    if req_bytes > 0:
+        attrs["req_bytes"] = req_bytes
     if query:
         attrs["query"] = event_log.redact(query, limit=event_log.MAX_TEXT_CHARS)
     if start_ms is not None:
@@ -1342,22 +1354,34 @@ class _SlowRequestLogMiddleware:
         arrived = time.time()
         status: int | None = None
         body_bytes = 0
+        req_bytes = 0
         start_ms: float | None = None
         record, token = server_timing.begin()
         # The event log's record of the request (metabrowser.event_log): current while
         # the application runs, so a job the request starts names it as its parent, and
         # carries the page's ID for it, which a page's reports name too.
         method = scope.get("method", "")
-        # A request for something inside the events directory is not recorded, when this
-        # server's folder holds the directory (event_log.quiet_request says why).
+        query_str = (scope.get("query_string") or b"").decode("latin-1")
+        is_quiet = event_log.quiet_request(path, query_str)
+        # A request for something inside the events directory, or a health/live-log poll,
+        # is not recorded (event_log.quiet_request says why).
         request_span = (
             event_log.begin("request", f"{method} {path}", client=_request_client(scope))
-            if event_log.enabled()
-            and not event_log.quiet_request(
-                path, (scope.get("query_string") or b"").decode("latin-1")
-            )
+            if event_log.enabled() and not is_quiet
             else event_log.NULL_SPAN
         )
+        meter_token = (
+            event_log.enter_activity("local", f"{method} {path}")
+            if request_span is event_log.NULL_SPAN and not is_quiet
+            else None
+        )
+
+        async def receive_wrapper() -> dict[str, Any]:
+            nonlocal req_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                req_bytes += len(message.get("body") or b"")
+            return message
 
         async def send_wrapper(message: dict[str, Any]) -> None:
             nonlocal body_bytes, start_ms, status
@@ -1389,7 +1413,7 @@ class _SlowRequestLogMiddleware:
         failure: BaseException | None = None
         try:
             with event_log.within(request_span):
-                await self.app(scope, receive, send_wrapper)
+                await self.app(scope, receive_wrapper, send_wrapper)
         except BaseException as exc:
             failure = exc
             raise
@@ -1399,7 +1423,7 @@ class _SlowRequestLogMiddleware:
             duration_ms = (time.perf_counter() - started) * 1000
             first_byte = "-" if start_ms is None else f"{start_ms:.0f}"
             phases = server_timing.log_value(record)
-            query = (scope.get("query_string") or b"").decode("latin-1")
+            query = query_str
             full_path = f"{path}?{query}" if query else path
             if request_span is not event_log.NULL_SPAN:
                 _end_request_span(
@@ -1410,6 +1434,20 @@ class _SlowRequestLogMiddleware:
                     query=query,
                     record=record,
                     failure=failure,
+                    req_bytes=req_bytes,
+                )
+            elif meter_token is not None:
+                if failure is not None:
+                    req_outcome = (
+                        "cancelled" if isinstance(failure, asyncio.CancelledError) else "failed"
+                    )
+                else:
+                    req_outcome = "failed" if status is not None and status >= 500 else "ok"
+                event_log.leave_activity(
+                    meter_token,
+                    outcome=req_outcome,
+                    bytes_in=req_bytes,
+                    bytes_out=body_bytes,
                 )
             if self.verbose:
                 # Verbose mode: every request, with arrival + completion
@@ -1997,6 +2035,7 @@ async def index(
         ),
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
+        "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
@@ -2176,6 +2215,16 @@ async def index(
         '\n        <button class="icon-btn nav-refresh" id="nav-refresh" type="button"'
         f' aria-label="Refresh" data-tip-text="Refresh">{REFRESH_SVG}'
         '<span class="spinner spinner-sm nav-refresh-spinner" aria-hidden="true"></span>'
+        "</button>"
+    )
+    nav_network_bars = '<span class="nav-network-bar"></span>' * 12
+    nav_network = (
+        '\n        <button type="button" class="icon-btn nav-network-btn" id="nav-network-btn"'
+        ' data-health="online" aria-label="Network and logs (online)" aria-haspopup="true"'
+        ' aria-expanded="false" aria-controls="network-status-panel"'
+        ' data-tip-text="Network and logs">'
+        f'<span class="nav-network-meter" aria-hidden="true">{nav_network_bars}</span>'
+        f'<span class="nav-network-icon" aria-hidden="true">{CLOUD_SVG}</span>'
         "</button>"
     )
     pulls_container = ""
@@ -2491,6 +2540,8 @@ async def index(
             {"src": git_history_window_url},
             {"src": git_panel_url},
             {"src": _static_asset_url("page-labels.js")},
+            # Network health status, activity meter, and live event-log popover.
+            {"src": _static_asset_url("health-status.js")},
             # The navigation's Refresh: mounts as it evaluates, on the button the server drew.
             {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
             # Only a shell that drew the Pulls or Issues tab loads its deferred host.
@@ -2870,7 +2921,7 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>{nav_refresh}
+        </div>{nav_network}{nav_refresh}
         <!-- The Metabrowser menu. The gear names the product rather than
              standing as an unlabelled settings control: the wordmark that
              used to sit on its own line above the path is this menu's title,
@@ -4805,7 +4856,8 @@ async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
 
     source_override: str | None = None
-    if getattr(request, "method", "GET") == "POST":
+    is_get = getattr(request, "method", "GET") == "GET"
+    if not is_get:
         try:
             with server_timing.phase("read"):
                 body = await _read_bounded_json_request(request, _KPRESS_RENDER_REQUEST_MAX_BYTES)
@@ -4990,9 +5042,10 @@ async def api_kpress_render(request: Request) -> Response:
     mtime_hash = file_mtime_hash(target)
     fence_origin = await read_fence_origin(subpath, mtime_hash, content, ext, view, profile)
 
+    active_content = get_capabilities().active_content
     try:
         with server_timing.phase("render"):
-            if get_capabilities().active_content:
+            if active_content:
                 rendered = await asyncio.to_thread(
                     kpress_adapter.render_kpress_view,
                     source_text=content,
@@ -5071,14 +5124,35 @@ async def api_kpress_render(request: Request) -> Response:
         raw_versions = await asyncio.to_thread(
             _raw_versions, str(rendered.get("html") or ""), subpath
         )
-    return JSONResponse(
-        {
-            **rendered,
-            **_frontmatter_detail(frontmatter_error),
-            "raw_versions": raw_versions,
-        },
-        headers={"cache-control": "no-cache"},
+    payload = {
+        **rendered,
+        **_frontmatter_detail(frontmatter_error),
+        "raw_versions": raw_versions,
+    }
+    if not is_get:
+        return JSONResponse(payload, headers={"cache-control": "no-cache"})
+    body_bytes = bytes(JSONResponse(payload).body)
+    body_digest = hashlib.sha256(body_bytes).hexdigest()[:32]
+    raw_versions_key = _json.dumps(sorted(raw_versions.items()), separators=(",", ":"))
+    etag = build_scoped_etag(
+        "\0".join(
+            (
+                "kpress-render",
+                subpath,
+                view,
+                profile or "",
+                include_toc,
+                mtime_hash,
+                "active" if active_content else "inert",
+                raw_versions_key,
+                body_digest,
+            )
+        )
     )
+    headers = etag_headers(etag)
+    if matches_if_none_match(request, etag, wildcard=False):
+        return Response(status_code=304, headers=headers)
+    return Response(content=body_bytes, media_type="application/json", headers=headers)
 
 
 _KPRESS_EXPORT_MODES_SUPPORTED = {"page", "static-hosted", "hashed-static-hosted", "pdf"}
@@ -6461,6 +6535,8 @@ routes = [
     *IDENTITY_ROUTES,
     # Where the event log is, and its records (metabrowser.event_log).
     *EVENT_LOG_ROUTES,
+    # Strictly in-memory reachability, subsystem health, and rolling activity meter.
+    *HEALTH_ROUTES,
     # A page's github.com counterpart, which every View on GitHub control links to.
     *COUNTERPART_ROUTES,
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),
@@ -6482,6 +6558,24 @@ class _CacheUseMiddleware:
             await self.app(scope, receive, send)
 
 
+class _ConnectivityMiddleware:
+    """Request tasks join the ConnectivityCoordinator owned by their application lifespan."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        coord = scope.get("state", {}).get("connectivity")
+        if not isinstance(coord, ConnectivityCoordinator):
+            app_obj = scope.get("app")
+            coord = connectivity_coordinator(app_obj) if app_obj is not None else None
+        if isinstance(coord, ConnectivityCoordinator):
+            with bind_connectivity(coord):
+                await self.app(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 # GZip every response above 1 KiB. This materially reduces tree and file
 # payloads over an SSH tunnel. The level and the floor are in
 # ``metabrowser.delivery``, which also decides who is sent gzip. A streamed
@@ -6494,6 +6588,7 @@ middleware = [
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
     Middleware(_CacheUseMiddleware),
+    Middleware(_ConnectivityMiddleware),
     Middleware(TreeSourceReads, route_path=_route_path),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
@@ -6531,10 +6626,12 @@ def _inventory_root_provider() -> object:
 
 
 @asynccontextmanager
-async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
+async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
     # A served pin attaches before the inventory opens, which reads the active
     # subject, and closes after it, so nothing still reads its Git processes. The
-    # refresh jobs start once the pin is attached and are cancelled before it closes.
+    # connectivity coordinator enters before refresh and checkout store lifespans so
+    # background tasks inherit it via ContextVar. The refresh jobs start once the pin is
+    # attached and are cancelled before it closes.
     # What a folder's server keeps for its checkout comes last, so it is left first: a
     # revision of the checkout still served at shutdown is closed while the rest is up.
     # The store a folder keeps of its checkout's origin needs the refresh jobs, and comes
@@ -6543,6 +6640,7 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
     event_log.watch_loop(asyncio.get_running_loop())
     async with (
         _runtime_cache_use() as cache_use,
+        lifespan_connectivity(app) as connectivity,
         lifespan_subject(),
         build_lifespan(app=app, root_provider=_inventory_root_provider),
         lifespan_refresh(app),
@@ -6569,7 +6667,7 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
                 # its first document, which would wait for it; a one-shot command starts
                 # nothing it may not use. Inside the try, so the close below reaps it.
                 start_for_pages()
-            yield {"cache_use": cache_use}
+            yield {"cache_use": cache_use, "connectivity": connectivity}
         finally:
             try:
                 prep_tasks = [

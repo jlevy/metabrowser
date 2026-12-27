@@ -124,6 +124,8 @@ function createPage() {
   let answering = true;
   // The page's own address, which a follow names so the server says where it lands.
   let address = "/view/";
+  /** @type {ReturnType<typeof freshness.createController> | null} */
+  let boundController = null;
 
   function setStatus(status) {
     currentStatus = status;
@@ -263,6 +265,7 @@ function createPage() {
      * that ask, so a step that looks at once would see it still on its way.
      */
     async start(controller) {
+      boundController = controller;
       await controller.start();
       await settle();
     },
@@ -299,6 +302,10 @@ function createPage() {
         repaints: painted,
         paint: paintOf(model),
       };
+      const health = boundController?.health?.() ?? null;
+      if (health !== null && health.level !== "online") {
+        observed.health = { level: health.level, summary: health.summary };
+      }
       // Only a page a selection arrived for navigates; the other steps omit the key.
       if (navigated.length > 0) {
         observed.navigated = navigated.splice(0);
@@ -340,7 +347,6 @@ function paintOf(model) {
           ? `${offer.text} [${offer.button}] → ${offer.ref}`
           : `${offer.text} [${offer.button}]`,
     error: model.error,
-    details: model.details,
   };
 }
 
@@ -698,7 +704,7 @@ async function checkMountedFooter() {
   controller.dispose();
 }
 
-async function checkMountedDetails() {
+async function checkMountedHealthAndWaits() {
   const document = new FakeDocument();
   document.visibilityState = "visible";
   const footer = document.createElement("div");
@@ -708,17 +714,17 @@ async function checkMountedDetails() {
   const shown = { pin: next.pin, ref: next.ref };
   const ensured = [];
   const waits = [];
-  const detailCalls = [];
-  let failAssets = false;
-  let hasReports = true;
-  let holdDetails = null;
+  const providers = new Map();
   const mb = {
-    failureDetailsQuery(at) {
-      return {
-        client: hasReports ? "pg123" : null,
-        since: at ? `since:${at}` : null,
-        until: at ? `until:${at}` : null,
-      };
+    objects: {
+      registerHealthProvider(id, fn) {
+        providers.set(id, fn);
+        return () => {
+          if (providers.get(id) === fn) {
+            providers.delete(id);
+          }
+        };
+      },
     },
     eventReports: {
       page: "pg123",
@@ -727,28 +733,11 @@ async function checkMountedDetails() {
         waits.push(record);
         return {
           startedAt: options.startedAt,
-          isLate: () => record.late === true,
+          isLate: () => false,
           end(outcome) {
             record.ended = outcome;
           },
         };
-      },
-      async showDetails(panel, query, options) {
-        const call = { query, signal: options.signal, aborted: false };
-        options.signal.addEventListener("abort", () => {
-          call.aborted = true;
-        });
-        detailCalls.push(call);
-        if (holdDetails !== null) {
-          await holdDetails;
-        }
-        if (options.signal.aborted) {
-          return;
-        }
-        const link = document.createElement("a");
-        link.className = "event-log-json-link";
-        link.textContent = JSON.stringify(query);
-        panel.replaceChildren(link);
       },
     },
   };
@@ -759,9 +748,6 @@ async function checkMountedDetails() {
       MetabrowserAssets: {
         async ensureAsset(name) {
           ensured.push(name);
-          if (failAssets) {
-            throw new Error("asset failed");
-          }
         },
       },
       metabrowser: mb,
@@ -777,77 +763,45 @@ async function checkMountedDetails() {
     fetch: async () => ({ status: 200, headers: new Headers(), json: async () => next }),
   });
 
-  // 1. Failure renders Details toggle + panel, opens with outcome.at, aborts on close.
+  // 1. Ambient mirror refresh failure suppresses the inline footer banner and inline Details,
+  // and surfaces degraded/offline status via registerHealthProvider("source-freshness", ...).
   const controller = browser.mount(footer);
   await settle();
-  const toggle = footer.querySelector(".source-freshness-details-toggle");
-  assert(toggle !== null && !toggle.hidden, "failure did not render a Details toggle");
-  assert(toggle.getAttribute("aria-expanded") === "false", "Details toggle started expanded");
-  const panelId = toggle.getAttribute("aria-controls");
-  const panel = footer.querySelector(".event-log-details.source-freshness-details");
-  assert(panel !== null && panel.id === panelId && panel.hidden, "Details panel wiring mismatch");
-
-  let release = () => {};
-  holdDetails = new Promise((resolve) => {
-    release = resolve;
-  });
-  toggle.click();
-  assert(toggle.getAttribute("aria-expanded") === "true" && !panel.hidden, "panel did not open");
-  await settle();
-  assert(ensured.includes("event-reports"), "Details did not ensure event-reports");
-  assert(!ensured.includes("sdk-views"), "Details unnecessarily reloaded sdk-views");
-  assert(detailCalls.length === 1, "Details did not call showDetails");
+  assert(footer.hidden, "ambient mirror refresh failure must not paint an inline footer banner");
   assert(
-    JSON.stringify(detailCalls[0].query) ===
-      JSON.stringify({
-        client: "pg123",
-        since: `since:${recorded.failed.last_outcome.at}`,
-        until: `until:${recorded.failed.last_outcome.at}`,
-      }),
-    `wrong failure query: ${JSON.stringify(detailCalls[0].query)}`,
+    footer.querySelector(".source-freshness-details-toggle") === null,
+    "source-freshness must never render an inline Details toggle",
   );
-  toggle.click();
-  assert(detailCalls[0].aborted, "closing Details did not abort in-flight read");
-  assert(toggle.getAttribute("aria-expanded") === "false" && panel.hidden, "panel did not close");
-  release();
-  holdDetails = null;
-  await settle();
-  assert(panel.childNodes.length === 0, "aborted Details still painted after close");
+  assert(
+    footer.querySelector(".event-log-details") === null,
+    "source-freshness must never render an inline event-log Details panel",
+  );
+  assert(
+    providers.has("source-freshness"),
+    "mount did not register source-freshness health provider",
+  );
+  const failedHealth = providers.get("source-freshness")();
+  assert(
+    failedHealth.id === "source-freshness" &&
+      failedHealth.level === "offline" &&
+      failedHealth.summary === "The origin could not be read." &&
+      failedHealth.dependsOnRemote === true,
+    `unexpected failed health snapshot: ${JSON.stringify(failedHealth)}`,
+  );
 
-  // 2. Focus on toggle and inside panel survives paint() repaints.
-  toggle.click();
-  await settle();
-  const link = panel.querySelector(".event-log-json-link");
-  assert(link !== null, "Details did not render its content");
-  link.focus();
-  next = { ...recorded.failed, last_fetch_at: "2026-09-23T12:04:00Z" };
-  await controller.poll();
-  assert(document.activeElement === link, "repaint lost focus inside open Details panel");
-  toggle.focus();
-  next = { ...recorded.failed, last_fetch_at: "2026-09-23T12:03:00Z" };
-  await controller.poll();
-  assert(document.activeElement === toggle, "repaint lost focus on Details toggle");
-
-  // 3. Refreshing hides Details until onLate fires; late state clears on end.
+  // 2. Refreshing registers eventReports.wait("source:refresh", { startedAt }) with NO inline
+  // onLate DOM injection, and reports "ok" on recovery.
   next = { ...recorded.refresh_started.status };
   await controller.poll();
   await settle();
+  assert(!footer.hidden, "loud refresh should show Refreshing…");
+  assert(ensured.includes("event-reports"), "loud refresh did not ensure event-reports");
+  assert(waits.length === 1 && waits[0].name === "source:refresh", "refresh wait not registered");
+  assert(waits[0].options.startedAt === 42, "refresh wait omitted startedAt");
+  assert(waits[0].options.onLate === undefined, "refresh wait must not inject inline late DOM");
   assert(
     footer.querySelector(".source-freshness-details-toggle") === null,
-    "normal refresh showed Details before onLate",
-  );
-  assert(waits.length === 1 && waits[0].name === "source:refresh", "refresh wait not registered");
-  assert(typeof waits[0].options.onLate === "function", "refresh wait omitted onLate");
-  waits[0].late = true;
-  waits[0].options.onLate(5200);
-  const lateToggle = footer.querySelector(".source-freshness-details-toggle");
-  assert(lateToggle !== null && !lateToggle.hidden, "onLate did not expose Details toggle");
-  lateToggle.click();
-  await settle();
-  assert(
-    JSON.stringify(detailCalls.at(-1).query) ===
-      JSON.stringify({ client: "pg123", since: null, until: null }),
-    `late Details used wrong query: ${JSON.stringify(detailCalls.at(-1).query)}`,
+    "refreshing must not render an inline Details toggle",
   );
   next = {
     ...recorded.refreshed,
@@ -862,94 +816,28 @@ async function checkMountedDetails() {
   await settle();
   assert(waits[0].ended === "ok", `refresh wait ended as ${waits[0].ended}`);
   assert(footer.hidden, "healthy refreshed status stayed visible");
-  assert(panel.hidden && panel.childNodes.length === 0, "refresh end did not close Details panel");
+  assert(providers.get("source-freshness")().level === "online", "recovered health not online");
 
-  // 4. Next refresh starts without stale late state; dispose() aborts in-flight Details read and cancels active wait.
+  // 3. A refresh that ends in failure reports "failed" to eventReports.wait even though the
+  // ambient failure stays out of the inline footer.
   next = { ...recorded.refresh_started.status };
   await controller.poll();
   await settle();
-  assert(
-    footer.querySelector(".source-freshness-details-toggle") === null,
-    "second refresh inherited stale late state",
-  );
   assert(waits.length === 2, "second refresh wait not registered");
-  waits[1].late = true;
-  waits[1].options.onLate(5000);
-  holdDetails = new Promise((resolve) => {
-    release = resolve;
-  });
-  footer.querySelector(".source-freshness-details-toggle").click();
-  await settle();
-  const inFlight = detailCalls.at(-1);
-  controller.dispose();
-  assert(inFlight.aborted, "dispose did not abort in-flight Details read");
-  assert(waits[1].ended === "cancelled", `dispose ended wait as ${waits[1].ended}`);
-  release();
-  holdDetails = null;
-  await settle();
-  assert(
-    panel.hidden && panel.childNodes.length === 0,
-    "dispose did not hide and clear Details panel",
-  );
-
-  // 4b. Open Details re-queries when failure timestamp changes (C1) and warning without failed uses at: null (C2).
-  const warningOnly = browser.describe(
-    {
-      ...recorded.failed,
-      selection_state: "not_found",
-      last_outcome: { operation: "refresh", outcome: "succeeded", at: "2026-09-17T12:00:00Z" },
-    },
-    { shown, nowMs: Date.parse("2026-09-17T12:05:00Z") },
-  );
-  assert(
-    warningOnly.details?.at === null,
-    `warning without failed should use at: null, got ${JSON.stringify(warningOnly.details)}`,
-  );
-  next = {
-    ...recorded.failed,
-    last_outcome: { ...recorded.failed.last_outcome, at: "2026-09-17T12:01:00Z" },
-  };
-  const requery = browser.mount(footer);
-  await settle();
-  footer.querySelector(".source-freshness-details-toggle").click();
-  await settle();
-  const callsBefore = detailCalls.length;
-  next = {
-    ...recorded.failed,
-    last_outcome: { ...recorded.failed.last_outcome, at: "2026-09-17T12:09:00Z" },
-  };
-  await requery.poll();
-  await settle();
-  assert(detailCalls.length > callsBefore, "Details did not re-query when details.at changed");
-  assert(
-    detailCalls.at(-1).query.since === "since:2026-09-17T12:09:00Z",
-    `Details re-query used stale timestamp: ${JSON.stringify(detailCalls.at(-1).query)}`,
-  );
-  requery.dispose();
-
-  // 5. Missing eventReports and rejected asset loads show readable notes.
-  hasReports = false;
-  mb.eventReports = undefined;
   next = { ...recorded.failed };
-  const fallback = browser.mount(footer);
+  await controller.poll();
   await settle();
-  footer.querySelector(".source-freshness-details-toggle").click();
+  assert(waits[1].ended === "failed", `failed refresh wait ended as ${waits[1].ended}`);
+  assert(footer.hidden, "ambient failed refresh must stay hidden inline");
+
+  // 4. dispose() cancels active wait and unregisters the health provider.
+  next = { ...recorded.refresh_started.status };
+  await controller.poll();
   await settle();
-  assert(
-    footer.querySelector(".event-log-details-note")?.textContent ===
-      "The event log is not available here.",
-    "missing eventReports did not show fallback note",
-  );
-  footer.querySelector(".source-freshness-details-toggle").click();
-  failAssets = true;
-  footer.querySelector(".source-freshness-details-toggle").click();
-  await settle();
-  assert(
-    footer.querySelector(".event-log-details-note")?.textContent ===
-      "The event log could not be read.",
-    "failed asset load did not show fallback note",
-  );
-  fallback.dispose();
+  assert(waits.length === 3, "third refresh wait not registered");
+  controller.dispose();
+  assert(waits[2].ended === "cancelled", `dispose ended wait as ${waits[2].ended}`);
+  assert(!providers.has("source-freshness"), "dispose did not unregister health provider");
 }
 
 async function runDeadlines() {
@@ -1015,7 +903,7 @@ async function runDeadlines() {
 async function run() {
   await runDeadlines();
   await checkMountedFooter();
-  await checkMountedDetails();
+  await checkMountedHealthAndWaits();
   const steps = [];
   // The steps of a page's own ask, printed under the `asks` argument: one transcript of
   // every step is more than the golden runner can match as one block.

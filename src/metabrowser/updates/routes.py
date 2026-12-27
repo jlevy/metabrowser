@@ -577,12 +577,13 @@ async def api_updates(request: Request) -> Response:
         )
 
     payload = outcome.response.to_wire()
-    # Keep answers when no source failed and neither Git refs nor extra-source state moved
-    # mid-compose. Pending/stale GitHub sources are safe to memoize because their cache_token
-    # moves the instant a refresh commits or a freshness TTL expires.
+    # Keep answers when every source opts into memoization and neither Git refs nor
+    # extra-source state moved mid-compose. Stamped provider failures (such as an offline
+    # GitHub refresh stamp whose cache_token hashes repo_ops and unwritten stamps) stay
+    # memoizable, while transient source exceptions and interrupted queries opt out.
     memoizable = (
         memo_key is not None
-        and all(src.state != "failed" for src in outcome.response.sources)
+        and all(result.memoizable for result in outcome.source_results)
         and await ref_state(location) == state
     )
     if memoizable and probed_extra_sources:

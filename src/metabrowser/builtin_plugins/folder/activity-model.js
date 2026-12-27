@@ -6,7 +6,7 @@
 
 import { normalizeActorWithLookup, parseGitHubIdentityLookup } from "./pulse-digest-rows.js";
 import {
-  describeGitHubActivityNotice,
+  describeGitHubActivityState,
   fallbackFormatInteger,
   fallbackShortCommit,
   formatUtcDay,
@@ -173,6 +173,7 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  *     refreshing: boolean,
  *   }>,
  *   githubNotice: import("./pulse-model.js").GitHubActivityNotice,
+ *   githubHealth: import("./github-notice.js").FolderGitHubHealth | null,
  *   feed: Readonly<{
  *     kindChips: readonly ActivityKindChip[],
  *     coverage: readonly ActivitySourceItem[],
@@ -702,13 +703,17 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
     refreshing: ghAct?.refreshing === true,
   });
 
-  const githubNotice = describeGitHubActivityNotice(ghAct, {
+  const hasLocalData = Boolean(updates && updates.is_repo !== false && rawFeedRows.length > 0);
+  const ghState = describeGitHubActivityState(ghAct, {
     isGithub,
     pinStale,
+    hasLocalData,
     ghError: options.ghError,
     fallbackText: "Could not load GitHub activity; showing local Git activity.",
     nowMs: options.nowMs,
   });
+  const githubNotice = ghState.notice;
+  const githubHealth = ghState.health;
 
   const truncated = updates?.truncated === true;
 
@@ -802,6 +807,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       truncated: false,
       freshness,
       githubNotice,
+      githubHealth,
       feed: emptyFeed,
     });
   }
@@ -821,6 +827,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       truncated,
       freshness,
       githubNotice,
+      githubHealth,
       feed: emptyFeed,
     });
   }
@@ -840,6 +847,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       truncated,
       freshness,
       githubNotice,
+      githubHealth,
       feed: emptyFeed,
     });
   }
@@ -859,6 +867,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       truncated,
       freshness,
       githubNotice,
+      githubHealth,
       feed: emptyFeed,
     });
   }
@@ -998,6 +1007,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
     truncated,
     freshness,
     githubNotice,
+    githubHealth,
     feed: Object.freeze({
       kindChips: Object.freeze(kindChips),
       coverage: Object.freeze(coverage),

@@ -2101,6 +2101,34 @@ icon_catalog:
       y: 3.0
       width: 18.0
       height: 18.0
+  - id: CLOUD_SVG
+    table: ui-chrome-and-actions
+    source: Shell
+    loading_tier: eager
+    meaning: 'Network and logs: sculpted 3-puff cumulus status-colored cloud mark in the
+      navigation’s Cloud Status button (right of the MenuMeters bars, before Refresh and
+      the Metabrowser menu’s gear) and in its status popover badge; the server writes it
+      into the page with its button, and CSS toggles fill, dash, and diagonal slash across
+      online, degraded, offline, manual offline, and disconnected states'
+    defined_in:
+    - shell_glyphs.py
+    ink: '`--status-success-text` filled online; `--status-warning-text` filled degraded;
+      `--status-error-text` hollow offline, slashed in manual offline, and dashed when
+      disconnected'
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: cloud
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 18.0
   - id: monitor
     table: ui-chrome-and-actions
     source: Registry
@@ -2392,6 +2420,33 @@ icon_catalog:
     - builtin_plugins/table/table-view.js
     ink: '`--link`'
     size: The header’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ↓
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Received (downloaded) live transfer speed, rolling window total, and per-bucket
+      byte volume prefix in the Cloud Status activity meter summary and bar tooltips
+    defined_in:
+    - static/health-status.js
+    ink: '`--meter-bw-down-text`, `--muted` when zero'
+    size: '`--label-font-size`'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ↑
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Sent (uploaded or served) live transfer speed, rolling window total, and
+      per-bucket byte volume prefix in the Cloud Status activity meter summary and bar
+      tooltips
+    defined_in:
+    - static/health-status.js
+    ink: '`--meter-bw-up-text`, `--muted` when zero'
+    size: '`--label-font-size`'
     usages:
     - ui-chrome-and-actions
     render_mode: text

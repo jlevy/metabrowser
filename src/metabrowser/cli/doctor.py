@@ -38,7 +38,10 @@ plugins' and ``open_in``'s one by one. Inspect the check for the affected operat
 status, as GitHub's state does not. A configuration directory that is a problem is
 reported once, by ``config``: ``open_in``, which reads its settings there, notes that it
 could not. uv has no check: ``metab`` never runs it, and the ``metab`` check names it only
-in the step that upgrades a uv install. No check opens a network connection.
+in the step that upgrades a uv install. None of the local setup checks in this module
+opens a network connection; the separate provider status report (``github`` via
+:mod:`metabrowser.builtin_plugins.github.gh_status`) contacts GitHub through
+``gh auth status`` unless ``--offline`` or ``METABROWSER_OFFLINE`` is set.
 
 The text output prints the plugin verdict and ``open_in`` as its first lines and the
 other checks after GitHub's section.

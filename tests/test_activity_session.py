@@ -125,8 +125,15 @@ def test_pure_activity_model_fragments_day_sections_feed_rows_and_notices(
         "coverageSummary": "Local Git only",
         "showNotice": False,
     }
-    assert step["rateLimitedNotice"]["show"] is True
-    assert step["rateLimitedNotice"]["actionLabel"] == "Retry"
+    assert step["rateLimitedNotice"]["show"] is False
+    assert step["rateLimitedHealth"] == {
+        "level": "degraded",
+        "summary": "GitHub rate limit reached.",
+        "resetAt": None,
+        "refreshing": False,
+    }
+    assert step["rateLimitedEmptyNotice"]["show"] is True
+    assert step["rateLimitedEmptyNotice"]["actionLabel"] == "Retry"
     # Held GitHub activity is never described as on its way; the notice says why instead.
     held = step["heldGithubActivity"]
     assert "refreshes" not in (held["coverageSummary"] or "")

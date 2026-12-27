@@ -1,42 +1,33 @@
-// A Diff summary that never arrives, in headless Chrome: the page says so at the late
-// threshold, offers Details a keyboard reaches and opens, and reports the wait to the
-// event log, and its end as never completed when the page is unloaded (mb-9zp5).
+// A Diff summary that never arrives, in headless Chrome: NO inline late banner and NO
+// inline Details toggle appear on the pull request page; instead `eventReports.wait(...)`
+// still reports the open wait to `/api/event-log/client`, every `/api/event-log*` request
+// carries `X-Metabrowser-Client`, opening `#nav-network-btn` surfaces the live wait in the
+// `#network-status-panel` Cloud Status popover, and unloading the page still delivers the
+// `never_completed` `keepalive` report.
 //
 //   CHROME_BIN=/path/to/chrome CHROME_PROFILES=/dir/the/caller/removes \
 //     KPRESS_STATIC=/dir/with/style-tokens.css \
 //     node tests/dom/event-log-details-chrome.mjs
 //
-// The page is the production pull request page (builtin_plugins/github/pull-page.js) with
-// the shell's stylesheets and SDK, mounted on a recorded record whose comparison read never
-// answers: the stand-in for a refresh job that never ends. The reporter
-// (static/event-reports.js) arrives as the page asks for it, as an on-demand bundle does,
-// and wraps the real `fetch`. This server answers what the page asks: the event log's
-// routes with a job still running under one of the page's requests, and
-// POST /api/event-log/client, whose bodies it keeps. So what is checked here is the real
-// browser's: the header on each request, the late line and its Details painted and reached
-// by the keyboard, the panel's tokens, and the report that leaves with the page when it is
-// unloaded, which only `keepalive` delivers.
-//
 // The same behavior runs browserless in tests/dom/github-pull-page-mount-behavior.js
-// (`eventLogDetails`) and tests/dom/event-reports-session.js. Prints one line of checks.
+// (`eventLogDetails`), tests/dom/event-reports-session.js, and
+// tests/dom/health-status-session.js. Prints one line of checks.
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
 
-// The SDK's age builder over the ages a fake plays (sdk-ref-fixture.js), its source
-// interpolated into a page script, so a page draws the labels the session chose.
 const { agesFrom } = createRequire(import.meta.url)("./sdk-ref-fixture.js");
 
 const root = path.resolve(import.meta.dirname, "../..");
 const STATIC = path.join(root, "src/metabrowser/static");
 const GITHUB = path.join(root, "src/metabrowser/builtin_plugins/github");
 const DIFF = path.join(root, "src/metabrowser/builtin_plugins/diff");
+const EVENT_LOG = path.join(root, "src/metabrowser/builtin_plugins/event_log");
 const FIXTURES = path.join(root, "tests/fixtures/github-pull-page-responses.json");
 const KPRESS = process.env.KPRESS_STATIC ? path.resolve(process.env.KPRESS_STATIC) : null;
-// The late threshold here: short, so the session is quick; the server's is
-// event_log_reports.WAIT_LATE_MS.
+// Short threshold so the Chrome session finishes quickly; server default is WAIT_LATE_MS.
 const LATE_MS = 600;
 const failures = [];
 let checks = 0;
@@ -72,21 +63,32 @@ const SDK = [
   "resource-context.js",
   "view-state.js",
   "navigation.js",
+  "filter-controls.js",
   "plugin-sdk.js",
   "plugin-sdk-views.js",
+  "health-status.js",
 ];
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>event log details</title>
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>event log wait telemetry</title>
 ${KPRESS ? '<link rel="stylesheet" href="/kpress/css/style-tokens.css">' : ""}
 <link rel="stylesheet" href="/static/styles.css">
 <link rel="stylesheet" href="/github/styles.css">
 <link rel="stylesheet" href="/diff/styles.css">
+<link rel="stylesheet" href="/event-log/styles.css">
 <script>
   window.METABROWSER_SETTINGS = { SYNTAX_HIGHLIGHT_MAX_BYTES: 524288, SYNTAX_LANGUAGE_BY_BASENAME: {}, SYNTAX_LANGUAGE_BY_EXTENSION: {}, EVENT_REPORTS: ${JSON.stringify(SETTINGS)} };
   window.MetabrowserIcons = { copy: '<svg data-icon="copy"></svg>' };
 </script>
 <script src="/static/changed-files-tree.js"></script>
 ${SDK.map((name) => `<script src="/static/${name}"></script>`).join("\n")}
-</head><body><div id="preview-pane" class="preview-pane" style="width: 760px"></div></body></html>`;
+</head><body>
+<div class="nav-header" style="display:flex;justify-content:flex-end;padding:8px">
+  <button id="nav-network-btn" class="icon-btn nav-network-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="network-status-panel" aria-label="Network and logs (online)">
+    <span class="nav-network-state-dot" aria-hidden="true"></span>
+    <span class="nav-network-meter" aria-hidden="true"></span>
+  </button>
+</div>
+<div id="preview-pane" class="preview-pane" style="width: 760px"></div>
+</body></html>`;
 
 const TYPES = {
   ".css": "text/css",
@@ -94,52 +96,135 @@ const TYPES = {
   ".json": "application/json",
   ".woff2": "font/woff2",
 };
-// What the server saw: each request to /api/ with its client header, and each report body.
 const seen = { requests: [], reports: [] };
 
-/** The event log's answers for *client*: its job still running, and GitHub unreachable. */
-function answer(url) {
-  const client = url.searchParams.get("client") ?? "";
-  if (url.pathname === "/api/event-log/failures") {
+function logMeta(count) {
+  return {
+    schema_version: 1,
+    kinds: ["request", "job", "subprocess", "browser", "lifecycle"],
+    outcomes: ["ok", "failed", "timeout", "cancelled", "never_completed"],
+    edges_ms: [1.0, 10.0, 100.0, 500.0, 2000.0, 10000.0],
+    bytes: 2048,
+    records: count + 1,
+    skipped: 0,
+    spans: count + 1,
+    unfinished: 1,
+    started: "2026-11-19T21:41:00.000Z",
+    ended: "2026-11-19T21:41:30.000Z",
+    extent_ms: 30000.0,
+    pids: [7007],
+    continues: false,
+  };
+}
+
+function liveViewAnswer(url) {
+  const flatReports = seen.reports.flatMap((body) =>
+    body.reports.map((report, index) => ({
+      body,
+      report,
+      key: `7007@b${index}`,
+    })),
+  );
+  if (url.pathname === "/api/event-log/view/errors") {
     return {
-      state: "present",
-      since: url.searchParams.get("since"),
-      failures: 1,
-      causes: [
-        {
-          cause: "connect_timeout",
-          count: 1,
-          last: "2026-11-19T21:41:10.502Z",
-          message:
-            "GitHub could not be reached because the connection to api.github.com at 20.172.24.160 timed out",
-          addresses: ["20.172.24.160"],
-          examples: [
-            {
-              ts: "2026-11-19T21:41:10.502Z",
-              kind: "subprocess",
-              name: "gh api",
-              outcome: "timeout",
-              dur_ms: 15011.9,
-            },
-          ],
-        },
-      ],
+      view: "errors",
+      log: logMeta(flatReports.length),
+      failures: 0,
+      causes: [],
       probe: null,
+      unfinished: {
+        total: 1,
+        rows: [
+          {
+            type: "span",
+            key: "7007:1",
+            kind: "job",
+            name: "checkout._pull_job",
+            start_ms: 100.0,
+            dur_ms: null,
+            outcome: null,
+            state: "open",
+            client: flatReports[0]?.body.page ?? null,
+            pid: 7007,
+            span: 1,
+            parent: null,
+            attrs: {},
+            elapsed_ms: 61004.0,
+            children: 0,
+            below: 0,
+            matched: true,
+          },
+        ],
+      },
+      page_reports: {
+        count: flatReports.length,
+        examples: flatReports.map(({ body, report, key }) => ({
+          key,
+          name: `${report.type} ${report.name}`,
+          outcome: report.outcome ?? report.event ?? "open",
+          dur_ms: report.ms ?? 600,
+          path: body.path ?? "",
+          client: body.page ?? "",
+          ts: "2026-11-19T21:41:30.000Z",
+        })),
+      },
+      not_failures: {},
     };
   }
+  const rows = flatReports.map(({ body, report, key }, idx) => ({
+    type: "mark",
+    key,
+    kind: "browser",
+    name: `${report.type} ${report.name}`,
+    start_ms: 500 + idx * 100,
+    dur_ms: report.ms ?? null,
+    outcome: report.outcome ?? report.event ?? "open",
+    state: "mark",
+    client: body.page ?? null,
+    pid: 7007,
+    span: null,
+    parent: null,
+    attrs: { event: report.event ?? null, path: body.path ?? null },
+    elapsed_ms: report.ms ?? null,
+    children: 0,
+    below: 0,
+    matched: true,
+  }));
   return {
-    state: "present",
-    open: [{ kind: "job", name: "checkout._pull_job", age_ms: 61004, client: `${client}-3` }],
-    events: seen.reports
-      .filter((body) => body.page === client)
-      .flatMap((body) => body.reports)
-      .map((report) => ({
-        ...report,
-        kind: "browser",
-        name: `${report.type} ${report.name}`,
-        ts: "2026-11-19T21:41:30.000Z",
-      }))
-      .reverse(),
+    view: "timeline",
+    log: logMeta(rows.length),
+    query: { kind: [], outcome: [], name: null, client: null, cause: null, min_ms: null },
+    order: "newest",
+    parent: null,
+    total: rows.length,
+    offset: 0,
+    limit: 40,
+    max_limit: 1000,
+    has_more: false,
+    rows,
+  };
+}
+
+function healthAnswer() {
+  const hasLateWait = seen.reports.some((body) =>
+    body.reports.some((r) => r.type === "wait" && r.event === "open"),
+  );
+  return {
+    level: hasLateWait ? "degraded" : "online",
+    mode: "mirror",
+    connectivity: { state: "online", manual_offline: false, recovery_epoch: 1 },
+    subsystems: [],
+    activity: {
+      bucket_s: 1,
+      window_s: 30,
+      in_flight: {
+        upstream: hasLateWait ? 1 : 0,
+        local: 0,
+        names: hasLateWait ? ["diff-summary"] : [],
+      },
+      buckets: [[1, 0, 1, 2048, 256]],
+    },
+    event_log: { state: "ready", summary: "Recording activity events." },
   };
 }
 
@@ -165,9 +250,14 @@ function serve() {
         });
         return;
       }
-      if (url.pathname.startsWith("/api/event-log")) {
+      if (url.pathname === "/api/health") {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify(answer(url)));
+        response.end(JSON.stringify(healthAnswer()));
+        return;
+      }
+      if (url.pathname.startsWith("/api/event-log/view/")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(liveViewAnswer(url)));
         return;
       }
       response.writeHead(304);
@@ -194,6 +284,8 @@ function serve() {
       file = path.join(GITHUB, url.pathname.slice(8));
     } else if (url.pathname.startsWith("/diff/")) {
       file = path.join(DIFF, url.pathname.slice(6));
+    } else if (url.pathname.startsWith("/event-log/")) {
+      file = path.join(EVENT_LOG, url.pathname.slice(11));
     } else if (KPRESS && url.pathname.startsWith("/kpress/")) {
       file = path.join(KPRESS, url.pathname.slice(8));
     }
@@ -209,13 +301,22 @@ function serve() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-// In the page: the recorded record, mounted on Conversation, whose comparison read never
-// answers. The SDK is the production one; the reporter is loaded when the page asks for it.
 const MOUNT = `(async () => {
   const recorded = await (await fetch("/fixtures.json")).json();
   const page = await import("/github/pull-page.js");
   const body = structuredClone(recorded.current.body);
   body.comparison_route = "/never-answers";
+  // Mount the production Cloud Status control with the real event-log minibrowser loader.
+  window.MetabrowserNetworkStatus?.dispose?.();
+  window.__networkStatus = window.MetabrowserHealthStatus.mountNetworkStatusControl({
+    loadEventLogPlugin: async () => {
+      const mod = await import("/event-log/event-log-views.js");
+      return {
+        mountLiveMinibrowser: (slot, opts) =>
+          mod.createLiveMinibrowser(slot, opts, window.metabrowser),
+      };
+    },
+  });
   const sdk = Object.create(window.metabrowser);
   Object.assign(sdk, {
     perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
@@ -249,69 +350,19 @@ const MOUNT = `(async () => {
 })()`;
 
 const READ = `(() => {
-  const late = document.querySelector(".github-pull-summary-late");
-  const button = late?.querySelector(".github-pull-details-toggle") ?? null;
-  const panel = document.querySelector(".event-log-details");
-  const box = (node) => node ? node.getBoundingClientRect() : null;
+  const pane = document.getElementById("preview-pane");
+  const panel = document.getElementById("network-status-panel");
   return {
-    late: late?.textContent ?? null,
-    lateRole: late?.getAttribute("role") ?? null,
-    lateShown: Boolean(late && box(late).height > 0),
-    button: button ? { text: button.textContent, expanded: button.getAttribute("aria-expanded"), controls: button.getAttribute("aria-controls"), focused: document.activeElement === button, tabIndex: button.tabIndex } : null,
-    panel: panel ? {
-      id: panel.id,
-      role: panel.getAttribute("role"),
-      label: panel.getAttribute("aria-label"),
-      lastInHeader: panel.parentElement?.lastElementChild === panel && panel.parentElement.classList.contains("github-pull-header"),
-      headings: [...panel.querySelectorAll(".event-log-details-heading")].map((node) => node.textContent),
-      items: [...panel.querySelectorAll(".event-log-details-items li")].map((node) => node.textContent),
-      links: [...panel.querySelectorAll("a")].map((node) => [node.textContent, node.getAttribute("href"), node.target, node.rel]),
-      note: panel.querySelector(".event-log-details-note")?.textContent ?? null,
-      shown: box(panel).height > 0,
-    } : null,
+    headerText: pane.querySelector(".github-pull-header")?.textContent ?? "",
+    hasLateBanner: Boolean(pane.querySelector(".github-pull-summary-late")),
+    hasInlineDetailsToggle: Boolean(pane.querySelector(".github-pull-details-toggle")),
+    hasInlineDetailsPanel: Boolean(pane.querySelector(".event-log-details")),
+    hasPendingPlaceholder: Boolean(pane.querySelector(".github-pull-summary-pending")),
+    popoverOpen: Boolean(panel && !panel.hidden),
+    popoverText: panel && !panel.hidden ? panel.textContent : "",
     page: window.metabrowser.eventReports?.page ?? null,
   };
 })()`;
-
-// The panel's colors are the design tokens': its rule's color is what --border resolves to.
-const TOKENS = `(() => {
-  const panel = document.querySelector(".event-log-details");
-  const probe = document.createElement("span");
-  probe.style.color = "var(--border)";
-  document.body.append(probe);
-  const border = getComputedStyle(probe).color;
-  probe.style.color = "var(--link)";
-  const link = getComputedStyle(probe).color;
-  probe.remove();
-  return {
-    rule: getComputedStyle(panel).borderLeftColor,
-    border,
-    link: getComputedStyle(panel.querySelector("a")).color,
-    linkToken: link,
-  };
-})()`;
-
-/** Wait for *expression*, at most *ms*; whether it came true, so a check can say what was there. */
-async function waitFor(chrome, expression, ms = 10000) {
-  try {
-    await chrome.waitFor(expression, ms);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function key(chrome, name, code, keyCode) {
-  for (const type of ["keyDown", "keyUp"]) {
-    await chrome.send("Input.dispatchKeyEvent", {
-      type,
-      key: name,
-      code,
-      windowsVirtualKeyCode: keyCode,
-      ...(type === "keyDown" && name === "Enter" ? { text: "\r" } : {}),
-    });
-  }
-}
 
 const profiles = process.env.CHROME_PROFILES;
 if (!process.env.CHROME_BIN || !profiles) {
@@ -324,127 +375,67 @@ step("launched");
 try {
   await chrome.send("Page.enable");
   await chrome.send("Page.navigate", { url: `${base}/pull/7` });
-  await chrome.waitFor("Boolean(window.metabrowser?.registerView)");
+  await chrome.waitFor(
+    "Boolean(window.metabrowser?.registerView && window.MetabrowserHealthStatus)",
+  );
   const number = await chrome.evaluate(MOUNT);
   step("mounted");
-  // Before the late threshold the placeholder pulses, and nothing is reported.
-  const early = await chrome.evaluate(READ);
-  check("before the threshold, no late line", early.late === null, early);
-  await chrome.waitFor(`Boolean(document.querySelector(".github-pull-summary-late"))`, 10000);
-  step("late");
-  const late = await chrome.evaluate(READ);
-  check(
-    "the late line says how long",
-    /^The summary of changes has not arrived after \d+ s\. Details$/.test(late.late ?? ""),
-    late.late,
-  );
-  check("the late line is a status and shown", late.lateRole === "status" && late.lateShown, late);
-  check(
-    "Details is a closed button for the panel",
-    late.button?.expanded === "false" &&
-      late.button.controls === `github-pull-details-${number}` &&
-      late.button.tabIndex === 0,
-    late.button,
-  );
-  // The keyboard reaches Details: Tab, from the top of the page, lands on it.
-  await chrome.evaluate("document.activeElement?.blur()");
-  let tabs = 0;
-  let reached = await chrome.evaluate(READ);
-  while (!reached.button?.focused && tabs < 80) {
-    await key(chrome, "Tab", "Tab", 9);
-    tabs += 1;
-    reached = await chrome.evaluate(READ);
-  }
-  check("Tab reaches Details", reached.button?.focused === true, { tabs, button: reached.button });
-  const ring = await chrome.evaluate(
-    `getComputedStyle(document.querySelector(".github-pull-details-toggle"), ":focus-visible") && document.querySelector(".github-pull-details-toggle").matches(":focus-visible")`,
-  );
-  check("the keyboard's focus is visible on it", ring === true);
-  // Enter opens the panel, which reads this page's records and the failures.
-  await key(chrome, "Enter", "Enter", 13);
-  await waitFor(chrome, `Boolean(document.querySelector(".event-log-details-part"))`);
-  step("details open");
-  const open = await chrome.evaluate(READ);
-  check("Enter opens Details", open.button?.expanded === "true", open.button);
-  check(
-    "the panel is a labelled region, the header's last row",
-    open.panel?.role === "region" &&
-      open.panel.label === "Event log details" &&
-      open.panel.id === `github-pull-details-${number}` &&
-      open.panel.lastInHeader &&
-      open.panel.shown,
-    open.panel,
-  );
-  check(
-    "it shows the job still running under this page's request",
-    open.panel?.headings[0] === "Still running" &&
-      open.panel.items[0] === "checkout._pull_job · for 61.0 s",
-    open.panel,
-  );
-  check(
-    "and the failures by cause, with the address",
-    open.panel?.headings.includes("connect timeout: 1 in the window") &&
-      open.panel.items.includes("Addresses: 20.172.24.160"),
-    open.panel,
-  );
-  check(
-    "and the page's own late wait",
-    open.panel?.headings.includes("This page’s slow or unfinished work") &&
-      open.panel.items.some((item) =>
-        item.startsWith("wait githubPull:diffSummary · still running"),
-      ),
-    open.panel,
-  );
-  check(
-    "with the records as JSON, in a new tab",
-    open.panel?.links.length === 2 &&
-      open.panel.links.every(
-        ([, href, target, rel]) =>
-          href.startsWith("/api/event-log") && target === "_blank" && rel === "noopener",
-      ) &&
-      open.panel.links[1][1] === `/api/event-log?client=${open.page}&limit=200`,
-    open.panel?.links,
-  );
-  const tokens = open.panel === null ? null : await chrome.evaluate(TOKENS);
-  check(
-    "the panel's rule is the --border token",
-    tokens !== null && tokens.rule === tokens.border,
-    tokens,
-  );
-  check(
-    "its links are the --link token",
-    tokens !== null && tokens.link === tokens.linkToken,
-    tokens,
-  );
-  // Enter again closes it, and focus stays on Details.
-  await key(chrome, "Enter", "Enter", 13);
-  const closed = await chrome.evaluate(READ);
-  check(
-    "Enter closes Details",
-    closed.button?.expanded === "false" && closed.panel === null && closed.button.focused,
-    closed,
-  );
-  // The page's requests carried its ID; the reports were the JSON the guard requires.
-  const page = closed.page;
-  const tagged = seen.requests.filter(
-    (request) => request.path.startsWith("/api/event-log") && request.method === "GET",
-  );
-  check(
-    "the Details' reads carry the page's request IDs",
-    tagged.length === 2 && tagged.every((request) => request.client?.startsWith(`${page}-`)),
-    tagged,
-  );
-  await chrome.waitFor(`true`);
+
+  // Wait past LATE_MS until `wait open githubPull:diffSummary` arrives at /api/event-log/client.
+  const openDeadline = Date.now() + 10000;
   const reported = () =>
     seen.reports.flatMap((body) =>
       body.reports.map((report) =>
         `${report.type} ${report.event} ${report.name} ${report.outcome ?? ""}`.trim(),
       ),
     );
+  while (!reported().includes("wait open githubPull:diffSummary") && Date.now() < openDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  step("wait reported");
+
+  // (a) Past the late threshold: NO inline late banner and NO inline Details toggle or panel.
+  const late = await chrome.evaluate(READ);
   check(
     "the wait was reported open at the threshold",
     reported().includes("wait open githubPull:diffSummary"),
     reported(),
+  );
+  check(
+    "no inline late banner appears on the pull request page",
+    !late.hasLateBanner && !late.headerText.includes("has not arrived after"),
+    late,
+  );
+  check(
+    "no inline Details toggle or panel appears on the pull request page",
+    !late.hasInlineDetailsToggle && !late.hasInlineDetailsPanel,
+    late,
+  );
+  check("the calm pending placeholder stays in place", late.hasPendingPlaceholder, late);
+
+  // (d) Opening #nav-network-btn surfaces the live wait inside #network-status-panel.
+  await chrome.evaluate(`document.getElementById("nav-network-btn").click()`);
+  await chrome.waitFor(
+    `(() => { const p = document.getElementById("network-status-panel"); return Boolean(p && !p.hidden && p.textContent.includes("githubPull:diffSummary")); })()`,
+    10000,
+  );
+  step("popover surfaced wait");
+  const withPopover = await chrome.evaluate(READ);
+  check(
+    "Cloud Status popover opens and surfaces the live githubPull:diffSummary wait",
+    withPopover.popoverOpen && withPopover.popoverText.includes("githubPull:diffSummary"),
+    withPopover.popoverText.slice(0, 300),
+  );
+
+  // (b) Every /api/event-log/view/* GET carries X-Metabrowser-Client; report POSTs are JSON.
+  const page = withPopover.page;
+  const tagged = seen.requests.filter(
+    (request) => request.path.startsWith("/api/event-log/view/") && request.method === "GET",
+  );
+  check(
+    "event-log minibrowser reads carry the page's X-Metabrowser-Client request IDs",
+    tagged.length >= 1 && tagged.every((request) => request.client?.startsWith(`${page}-`)),
+    tagged,
   );
   check(
     "each report was a same-origin JSON POST",
@@ -458,12 +449,8 @@ try {
       ),
     seen.requests.filter((request) => request.path === SETTINGS.route),
   );
-  // Unloading the page ends the wait as never completed, and the report leaves with it. A
-  // reload unloads it. Navigated to another page instead, headless Chrome kept it in the
-  // back/forward cache, its summary's request pending and all (pagehide's `persisted` was
-  // true, 2026-11-19), and a kept page is not left: it only sends what it has queued
-  // (event-reports.js; A9 of review A on #629, which tests/dom/event-reports-session.js
-  // holds without a browser).
+
+  // (c) Unloading the page delivers the wait's never_completed keepalive report.
   const before = seen.reports.length;
   const ended = () =>
     seen.reports

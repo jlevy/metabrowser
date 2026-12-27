@@ -376,7 +376,7 @@ def test_initial_inventory_upserts_do_not_flash_until_completion() -> None:
     assert "applyCellPatch(op.entry, inventoryChangeHighlightingActive)" in change_block
 
     source_start = js.index("function _createInventoryEventSource()")
-    source_block = js[source_start : source_start + 5000]
+    source_block = js[source_start : js.index("function startInventoryEventStream()", source_start)]
     snapshot_listener = source_block[
         source_block.index('addEventListener("fs.snapshot"') : source_block.index(
             'addEventListener("fs.change"'
@@ -473,9 +473,9 @@ def test_index_progress_polling_uses_lightweight_progress_endpoint() -> None:
     fn_start = js.index("function refreshIndexProgress(force)")
     fn_block = js[fn_start : fn_start + 2000]
     assert 'fetch("/api/index/progress"' in fn_block
-    assert 'cache: "no-store"' in fn_block
-    assert '"If-None-Match"' not in fn_block
-    assert "indexProgressEtag" not in js
+    assert 'cache: "no-cache"' in fn_block
+    assert '"If-None-Match"' in fn_block
+    assert "indexProgressEtag" in fn_block
     assert "resp.status === 304" in fn_block
 
 

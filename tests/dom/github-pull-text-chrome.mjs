@@ -125,18 +125,32 @@ const MEASURE = `async (texts, document_html) => {
   const round = (value) => Math.round(value * 100) / 100;
   const read = (scope) => {
     const rows = [];
-    for (const heading of scope.querySelectorAll(".kpress-prose > :is(h1, h2, h3)")) {
+    for (const heading of scope.querySelectorAll(".kpress-prose > :is(h1, h2, h3, h4)")) {
       const before = heading.previousElementSibling;
       // A heading that opens a text: the box before it is the card head.
       const above = before ?? heading.closest(".github-pull-text")?.previousElementSibling;
       const after = heading.nextElementSibling;
       const box = heading.getBoundingClientRect();
       rows.push({
+        part: heading.closest("[data-part]")?.getAttribute("data-part") ?? "document",
         level: heading.tagName.toLowerCase(),
         after: before ? before.tagName.toLowerCase() : "opening",
         above: above ? round(box.top - above.getBoundingClientRect().bottom) : null,
         below: after ? round(after.getBoundingClientRect().top - box.bottom) : null,
-        next: after ? after.tagName.toLowerCase() : null,
+        next: after ? (after.classList.contains("kpress-table-wrap") ? "table" : after.tagName.toLowerCase()) : null,
+      });
+    }
+    return rows;
+  };
+  const readTables = (scope) => {
+    const rows = [];
+    for (const wrap of scope.querySelectorAll(".kpress-prose .kpress-table-wrap")) {
+      const cs = getComputedStyle(wrap);
+      rows.push({
+        nested: wrap.parentElement !== wrap.closest(".kpress-prose"),
+        prevTag: wrap.previousElementSibling?.tagName.toLowerCase() ?? null,
+        marginTop: round(parseFloat(cs.marginTop)),
+        marginBottom: round(parseFloat(cs.marginBottom)),
       });
     }
     return rows;
@@ -182,8 +196,13 @@ const MEASURE = `async (texts, document_html) => {
   };
   const wide = await sides(900);
   const narrow = await sides(320);
+  const tableCard = cards.find((card) => card.querySelector('[data-part="issue_comment/3"]'));
   return {
-    text: cards.flatMap((card) => read(card)),
+    text: cards
+      .filter((card) => card !== tableCard)
+      .flatMap((card) => read(card)),
+    tableHeadings: tableCard ? read(tableCard) : [],
+    tables: tableCard ? readTables(tableCard) : [],
     document: read(article),
     token: length(rootStyle.getPropertyValue("--boxed-prose-padding-inline")),
     paneInset: length(rootStyle.getPropertyValue("--pane-header-padding-x")),
@@ -290,6 +309,39 @@ try {
     }
     check(`the pane does not overflow at ${where}`, at.paneSpill <= 0, `${at.paneSpill} px`);
   }
+  // Heading+table proximity and compact block vertical rhythm (mb-tysg): tables never keep
+  // KPress's 2rem (32px) margins inside comments, headings sit nearer their following table
+  // than what precedes them (h2, h3, h4), and nested blockquote tables trim outer margins.
+  check(
+    "table comment holds headings followed by tables",
+    measured.tableHeadings.length >= 3 &&
+      measured.tableHeadings.every((row) => row.next === "table"),
+    JSON.stringify(measured.tableHeadings),
+  );
+  for (const row of measured.tableHeadings) {
+    check(
+      `table heading ${row.level} sits nearer its table than what precedes it`,
+      row.above !== null &&
+        row.below !== null &&
+        row.above + 0.01 >= row.below &&
+        row.below <= 16.5,
+      `${row.above} px above, ${row.below} px below`,
+    );
+  }
+  const betweenParas = measured.tables.find((t) => !t.nested && t.prevTag === "p");
+  check(
+    "table between paragraphs uses compact 1rem (16px) vertical margins instead of 2rem (32px)",
+    betweenParas !== undefined &&
+      betweenParas.marginTop <= 16.5 &&
+      betweenParas.marginBottom <= 16.5,
+    JSON.stringify(betweenParas),
+  );
+  const nestedTable = measured.tables.find((t) => t.nested);
+  check(
+    "table nested inside a blockquote trims its outer margins",
+    nestedTable !== undefined && nestedTable.marginTop === 0 && nestedTable.marginBottom === 0,
+    JSON.stringify(nestedTable),
+  );
 } finally {
   await chrome?.close();
   server.close();

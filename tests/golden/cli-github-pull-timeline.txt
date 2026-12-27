@@ -21,29 +21,73 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-## GitHub reports 1,000 of 5,000 GraphQL points left, under the quarter automatic work leaves to the reader. The page's own ask for the timeline waits: nothing is asked of GitHub, and the answer says to ask again in a minute, which the page does for as long as the budget refuses.
-# metab api /api/plugin/github/pull-timeline -C https://github.com/octo/demo/pull/7 --data timeline.json
+## Cache-only GET reads strictly from disk with zero gh calls before any refresh.
+# metab api '/api/plugin/github/pull-timeline?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
-api: /api/plugin/github/pull-timeline
+api: /api/plugin/github/pull-timeline?number=7
 status: 200
 {
   "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "state": "unavailable",
   "events": [],
-  "retryable": true,
-  "retry_after_s": 60
+  "refreshing": false,
+  "hold": null,
+  "last_refresh": null
 }
 --- stderr ---
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-## With the budget above the floor again, it is read.
-# metab api /api/plugin/github/pull-timeline -C https://github.com/octo/demo/pull/7 --data timeline.json
+## GitHub reports 1,000 of 5,000 GraphQL points left, under the quarter automatic work leaves to the reader. The page's own ask for the timeline waits: nothing is asked of GitHub, and the answer says to ask again in a minute, which the page does for as long as the budget refuses.
+# metab api /api/plugin/github/pull-timeline-refresh -C https://github.com/octo/demo/pull/7 --data timeline.json
 exit: 0
 --- stdout ---
-api: /api/plugin/github/pull-timeline
+api: /api/plugin/github/pull-timeline-refresh
+status: 200
+{
+  "refresh": "not_due",
+  "timeline": {
+    "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
+    "state": "unavailable",
+    "events": [],
+    "refreshing": false,
+    "hold": {
+      "reason": "below_floor",
+      "until": "<RESET_AT>",
+      "retry_after_s": 60
+    },
+    "last_refresh": null,
+    "retryable": true,
+    "retry_after_s": 60
+  },
+  "status_route": "/api/plugin/github/pull-timeline?number=7&record_revision=dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98"
+}
+--- stderr ---
+selection: pull-request
+pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
+pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
+--- gh ---
+## With the budget above the floor again, the coordinator reads it.
+# metab api /api/plugin/github/pull-timeline-refresh -C https://github.com/octo/demo/pull/7 --data timeline.json
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pull-timeline-refresh
+status: 202
+{
+  "refresh": "started",
+  "timeline": {
+    "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
+    "state": "unavailable",
+    "events": [],
+    "refreshing": true,
+    "hold": null,
+    "last_refresh": null
+  },
+  "status_route": "/api/plugin/github/pull-timeline?number=7&record_revision=dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98"
+}
+after: /api/plugin/github/pull-timeline?number=7&record_revision=dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98
 status: 200
 {
   "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
@@ -69,7 +113,15 @@ status: 200
       "kind": "review",
       "id": "3274109685"
     }
-  ]
+  ],
+  "refreshing": false,
+  "hold": null,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  }
 }
 --- stderr ---
 selection: pull-request
@@ -77,10 +129,10 @@ pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
 gh api graphql timeline number=7 cursor=start
-# metab api /api/plugin/github/pull-timeline -C https://github.com/octo/demo/pull/7 --data timeline.json
+# metab api '/api/plugin/github/pull-timeline?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
-api: /api/plugin/github/pull-timeline
+api: /api/plugin/github/pull-timeline?number=7
 status: 200
 {
   "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
@@ -106,7 +158,15 @@ status: 200
       "kind": "review",
       "id": "3274109685"
     }
-  ]
+  ],
+  "refreshing": false,
+  "hold": null,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  }
 }
 --- stderr ---
 selection: pull-request

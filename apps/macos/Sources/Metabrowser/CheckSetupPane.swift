@@ -245,7 +245,7 @@ struct CheckSetupView: View {
     }
 
     static func attention(_ report: DoctorReport) -> String? {
-        let rows = report.rows.filter { $0.state != .ok }
+        let rows = report.attentionRows
         guard !rows.isEmpty else { return nil }
         return "Needs a look: " + rows.map { "\($0.title) (\($0.state.label))" }.joined(separator: ", ") + "."
     }
@@ -316,6 +316,7 @@ private extension DoctorReport.State {
     var color: Color {
         switch self {
         case .ok: .green
+        case .info: .secondary
         case .warning: .orange
         case .problem: .red
         case .other: .secondary
@@ -325,6 +326,7 @@ private extension DoctorReport.State {
     var image: Image {
         switch self {
         case .ok: Image(systemName: "checkmark.circle.fill")
+        case .info: Image(systemName: "info.circle")
         case .warning: Image(systemName: "exclamationmark.triangle.fill")
         case .problem: Image(systemName: "xmark.octagon.fill")
         case .other: Image(systemName: "questionmark.circle")

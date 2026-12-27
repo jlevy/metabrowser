@@ -66,6 +66,7 @@
 // tests/dom/github-stack-page-session.js runs the pure parts and the controller here from
 // the command line.
 
+import { comparisonKey, documentComparisons } from "./comparison-prefetch.js";
 import { refreshFailureText } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import { GUIDE_DOCUMENT_HOLD_MS, guideAsks, guideReads } from "./guide-reads.js";
@@ -440,9 +441,11 @@ export function refreshAsks(envelope, asks, now) {
 
 /**
  * A member's ask once the server answered it: taken when it started or joined a fetch
- * (202), and otherwise to be sent again after `ASK_BACKOFF_MS`, longer each time. *status*
- * is null for an ask that did not reach the server; *reads* is how many reads of the stack
- * the page had sent when the answer came.
+ * (202), and otherwise to be sent again after `ASK_BACKOFF_MS`, longer each time, up to
+ * `ASK_BACKOFF_MS.length` retries before settling to `"failed"` so persistent failures
+ * surface Retry instead of looping indefinitely. *status* is null for an ask that did not
+ * reach the server; *reads* is how many reads of the stack the page had sent when the
+ * answer came.
  *
  * @param {MemberAsk} ask
  * @param {number | null} status
@@ -454,7 +457,10 @@ export function askAnswered(ask, status, now, reads) {
   if (status === 202) {
     return { ...ask, phase: "accepted", after: reads, checked: false };
   }
-  const wait = ASK_BACKOFF_MS[Math.min(ask.tries, ASK_BACKOFF_MS.length - 1)];
+  if (ask.tries >= ASK_BACKOFF_MS.length) {
+    return { ...ask, phase: "failed", tries: ask.tries + 1, due: 0 };
+  }
+  const wait = ASK_BACKOFF_MS[ask.tries];
   return { ...ask, phase: "waiting", tries: ask.tries + 1, due: now + wait };
 }
 
@@ -581,31 +587,38 @@ export function absentText(reason) {
 /**
  * The poll's next delay, or null for none: a page out of sight reads nothing, as a pull
  * request's does, and reads again when it comes back. In sight it reads soon while a
- * member's fetch is asked for or running, and otherwise at the top member's probe
- * interval.
+ * member's fetch is asked for or running, backs off exponentially up to `SLOW_POLL_MS`
+ * across consecutive read errors, and otherwise reads at the top member's probe interval.
  *
  * @param {StackEnvelope | null} envelope
  * @param {boolean} visible
  * @param {boolean} [busy] Whether an ask is in flight or a member's fetch runs.
+ * @param {number} [consecutiveErrors] Consecutive failed stack reads.
  * @returns {number | null}
  */
-export function pollDelay(envelope, visible, busy = false) {
+export function pollDelay(envelope, visible, busy = false, consecutiveErrors = 0) {
   if (!visible) {
     return null;
   }
-  if (envelope === null || busy || envelope.members.some((member) => member.fetching === true)) {
-    return FAST_POLL_MS;
+  const baseDelay =
+    envelope === null || busy || envelope.members.some((member) => member.fetching === true)
+      ? FAST_POLL_MS
+      : envelope.probe === null
+        ? SLOW_POLL_MS
+        : envelope.probe.every_s * 1000;
+  if (consecutiveErrors > 0) {
+    return Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveErrors));
   }
-  return envelope.probe === null ? SLOW_POLL_MS : envelope.probe.every_s * 1000;
+  return baseDelay;
 }
 
 /**
  * A boxed notice about the stack: a failed read, a comparison it offers, the stack
- * moving or ceasing to be one comparison while one stays drawn, members its top lacks, or
- * members it could not fetch. `take` shows the new comparison; `retry` asks again for the
- * members named.
+ * moving or ceasing to be one comparison while one stays drawn, members its top lacks,
+ * members it could not fetch, or an offline cold load with nothing drawn yet. `take` shows
+ * the new comparison; `retry` asks again for the members named.
  *
- * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed", text: string, severity: "error" | "warning" | null, action: "take" | "earlier" | "retry" | null, pulls?: number[]}} StackNotice
+ * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed" | "offline", text: string, severity: "error" | "warning" | null, action: "take" | "earlier" | "retry" | null, pulls?: number[]}} StackNotice
  */
 
 /**
@@ -1116,6 +1129,14 @@ export function bodyPlan(body, envelope, tab, failed, active = true) {
       (envelope === null ||
         (envelope.state === "pending" &&
           envelope.pending.some((number) => !failed.includes(number))));
+    if (!active && notices.length === 0 && (envelope === null || envelope.state === "pending")) {
+      notices.push({
+        kind: "offline",
+        text: "Offline. Stack changes cannot be fetched until you reconnect.",
+        severity: "warning",
+        action: null,
+      });
+    }
     return {
       action: { do: "notice", notices, pending },
       body: { ...body, shown: "", ready: false },
@@ -1167,6 +1188,7 @@ export function bodyMounted(body, key) {
  *   cancel(handle: unknown): void,
  *   now(): number,
  *   isVisible(): boolean,
+ *   isOnline?(): boolean,
  *   since(): string | null,
  *   render(model: StackModel): void,
  * }} StackDependencies
@@ -1184,6 +1206,7 @@ export function bodyMounted(body, key) {
  */
 export function createStackController(deps, options) {
   const requests = deps.requests ?? browserRequests;
+  const online = () => deps.isOnline?.() !== false;
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
   /** @type {StackEnvelope | null} */
   let envelope = null;
@@ -1191,6 +1214,7 @@ export function createStackController(deps, options) {
   let answeredSince = null;
   /** @type {string | null} */
   let error = null;
+  let consecutiveReadErrors = 0;
   /** @type {string | null} */
   let etag = null;
   /** The exact request route (including `since`) that `etag` and `envelope` belong to.
@@ -1226,6 +1250,7 @@ export function createStackController(deps, options) {
   }
 
   function schedulePoll() {
+    cancelTimer();
     const delay = nextDelay();
     if (delay !== null && !disposed) {
       timer = deps.schedule(() => {
@@ -1289,10 +1314,25 @@ export function createStackController(deps, options) {
     if (disposed || asked === undefined || asked.phase !== "asking") {
       return;
     }
-    asks.set(due.key, askAnswered(asked, status, deps.now(), reads));
+    const settled = askAnswered(asked, status, deps.now(), reads);
+    asks.set(due.key, settled);
+    if (settled.phase === "failed") {
+      const failed = failedMembers(envelope, asks);
+      const serialized = JSON.stringify(failed);
+      if (serialized !== failedShown) {
+        failedShown = serialized;
+        deps.render({ envelope, error, failed, since: answeredSince });
+      }
+      if (activeRead === null) {
+        schedulePoll();
+      }
+    }
   }
 
   function askWhatIsDue() {
+    if (!online()) {
+      return;
+    }
     for (const due of refreshAsks(envelope, asks, deps.now())) {
       void ask(due);
     }
@@ -1309,19 +1349,19 @@ export function createStackController(deps, options) {
 
   /**
    * The next delay: the poll's, or sooner when a refused ask is due before it. An absent
-   * stack sends no ask (`refreshAsks`), so its waiting asks set no delay.
+   * stack or an offline browser sends no ask (`askWhatIsDue`), so waiting asks set no delay.
    */
   function nextDelay() {
-    const sends = envelope !== null && envelope.state !== "absent";
+    const sends = online() && envelope !== null && envelope.state !== "absent";
     let busy = false;
-    let delay = pollDelay(envelope, deps.isVisible(), false);
+    let delay = pollDelay(envelope, deps.isVisible(), false, consecutiveReadErrors);
     for (const ask of asks.values()) {
       busy ||= ask.phase === "asking" || ask.phase === "accepted";
       if (sends && delay !== null && ask.phase === "waiting") {
         delay = Math.min(delay, Math.max(0, ask.due - deps.now()));
       }
     }
-    return busy ? pollDelay(envelope, deps.isVisible(), true) : delay;
+    return busy ? pollDelay(envelope, deps.isVisible(), true, consecutiveReadErrors) : delay;
   }
 
   async function poll() {
@@ -1354,10 +1394,12 @@ export function createStackController(deps, options) {
         etag = response.etag;
         etagRoute = route;
         error = null;
+        consecutiveReadErrors = 0;
         changed = true;
         answered = true;
       } else if (response.status === 304) {
         answered = true;
+        consecutiveReadErrors = 0;
         if (answeredSince !== since) {
           answeredSince = since;
           changed = true;
@@ -1367,15 +1409,19 @@ export function createStackController(deps, options) {
           error = null;
           changed = true;
         }
-      } else if (error === null) {
-        // The route's own `error` is for `metab --api`, never the page's sentence.
-        error = UNREADABLE;
-        changed = true;
+      } else {
+        consecutiveReadErrors += 1;
+        if (error === null) {
+          // The route's own `error` is for `metab --api`, never the page's sentence.
+          error = UNREADABLE;
+          changed = true;
+        }
       }
     } catch {
       if (disposed || read !== reads) {
         return;
       }
+      consecutiveReadErrors += 1;
       if (error === null) {
         error = UNREADABLE;
         changed = true;
@@ -1492,6 +1538,7 @@ export function createStackController(deps, options) {
               etag = response.etag;
               etagRoute = route;
               error = null;
+              consecutiveReadErrors = 0;
               const { failed } = finishRead(read, true);
               applied = true;
               return { envelope, error, failed, since: answeredSince };
@@ -1524,12 +1571,38 @@ export function createStackController(deps, options) {
     );
   }
 
+  /** The browser's network came or went: online resets backoff/asks and polls; offline stops waiting-ask wakeups. */
+  function onConnectivityChange() {
+    if (disposed) {
+      return Promise.resolve();
+    }
+    if (online()) {
+      consecutiveReadErrors = 0;
+      for (const [key, ask] of asks) {
+        if (ask.phase === "waiting" || ask.phase === "failed") {
+          asks.delete(key);
+        }
+      }
+      if (failedShown !== "[]") {
+        failedShown = "[]";
+        deps.render({ envelope, error, failed: [], since: answeredSince });
+      }
+      return start();
+    }
+    if (activeRead === null) {
+      schedulePoll();
+    }
+    return Promise.resolve();
+  }
+
   return Object.freeze({
     start,
     probe,
     reading: () => activeRead !== null,
+    onConnectivityChange,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
+      consecutiveReadErrors = 0;
       for (const [key, ask] of asks) {
         if (ask.phase === "failed") {
           asks.delete(key);
@@ -2503,7 +2576,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /** Each notice keeps its node while it exists.
-   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice, detailsReading: AbortController | null, detailsPanel: HTMLElement | null, detailsToggle: HTMLElement | null, detailsPanelId: string | null}} NoticeRow
+   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice}} NoticeRow
    * @type {Map<string, NoticeRow>}
    */
   const headerNotices = new Map();
@@ -2536,71 +2609,38 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
-  let stackDetailsSeq = 0;
-
-  /** @param {NoticeRow} held @param {boolean} [restoreFocus] */
-  function closeNoticeDetails(held, restoreFocus = false) {
-    const focusedInside = held.detailsPanel?.contains(document.activeElement) === true;
-    if (held.detailsReading !== null) {
-      held.detailsReading.abort();
-      held.detailsReading = null;
-    }
-    if (held.detailsPanel !== null) {
-      held.detailsPanel.remove();
-      held.detailsPanel = null;
-    }
-    held.detailsPanelId = null;
-    if (held.detailsToggle !== null) {
-      held.detailsToggle.setAttribute("aria-expanded", "false");
-      held.detailsToggle.removeAttribute("aria-controls");
-      if (restoreFocus && focusedInside) {
-        held.detailsToggle.focus?.({ preventScroll: true });
-      }
-    }
-  }
-
-  /** @param {NoticeRow} held @param {HTMLElement} button */
-  function openNoticeDetails(held, button) {
-    const reading = new AbortController();
-    const panelId = `stack-notice-details-${++stackDetailsSeq}`;
-    const panel = h("div", { class: "event-log-details", id: panelId }, [
-      mb.createLoadingProgress("missing", "Reading the event log"),
-    ]);
-    held.detailsReading = reading;
-    held.detailsPanel = panel;
-    held.detailsPanelId = panelId;
-    button.setAttribute("aria-expanded", "true");
-    button.setAttribute("aria-controls", panelId);
-    held.row.append(panel);
-    const ready =
-      typeof mb.ensureAsset === "function"
-        ? Promise.resolve(mb.ensureAsset("event-reports"))
-        : Promise.resolve();
-    ready
-      .then(() => {
-        if (reading.signal.aborted) {
-          return;
-        }
-        const reports = mb.eventReports;
-        if (reports === undefined) {
-          panel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log is not available here."]),
-          );
-          return;
-        }
-        const query =
-          typeof mb.failureDetailsQuery === "function"
-            ? mb.failureDetailsQuery(null)
-            : { client: reports.page, since: null, until: null };
-        return reports.showDetails(panel, query, { signal: reading.signal });
-      })
-      .catch(() => {
-        if (!reading.signal.aborted) {
-          panel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log could not be read."]),
-          );
-        }
+  /**
+   * Build one notice frame through `mb.renderInlineNotice` when available, falling back to
+   * identical `.notice-row` + `.notice` markup in minimal harnesses.
+   *
+   * @param {StackNotice["severity"]} severity
+   * @returns {{row: HTMLElement, message: HTMLElement, copy: HTMLElement}}
+   */
+  function createNoticeFrame(severity) {
+    const copy = h("span");
+    if (typeof mb.renderInlineNotice === "function") {
+      const row = mb.renderInlineNotice({
+        severity: severity ?? "neutral",
+        text: "",
+        doc: document,
       });
+      row.classList.add("github-pull-stack-notice-row");
+      const message = /** @type {HTMLElement} */ (row.firstElementChild);
+      message.classList.add("github-pull-notice");
+      if (severity !== "error") {
+        // Non-error notices announce through the shared live region (`announceNotices`).
+        message.removeAttribute("role");
+      }
+      message.replaceChildren(copy);
+      return { row, message, copy };
+    }
+    const message = h("div", {
+      class: "notice github-pull-notice",
+      ...(severity === "error" ? { role: "alert" } : {}),
+    });
+    message.append(copy);
+    const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
+    return { row, message, copy };
   }
 
   /** Box each condition with its own remedy. Keep the separate progress shape in place
@@ -2612,35 +2652,21 @@ export function mountStackPage(container, ctx, mb) {
    */
   function paintNotices(parent, notices, kept, progress) {
     const kinds = new Set(notices.map((notice) => notice.kind));
-    for (const [kind, held] of [...kept.entries()]) {
+    for (const kind of [...kept.keys()]) {
       if (!kinds.has(/** @type {StackNotice["kind"]} */ (kind))) {
-        closeNoticeDetails(held);
         kept.delete(kind);
       }
     }
     for (const notice of notices) {
       let held = kept.get(notice.kind);
       if (held === undefined || held.notice.severity !== notice.severity) {
-        if (held !== undefined) {
-          closeNoticeDetails(held);
-        }
-        const copy = h("span");
-        const message = h("div", {
-          class: "notice github-pull-notice",
-          ...(notice.severity === "error" ? { role: "alert" } : {}),
-        });
-        message.append(copy);
-        const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
+        const { row, message, copy } = createNoticeFrame(notice.severity);
         held = {
           row,
           message,
           copy,
           key: "",
           notice,
-          detailsReading: null,
-          detailsPanel: null,
-          detailsToggle: null,
-          detailsPanelId: null,
         };
         kept.set(notice.kind, held);
       }
@@ -2670,50 +2696,7 @@ export function mountStackPage(container, ctx, mb) {
               : notice.action === "earlier"
                 ? [earlier]
                 : [];
-        const showDetails = notice.kind === "failed" || notice.kind === "read";
-        /** @type {HTMLElement[]} */
-        const detailsNodes = [];
-        if (showDetails) {
-          const target = held;
-          if (target.detailsToggle === null) {
-            const toggle = h(
-              "button",
-              {
-                type: "button",
-                class: "github-pull-text-action github-pull-details-toggle",
-                "aria-expanded": "false",
-                "data-details": `stack-${notice.kind}`,
-              },
-              ["Details"],
-            );
-            toggle.addEventListener("click", () => {
-              const opening = target.detailsReading === null;
-              closeNoticeDetails(target, !opening);
-              if (opening) {
-                openNoticeDetails(target, toggle);
-              }
-            });
-            target.detailsToggle = toggle;
-          } else {
-            target.detailsToggle.setAttribute("data-details", `stack-${notice.kind}`);
-          }
-          const isOpen = target.detailsPanel !== null && target.detailsPanelId !== null;
-          target.detailsToggle.setAttribute("aria-expanded", String(isOpen));
-          if (isOpen && target.detailsPanelId !== null) {
-            target.detailsToggle.setAttribute("aria-controls", target.detailsPanelId);
-          } else {
-            target.detailsToggle.removeAttribute("aria-controls");
-          }
-          detailsNodes.push(target.detailsToggle);
-        } else {
-          closeNoticeDetails(held);
-        }
-        place(held.row, [
-          held.message,
-          ...actionNodes,
-          ...detailsNodes,
-          ...(held.detailsPanel !== null ? [held.detailsPanel] : []),
-        ]);
+        place(held.row, [held.message, ...actionNodes]);
       }
     }
     const rows = notices.map((notice) => /** @type {NoticeRow} */ (kept.get(notice.kind)).row);
@@ -2779,8 +2762,28 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  function isOffline() {
+    const win =
+      /** @type {{ navigator?: { onLine?: boolean }, __mbManualOffline?: boolean } | undefined} */ (
+        typeof window !== "undefined" ? window : undefined
+      );
+    const nav = win?.navigator ?? globalThis.navigator;
+    return (
+      nav?.onLine === false ||
+      win?.__mbManualOffline === true ||
+      /** @type {{ __mbManualOffline?: boolean }} */ (globalThis).__mbManualOffline === true
+    );
+  }
+
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed);
+    const offline = isOffline();
+    const rawNotices = statusNotices(envelope, shown, error, failed);
+    // Tier 1: while offline with a rendered stack comparison already visible, suppress
+    // noisy inline network/fetch banners and let Cloud Status (`github-stack`) hold them.
+    const notices =
+      offline && shown.drawn !== null
+        ? rawNotices.filter((notice) => notice.kind !== "read" && notice.kind !== "failed")
+        : rawNotices;
     const model = stackHeader(
       envelope,
       known,
@@ -2788,7 +2791,7 @@ export function mountStackPage(container, ctx, mb) {
       notices,
       shown.drawn !== null,
       Date.now(),
-      globalThis.navigator?.onLine === false,
+      offline,
     );
     holdCold(model.cold);
     paintOpened(model);
@@ -2799,12 +2802,7 @@ export function mountStackPage(container, ctx, mb) {
     paintLabels(model);
     paintStatus(
       model.status,
-      stackUpdating(
-        envelope,
-        shown,
-        failed,
-        globalThis.navigator?.onLine !== false && activityConfirmed && error === null,
-      ),
+      stackUpdating(envelope, shown, failed, !offline && activityConfirmed && error === null),
     );
     paintSummaryWait(model.comparison);
     paintSize();
@@ -2876,33 +2874,155 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /**
-   * The comparison's read, once per comparison, which the Diff summary and Changes share.
+   * The comparison whose first screen's Markdown this stack page asked for, and how to stop
+   * it, for Changes' view and for Docs'.
    *
-   * @param {{prefetch: (comparison: unknown, signal: AbortSignal) => Promise<unknown>}} view
+   * @type {Record<"concise" | "prefer-full", {key: string, controller: AbortController | null}>}
+   */
+  const markdownAsked = {
+    concise: { key: "", controller: null },
+    "prefer-full": { key: "", controller: null },
+  };
+  /** @type {{key: string, cancel: (() => void) | null}} */
+  let docsPrefetch = { key: "", cancel: null };
+
+  /**
+   * Ask, once the browser is idle, for the first screen's rendered Markdown of *comparison*,
+   * whose answer is *raw*, in the *view* its tab opens a document in, so the tab finds it
+   * kept (`documentRendered`).
+   *
+   * @param {StackComparison} comparison
+   * @param {unknown} raw
+   * @param {"concise" | "prefer-full"} [opens]
+   */
+  function askMarkdown(comparison, raw, opens = "concise") {
+    if (
+      listening.signal.aborted ||
+      typeof mb.whenIdle !== "function" ||
+      typeof comparison.rendered_route !== "string" ||
+      comparison.rendered_route === ""
+    ) {
+      return;
+    }
+    const target = diffComparison(comparison);
+    const key = comparisonKey(target);
+    const slot = markdownAsked[opens];
+    if (slot.key === key) {
+      return;
+    }
+    slot.controller?.abort();
+    const controller = new AbortController();
+    markdownAsked[opens] = { key, controller };
+    const cancel = mb.whenIdle(
+      () => {
+        const view =
+          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
+            mb.getRegisteredView("diff", "diff")
+          );
+        if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
+          void view.prefetchMarkdown(target, raw, controller.signal, opens).catch(() => {});
+        }
+      },
+      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
+    );
+    controller.signal.addEventListener("abort", () => cancel(), { once: true });
+  }
+
+  /**
+   * Read *comparison*'s whole or Docs-narrowed answer through `documentComparisons` so
+   * switching tabs and revisiting the stack page answer immediately, including offline.
+   *
+   * @param {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} view
+   * @param {StackComparison} comparison
+   * @param {string | null} [group]
+   */
+  function readComparison(view, comparison, group = null) {
+    const target =
+      group === null ? diffComparison(comparison) : { ...diffComparison(comparison), group };
+    const key = comparisonKey(target);
+    const read = documentComparisons.read(
+      key,
+      (signal) => Promise.resolve(view.prefetch(target, signal)),
+      listening.signal,
+    );
+    if (group === null) {
+      if (comparisonRead?.key !== comparison.key) {
+        comparisonRead = { key: comparison.key, read };
+        // A read that failed is not kept, so the next asks again. One that answered says what
+        // the comparison changes, which the notes drawn before it read their links with again.
+        read.then(
+          (raw) => {
+            const paths = changedPaths(raw);
+            if (!listening.signal.aborted && comparisonRead?.read === read && paths !== null) {
+              changedFiles = { key: comparison.key, paths };
+              relinkNotes();
+            }
+          },
+          () => {
+            if (comparisonRead?.read === read) {
+              comparisonRead = null;
+            }
+          },
+        );
+      }
+      return comparisonRead.read;
+    }
+    return read;
+  }
+
+  /**
+   * Warm the Docs comparison into `documentComparisons` and prefetch its first-screen
+   * rendered Markdown when idle, once `view=types` confirms the stack changes a document.
+   *
+   * @param {MetabrowserPublicViewSpec} view
    * @param {StackComparison} comparison
    */
-  function readComparison(view, comparison) {
-    if (comparisonRead?.key !== comparison.key) {
-      const read = Promise.resolve(view.prefetch(diffComparison(comparison), listening.signal));
-      // A read that failed is not kept, so the next asks again. One that answered says what
-      // the comparison changes, which the notes drawn before it read their links with again.
-      read.then(
-        (raw) => {
-          const paths = changedPaths(raw);
-          if (!listening.signal.aborted && comparisonRead?.read === read && paths !== null) {
-            changedFiles = { key: comparison.key, paths };
-            relinkNotes();
-          }
-        },
-        () => {
-          if (comparisonRead?.read === read) {
-            comparisonRead = null;
-          }
-        },
-      );
-      comparisonRead = { key: comparison.key, read };
+  function wantDocsComparison(view, comparison) {
+    if (
+      listening.signal.aborted ||
+      tab === "docs" ||
+      docsChanged !== true ||
+      typeof view.prefetch !== "function"
+    ) {
+      return;
     }
-    return comparisonRead.read;
+    const target = { ...diffComparison(comparison), group: DOCS_GROUP };
+    const key = comparisonKey(target);
+    const kept = documentComparisons.held(key);
+    if (kept !== undefined) {
+      askMarkdown(comparison, kept, "prefer-full");
+      return;
+    }
+    if (docsPrefetch.key === key || typeof mb.whenIdle !== "function") {
+      return;
+    }
+    docsPrefetch.cancel?.();
+    const prefetchView =
+      /** @type {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} */ (view);
+    const cancel = mb.whenIdle(
+      () => {
+        if (docsPrefetch.key === key) {
+          docsPrefetch.cancel = null;
+        }
+        if (listening.signal.aborted) {
+          return;
+        }
+        void readComparison(prefetchView, comparison, DOCS_GROUP).then(
+          (raw) => {
+            if (!listening.signal.aborted) {
+              askMarkdown(comparison, raw, "prefer-full");
+            }
+          },
+          () => {
+            if (docsPrefetch.key === key) {
+              docsPrefetch = { key: "", cancel: null };
+            }
+          },
+        );
+      },
+      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
+    );
+    docsPrefetch = { key, cancel };
   }
 
   /**
@@ -2997,10 +3117,16 @@ export function mountStackPage(container, ctx, mb) {
         if (!listening.signal.aborted && docsFor === comparison.key) {
           docsChanged = changesDocuments(counts);
           paintTabs();
+          wantDocsComparison(view, comparison);
         }
       },
-      // A count that did not come leaves Docs shown, as before it was asked.
-      () => {},
+      // A count that did not come leaves Docs shown, and clears the latch so a later paint
+      // or reconnect retries cleanly.
+      () => {
+        if (docsFor === comparison.key) {
+          docsFor = "";
+        }
+      },
     );
   }
 
@@ -3040,6 +3166,10 @@ export function mountStackPage(container, ctx, mb) {
       if (!owns()) {
         return;
       }
+      if (tab !== "changes") {
+        askMarkdown(comparison, raw, "concise");
+      }
+      wantDocsComparison(view, comparison);
       const stage = h("div", {});
       // The comparison read, and where a file the summary opens goes, as a pull request's
       // page passes them, so the summary starts collapsed, as every Diff summary does.
@@ -3395,6 +3525,7 @@ export function mountStackPage(container, ctx, mb) {
       // A cited pull request's title and author, as a stack menu's member draws them, and
       // the Layers glyph that names a stack other than the guide's.
       titleNodes: mb.titleNodes,
+      renderInlineNotice: mb.renderInlineNotice,
       stackGlyph: () => (layers === null ? null : document.importNode(layers, true)),
       identity: (login, avatar) =>
         authorLabel(mb, login, avatar, "github-pull-stack-member-author", {
@@ -3587,9 +3718,9 @@ export function mountStackPage(container, ctx, mb) {
         return;
       }
       const raw =
-        docs || typeof view.prefetch !== "function"
+        typeof view.prefetch !== "function"
           ? undefined
-          : await readComparison(view, comparison).catch(() => undefined);
+          : await readComparison(view, comparison, docs ? DOCS_GROUP : null).catch(() => undefined);
       if (!owns()) {
         return;
       }
@@ -3653,23 +3784,40 @@ export function mountStackPage(container, ctx, mb) {
         // A pull request's error notice and its Retry, in its words (`mountDiff` in
         // pull-page.js), not a bare sentence in the diff's host. Retry issues a fresh
         // mount claim so an obsolete attempt can never reclaim the screen.
-        const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
-        retry.addEventListener(
-          "click",
-          () => {
-            if (owns()) {
-              void retryMount();
-            }
-          },
-          { signal: listening.signal },
-        );
-        host.replaceChildren(
-          h(
-            "div",
-            { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
-            [docs ? "Docs could not load. " : "Changes could not load. ", retry],
-          ),
-        );
+        const text = docs ? "Docs could not load." : "Changes could not load.";
+        if (typeof mb.renderInlineNotice === "function") {
+          const row = mb.renderInlineNotice({
+            severity: "error",
+            text,
+            actionLabel: "Retry",
+            onAction: () => {
+              if (owns()) {
+                void retryMount();
+              }
+            },
+            doc: document,
+          });
+          row.firstElementChild?.classList.add("github-pull-notice");
+          host.replaceChildren(row);
+        } else {
+          const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
+          retry.addEventListener(
+            "click",
+            () => {
+              if (owns()) {
+                void retryMount();
+              }
+            },
+            { signal: listening.signal },
+          );
+          host.replaceChildren(
+            h(
+              "div",
+              { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+              [`${text} `, retry],
+            ),
+          );
+        }
       }
     }
   }
@@ -3783,13 +3931,23 @@ export function mountStackPage(container, ctx, mb) {
       } catch (failure) {
         if (owns()) {
           console.error("metabrowser github: the stack's guide could not load", failure);
-          body.replaceChildren(
-            h(
-              "div",
-              { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
-              ["Could not load Guided Review."],
-            ),
-          );
+          if (typeof mb.renderInlineNotice === "function") {
+            const row = mb.renderInlineNotice({
+              severity: "error",
+              text: "Could not load Guided Review.",
+              doc: document,
+            });
+            row.firstElementChild?.classList.add("github-pull-notice");
+            body.replaceChildren(row);
+          } else {
+            body.replaceChildren(
+              h(
+                "div",
+                { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+                ["Could not load Guided Review."],
+              ),
+            );
+          }
         }
       }
       return;
@@ -3837,6 +3995,62 @@ export function mountStackPage(container, ctx, mb) {
     await runDiffMount();
   }
 
+  /** Project this stack page's live state into a Cloud Status subsystem snapshot. */
+  function stackHealthSnapshot() {
+    if (envelope?.state === "absent" && envelope.reason === "not_github") {
+      return Object.freeze({
+        id: "github-stack",
+        level: "online",
+        summary: "",
+        last_ok_at: null,
+        refreshing: false,
+        dependsOnRemote: false,
+      });
+    }
+    const lastOkAt = envelope?.fetched_at ?? null;
+    if (isOffline()) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "offline",
+        summary: "Offline. Local stack changes stay readable.",
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    if (error !== null) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "degraded",
+        summary: error,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    if (failed.length > 0) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "degraded",
+        summary: `Could not fetch ${named(failed)} from GitHub.`,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    return Object.freeze({
+      id: "github-stack",
+      level: "online",
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing: stackUpdating(envelope, shown, failed, activityConfirmed && error === null),
+      dependsOnRemote: true,
+    });
+  }
+
+  const releaseHealth =
+    mb.objects?.registerHealthProvider?.("github-stack", stackHealthSnapshot) ?? (() => {});
+
   /** @type {Set<() => void>} */
   const refreshDetailListeners = new Set();
   const controller = createStackController(
@@ -3848,6 +4062,7 @@ export function mountStackPage(container, ctx, mb) {
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
+      isOnline: () => !isOffline(),
       since: () => shown.drawn?.key ?? null,
       render(model) {
         applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
@@ -3882,33 +4097,42 @@ export function mountStackPage(container, ctx, mb) {
   // The browser's network came or went: the freshness note says "Offline" while a member's
   // record is behind and none can be refreshed, as a pull request's page does. The
   // browserless sessions' window has no event target; a browser's always does.
+  const handleStackConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (!listening.signal.aborted) {
+      connectionGeneration += 1;
+      activityConfirmed = false;
+      paintHeader();
+      void paintBody();
+      const resumed = controller.onConnectivityChange();
+      if (nowOnline) {
+        if (docsChanged === null) {
+          docsFor = "";
+        }
+        void resumed.then(() => {
+          if (!listening.signal.aborted && !isOffline() && activityConfirmed && error === null) {
+            paintHeader();
+            void paintBody();
+          }
+        });
+      }
+    }
+  };
   for (const type of ["online", "offline"]) {
     window.addEventListener?.(
       type,
       () => {
-        if (!listening.signal.aborted) {
-          connectionGeneration += 1;
-          activityConfirmed = false;
-          paintHeader();
-          void paintBody();
-          if (type === "online") {
-            void controller.start().then(() => {
-              if (
-                !listening.signal.aborted &&
-                globalThis.navigator?.onLine !== false &&
-                activityConfirmed &&
-                error === null
-              ) {
-                paintHeader();
-                void paintBody();
-              }
-            });
-          }
-        }
+        handleStackConnectivity(type === "online" && !isOffline());
       },
       { signal: listening.signal },
     );
   }
+  window.addEventListener?.(
+    "metabrowser:connectivity",
+    () => {
+      handleStackConnectivity(!isOffline());
+    },
+    { signal: listening.signal },
+  );
 
   /** @param {string} next */
   function setTab(next) {
@@ -3937,16 +4161,15 @@ export function mountStackPage(container, ctx, mb) {
 
   function stop() {
     listening.abort();
-    for (const held of headerNotices.values()) {
-      closeNoticeDetails(held);
-    }
-    for (const held of bodyNotices.values()) {
-      closeNoticeDetails(held);
-    }
+    releaseHealth();
     earlierProbeToken += 1;
     scrollPlace?.dispose();
     cancelGuideAhead?.();
     cancelGuideAhead = null;
+    docsPrefetch.cancel?.();
+    docsPrefetch = { key: "", cancel: null };
+    markdownAsked.concise.controller?.abort();
+    markdownAsked["prefer-full"].controller?.abort();
     controller.dispose();
     refreshDetailListeners.clear();
     stacks.dispose();

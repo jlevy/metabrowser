@@ -1039,8 +1039,9 @@ a.pulse-commit-bracket--stack:hover {
 
 @media screen {
   /* Wide-pane horizontal spread (`>= 70rem`): dock secondary About metadata in the aligned
-     15 rem right rail (`cardRight + 3rem`, matching File Overview's legend rail and KPress's
-     README TOC in `overview.css`) so the main Overview column stays compact above the fold. */
+     15 rem companion rail (`cardRight + 3rem`, matching File Overview's legend rail and
+     KPress's README TOC in `overview.css`) so the main Overview column stays compact above
+     the fold. */
   @container kpress-doc (width >= 70rem) {
     .repo-pulse-body {
       position: relative;
@@ -1048,24 +1049,25 @@ a.pulse-commit-bracket--stack:hover {
     }
 
     /* Lay the 15 rem About rail in flow in a second grid track starting at
-       `cardRight + 3rem` so `.repo-pulse-body` always expands to contain the rail
-       and never paints over File Overview's `.file-type-summary-share` legend rail. */
+       `cardRight + --companion-rail-gap` so `.repo-pulse-body` always expands to contain
+       the rail and never paints over File Overview's legend rail. */
     .repo-pulse-body:has(> .repo-pulse-rail:not([hidden])) {
       display: grid;
-      grid-template-columns: 100% 15rem;
-      column-gap: calc(3rem + var(--folder-overview-text-inset));
+      grid-template-columns: 100% var(--companion-rail-width);
+      column-gap: calc(var(--companion-rail-gap) + var(--folder-overview-text-inset));
       row-gap: 0;
       align-items: start;
+      align-content: start;
     }
 
     .repo-pulse-body .repo-pulse-rail {
       box-sizing: border-box;
-      width: 15rem;
-      padding-inline: 1.2rem 0.7rem;
+      width: var(--companion-rail-width);
+      padding-inline: var(--companion-rail-padding-start) var(--companion-rail-padding-end);
       padding-block-start: 0;
       flex-direction: column;
       align-items: flex-start;
-      gap: 8px;
+      gap: 10px;
     }
 
     .repo-pulse-body .repo-pulse-rail-group {

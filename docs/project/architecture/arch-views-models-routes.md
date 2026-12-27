@@ -252,7 +252,9 @@ counts is missing here; the asset routes are not counted.
 | `/api/diagnostics/pending-tallies` | `POST`: a client’s pending-tally warning, matched with server state | [Live Delivery](arch-live-delivery.md) |
 | `/api/event-log` | Where the structured event log is, its segments, and its records filtered by kind, outcome, cause, span, client (a request’s, or a page’s and every request it sent), and duration, with the spans this process has open (`event_log_route.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#event-log) |
 | `/api/event-log/failures` | The failures in the event log since a moment, an hour ago by default, grouped by cause, with the addresses that failed, the latest message, links to their records, and the latest failed connectivity probe; a page’s own reports of failure listed apart, under `page_reports` (`event_log_route.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#github-failures) |
+| `/api/event-log/view/timeline`, `/api/event-log/view/slowest`, `/api/event-log/view/kinds`, `/api/event-log/view/errors` | Live views of the running server’s active event-log segment combined with live in-memory open spans, with optional `filter=network` scoping (`event_log_route.py`, `event_log_views.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log) |
 | `/api/event-log/client` | `POST`: what a page saw, its slow and pending requests, frozen frames, and waits still running at the late threshold, checked, bounded, redacted, and written as `browser` records under the page’s client ID (`event_log_reports.py`, sent by `static/event-reports.js`) | [Real-Time Debugging](../../dev-realtime-debugging.md#what-the-page-reports) |
+| `/api/health` | Strictly in-memory reachability level, server mode, per-host connectivity state, subsystem status rows, event-log writer status, and rolling `ActivityMeter` buckets (`ACTIVITY_WINDOW_S`, `ACTIVITY_BUCKET_S`, and `ACTIVITY_RATE_WINDOW_S` in `event_log.py`), ETag-validated for zero-cost idle polls (`health_routes.py`) | [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md) |
 | `/api/git/repo`, `/api/git/refs`, `/api/git/summary`, `/api/git/pulse`, `/api/git/pulse/commits`, `/api/git/contributors`, `/api/git/contributor`, `/api/git/log`, `/api/git/commit/<rev>`, `/api/git/commit-markdown/<rev>`, `/api/git/commit-size/<rev>` | Read-only history, pulse, and contributor analytics of the revision the Files tab shows: a folder’s working tree’s own, and a checkout revision’s or a mirror pin’s commit’s; single-pass pulse metrics, bounded per-commit `--numstat` bars, contributor directory and detail (`git/pulse.py`), bounded net window churn, and a commit’s size as Git pushes it and as a patch (`git/change_size.py`) | [Git](arch-git.md), [Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout) |
 | `/api/updates`, `/api/updates/item` | Unified server-side activity composer (`updates/`): deterministic UTC-span clumping, two-tier squash-merge pairing, pre-kind `counts_by_kind`, generation-pinned keyset paging, and single-item disclosure lookup across core Git (`commits`, `refs`) and lazily discovered provider sources | [Object Data Model](arch-object-model.md), [Git](arch-git.md) |
 | `/api/source/status`, `/api/source/refs`, `/api/source/pin` | What the server serves; the served root’s branches and tags, a mirror’s or a repository folder’s, with a checkout’s remote-tracking branches, each with its commit’s full ID and committer date, and a checkout’s working tree by its folder and where its `HEAD` is, which `kind=working_tree` answers alone with no Git process, and the pull requests each branch is the head of, as its provider has cached them, which the filter finds a branch by too; for a repository folder that keeps a store of its origin, that store’s state (`origin`) and the origin’s branches and tags from it; and switching its view: a mirror’s pin, or a checkout between a revision and its working tree. `metab PATH --ref NAME` starts a checkout on a revision, so every route that answers a pin answers a checkout’s revision from a terminal | [Source Sessions and Pins](arch-source-sessions-and-pins.md), [Open Modes](arch-open-modes.md) |
@@ -260,6 +262,7 @@ counts is missing here; the asset routes are not counted.
 | `/api/counterpart` | The github.com page that shows what a page shows, for its View on GitHub control, or why there is none (`counterpart.py`) | [Design System: View on GitHub](../../design-system.md#view-on-github) |
 | `/api/source/refresh` | `POST`: start or join a background refresh of the served mirror, or of the store a repository folder keeps of its origin; with `{"for": "commit"}`, the fetch a commit the mirror lacks waits for; with `{"for": "page"}`, a visible page’s own ask, which probes the served branch at its origin and fetches when it moved; with `{"for": "refs"}`, a chooser’s explicit fetch of branches and tags alone, regardless of freshness or companion state | [Refresh Cadence](arch-mirror-acquisition-and-refresh.md#refresh-cadence) |
 | `/api/source/link` | `POST`: open a link into the served mirror’s repository: start a refresh, switch the pin to the revision a branch, folder, or file link names, and answer the page to go to, a pull request’s or a commit’s with no switch | [GitHub Links](arch-macos-app.md#github-links), [Source Sessions and Pins](arch-source-sessions-and-pins.md) |
+| `/api/source/connectivity` | `POST`: apply or inspect upstream reachability hints (`hint`, `constrained`, `manual_offline`, `reason`) in the app-scoped `ConnectivityCoordinator` across every server mode, triggering single-canary recovery on `online` | [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md) |
 | `/api/cache/layout`, `/api/cache/sources`, `/api/cache/source/<slug>`, `/api/cache/stores` | Read-only logical state of the repository cache (`cache/wire.py`) | [Repository Cache](arch-repository-cache.md) |
 | `/api/plugin/<plugin>/<route>` | A plugin’s `[[data_hook]]` | [Plugin System](arch-plugin-system.md) |
 
@@ -283,13 +286,14 @@ and `pdf/preview-image`, a PDF’s first page as a PNG the server draws
 `github/pull-comparison`, `github/pull-image`, `github/pull-rendered-diff` (a changed
 file’s rendered projection; for Markdown, in Full, in Concise, or a range of its blocks,
 by [Markdown Views](arch-diff-pipeline.md#markdown-views)), `github/pull-size`,
-`github/pull-timeline`, `github/pull-markdown`, `github/guided-review`, `github/pulls`,
-`github/pulls-refresh`, `github/issues`, `github/issues-refresh`, `github/issue`,
-`github/issue-refresh`, `github/issue-markdown`, `github/issue-timeline`,
-`github/issues-prefetch`, `github/pulls-prefetch`, `github/pull-files`,
-`github/pull-files-refresh`, `github/pull-files-summary`, `github/pull-commits`,
-`github/pull-commits-refresh`, `github/pull-commit-comparison`, `github/pull-statuses`,
-`github/stacks`, `github/stacks-refresh`, `github/stack-change`, `github/stack`,
+`github/pull-timeline`, `github/pull-timeline-refresh`, `github/pull-markdown`,
+`github/guided-review`, `github/pulls`, `github/pulls-refresh`, `github/issues`,
+`github/issues-refresh`, `github/issue`, `github/issue-refresh`,
+`github/issue-markdown`, `github/issue-timeline`, `github/issues-prefetch`,
+`github/pulls-prefetch`, `github/pull-files`, `github/pull-files-refresh`,
+`github/pull-files-summary`, `github/pull-commits`, `github/pull-commits-refresh`,
+`github/pull-commit-comparison`, `github/pull-statuses`, `github/stacks`,
+`github/stacks-refresh`, `github/stack-change`, `github/stack`,
 `github/stack-comparison`, `github/labels`, `github/labels-refresh`,
 `github/repo-metadata`, `github/repo-metadata-refresh`, `github/contributors`,
 `github/contributors-refresh`, `github/activity`, `github/activity-refresh`,

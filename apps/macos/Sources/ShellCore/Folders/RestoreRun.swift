@@ -206,12 +206,14 @@ public final class RestoreRun {
 /// folder's session and server, and the server is started with the folder's own path.
 public nonisolated enum RootActivation {
     /// The other folder `saved` leads to now, or nil to start `saved` as it is: it still
-    /// names its folder, or leads to nothing that can be served as a folder (gone, a file,
-    /// a path with a line break), which its server then reports, as before.
+    /// names its folder, is a canonical repository URL (which has no filesystem path to
+    /// resolve), or leads to nothing that can be served as a folder (gone, a file, a path
+    /// with a line break), which its server then reports, as before.
     public static func resolve(
         _ saved: String, canonicalPath: (String) -> String = FileChecks.canonicalPath,
         isFolder: (String) -> Bool = FileChecks.isDirectory
     ) -> String? {
+        guard PresentPlan.repositoryURL(saved) == nil else { return nil }
         let resolved = canonicalPath(saved)
         guard resolved != saved, resolved.hasPrefix("/"), isFolder(resolved),
               CLIServeLaunch.unservableReason(URL(filePath: resolved, directoryHint: .isDirectory)) == nil

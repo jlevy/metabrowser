@@ -1,7 +1,8 @@
 """Shared GitHub Conversation timeline event models and GraphQL parsers.
 
-Used by both :mod:`.pull_timeline` (``POST /api/plugin/github/pull-timeline``) and
-:mod:`.issue_timeline` (``POST /api/plugin/github/issue-timeline``) so Pull Request and
+Used by both :mod:`.pull_timeline` (``GET /api/plugin/github/pull-timeline`` and
+``POST /api/plugin/github/pull-timeline-refresh``) and :mod:`.issue_timeline`
+(``POST /api/plugin/github/issue-timeline``) so Pull Request and
 Issue conversations render one consistent event vocabulary across labels, assignments,
 milestones, renames, lifecycle transitions, cross-references, commit references, branch
 mutations, review requests, locks, sub-issues, and comment edit/minimized metadata.

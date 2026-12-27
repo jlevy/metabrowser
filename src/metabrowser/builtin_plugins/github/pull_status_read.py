@@ -115,6 +115,7 @@ from metabrowser.home import PrivateStorageError
 
 if TYPE_CHECKING:
     from metabrowser.cache.acquire import PublishedSource
+    from metabrowser.mirror_refresh import NetworkSlots
 
 log = logging.getLogger(__name__)
 
@@ -571,12 +572,15 @@ async def read_pull_status(
     reader: str,
     now: Callable[[], datetime],
     repository_id: str | None = None,
+    slot: NetworkSlots | None = None,
 ) -> StatusRead:
     """Read pull request *number*'s status and checks as *reader*; see the module.
 
     *now* is the clock records are stamped with; ``observed_at`` is when the first page
     answered. *repository_id* is GitHub's id of the repository, when it is known, which
-    every page's must be. Raises only :class:`PullDataError`.
+    every page's must be. When *slot* is given, it is held strictly around each GraphQL
+    network call rather than across surrounding SQLite reads/writes. Raises only
+    :class:`PullDataError`.
     """
 
     nodes: list[object] = []
@@ -586,7 +590,11 @@ async def read_pull_status(
     truncated = False
     try:
         for _index in range(_PAGES):
-            data = await _ask(owner, repo, number, cursor, now=now())
+            if slot is not None:
+                async with slot:
+                    data = await _ask(owner, repo, number, cursor, now=now())
+            else:
+                data = await _ask(owner, repo, number, cursor, now=now())
             page = _page(data, number, reader, repository_id=repository_id)
             if first is None:
                 first, observed_at = page, utc_stamp(now())
@@ -646,6 +654,7 @@ async def keep_pull_status(
     reader: str,
     now: Callable[[], datetime],
     started: datetime | None = None,
+    slot: NetworkSlots | None = None,
 ) -> PullStatus | None:
     """Read pull request *number*'s status as *reader* and keep it; the status, or ``None``.
 
@@ -665,7 +674,7 @@ async def keep_pull_status(
         try:
             known = await asyncio.to_thread(known_repository_id, repository)
             read = await read_pull_status(
-                owner, repo, number, reader=reader, now=now, repository_id=known
+                owner, repo, number, reader=reader, now=now, repository_id=known, slot=slot
             )
             await run_lock_section(partial(_keep, repository, read))
             status = read.status

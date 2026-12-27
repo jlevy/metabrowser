@@ -1,10 +1,11 @@
 """Structural tests for the filter control family and the nav filter bar.
 
 The chip family is a design-system commitment as much as a component:
-single-select and multi-select must stay visually and semantically
-distinguishable, and every filtering surface must draw from the same
-rules. These tests pin the parts of that contract a refactor could
-quietly break.
+every active, selected, or pressed chip shares one visual vocabulary
+(`--highlight-bg` + `--link`, reserving `--hover-bg` strictly for hover),
+layout communicates exclusive vs additive choice, and every filtering
+surface draws from the same rules. These tests pin the parts of that
+contract a refactor could quietly break.
 
 Behavioural checks for the selection semantics live in
 tests/dom/filter-controls-behavior.js and
@@ -212,22 +213,28 @@ def test_treemap_pointer_activates_the_deepest_actionable_cell_under_it() -> Non
     assert 'viewport.style.cursor = cellIsActionable(cell) ? "pointer" : ""' in treemap
 
 
-def test_single_and_multi_select_use_different_fills() -> None:
-    """The fill split is the only cue that tells a user which kind of
-    group they are looking at before clicking, so it is load-bearing:
-    single-select takes the accent tint (the .menu-seg treatment),
-    multi-select takes the neutral one."""
+def test_active_filter_chips_and_toggles_share_one_selected_vocabulary() -> None:
+    """Every active/selected/pressed chip variant — single-select, multi-select,
+    standalone toggles, and active triggers — shares `--highlight-bg` and `--link`,
+    keeping `--hover-bg` strictly for hover."""
 
     css = _read("styles.css")
     one_start = css.index('.chip-group[data-select="one"] > .chip[aria-checked="true"]')
-    one_block = css[one_start : one_start + 260]
-    assert "var(--highlight-bg)" in one_block
-    assert "var(--link)" in one_block
-
+    one_block = css[one_start : css.index("}", one_start)]
     many_start = css.index('.chip-group[data-select="many"] > .chip[aria-pressed="true"]')
-    many_block = css[many_start : many_start + 260]
-    assert "var(--hover-bg)" in many_block
-    assert "var(--text)" in many_block
+    many_block = css[many_start : css.index("}", many_start)]
+    active_start = css.index('.chip-menu-trigger[data-active="true"]')
+    active_block = css[active_start : css.index("}", active_start)]
+
+    assert '.chip-toggle[aria-pressed="true"]' in many_block
+    assert '.chip[data-active="true"]' in active_block
+
+    for label, block in (("one", one_block), ("many/toggle", many_block), ("active", active_block)):
+        assert "background: var(--highlight-bg);" in block, label
+        assert "border-color: var(--link);" in block, label
+        assert "color: var(--link);" in block, label
+        assert "font-weight: var(--weight-medium);" in block, label
+        assert "var(--hover-bg)" not in block, label
 
 
 def test_chip_family_uses_tokens_not_color_literals() -> None:
@@ -1405,10 +1412,14 @@ def test_the_navigation_column_shares_one_left_inset() -> None:
     css = _read("styles.css")
     assert "--pane-header-padding-x: 12px;" in css
 
-    # The tab bar subtracts the tab's own padding rather than adding to it.
+    # The tab bar subtracts the tab's own contextual horizontal padding rather than adding
+    # to it, so the first tab label stays locked to the column inset at every pane width.
+    tab_btn_start = css.index(".tab-btn {")
+    tab_btn_block = css[tab_btn_start : css.index("}", tab_btn_start)]
+    assert "var(--tab-padding-x)" in tab_btn_block
     nav_tab_start = css.index(".tab-bar.nav-tab-bar {")
     nav_tab_block = css[nav_tab_start : css.index("}", nav_tab_start)]
-    assert "calc(var(--pane-header-padding-x) - var(--file-tab-padding-x))" in nav_tab_block
+    assert "calc(var(--pane-header-padding-x) - var(--tab-padding-x))" in nav_tab_block
 
     # Tree row: 10px padding + 2px selection bar = the same 12px at the top
     # level, plus one --tree-indent per level of nesting. The depth is in the

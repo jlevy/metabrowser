@@ -8,7 +8,11 @@ from typing import Any
 import typer
 
 from metabrowser.cli.core.help import MetabCommand
-from metabrowser.cli.core.options import attach_global_options, prepare_command_context
+from metabrowser.cli.core.options import (
+    attach_global_options,
+    offline_option,
+    prepare_command_context,
+)
 from metabrowser.cli.core.output import OutputManager
 from metabrowser.cli.core.target import classify_target
 from metabrowser.errors import CLIError
@@ -28,8 +32,20 @@ def _fetch_action(
         help="Borrow Git objects from this local checkout instead of cloning.",
         show_default=False,
     ),
+    offline: bool = offline_option(
+        help="Refused: `metab fetch` acquires or refreshes a source from its origin."
+    ),
 ) -> None:
     """Clone or refresh a Git/GitHub source into the cache."""
+    if offline:
+        raise CLIError(
+            "--offline is not valid with `metab fetch`, which acquires or refreshes a "
+            "source from its origin"
+        )
+    from metabrowser.connectivity import OFFLINE_ENV, is_offline_env
+
+    if is_offline_env():
+        raise CLIError(f"{OFFLINE_ENV} is set; `metab fetch` requires access to the origin")
     context = prepare_command_context(ctx, use_cache_lease=True)
     classified = classify_target(ctx, url, param_name="url")
     if isinstance(classified, Path):

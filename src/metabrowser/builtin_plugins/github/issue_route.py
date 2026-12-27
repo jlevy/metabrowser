@@ -66,6 +66,7 @@ from metabrowser.builtin_plugins.github.served_pull import (
 )
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
 from metabrowser.cache.provider_blobs import BlobStamp
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.git.wire import is_full_revision
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import (
@@ -565,6 +566,8 @@ def _attempt_held(stamp: PullRefreshStamp | None, now: datetime) -> bool:
         return False
     if rate_limit_holds(stamp, now=now):
         return True
+    if gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return False
     return stamp.outcome != "succeeded" and now - _parse_stamp(stamp.at) <= timedelta(
         seconds=FRESHNESS_WINDOW_S
     )
@@ -575,6 +578,8 @@ async def _run_probe(
     record: IssueRecord,
     kept: _HeldIssue,
 ) -> None:
+    if is_manual_offline():
+        return
     probed: issues.IssueProbe | None = None
     try:
         probed = await issues.probe_issue(repository, record, seen=kept.seen)
@@ -643,7 +648,11 @@ async def start_issue_refresh(view: IssueView, ask: IssueRefreshRequest) -> Issu
     if coordinator.running(key):
         return "joined"
     if ask.retry:
+        if is_manual_offline():
+            return "not_due"
         return start_issue_job(coordinator, repository, ask.number)
+    if gh_budget.connectivity_would_defer():
+        return "not_due"
 
     record, _, revision = await asyncio.to_thread(
         cached_issue_record, repository.home, repository.slug, ask.number

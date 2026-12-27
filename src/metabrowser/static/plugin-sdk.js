@@ -253,7 +253,7 @@
   }
 
   function _loadPluginElement(tagName, url, attributes) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const element = global.document.createElement(tagName);
       let settled = false;
       /** @type {ReturnType<typeof setTimeout> | null} */
@@ -261,17 +261,22 @@
       /** @type {ReturnType<typeof setTimeout> | null} */
       let loadTimeout = null;
 
+      const clearTimers = () => {
+        if (readyPoll !== null) {
+          clearTimeout(readyPoll);
+          readyPoll = null;
+        }
+        if (loadTimeout !== null) {
+          clearTimeout(loadTimeout);
+          loadTimeout = null;
+        }
+      };
       const settle = () => {
         if (settled) {
           return;
         }
         settled = true;
-        if (readyPoll !== null) {
-          clearTimeout(readyPoll);
-        }
-        if (loadTimeout !== null) {
-          clearTimeout(loadTimeout);
-        }
+        clearTimers();
         resolve(undefined);
       };
       /** @param {string} reason */
@@ -279,8 +284,11 @@
         if (settled) {
           return;
         }
+        settled = true;
+        clearTimers();
         console.error(`metabrowser plugin asset failed to load: ${url} (${reason})`);
-        settle();
+        element.remove?.();
+        reject(new Error(`metabrowser plugin asset failed to load: ${url} (${reason})`));
       };
       const detectCachedStylesheet = () => {
         if (settled || tagName !== "link") {
@@ -324,6 +332,39 @@
 
   /** @type {Map<string, Promise<unknown>>} */
   const _pluginStyleLoads = new Map();
+  /** @type {Map<string, Promise<void>>} */
+  const _pluginAssetLoads = new Map();
+
+  /**
+   * Load one plugin stylesheet or classic script at most once per `assetKey`, evicting only
+   * on failure so retries after a partial plugin load reuse already-loaded or in-flight assets.
+   *
+   * @param {string} assetKey
+   * @param {"link" | "script"} tagName
+   * @param {string} url
+   * @param {Record<string, string>} attributes
+   * @returns {Promise<void>}
+   */
+  function _ensurePluginAsset(assetKey, tagName, url, attributes) {
+    const existing = _pluginAssetLoads.get(assetKey);
+    if (existing) {
+      return existing;
+    }
+    /** @type {Promise<void> | null} */
+    let loading = null;
+    const promise = _loadPluginElement(tagName, url, {
+      ...attributes,
+      "data-metabrowser-plugin-asset": assetKey,
+    }).catch((error) => {
+      if (_pluginAssetLoads.get(assetKey) === loading) {
+        _pluginAssetLoads.delete(assetKey);
+      }
+      throw error;
+    });
+    loading = promise;
+    _pluginAssetLoads.set(assetKey, promise);
+    return promise;
+  }
 
   // Fetch what a plugin's code does not have to wait for: its stylesheets, and its
   // module through `modulepreload`, which does not evaluate it.
@@ -332,16 +373,26 @@
     if (started) {
       return started;
     }
+    /** @type {HTMLLinkElement | null} */
+    let preload = null;
+    /** @type {Promise<unknown> | null} */
+    let stylesRef = null;
     const styles = Promise.all(
       descriptor.styles.map((url, index) =>
-        _loadPluginElement("link", url, {
-          "data-metabrowser-plugin-asset": `${descriptor.name}:style:${index}`,
+        _ensurePluginAsset(`${descriptor.name}:style:${index}`, "link", url, {
           rel: "stylesheet",
         }),
       ),
-    );
+    ).catch((error) => {
+      preload?.remove?.();
+      if (_pluginStyleLoads.get(descriptor.name) === stylesRef) {
+        _pluginStyleLoads.delete(descriptor.name);
+      }
+      throw error;
+    });
+    stylesRef = styles;
     _pluginStyleLoads.set(descriptor.name, styles);
-    const preload = global.document.createElement("link");
+    preload = global.document.createElement("link");
     preload.setAttribute("rel", "modulepreload");
     preload.setAttribute("href", descriptor.module);
     global.document.head.append(preload);
@@ -353,22 +404,31 @@
     if (existing) {
       return existing;
     }
-    const loading = (async () => {
-      await _startPluginAssets(descriptor);
-      for (let index = 0; index < descriptor.scripts.length; index += 1) {
-        await _loadPluginElement("script", descriptor.scripts[index], {
-          "data-metabrowser-plugin-asset": `${descriptor.name}:script:${index}`,
-        });
-      }
+    /** @type {Promise<object> | null} */
+    let loading = null;
+    const promise = (async () => {
       try {
+        await _startPluginAssets(descriptor);
+        for (let index = 0; index < descriptor.scripts.length; index += 1) {
+          await _ensurePluginAsset(
+            `${descriptor.name}:script:${index}`,
+            "script",
+            descriptor.scripts[index],
+            {},
+          );
+        }
         return await import(descriptor.module);
       } catch (error) {
         console.error(`metabrowser plugin failed to load: ${descriptor.name}`, error);
+        if (_pluginLoads.get(descriptor.name) === loading) {
+          _pluginLoads.delete(descriptor.name);
+        }
         throw error;
       }
     })();
-    _pluginLoads.set(descriptor.name, loading);
-    return loading;
+    loading = promise;
+    _pluginLoads.set(descriptor.name, promise);
+    return promise;
   }
 
   // Both synchronous rendering helpers are ready before any plugin code runs.
@@ -389,7 +449,7 @@
     const helpers = _ensureViewHelpers();
     for (const descriptor of descriptors) {
       if (!_pluginLoads.has(descriptor.name)) {
-        void _startPluginAssets(descriptor);
+        void _startPluginAssets(descriptor).catch(() => {});
       }
     }
     await helpers;

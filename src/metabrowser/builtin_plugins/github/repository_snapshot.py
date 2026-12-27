@@ -221,9 +221,15 @@ def snapshot_verdict(
 
     if held is not None:
         return RefreshHold(reason="rate_limit", retry_at=held.reset_at)
+    if gh_budget.connectivity_would_defer(retry=retry):
+        return "not_due"
     if retry:
         return "due"
-    if stamp is not None and remaining_freshness(stamp, fresh_for_s) > 0:
+    if (
+        stamp is not None
+        and not gh_budget.network_error_recovered(stamp.outcome, stamp.at)
+        and remaining_freshness(stamp, fresh_for_s) > 0
+    ):
         if stamp.outcome == "succeeded":
             return "not_due"
         lifts = pull_list.parse_stamp(stamp.at) + timedelta(seconds=fresh_for_s)

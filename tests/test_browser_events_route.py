@@ -326,7 +326,9 @@ def test_api_events_snapshot_supersedes_preconnect_ring_entries(tmp_path: Path) 
     records = asyncio.run(_run())
     snapshot, *later = records
     assert snapshot["event"] == "fs.snapshot"
-    assert all(record["event"] != "heartbeat" for record in later)
+    # Keepalive heartbeat events carry no id and an empty payload; none of the
+    # pre-snapshot ring buffer entries (ids 1..5 with ts_ns) may be replayed.
+    assert all(record["id"] == "" and json.loads(record["data"]) == {} for record in later)
 
 
 def test_event_bus_overflow_restarts_slow_connection(tmp_path: Path) -> None:
@@ -582,13 +584,14 @@ def test_api_index_progress_etag_round_trip(tmp_path: Path) -> None:
     assert status2 == 304
 
 
-def test_api_index_progress_does_not_304_while_active(
+def test_api_index_progress_304_within_bucket_and_200_on_bucket_or_status_advance(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
     _build_tree(tmp_path)
+    bucket_size = evroute.INDEX_PROGRESS_UPDATE_FILES
 
-    async def _run() -> tuple[int, str, str]:
+    async def _run() -> None:
         import metabrowser.inventory_engine.providers.python_inventory as python_provider
 
         release = asyncio.Event()
@@ -600,20 +603,99 @@ def test_api_index_progress_does_not_304_while_active(
 
         monkeypatch.setattr(python_provider, "walk_tree", blocked_walk)
         async with inventory_harness(tmp_path, settle=False) as harness:
+            # 1. Real active crawl: initial 200 and conditional 304 within the same bucket.
             resp1 = await api_index_progress(cast(Any, _FakeRequest(app=harness.app)))
-            etag = resp1.headers.get("etag", "")
-            resp2 = await api_index_progress(
-                cast(
-                    Any,
-                    _FakeRequest(headers={"If-None-Match": etag}, app=harness.app),
-                )
-            )
-            return resp2.status_code, etag, bytes(resp2.body).decode()
+            assert resp1.status_code == 200
+            assert json.loads(bytes(resp1.body))["active"] is True
+            etag1 = resp1.headers.get("etag", "")
+            assert etag1
+            assert resp1.headers.get("cache-control") == "no-cache"
 
-    status, etag, body = asyncio.run(_run())
-    assert etag
-    assert status == 200
-    assert '"active":true' in body
+            resp2 = await api_index_progress(
+                cast(Any, _FakeRequest(headers={"If-None-Match": etag1}, app=harness.app))
+            )
+            assert resp2.status_code == 304
+            assert resp2.headers.get("etag") == etag1
+            assert resp2.headers.get("cache-control") == "no-cache"
+
+            # 2. Same active bucket (bucket_size - 1) still 304s; advancing to the next
+            #    INDEX_PROGRESS_UPDATE_FILES bucket or advancing status returns 200.
+            current = evroute.IndexProgressEnvelope(
+                status="scanning",
+                indexed_files=0,
+                max_files=1000,
+                truncated=False,
+                complete=False,
+                active=True,
+                provider="python",
+                contract="v1",
+            )
+
+            async def fake_read_progress(
+                _runtime: Any,
+            ) -> tuple[evroute.IndexProgressEnvelope, str]:
+                return current, "sess-1"
+
+            monkeypatch.setattr(evroute, "_read_index_progress", fake_read_progress)
+
+            r_bucket0 = await api_index_progress(cast(Any, _FakeRequest(app=harness.app)))
+            assert r_bucket0.status_code == 200
+            etag_b0 = r_bucket0.headers["etag"]
+
+            current = evroute.IndexProgressEnvelope(
+                status="scanning",
+                indexed_files=bucket_size - 1,
+                max_files=1000,
+                truncated=False,
+                complete=False,
+                active=True,
+                provider="python",
+                contract="v1",
+            )
+            r_same_bucket = await api_index_progress(
+                cast(Any, _FakeRequest(headers={"If-None-Match": etag_b0}, app=harness.app))
+            )
+            assert r_same_bucket.status_code == 304
+            assert r_same_bucket.headers.get("etag") == etag_b0
+            assert r_same_bucket.headers.get("cache-control") == "no-cache"
+
+            current = evroute.IndexProgressEnvelope(
+                status="scanning",
+                indexed_files=bucket_size,
+                max_files=1000,
+                truncated=False,
+                complete=False,
+                active=True,
+                provider="python",
+                contract="v1",
+            )
+            r_next_bucket = await api_index_progress(
+                cast(Any, _FakeRequest(headers={"If-None-Match": etag_b0}, app=harness.app))
+            )
+            assert r_next_bucket.status_code == 200
+            etag_b1 = r_next_bucket.headers["etag"]
+            assert etag_b1 != etag_b0
+            assert json.loads(bytes(r_next_bucket.body))["indexed_files"] == bucket_size
+
+            current = evroute.IndexProgressEnvelope(
+                status="done",
+                indexed_files=bucket_size,
+                max_files=1000,
+                truncated=False,
+                complete=True,
+                active=False,
+                provider="python",
+                contract="v1",
+            )
+            r_done = await api_index_progress(
+                cast(Any, _FakeRequest(headers={"If-None-Match": etag_b1}, app=harness.app))
+            )
+            assert r_done.status_code == 200
+            assert r_done.headers["etag"] != etag_b1
+            assert json.loads(bytes(r_done.body))["status"] == "done"
+            release.set()
+
+    asyncio.run(_run())
 
 
 def test_pending_tally_diagnostic_correlates_client_and_inventory_state(
@@ -793,7 +875,8 @@ def test_parse_sse_frames_round_trips_comment_and_data() -> None:
 
 def test_api_events_heartbeat_arrives_when_producer_quiet(tmp_path: Path) -> None:
     """When no fs.change ops are produced for HEARTBEAT_INTERVAL_S,
-    a comment frame arrives so proxies don't cull the connection."""
+    a named ``heartbeat`` event arrives so proxies keep the connection
+    alive and browser EventSource silence watchdogs observe liveness."""
 
     _build_tree(tmp_path)
 
@@ -805,8 +888,9 @@ def test_api_events_heartbeat_arrives_when_producer_quiet(tmp_path: Path) -> Non
                 return await _drain_sse(stream, max_records=10)
 
     records = asyncio.run(_run())
-    events = [r["event"] for r in records]
-    assert "comment" in events, f"expected heartbeat comment; got {events}"
+    heartbeats = [r for r in records if r["event"] == "heartbeat"]
+    assert heartbeats, f"expected named heartbeat event; got {[r['event'] for r in records]}"
+    assert all(r["id"] == "" and json.loads(r["data"]) == {} for r in heartbeats)
 
 
 def test_heartbeat_interval_default_matches_spec() -> None:

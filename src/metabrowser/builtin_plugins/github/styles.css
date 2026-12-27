@@ -292,22 +292,6 @@
 .github-pull-size-pending > .tally-pending {
   width: min(100%, 13em);
 }
-/* The placeholder's place once its wait is late (mb-9zp5): a muted line, as tall as the
-   placeholder, ending in Details. It wraps rather than run past the header. */
-.github-pull-summary-late {
-  display: flex;
-  flex-wrap: wrap;
-  align-self: stretch;
-  align-items: center;
-  column-gap: 0.3em;
-  min-height: var(--ui-row-height);
-  color: var(--muted);
-  font-size: var(--body-font-size);
-}
-/* The Details panel, the header's last row while it is open. */
-.github-pull-header > .github-pull-details {
-  margin-block-start: 4px;
-}
 /* The cached changed-files list's brief line, drawn in the row while the comparison is read
    (mb-z8ea; pull-summary-brief.js): the Diff summary header's line, with no chevron, which
    the header brings after its words (mb-f0pz), pulled left and padded back as the header's
@@ -2619,10 +2603,6 @@
 .github-pull-stack-notice-row > .btn {
   flex: none;
 }
-.github-pull-stack-notice-row > .event-log-details {
-  flex: 1 0 100%;
-  min-width: 0;
-}
 
 /* A content advisory stays with the list, apart from operational navigation status. */
 .github-pulls-advisory {
@@ -3018,25 +2998,86 @@
   margin-left: auto;
 }
 
-/* ── Shared Conversation, Sticky Bar, Reactions, Disclosures & Metadata Rail ────────────── */
+/* ── Shared Conversation, Sticky Bar, Reactions, Disclosures & Companion Rail ───────────── */
 
-.github-detail-shell {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.github-sticky-slot {
+  position: sticky;
+  top: 0;
+  z-index: 5;
 }
 
+.github-detail-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Shared body + companion-rail band for both Pull Requests and Issues (`mb-idnf`, `mb-qx61`,
+   `mb-ax4a`). Header and tab bar remain above this band in flex-column `.github-pull`, so
+   `.content-body { flex: 1 }` never stretches header/tab/body spacing on short PRs or issues. */
 .github-detail-layout {
   display: flex;
   flex-direction: column;
-  gap: 20px;
   min-width: 0;
 }
 
 .github-detail-main {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
+}
+
+.github-rail-slot[hidden] {
+  display: none;
+}
+
+/* Centering reading unit when the left navigation pane is hidden (`--reading-unit` ->
+   `--reading-inset`, static/styles.css): `.github-pull` is `.preview-pane > *`, so setting
+   `--reading-unit` directly on it centers reading-column PR/Issue tabs cleanly and expands
+   to include `--companion-rail-span` when the wide 15rem companion rail is shown, while
+   full-pane tabs (Changes) leave `--reading-unit` unset so Split diffs fill the pane. */
+.github-pull:has(.github-pull-body.page-reading-column) {
+  --reading-unit: calc(var(--doc-measure) + 2 * var(--pane-header-padding-x));
+}
+
+@container kpress-doc (width >= 70rem) {
+  .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty)) {
+    --reading-unit: calc(
+      var(--doc-measure) +
+      2 *
+      var(--pane-header-padding-x) +
+      var(--companion-rail-span)
+    );
+  }
+}
+
+.github-pull > .github-sticky-slot {
+  margin-inline: var(--reading-inset, 0px);
+}
+
+.github-pull > .github-pull-header,
+.github-pull > .page-reading-column:has(> .tab-bar),
+.github-pull > .github-pull-body,
+.github-pull > .github-detail-layout,
+.github-pull > .github-detail-shell {
+  margin-inline-start: var(--reading-inset, 0px);
+}
+
+.github-pull > .page-reading-column > .tab-bar {
+  padding-left: var(--content-padding-x);
+}
+
+/* Narrow panes (< 70rem): place the borderless disclosure strip at the TOP of the body
+   band (immediately under header/tabs, aligned with `--content-padding-x`), never buried
+   at the bottom below all comments (`mb-ax4a`). Width cap arrives from `.page-reading-column`. */
+.github-detail-layout > .github-rail-slot {
+  order: -1;
+  padding: var(--content-padding-y) var(--content-padding-x) 0;
+  min-width: 0;
+}
+
+.github-detail-layout > .github-rail-slot[hidden],
+.github-detail-layout > .github-rail-slot:empty {
+  display: none;
 }
 
 .github-metadata-rail {
@@ -3044,80 +3085,140 @@
   min-width: 0;
 }
 
+/* Calm, borderless disclosure on `--bg`, matching Document FRONTMATTER/DIAGNOSTICS and
+   Overview's narrow `.repo-pulse-rail` (`docs/design-system.md`, "Companion Rails"). */
 .github-rail-narrow-disclosure {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-tag);
-  background: var(--sidebar-bg);
-  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  padding: 0;
 }
 
 .github-rail-narrow-summary {
-  color: var(--text);
-  font-weight: var(--weight-medium);
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--label-color);
   cursor: pointer;
+  list-style: none;
 }
 
+.github-rail-narrow-summary::-webkit-details-marker {
+  display: none;
+}
+
+.github-rail-narrow-summary:hover > .companion-rail-heading {
+  color: var(--text);
+}
+
+.github-rail-narrow-summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.github-rail-narrow-summary-bits {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--label-font-size);
+}
+
+/* Compact wrapping grid when expanded on narrow panes so metadata stays scannable above
+   the conversation without pushing the description off-screen. */
 .github-rail-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 12px 20px;
+  padding-block: 10px 4px;
+  align-items: start;
 }
 
 .github-rail-narrow-disclosure:not([open]) + .github-rail-sections {
   display: none;
 }
 
-@container (min-width: 68rem) {
-  .github-detail-layout {
-    flex-direction: row;
-    align-items: flex-start;
-    gap: 24px;
+/* Wide panes (`>= 70rem`, querying `#preview-pane`'s `kpress-doc` container, identical to
+   Markdown TOC and Folder Overview rails): anchor the 15rem companion rail directly `3rem`
+   right of the reading column, top-aligned with the body's first card, borderless on `--bg`
+   with shared `--companion-rail-padding-start/end` inline padding and `align-content: start`
+   so nothing stretches vertically or strands at the far-right viewport edge (`mb-qx61`).
+   Also cap the page header and tab column against `--companion-rail-span` so wide
+   `--doc-max-chars` values never overhang over the companion rail (Review A4). */
+@container kpress-doc (width >= 70rem) {
+  .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty))
+    > .github-pull-header {
+    max-width: min(
+      calc(var(--doc-measure) + 2 * (var(--pane-header-padding-x) + var(--content-padding-x))),
+      calc(100% - var(--companion-rail-span))
+    );
   }
-  .github-detail-layout > .github-rail-slot,
-  .github-metadata-rail {
-    flex: 0 0 15rem;
-    width: 15rem;
+  .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty))
+    > .page-reading-column:has(> .tab-bar) {
+    max-width: min(
+      calc(var(--doc-measure) + 2 * var(--pane-header-padding-x) + var(--content-padding-x)),
+      calc(100% - var(--companion-rail-span) - var(--content-padding-x))
+    );
+  }
+  .github-detail-layout:has(> .github-rail-slot:not([hidden]):not(:empty)) {
+    display: grid;
+    grid-template-columns:
+      min(
+        calc(var(--doc-measure) + 2 * var(--pane-header-padding-x) + var(--content-padding-x)),
+        calc(100% - var(--companion-rail-span) - var(--content-padding-x))
+      )
+      var(--companion-rail-width);
+    column-gap: var(--companion-rail-gap);
+    align-items: start;
+    align-content: start;
+  }
+  .github-detail-layout:has(> .github-rail-slot:not([hidden]):not(:empty)) > .github-pull-body {
+    grid-column: 1;
+    grid-row: 1;
+    max-width: none;
+    margin-inline-end: 0;
+    padding-inline-end: 0;
+  }
+  .github-detail-layout:has(> .github-rail-slot:not([hidden]):not(:empty)) > .github-rail-slot {
+    order: 0;
+    grid-column: 2;
+    grid-row: 1;
+    width: var(--companion-rail-width);
+    max-width: none;
+    padding: var(--content-padding-y) var(--companion-rail-padding-end) var(--content-padding-y)
+      var(--companion-rail-padding-start);
   }
   .github-rail-narrow-disclosure {
     display: none;
   }
   .github-rail-sections {
-    padding-top: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+    gap: 16px;
+    padding-block: 0;
   }
   .github-rail-narrow-disclosure:not([open]) + .github-rail-sections {
     display: flex;
   }
 }
 
+/* Calm whitespace separation between rail facets — zero inter-item horizontal rules
+   (`docs/design-system.md`, "Section Headings" / "Section-level dividers"). */
 .github-rail-section {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.github-rail-section:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-.github-rail-heading {
-  margin: 0;
-  color: var(--muted);
-  font-weight: var(--weight-bold);
-}
-
-.github-rail-empty {
-  margin: 0;
-  color: var(--muted);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .github-rail-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3129,18 +3230,51 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
+  font-size: var(--body-font-size);
 }
 
-.github-rail-labels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--chip-cluster-gap);
+.github-rail-row > .actor-identity {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.github-rail-row > .actor-identity > .actor-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.github-rail-item-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: var(--weight-medium);
 }
 
 .github-rail-milestone {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+}
+
+.github-rail-milestone > .github-milestone-pill,
+.github-rail-section > .github-issue-type-pill {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.github-rail-section > .github-issue-type-pill {
+  align-self: flex-start;
 }
 
 .github-rail-progress {
@@ -3159,10 +3293,12 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .github-rail-sublabel {
   color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 .github-rail-participants {
@@ -3193,16 +3329,14 @@
 .github-rail-lock-note {
   margin: 0;
   color: var(--muted);
+  font-size: var(--body-font-size);
 }
 
 .github-sticky-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 8px var(--content-padding-x);
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
@@ -3248,30 +3382,6 @@
   margin-left: 4px;
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
-}
-
-.github-rail-slot[hidden] {
-  display: none;
-}
-
-@container (min-width: 68rem) {
-  .github-pull:has(> .github-rail-slot:not([hidden])) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 15rem;
-    column-gap: 24px;
-    align-items: start;
-  }
-  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-pull-header,
-  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-sticky-slot,
-  .github-pull:has(> .github-rail-slot:not([hidden])) > .page-reading-column:has(> .tab-bar) {
-    grid-column: 1 / -1;
-  }
-  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-pull-body {
-    grid-column: 1;
-  }
-  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-rail-slot {
-    grid-column: 2;
-  }
 }
 
 .github-edited-cue {
@@ -3362,6 +3472,15 @@
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
 }
 
+.github-rail-row > .github-team-mention {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .github-entity-mention {
   display: inline-flex;
   flex-wrap: wrap;
@@ -3381,6 +3500,17 @@
 
 .github-entity-mention-title {
   font-weight: var(--weight-bold);
+}
+
+.github-metadata-rail .github-entity-mention,
+.github-metadata-rail .github-entity-mention-link {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.github-metadata-rail .github-entity-mention-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .github-entity-mention-link:hover .github-entity-mention-title {

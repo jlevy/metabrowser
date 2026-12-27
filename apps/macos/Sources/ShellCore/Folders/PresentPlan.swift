@@ -141,7 +141,7 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
     /// review D3 on #539).
     public enum Links: Equatable, Sendable {
         /// Links that were not opened: one refused, unreadable, or not a GitHub link, one
-        /// whose repository has nothing it names (`linkNotFound`), or those a decline
+        /// whose repository has nothing it names (`linkFailure`), or those a decline
         /// turned away.
         case notOpened(Int)
     }

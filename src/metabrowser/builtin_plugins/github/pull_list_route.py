@@ -42,7 +42,10 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_WINDOW,
     CatalogRefreshTiming,
     CatalogState,
+    PullSearchEnvelope,
     catalog_row,
+    catalog_search,
+    catalog_search_with_version,
     read_catalog,
     read_catalog_refresh_timing,
     upgrade_catalog,
@@ -62,6 +65,7 @@ from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import (
@@ -402,6 +406,20 @@ def read_catalog_window(view: ListView, window: ListWindow) -> ListFound | None:
     )
 
 
+def search_catalog(repository: ListedRepository | None, query: str) -> PullSearchEnvelope:
+    """Search cached pull requests, opportunistically upgrading a writable pre-v6 catalog."""
+
+    if repository is None:
+        return catalog_search(None, query)
+    envelope, version = catalog_search_with_version(repository, query)
+    if version is not None and version < 6:
+        # Local preparation of an existing legacy cache is independent of refresh admission.
+        with contextlib.suppress(PrivateStorageError, OSError, sqlite3.Error, ValueError):
+            if upgrade_catalog(repository):
+                return catalog_search(repository, query)
+    return envelope
+
+
 def pull_list_envelope(view: ListView, window: ListWindow) -> PullListEnvelope:
     """The envelope for one indexed window of the local catalog."""
 
@@ -552,6 +570,9 @@ async def _run_refresh(repository: ListedRepository, coordinator: RefreshCoordin
     span.set(action="refresh", scope="github.pulls")
     try:
         demand = _DEMANDS[key]
+        if gh_budget.connectivity_defer(retry=demand.retry):
+            span.set(refresh_outcome="deferred")
+            return
         await refresh_pull_list(
             repository,
             demand.name,
@@ -599,8 +620,8 @@ def scan_is_due(stamp: PullRefreshStamp | None, probe: ListProbe | None, *, now:
     if stamp is None:
         return True
     window = FULL_REFRESH_S if probe is not None and probe.vouches(now) else FRESHNESS_WINDOW_S
-    # Over the process's own ceiling a full read waits five minutes.
-    window = gh_budget.full_read_interval(window, now=now)
+    # Over the process's own GraphQL ceiling a full read waits five minutes.
+    window = gh_budget.full_read_interval(window, now=now, resource="graphql")
     return not rate_limit_holds(stamp, now=now) and now - pull_list.parse_stamp(
         stamp.at
     ) > timedelta(seconds=window)
@@ -618,19 +639,27 @@ def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     repository = view.repository
     if repository is None:
         return True
+    if gh_budget.connectivity_would_defer(retry=ask.retry):
+        return False
     now = pull_list.utc_now()
     stamp = read_list_refresh(repository.home, repository.slug, "all")
-    if rate_limit_holds(stamp, now=now) or (
-        stamp is not None
-        and stamp.outcome == "rate_limited"
-        and stamp.reset_at is None
-        and not refresh_is_due(stamp, now=now)
+    if (
+        rate_limit_holds(stamp, now=now)
+        or gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now) is not None
+        or (
+            stamp is not None
+            and stamp.outcome == "rate_limited"
+            and stamp.reset_at is None
+            and not refresh_is_due(stamp, now=now)
+        )
     ):
         return False
     if ask.retry:
         return True
     if stamp is not None and stamp.outcome != "succeeded":
-        if refresh_is_due(stamp, now=now):
+        if refresh_is_due(stamp, now=now) or gh_budget.network_error_recovered(
+            stamp.outcome, stamp.at
+        ):
             return True
         return "reconnect" if ask.reconnect and stamp.outcome == "network_error" else False
     listed = read_catalog(repository.home, repository.slug)
@@ -758,7 +787,7 @@ def start_refresh(
             # The running job's next page is then the delta scan, whoever asked.
             _DEMANDS[_demand_key(repository, coordinator)].retry = True
         return "joined"
-    if not wanted:
+    if not wanted or is_manual_offline():
         return "not_due"
     reconnect = wanted == "reconnect"
     if reconnect:

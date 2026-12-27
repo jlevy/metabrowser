@@ -15,7 +15,12 @@
 // `"github-contributors"`, and `"pulls"`) with zero duplicate fetches. Plain folders and
 // subfolders return `null` from `resolve()` and issue zero requests.
 
-import { createGitHubNoticePainter, noticeOffer } from "./github-notice.js";
+import {
+  createFolderHealthReporter,
+  createGitHubNoticePainter,
+  describeFolderGitHubState,
+  pickWorstFolderHealth,
+} from "./github-notice.js";
 import {
   createStaticRefChip,
   deduplicateContributorTotals,
@@ -248,15 +253,6 @@ const COMMUNITY_FILE_SPECS = Object.freeze([
   }),
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText">} */
-function refreshOutcomeSdk() {
-  const sdk = globalThis.window?.metabrowser;
-  if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
-    throw new Error("window.metabrowser refresh-outcome helpers are not loaded");
-  }
-  return sdk;
-}
-
 /**
  * @typedef {Readonly<{
  *   kind: string,
@@ -343,6 +339,7 @@ function refreshOutcomeSdk() {
  *     showNotice: boolean,
  *     noticeText: string | null,
  *     severity: "error" | "warning" | null,
+ *     health: import("./github-notice.js").FolderGitHubHealth | null,
  *   }> & import("./github-notice.js").GitHubNoticeOffer,
  *   about: Readonly<{
  *     description: string | null,
@@ -804,6 +801,7 @@ function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
  *   nowMs?: number,
  *   pulseError?: unknown,
  *   metadataWork?: RefreshWork,
+ *   metadataError?: unknown,
  *   pinStale?: boolean,
  *   githubContributorsSnapshot?: unknown,
  *   mergeOverviewTopContributors?: typeof import("./contributors-model.js").mergeOverviewTopContributors,
@@ -866,65 +864,40 @@ export function describeRepoPulse(
     repoUrl = safeHttpUrl(`https://${host}/${repoContext.owner}/${repoContext.name}`);
   }
 
-  // Metadata status notice derived from the shared `REFRESH_OUTCOME_POLICIES` table.
-  // Never reads `last_refresh.message` into reader UI; cache-compatibility failures surface
-  // even when stale standing is present so they cannot go silent.
+  // Metadata status notice and Cloud Status health derived from the shared Two-Tier Error UX
+  // Grammar (`describeFolderGitHubState`). Never reads `last_refresh.message` into reader UI;
+  // cache-compatibility failures stay inline even when stale standing or local Git data renders.
   const metaState = typeof meta?.state === "string" ? meta.state : standing ? "current" : "absent";
-  const metaReason = typeof meta?.reason === "string" ? meta.reason : "";
-  const lastRefresh =
-    meta?.last_refresh && typeof meta.last_refresh === "object"
-      ? /** @type {Record<string, unknown>} */ (meta.last_refresh)
+  const progress =
+    pulse?.progress && typeof pulse.progress === "object"
+      ? /** @type {Record<string, unknown>} */ (pulse.progress)
       : null;
-  const lastOutcome = typeof lastRefresh?.outcome === "string" ? lastRefresh.outcome : "";
-
-  let showNotice = false;
-  /** @type {string | null} */
-  let noticeText = null;
-  let offer = noticeOffer(null);
-  /** @type {"error" | "warning" | null} */
-  let severity = null;
+  const progressState = typeof progress?.state === "string" ? progress.state : "";
+  const rawTotals =
+    pulse?.totals && typeof pulse.totals === "object"
+      ? /** @type {Record<string, unknown>} */ (pulse.totals)
+      : null;
+  const localHasCommits =
+    (typeof rawTotals?.commits_default === "number" && rawTotals.commits_default > 0) ||
+    (typeof rawTotals?.commits_all === "number" && rawTotals.commits_all > 0);
+  const hasLocalData = Boolean(
+    pulse && pulse.is_repo !== false && progressState === "ready" && localHasCommits,
+  );
 
   // What the standing's request is doing (`mb.refreshWork`): the only source of its
   // skeleton, its failure, and its hold.
   const metadataWork = options.metadataWork ?? null;
-  const hasMetaError = metadataWork?.state === "failed";
   const pinStale = options.pinStale === true;
-  if (isGithub && meta && meta.refreshing !== true && !pinStale) {
-    const sdk = refreshOutcomeSdk();
-    const lastPolicy = sdk.refreshOutcomePolicy(lastOutcome);
-    const reasonPolicy = sdk.refreshOutcomePolicy(metaReason);
-    const outcome = lastPolicy !== null ? lastOutcome : reasonPolicy !== null ? metaReason : "";
-    const policy = lastPolicy ?? reasonPolicy;
-    const isCacheFailure =
-      outcome === "newer_cache" || outcome === "unknown_cache" || outcome === "cache_unwritable";
-    const lastRefresh =
-      meta.last_refresh && typeof meta.last_refresh === "object"
-        ? /** @type {{reset_at?: unknown}} */ (meta.last_refresh)
-        : null;
-    const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
-    if (policy?.noticeVisible && (!standing || isCacheFailure)) {
-      showNotice = true;
-      noticeText =
-        outcome === "rate_limited"
-          ? sdk.rateLimitText(resetAt, options.nowMs)
-          : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
-      offer = noticeOffer(policy.action);
-      severity = policy.severity;
-    }
-  }
-  if (isGithub && !standing && !showNotice && hasMetaError && !pinStale) {
-    showNotice = true;
-    noticeText = "Could not load GitHub repository metadata.";
-    offer = noticeOffer("retry");
-    severity = "error";
-  }
-  // An ask the server would refuse says why, and a reader's own Retry asks past the floor.
-  if (isGithub && !standing && !showNotice && metadataWork?.hold && !pinStale) {
-    showNotice = true;
-    noticeText = refreshOutcomeSdk().refreshHoldText(metadataWork.hold, options.nowMs);
-    offer = noticeOffer("retry");
-    severity = "warning";
-  }
+  const metaGitHub = describeFolderGitHubState(meta, {
+    isGithub,
+    pinStale,
+    hasLocalData,
+    hasCachedData: Boolean(standing),
+    error: metadataWork?.state === "failed" ? (options.metadataError ?? true) : null,
+    hold: metadataWork?.hold ?? null,
+    fallbackText: "Could not load GitHub repository metadata.",
+    nowMs: options.nowMs,
+  });
 
   // About & right rail model.
   const description =
@@ -1013,10 +986,14 @@ export function describeRepoPulse(
   const metadataStatus = Object.freeze({
     state: metaState,
     pending: metaPending,
-    showNotice,
-    noticeText,
-    ...offer,
-    severity,
+    showNotice: metaGitHub.notice.show,
+    noticeText: metaGitHub.notice.message,
+    actionLabel: metaGitHub.notice.actionLabel,
+    ...(metaGitHub.notice.actionKind !== undefined
+      ? { actionKind: metaGitHub.notice.actionKind }
+      : {}),
+    severity: metaGitHub.notice.severity,
+    health: metaGitHub.health,
   });
 
   const updatesObj =
@@ -1041,12 +1018,6 @@ export function describeRepoPulse(
       recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
     });
   }
-
-  const progress =
-    pulse?.progress && typeof pulse.progress === "object"
-      ? /** @type {Record<string, unknown>} */ (pulse.progress)
-      : null;
-  const progressState = typeof progress?.state === "string" ? progress.state : "";
 
   if ((!pulse || progressState === "indexing") && pinStale) {
     return Object.freeze({
@@ -1995,6 +1966,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   const contributorCache = new Map();
 
   let disposed = false;
+  const healthReporter = createFolderHealthReporter(mb, "folder.overview");
   const paintMetadataNotice = createGitHubNoticePainter(
     noticeSlot,
     "notice repo-pulse-notice",
@@ -2892,6 +2864,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       metadataHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
     const metadataWork = metadataHandle ? mb.refreshWork(metadataHandle) : undefined;
+    const metadataError = metadataHandle?.error() ?? null;
     const pullsRows = pullsHandle ? pullsHandle.rows() : [];
     const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
     const ghContribSnap = githubContributorsHandle?.get() ?? null;
@@ -2923,6 +2896,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       shortCommit: mb.shortCommit,
       pulseError,
       metadataWork,
+      metadataError,
       pinStale,
       githubContributorsSnapshot: ghContribSnap,
       mergeOverviewTopContributors: contributorsModel?.mergeOverviewTopContributors,
@@ -2931,6 +2905,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
     const slot = container.closest(".folder-overview-panel");
     if (desc.state === "not_repo") {
+      healthReporter.update(null, { isGithub: false });
       if (slot instanceof HTMLElement) {
         slot.hidden = true;
       }
@@ -2956,6 +2931,29 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     if (slot instanceof HTMLElement) {
       slot.hidden = false;
     }
+
+    const contribObj =
+      ghContribSnap && typeof ghContribSnap === "object"
+        ? /** @type {Record<string, unknown>} */ (ghContribSnap)
+        : null;
+    const contribError = githubContributorsHandle
+      ? (githubContributorsHandle.error() ??
+        (githubContributorsHandle.freshness() === "error" ? true : null))
+      : null;
+    const contribHealth = isGithub
+      ? describeFolderGitHubState(contribObj, {
+          isGithub,
+          pinStale,
+          hasLocalData: true,
+          hasCachedData: contribObj?.state === "current" || contribObj?.state === "stale",
+          error: contribError,
+          fallbackText: "Could not load GitHub contributor profiles.",
+        }).health
+      : null;
+    healthReporter.update(pickWorstFolderHealth(desc.metadataStatus.health, contribHealth), {
+      isGithub,
+      refreshing: desc.metadataStatus.pending,
+    });
 
     paintNotice(desc.metadataStatus);
     paintAboutAndRail(desc.about, desc.metadataStatus.pending);
@@ -3033,6 +3031,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       return;
     }
     disposed = true;
+    healthReporter.dispose();
     clearIdlePreload();
     clearTimeout(readyTimer);
     resolveInitial();

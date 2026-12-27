@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, NotRequired, TypedDict
 from urllib.parse import urlencode
 
-from metabrowser.builtin_plugins.github import pulls
+from metabrowser.builtin_plugins.github import gh_budget, pulls
 from metabrowser.builtin_plugins.github.checkout import (
     checkout_job_key,
     checkout_pulls,
@@ -1193,15 +1193,29 @@ async def _start_refresh(
         served = await host.pulls.companion(ask.number)
         if served.fetched_at is None:
             return "not_cached"
-        held, freshness, status, probes = await asyncio.to_thread(
-            partial(
-                held_record,
+
+        def _held_and_rate_hold() -> tuple[Any, Any, Any, Any, str | None]:
+            found_rec, found_fresh, found_status, found_probes = held_record(
                 host.pulls,
                 ask.number,
                 scanning=catalog_scanning(host),
                 checked_at=catalog_checked_at(host),
             )
+            persisted = gh_budget.read_persisted_rate_hold(
+                host.pulls.home, host.pulls.slug, now=pulls.utc_now()
+            )
+            return (
+                found_rec,
+                found_fresh,
+                found_status,
+                found_probes,
+                persisted.reset_at if persisted is not None else None,
+            )
+
+        held, freshness, status, probes, persisted_hold = await asyncio.to_thread(
+            _held_and_rate_hold
         )
+        served.note_persisted_hold(persisted_hold)
         if held is not None:
             served.saw_record(
                 held.fetched_at, without_store=written_without_store(held), freshness=freshness

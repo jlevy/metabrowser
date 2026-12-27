@@ -831,17 +831,24 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
   transient.state.automatic = false;
   const outage = transient.model().connection.text;
   const steadyRetry = () => {
-    // 500 rows are held: the retry breathes the outage text instead of a spinner.
+    // 500 rows are held: ambient network_error suppresses the inline banner and reports
+    // through the Cloud Status health provider while the passive retry stays active.
     assert.deepEqual(transient.model().connection, {
       state: "paused",
       text: outage,
+      summary: "Could not reach GitHub.",
+      outcome: "network_error",
       canRefresh: false,
       refreshing: true,
       help: null,
       action: "retry",
       failureAt: transient.envelope("?state=open").last_refresh.at,
     });
-    assert.equal(transient.model().live, outage);
+    assert.equal(transient.model().operation, null);
+    assert.equal(transient.model().live, transient.model().listName);
+    assert.equal(transient.controller.health().level, "offline");
+    assert.equal(transient.controller.health().summary, "Could not reach GitHub.");
+    assert.equal(transient.controller.health().refreshing, true);
     assert.equal(transient.model().rows.length, 500);
   };
   await tick(transient);
@@ -859,6 +866,7 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
   assert.equal(transient.model().connection.state, "connected");
   assert.equal(transient.model().connection.canRefresh, true);
   assert.equal(transient.model().connection.retrying, undefined);
+  assert.equal(transient.controller.health().level, "online");
   assert.notEqual(transient.model().live, outage);
   transient.dispose();
 

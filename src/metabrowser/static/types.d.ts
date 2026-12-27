@@ -761,6 +761,7 @@ type MetabrowserNavigationRouteRuntime = Readonly<{
     claim: MetabrowserPreviewClaim;
     error: unknown;
     isCurrent(): boolean;
+    keepCached?(failure: MetabrowserPreviewFailure): void;
     markForRevalidation(): void;
     pane: MetabrowserPreviewPaneLifecycle;
     path: string;
@@ -2055,17 +2056,17 @@ type OperationalAction =
   | Readonly<{ kind: "activate"; label: string; disabled: boolean }>
   | Readonly<{ kind: "link"; label: string; href: string }>;
 
-/** Event-log query anchor for an operational status's built-in Details panel. */
+/** Event-log query anchor (retained in type for caller compatibility; surfaced via Cloud Status). */
 type OperationalDetails = Readonly<{ at: string | null }>;
 
-/** One scoped operation's reader-facing state, available recovery action, and Details anchor. */
+/** One scoped operation's reader-facing state and available recovery action. */
 type OperationalStatus = Readonly<{
   state: "working" | "degraded" | "failed" | "paused";
   text: string;
   busy: boolean;
   retrying: boolean;
   action: OperationalAction | null;
-  details: OperationalDetails | null;
+  details?: OperationalDetails | null;
 }>;
 
 type MetabrowserDirectoryTotalsStore = Readonly<{
@@ -2594,6 +2595,15 @@ type MetabrowserSdk = {
       showControl?: boolean;
     },
   ): string;
+  renderInlineNotice?(options: {
+    severity?: "warning" | "error" | "neutral";
+    text: string;
+    actionLabel?: string | null;
+    onAction?: (() => void) | null;
+    linkLabel?: string | null;
+    onLink?: (() => void) | null;
+    doc?: Document;
+  }): HTMLDivElement;
   sizeClass(value: number): "" | "size-large";
   sizeHtml(value: number | null | undefined, extraClass?: string): string;
   wrapWithCopy(html: string): string;
@@ -4736,6 +4746,11 @@ declare global {
     restartProjections(names: readonly string[]): Promise<void>;
     scope(): Readonly<{ revision: string | null; repository: string | null }>;
     registerRefreshPart(partId: MetabrowserRefreshPart, refreshFn: () => unknown): () => void;
+    registerRefreshTooltip(
+      tab: string,
+      detail: () => string | MetabrowserRefreshTooltipTiming | null,
+    ): () => void;
+    registerHealthProvider?(partId: string, fn: () => unknown): () => void;
     mountList(
       container: HTMLElement,
       options: MetabrowserObjectListOptions,
@@ -5206,9 +5221,17 @@ declare global {
     error: string | null;
     /** The branch or tag the page goes with to a new commit, which the controller does. */
     follow: MetabrowserSourceFollow | null;
-    /** Event-log query anchor for failure or warning states; null otherwise. */
-    details: { at: string | null } | null;
+    details?: { at: string | null } | null;
   };
+
+  type MetabrowserSourceHealthSnapshot = Readonly<{
+    id: string;
+    level: "online" | "degraded" | "offline";
+    summary: string;
+    last_ok_at: string | null;
+    refreshing: boolean;
+    dependsOnRemote: boolean;
+  }>;
 
   /** A ref the page follows, and the commit it is at now. */
   type MetabrowserSourceFollow = { ref: string; commit: string };
@@ -5286,6 +5309,7 @@ declare global {
     }): Promise<MetabrowserSourceFetchEnd>;
     acceptOffer(): Promise<void>;
     onVisibilityChange(): void;
+    health(): MetabrowserSourceHealthSnapshot;
     dispose(): void;
     snapshot(): {
       status: MetabrowserSourceStatus | null;
@@ -5307,8 +5331,22 @@ declare global {
     ): MetabrowserSourceFreshnessController;
     describe(
       status: MetabrowserSourceStatus | null,
-      page: { shown: MetabrowserSourcePage | null; nowMs: number; error?: string | null },
+      page: {
+        shown: MetabrowserSourcePage | null;
+        nowMs: number;
+        error?: string | null;
+        checkout?: boolean;
+      },
     ): MetabrowserSourceFreshnessModel;
+    describeHealth(
+      status: MetabrowserSourceStatus | null,
+      page: {
+        shown?: MetabrowserSourcePage | null;
+        nowMs?: number;
+        error?: string | null;
+        checkout?: boolean;
+      },
+    ): MetabrowserSourceHealthSnapshot;
     describeMissingCommit(
       status: MetabrowserSourceStatus | null,
       page: {
@@ -6730,6 +6768,10 @@ declare global {
         prefetchListModule?: () => void;
         getScope?: () => { revision?: string | null; repository?: string | null };
         provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void;
+        provideRefreshTooltip?: (
+          tab: string,
+          detail: () => string | MetabrowserRefreshTooltipTiming | null,
+        ) => () => void;
         maxIdleProjections?: number;
         now?: () => number;
         setTimeout?: typeof setTimeout;
@@ -6860,6 +6902,7 @@ declare global {
       GIT_AGES_WATCH_GIVE_UP_MS?: number;
       GIT_LOG_LIMIT?: number;
       STATUS_REQUEST_TIMEOUT_MS?: number;
+      SSE_HEARTBEAT_INTERVAL_MS?: number;
       INDEX_PROGRESS_POLL_MS?: number;
       INDEX_PROGRESS_UPDATE_FILES?: number;
       PENDING_TALLY_DIAGNOSTIC_DELAY_MS?: number;
@@ -6888,6 +6931,10 @@ declare global {
       mountLogEventRaw?: (rawEl: HTMLElement) => void;
     };
     toggleKindFilter?: (kind: string) => void;
+    __mbSseState?: "ok" | "reconnecting" | "unreachable";
+    __mbSubscribeSseState?: (
+      listener: (state: "ok" | "reconnecting" | "unreachable") => void,
+    ) => () => void;
   }
 }
 

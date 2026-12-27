@@ -265,6 +265,8 @@ benchmark: | $(ENV_STAMP)
 # beside other workers, like the parallel tier, so the same gates fail a serial or chrome
 # test in it.
 ADMITTED_GIT_TESTS := \
+	tests/test_fault_injector.py \
+	tests/test_layer6_cache_and_cli_continuity.py \
 	tests/test_git_file_ages.py \
 	tests/test_git_revision_ages_routes.py \
 	tests/test_git_full_clone_acceptance.py \

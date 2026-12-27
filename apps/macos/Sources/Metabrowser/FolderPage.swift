@@ -128,7 +128,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// answered by the page that asked.
     private static func pageConfiguration() -> WKWebViewConfiguration {
         WebConfiguration.make(
-            pagePrints: pagePrints, webViews: webViews, openFiles: openFiles, navigationHistory: navigationRequests)
+            pagePrints: pagePrints, webViews: webViews, openFiles: openFiles,
+            navigationHistory: navigationRequests, openEventLog: eventLogs)
     }
 
     private func wire(_ webView: DropAwareWebView) {
@@ -525,6 +526,23 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
               page.webView === webView
         else { return }
         page.pageAskedToPrint(frame)
+    }
+
+    /// Every page's Cloud Status popover "Open full logs" button (`EventLogRequests`):
+    /// opens the native Event Log window when asked from the server's own main frame.
+    static let eventLogs = EventLogRequests { webView, frame in
+        guard let page = (webView.window?.windowController as? BrowserWindowController)?.page,
+              page.webView === webView
+        else { return }
+        page.pageAskedToOpenEventLog(frame)
+    }
+
+    private func pageAskedToOpenEventLog(_ frame: WKFrameInfo) {
+        guard EventLogRequests.allows(frame, under: policy) else {
+            AppLog.app.info("a page's open-event-log request was not answered: not from this server's own page")
+            return
+        }
+        host?.openEventLogFromPage()
     }
 
     private func pageAskedToPrint(_ frame: WKFrameInfo) {

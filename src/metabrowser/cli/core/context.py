@@ -196,8 +196,10 @@ class CommandContext:
     cache_dir: Path | None = None
     config_dir: Path | None = None
     log_level: str = ""
+    offline: bool = False
     explicit_config_dir: bool = False
     _storage_applied: bool = False
+    _offline_applied: bool = False
 
     @property
     def as_json(self) -> bool:
@@ -244,6 +246,7 @@ class CommandContext:
         cache_dir: Path | None = None,
         config_dir: Path | None = None,
         log_level: str = "",
+        offline: bool = False,
     ) -> None:
         if output_format is not None:
             self.explicit_formats.append((f"--format {output_format}", output_format))
@@ -263,6 +266,42 @@ class CommandContext:
             self.explicit_config_dir = True
         if log_level:
             self.log_level = log_level
+        if offline:
+            self.offline = True
+
+    def apply_offline_override(self, ctx: typer.Context) -> None:
+        """Apply ``--offline`` / ``METABROWSER_OFFLINE`` via env and ConnectivityCoordinator."""
+        if self._offline_applied:
+            return
+        self._offline_applied = True
+        env_offline = os.environ.get("METABROWSER_OFFLINE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if not self.offline and not env_offline:
+            return
+        from metabrowser.connectivity import (
+            OFFLINE_ENV,
+            ConnectivityCoordinator,
+            bind_connectivity,
+            is_offline_env,
+        )
+
+        if self.offline:
+            previous = os.environ.get(OFFLINE_ENV)
+
+            def restore(value: str | None = previous) -> None:
+                if value is None:
+                    os.environ.pop(OFFLINE_ENV, None)
+                else:
+                    os.environ[OFFLINE_ENV] = value
+
+            ctx.call_on_close(restore)
+            os.environ[OFFLINE_ENV] = "1"
+        if self.offline or is_offline_env():
+            ctx.with_resource(bind_connectivity(ConnectivityCoordinator(manual_offline=True)))
 
     def apply_storage_overrides(self, ctx: typer.Context) -> None:
         """Apply `--cache-dir` / `--config-dir` to os.environ for the command's lifetime."""

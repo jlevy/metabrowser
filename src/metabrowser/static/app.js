@@ -1097,15 +1097,21 @@ async function loadTree(options = {}) {
     return await _perf.measureAsync("loadTree", async () => {
       renderInitialTreeRows();
 
-      /** Replace whatever is on screen with a failure the reader can act on. */
+      /** Replace an unmounted Files panel with a failure the reader can act on. */
       /** @param {unknown} cause */
       function failTree(cause) {
         console.warn("loadTree: could not load the tree", cause);
-        const treeEl = document.getElementById("tree-content");
-        if (treeEl) {
-          treeEl.innerHTML =
-            '<div class="preview-empty" role="alert">Could not load files. Reload the page to try again.</div>';
+        const panel = document.getElementById("tab-files");
+        if (!panel) {
+          return;
         }
+        // A refresh of a mounted Files tree keeps its rendered rows intact so a transient
+        // outage never blanks the panel or wipes sibling tabs (#tab-pulls, #tab-git).
+        if (reconcileMountedRoot && panel.querySelector(".tree-item") !== null) {
+          return;
+        }
+        panel.innerHTML =
+          '<div class="preview-empty" role="alert">Could not load files. Reload the page to try again.</div>';
       }
 
       let resp;
@@ -3757,18 +3763,23 @@ function startHoverPrefetch(path) {
   hoverPrefetchController = typeof AbortController !== "undefined" ? new AbortController() : null;
   var options = hoverPrefetchController ? { signal: hoverPrefetchController.signal } : {};
   const request = fetch(`/api/file?path=${encodeURIComponent(path)}`, options)
-    .then((resp) =>
-      resp.ok
-        ? _perf.measureAsync(
-            "apiFile:prefetchJson",
-            () => resp.json(),
-            responsePerfMeta(resp, path),
-          )
-        : null,
-    )
-    .then((data) => {
-      if (data && !fileCache.has(path)) {
+    .then((resp) => {
+      if (!resp.ok) {
+        return null;
+      }
+      const etag = resp.headers?.get("etag");
+      return _perf
+        .measureAsync("apiFile:prefetchJson", () => resp.json(), responsePerfMeta(resp, path))
+        .then((data) => (data ? { data, etag } : null));
+    })
+    .then((result) => {
+      if (result && !fileCache.has(path)) {
+        const { data, etag } = result;
         cachePut(fileCache, path, data, CACHE_MAX, evictFileCacheMetadata);
+        if (etag) {
+          fileETags.set(path, etag);
+          boundMapSize(fileETags, ETAG_REVALIDATE_MAX);
+        }
       }
     })
     .catch(() => {
@@ -4305,6 +4316,9 @@ var indexProgressInFlight = false;
 var indexScanActive = false;
 var indexProgressLastRendered = null;
 var indexProgressCompletionRefreshInFlight = false;
+/** @type {string | null} */
+var indexProgressEtag = null;
+var indexProgressErrored = false;
 var pendingTallyDiagnosticSequence = 0;
 
 function compactTallyEntry(entry) {
@@ -4600,9 +4614,14 @@ async function refreshIndexProgress(force) {
   }
   indexProgressInFlight = true;
   try {
+    /** @type {Record<string, string>} */
+    var headers = {};
+    if (!force && typeof indexProgressEtag === "string" && indexProgressEtag) {
+      headers["If-None-Match"] = indexProgressEtag;
+    }
     var { resp, meta } = await window.MetabrowserRequestErrors.withRequestDeadline(
       async (signal) => {
-        var resp = await fetch("/api/index/progress", { cache: "no-store", signal });
+        var resp = await fetch("/api/index/progress", { cache: "no-cache", headers, signal });
         return { resp, meta: resp.ok ? await resp.json() : null };
       },
       { timeoutMs: /** @type {number} */ (_METABROWSER_SETTINGS.STATUS_REQUEST_TIMEOUT_MS) },
@@ -4612,10 +4631,14 @@ async function refreshIndexProgress(force) {
     }
     if (!resp.ok) {
       console.warn(`index progress: HTTP ${resp.status}`);
+      indexProgressEtag = null;
+      indexProgressErrored = true;
       renderIndexProgress(null);
       stopIndexProgressPolling();
       return;
     }
+    indexProgressErrored = false;
+    indexProgressEtag = resp.headers?.get?.("etag") ?? null;
     var wasScanning = indexScanActive;
     indexScanActive = indexProgressIsActive(meta);
     if (shouldRenderIndexProgress(meta, force)) {
@@ -4637,6 +4660,8 @@ async function refreshIndexProgress(force) {
     }
   } catch (error) {
     // A missing sample hides stale progress. The next poll can still confirm completion.
+    indexProgressEtag = null;
+    indexProgressErrored = true;
     renderIndexProgress(null);
     if (!(error instanceof DOMException && error.name === "TimeoutError")) {
       stopIndexProgressPolling();
@@ -4754,6 +4779,7 @@ function claimPreview(owner, selection) {
   const preview = document.getElementById("preview-pane");
   if (preview) {
     clearPreviewNavigationState(preview);
+    delete preview.dataset.stale;
   }
   const claim = previewPane.claim(owner, selection);
   if (preview) {
@@ -6550,10 +6576,24 @@ var selectFileAbortController = null;
  * @param {object | undefined} cached
  * @param {HTMLElement} preview
  * @param {number} previewClaim
+ * @param {((failure: {detail: string, kind: "error" | "unreachable", summary: string}, showError: (failure: {detail: string, kind: "error" | "unreachable", summary: string}) => void) => void) | undefined} [keepCached]
  * @returns {QuickFileOpenOutcome}
  */
-function fileSelectionFailureOutcome(err, path, cached, preview, previewClaim) {
-  return window.MetabrowserNavigationRoute.settleFileSelectionFailure({
+function fileSelectionFailureOutcome(err, path, cached, preview, previewClaim, keepCached) {
+  /** @param {{detail: string, kind: "error" | "unreachable", summary: string}} failure */
+  const showError = (failure) => {
+    if (loadingIndicatorTimer) {
+      clearTimeout(loadingIndicatorTimer);
+      loadingIndicatorTimer = null;
+    }
+    disposeActivePluginViews();
+    stopFolderHeaderSubscription();
+    delete preview.dataset.stale;
+    delete preview.dataset.renderedPath;
+    preview.innerHTML = previewErrorHtml(failure.summary, failure.detail);
+    finishRetainedPullPage();
+  };
+  const settleOptions = {
     cached: !!cached,
     claim: previewClaim,
     error: err,
@@ -6566,18 +6606,16 @@ function fileSelectionFailureOutcome(err, path, cached, preview, previewClaim) {
     path,
     // An unreachable server and a real file error share the error markup;
     // the module decides which message it carries.
-    showError: (failure) => {
-      if (loadingIndicatorTimer) {
-        clearTimeout(loadingIndicatorTimer);
-        loadingIndicatorTimer = null;
-      }
-      disposeActivePluginViews();
-      stopFolderHeaderSubscription();
-      delete preview.dataset.renderedPath;
-      preview.innerHTML = previewErrorHtml(failure.summary, failure.detail);
-      finishRetainedPullPage();
-    },
-  });
+    showError,
+    ...(keepCached
+      ? {
+          keepCached: (
+            /** @type {{detail: string, kind: "error" | "unreachable", summary: string}} */ failure,
+          ) => keepCached(failure, showError),
+        }
+      : {}),
+  };
+  return window.MetabrowserNavigationRoute.settleFileSelectionFailure(settleOptions);
 }
 
 /**
@@ -6670,22 +6708,24 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           clearTimeout(loadingIndicatorTimer);
         }
         if (!retainedPreview) {
-          loadingIndicatorTimer = setTimeout(() => {
-            loadingIndicatorTimer = null;
-            var loading =
-              currentPath === path
-                ? previewPlaceholderHtml(previewPane.placeholder(previewClaim))
-                : null;
-            if (loading === null) {
-              return;
-            }
-            disposeActivePluginViews();
-            stopFolderHeaderSubscription();
-            delete preview.dataset.renderedPath;
-            preview.innerHTML = loading;
-            finishRetainedPullPage();
-            beginPreviewNavigation(previewClaim);
-          }, LOADING_INDICATOR_DELAY_MS);
+          if (!(cached && preview.dataset.renderedPath === path)) {
+            loadingIndicatorTimer = setTimeout(() => {
+              loadingIndicatorTimer = null;
+              var loading =
+                currentPath === path
+                  ? previewPlaceholderHtml(previewPane.placeholder(previewClaim))
+                  : null;
+              if (loading === null) {
+                return;
+              }
+              disposeActivePluginViews();
+              stopFolderHeaderSubscription();
+              delete preview.dataset.renderedPath;
+              preview.innerHTML = loading;
+              finishRetainedPullPage();
+              beginPreviewNavigation(previewClaim);
+            }, LOADING_INDICATOR_DELAY_MS);
+          }
         }
 
         selectFileAbortController =
@@ -6779,7 +6819,52 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           maybeOpenLiveStream(path, data);
           return openedFileOutcome(path, data, preview, previewClaim);
         } catch (err) {
-          return fileSelectionFailureOutcome(err, path, cached, preview, previewClaim);
+          /** @type {Promise<void> | null} */
+          let pendingKeepCached = null;
+          const outcome = fileSelectionFailureOutcome(
+            err,
+            path,
+            cached,
+            preview,
+            previewClaim,
+            cached
+              ? (failure, showError) => {
+                  if (loadingIndicatorTimer) {
+                    clearTimeout(loadingIndicatorTimer);
+                    loadingIndicatorTimer = null;
+                  }
+                  if (
+                    preview.dataset.renderedPath === path &&
+                    (!preferredViewId || preview.dataset.activeView === preferredViewId)
+                  ) {
+                    preview.dataset.stale = "true";
+                    finishRetainedPullPage();
+                    return;
+                  }
+                  navigationController.canonicalizePath(path, cached.kind === "folder");
+                  pendingKeepCached = renderFile(
+                    cached,
+                    preferredViewId,
+                    previewClaim,
+                    renderOptions,
+                  )
+                    .then((painted) => {
+                      if (painted && currentPath === path && isPreviewClaimCurrent(previewClaim)) {
+                        preview.dataset.stale = "true";
+                      }
+                    })
+                    .catch(() => {
+                      if (currentPath === path && isPreviewClaimCurrent(previewClaim)) {
+                        showError(failure);
+                      }
+                    });
+                }
+              : undefined,
+          );
+          if (pendingKeepCached) {
+            await pendingKeepCached;
+          }
+          return outcome;
         }
       },
       { path: path, preferred_view: preferredViewId || "" },
@@ -6807,6 +6892,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
  */
 function openedFileOutcome(path, data, preview, previewClaim) {
   // An empty folder is content too: its Overview states that it has no files.
+  delete preview.dataset.stale;
   previewPane.settle(previewClaim, "content");
   if (path && data.kind !== "folder") {
     knownFileCatalog?.observeNavigation(path, data.logical_ext || null);
@@ -7462,15 +7548,15 @@ function openLiveStream(path, startCursor) {
       return;
     }
     closeLiveStream();
-    flagRunEndedBadge();
+    flagRunEndedBadge(true);
   });
 
   es.onerror = () => {
-    // A deleted file returns HTTP 404 on restore, which permanently closes
-    // EventSource. Transient failures remain under browser reconnect control.
+    // A deleted file or server error permanently closes EventSource without a
+    // clean `closed` event; mark failed rather than claiming the run ended cleanly.
     if (currentLiveStream === es && es.readyState === 2) {
       closeLiveStream();
-      flagRunEndedBadge();
+      flagRunEndedBadge(false);
     }
   };
 }
@@ -7534,11 +7620,16 @@ function appendLiveEvents(path, batch) {
   );
 }
 
-function flagRunEndedBadge() {
+function flagRunEndedBadge(clean) {
   var badge = document.querySelector(".file-header-badge.badge-live");
   if (badge) {
-    badge.className = "file-header-badge badge-completed";
-    badge.textContent = "Run ended";
+    if (clean === false) {
+      badge.className = "file-header-badge badge-failed";
+      badge.textContent = "Failed";
+    } else {
+      badge.className = "file-header-badge badge-completed";
+      badge.textContent = "Run ended";
+    }
   }
 }
 
@@ -7573,9 +7664,15 @@ function observeFileAges(ages, undated) {
 // The ages landed, or the header's Refresh asked (static/refresh-plan.js): the tree and the
 // file or folder the pane holds are read and drawn again, in the view the reader is on, a
 // Markdown file's Source say, as Load more keeps it. Settles when both are drawn.
+// Cached files stay intact and are marked for revalidation (skipped on unchanged pinned Git
+// commits, where file contents are immutable while folder views still refresh via handle.refresh).
 function rereadFiles() {
   subtreeCache.clear();
-  fileCache.clear();
+  if (!isGitRevisionSource()) {
+    for (const path of fileCache.keys()) {
+      fileNeedsRevalidate.add(path);
+    }
+  }
   var tree = loadTree({ reconcileMountedRoot: true });
   if (filesPanelUsesRecentSource()) {
     loadRecent(currentRecentFilterCursor());
@@ -8629,9 +8726,46 @@ var _esConsecutiveErrors = 0;
 var _esBackoffMs = 2000;
 var _esReconnectTimer = null;
 var _esStableResetTimer = null;
+var _esSilenceTimer = null;
+var _esLastActivityAt = 0;
+var _esLifecycleBound = false;
 var _ES_MAX_CONSECUTIVE_ERRORS = 5;
 var _ES_BACKOFF_CAP_MS = 60000;
 var _ES_STABLE_CONNECTION_MS = 10000;
+var _ES_SLEEP_JUMP_MS = 30000;
+var _sseStateListeners = new Set();
+
+/** @param {"ok" | "reconnecting" | "unreachable"} state */
+function notifySseState(state) {
+  if (typeof window === "undefined" || window.__mbSseState === state) {
+    return;
+  }
+  window.__mbSseState = state;
+  for (var listener of [..._sseStateListeners]) {
+    try {
+      listener(state);
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.__mbSubscribeSseState = (listener) => {
+    _sseStateListeners.add(listener);
+    return () => _sseStateListeners.delete(listener);
+  };
+}
+
+function _esSilenceTimeoutMs() {
+  var s = typeof window !== "undefined" ? window.METABROWSER_SETTINGS : undefined;
+  return 2 * (Number(s?.SSE_HEARTBEAT_INTERVAL_MS) || 15000) + 5000;
+}
+
+function _cancelEsSilenceWatchdog() {
+  clearTimeout(_esSilenceTimer);
+  _esSilenceTimer = null;
+}
 
 function _resetEsCircuitBreaker() {
   _esConsecutiveErrors = 0;
@@ -8655,12 +8789,76 @@ function _scheduleEsStableReset() {
   }, _ES_STABLE_CONNECTION_MS);
 }
 
+function _reconnectInventoryNow() {
+  _cancelEsStableReset();
+  _cancelEsSilenceWatchdog();
+  clearTimeout(_esReconnectTimer);
+  _esReconnectTimer = null;
+  inventoryEventSource?.close();
+  inventoryEventSource = null;
+  catalogFeedCanStart = false;
+  _resetEsCircuitBreaker();
+  notifySseState("reconnecting");
+  _createInventoryEventSource();
+}
+
+function _noteEsActivity() {
+  _esLastActivityAt = Date.now();
+  _cancelEsSilenceWatchdog();
+  if (!inventoryEventSource) {
+    return;
+  }
+  var active = inventoryEventSource;
+  _esSilenceTimer = setTimeout(() => {
+    _esSilenceTimer = null;
+    if (inventoryEventSource === active) {
+      _reconnectInventoryNow();
+    }
+  }, _esSilenceTimeoutMs());
+}
+
+function _wakeInventoryEventStream() {
+  if (isGitRevisionSource() || typeof EventSource === "undefined" || pageConnections?.suspended()) {
+    return;
+  }
+  if (_esReconnectTimer !== null) {
+    _reconnectInventoryNow();
+    return;
+  }
+  if (
+    inventoryEventSource &&
+    _esLastActivityAt > 0 &&
+    Date.now() - _esLastActivityAt > _ES_SLEEP_JUMP_MS
+  ) {
+    _reconnectInventoryNow();
+  }
+}
+
+function _bindEsLifecycleListeners() {
+  if (_esLifecycleBound) {
+    return;
+  }
+  _esLifecycleBound = true;
+  if (typeof window !== "undefined") {
+    window.addEventListener?.("online", _wakeInventoryEventStream);
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener?.("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        _wakeInventoryEventStream();
+      }
+    });
+  }
+}
+
 function _scheduleInventoryReconnect() {
   _cancelEsStableReset();
-  if (inventoryEventSource) {
-    inventoryEventSource.close();
-    inventoryEventSource = null;
-  }
+  _cancelEsSilenceWatchdog();
+  notifySseState(
+    _esConsecutiveErrors >= _ES_MAX_CONSECUTIVE_ERRORS ? "unreachable" : "reconnecting",
+  );
+  inventoryEventSource?.close();
+  inventoryEventSource = null;
   catalogFeedCanStart = false;
   if (_esReconnectTimer !== null) {
     return;
@@ -8685,12 +8883,14 @@ function parkInventoryEventStream() {
     return null;
   }
   _cancelEsStableReset();
+  _cancelEsSilenceWatchdog();
   clearTimeout(_esReconnectTimer);
   _esReconnectTimer = null;
   inventoryEventSource?.close();
   inventoryEventSource = null;
   catalogFeedCanStart = false;
   _esConsecutiveErrors = 0;
+  _esLastActivityAt = 0;
   return _createInventoryEventSource;
 }
 
@@ -8707,10 +8907,13 @@ function _createInventoryEventSource() {
     inventoryEventSource = scopedEventSource("/api/events?scope=root-depth-2");
   } catch (_e) {
     inventoryEventSource = null;
+    _esConsecutiveErrors = _ES_MAX_CONSECUTIVE_ERRORS;
     _scheduleInventoryReconnect();
     return;
   }
+  inventoryEventSource.addEventListener("heartbeat", _noteEsActivity);
   inventoryEventSource.addEventListener("fs.snapshot", (e) => {
+    _noteEsActivity();
     try {
       // The connection leads the frame; file watches register on it (file-watches.js).
       var named = /^\{"connection":(?:"([^"]*)"|null),/.exec(e.data);
@@ -8752,6 +8955,7 @@ function _createInventoryEventSource() {
     }
   });
   inventoryEventSource.addEventListener("fs.change", (e) => {
+    _noteEsActivity();
     lastInventorySnapshot = null;
     try {
       var data = JSON.parse(e.data);
@@ -8762,13 +8966,26 @@ function _createInventoryEventSource() {
     }
   });
   inventoryEventSource.addEventListener("file.changed", (e) => {
+    _noteEsActivity();
     try {
       window.MetabrowserFileWatches?.changed(JSON.parse(e.data));
     } catch (_e) {
       /* ignore */
     }
   });
+  inventoryEventSource.addEventListener("health.update", (e) => {
+    _noteEsActivity();
+    try {
+      var detail = JSON.parse(e.data);
+      if (detail && typeof detail === "object") {
+        window.dispatchEvent(new CustomEvent("metabrowser:health-update", { detail }));
+      }
+    } catch (_e) {
+      /* ignore */
+    }
+  });
   inventoryEventSource.addEventListener("catalog.change", (e) => {
+    _noteEsActivity();
     try {
       var data = JSON.parse(e.data);
       quickFileCatalogFeed?.onCatalogChange(data);
@@ -8804,6 +9021,7 @@ function _createInventoryEventSource() {
     }
   });
   inventoryEventSource.addEventListener("capability.update", (e) => {
+    _noteEsActivity();
     try {
       var data = JSON.parse(e.data);
       // Every terminal walk can repair membership lost across a reconnect.
@@ -8830,19 +9048,27 @@ function _createInventoryEventSource() {
   });
   inventoryEventSource.onopen = () => {
     catalogFeedCanStart = true;
+    notifySseState("ok");
     // The backoff resets only once the connection has lasted ("Recovery").
     _scheduleEsStableReset();
+    _noteEsActivity();
     // The first open starts the bulk catalog fetch after subscription;
     // later opens refetch to cover deltas lost while disconnected.
     quickFileCatalogFeed?.start();
     retryUnreachablePreview();
     quickFilePalette?.reconnected();
+    if (typeof indexProgressErrored !== "undefined" && (indexProgressErrored || indexScanActive)) {
+      indexProgressErrored = false;
+      startIndexProgressPolling();
+    }
   };
   inventoryEventSource.onerror = () => {
     _cancelEsStableReset();
     _esConsecutiveErrors += 1;
     if (_esConsecutiveErrors >= _ES_MAX_CONSECUTIVE_ERRORS) {
       _scheduleInventoryReconnect();
+    } else {
+      notifySseState("reconnecting");
     }
   };
 }
@@ -8855,6 +9081,7 @@ function startInventoryEventStream() {
     quickFileCatalogFeed?.start();
     return;
   }
+  _bindEsLifecycleListeners();
   if (inventoryEventSource) {
     return;
   }

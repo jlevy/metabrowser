@@ -5,7 +5,7 @@ This module owns:
 * ``GET /api/events`` — global inventory SSE stream backed by the
   application-owned inventory coordinator. Emits an ``fs.snapshot`` on
   connect, then projects provider invalidations into ``fs.change`` ops.
-  A heartbeat comment after ``SSE_HEARTBEAT_INTERVAL_S`` without an event.
+  A named ``heartbeat`` event after ``SSE_HEARTBEAT_INTERVAL_S`` without an event.
   Reconnects receive a new coherent snapshot boundary;
   pre-snapshot deltas are never replayed after it.
 * ``GET /api/catalog`` — one-shot Quick File universe. A filesystem
@@ -58,6 +58,7 @@ from starlette.routing import Route
 
 from metabrowser.active_tracker import run_active_tracker
 from metabrowser.capabilities import get_capabilities
+from metabrowser.connectivity import ConnectivityEvent, connectivity_coordinator
 from metabrowser.events import (
     CapabilityUpdate,
     CatalogChange,
@@ -72,7 +73,6 @@ from metabrowser.events import (
     FsUpsert,
     RingBuffer,
     StreamEvent,
-    encode_heartbeat_comment,
     encode_sse,
 )
 from metabrowser.file_watches import (
@@ -169,6 +169,9 @@ def _git_revision_subject() -> GitRevisionSubject | None:
 RING_BUFFER_CAPACITY = SSE_RING_BUFFER_CAPACITY
 PER_CONNECTION_QUEUE_SIZE = SSE_PER_CONNECTION_QUEUE_SIZE
 HEARTBEAT_INTERVAL_S = SSE_HEARTBEAT_INTERVAL_S
+# Named SSE keepalive frame so browser EventSource listeners observe liveness
+# (colon comments are invisible to JS EventSource and cannot drive a silence watchdog).
+_SSE_HEARTBEAT_FRAME = b"event: heartbeat\ndata: {}\n\n"
 
 VALID_SCOPES: tuple[str, ...] = (
     "root-depth-2",
@@ -176,6 +179,18 @@ VALID_SCOPES: tuple[str, ...] = (
     "expanded-prefixes",
     "all-known",
 )
+
+
+@dataclass(slots=True, frozen=True)
+class HealthUpdate:
+    """Connectivity state transition broadcast over ``/api/events`` as ``health.update``."""
+
+    level: str
+    state: str
+    recovery_epoch: int
+    host: str | None = None
+    cause: str | None = None
+    type: Literal["health.update"] = "health.update"
 
 
 # ── Lifespan hook ────────────────────────────────────────────
@@ -207,6 +222,7 @@ async def build_lifespan(
     root = root_provider()
     active_task: asyncio.Task[None] | None = None
     bus: _EventBus | None = None
+    unsubscribe_connectivity: Callable[[], None] | None = None
     try:
         git_subject = _git_revision_subject()
         if git_subject is not None:
@@ -227,6 +243,24 @@ async def build_lifespan(
             bus = _EventBus(runtime.coordinator, config=config, generation_of=worktree_generation)
             app.state.inventory_event_bus = bus
             await bus.start(after=cursor)
+            coord = connectivity_coordinator(app)
+            if coord is not None:
+                active_bus = bus
+
+                def _on_connectivity(event: ConnectivityEvent) -> None:
+                    if loop.is_closed():
+                        return
+                    frame = HealthUpdate(
+                        level=coord.overall_state(),
+                        state=event.state,
+                        recovery_epoch=event.recovery_epoch,
+                        host=event.host,
+                        cause=event.cause,
+                    )
+                    with contextlib.suppress(RuntimeError):
+                        loop.call_soon_threadsafe(active_bus.publish, cast(StreamEvent, frame))
+
+                unsubscribe_connectivity = coord.subscribe(_on_connectivity)
             active_task = asyncio.create_task(
                 run_active_tracker(
                     coordinator=runtime.coordinator,
@@ -237,6 +271,8 @@ async def build_lifespan(
             )
         yield
     finally:
+        if unsubscribe_connectivity is not None:
+            unsubscribe_connectivity()
         for t in (active_task,):
             if t is not None and not t.done():
                 t.cancel()
@@ -873,7 +909,7 @@ async def _stream_events(
                     client_str,
                 )
             except TimeoutError:
-                yield encode_heartbeat_comment()
+                yield _SSE_HEARTBEAT_FRAME
     finally:
         bus.detach_connection(queue)
         LOG.debug("sse: detached client=%s conns=%d", client_str, bus.connection_count())
@@ -1204,8 +1240,8 @@ async def api_index_progress(request: Request) -> Response:
     require_filesystem_hooks()
     progress, session = await _read_index_progress(_runtime_for(request))
     etag = build_scoped_etag(f"{session}-{_progress_etag(progress)}")
-    if not progress.active and matches_if_none_match(request, etag):
-        return Response(status_code=304, headers={"ETag": etag})
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=etag_headers(etag))
     body = json.dumps(asdict(progress), separators=(",", ":")).encode()
     return Response(
         body,

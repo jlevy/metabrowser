@@ -14,8 +14,10 @@ from metabrowser.cli.core.options import (
     DEFAULT_SERVE_PORT,
     attach_global_options,
     is_option_explicit,
+    offline_option,
     prepare_command_context,
 )
+from metabrowser.errors import CLIError
 from metabrowser.server_utils import MAX_TCP_PORT
 
 
@@ -164,8 +166,22 @@ def _remote_action(
         help="GCP project ID (requires --gcp; env: METABROWSER_GCP_PROJECT).",
         show_default=False,
     ),
+    offline: bool = offline_option(
+        help="Refused: `metab remote` requires an SSH or GCP network tunnel."
+    ),
 ) -> None:
     """Serve a remote directory through an SSH or GCP tunnel."""
+    if offline:
+        raise CLIError(
+            "--offline is not valid with `metab remote`, which requires an SSH or GCP "
+            "network tunnel"
+        )
+    from metabrowser.connectivity import OFFLINE_ENV, is_offline_env
+
+    if is_offline_env():
+        raise CLIError(
+            f"{OFFLINE_ENV} is set; `metab remote` requires an SSH or GCP network tunnel"
+        )
     prepare_command_context(ctx, allow_format=False)
     if not gcp:
         if is_option_explicit(ctx, "zone"):

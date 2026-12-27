@@ -78,7 +78,7 @@ import pytest
 
 import metabrowser
 from devtools import app_contract, swift_text
-from devtools.app_contract import OPAQUE, SCENARIO_SECTION, SHOWN_OUTPUT, Surface
+from devtools.app_contract import SCENARIO_SECTION, SHOWN_OUTPUT, Surface
 from metabrowser import recent_targets
 from metabrowser.cli.doctor import DOCTOR_APP_ENV
 from metabrowser.cli.present import MINIMUM_METAB_KEY
@@ -440,6 +440,18 @@ def _body(directory: Path, name: str, link: str) -> str:
     return str(body)
 
 
+def _connectivity_body(directory: Path) -> str:
+    """A connectivity hint body, as ``ConnectivityClient`` sends it."""
+
+    body = directory / "connectivity.json"
+    body.write_text(
+        json.dumps({"constrained": False, "hint": "online", "reason": "wake"}, sort_keys=True)
+        + "\n",
+        encoding="utf-8",
+    )
+    return str(body)
+
+
 @posix_only
 @needs_git
 def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -484,6 +496,10 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         run("identity/under-home", {"root": served}, env={"HOME": str(tmp_path)}),
         run("identity/checkout", {"root": str(sandbox.checkout)}),
         run("source-status/folder", {"root": served}),
+        run(
+            "source-connectivity/hint",
+            {"root": served, "body": _connectivity_body(tmp_path)},
+        ),
         # A repository: its first start clones, and the next finds the clone.
         run("serve/repository-cloned", repository),
         run("serve/repository-cached", repository),
@@ -509,29 +525,20 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         ("refused", "https://github.com/octo/demo/actions", 3),
     ):
         blocks.append(run(f"present-dry-run/{name}", {"link": link}, status=status))
-    # Whether the cache holds a repository: none, one page, and a cursor to the next.
+    # Whether the cache holds one or more repositories: absent, direct hit, batch mix
+    # (unattached + published + absent), and future-format refusal.
     support = str(sandbox.support)
-    page = {"folder": support, "limit": "100", "after": ""}
-    short = {"folder": support, "limit": "2", "after": ""}
-    blocks.append(run("cache-sources/none", page, cache=sandbox.absent))
-    blocks.append(run("cache-sources/held", page, cache=sandbox.held))
-    blocks.append(run("cache-sources/first-page", short, cache=sandbox.held))
-    # The cursor is the cache's to choose, so the transcript shows that the page gave one
-    # and that handing it back gives the next page, and not what it is.
-    cursor = cast("dict[str, object]", sandbox.answer)["next_after"]
-    assert isinstance(cursor, str) and cursor, "a page shorter than the cache gave no cursor"
-    sandbox.labels[cursor] = OPAQUE
-    blocks.append(
-        run(
-            "cache-sources/next-page",
-            {**short, "after": f"&after={cursor}"},
-            cache=sandbox.held,
-        )
-    )
-    assert cast("dict[str, object]", sandbox.answer)["next_after"] is None
+    demo_query = {"folder": support, "url": HELD.address}
+    batch_query = {
+        "folder": support,
+        "url": f"{LISTED_ONLY.address}&url={HELD.address}&url=https://github.com/octo/absent",
+    }
+    blocks.append(run("cache-sources/none", demo_query, cache=sandbox.absent))
+    blocks.append(run("cache-sources/held", demo_query, cache=sandbox.held))
+    blocks.append(run("cache-sources/batch", batch_query, cache=sandbox.held))
     future = sandbox.root / "future"
     build_future_home(future)
-    blocks.append(run("cache-sources-future-format", page, cache=future, status=1))
+    blocks.append(run("cache-sources-future-format", demo_query, cache=future, status=1))
     # Where Metabrowser's own event log is: a state directory with two segments, newest
     # first in the answer, and one with a log directory and no segment.
     state = sandbox.root / "events-state"
@@ -593,6 +600,7 @@ def _doctor(sandbox: _Sandbox) -> list[str]:
         try:
             return [
                 sandbox.run("doctor/clean"),
+                sandbox.run("doctor/offline", env={"FAKE_GH_STATUS": "offline"}),
                 sandbox.run(
                     "doctor/as-the-app",
                     env={DOCTOR_APP_ENV: str(bundle), "FAKE_GH_STATUS": "signed-out"},

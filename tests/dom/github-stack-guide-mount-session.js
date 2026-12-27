@@ -2007,6 +2007,11 @@ async function d2d3d5MountRegressions(page, baseMb, poll, press) {
  * @param {Record<string, any>} mb The session's SDK, with what this story adds.
  */
 async function noteLinks(page, mb) {
+  const { documentComparisons } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/comparison-prefetch.js"))
+      .href
+  );
+  documentComparisons.clear();
   const sandbox = { Object, URL, TextEncoder, TextDecoder, btoa, atob, console };
   sandbox.window = sandbox;
   vm.createContext(sandbox);

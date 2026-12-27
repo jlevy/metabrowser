@@ -263,6 +263,10 @@ if args[:1] == ["api"]:
                 entry = {{"status": 200, "headers": headers, "body": body}}
         else:
             entry = pick(path, scenario["api"].get(path, missing))
+    if "stderr" in entry and "status" not in entry:
+        answered(path or "", None)
+        sys.stderr.write(entry["stderr"])
+        sys.exit(entry.get("exit", 1))
     if isinstance(entry.get("body"), dict) and ("_commit_map" in entry["body"] or "_user_map" in entry["body"]):
         raw_body = entry["body"]
         data = json.loads(json.dumps(raw_body["data"]))
@@ -3833,7 +3837,8 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
 
     from uuid import UUID
 
-    from metabrowser.builtin_plugins.github import pull_files_refresh
+    from metabrowser.builtin_plugins.github import gh_budget, pull_files_refresh
+    from metabrowser.cache.paths import source_pulls_directory
     from metabrowser.cli.app import run_cli as _run_cli
 
     halted = CAPPED_PULL - 1
@@ -3858,7 +3863,11 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
         (CAPPED_PULL, with_files, True),
         (halted, others, False),
         (halted - 1, {**others, "auth": account(ANOTHER_READER)}, True),
-        (halted - 1, {**others, "api_failure": offline}, False),
+        (
+            halted - 1,
+            {**others, "api": {**others["api"], files_page(halted - 1, 1): offline}},
+            False,
+        ),
     ]
     request = directory / "files-request.json"
     refresh = "/api/plugin/github/pull-files-refresh"
@@ -3873,6 +3882,15 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
         except SystemExit as exc:
             if (exc.code in (0, None)) != succeeds:
                 raise
+        if number == halted:
+            # The halted run simulates a 403 rate limit far in the future; clear the
+            # repository-wide persisted rate-hold before seeding the next independent entry.
+            (
+                directory
+                / "home"
+                / source_pulls_directory(_source_slug())
+                / gh_budget.RATE_HOLD_FILENAME
+            ).unlink(missing_ok=True)
     os.environ.update(install_fake_gh(directory, answers))
     request.unlink()
     home, slug = directory / "home", _source_slug()

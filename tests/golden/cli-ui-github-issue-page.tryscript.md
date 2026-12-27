@@ -73,7 +73,6 @@ $ node tests/dom/github-issue-page-session.js
   "prRailSections": [
     "reviewers:3",
     "assignees:1",
-    "labels:1",
     "milestone:1",
     "development:1",
     "participants:2"

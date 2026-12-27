@@ -263,7 +263,12 @@ const MEASURE = `async (titles) => {
     window.fetch = async (route) => {
       const url = new URL(String(route), location.href);
       if (url.pathname === "/api/plugin/github/pull-timeline") {
-        return json({ record_revision: envelope.record_revision, state: "complete", events });
+        return json({
+          record_revision: envelope.record_revision,
+          state: "complete",
+          events,
+          refreshing: false,
+        });
       }
       if (url.pathname === "/api/plugin/github/pull") {
         return json(envelope);

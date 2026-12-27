@@ -222,6 +222,14 @@ def build_resource_group(
     return group
 
 
+def offline_option(
+    *,
+    help: str = "Disable all outbound network requests (METABROWSER_OFFLINE=1).",
+) -> Any:
+    """Shared ``--offline`` option factory for subcommands."""
+    return typer.Option(False, "--offline", help=help)
+
+
 def prepare_command_context(
     ctx: typer.Context,
     *,
@@ -230,9 +238,12 @@ def prepare_command_context(
     allow_config_dir: bool = True,
     config_dir_error: str | None = None,
     use_cache_lease: bool = False,
+    offline: bool = False,
 ) -> CommandContext:
-    """Finalize format resolution, storage overrides, and optional cache-use lease."""
+    """Finalize format resolution, storage overrides, offline scope, and optional cache lease."""
     context = get_command_context(ctx)
+    if offline:
+        context.merge(offline=True)
     if not allow_format:
         if context.has_explicit_format():
             ctx.fail(f"{context.format_flag_label()} is not supported by `{ctx.command_path}`")
@@ -247,6 +258,7 @@ def prepare_command_context(
         )
         ctx.fail(message)
     context.apply_storage_overrides(ctx)
+    context.apply_offline_override(ctx)
     if use_cache_lease:
         from metabrowser.storage_lease import cache_use_scope
 
