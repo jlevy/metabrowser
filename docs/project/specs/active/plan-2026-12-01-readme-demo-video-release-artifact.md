@@ -1,13 +1,16 @@
 # Feature: The Demo Video as a Release Artifact and the README’s Lead
 
-**Date:** 2026-12-01 (last updated 2026-12-02)
+**Date:** 2026-12-01 (last updated 2026-12-27)
 
 **Author:** Drafted with LLM assistance (Claude Opus 5.5) for the maintainer’s review
 
-**Status:** The publish path is implemented and the verified README demo is hosted on
-the `demos` release.
-Metabrowser’s demo targets use the npm-locked Vidtk CLI. The latest release-build
-recording is tracked in `mb-3fy1`. The bead for this plan is `mb-44an`.
+**Status:** Active (`mb-44an` closed; `mb-3fy1` remaining).
+The publish path (#1012) is implemented and the verified README demo (set
+`a4049eccc24d`, #1065) is published on the `demos` release and embedded in `README.md`.
+Metabrowser’s demo targets use the npm-locked Vidtk CLI (`vidtk-cli@0.2.0`). Deleting
+the four test-upload assets still attached to `v0.15.0`, the Safari check, and
+release-build re-recording remain tracked in `mb-3fy1` (with studio re-recording open in
+#1253).
 
 ## Overview
 

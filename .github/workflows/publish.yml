@@ -1,7 +1,7 @@
 name: Publish to PyPI
 
 # Tag-triggered Python release pipeline (D4 Option A2 in
-# docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
+# docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md):
 #   1. `plan` validates immutable tag vX.Y.Z, package version, ancestry on main, empty
 #      changelog.d/, empty [tool.uv.sources], and clean doc pins (contents: read).
 #   2. `gate` runs `.github/workflows/_release-gate.yml` (read-only, cache-free,
