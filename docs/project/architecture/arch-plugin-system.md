@@ -365,7 +365,8 @@ and the measurements behind them are
   `PrivateDirectory.verify_entry` so no extra `open()` or `close()` drops SQLite’s WAL
   POSIX locks. Reads of a database the process keeps no pooled connection to, copies of
   its files, and snapshots look at its files first, and take turns within the process
-  for the same reason.
+  for the same reason, with each other, with a writer’s first open, and with a close of
+  the pooled connections.
 - **Evidence.** `tests/test_sqlite_guest_access.py` runs each case of
   `tests/sqlite_guest_scenarios.py` with a real owner in another process, as an
   unprivileged user, and compares the folder before and after;

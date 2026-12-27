@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Coroutine, Generator
@@ -89,7 +91,14 @@ from metabrowser.config_file import ResolvedContributorAliases
 from metabrowser.mirror_refresh import RefreshCoordinator, lifespan_refresh
 from metabrowser.plugin_loader.discovery import LoadedPlugin, _try_load_plugin
 from metabrowser.plugin_loader.static_assets import _make_data_hook_handler
-from tests.github_pull_fixture import CANONICAL, FETCHED_AT, READER, generated_item, seed_catalog
+from tests.github_pull_fixture import (
+    CANONICAL,
+    FETCHED_AT,
+    READER,
+    generated_item,
+    make_v8_catalog,
+    seed_catalog,
+)
 from tests.provider_store_support import (
     built_apart,
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -357,6 +366,113 @@ def test_a_wait_that_is_over_reads_what_is_free_and_waits_for_nothing(
                 listed()
             # A read made alone waits five seconds for its turn.
             assert time.monotonic() - asked < 1
+
+
+def test_a_list_whose_catalog_could_not_be_upgraded_in_time_is_in_use_and_not_empty(
+    repository: ListedRepository, routes: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one write an answer makes, to bring an earlier schema's catalog to this build's.
+
+    The rows are read once that is done. Here another thread comes to the catalog after
+    the look that finds it earlier and before that write, which then waits for the
+    thread. It waits no longer than the answer's reads do, and says what they say then:
+    an answer with no list would have GitHub asked for one that is saved.
+    """
+
+    make_v8_catalog(repository)
+    another = _AnotherThread(repository, source_pulls_catalog(SLUG))
+    pool = local_sqlite.LocalSqlitePool
+    write = pool.write_transaction
+
+    def once_another_came(*args: Any, **kwargs: Any) -> Any:
+        another.come()
+        return write(*args, **kwargs)
+
+    with monkeypatch.context() as now:
+        now.setattr(catalog_wait, "ANSWER_WAIT_S", 0.5)
+        now.setattr(pool, "write_transaction", once_another_came)
+        asked = time.monotonic()
+        try:
+            answer = routes.get(f"{PULLS}?author=contributor")
+            # A write made alone waits ten seconds for the pool (SLOT_WAIT_S).
+            assert time.monotonic() - asked < 5
+        finally:
+            another.leave()
+    _says_in_use(answer)
+    assert [row["number"] for row in routes.get(f"{PULLS}?author=contributor").json()["rows"]] == [
+        2,
+        1,
+    ]
+
+
+_HOLDS_WRITE_LOCK = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("BEGIN IMMEDIATE")
+print("ready", flush=True)
+sys.stdin.readline()
+db.execute("ROLLBACK")
+db.close()
+"""
+
+
+@pytest.mark.parametrize("how", ["write lock from the start", "owner arrives at upgrade write"])
+def test_a_list_whose_upgrade_meets_another_processs_lock_is_in_use_and_not_empty(
+    repository: ListedRepository,
+    routes: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    """An upgrade blocked by another process's SQLite lock respects ANSWER_WAIT_S and returns 503.
+
+    Without bounding SQLite's busy timeout and translating external SQLITE_BUSY to
+    CatalogBusyError, a filtered read on a v8 catalog waits past ANSWER_WAIT_S and
+    returns empty ("nothing saved") instead of 503 cache_busy.
+    """
+
+    make_v8_catalog(repository)
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 0.5)
+
+    if how == "write lock from the start":
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _HOLDS_WRITE_LOCK, str(catalog)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert holder.stdout is not None and holder.stdin is not None
+            assert holder.stdout.readline().strip() == "ready", holder.communicate(timeout=10)
+            asked = time.monotonic()
+            answer = routes.get(f"{PULLS}?author=contributor")
+            took = time.monotonic() - asked
+        finally:
+            holder.communicate("\n", timeout=10)
+        expected_all = [2, 1]
+    else:
+        pool = local_sqlite.LocalSqlitePool
+        write = pool.write_transaction
+
+        def while_another_owns(*args: Any, **kwargs: Any) -> Any:
+            with owned_by_another_process(catalog, [_ONE_MORE_ROW], reads_held_off=True):
+                return write(*args, **kwargs)
+
+        with monkeypatch.context() as now:
+            now.setattr(pool, "write_transaction", while_another_owns)
+            asked = time.monotonic()
+            answer = routes.get(f"{PULLS}?author=contributor")
+            took = time.monotonic() - asked
+        expected_all = [99, 2, 1]
+
+    _says_in_use(answer)
+    assert took < 3.0
+    assert [row["number"] for row in routes.get(f"{PULLS}?author=contributor").json()["rows"]] == [
+        2,
+        1,
+    ]
+    assert [row["number"] for row in routes.get(PULLS).json()["rows"]] == expected_all
 
 
 def test_no_scan_of_the_statuses_starts_while_when_the_last_one_ran_cannot_be_read(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -75,7 +76,17 @@ from metabrowser.builtin_plugins.github.pull_record import (
     clear_pulls,
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
-from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+from metabrowser.cache import local_sqlite
+from metabrowser.cache.local_sqlite import (
+    LOCAL_SQLITE_POOL,
+    MAINTENANCE_LOCK_NAME,
+    DirLock,
+    DirLockTimeoutError,
+    NameTakenError,
+    PoolCloseTimeoutError,
+    ReadTurnError,
+    WriteTurnError,
+)
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import (
     MAX_PULL_REQUEST_NUMBER,
@@ -1369,6 +1380,54 @@ def test_a_catalog_sqlite_cannot_read_is_replaced_by_the_next_write(
     assert pull_catalog.CatalogDamagedError.__name__ in replaced[0]
 
 
+def test_a_replacement_another_programs_file_took_the_place_of_is_not_written_and_says_so(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A write whose replacement finds another program's file at the name stops there.
+
+    The catalog SQLite cannot read has gone, and another program has made a database of
+    its own at the name before the replacement took it, as plain SQLite makes one where
+    there is none. The replacement is not published, and nothing of the refresh is
+    written in the other's database. The refresh answers ``cache_unwritable``, which says
+    why and names the command that clears the cache, since no wait ends it.
+    """
+
+    _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
+    path = _path(repository)
+    path.write_bytes(b"not a database" * 10)
+    remove = type(LOCAL_SQLITE_POOL)._remove_sidecars  # pyright: ignore[reportPrivateUsage]
+
+    def then_another_makes_one(target: Path) -> None:
+        remove(target)
+        # Owner-only, as the home's files are, so that nothing but the name is in the way.
+        mask = os.umask(0o077)
+        try:
+            with contextlib.closing(sqlite3.connect(target)) as db, db:
+                db.execute("CREATE TABLE theirs (n INTEGER)")
+        finally:
+            os.umask(mask)
+
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+    with monkeypatch.context() as watched:
+        watched.setattr(
+            type(LOCAL_SQLITE_POOL), "_remove_sidecars", staticmethod(then_another_makes_one)
+        )
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    message = str(caught.value)
+    assert "another program made a file" in message
+    assert gh_lists.cache_clear_command(repository.source, checkout=False) in message
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT name FROM sqlite_schema").fetchall() == [("theirs",)]
+    told = [r.getMessage() for r in caplog.records if "was not replaced" in r.getMessage()]
+    assert len(told) == 1 and NameTakenError.__name__ in told[0]
+
+
 @pytest.mark.parametrize(
     "shape",
     ["unknown-field", "bad-checkpoint", "foreign-table", "trigger", "no-checkpoint"],
@@ -1685,6 +1744,82 @@ def test_a_catalog_the_cache_refuses_is_not_replaced_and_names_the_command(
     ), logged
 
     assert clear_pulls(repository.home, repository.slug) > 0
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
+
+
+# What the pool raises for a use of the catalog that outlasted a write's wait for it.
+_IN_USE: dict[str, Exception] = {
+    "a read of it": ReadTurnError("another read of the database is still open in this process"),
+    "its writer's first open": WriteTurnError("this process has reads of the database open"),
+    "a close of it": PoolCloseTimeoutError(errno.EBUSY, "the database is still in use"),
+    "its maintenance lock": DirLockTimeoutError(
+        errno.EBUSY, "timed out acquiring maintenance lock .maintenance.lock"
+    ),
+}
+
+
+@pytest.mark.parametrize("held_up", _IN_USE)
+def test_a_write_that_waited_for_a_use_of_the_catalog_says_to_retry_and_names_no_command(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, held_up: str
+) -> None:
+    """A catalog in use for longer than a write waits is no reason to clear it.
+
+    The use ends by itself, so the refresh is to be tried again, which then succeeds. The
+    command that clears the cache, which every other refusal names, would throw away what
+    is saved for nothing.
+    """
+
+    _seed(repository, [generated_item(1)])
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+
+    def in_use(*_args: Any) -> bool:
+        raise _IN_USE[held_up]
+
+    with monkeypatch.context() as held:
+        held.setattr(pull_list_refresh, "publish_page", in_use)
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    message = str(caught.value)
+    assert message == (
+        "the pull-request list could not be written to the cache: the saved data stayed in "
+        "use. Retry in a moment"
+    )
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
+
+
+def test_a_refresh_blocked_by_a_held_maintenance_lock_says_to_retry_and_names_no_clear(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another holder of ``.maintenance.lock`` is a transient wait, not cache damage."""
+
+    store_dir = ensure_private_directory(repository.home, source_pulls_directory(repository.slug))
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+    monkeypatch.setattr(local_sqlite, "DIR_LOCK_TIMEOUT_S", 0.05)
+
+    def acquire_bounded(
+        self: DirLock,
+        parent: Path,
+        name: str = MAINTENANCE_LOCK_NAME,
+        *,
+        timeout_s: float = 0.05,
+        **kwargs: Any,
+    ) -> None:
+        real_init(self, parent, name, timeout_s=min(timeout_s, 0.05), **kwargs)
+
+    real_init = DirLock.__init__
+    with DirLock(store_dir, MAINTENANCE_LOCK_NAME), monkeypatch.context() as bounded:
+        bounded.setattr(DirLock, "__init__", acquire_bounded)
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    assert isinstance(caught.value.__cause__, DirLockTimeoutError)
+    assert caught.value.__cause__.errno == errno.EBUSY
+    assert caught.value.__cause__.strerror
+    assert str(caught.value) == (
+        "the pull-request list could not be written to the cache: the saved data stayed in "
+        "use. Retry in a moment"
+    )
     assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
 
 

@@ -40,7 +40,12 @@ from metabrowser.builtin_plugins.github.pull_record import (
     RefreshFailureOutcome,
     RefreshOutcome,
 )
-from metabrowser.cache.local_sqlite import ReadRaceError
+from metabrowser.cache.local_sqlite import (
+    DirLockTimeoutError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
+)
 
 log = logging.getLogger(__name__)
 
@@ -99,21 +104,32 @@ def _run_clear(source: str, *, checkout: bool) -> str:
     return f"run `{cache_clear_command(source, checkout=checkout)}`{where}"
 
 
+# What the pool raises for a use of the saved data that a read, a write, a close, or a
+# maintenance lock waited out: another process's or this one's own. The use ends by
+# itself.
+_IN_USE: Final = (
+    DirLockTimeoutError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
+)
+
+
 def cache_failure_reason(exc: BaseException) -> str:
     """Why the cache refused, in words that name no path.
 
     A home refusal's own sentence already names no path and says what to do, as SQLite's
     and a cache record's do. An ``OSError`` gives only the system's ``strerror``: its other
     text can carry a file name, which below the home can be a private repository's slug.
-    A read that gave up on data in use (:class:`ReadRaceError`) ends its text with the
-    pool's reason for its last try, which tells a reader nothing and is logged where the
-    read gave up, so it is said in a sentence of its own.
+    One that gave up on data in use (:data:`_IN_USE`) says it in the pool's own terms, as
+    which connection was open or why a read's last try failed, which tell a reader
+    nothing, so it is said in a sentence of its own.
     """
 
+    if isinstance(exc, _IN_USE):
+        return "the saved data stayed in use"
     if isinstance(exc, OSError):
         return exc.strerror or "the file system refused it"
-    if isinstance(exc, ReadRaceError):
-        return "the saved data stayed in use"
     return str(exc).rstrip(".") or type(exc).__name__
 
 
@@ -141,8 +157,8 @@ def _with_instructions(head: str, diagnostic: str, tail: str) -> str:
 
 # What a write, or a read it goes on from, raises that waited its time for a use of the
 # cache which ends by itself: one of what an earlier version saved, or one of this
-# build's own catalog.
-_WAITED: Final = (CarryWaitsError, CatalogBusyError, ReadRaceError)
+# build's own catalog, by this process or by another that kept writing it.
+_WAITED: Final = (CarryWaitsError, CatalogBusyError, *_IN_USE)
 
 
 def cache_unwritable(

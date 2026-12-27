@@ -1346,6 +1346,10 @@ def test_golden_pull_list_in_use(
     not loaded, which is what ``metab`` prints here and what a page reads: no
     envelope, so no list of a repository never fetched. When the other thread is done
     the list is as it was fetched.
+
+    A clear waits for such a use too, and for the store's lock. One that waited its time
+    is ``409 cache_busy``, which core passes on as it is, so that no page takes it for a
+    clear that was made: it says nothing was cleared, and the list is there afterwards.
     """
 
     session = _Session(tmp_path, monkeypatch, pull_origin)
@@ -1368,6 +1372,11 @@ def test_golden_pull_list_in_use(
         assert not {"state", "rows", "pulls", "issues", "refresh"} & set(answer)
         assert logged_gh_calls(tmp_path) == []
 
+    def not_cleared(result: Invocation) -> None:
+        assert result.exit_code == 1, result.stdout
+        assert result.payload() == {"error": sidekick.CLEAR_BUSY_TEXT, "code": "cache_busy"}
+        assert logged_gh_calls(tmp_path) == []
+
     session.say(
         "Another thread of the process has a read of the catalog open, and is not done "
         "within the time a read waits for its turn. The list is not that of a repository "
@@ -1386,10 +1395,20 @@ def test_golden_pull_list_in_use(
         session.say("The list of issues is kept in the same catalog, and answers the same.")
         refused(session._run("api", f"{ISSUES}?limit=2", "-C", CANONICAL))
         refused(session.post({}, route=ISSUES_REFRESH))
+        session.say(
+            "Nor is what is saved cleared: a clear waits for the read as well, and at the "
+            "end of its time says that nothing went."
+        )
+        monkeypatch.setattr(local_sqlite, "DIR_LOCK_TIMEOUT_S", 0.3)
+        not_cleared(session.clear())
+
+    session.say("The same where something else holds the store's lock all that time.")
+    with local_sqlite.DirLock(session.home / source_pulls_directory(slug)):
+        not_cleared(session.clear())
 
     session.say(
-        "The other thread is done. The rows are those fetched, and the last refresh is "
-        "the one that fetched them."
+        "The other thread is done, and so is the lock's holder. The rows are those "
+        "fetched, and the last refresh is the one that fetched them."
     )
     after = session.get("?limit=2")
     assert after.exit_code == 0, after.stderr

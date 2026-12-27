@@ -104,11 +104,14 @@ from metabrowser.cache.local_sqlite import (
     CopyTooLargeError,
     DirLockTimeoutError,
     EmptyDatabaseError,
+    NameTakenError,
     NotSqliteDatabaseError,
     OversizedUnrecoveredWalError,
     ReadRaceError,
     ReadTurnError,
     UnownedLogError,
+    WriteTurnError,
+    is_busy_error,
     run_retried_read,
 )
 from metabrowser.cache.paths import (
@@ -1062,7 +1065,13 @@ def _read_at[T](
     )
 
 
-def _write_tx[T](home: Path, slug: str, fn: Callable[[sqlite3.Connection], T]) -> T:
+def _write_tx[T](
+    home: Path,
+    slug: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    turn_until: float | None = None,
+) -> T:
     """Run *fn* inside ``BEGIN IMMEDIATE ... COMMIT`` with jittered ``SQLITE_BUSY`` retries."""
     try:
         return LOCAL_SQLITE_POOL.write_transaction(
@@ -1073,6 +1082,7 @@ def _write_tx[T](home: Path, slug: str, fn: Callable[[sqlite3.Connection], T]) -
             cache_kib=_CATALOG_CACHE_KIB,
             inspect_header=_inspect_catalog_header,
             admit_write=_admit_catalog_write,
+            turn_until=turn_until,
         )
     except NotSqliteDatabaseError as exc:
         raise CatalogDamagedError("the catalog is not an SQLite database") from exc
@@ -1581,6 +1591,9 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
     (:class:`~metabrowser.cache.local_sqlite.UnownedLogError`: its writer died inside a
     transaction, for one) is opened so here, whatever its version. So the list a crash
     left is there at the next read of it, and a refresh finds it before it asks GitHub.
+
+    An answer makes this write before it can read, so the write is in the wait its reads
+    share, and gives up as they do (:func:`_read`).
     """
     try:
 
@@ -1613,9 +1626,18 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
         return True, upgraded
 
     try:
-        migrated, upgraded = _write_tx(repository.home, repository.slug, migrate)
+        migrated, upgraded = _write_tx(
+            repository.home, repository.slug, migrate, turn_until=ends_at()
+        )
     except (FileNotFoundError, CatalogUnusableError):
         return False
+    except sqlite3.OperationalError as exc:
+        if not isinstance(exc, WriteTurnError) and not is_busy_error(exc):
+            raise
+        log.info("the catalog of %s is in use and was not upgraded: %s", repository.slug, exc)
+        if ends_at() is None:
+            raise
+        raise CatalogBusyError from exc
     if upgraded:
         _finish_upgrade(repository.home, repository.slug)
     return migrated
@@ -2952,9 +2974,9 @@ def catalog_shape() -> tuple[tuple[str, str, str, str | None], ...]:
 def _replace_path(home: Path, slug: str) -> None:
     """Publish an empty catalog over one SQLite cannot read, under maintenance DirLock.
 
-    Closes pooled connections and removes sidecars first: SQLite would apply a journal or
-    WAL left beside the old file to the new one. The old file is replaced, not written,
-    so none of its SQL runs.
+    Closes pooled connections, and removes the old file and then its sidecars before the
+    new file takes the name: SQLite would apply a journal or WAL left beside the old file
+    to the new one. The old file is removed, not written, so none of its SQL runs.
     """
     _WARM_OVERLAY.clear_source(home, slug)
     LOCAL_SQLITE_POOL.replace_database(home, _relative(slug), _empty_catalog)
@@ -2969,6 +2991,11 @@ def _replacing_damage[T](home: Path, slug: str, label: str, write: Callable[[], 
     this format does not have. It is left as it is and the writer hears
     :class:`UnknownCatalogError`, as for a catalog whose versions cannot be read: only
     the reader clearing the cache removes it. *label* names the repository in the log.
+
+    If another program makes a file at the catalog's name while it is replaced
+    (:class:`~metabrowser.cache.local_sqlite.NameTakenError`), that is logged and raised,
+    and *write* is not run in that file. It is an ``OSError``, which the writer's caller
+    answers as ``cache_unwritable`` with the command that clears the cache.
     """
     try:
         try:
@@ -2980,7 +3007,16 @@ def _replacing_damage[T](home: Path, slug: str, label: str, write: Callable[[], 
                 label,
                 failure_line(exc),
             )
-            _replace_path(home, slug)
+            try:
+                _replace_path(home, slug)
+            except NameTakenError as taken:
+                log.warning(
+                    "the pull-request catalog of %s was not replaced (%s), so the write "
+                    "was not made",
+                    label,
+                    failure_line(taken),
+                )
+                raise
             return write()
     except CatalogDamagedError:
         raise
