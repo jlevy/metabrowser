@@ -1720,6 +1720,20 @@ icon_catalog:
     usages:
     - ui-chrome-and-actions
     render_mode: symbol
+  - id: arrow.up.right
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Open an external link in the default browser, trailing the link text in
+      native Settings and status views
+    defined_in:
+    - apps/macos/Sources/Metabrowser/ExternalLink.swift
+    ink: AppKit’s system link color (`NSColor.linkColor`)
+    size: 85% of the link label’s font point size, medium weight, trailing inside
+      `ExternalLinkButton`
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
   - id: arrow.triangle.branch
     table: ui-chrome-and-actions
     source: SF Symbol
