@@ -66,6 +66,7 @@ EXPECTED_SCENARIOS: Final[tuple[str, ...]] = (
     "sse_watchdog_wake_and_stream_recovery",
     "client_request_deadlines_and_watch_catalog_recovery",
     "projection_store_connectivity_visibility_and_deadlines",
+    "github_refresh_reconnect_and_standing_ask_invariants",
 )
 
 
@@ -215,6 +216,18 @@ def test_two_plane_metrics_and_eventsource_accounting(suite_run: SuiteRun) -> No
         "localProjectionsWorkedOffline": 5,
         "pollBackoffVerified": True,
         "deadlineVerified": True,
+    }
+
+    refresh_invariants = by_name["github_refresh_reconnect_and_standing_ask_invariants"]["metrics"]
+    assert refresh_invariants == {
+        "inFlightPollReconnectChecked": 5,
+        "waitStepReconnectChecked": 5,
+        "revalidationGetReconnectChecked": 4,
+        "releasesRetryReconnectChecked": True,
+        "offlineAbortChecked": 5,
+        "contributorLeaveReturnChecked": True,
+        "standingAskHoldInvariantsChecked": True,
+        "trackedRetryFreshnessChecked": 4,
     }
 
 

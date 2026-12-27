@@ -23,6 +23,8 @@ from typing import get_args
 import click
 from watchfiles import DefaultFilter
 
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError
+from metabrowser.builtin_plugins.github.gh_lists import cache_unwritable
 from metabrowser.builtin_plugins.github.gh_status import GH_MINIMUM_LABEL
 from metabrowser.cache.free_space import FREE_SPACE_RESERVE_ENV, FREE_SPACE_RESERVE_MB
 from metabrowser.cli.exit_codes import (
@@ -136,6 +138,15 @@ def _charted_agents() -> str:
     return _series(list(dict.fromkeys(names)))
 
 
+def _advice_once_in_use() -> str:
+    """The last sentence of a ``cache_unwritable`` whose write waited for data in use."""
+
+    waited = cache_unwritable(
+        "The list", CatalogBusyError(), source="https://github.com/octo/demo", checkout=False
+    )
+    return str(waited).rsplit(". ", 1)[-1]
+
+
 def stated_values() -> list[Stated]:
     """Every value a user guide restates, with what its source sets now."""
 
@@ -227,6 +238,12 @@ def stated_values() -> list[Stated]:
             "the charted agents",
             r"the session logs of ([^,]+(?:, [^,]+)*?) open with",
             (_charted_agents(),),
+        ),
+        Stated(
+            "docs/reference-plugin-github.md",
+            "how a cache_unwritable ends that waited for data in use",
+            r"A message that ends “([^”]+)” means the saved data was in use",
+            (_advice_once_in_use(),),
         ),
         Stated(
             "docs/reference-plugin-github.md",

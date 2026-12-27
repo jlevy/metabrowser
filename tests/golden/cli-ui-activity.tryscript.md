@@ -176,7 +176,7 @@ $ node tests/dom/activity-session.js
         "actionKind": "reset_data"
       },
       "heldGithubActivity": {
-        "coverageSummary": null,
+        "coverageSummary": "GitHub activity not loaded yet",
         "notice": {
           "show": true,
           "severity": "warning",
@@ -189,6 +189,97 @@ $ node tests/dom/activity-session.js
       "inFlightGithubActivity": {
         "coverageSummary": "Showing local Git activity while GitHub activity refreshes.",
         "showNotice": false
+      },
+      "coverageBar": {
+        "all read": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Issues": "ready",
+            "GitHub activity": "ready"
+          },
+          "bar": null,
+          "feed": "No matching activity for the current filters."
+        },
+        "issues not fetched, the rest read": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "ready",
+            "Issues": "pending"
+          },
+          "bar": "Pull requests since Nov 20, 2026 · Issues not loaded yet",
+          "feed": "Issues not loaded yet."
+        },
+        "issues not read, the rest read": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "ready",
+            "Issues": "failed"
+          },
+          "bar": "Pull requests since Nov 20, 2026 · Issues could not be loaded",
+          "feed": "Issues could not be loaded."
+        },
+        "nothing of GitHub fetched, and nothing on its way": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "pending",
+            "Issues": "pending",
+            "GitHub activity": "held"
+          },
+          "bar": "Pull requests, Issues, GitHub activity not loaded yet",
+          "feed": "Pull requests, Issues, GitHub activity not loaded yet."
+        },
+        "nothing of GitHub fetched, and it is on its way": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Issues": "pending"
+          },
+          "bar": "Showing local Git activity while GitHub activity refreshes.",
+          "feed": "Issues not loaded yet."
+        },
+        "nobody signed in": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Issues": "pending",
+            "GitHub activity": "failed"
+          },
+          "bar": "Local Git only — sign in with gh for PR and GitHub activity",
+          "feed": "Issues not loaded yet. GitHub activity could not be loaded."
+        },
+        "nobody signed in, and Issues were asked for": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Issues": "failed",
+            "GitHub activity": "failed"
+          },
+          "bar": "Local Git only — sign in with gh for PR and GitHub activity",
+          "feed": "Issues, GitHub activity could not be loaded."
+        },
+        "nobody signed in, and only Issues were asked for": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "ready",
+            "Issues": "failed",
+            "GitHub activity": "ready"
+          },
+          "bar": "Local Git only — sign in with gh for PR and GitHub activity",
+          "feed": "Issues could not be loaded."
+        },
+        "no repository on GitHub, and Git not read": {
+          "sources": {
+            "Git commits": "failed",
+            "Branches and tags": "ready"
+          },
+          "bar": "Local Git only · Git commits could not be loaded",
+          "feed": "Git commits could not be loaded."
+        }
       }
     },
     {

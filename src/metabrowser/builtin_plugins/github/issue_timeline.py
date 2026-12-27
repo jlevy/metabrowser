@@ -51,6 +51,9 @@ MAX_SIDECAR_BYTES: Final = 256 * 1024
 TIMEOUT_S: Final = 12
 HELD_RETRY_S: Final = int(FRESHNESS_WINDOW_S)
 _GRAPHQL_MAX_NUMBER: Final = (1 << 31) - 1
+# The failures a later ask may not meet. While a rate limit lasts, that ask is held before
+# it reaches GitHub (``gh_budget.admission``).
+_TIME_MENDS: Final = frozenset({"network_error", "rate_limited"})
 ISSUE_TIMELINE_BLOB_KIND: Final = "issue_timeline"
 ISSUE_TIMELINE_PROJECTION: Final = provider_format.ISSUE_TIMELINE_PROJECTION
 
@@ -220,7 +223,7 @@ async def _project(
                     now=issues.utc_now(),
                 )
         except (GhError, TimeoutError) as exc:
-            if isinstance(exc, GhError) and exc.state != "network_error":
+            if isinstance(exc, GhError) and exc.state not in _TIME_MENDS:
                 raise
             return _IssueTimeline(
                 record_revision=ask.record_revision,
@@ -350,6 +353,8 @@ async def read_issue_timeline(
         return cached
     if ask.cached_only or record is None or ask.number > _GRAPHQL_MAX_NUMBER:
         return unavailable_issue_timeline(ask)
+    if gh_budget.connectivity_would_defer():
+        return unavailable_issue_timeline(ask, retryable=True, retry_after_s=HELD_RETRY_S)
     if not gh_budget.admission(("graphql",), now=issues.utc_now()).admitted:
         return unavailable_issue_timeline(ask, retryable=True, retry_after_s=HELD_RETRY_S)
     deadline = asyncio.get_running_loop().time() + TIMEOUT_S
@@ -365,6 +370,8 @@ async def read_issue_timeline(
             return cached
         if record is None:
             return unavailable_issue_timeline(ask)
+        if gh_budget.connectivity_defer():
+            return unavailable_issue_timeline(ask, retryable=True, retry_after_s=HELD_RETRY_S)
         catalog_state = await asyncio.to_thread(read_issue_catalog, home, slug)
         expected_repo_id = catalog_state.repository_id if catalog_state is not None else None
         timeline = await _project(

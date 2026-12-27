@@ -13,6 +13,7 @@ shared projections, and `.view-header` latest release handoff.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -349,3 +350,34 @@ def test_pulse_flicker_kill_304_etag_releases_and_warm_activity_reuse(
     assert step["repoMetadataSpeculativeNoLoopPosts"] == 1
     assert step["releasesMidReadUpgradePosts"] == [{}]
     assert step["pulseStylesheetRetrySucceeded"] is True
+
+
+def test_a_part_of_a_list_gives_lower_bounds_and_never_a_zero(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    """A list GitHub is still being read for can only prove what it holds so far."""
+    step = steps["counts from a whole list, and from the part of one that is held"]
+
+    def said(shown: dict[str, Any]) -> list[str]:
+        """Every figure of the window: the open totals are GitHub's own, whole or not."""
+        lines = [line for name in ("pulls", "issues") for line in shown[name] if line is not None]
+        for bar in shown["bars"]:
+            lines += [bar["said"], bar["spoken"], *bar["tips"]]
+        return [line for line in lines if not line.endswith(" open")]
+
+    figures = re.compile(r"[0-9][0-9,]*\+?")
+    part = [figure for line in said(step["part"]) for figure in figures.findall(line)]
+    assert part and all(figure.endswith("+") and figure != "0+" for figure in part)
+    assert said(step["partNone"]) == [], "nothing is known of the window yet"
+
+    whole = [
+        figure
+        for shown in (step["whole"], step["wholeNone"])
+        for line in said(shown)
+        for figure in figures.findall(line)
+    ]
+    assert "0" in whole and not any(figure.endswith("+") for figure in whole)
+    # What the part proves is what the whole list says, less the zeros.
+    assert {figure.rstrip("+") for figure in part} == {
+        figure for line in said(step["whole"]) for figure in figures.findall(line) if figure != "0"
+    }

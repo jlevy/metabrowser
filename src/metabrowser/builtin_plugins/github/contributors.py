@@ -50,8 +50,9 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list, pull_list_route
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     gh_graphql,
@@ -84,7 +85,6 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     upsert_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.builtin_plugins.github.pull_readiness import readiness
 from metabrowser.builtin_plugins.github.pull_record import (
     Login,
@@ -1985,12 +1985,16 @@ async def refresh_contributors(
         speculative=speculative,
         selected=selected,
     )
-    effective_logins = await asyncio.to_thread(_effective_batch_logins, repository, ask)
-    if not ask.sample_oids and not effective_logins:
-        return
-    if not retry and not await asyncio.to_thread(refresh_wanted, repository, ask):
-        return
-    if retry and await asyncio.to_thread(_rate_hold, repository) is not None:
+
+    def decide() -> tuple[str, ...] | None:
+        effective = _effective_batch_logins(repository, ask)
+        if not ask.sample_oids and not effective:
+            return None
+        due = _rate_hold(repository) is None if retry else refresh_wanted(repository, ask)
+        return effective if due else None
+
+    effective_logins = await decide_again(decide)
+    if effective_logins is None:
         return
     if gh_budget.connectivity_defer(retry=ask.bypasses_floor):
         return
@@ -2244,7 +2248,7 @@ def _is_refreshing(
 
 
 def contributors_view(app: Any, *, login: str | None = None) -> ContributorsView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     refreshing = bool(
         repository is not None and _is_refreshing(coordinator, repository.source, login=login)
     )

@@ -155,16 +155,20 @@ def _writable_now(stream: TextIO) -> bool:
     """Whether a write to *stream* would return at once.
 
     A stream with no descriptor, such as one a test captures into, always is; so is
-    any stream where the question cannot be asked, as on Windows. For a pipe the answer
-    holds for a line of up to ``PIPE_BUF`` bytes, 512 at the least, which is longer
-    than any line here unless the URL and the home path are both very long.
+    any stream where the question cannot be asked, as on Windows, which has no ``poll``.
+    For a pipe the answer holds for a line of up to ``PIPE_BUF`` bytes, 512 at the least,
+    which is longer than any line here unless the URL and the home path are both very
+    long. A stream that is closed, or whose reader has gone, takes a write at once too,
+    by refusing it. Asked with ``poll`` because ``select`` cannot be asked about a
+    descriptor past ``FD_SETSIZE``.
     """
 
     try:
-        _, writable, _ = select.select([], [stream.fileno()], [], 0)
+        watcher = select.poll()
+        watcher.register(stream.fileno(), select.POLLOUT)
+        return bool(watcher.poll(0))
     except (AttributeError, OSError, ValueError):
         return True
-    return bool(writable)
 
 
 def _columns(stream: TextIO) -> int:

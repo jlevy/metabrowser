@@ -53,7 +53,8 @@ build's store, and SQLite recovers the copy there
 writer died inside a transaction and left a rollback journal, which is how the
 releases before write-ahead logs kept the catalog: the journal is rolled back in the
 copy, as that version's next start would roll it back where it lies. One thread of
-this process at a time is at a candidate (``pull_catalog._alone_at``).
+this process at a time is at a candidate, as at any database the process has not
+written (:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`).
 
 SQLite itself makes two exceptions for any reader of a database that a live process has
 open with a write-ahead log, as this build's reads of its own catalog always met them.
@@ -64,7 +65,10 @@ the catalog, as the catalog's next opener would: no saved data changes, and the
 catalog file is untouched (measured 2026-12-25 on SQLite 3.55.0: a read-only open of a
 catalog in WAL mode with no log leaves a 0-byte ``-wal`` and a 32,768-byte ``-shm``; one
 that may not write the index, as a read where the store stands is opened, leaves the
-empty ``-wal`` alone).
+empty ``-wal`` alone). A third is root's alone: run as root, SQLite sets the owner of
+every ``-wal`` and ``-shm`` it opens to the catalog's, a connection that only reads
+among them, which changes no byte and moves their status times (seen 2026-12-26 on
+SQLite 3.55.0 with ``strace``: ``fchown`` on both).
 
 **What a failure leaves.** The copy is built under a name of its own beside the catalog
 and renamed into place without replacing
@@ -83,13 +87,20 @@ into when the reason has passed, and the write that asked fails with that reason
   (:class:`CarryDeferredError`), or another process holds the store's lock. This is
   looked into first, before any candidate is judged, so a cache that cannot be written
   and a directory this build has to put right are never held against what an earlier
-  version saved. No candidate is ever given up on for it.
+  version saved. No candidate is ever given up on for it. Nor for another thread of
+  this process being at the candidate longer than the call waits its turn there
+  (:class:`~metabrowser.cache.local_sqlite.ReadTurnError`), as one copying it is: that
+  ends by itself (:class:`CarryWaitsError`).
 - A candidate that cannot be read as its files stand (:class:`CandidateBusyError`): its
-  owner is writing it or holds it locked, or reading it fails. An owner at work changes
-  its files. A candidate that is the same files after :data:`SEED_ATTEMPTS` such
-  failures has none, so it is given up on as it stands and the next best is carried:
-  waiting longer would fail every write to this build's store, after the refresh that
-  made it had already asked GitHub, for as long as those files lay there.
+  owner is writing it or holds it locked, or reading it fails. An owner that gets on
+  with its write changes its files. A candidate that is the same files after
+  :data:`SEED_ATTEMPTS` such failures has no owner, or one that is stalled, as a
+  process stopped inside a transaction is: the two look the same from outside. Either
+  way it is given up on as it stands and the next best is carried: waiting longer
+  would fail every write to this build's store, after the refresh that made it had
+  already asked GitHub, for as long as those files lay there. A failure that came
+  only as the wait it was in ended, as a look late in an answer meets, is not one of
+  them: that wait, and not the owner, ended it.
 
 Until the store is born, **a read answers from the best earlier store where it stands**
 (:func:`stand_in`): the version before showed what it had saved from that same catalog,
@@ -101,14 +112,19 @@ in its own memory, so the read needs no room for a copy and writes nothing
 is read from this build's store alone, so one that was not carried reads as one never
 fetched. Nothing is written for it, and it settles nothing: a list is committed
 against the state its writer read, so a write planned from an earlier store's catalog
-lands only in a store born from that same catalog (``pull_catalog._commit``).
+lands only in a store born from that same catalog (``pull_catalog._commit``). When
+none stands in because the best could not be read while it is in use, the read says
+so (:class:`~metabrowser.cache.local_sqlite.ReadRaceError`): that is not a repository
+never fetched.
 
 **Bounds.** One catalog is carried, of at most :data:`SEED_CATALOG_MAX_BYTES`, with at
 most :data:`SEED_BLOBS_MAX` payloads of :data:`SEED_BLOB_BYTES_MAX` together; at most
 :data:`SEED_STORES_MAX` stores of other formats are looked at; a read copies at most
-:data:`SEED_ATTEMPTS` candidates and waits at most :data:`SEED_READ_WAIT_S` for another
-process that is carrying. The measurements that set them are beside each, and
-``devtools/bench_provider_seed.py`` makes them again.
+:data:`SEED_ATTEMPTS` candidates. For another process or thread that is carrying, a read
+made alone waits at most :data:`SEED_READ_WAIT_S` at each step, the reads that make up
+one answer wait for one time together (:mod:`.catalog_wait`), and a write waits at each
+step as long as for any lock on a store. The measurements that set them are beside each,
+and ``devtools/bench_provider_seed.py`` makes them again.
 """
 
 from __future__ import annotations
@@ -131,7 +147,11 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL, DirLockTimeoutError
+from metabrowser.cache.local_sqlite import (
+    LOCAL_SQLITE_POOL,
+    DirLockTimeoutError,
+    ReadRaceError,
+)
 from metabrowser.cache.locks import is_entry_name
 from metabrowser.cache.paths import (
     legacy_pulls_blobs,
@@ -188,12 +208,14 @@ SEED_CATALOG_MAX_BYTES: Final = 512 * 1024 * 1024
 # and 118.9 ms (119.3). A read pays both until the store is born or a stand-in is
 # remembered.
 SEED_STORES_MAX: Final = 32
-# How long a read waits for another process or thread that is carrying into the same
-# store, after which it answers from the store as it stands and the next read finds the
-# rows. Above the slowest carry measured at the bounds, 4.6 s for the catalog, 0.8 s to
-# choose the payloads, and 0.8 s to copy them, so that a read arriving second still sees
-# the rows; on a slower disk the wait can end first, and that read answers from the
-# earlier store where it stands.
+# How long a read made alone waits for another process or thread that is carrying into
+# the same store, after which it answers from the store as it stands and the next read
+# finds the rows. It waits so at each of three steps (ensure_born): for its turn at a
+# candidate that a thread of this process is copying, for the store's lock, and for its
+# turn at a candidate it copies itself. Above the slowest carry measured at the bounds,
+# 4.6 s for the catalog, 0.8 s to choose the payloads, and 0.8 s to copy them, so that a
+# read arriving second still sees the rows; on a slower disk the wait can end first, and
+# that read answers from the earlier store where it stands, or says that store is in use.
 SEED_READ_WAIT_S: Final = 10.0
 # How many payloads are carried with a catalog, and how many bytes of them. Kinds of
 # payload take turns, each giving the one it observed most recently
@@ -228,6 +250,9 @@ _REMEMBERED_MAX: Final = 256
 # How far a file's time may fall behind the clock that stamps a fetch: the coarsest
 # clock a filesystem keeps times by, FAT's two seconds.
 _FILE_TIME_SLACK_NS: Final = 2_000_000_000
+# How long before its wait ends a try that the wait cut short can fail: Python gives
+# SQLite its wait for a lock in whole milliseconds and drops the rest.
+_WAIT_ROUNDING_S: Final = 0.001
 # The most a birth record is read as; one is a line.
 _BIRTH_MAX_BYTES: Final = 4096
 _STAMP: Final = "%Y-%m-%dT%H:%M:%SZ"
@@ -248,14 +273,25 @@ class CarryDeferredError(OSError):
     """
 
 
-class CandidateBusyError(CarryDeferredError):
+class CarryWaitsError(CarryDeferredError):
+    """The carry waits for a use of a candidate that ends with nobody doing anything.
+
+    As this class, another thread of this process was at the candidate for as long as
+    the call waits its turn there, as one copying it is: the candidate is as good as it
+    was and nothing counts against it. What asked is to ask again, and has nothing to
+    put right, so a write that fails on it names no command that clears the cache.
+    """
+
+
+class CandidateBusyError(CarryWaitsError):
     """A candidate cannot be read as its files stand, in a failure that touched no other file.
 
-    Its owner is writing it or holds it locked, or reading it fails. An owner at work
-    changes its files, so a candidate whose files are the same after
-    :data:`SEED_ATTEMPTS` such failures has none, and is given up on as it stands
-    (:func:`_of_candidate`): waiting longer would keep every write from this build's
-    store for as long as those files stay.
+    Its owner is writing it or holds it locked, or reading it fails. An owner that gets
+    on with its write changes its files, so a candidate whose files are the same after
+    :data:`SEED_ATTEMPTS` such failures has no owner or a stalled one, and is given up
+    on as it stands either way (:func:`_of_candidate`): waiting longer would keep every
+    write from this build's store for as long as those files stay. A failure that came
+    only as the wait it was in ended counts for nothing.
     """
 
 
@@ -481,24 +517,40 @@ def _strike(home: Path, candidate: Candidate, signature: _Signature) -> int:
 
 
 def _of_candidate[T](
-    home: Path, candidate: Candidate, act: Callable[[], T], *, settle: bool
+    home: Path,
+    candidate: Candidate,
+    act: Callable[[float], T],
+    *,
+    until: float,
+    settle: bool,
 ) -> T | None:
     """What *act* finds of *candidate*, or ``None`` once the candidate is given up on.
 
-    A candidate that cannot be read as its files stand (:class:`CandidateBusyError`) is
+    *act* is given *until*, the time of the monotonic clock its waits end at. A
+    candidate that cannot be read as its files stand (:class:`CandidateBusyError`) is
     tried again: at once by a write, which settles the birth (*settle*), and by the next
-    call for a read. Each try has already waited out SQLite's busy timeout or the read's
-    retries. When its files are the same after :data:`SEED_ATTEMPTS` failures, nobody
-    is writing them and the condition is not one that passes, so the candidate is
-    refused as it stands, to be looked at again only when its files change. Until then
-    the failure is raised, for the caller to defer on.
+    call for a read. A try that fails with time left before *until* waited out SQLite's
+    whole busy timeout or the read's retries, or failed at once. When its files are the
+    same after :data:`SEED_ATTEMPTS` such failures, nobody is getting on with a write of
+    them: it has no owner, or one that is stalled, and a server frozen inside a
+    transaction was given up on so in review. This build cannot tell the two apart and
+    waits for neither, so the candidate is refused as it stands, to be looked at again
+    only when its files change. Until then the failure is raised, for the caller to
+    defer on.
+
+    A try that fails only as *until* comes was cut short by the wait it is in, as a look
+    late in an answer or behind another thread's is, and the owner may have let go a
+    moment later. It says nothing of the candidate, so it counts for nothing and is
+    raised as it is.
     """
 
     busy: CandidateBusyError | None = None
     for _ in range(SEED_ATTEMPTS if settle else 1):
         try:
-            return act()
+            return act(until)
         except CandidateBusyError as exc:
+            if time.monotonic() > until - _WAIT_ROUNDING_S:
+                raise
             busy = exc
             signature = _signature(home, candidate)
             if _strike(home, candidate, signature) >= SEED_ATTEMPTS:
@@ -608,16 +660,18 @@ def _could_be_written(home: Path, slug: str) -> bool:
 def _looked(
     home: Path,
     found: list[Candidate],
-    look: Callable[[Path, str], Carriable | Unread | None],
+    look: Callable[[Path, str, float], Carriable | Unread | None],
     *,
     cleared: datetime | None,
     settle: bool,
+    until: float,
 ) -> tuple[list[tuple[_Rank, Candidate, _Signature]], list[tuple[Candidate, _Signature]]]:
     """Of the candidates *found*, those *look* read, ranked, and those it could not.
 
     The second are the ones that read only from a copy (:class:`Unread`), most recently
     written first. Raises what *look* raises when a candidate cannot be looked at now:
-    carrying a lesser one in its place would leave the better behind for good.
+    carrying a lesser one in its place would leave the better behind for good. *until*
+    is the one time every look waits for its turn until.
     """
 
     ranked: list[tuple[_Rank, Candidate, _Signature]] = []
@@ -632,7 +686,8 @@ def _looked(
         seen = _of_candidate(
             home,
             candidate,
-            lambda candidate=candidate: look(home, candidate.catalog),
+            lambda by, candidate=candidate: look(home, candidate.catalog, by),
+            until=until,
             settle=settle,
         )
         if isinstance(seen, Unread):
@@ -661,11 +716,16 @@ def stand_in(
     unborn, and is carried into when it can be.
 
     ``None`` when this build's store is born, a Reset included, on a thread whose event
-    loop is running, and when no candidate can be read now. A candidate this build
-    would not carry does not stand in: one it refused, one past the carry's bound, and
-    one whose list a reader cleared. The choice is remembered until a file of any
-    candidate changes, a Reset is recorded, or a carry refuses one, so a read looks
-    once, not every time.
+    loop is running, and when no candidate stands in. A candidate this build would not
+    carry does not stand in: one it refused, one past the carry's bound, and one whose
+    list a reader cleared. The choice is remembered until a file of any candidate
+    changes, a Reset is recorded, or a carry refuses one, so a read looks once, not
+    every time.
+
+    Raises :class:`~metabrowser.cache.local_sqlite.ReadRaceError` when none stands in
+    and one could not be read because it is in use, by its owner or by another thread
+    of this process, as one copying it is. The caller then knows nothing of what is
+    saved, which is not that nothing is.
 
     Measured 2026-12-25 with ``devtools/bench_provider_seed.py --standing``, on the
     machine of the bounds above: a read answered from a store its owner closed, has
@@ -700,6 +760,7 @@ def stand_in(
             return held[1]
     best: tuple[_Rank, Candidate] | None = None
     settled = True
+    in_use: ReadRaceError | None = None
     for candidate, signature in found:
         if signature[0] is None or _is_refused(home, candidate, signature):
             continue
@@ -707,8 +768,10 @@ def stand_in(
             continue
         try:
             carriable = look(home, candidate.catalog)
-        except _CARRY_FAILURES:
+        except _CARRY_FAILURES as exc:
             settled = False  # it cannot be read now, which says nothing of the next read
+            if in_use is None and isinstance(exc, ReadRaceError):
+                in_use = exc
             continue
         if carriable is None or _is_cleared(carriable.fetched_at, cleared):
             continue
@@ -716,6 +779,8 @@ def stand_in(
         if best is None or rank > best[0]:
             best = (rank, candidate)
     chosen = best[1] if best is not None else None
+    if chosen is None and in_use is not None:
+        raise in_use
     if settled:
         with _remembered_lock:
             _standing[key] = (seen, chosen)
@@ -729,10 +794,10 @@ def ensure_born(
     home: Path,
     slug: str,
     *,
-    look: Callable[[Path, str], Carriable | Unread | None],
-    stage: Callable[[Path, Candidate, str], Carriable | None],
+    look: Callable[[Path, str, float], Carriable | Unread | None],
+    stage: Callable[[Path, Candidate, str, float], Carriable | None],
     prepare: Callable[[Path, str, Candidate, str], bool],
-    wait_s: float,
+    wait_s: Callable[[], float],
     creating: bool,
 ) -> bool:
     """Carry an earlier version's catalog into this build's unborn store. Blocking.
@@ -752,6 +817,14 @@ def ensure_born(
     the candidate holds, as :class:`CandidateBusyError` when the candidate itself could
     not be read.
 
+    *wait_s* says how long the call waits for others at a step that begins now, and so as
+    long for another thread of this process as for another process. It is asked at each of
+    three, so a caller gives every step a time of its own or all of them one. *look* and
+    *stage* are given the time, of the monotonic clock, until which they wait for their
+    turn at a candidate that another thread is reading or copying: one time for every
+    look, and one for every copy, counted from when the call has the store's lock, which
+    it waits *wait_s* for in between.
+
     The candidates *look* read are ranked by what it found. One it could not read is
     staged to be known, the most recently written first, until the best so far was
     fetched after every one left was last written: a list is no older than the catalog
@@ -761,13 +834,13 @@ def ensure_born(
     *creating* is whether the caller creates the store empty when this returns false,
     which decides what a carry that cannot be made now does. For a read it is not: the
     store stays as it is, the reason is logged, and the read answers from an earlier
-    store where it stands (:func:`stand_in`) or as for a repository never visited, to
-    carry on a later call. A read also stages at most :data:`SEED_ATTEMPTS` candidates,
-    and defers when settling the birth would take more. For a write it is, and the
-    reason is raised, so the write fails and the store is still unborn:
-    :class:`CarryDeferredError`,
-    :class:`~metabrowser.cache.local_sqlite.DirLockTimeoutError` after *wait_s* without
-    the store's lock, :class:`BirthOnEventLoopError`, or what writing the copy raised.
+    store where it stands (:func:`stand_in`), says that store is in use, or answers as
+    for a repository never visited, to carry on a later call. A read also stages at
+    most :data:`SEED_ATTEMPTS` candidates, and defers when settling the birth would take
+    more. For a write it is, and the reason is raised, so the write fails and the store
+    is still unborn: :class:`CarryDeferredError`,
+    :class:`~metabrowser.cache.local_sqlite.DirLockTimeoutError` when the store's lock
+    was not had in time, :class:`BirthOnEventLoopError`, or what writing the copy raised.
 
     Nothing is created when the store is born, when there is no candidate to carry or to
     stage, when no source is published under *slug*, or on a thread whose event loop is
@@ -811,13 +884,21 @@ def ensure_born(
         except FileNotFoundError:
             return False
         cleared = cleared_at(home, slug)
-        ranked, unread = _looked(home, found, look, cleared=cleared, settle=creating)
+        ranked, unread = _looked(
+            home,
+            found,
+            look,
+            cleared=cleared,
+            settle=creating,
+            until=time.monotonic() + wait_s(),
+        )
         if not ranked and not unread:
             return False
 
         def build(staged: str) -> bool:
             if _exists(home / source_pulls_birth(slug)):
                 return False
+            staging_until = time.monotonic() + wait_s()
             copied: set[str] = set()
             # The candidate the staged file holds a whole copy of, when it holds one.
             holds: list[Candidate] = []
@@ -832,7 +913,11 @@ def ensure_born(
                 copied.add(candidate.catalog)
                 holds.clear()
                 seen = _of_candidate(
-                    home, candidate, lambda: stage(home, candidate, staged), settle=creating
+                    home,
+                    candidate,
+                    lambda by: stage(home, candidate, staged, by),
+                    until=staging_until,
+                    settle=creating,
                 )
                 if seen is None or _is_cleared(seen.fetched_at, cleared):
                     _refuse(home, candidate, signature)
@@ -881,7 +966,7 @@ def ensure_born(
             if not private_directory_is_writable(home, source_pulls_directory(slug)):
                 _defer(home, slug)
                 return False
-        LOCAL_SQLITE_POOL.initialize_from(home, catalog, build, timeout_s=wait_s)
+        LOCAL_SQLITE_POOL.initialize_from(home, catalog, build, timeout_s=wait_s())
     except (DirLockTimeoutError, CarryDeferredError) as exc:
         if creating:
             raise
@@ -923,6 +1008,7 @@ __all__ = [
     "CandidateBusyError",
     "Carriable",
     "CarryDeferredError",
+    "CarryWaitsError",
     "StoreBirth",
     "Unread",
     "candidates",

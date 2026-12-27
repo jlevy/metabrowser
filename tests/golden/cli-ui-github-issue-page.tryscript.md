@@ -8,10 +8,10 @@ env:
 # Browser UI: GitHub Issue Page and Pull Request Detail Metadata
 
 Exercises `builtin_plugins/github/issue-page.js` (`describeIssue`,
-`createIssueController`, `issuePartText`, `issueRateLimitLifts`, `mountIssuePage`),
-`issues-panel.js` (`createIssuesController.prefetchVisible`), `pull-page.js`
-(`describePullMetadata`), `metadata-rail.js` (`describeMetadataRail`), and
-`conversation-view.js` (`parseUnifiedTimelineProjection`) directly in Node without a
+`createIssueController`, `issuePartText`, `mountIssuePage`), `automatic-asks.js`
+(`rateLimitLifts`), `issues-panel.js` (`createIssuesController.prefetchVisible`),
+`pull-page.js` (`describePullMetadata`), `metadata-rail.js` (`describeMetadataRail`),
+and `conversation-view.js` (`parseUnifiedTimelineProjection`) directly in Node without a
 browser.
 
 ```console
@@ -77,6 +77,33 @@ $ node tests/dom/github-issue-page-session.js
     "development:1",
     "participants:2"
   ],
+  "links": [
+    {
+      "page": "issue",
+      "when": "what is linked was not read",
+      "says": "Not fetched yet"
+    },
+    {
+      "page": "issue",
+      "when": "nothing is linked",
+      "says": null
+    },
+    {
+      "page": "pull",
+      "when": "its timeline was not read",
+      "says": "Not fetched yet"
+    },
+    {
+      "page": "pull",
+      "when": "its timeline could not be read",
+      "says": "Not fetched yet"
+    },
+    {
+      "page": "pull",
+      "when": "nothing is linked",
+      "says": null
+    }
+  ],
   "prDescriptionEditedAt": "2026-12-24T11:10:00Z",
   "prComment201EditedAt": "2026-12-24T11:40:00Z",
   "prReview10Minimized": true,
@@ -84,7 +111,24 @@ $ node tests/dom/github-issue-page-session.js
     "shellWideForRail": true,
     "mainHasReadingColumn": true,
     "preservedDomOn304": true,
-    "diagramsBalanced": true
+    "diagramsBalanced": true,
+    "remedies": [
+      {
+        "when": "no read was answered",
+        "button": "Retry",
+        "sends": "GET /api/plugin/github/issue"
+      },
+      {
+        "when": "the issue is not saved",
+        "button": "Fetch issue",
+        "sends": "POST /api/plugin/github/issue-refresh"
+      },
+      {
+        "when": "the issue is saved, and its refresh failed",
+        "button": "Retry",
+        "sends": "POST /api/plugin/github/issue-refresh"
+      }
+    ]
   }
 }
 ? 0
