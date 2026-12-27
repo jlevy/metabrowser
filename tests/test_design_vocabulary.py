@@ -5184,6 +5184,96 @@ def test_buttons_share_the_button_radius_token() -> None:
     assert shell[".btn"]["border-radius"] == "var(--radius-button)"
 
 
+_SWATCH_SELECTOR = re.compile(r"\.[\w-]*swatch[\w-]*\b", re.IGNORECASE)
+_LEGEND_OR_SERIES_SELECTOR = re.compile(r"\.[\w-]*(?:swatch|legend|series)[\w-]*\b", re.IGNORECASE)
+_CIRCULAR_RADIUS = re.compile(r"(?:var\(--radius-(?:circle|pill)\)|50%|100%|999px)", re.IGNORECASE)
+
+
+def _parse_px_radius(value: str) -> float | None:
+    if value == "0":
+        return 0.0
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)px", value)
+    return float(match.group(1)) if match else None
+
+
+def test_color_swatches_are_square_through_one_radius_token() -> None:
+    """Data-series, chart, and legend color swatches are square via `--swatch-radius`.
+
+    Every swatch rule across host and built-in plugin stylesheets consumes
+    `var(--swatch-radius)` (with hover/sheen pseudo-elements inheriting it), never
+    `var(--radius-circle)` or `50%`, and `--swatch-radius` resolves to a crisp square
+    corner radius (`0` or <= 2px). Chart.js legends keep square boxes as well
+    (docs/design-system.md, "Color Swatches").
+    """
+
+    root = _root_rule(STATIC / "styles.css")
+    assert "--swatch-radius" in root, "--swatch-radius must be defined on :root"
+    assert "--swatch-size" in root, "--swatch-size must be defined on :root"
+    assert not _CIRCULAR_RADIUS.search(root["--swatch-radius"]), (
+        f"--swatch-radius must not alias a circle or pill: {root['--swatch-radius']!r}"
+    )
+    resolved = _resolved(root, "--swatch-radius")
+    resolved_px = _parse_px_radius(resolved)
+    assert resolved_px is not None and 0.0 <= resolved_px <= 2.0, (
+        f"--swatch-radius must resolve to a crisp square radius (0..2px), got {resolved!r}"
+    )
+
+    swatch_boxes: list[tuple[str, str]] = []
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            radius = declarations.get("border-radius")
+            if (
+                radius is not None
+                and _LEGEND_OR_SERIES_SELECTOR.search(selector)
+                and _CIRCULAR_RADIUS.search(radius)
+            ):
+                problems.append(f"{name} {selector}: circular border-radius {radius!r}")
+            if not _SWATCH_SELECTOR.search(selector):
+                continue
+            is_pseudo = "::" in selector
+            defines_box = (
+                ("width" in declarations or "inline-size" in declarations)
+                and ("height" in declarations or "block-size" in declarations)
+                and not is_pseudo
+            )
+            if defines_box:
+                swatch_boxes.append((name, selector))
+                if radius != "var(--swatch-radius)":
+                    problems.append(
+                        f"{name} {selector}: swatch box must set "
+                        f"border-radius: var(--swatch-radius), got {radius!r}"
+                    )
+            elif radius is not None:
+                allowed = (
+                    {"var(--swatch-radius)", "inherit"} if is_pseudo else {"var(--swatch-radius)"}
+                )
+                if radius not in allowed:
+                    problems.append(
+                        f"{name} {selector}: swatch border-radius must be one of "
+                        f"{sorted(allowed)}, got {radius!r}"
+                    )
+
+    assert not problems, "\n".join(problems)
+    assert {sel for _, sel in swatch_boxes} >= {
+        ".network-status-swatch",
+        ".pulse-commit-swatch",
+        ".file-type-summary-legend-swatch",
+    }
+
+    # Chart.js canvas legends keep square boxes (never circular point-style dots).
+    charts_js = (STATIC / "charts.js").read_text(encoding="utf-8")
+    assert "usePointStyle: true" not in charts_js
+    assert "boxWidth: 10," in charts_js and "boxHeight: 10," in charts_js
+
+    # The design system documents the square swatch contract and circular exceptions.
+    doc = (REPO_ROOT / "docs" / "design-system.md").read_text(encoding="utf-8")
+    assert "### Color Swatches" in doc
+    section = doc.split("### Color Swatches", 1)[1].split("\n### ", 1)[0]
+    assert "--swatch-radius" in section and "--radius-circle" in section
+
+
 _FIELD_CONSUMERS = (".menu-select", ".menu-number", ".source-ref-selector-filter")
 _FIELD_OWNED = ("border", "background", "outline", "outline-offset", "border-radius")
 

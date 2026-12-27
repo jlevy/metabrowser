@@ -419,9 +419,9 @@ button.pulse-kpi:focus-visible {
 
 .pulse-commit-swatch {
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-circle);
+  width: var(--swatch-size);
+  height: var(--swatch-size);
+  border-radius: var(--swatch-radius);
   flex: none;
 }
 

@@ -67,8 +67,8 @@
   border-collapse: collapse;
 }
 
-/* GitHub's Languages legend: a dot, the type, and its share, wrapping as whole
-   items so a dot never ends one line with its name on the next. */
+/* GitHub's Languages legend: a square swatch, the type, and its share, wrapping as whole
+   items so a swatch never ends one line with its name on the next. */
 .file-type-summary-legend {
   display: flex;
   flex-wrap: wrap;
@@ -89,14 +89,14 @@
   white-space: nowrap;
 }
 
-/* As tall as the bars above it, so the dot reads as their color key.
-   Positioned to hold the hover's shimmer. */
+/* As tall as the bars above it, so the square swatch reads as their color key
+   (docs/design-system.md, "Color Swatches"). Positioned to hold the hover's shimmer. */
 .file-type-summary-legend-swatch {
   position: relative;
   flex: none;
   width: var(--mb-distribution-track-height);
   height: var(--mb-distribution-track-height);
-  border-radius: var(--radius-circle);
+  border-radius: var(--swatch-radius);
   background: var(--mb-distribution-color);
   transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
 }
@@ -107,7 +107,7 @@
 }
 
 /* The entry naming the hovered family, from itself or from one of its segments,
-   answers with them: its dot lifts and shimmers as a segment does, and its name
+   answers with them: its swatch lifts and shimmers as a segment does, and its name
    takes the family's ink, the family's color pulled toward the text ink by
    --mb-distribution-ink-share so it keeps 4.5:1 for every family in both themes
    (static/styles.css). Colour and a filter only, so nothing in the entry moves or
