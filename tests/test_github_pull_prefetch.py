@@ -109,6 +109,8 @@ class _Host:
                 await gate.wait()
             if number in self.on_refresh:
                 self.on_refresh[number]()
+            else:
+                gh_budget.spent(1, now=pulls.utc_now(), resource="core")
             held = await self.pulls.companion(number)
             # At the stand's clock, so a refresh after the clock moves is this one's.
             held.last = PullRefreshOutcome(
@@ -333,11 +335,14 @@ def _walk(batches: int) -> int:
     for _batch in range(batches):
         now = pulls.utc_now()
         if not gh_budget.admission(
-            ("graphql",), now=now, speculative=True, reserved=pull_prefetch.reserved(now)
+            ("graphql",),
+            now=now,
+            speculative=True,
+            reserved=pull_prefetch.reserved(now, resource="graphql"),
         ).admitted:
             break
         with gh_budget.speculative(walk=True):
-            gh_budget.spent(1, now=now)
+            gh_budget.spent(1, now=now, resource="graphql")
         read += 1
     return read
 
@@ -391,15 +396,7 @@ def test_a_walk_that_spends_while_the_lane_has_work_leaves_the_lane_its_caps(
     price the caps are set at."""
 
     host, verdicts, revision = stand
-    listed = _stub_files(host, monkeypatch)
-    stubbed = pull_files_route.start_files_refresh
-
-    def paid(*args: Any, **kwargs: Any) -> str:
-        # In the lane's context, so counted as the lane's, as the job's requests would be.
-        gh_budget.spent(POINTS_PER_FILES_LIST, now=NOW)
-        return stubbed(*args, **kwargs)
-
-    monkeypatch.setattr(pull_files_route, "start_files_refresh", paid)
+    listed = _stub_files(host, monkeypatch, cost=POINTS_PER_FILES_LIST)
     records = tuple(range(700, 700 + RECORDS_PER_HOUR))
     verdicts.update(dict.fromkeys(records, "changed"))
     for number in records:
@@ -411,16 +408,18 @@ def test_a_walk_that_spends_while_the_lane_has_work_leaves_the_lane_its_caps(
         PrefetchRequest(files=files[16:]),
     )
     walked: list[int] = []
+    gql_active_reserve = pull_prefetch.WARM_STATUS_PER_HOUR * pull_prefetch.POINTS_PER_STATUS
+    gql_idle_reserve = pull_prefetch.WARM_STATUS_PER_ASK * pull_prefetch.POINTS_PER_STATUS
 
     async def first_ask_with_a_walk_beside_it() -> tuple[str, str | None, int]:
         host.gates[700], host.entered[700] = asyncio.Event(), asyncio.Event()
         answer = await request_prefetch(None, host, asks[0])  # pyright: ignore[reportArgumentType]
         await host.entered[700].wait()
-        # What ``GET`` reports the walk leaves the lane while its first record is read: what
-        # the caps have left, with that record counted, and its price.
+        # What ``GET`` reports for REST core while its first record is read: what the
+        # caps have left, with that record counted, and its price.
         reported = (await prefetch_envelope(host))["governor"]["ceiling"]  # pyright: ignore[reportArgumentType]
         assert reported["prefetch_reserved"] == _PRICED
-        # The panel's walk asks while the lane's first record is being read.
+        # The panel's GraphQL walk asks while the lane's first record is being read.
         walked.append(_walk(800 // 8))
         host.gates[700].set()
         await host.coordinator.drain(timeout_s=10)
@@ -429,7 +428,7 @@ def test_a_walk_that_spends_while_the_lane_has_work_leaves_the_lane_its_caps(
 
     revision[0] += 1
     assert asyncio.run(first_ask_with_a_walk_beside_it())[:2] == ("started", None)
-    assert walked == [gh_budget.SPECULATIVE_CORE_PER_HOUR - _PRICED]
+    assert walked == [gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR - gql_active_reserve]
     for ask in asks[1:]:
         revision[0] += 1
         assert _run(host, ask)[:2] == ("started", None)
@@ -437,26 +436,29 @@ def test_a_walk_that_spends_while_the_lane_has_work_leaves_the_lane_its_caps(
     assert listed == list(files)
     assert not [entry for entry in _recent(host) if entry[2].startswith("deferred")]
     ceiling = _report(host)["governor"]["ceiling"]
+    # REST core and GraphQL budgets are split: records + files charged core (_PRICED),
+    # while the GraphQL walk stopped short of the GraphQL warming reserve.
     assert (
         ceiling["speculative_hour_used"],
         ceiling["walk_hour_used"],
         ceiling["prefetch_reserved"],
-    ) == (gh_budget.SPECULATIVE_CORE_PER_HOUR, gh_budget.SPECULATIVE_CORE_PER_HOUR - _PRICED, 0)
-    # The share is spent: the walk, which is refused, got no more of it.
+    ) == (
+        _PRICED,
+        gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR - gql_active_reserve,
+        0,
+    )
+    # Idle within ASKED_WITHIN_S, the lane still holds its per-ask GraphQL warming reserve.
+    assert _walk(100) == gql_active_reserve - gql_idle_reserve
     assert _walk(1) == 0
 
 
 def test_a_walk_that_spends_first_leaves_a_lane_a_page_asks_for_its_next_scans_records(
     stand: tuple[_Host, dict[int, str], list[int]],
 ) -> None:
-    """B1 of review B on #737 asked to "pin the order with a test in which the walk spends
-    first and the prefetch's next record is still admitted". Reserving only while the lane
-    had work, a walk between two of the page's asks took the whole share, and the next ask
-    was refused with ``self_ceiling`` until the hour rolled (review A1 of #761). A lane the
-    page has asked for keeps a scan's records, so the walk stops short of them and the next
-    scan's records are read in the same hour. A lane no page has asked for within
-    ``ASKED_WITHIN_S`` keeps nothing, so a cold walk is not held to 8 points an hour
-    (review D1 of #737)."""
+    """B1 of review B on #737 + split core/graphql budgets: a GraphQL walk between page
+    asks stops short of the idle GraphQL warming reserve and never steals REST core budget
+    from the next scan's records; past ``ASKED_WITHIN_S`` with no ask, the walk can spend
+    the rest of the GraphQL speculative share."""
 
     host, verdicts, revision = stand
     first, later = 700, (701, 702)
@@ -464,11 +466,11 @@ def test_a_walk_that_spends_first_leaves_a_lane_a_page_asks_for_its_next_scans_r
     for number in (first, *later):
         host.on_refresh[number] = lambda: gh_budget.spent(POINTS_PER_RECORD, now=host.clock[0])  # pyright: ignore[reportAttributeAccessIssue]
     assert _run(host, PrefetchRequest(records=(first,)))[:2] == ("started", None)
-    # Between the page's asks the lane is idle, and the walk spends first.
-    kept = RECORDS_PER_SCAN * POINTS_PER_RECORD
-    share = gh_budget.SPECULATIVE_CORE_PER_HOUR
-    assert _walk(800 // 8) == share - POINTS_PER_RECORD - kept
-    assert gh_budget.walk_spent(NOW) == share - POINTS_PER_RECORD - kept
+    # Between the page's asks the lane is idle, and the GraphQL walk spends first.
+    kept_gql = pull_prefetch.WARM_STATUS_PER_ASK * pull_prefetch.POINTS_PER_STATUS
+    share_gql = gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
+    assert _walk(800 // 8) == share_gql - kept_gql
+    assert gh_budget.walk_spent(NOW) == share_gql - kept_gql
     revision[0] += 1
     assert _run(host, PrefetchRequest(records=later))[:2] == ("started", None)
     assert host.started == [first, *later]
@@ -477,21 +479,17 @@ def test_a_walk_that_spends_first_leaves_a_lane_a_page_asks_for_its_next_scans_r
 
     # Past the window with no ask, the lane keeps nothing: the walk spends the rest.
     host.clock[0] = NOW + timedelta(seconds=ASKED_WITHIN_S + 1)  # pyright: ignore[reportAttributeAccessIssue]
-    spent = gh_budget.speculative_spent(host.clock[0])  # pyright: ignore[reportAttributeAccessIssue]
-    assert _walk(800 // 8) == share - spent
-    assert pull_prefetch.reserved(host.clock[0]) == 0  # pyright: ignore[reportAttributeAccessIssue]
+    spent = gh_budget.speculative_spent(host.clock[0], resource="graphql")  # pyright: ignore[reportAttributeAccessIssue]
+    assert _walk(800 // 8) == share_gql - spent
+    assert pull_prefetch.reserved(host.clock[0], resource="graphql") == 0  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_a_walk_longer_than_an_hours_share_leaves_the_prefetch_its_records_every_hour(
     stand: tuple[_Host, dict[int, str], list[int]],
 ) -> None:
-    """A1 of review A on #761: past one hour's share, the walk took the share between the
-    page's asks as the rolling hour freed it, so in review A's model the prefetch read 2
-    records an hour while a walk of 5,000 rows ran for about 7 hours. Here a walk that
-    reads up to 15 batches every 30 s, one for each 2 s, whenever it is admitted, runs for
-    three hours beside a page that asks for one changed record every scan, 120 s apart, the
-    walk first whenever both ask: each hour the lane reads its records, its cap once the
-    first hour has rolled, and the walk the rest."""
+    """With split core and GraphQL ceilings, a long GraphQL walk never steals REST core
+    budget from the record prefetch lane: every hour the lane reads its full hourly cap
+    while the GraphQL walk uses the GraphQL share."""
 
     host, verdicts, revision = stand
     clock = host.clock  # pyright: ignore[reportAttributeAccessIssue]
@@ -514,13 +512,10 @@ def test_a_walk_longer_than_an_hours_share_leaves_the_prefetch_its_records_every
                 f"{answer[0]}:{answer[1]}" if answer[0] == "deferred" else _recent(host)[-1][2]
             )
             read[hour] += len(host.started) - before
-    # The first hour the walk spent before the page's first ask was read, and the lane
-    # kept a scan's records past it; each hour after, its cap. The share, not the cap, is
-    # what refuses the asks past it, since the walk stops at what the lane keeps.
-    assert read == [1 + RECORDS_PER_SCAN] + [RECORDS_PER_HOUR] * (hours - 1)
-    assert all(hour <= {"refreshed", "deferred:self_ceiling"} for hour in outcomes)
+    assert read == [RECORDS_PER_HOUR] * hours
+    assert all(hour <= {"refreshed", "deferred:hourly_cap"} for hour in outcomes)
     assert all("refreshed" in hour for hour in outcomes)
-    assert sum(walked) > gh_budget.SPECULATIVE_CORE_PER_HOUR
+    assert sum(walked) > gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
     assert all(walked)
 
 
@@ -581,13 +576,16 @@ def test_only_the_walk_leaves_the_lane_its_reserve_and_only_its_batches_count_as
     they are refused only at the whole share. ``tests/test_github_pull_list.py`` runs the
     backfill's own path."""
 
-    share = gh_budget.SPECULATIVE_CORE_PER_HOUR
+    share = gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
     with gh_budget.speculative(walk=True):
-        gh_budget.spent(10, now=NOW)
-    # What the lane spends counts toward the share, and not as the walk's.
+        gh_budget.spent(10, now=NOW, resource="graphql")
+    # What GraphQL speculative work spends counts toward the GraphQL share, not the walk's.
     with gh_budget.speculative():
-        gh_budget.spent(1, now=NOW)
-    assert (gh_budget.speculative_spent(NOW), gh_budget.walk_spent(NOW)) == (11, 10)
+        gh_budget.spent(1, now=NOW, resource="graphql")
+    assert (gh_budget.speculative_spent(NOW, resource="graphql"), gh_budget.walk_spent(NOW)) == (
+        11,
+        10,
+    )
     assert gh_budget.admission(
         ("graphql",), now=NOW, speculative=True, reserved=share - 11
     ) == gh_budget.Admission(False, "self_ceiling")
@@ -595,12 +593,13 @@ def test_only_the_walk_leaves_the_lane_its_reserve_and_only_its_batches_count_as
         ("graphql",), now=NOW, speculative=True, reserved=share - 12
     ).admitted
     assert gh_budget.admission(("core",), now=NOW, speculative=True).admitted
-    # And the whole share, spent, refuses the walk as well as the lane.
+    # And the whole GraphQL share, spent, refuses GraphQL speculative work while leaving core open.
     gh_budget.forget()
     with gh_budget.speculative():
-        gh_budget.spent(share, now=NOW)
+        gh_budget.spent(share, now=NOW, resource="graphql")
     assert gh_budget.walk_spent(NOW) == 0
     assert not gh_budget.admission(("graphql",), now=NOW, speculative=True).admitted
+    assert gh_budget.admission(("core",), now=NOW, speculative=True).admitted
     gh_budget.forget()
 
 
@@ -762,6 +761,7 @@ def test_files_are_listed_within_their_own_cap(
 
         async def work() -> None:
             started.append(ask.number)
+            gh_budget.spent(1, now=pulls.utc_now(), resource="core")
             stamps[ask.number] = SimpleNamespace(outcome="succeeded", at=_stamp(NOW))
 
         return host.coordinator.start(f"files/{ask.number}", work, network=False)
@@ -788,7 +788,7 @@ def test_files_are_listed_within_their_own_cap(
     assert _report(host)["files"]["hour_used"] == FILES_PER_HOUR  # pyright: ignore[reportArgumentType]
 
 
-def _stub_files(host: _Host, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+def _stub_files(host: _Host, monkeypatch: pytest.MonkeyPatch, *, cost: int = 1) -> list[int]:
     """Lists that are always due and end at once; each one listed is also ``-number`` in
     ``host.started``, so one order holds both kinds."""
 
@@ -808,6 +808,8 @@ def _stub_files(host: _Host, monkeypatch: pytest.MonkeyPatch) -> list[int]:
         assert wanted and background and local is None and fallback is None
 
         async def work() -> None:
+            if cost:
+                gh_budget.spent(cost, now=pulls.utc_now(), resource="core")
             listed.append(ask.number)
             host.started.append(-ask.number)
 
@@ -904,6 +906,8 @@ def _store_lists(
 
         async def work() -> None:
             answer = await fallback() if git_fails and fallback is not None else None
+            if answer is True:
+                gh_budget.spent(POINTS_PER_FILES_LIST, now=pulls.utc_now(), resource="core")
             started.append((ask.number, answer))
             host.started.append(-ask.number)
 

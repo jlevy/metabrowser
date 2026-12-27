@@ -74,7 +74,8 @@ def test_over_the_process_ceiling_list_probes_and_scans_slow_until_the_hour_roll
     ask = RefreshRequest("all", background=True)
     probe = ListProbe()
     _probe(probe, repository)
-    gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=github.now)
+    gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=github.now, resource="core")
+    gh_budget.spent(gh_budget.AUTOMATIC_GRAPHQL_PER_HOUR, now=github.now, resource="graphql")
     try:
         github.later(LIST_PROBE_S)
         assert not probe.due(github.now)
@@ -87,6 +88,7 @@ def test_over_the_process_ceiling_list_probes_and_scans_slow_until_the_hour_roll
         assert refresh_wanted(_view(repository, None), ask) == "scan"
         # An hour after the spending, everything is as it was.
         github.later(3600)
-        assert not gh_budget.over_ceiling(github.now)
+        assert not gh_budget.over_ceiling(github.now, resource="core")
+        assert not gh_budget.over_ceiling(github.now, resource="graphql")
     finally:
         gh_budget.forget()

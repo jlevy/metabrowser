@@ -2038,7 +2038,7 @@ async function scenarioHarnessPrimitives() {
     ["GET", "/api/plugin/github/issues-prefetch", null],
     ["GET", "/api/plugin/diff/comparison?left=a&right=b", null],
     ["GET", "/api/updates", null],
-    ["POST", "/api/plugin/github/pull-timeline", { number: 7, cached_only: true }],
+    ["GET", "/api/plugin/github/pull-timeline?number=7", null],
     ["POST", "/api/plugin/github/issue-timeline", { number: 12, cached_only: true }],
   ];
   for (const [method, url, body] of localCases) {
@@ -2053,7 +2053,7 @@ async function scenarioHarnessPrimitives() {
     ["POST", "/api/plugin/github/pull-refresh", { number: 7 }],
     ["POST", "/api/plugin/github/pulls-refresh", {}],
     ["POST", "/api/plugin/github/activity-refresh", {}],
-    ["POST", "/api/plugin/github/pull-timeline", { number: 7 }],
+    ["POST", "/api/plugin/github/pull-timeline-refresh", { number: 7 }],
     ["POST", "/api/plugin/github/issue-timeline", { number: 12 }],
     ["POST", "/api/plugin/github/issues-prefetch", { numbers: [12] }],
   ];

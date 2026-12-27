@@ -862,7 +862,7 @@ class CheckoutStore:
         host_port = host_port_from_url(remote_url)
         coord = self._coord()
         try:
-            async with self._coordinator.slot():
+            async with self._coordinator.git_slot():
                 published = await acquire_checkout_store(source, home=home, checkout=self.root)
         except CheckoutStoreError as exc:
             log.info("the checkout's store was not acquired: %s", exc.code)

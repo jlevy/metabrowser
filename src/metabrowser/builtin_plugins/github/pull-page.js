@@ -45,6 +45,8 @@ import {
   createComparisonPrefetch,
   diffComparisonLoader,
   documentComparisons,
+  documentPullSizes,
+  pullSizeLoader,
 } from "./comparison-prefetch.js";
 import {
   extractSuggestionBlocks,
@@ -310,28 +312,6 @@ const CHANGES_KEY = "pullChanges";
 // How long an idle browser may take before Files changed is fetched anyway. A page rendering
 // its conversation is not idle, and the comparison should not wait for all of it.
 export const PREFETCH_IDLE_TIMEOUT_MS = 300;
-// Pull requests' sizes, by their size route, kept for the document: a route names two
-// immutable commits, so its size never changes. Bounded as a Pulls window's rows are; each
-// entry is two numbers.
-const KEPT_PULL_SIZES_LIMIT = 256;
-/** @type {Map<string, {pushed_bytes: number | null, diff_bytes: number | null}>} */
-const KEPT_PULL_SIZES = new Map();
-
-/**
- * @param {string} route
- * @param {{pushed_bytes: number | null, diff_bytes: number | null}} size
- */
-function keepPullSize(route, size) {
-  KEPT_PULL_SIZES.delete(route);
-  KEPT_PULL_SIZES.set(route, size);
-  while (KEPT_PULL_SIZES.size > KEPT_PULL_SIZES_LIMIT) {
-    const oldest = KEPT_PULL_SIZES.keys().next();
-    if (oldest.done) {
-      break;
-    }
-    KEPT_PULL_SIZES.delete(oldest.value);
-  }
-}
 
 /**
  * A comparison's file count, from the manifest of what was read of it, or null.
@@ -409,8 +389,13 @@ const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
 const VERIFIED_HEADER = "x-metabrowser-verified";
 const MARKDOWN_ROUTE = "/api/plugin/github/pull-markdown";
 const TIMELINE_ROUTE = "/api/plugin/github/pull-timeline";
+const TIMELINE_REFRESH_ROUTE = "/api/plugin/github/pull-timeline-refresh";
 // Give a transient queue or provider failure one chance to clear while the reader stays.
 export const TIMELINE_RETRY_MS = 1000;
+// Bounded polling backoff while a coordinator timeline refresh job runs (`refreshing: true`).
+const TIMELINE_POLL_BASE_MS = 1000;
+const TIMELINE_POLL_CAP_MS = 8000;
+const MAX_TIMELINE_POLLS = 12;
 // Guided Review leads, when the description carries a guide: it is the author's reading order.
 export const TABS = Object.freeze([
   "guided",
@@ -5854,9 +5839,10 @@ export function mountPullPage(container, ctx, mb) {
   let guided = null;
   let active = false;
   /** @type {{revision: string, source: string, projection: TimelineProjection | null,
-   *   settled: boolean, cacheMiss: boolean, retryPending: boolean, heldUntil: number | null,
-   *   heldMs: number,
-   *   read: {cachedOnly: boolean, abort: AbortController} | null} | null} */
+   *   etag: string | null, settled: boolean, cacheChecked: boolean, refreshRequested: boolean,
+   *   retryPending: boolean, transientRetrySpent: boolean, polling: boolean, pollAttempts: number,
+   *   heldUntil: number | null, heldMs: number,
+   *   read: {kind: "cache" | "refresh" | "poll", abort: AbortController} | null} | null} */
   let commitTimeline = null;
   // The allowlist a text's Markdown passes through before it is inserted, and what its links
   // open (`inertProse`); a text stays plain if the allowlist cannot load, and keeps its
@@ -8695,8 +8681,7 @@ export function mountPullPage(container, ctx, mb) {
    * read of it starts again (mb-pb35, mb-onr2).
    */
   let summaryFailed = "";
-  /** The size routes asked for and not yet answered. */
-  const sizeAsked = new Set();
+  const loadPullSize = pullSizeLoader();
   /** The file count of the Diff summary drawn, by its comparison, for the size line. */
   let summaryFiles = { key: "", files: /** @type {number | null} */ (null) };
   /**
@@ -8984,36 +8969,29 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   /**
-   * The size *route* answered, kept for the document, or null while it is on its way or
-   * failed; a request is sent once, and an answer repaints the size line for the page shown.
+   * The size *route* answered, kept across the document in `documentPullSizes` (shared with
+   * Pulls panel warming), or null while it is on its way or failed; concurrent callers join
+   * one fetch and a measured answer repaints the size line for the page shown.
    *
    * @param {string} route
    * @param {PullModel | null} model
    * @returns {{pushed_bytes: number | null, diff_bytes: number | null} | null}
    */
   function pullSize(route, model) {
-    const kept = KEPT_PULL_SIZES.get(route);
+    const kept = documentPullSizes.held(route);
     if (kept !== undefined) {
       return kept;
     }
-    if (!sizeAsked.has(route)) {
-      sizeAsked.add(route);
-      void (async () => {
-        try {
-          const response = await fetch(route, { signal: listening.signal });
-          const body = await response.json().catch(() => null);
-          const size = response.ok ? body?.size : null;
-          if (size?.state === "measured") {
-            keepPullSize(route, { pushed_bytes: size.pushed_bytes, diff_bytes: size.diff_bytes });
-            paintSize(shown ?? model);
-          }
-        } catch {
-          // The line says its counts without a size; the next page asks again.
-        } finally {
-          sizeAsked.delete(route);
+    void documentPullSizes
+      .read(route, (signal) => loadPullSize(route, signal), listening.signal)
+      .then((size) => {
+        if (size !== null && !listening.signal.aborted) {
+          paintSize(shown ?? model);
         }
-      })();
-    }
+      })
+      .catch(() => {
+        // The line says its counts without a size; the next page asks again.
+      });
     return null;
   }
 
@@ -10589,9 +10567,14 @@ export function mountPullPage(container, ctx, mb) {
               revision,
               source,
               projection: null,
+              etag: null,
               settled: false,
-              cacheMiss: false,
+              cacheChecked: false,
+              refreshRequested: false,
               retryPending: false,
+              transientRetrySpent: false,
+              polling: false,
+              pollAttempts: 0,
               // When the wait the server named for a read its budget refused ends, in
               // `Date.now()` time; null for a transient failure's one retry. The wait
               // itself, which bounds what is left of it when the clock steps back.
@@ -10614,71 +10597,46 @@ export function mountPullPage(container, ctx, mb) {
       cancelTimeline();
       return;
     }
+    if (held.settled) {
+      cancelTimeline();
+      return;
+    }
     const isBrowserOnline =
       globalThis.navigator?.onLine !== false &&
       /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
     const providerAllowed = isBrowserOnline && controller.timelineAllowed();
-    if (held.read && (held.read.cachedOnly || providerAllowed)) {
+    /** @type {"cache" | "refresh" | "poll" | null} */
+    let wantedKind = null;
+    if (!held.cacheChecked) {
+      // Cache-only GET is a Plane A local read: safe offline and while stale.
+      wantedKind = "cache";
+    } else if (held.polling) {
+      if (!isBrowserOnline || held.pollAttempts >= MAX_TIMELINE_POLLS) {
+        held.polling = false;
+        if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
+          held.settled = true;
+        }
+        cancelTimeline();
+        return;
+      }
+      wantedKind = "poll";
+    } else if (providerAllowed) {
+      wantedKind = "refresh";
+    }
+    if (wantedKind === null) {
+      cancelTimeline();
+      return;
+    }
+    if (held.read?.kind === wantedKind) {
       return;
     }
     cancelTimeline();
-    const retrying = held.retryPending;
-    // A wait the server's budget asked for is not the transient failure's one retry.
-    const afterHold = retrying && held.heldUntil !== null;
-    if (held.settled || (retrying && !providerAllowed)) {
-      return;
-    }
-    // A held projection can paint during a stale metadata refresh or while offline.
-    // A cache miss waits for settlement and connectivity before it asks the provider.
-    const cachedOnly = !providerAllowed;
-    if (
-      cachedOnly &&
-      (held.cacheMiss || (isBrowserOnline && shown?.status !== "stale" && !shown?.refreshing))
-    ) {
-      return;
-    }
-    const read = { cachedOnly, abort: new AbortController() };
+    const kind = wantedKind;
+    const retrying = kind === "refresh" && held.retryPending;
+    const read = { kind, abort: new AbortController() };
     held.read = read;
     const owns = () => commitTimeline === held && held.read === read && addressShows("");
-    const load = async () => {
-      if (!owns()) {
-        return;
-      }
-      if (!cachedOnly && !controller.timelineAllowed()) {
-        followTimeline();
-        return;
-      }
-      if (retrying) {
-        // The retry budget is spent when the provider request starts, even if it is aborted.
-        // A read the server's budget held spent none: it is asked for until it is read.
-        held.retryPending = false;
-        held.settled = held.heldUntil === null;
-        held.heldUntil = null;
-      }
-      /** @type {TimelineProjection | null} */
-      let projection = null;
-      try {
-        const response = await fetch(TIMELINE_ROUTE, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          cache: "no-store",
-          body: JSON.stringify({
-            number,
-            record_revision: held.revision,
-            ...(cachedOnly ? { cached_only: true } : {}),
-          }),
-          signal: read.abort.signal,
-        });
-        if (response.status === 200 && owns()) {
-          projection = readTimelineProjection(await response.json(), held.revision);
-        }
-      } catch {
-        // The held discussion is already readable when the optional projection fails.
-      }
-      if (!owns()) {
-        return;
-      }
-      held.read = null;
+    const adoptProjection = (/** @type {TimelineProjection | null} */ projection) => {
       if (
         projection !== null &&
         projection.state !== "unavailable" &&
@@ -10716,29 +10674,232 @@ export function mountPullPage(container, ctx, mb) {
           mb.perf.measure("githubPull:timelineReady", () => {}, { number });
         }
       }
-      if (cachedOnly && held.projection === null) {
-        held.cacheMiss = true;
+    };
+    const timelineGetUrl = () =>
+      `${TIMELINE_ROUTE}?number=${encodeURIComponent(String(number))}&record_revision=${encodeURIComponent(held.revision)}`;
+    const load = async () => {
+      if (!owns()) {
+        return;
+      }
+      if (kind === "cache") {
+        /** @type {TimelineProjection | null} */
+        let projection = null;
+        let ok = false;
+        try {
+          const response = await fetch(timelineGetUrl(), {
+            method: "GET",
+            headers: held.etag ? { "if-none-match": held.etag } : {},
+            cache: "no-store",
+            signal: read.abort.signal,
+          });
+          if (response.status === 200 && owns()) {
+            held.etag = response.headers.get("etag") ?? held.etag;
+            projection = readTimelineProjection(await response.json(), held.revision);
+            ok = projection !== null;
+          }
+        } catch {
+          // The held discussion is already readable when the optional projection fails.
+        }
+        if (!owns()) {
+          return;
+        }
+        held.read = null;
+        held.cacheChecked = true;
+        adoptProjection(projection);
+        if (!ok) {
+          held.settled = true;
+          if (held.projection === null) {
+            retireRows();
+          }
+          return;
+        }
+        if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
+          held.settled = true;
+          return;
+        }
+        if (projection?.refreshing) {
+          held.polling = true;
+          held.pollAttempts = 0;
+          followTimeline();
+          return;
+        }
+        if (projection?.retryable && projection.heldMs !== null) {
+          held.retryPending = true;
+          held.heldMs = projection.heldMs;
+          held.heldUntil = Date.now() + projection.heldMs;
+        }
         followTimeline();
-      } else if (!cachedOnly && projection?.retryable && projection.heldMs !== null) {
-        // The server's budget refused the read, at no cost to GitHub: ask again when it
-        // says, for as long as it refuses and this record's page stays.
+        return;
+      }
+      if (kind === "poll") {
+        let status = 0;
+        /** @type {TimelineProjection | null} */
+        let projection = null;
+        try {
+          const response = await fetch(timelineGetUrl(), {
+            method: "GET",
+            headers: held.etag ? { "if-none-match": held.etag } : {},
+            cache: "no-store",
+            signal: read.abort.signal,
+          });
+          status = response.status;
+          if (status === 200 && owns()) {
+            held.etag = response.headers.get("etag") ?? held.etag;
+            projection = readTimelineProjection(await response.json(), held.revision);
+          }
+        } catch {
+          // Back off on transient transport errors while polling.
+        }
+        if (!owns()) {
+          return;
+        }
+        held.read = null;
+        if (status === 304) {
+          held.pollAttempts += 1;
+          followTimeline();
+          return;
+        }
+        if (status !== 200 || projection === null) {
+          held.pollAttempts += 1;
+          if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
+            held.polling = false;
+            held.settled = true;
+            if (held.projection === null) {
+              retireRows();
+            }
+          } else {
+            followTimeline();
+          }
+          return;
+        }
+        adoptProjection(projection);
+        if (projection.refreshing) {
+          held.pollAttempts += 1;
+          followTimeline();
+          return;
+        }
+        held.polling = false;
+        held.pollAttempts = 0;
+        if (projection.state !== "unavailable" && !projection.retryable) {
+          held.settled = true;
+          return;
+        }
+        if (projection.retryable && projection.heldMs !== null) {
+          held.settled = false;
+          held.retryPending = true;
+          held.heldMs = projection.heldMs;
+          held.heldUntil = Date.now() + projection.heldMs;
+          followTimeline();
+          return;
+        }
+        if (projection.retryable && !held.transientRetrySpent) {
+          held.settled = false;
+          held.retryPending = true;
+          held.heldUntil = null;
+          held.heldMs = 0;
+          followTimeline();
+          return;
+        }
+        if (projection.state === "unavailable" && !held.refreshRequested) {
+          // If an earlier in-flight job ended without publishing for this revision (e.g.
+          // cancelled or superseded), issue one refresh request for this revision before
+          // settling.
+          followTimeline();
+          return;
+        }
+        held.settled = true;
+        if (held.projection === null) {
+          retireRows();
+        }
+        return;
+      }
+      // kind === "refresh": coordinator-managed POST pull-timeline-refresh (Plane B upstream).
+      if (
+        !controller.timelineAllowed() ||
+        navigator.onLine === false ||
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline === true
+      ) {
+        held.read = null;
+        followTimeline();
+        return;
+      }
+      if (retrying) {
+        // The transient retry budget is spent when the provider request starts, even if aborted.
+        // A read the server's budget held spent none: it is asked for until it is read.
+        const afterHold = held.heldUntil !== null;
+        held.retryPending = false;
+        held.heldUntil = null;
+        if (!afterHold) {
+          held.transientRetrySpent = true;
+        }
+      }
+      held.refreshRequested = true;
+      let status = 0;
+      /** @type {TimelineProjection | null} */
+      let projection = null;
+      try {
+        const response = await fetch(TIMELINE_REFRESH_ROUTE, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ number, record_revision: held.revision }),
+          signal: read.abort.signal,
+        });
+        status = response.status;
+        if ((status === 200 || status === 202) && owns()) {
+          const decoded = await response.json();
+          const rawTimeline =
+            decoded !== null && typeof decoded === "object" && "timeline" in decoded
+              ? decoded.timeline
+              : decoded;
+          projection = readTimelineProjection(rawTimeline, held.revision);
+        }
+      } catch {
+        // The held discussion is already readable when the optional refresh fails.
+      }
+      if (!owns()) {
+        return;
+      }
+      held.read = null;
+      adoptProjection(projection);
+      if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
+        held.settled = true;
+        return;
+      }
+      if (status === 202 || projection?.refreshing) {
+        held.polling = true;
+        held.pollAttempts = 0;
+        followTimeline();
+        return;
+      }
+      if (projection?.retryable && projection.heldMs !== null) {
+        // The server's budget or rate limit refused the read: ask again when it says.
         held.settled = false;
         held.retryPending = true;
         held.heldMs = projection.heldMs;
         held.heldUntil = Date.now() + projection.heldMs;
         followTimeline();
-      } else if (!cachedOnly && (!retrying || afterHold) && projection?.retryable) {
+        return;
+      }
+      if (projection?.retryable && !held.transientRetrySpent) {
+        held.settled = false;
         held.retryPending = true;
+        held.heldUntil = null;
+        held.heldMs = 0;
         followTimeline();
-      } else {
-        held.settled = true;
-        if (held.projection === null) {
-          // This record has no projection, so the rows an earlier one placed are not its own.
-          retireRows();
-        }
+        return;
+      }
+      held.settled = true;
+      if (held.projection === null) {
+        // This record has no projection, so the rows an earlier one placed are not its own.
+        retireRows();
       }
     };
-    if (retrying) {
+    if (kind === "poll") {
+      const delay = Math.min(TIMELINE_POLL_CAP_MS, TIMELINE_POLL_BASE_MS * 2 ** held.pollAttempts);
+      const timer = window.setTimeout(() => void load(), delay);
+      read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+    } else if (retrying) {
       // A paint during a refresh ask cancels the wait (`timelineAllowed`), and the next one
       // waits only what is left of it, so the server's minute is a period, not a minimum
       // that each refresh ask starts again (review B3 of #737), and never more than the
@@ -10984,15 +11145,27 @@ export function mountPullPage(container, ctx, mb) {
     }
     if (!nowOnline) {
       cancelTimeline();
+      if (commitTimeline !== null) {
+        commitTimeline.polling = false;
+      }
       controller.onConnectivityChange();
       return;
     }
     if (docsChanged === null) {
       docsFor = "";
     }
-    if (commitTimeline !== null && commitTimeline.projection === null) {
+    if (
+      commitTimeline !== null &&
+      (commitTimeline.projection === null || commitTimeline.projection.retryable)
+    ) {
       commitTimeline.settled = false;
-      commitTimeline.cacheMiss = false;
+      commitTimeline.refreshRequested = false;
+      commitTimeline.retryPending = false;
+      commitTimeline.transientRetrySpent = false;
+      commitTimeline.heldUntil = null;
+      commitTimeline.heldMs = 0;
+      commitTimeline.polling = false;
+      commitTimeline.pollAttempts = 0;
     }
     controller.onConnectivityChange();
     if (shown !== null) {

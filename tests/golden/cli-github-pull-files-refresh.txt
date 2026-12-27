@@ -106,11 +106,8 @@ status: 200
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=2
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3
-gh api user (If-None-Match)
 # metab api '/api/plugin/github/pull-files?number=106&limit=3' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
@@ -835,65 +832,35 @@ status: 200
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=1
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=2
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=3
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=4
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=5
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=6
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=7
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=8
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=9
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=10
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=11
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=12
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=13
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=14
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=15
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=16
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=17
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=18
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=19
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=20
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=21
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=22
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=23
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=24
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=25
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=26
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=27
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=28
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=29
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=30
-gh api user (If-None-Match)
 ## The clock moves on 120 s, to 2026-09-17T12:02:00Z.
 # metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data list-request.json
 exit: 0
@@ -1106,7 +1073,6 @@ gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=2 (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3 (If-None-Match)
-gh api user (If-None-Match)
 # metab api '/api/plugin/github/pull-files?number=106&limit=1' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---

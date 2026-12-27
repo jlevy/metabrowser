@@ -74,11 +74,8 @@ gh auth status
 gh api repos/octo/demo --jq .size
 gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=2
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3
-gh api user (If-None-Match)
 # metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
@@ -698,9 +695,7 @@ Error: the refresh ended with rate_limited
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/104/files?per_page=100&page=1
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/104/files?per_page=100&page=2
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/104/files?per_page=100&page=3
 # metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
@@ -818,4 +813,3 @@ Error: the refresh ended with cache_unwritable
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=1
-gh api user (If-None-Match)

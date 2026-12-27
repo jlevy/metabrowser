@@ -680,7 +680,6 @@ status: 200
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/7/files?per_page=100&page=1
-gh api user (If-None-Match)
 ## A subdirectory of the checkout, and an SSH remote, name the same repository
 # metab api '/api/plugin/github/pulls?limit=0' -C checkout/src
 exit: 0

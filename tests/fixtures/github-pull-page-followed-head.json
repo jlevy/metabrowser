@@ -1,7 +1,7 @@
 {
   "followed_head": {
     "status": 200,
-    "etag": "\"pull-14\"",
+    "etag": "\"pull-19\"",
     "body": {
       "state": "current",
       "reason": null,

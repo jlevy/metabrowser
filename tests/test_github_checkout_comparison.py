@@ -962,7 +962,7 @@ def test_changes_waits_for_another_process_cold_open_without_a_network_slot(
             )
             key = checkout_module.checkout_job_key(repository, 10)
             while coordinator.running(key):
-                free.append(coordinator.slot()._value)  # pyright: ignore[reportPrivateUsage]
+                free.append(coordinator.slot().available())
                 await asyncio.sleep(0.05)
         finally:
             await coordinator.aclose()

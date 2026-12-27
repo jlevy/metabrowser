@@ -443,7 +443,7 @@ def test_a_readers_request_never_waits_for_idle_comparison_work(
             assert start(10, comparison=True, eager_revision="a" * 64) == "started"
             await asyncio.wait_for(started.wait(), 5)
             assert checkout_module.comparison_preparing(coordinator, repository, 10)
-            free = coordinator.slot()._value  # pyright: ignore[reportPrivateUsage]
+            free = coordinator.slot().available()
             assert free == MAX_CONCURRENT_REFRESHES, "an idle job holds no network slot"
             if reader == "another_pull":
                 assert start(12) == "started"

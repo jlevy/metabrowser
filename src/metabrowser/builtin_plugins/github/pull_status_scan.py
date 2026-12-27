@@ -671,7 +671,9 @@ def scan_due(
     if (changed or base_moved) and _admits_change(now):
         return "changed" if changed else "base_moved"
     walked = None if stamp is None else stamp.walked_at
-    interval = timedelta(seconds=gh_budget.full_read_interval(FULL_REFRESH_S, now=now))
+    interval = timedelta(
+        seconds=gh_budget.full_read_interval(FULL_REFRESH_S, now=now, resource="graphql")
+    )
     if (walked is None or now - _parse(walked) > interval) and _admits_periodic(now):
         return "periodic"
     return None

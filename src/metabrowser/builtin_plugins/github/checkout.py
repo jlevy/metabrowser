@@ -977,7 +977,7 @@ async def _attach_store(
                     continue
                 state.pulls.active = companion
                 try:
-                    async with coordinator.slot():
+                    async with coordinator.selected_git_slot():
                         state.pulls.bind(await _acquire_comparison(repository))
                 finally:
                     state.pulls.active = None
@@ -1115,7 +1115,7 @@ async def _prepare_foreground(
         return "done"
     try:
         prepared = await pulls.prepare_pull_comparison(
-            published, record, slot_factory=coordinator.slot
+            published, record, slot_factory=coordinator.selected_git_slot
         )
     except pulls.PullObservationSuperseded as exc:
         _adopt(companion, exc.current)

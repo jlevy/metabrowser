@@ -16,14 +16,8 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Literal, TypedDict
 
-from metabrowser.builtin_plugins.github.pull_labels import (
-    LabelEntry,
-    label_index,
-    labels_job_key,
-    last_refresh,
-    refresh_labels,
-    remaining_freshness,
-)
+from metabrowser.builtin_plugins.github import pull_labels
+from metabrowser.builtin_plugins.github.pull_labels import LabelEntry
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.http_caching import build_scoped_etag
@@ -61,7 +55,7 @@ def label_view(app: Any) -> LabelView:
         bool(
             repository is not None
             and coordinator is not None
-            and coordinator.running(labels_job_key(repository.source))
+            and coordinator.running(pull_labels.labels_job_key(repository.source))
         ),
     )
 
@@ -85,14 +79,14 @@ def label_envelope(view: LabelView) -> LabelEnvelope:
     repository = view.repository
     if repository is None:
         return result
-    index = label_index(repository.home, repository.slug, repository.source)
+    index = pull_labels.label_index(repository.home, repository.slug, repository.source)
     cache = index.cache if index is not None else None
-    stamp = last_refresh(repository.home, repository.source, cache)
+    stamp = pull_labels.last_refresh(repository.home, repository.source, cache)
     result.update(source=repository.source, reason=stamp.outcome if stamp else "not_cached")
     if stamp is not None:
         result.update(
             last_refresh=stamp.model_dump(exclude={"reader"}),
-            fresh_for_s=remaining_freshness(stamp),
+            fresh_for_s=pull_labels.remaining_freshness(stamp),
         )
     snapshot = cache.snapshot if cache is not None else None
     if snapshot is None:
@@ -126,14 +120,14 @@ def start_refresh(
 ) -> Literal["started", "joined", "not_due"]:
     repository, coordinator = view.repository, view.coordinator
     assert repository is not None and coordinator is not None
-    key = labels_job_key(repository.source)
+    key = pull_labels.labels_job_key(repository.source)
     if coordinator.running(key):
         return "joined"
     if not wanted:
         return "not_due"
     return coordinator.start(
         key,
-        partial(refresh_labels, repository, slot=coordinator.slot(), retry=retry),
+        partial(pull_labels.refresh_labels, repository, slot=coordinator.slot(), retry=retry),
         network=False,
     )
 
