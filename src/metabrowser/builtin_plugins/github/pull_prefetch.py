@@ -96,6 +96,12 @@ from weakref import WeakKeyDictionary
 
 from metabrowser import event_log
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pulls
+from metabrowser.builtin_plugins.github.catalog_wait import (
+    CatalogBusyError,
+    answer_by,
+    decide_again,
+    one_wait,
+)
 from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
 from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
 from metabrowser.builtin_plugins.github.pull_list import (
@@ -800,6 +806,41 @@ def _any_core_warm_needed(repository: ListedRepository, candidates: Sequence[int
     return bool(pull_labels.refresh_wanted(repository, retry=False))
 
 
+def _budget_admitted(resource: gh_budget.BudgetResource, now: datetime) -> bool:
+    return (
+        not gh_budget.connectivity_would_defer(retry=False)
+        and gh_budget.admission((resource,), now=now, speculative=True).admitted
+    )
+
+
+def _status_warm_decision(
+    served: ServedPulls, number: int, now: datetime
+) -> tuple[bool, tuple[str, str, str] | None]:
+    if _repository_hold(served, now):
+        return True, None
+    return False, _needs_status_warm(served, number, now)
+
+
+def _stacks_warm_decision(
+    served: ServedPulls, repository: ListedRepository, now: datetime
+) -> tuple[bool, bool]:
+    from metabrowser.builtin_plugins.github import pull_stacks
+
+    if _repository_hold(served, now):
+        return True, False
+    return False, pull_stacks.refresh_wanted(repository, retry=False)
+
+
+def _labels_warm_decision(
+    served: ServedPulls, repository: ListedRepository, now: datetime
+) -> tuple[bool, bool]:
+    from metabrowser.builtin_plugins.github import pull_labels
+
+    if _repository_hold(served, now):
+        return True, False
+    return False, pull_labels.refresh_wanted(repository, retry=False)
+
+
 async def _warming_due(served: ServedPulls, lane: Lane, now: datetime) -> bool:
     """Whether a bounded warming pass has due work and is outside its freshness guard."""
 
@@ -811,16 +852,21 @@ async def _warming_due(served: ServedPulls, lane: Lane, now: datetime) -> bool:
     if repository is None:
         return False
     candidates = tuple(dict.fromkeys(lane.warm_candidates[:WARM_STATUS_PER_ASK]))
-    if (
-        candidates
-        and lane.used(lane.status_starts, now) < WARM_STATUS_PER_HOUR
-        and (await _governor(served, resource="graphql")).admitted
-        and await asyncio.to_thread(_any_status_warm_needed, served, candidates, now)
-    ):
-        return True
-    return (await _governor(served, resource="core")).admitted and await asyncio.to_thread(
-        _any_core_warm_needed, repository, candidates
-    )
+    until = answer_by()
+    try:
+        with one_wait(until):
+            if (
+                candidates
+                and lane.used(lane.status_starts, now) < WARM_STATUS_PER_HOUR
+                and (await _governor(served, resource="graphql")).admitted
+                and await asyncio.to_thread(_any_status_warm_needed, served, candidates, now)
+            ):
+                return True
+            return (await _governor(served, resource="core")).admitted and await asyncio.to_thread(
+                _any_core_warm_needed, repository, candidates
+            )
+    except CatalogBusyError:
+        return False
 
 
 async def warm_offline_caches(
@@ -857,6 +903,14 @@ async def warm_offline_caches(
     stacks_refreshed = False
     labels_refreshed = False
 
+    def _summary() -> WarmSummary:
+        return WarmSummary(
+            statuses=tuple(warmed_statuses),
+            stack_members=tuple(warmed_stack_members),
+            stacks_refreshed=stacks_refreshed,
+            labels_refreshed=labels_refreshed,
+        )
+
     candidates = tuple(
         dict.fromkeys(
             (lane.warm_candidates if record_numbers is None else record_numbers)[
@@ -877,10 +931,14 @@ async def warm_offline_caches(
                 break
             if host.running(number):
                 continue
-            verdict = await _governor(served, resource="graphql")
-            if not verdict.admitted:
+            if not _budget_admitted("graphql", now):
                 break
-            needed = await asyncio.to_thread(_needs_status_warm, served, number, now)
+            decided = await decide_again(partial(_status_warm_decision, served, number, now))
+            if decided is None:
+                return _summary()
+            held, needed = decided
+            if held:
+                break
             if needed is None:
                 continue
             owner, repo, reader = needed
@@ -914,10 +972,17 @@ async def warm_offline_caches(
     if _warming_allowed() and not lane.queue:
         from metabrowser.builtin_plugins.github import pull_stacks, pull_stacks_route
 
-        verdict = await _governor(served, resource="core")
-        if verdict.admitted:
+        now = pulls.utc_now()
+        if _budget_admitted("core", now):
+            held = False
             try:
-                if await asyncio.to_thread(pull_stacks.refresh_wanted, repository, retry=False):
+                stacks_decided = await decide_again(
+                    partial(_stacks_warm_decision, served, repository, now)
+                )
+                if stacks_decided is None:
+                    return _summary()
+                held, stacks_due = stacks_decided
+                if not held and stacks_due:
                     stack_key = pull_stacks_route.job_key(repository)
                     with gh_budget.speculative(), gh_lanes.serving("background"):
                         started = host.coordinator.start(
@@ -938,13 +1003,17 @@ async def warm_offline_caches(
             except Exception:
                 log.debug("online stacks snapshot warming failed", exc_info=True)
 
-            if _warming_allowed() and not lane.queue:
-                missing_members = await asyncio.to_thread(
-                    _missing_stack_members,
-                    repository,
-                    candidates,
-                    limit=WARM_STACK_MEMBERS_PER_ASK,
+            if not held and _warming_allowed() and not lane.queue:
+                missing_members = await decide_again(
+                    partial(
+                        _missing_stack_members,
+                        repository,
+                        candidates,
+                        limit=WARM_STACK_MEMBERS_PER_ASK,
+                    )
                 )
+                if missing_members is None:
+                    return _summary()
                 for member in missing_members:
                     if not _warming_allowed() or lane.queue:
                         break
@@ -959,10 +1028,16 @@ async def warm_offline_caches(
     if _warming_allowed() and not lane.queue:
         from metabrowser.builtin_plugins.github import pull_labels
 
-        verdict = await _governor(served, resource="core")
-        if verdict.admitted:
+        now = pulls.utc_now()
+        if _budget_admitted("core", now):
             try:
-                if await asyncio.to_thread(pull_labels.refresh_wanted, repository, retry=False):
+                labels_decided = await decide_again(
+                    partial(_labels_warm_decision, served, repository, now)
+                )
+                if labels_decided is None:
+                    return _summary()
+                held, labels_due = labels_decided
+                if not held and labels_due:
                     labels_key = pull_labels.labels_job_key(repository.source)
                     with gh_budget.speculative(), gh_lanes.serving("background"):
                         started = host.coordinator.start(
@@ -985,12 +1060,7 @@ async def warm_offline_caches(
 
     if not lane.queue and _warming_allowed():
         lane.warmed_at = pulls.utc_now()
-    return WarmSummary(
-        statuses=tuple(warmed_statuses),
-        stack_members=tuple(warmed_stack_members),
-        stacks_refreshed=stacks_refreshed,
-        labels_refreshed=labels_refreshed,
-    )
+    return _summary()
 
 
 async def _run_local(app: Any, host: PullHost, lane: Lane, first: Item) -> None:

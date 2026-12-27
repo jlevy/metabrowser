@@ -28,6 +28,7 @@ from metabrowser.builtin_plugins.github import (
 from metabrowser.builtin_plugins.github.catalog_query import (
     CatalogFilterQuery,
     CatalogQueryError,
+    CatalogQueryResult,
     StaleCursorError,
     decode_cursor,
     parse_catalog_query,
@@ -35,6 +36,7 @@ from metabrowser.builtin_plugins.github.catalog_query import (
     query_pulls_catalog,
 )
 from metabrowser.builtin_plugins.github.gh import GhResponse
+from metabrowser.builtin_plugins.github.gh_lists import PullDataError
 from metabrowser.builtin_plugins.github.issue_catalog import (
     IssueCatalogState,
     issue_catalog_row,
@@ -495,7 +497,7 @@ def test_keyset_pagination_cut_at_every_row_equals_unpaged_order_on_issues_and_p
     seed_catalog(repository, pulls_items, fetched_at=STAMP)
     full_pq = CatalogFilterQuery(entity="pull", state="all", sort=sort_field, order=order, limit=50)
     _, full_pres = query_pulls_catalog(repository.home, repository.slug, repository.source, full_pq)
-    assert full_pres is not None
+    assert isinstance(full_pres, CatalogQueryResult)
     expected_pr_numbers = [row["number"] for row in full_pres.rows]
     assert len(expected_pr_numbers) == 9
 
@@ -508,7 +510,7 @@ def test_keyset_pagination_cut_at_every_row_equals_unpaged_order_on_issues_and_p
         _, step_pres = query_pulls_catalog(
             repository.home, repository.slug, repository.source, step_pq
         )
-        assert step_pres is not None
+        assert isinstance(step_pres, CatalogQueryResult)
         paged_pr_numbers.extend(row["number"] for row in step_pres.rows)
         if step_pres.next_after is None:
             break
@@ -581,7 +583,7 @@ def test_catalog_query_filters_sentinel_labels_substates_and_facets(
     def run_pull(**kwargs: Any) -> list[int]:
         q = CatalogFilterQuery(entity="pull", sort="updated", **kwargs)
         _, res = query_pulls_catalog(repository.home, repository.slug, repository.source, q)
-        assert res is not None
+        assert isinstance(res, CatalogQueryResult)
         return [r["number"] for r in res.rows]
 
     assert run_pull(state="open", substate="draft") == [1]
@@ -810,6 +812,49 @@ def test_activity_issue_velocity_and_updates_issues_source(
         closed_items = [row for row in issue_items if row["kind"] == "issue-closed"]
         assert len(closed_items) > 0
         assert all(row.get("actor") is None for row in closed_items)
+
+
+def test_updates_issues_source_is_failed_once_a_refresh_failed_with_none_saved(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the Pull requests source is: with no issue saved, Issues are pending only until a
+    refresh of the catalog fails, and then failed with its outcome, signed out included."""
+    from metabrowser.builtin_plugins.github import activity
+    from metabrowser.updates.models import UpdatesScope, UpdatesWindow
+    from metabrowser.updates.registry import UpdateSourceRequest
+
+    now_s = int(FETCHED_AT.timestamp())
+    query = UpdateSourceRequest(
+        location=None,
+        repo_context=None,
+        window=UpdatesWindow.d30,
+        scope=UpdatesScope.all,
+        since_s=now_s - 86400,
+        until_s=None,
+        now_s=now_s,
+    )
+
+    def coverage() -> tuple[str, str | None]:
+        shared = activity._SharedUpdatesSnapshot(repository)  # pyright: ignore[reportPrivateUsage]
+        said = asyncio.run(activity.IssuesUpdateSource(shared).read(query)).coverage
+        return said.state, said.reason
+
+    assert coverage() == ("pending", "not_cached")
+    offline = {"stderr": "error connecting to api.github.com\n", "exit": 1}
+    signed_out = {"stdout": '{"hosts": {}}\n', "exit": 0}
+    for outcome, auth, api_failure in (
+        ("network_error", account(READER), offline),
+        ("not_logged_in", signed_out, None),
+    ):
+        answers = {"auth": auth, "api": {}, "api_failure": api_failure}
+        for key, value in install_fake_gh(tmp_path / outcome, answers).items():
+            monkeypatch.setenv(key, value)
+        with pytest.raises(PullDataError):
+            asyncio.run(refresh_issue_list(repository, "open"))
+        stamp = read_issue_list_refresh(repository.home, repository.slug, "all")
+        assert stamp is not None and stamp.outcome == outcome
+        assert read_issue_catalog(repository.home, repository.slug) is None
+        assert coverage() == ("failed", outcome)
 
 
 def test_quick_search_returns_has_issues_enabled_false_when_disabled(

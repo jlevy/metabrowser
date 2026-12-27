@@ -35,19 +35,23 @@ from typing import Any
 
 import pytest
 
+from metabrowser import storage_lease
 from metabrowser.builtin_plugins.github import (
+    catalog_wait,
     gh,
     gh_budget,
     pull_catalog,
     pull_list,
     pull_list_route,
     pulls,
+    sidekick,
 )
 from metabrowser.builtin_plugins.github.pull_catalog import CATALOG_PROJECTION, read_catalog
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
     PullRefreshStamp,
 )
+from metabrowser.cache import local_sqlite
 from metabrowser.cache.local_sqlite import MAINTENANCE_LOCK_NAME
 from metabrowser.cache.paths import (
     legacy_pulls_directory,
@@ -70,6 +74,7 @@ from tests.github_pull_fixture import (
     install_fake_gh,
     list_item,
     logged_gh_calls,
+    make_projection_2_catalog,
     ok,
     pull_bodies,
     scenario,
@@ -103,6 +108,8 @@ PULLS = "/api/plugin/github/pulls"
 REFRESH = "/api/plugin/github/pulls-refresh"
 PREPARE = "/api/plugin/github/pull-cores-prepare"
 CLEAR = "/api/plugin/github/cache-clear"
+ISSUES = "/api/plugin/github/issues"
+ISSUES_REFRESH = "/api/plugin/github/issues-refresh"
 PROBE = LIST_PROBE_PATH
 
 
@@ -1069,6 +1076,129 @@ def test_golden_pull_list_carried_from_an_earlier_versions_store(
     check_golden("cli-github-pulls-carried.txt", rendered)
 
 
+def _query_summary(result: Invocation) -> str:
+    """What a list answered a query with: how many match, which, and what it cannot say."""
+
+    envelope = result.payload()
+    header = result.stdout[: result.stdout.index("{")]
+    named = ("state", "complete", "total", "fetched", "matched", "unknown", "next_after")
+    summary = {name: envelope[name] for name in named if name in envelope}
+    summary["rows"] = [row["number"] for row in envelope["rows"]]
+    if "facets" in envelope:
+        facets = envelope["facets"]
+        summary["facets"] = facets | {"labels": [label["name"] for label in facets["labels"]]}
+    return header + json.dumps(summary) + "\n"
+
+
+def _facet_nulls(envelope: dict[str, Any]) -> list[str]:
+    """The facets an answer says are not known."""
+
+    return sorted(name for name, listed in envelope["facets"].items() if listed is None)
+
+
+def test_golden_pull_list_filters_over_the_rows_an_earlier_version_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """A filter on what the saved rows do not hold is not known, which is not a count of none.
+
+    The version that saved this list kept no milestone, assignee, review decision, or
+    comment and reaction count of a pull request. The list it left is whole, and so says
+    ``complete`` and answers every query of what it holds. A query of what it does not
+    names those parameters in ``unknown`` and gives no count, until the next refresh that
+    reaches GitHub has read the list again, two pages here, which it does once.
+    """
+
+    session = _Session(tmp_path, monkeypatch, pull_origin)
+    identity = origin_identity(CANONICAL)
+    online = scenario(session.origin)
+    bug = {"name": "bug", "color": "d73a4a", "description": None}
+    planned = {"number": 3, "title": "v1.3", "state": "open"}
+    maintainer = {"login": "maintainer", "avatar_url": None}
+    items = [
+        generated_item(number)
+        | {"comments": number % 7}
+        | ({"labels": [bug]} if number % 30 == 0 else {})
+        | ({"milestone": planned} if number % 40 == 0 else {})
+        | ({"assignees": [maintainer]} if number % 50 == 0 else {})
+        for number in range(1, 121)
+    ]
+    connected = {**online, "api": {**online["api"], **catalog_entries(items)}}
+    session.answer(connected)
+    fetched = _after(session.post({}, summarize=True))
+    assert (fetched["last_refresh"]["outcome"], fetched["fetched"]) == ("succeeded", 120)
+
+    make_projection_2_catalog(
+        pull_list.ListedRepository(home=session.home, slug=identity.slug, owner="octo", repo="demo")
+    )
+    hand_store_to(session.home, identity.slug, legacy_pulls_directory(identity.slug))
+    session.say(
+        "The list above now stands where an earlier version kept it, in that version's "
+        "rows: they hold no milestone, assignee, review decision, or count of comments or "
+        "reactions. This build has never opened the repository. GitHub cannot be reached."
+    )
+    session.advance(3600)
+    session.answer(
+        _with(connected, api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1})
+    )
+
+    session.say(
+        "The list is whole, and answers every query of what its rows hold. Its assignee "
+        "and milestone facets are null: not known, where an empty list would say none."
+    )
+    whole = session.get("?limit=2", project=_query_summary).payload()
+    assert (whole["complete"], whole["matched"], _facet_nulls(whole)) == (
+        True,
+        120,
+        ["assignees", "milestones"],
+    )
+    labelled = session.get("?label=bug&limit=2", project=_query_summary).payload()
+    assert (labelled["matched"], "unknown" in labelled) == (4, False)
+
+    session.say(
+        "A filter on a milestone has no answer from these rows, for a title or for none, and "
+        "says so. The list is no less whole for it."
+    )
+    titled = session.get("?milestone=v1.3&limit=2").payload()
+    assert (titled["matched"], titled["unknown"], titled["rows"]) == (None, ["milestone"], [])
+    assert titled["complete"] is True
+    untitled = session.get("?milestone=none&limit=2", project=_query_summary).payload()
+    assert (untitled["matched"], untitled["unknown"]) == (None, ["milestone"])
+    session.say("Each parameter the rows cannot answer is named, an order among them.")
+    several = session.get(
+        "?assignee=maintainer&label=bug&review=approved&sort=comments&limit=2",
+        project=_query_summary,
+    ).payload()
+    assert several["unknown"] == ["assignee", "review", "sort"]
+
+    session.say("A refresh cannot reach GitHub, so those filters stay unknown.")
+    refused = session.post({"retry": True}, summarize=True)
+    assert refused.exit_code == 1
+    still = session.get("?milestone=v1.3&limit=2", project=_query_summary).payload()
+    assert (still["matched"], still["unknown"]) == (None, ["milestone"])
+
+    session.say(
+        "GitHub answers again. The refresh reads what changed, and then the whole list "
+        "again, and every filter is answered."
+    )
+    session.answer(connected)
+    session.advance(61)
+    assert _after(session.post({"retry": True}, summarize=True))["complete"] is True
+    known = session.get("?milestone=v1.3&limit=2", project=_query_summary).payload()
+    assert (known["matched"], "unknown" in known, _facet_nulls(known)) == (3, False, [])
+    assert (
+        session.get("?milestone=none&limit=0", project=_query_summary).payload()["matched"] == 117
+    )
+
+    session.say("It is read again once: the next refresh reads only what changed.")
+    session.advance(61)
+    again = session.post({"retry": True}, summarize=True)
+    assert again.exit_code == 0 and "state=all" not in session.blocks[-1]
+
+    rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
+    assert str(tmp_path) not in rendered and str(session.home) not in rendered
+    check_golden("cli-github-pulls-earlier-rows.txt", rendered)
+
+
 @contextlib.contextmanager
 def _refusing_writes(directory: Path) -> Generator[None]:
     """*directory* and all below it without a write bit, as on a volume mounted read-only."""
@@ -1168,6 +1298,129 @@ def test_golden_pull_list_read_where_an_earlier_version_keeps_it(
     rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
     check_golden("cli-github-pulls-read-where-kept.txt", rendered)
+
+
+@contextlib.contextmanager
+def _another_thread_reading(home: Path, slug: str) -> Generator[None]:
+    """Another thread of the process with a read of the repository's catalog open.
+
+    The scope it is called in has the cache in use until the read is done.
+    """
+
+    storage_lease.retain_cache_use(home)
+    reading, done = threading.Event(), threading.Event()
+    failed: list[BaseException] = []
+
+    def held(_db: sqlite3.Connection) -> None:
+        reading.set()
+        done.wait(50)
+
+    def read() -> None:
+        try:
+            pull_catalog._read_at(home, source_pulls_catalog(slug), held)  # pyright: ignore[reportPrivateUsage]
+        except BaseException as exc:
+            failed.append(exc)
+
+    thread = threading.Thread(target=read, name="another")
+    thread.start()
+    try:
+        assert reading.wait(20), failed
+        yield
+    finally:
+        done.set()
+        thread.join(20)
+    assert failed == [] and not thread.is_alive()
+
+
+def test_golden_pull_list_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """A catalog in use past a read's wait is one to ask again, and not one never fetched.
+
+    A process that has yet to write a catalog reads it one thread at a time, and a read
+    waits a bounded time for its turn. One that gave up used to answer as for a
+    repository with nothing saved, and its page then asked GitHub for a list the cache
+    holds. The routes of the lists of pull requests and of issues, which one catalog
+    keeps, answer ``503 cache_busy`` instead, and so do their refreshes, which start no
+    job and ask GitHub nothing. Core shows a plugin's ``503`` as that plugin's data
+    not loaded, which is what ``metab`` prints here and what a page reads: no
+    envelope, so no list of a repository never fetched. When the other thread is done
+    the list is as it was fetched.
+
+    A clear waits for such a use too, and for the store's lock. One that waited its time
+    is ``409 cache_busy``, which core passes on as it is, so that no page takes it for a
+    clear that was made: it says nothing was cleared, and the list is there afterwards.
+    """
+
+    session = _Session(tmp_path, monkeypatch, pull_origin)
+    slug = origin_identity(CANONICAL).slug
+    online = scenario(session.origin)
+    items = [generated_item(number) for number in range(40, 0, -1)]
+    session.answer({**online, "api": {**online["api"], **catalog_entries(items)}})
+    fetched = _after(session.post({}, summarize=True))
+    assert (fetched["last_refresh"]["outcome"], fetched["fetched"]) == ("succeeded", 40)
+    session.advance(3600)
+    # The time an answer waits for a catalog in use, and the session's own look at the
+    # catalog after each command, shortened: the test is not about how long.
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 0.05)
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.05)
+
+    def refused(result: Invocation) -> None:
+        answer = result.payload()
+        assert answer["type"] == "plugin_error", result.stdout
+        assert answer["detail"] == sidekick.CATALOG_BUSY_TEXT
+        assert not {"state", "rows", "pulls", "issues", "refresh"} & set(answer)
+        assert logged_gh_calls(tmp_path) == []
+
+    def not_cleared(result: Invocation) -> None:
+        assert result.exit_code == 1, result.stdout
+        assert result.payload() == {"error": sidekick.CLEAR_BUSY_TEXT, "code": "cache_busy"}
+        assert logged_gh_calls(tmp_path) == []
+
+    session.say(
+        "Another thread of the process has a read of the catalog open, and is not done "
+        "within the time a read waits for its turn. The list is not that of a repository "
+        "never fetched: its answer is no list, and says to ask again."
+    )
+    # Each command here is a process of its own that ends, and a process closes its
+    # databases as it ends, which waits for every read of them. The other thread is one
+    # of a process that goes on, as a server's is, so the cache is in use from before
+    # it reads until it is done.
+    with storage_lease.cache_use_scope(), _another_thread_reading(session.home, slug):
+        refused(session.get("?limit=2"))
+        session.say("A refresh its reader asks for starts no job and asks GitHub nothing.")
+        refused(session.post({"retry": True}))
+        session.say("Nor does the ask a page sends by itself.")
+        refused(session.post({}))
+        session.say("The list of issues is kept in the same catalog, and answers the same.")
+        refused(session._run("api", f"{ISSUES}?limit=2", "-C", CANONICAL))
+        refused(session.post({}, route=ISSUES_REFRESH))
+        session.say(
+            "Nor is what is saved cleared: a clear waits for the read as well, and at the "
+            "end of its time says that nothing went."
+        )
+        monkeypatch.setattr(local_sqlite, "DIR_LOCK_TIMEOUT_S", 0.3)
+        not_cleared(session.clear())
+
+    session.say("The same where something else holds the store's lock all that time.")
+    with local_sqlite.DirLock(session.home / source_pulls_directory(slug)):
+        not_cleared(session.clear())
+
+    session.say(
+        "The other thread is done, and so is the lock's holder. The rows are those "
+        "fetched, and the last refresh is the one that fetched them."
+    )
+    after = session.get("?limit=2")
+    assert after.exit_code == 0, after.stderr
+    shown = after.payload()
+    assert _numbers(after) == [40, 39]
+    assert (shown["state"], shown["fetched"]) == ("stale", 40)
+    assert shown["fetched_at"] == fetched["fetched_at"]
+    assert shown["last_refresh"] == fetched["last_refresh"]
+
+    rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
+    assert str(tmp_path) not in rendered and str(session.home) not in rendered
+    check_golden("cli-github-pulls-in-use.txt", rendered)
 
 
 def test_golden_pull_list_beside_another_versions_store(

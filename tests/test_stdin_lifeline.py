@@ -36,6 +36,7 @@ from metabrowser.cli.stdin_lifeline import (
 )
 from metabrowser.errors import CLIError
 from tests.child_io import read_line
+from tests.full_of_open_files import run_full_of_open_files
 from tests.held_port import listener_on
 from tests.test_cli_main import _plain_output
 
@@ -101,6 +102,36 @@ def test_a_nonblocking_stdin_that_is_empty_for_now_has_not_ended() -> None:
     watcher.join(_EXIT_TIMEOUT_S)
     assert calls == [1]
     os.close(read_end)
+
+
+_WATCHES_A_STDIN_THAT_IS_EMPTY_FOR_NOW = r"""
+import os, threading
+from metabrowser.cli.stdin_lifeline import watch_for_eof
+
+read_end, write_end = os.pipe()
+os.set_blocking(read_end, False)
+ended = threading.Event()
+watcher = watch_for_eof(ended.set, fd=read_end)
+assert not ended.wait(0.3), "a stdin that is empty for now was taken for one that ended"
+assert watcher.is_alive(), "the watcher stopped watching"
+os.write(write_end, b"x")
+os.close(write_end)
+assert ended.wait(15), "the end went unseen"
+print("ended")
+"""
+
+
+def test_the_wait_for_an_empty_stdin_takes_a_descriptor_of_any_number() -> None:
+    """The watcher waits as well in a process with more files open than ``select`` takes.
+
+    Stdin itself has the lowest number there is, but the wait is for whatever descriptor
+    it is given. Through ``select`` it raised ``ValueError`` on the watcher's thread for
+    a number past ``FD_SETSIZE``, which ended the watch without stopping anything.
+    """
+
+    done = run_full_of_open_files(_WATCHES_A_STDIN_THAT_IS_EMPTY_FOR_NOW)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "ended"
 
 
 def test_a_stdin_that_is_not_open_is_refused_before_serving() -> None:

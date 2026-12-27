@@ -229,6 +229,11 @@ class _Worker:
         except (BrokenPipeError, OSError) as exc:
             raise _Stopped from exc
         fd = stdout.fileno()
+        # poll has no FD_SETSIZE ceiling. The pipe takes whatever descriptor number is
+        # free, and select raises ValueError for one past that ceiling, which a server
+        # with that many files open would meet on every read of a database.
+        watcher = select.poll()
+        watcher.register(fd, select.POLLIN)
         # One answer and its newline at most; each chunk is searched once, so reading an
         # answer is linear in its length.
         limit = sqlite_access.ANSWER_MAX_BYTES + 1
@@ -239,8 +244,8 @@ class _Worker:
             remaining = hard_deadline - time.monotonic()
             if remaining <= 0:
                 raise _TimedOut
-            ready, _, _ = select.select([fd], [], [], remaining)
-            if not ready:
+            # Whole milliseconds, rounded up, so the wait never ends before the deadline.
+            if not watcher.poll(remaining * 1000):
                 raise _TimedOut
             chunk = os.read(fd, min(65536, limit - len(self._buffer)))
             if not chunk:

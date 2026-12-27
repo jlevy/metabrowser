@@ -24,11 +24,11 @@ import {
   createIssuesController,
   getActiveIssuesPanel,
   ISSUE_PREFETCH_TOP_ROWS,
+  issuesRequest,
   subscribeActiveIssuesPanel,
 } from "./issues-panel.js";
-import { browserRequests } from "./operational-requests.js";
 import { avatarUrl, labelChip, labelColorProperties, tipWhenCut } from "./pull-page.js";
-import { pullsRequest, repositoryName } from "./pulls-panel.js";
+import { repositoryName } from "./pulls-panel.js";
 
 const VALID_ISSUE_STATES = new Set(["open", "closed"]);
 const VALID_FILTERS = new Set(["open", "closed", "all"]);
@@ -600,21 +600,30 @@ function renderIssuesHeaderLine(lineSlot, model, mb, doc) {
   /** @type {Node[]} */
   const nodes = [];
   const hasFilters = hasActiveListFilters("issue", model.query);
-  const displayCount = hasFilters ? model.matched : (model.total ?? model.matched);
+  // Matches among issues not all saved are a lower bound, and none of them is no count.
+  const bound = hasFilters && !model.whole;
+  const displayCount = hasFilters
+    ? bound && model.matched === 0
+      ? null
+      : model.matched
+    : (model.total ?? model.matched);
   if (typeof displayCount === "number" && model.state !== "absent") {
     const item = doc.createElement("span");
     item.className = "view-header-item";
     const label = hasFilters
-      ? displayCount === 1
+      ? displayCount === 1 && !bound
         ? " matching issue"
         : " matching issues"
       : displayCount === 1
         ? " issue"
         : " issues";
+    const plus = bound ? "+" : "";
     if (typeof mb.countPartsNodes === "function") {
-      item.append(...mb.countPartsNodes([{ number: mb.formatInteger(displayCount) }, label]));
+      item.append(
+        ...mb.countPartsNodes([{ number: `${mb.formatInteger(displayCount)}${plus}` }, label]),
+      );
     } else {
-      item.textContent = `${displayCount}${label}`;
+      item.textContent = `${displayCount}${plus}${label}`;
     }
     nodes.push(item);
   }
@@ -691,17 +700,14 @@ export function mountIssuesPage(container, _ctx, mb) {
     {
       objects: mb.objects ?? null,
       savedData: mb.savedGitHubData ?? null,
-      request: (method, route, options) =>
-        browserRequests.readMetadata(
-          (s) =>
-            pullsRequest(mb.perf, method, route, {
-              ...options,
-              signal: options?.signal ?? s,
-            }),
-          signal,
-        ),
+      request: issuesRequest(mb, signal),
       schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+      now: () => Date.now(),
+      isVisible: () => document.visibilityState === "visible",
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
       onFilterChanged: () => syncIssuesLocation(controller.query()),
@@ -719,13 +725,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     typeof mb.mountOperationalStatus === "function"
       ? mb.mountOperationalStatus(statusHost, {
           scope: "issues.page",
-          activate: () => {
-            if (controller.model().connection?.action === "reset_data") {
-              void controller.resetSavedData();
-            } else {
-              void controller.refresh();
-            }
-          },
+          activate: () => void controller.retry(),
           restoreFocus() {
             root.focus?.({ preventScroll: true });
           },
@@ -830,6 +830,7 @@ export function mountIssuesPage(container, _ctx, mb) {
         model.state,
         model.total,
         model.matched,
+        model.whole,
         model.refreshing,
         hasActiveListFilters("issue", model.query),
       ]);
@@ -892,10 +893,15 @@ export function mountIssuesPage(container, _ctx, mb) {
     controller.prefetchVisible(ordered);
   }
 
+  document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
   const unsubController = controller.subscribe(syncChrome);
   controller.start({ shown: true });
 
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const onConnectivity = () => controller.onConnectivityChange();
+    window.addEventListener("online", onConnectivity, { signal });
+    window.addEventListener("offline", onConnectivity, { signal });
+    window.addEventListener("metabrowser:connectivity", onConnectivity, { signal });
     window.addEventListener(
       "popstate",
       () => {

@@ -71,6 +71,10 @@ MAX_PULL_COMMITS_PAGES: Final = 3
 MAX_PULL_COMMITS_BYTES: Final = 2 * 1024 * 1024
 MAX_COMMIT_BODY_BYTES: Final = 16 * 1024
 MAX_COMMIT_TRAILERS: Final = 32
+# How long Git may take to list a pull request's commits with their line counts. The page
+# waits longer than this for the answer (`COMMITS_RESPONSE_TIMEOUT_MS`,
+# pull-commits-view.js).
+LOCAL_COMMITS_TIMEOUT_S: Final = 15.0
 PULL_COMMITS_SCHEMA: Final = provider_format.PULL_COMMITS_SCHEMA
 PULL_COMMITS_BLOB_KIND: Final = "pull_commits"
 COMMITS_REFRESH_OP_KIND: Final = "commits_refresh"
@@ -387,7 +391,7 @@ async def read_local_pull_commits(
                 "--",
             ],
             location,
-            timeout_s=15.0,
+            timeout_s=LOCAL_COMMITS_TIMEOUT_S,
             max_bytes=8 * 1024 * 1024,
         )
     except GitError:

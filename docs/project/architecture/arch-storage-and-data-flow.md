@@ -221,7 +221,9 @@ exactly when they agree on all of it.
   beside it (`ensure_born` in
   `src/metabrowser/builtin_plugins/github/provider_seed.py`). The rows are there with or
   without a network, at the age they were fetched, and the other version’s files are
-  only read. A carry never runs on the event loop or from a check of the cache.
+  only read. A query of a field that version did not read is answered as not known until
+  the list has been read again ([The Catalog](arch-plugin-github.md#the-catalog)). A
+  carry never runs on the event loop or from a check of the cache.
   `tests/test_github_provider_seed.py` holds it to that, and
   `cli-github-pulls-carried.txt` shows a first read offline through `metab api`.
 - **Until a store can be born, reads answer from the one before it.** In a cache this
@@ -232,6 +234,17 @@ exactly when they agree on all of it.
   is born. A refresh in that time ends `cache_unwritable` before it asks GitHub for a
   page of the list. `cli-github-pulls-read-where-kept.txt` shows a cache that refuses
   writes through `metab api`.
+- **A catalog in use is not an empty one.** A catalog that could not be read in the time
+  a read waits, because its owner was writing it or another thread of the process was at
+  it, says nothing of what it holds.
+  The lists of pull requests and of issues say so and are read again, and start no first
+  read of a list the cache may hold (`CatalogBusyError` in `catalog_wait.py`;
+  `cli-github-pulls-in-use.txt`). Most jobs that an ask started without having read it
+  decide again on what it holds before they ask GitHub (`decide_again` there).
+  A refresh that waited for such a use, or for a close of the catalog’s connections,
+  ends `cache_unwritable` with advice to retry, and names no command that clears the
+  cache. Only what ends by itself counts as a use: a store that a write has to recover
+  first reads as empty, so that a refresh is due, whose write recovers it.
 - **A store is born once.** `POST cache-clear` empties the build’s own store and nothing
   beside it, and records in the store’s `format.json` that it did, so nothing is carried
   into the store afterward.
@@ -267,7 +280,7 @@ The exact DDL tuples live in `_SCHEMA` (and `_EXPECTED_SCHEMAS`, versioned by
 
 | Table | Primary Key | Secondary Indexes | Moves `checkpoint.revision` | Role |
 | --- | --- | --- | --- | --- |
-| `checkpoint` | `id=1` | None | Owns revision | `CatalogState` JSON: source, `repository_id`, `reader`, `epoch`, `revision`, per-filter totals, cursors, coverage, and backfill completion flags. |
+| `checkpoint` | `id=1` | None | Owns revision | `CatalogState` JSON: source, `repository_id`, `reader`, `epoch`, `revision`, per-filter totals, cursors, coverage, backfill completion flags, and the projection its pages are read under. |
 | `pulls` | `number` | `pulls_updated_number`, `pulls_state_updated_number`, `pulls_head_repo_number`, `pulls_author_number` | Yes (atomic with `checkpoint`) | One row per pull request: indexed scalar columns (`state`, `updated_at`, `title`, `author`, `head_repository`, `head_ref`, `draft`, `merged_at`) and summary JSON `body`. Serves list windows, `ref_pulls` branch lookups, and per-author queries. |
 | `pulls_fts` | `rowid = pulls.number` | External-content FTS5 (`title`, `author`, `head_ref`, `unicode61`) | Maintained inside `_commit` (zero triggers) | Fast Quick Search while remaining compatible with `SQLITE_DBCONFIG_DEFENSIVE` and `PRAGMA trusted_schema = OFF`. |
 | `pull_status` | `number` | None | No (decoupled) | Newest operational merge-readiness observation per pull request (`head`, `observed_at`, `PullStatus` JSON), decoupled so finishing CI checks never churn list generations or Conversation views. |
@@ -431,6 +444,39 @@ Key concurrency invariants from first principles:
   `DirLock` strictly for coarse maintenance (`VACUUM`, catalog replacement,
   `clear_pulls`, and passive checkpoints on SQLite builds below
   `AUTOCHECKPOINT_MIN_LIBRARY`, which avoid the older concurrent WAL-reset race).
+  A database the process keeps no pooled connection to is looked at before each read of
+  it, and a second thread’s look would drop the locks of the first one’s read, so those
+  reads take turns within the process (`_Turn` in `cache/local_sqlite.py`), as do a copy
+  of its files and a snapshot.
+  A writer’s first open waits for all of them, those in line for a turn included.
+  The wait for a turn is bounded, by `COLD_READ_TURN_WAIT_S` or by the time the caller
+  gives, and a look that gives up says the database is in use, which is not that it
+  holds nothing. A close of the pooled connections has its place in the same order.
+  A database has one slot in the pool (`_DatabaseSlot`) until that slot’s connections
+  are closed: the close waits for the uses in progress, a use that arrives meanwhile
+  waits for the close, and nothing of the process looks at the files in between.
+  Each of these waits ends too, at `SLOT_WAIT_S` or at the caller’s time, and says what
+  was not done: a close that gave up (`PoolCloseTimeoutError`) has closed nothing, and a
+  use that gave up (`WriteTurnError`, `ReadTurnError`) was not begun.
+  A write given a time keeps to it behind another thread’s write as well; one given none
+  waits for that write as long as it takes, as for a `VACUUM`. A thread that is using a
+  database may read it inside its own write, and nothing else: a write, a close, or a
+  read inside a read would wait for that thread itself or drop its locks, and is refused
+  at once (`NestedUseError`).
+- **A database goes with its own log only:** SQLite finds a write-ahead log by the
+  database’s name and applies whatever log is there, another database’s included.
+  So a database’s name goes before its log, in a clear and where a database is published
+  in place of another (`_publish_in_place`), and once the name has gone no new
+  connection can make a log there.
+  An earlier log is removed from a name just before a database is published at it, and
+  the publication replaces nothing that has come there meanwhile.
+  One that finds another program’s file there has published nothing and says so
+  (`NameTakenError`), and its caller writes nothing in that file.
+  SQLite looks for the log only at a connection’s first use, so every connection the
+  pool opens by name, unless it is `immutable` and looks for none, is first used inside
+  `_first_use` (`cache/local_sqlite.py`), which looks at the name before and after.
+  Where another process has put another database there in the meantime, a read or a
+  write starts over; where there is none any more, it says so.
 - **Free-threaded Python safety:** Pooled connections disable CPython’s per-connection
   statement cache via `_CACHED_STATEMENTS` in `cache/local_sqlite.py` so cross-thread
   closing cannot defer statement finalization and leave zombie descriptors or
@@ -438,8 +484,8 @@ Key concurrency invariants from first principles:
 - **Warm RAM overlay and post-backfill `VACUUM`:** Hot catalog reads (`catalog_window`,
   `catalog_heads`, `catalog_search`) check a bounded per-process `(epoch, revision)` RAM
   overlay (`_WARM_OVERLAY_MAX_ENTRIES`, `_WARM_OVERLAY_MAX_ROWS` in `pull_catalog.py`),
-  and descending backfills run a one-shot `VACUUM` under `DirLock` once `done["all"]`
-  crosses `POST_BACKFILL_VACUUM_MIN_ROWS`.
+  and a descending backfill that has no page left to read runs a one-shot `VACUUM` under
+  `DirLock` on a catalog of `POST_BACKFILL_VACUUM_MIN_ROWS` rows or more.
 
 ## Immutability Tiers and Schema Evolution
 

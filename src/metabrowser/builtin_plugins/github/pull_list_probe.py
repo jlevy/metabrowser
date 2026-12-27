@@ -67,6 +67,7 @@ from weakref import WeakKeyDictionary
 
 from metabrowser import network_cause
 from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
     PageTooLargeError,
@@ -512,7 +513,7 @@ class ListProbe:
             self._etags.pop(path, None)
         return found
 
-    async def _ask(self, repository: ListedRepository, now: datetime) -> ListProbeOutcome:
+    async def _ask(self, repository: ListedRepository, now: datetime) -> ListProbeOutcome | None:
         answered = await self._get(probe_path(repository))
         paid = answered is not None
         if answered is not None:
@@ -538,13 +539,30 @@ class ListProbe:
                     self._newest_pull = (newest_pull[0],)
             assert self._newest_pull is not None
             row = self._newest_pull[0]
+
+        def check_catalog() -> tuple[Literal["holds", "stale", "absent"] | None, bool, bool]:
+            if issue_newest_row is None or not issue_is_pull:
+                return (
+                    _issue_catalog_holds(repository, issue_newest_row),
+                    False,
+                    _catalog_holds(repository, row),
+                )
+            return (
+                None,
+                _issue_catalog_fresh_through(repository, issue_newest_row[1]),
+                _catalog_holds(repository, row),
+            )
+
+        checked = await decide_again(check_catalog)
+        if checked is None:
+            # The catalog stayed in use past a write's wait: leave ``saw`` and the
+            # freshness vouches untouched so the next probe checks again.
+            return None
+        issue_status, issue_fresh, pull_holds = checked
         # Update Issues catalog observation from the same /issues?per_page=1 response.
         issue_changed = False
-        if issue_newest_row is None or not issue_is_pull:
+        if issue_status is not None:
             issue_held = (issue_newest_row,)
-            issue_status = await asyncio.to_thread(
-                _issue_catalog_holds, repository, issue_newest_row
-            )
             if issue_status == "holds":
                 self._issue_scanned_for = None
                 if self.issue_checked_at is None or now > pull_list.parse_stamp(
@@ -554,7 +572,7 @@ class ListProbe:
             elif issue_status == "stale" and self._issue_scanned_for != issue_held:
                 self.issue_saw = issue_held
                 issue_changed = True
-        elif await asyncio.to_thread(_issue_catalog_fresh_through, repository, issue_newest_row[1]):
+        elif issue_fresh:
             self._issue_scanned_for = None
             if self.issue_checked_at is None or now > pull_list.parse_stamp(self.issue_checked_at):
                 self.issue_checked_at = utc_stamp(now)
@@ -563,7 +581,7 @@ class ListProbe:
             # so scan_is_due falls back to FRESHNESS_WINDOW_S instead of FULL_REFRESH_S.
             self.issue_checked_at = None
         held = (row,)
-        if await asyncio.to_thread(_catalog_holds, repository, row):
+        if pull_holds:
             self._scanned_for = None
             outcome: ListProbeOutcome = "unchanged"
         elif self._scanned_for == held:

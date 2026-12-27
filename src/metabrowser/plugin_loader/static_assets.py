@@ -291,7 +291,8 @@ def _make_data_hook_handler(
                     "Metabrowser returned a degraded plugin warning instead "
                     "of a server 500. Check the server log for the traceback."
                 ),
-            }
+            },
+            headers={"Cache-Control": "no-store"},
         )
 
     def _response_detail(response: Response) -> str:

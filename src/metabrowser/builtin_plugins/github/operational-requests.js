@@ -9,6 +9,47 @@
 // cache reads and the acknowledgements that only admit work, not wait for its result.
 export const VISIBLE_METADATA_TIMEOUT_MS = 10000;
 
+// The longest a view waits to read again what a read brought no answer to: how often a
+// page of the plugin reads with nothing to wait for (`ISSUE_SLOW_POLL_MS`, `SLOW_POLL_MS`),
+// so a server that has stopped is met no more often than one with no news.
+export const UNANSWERED_READ_MAX_MS = 30_000;
+
+/**
+ * How long a view that polls every *pollMs* waits before its next read, once *unanswered*
+ * reads in a row have brought no answer. Each wait is twice the one before, so a poll that
+ * failed is followed by another soon, and a server that cannot answer is not asked in a
+ * loop.
+ *
+ * @param {number} pollMs
+ * @param {number} unanswered
+ */
+export function nextReadMs(pollMs, unanswered) {
+  return Math.min(UNANSWERED_READ_MAX_MS, pollMs * 2 ** unanswered);
+}
+
+/**
+ * Whether *body* is what the dispatcher sends for a plugin's route that raised, or that
+ * refused with a 5xx: HTTP 200 and this, in place of the data asked for
+ * (`_plugin_error_response` in plugin_loader/static_assets.py). A view that goes by the
+ * status alone takes it for the data.
+ *
+ * @param {unknown} body A route's answer, decoded.
+ */
+export function isPluginError(body) {
+  return /** @type {{type?: unknown} | null} */ (body)?.type === "plugin_error";
+}
+
+/**
+ * The status of a plugin route's answer, which is 500 for a `plugin_error`: that body names
+ * no status of its own.
+ *
+ * @param {{status: number}} response
+ * @param {unknown} body The answer's body, decoded.
+ */
+export function routeStatus(response, body) {
+  return isPluginError(body) ? 500 : response.status;
+}
+
 /**
  * Route policy over the shell's shared ownership primitive. Each host supplies its own
  * SDK; the policy holds no active request, owner, queue, or mutable configuration.
