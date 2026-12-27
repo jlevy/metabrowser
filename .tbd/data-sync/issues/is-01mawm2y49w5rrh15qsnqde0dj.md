@@ -5,7 +5,7 @@ title: Polish Cloud Status meter aliasing/palette, latency color scale, running 
 kind: feature
 status: in_progress
 priority: 2
-version: 8
+version: 9
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies: []
@@ -19,6 +19,10 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-27T20:46:45.384Z
-updated_at: 2026-12-27T20:51:50.658Z
+updated_at: 2026-12-27T23:15:12.267Z
 started_at: 2026-12-27T20:47:06.251Z
 ---
+
+## Notes
+
+Track 1 PR #1267 (https://github.com/jlevy/metabrowser/pull/1267) on branch fix/meter-aliasing-colors-latency-running targeting main; head 739897a59c26ed6a53665171005c22cf1153982d.
