@@ -5,7 +5,7 @@ title: Produce polished Metabrowser GUI demo videos with co-developed Vidtk
 kind: feature
 status: in_progress
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md
 refs:
   - kind: pr
@@ -21,11 +21,11 @@ parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:10:07.878Z
-updated_at: 2026-12-27T15:42:12.826Z
+updated_at: 2026-12-28T16:31:30.679Z
 started_at: 2026-12-25T13:10:31.669Z
 ---
 Co-develop Vidtk GUI visual polish (studio framing, floating overlays, 1x auto-hiding cursor, key-hold Shift reveal, smooth scroll) via vendor/vidtk submodule and produce verified end-to-end Metabrowser videos (Hero README + 3 feature clips) with linked PRs in jlevy/vidtk and jlevy/metabrowser.
 
 ## Notes
 
-Upgraded vendor/vidtk to b9afe39 (13/13 CI green on jlevy/vidtk#33) with customizable keystroke badge placement/size/radius and declarative square callout/title primitives; updated all 4 studio scenarios for PR Commits (M), Diff file-type filter, and Issues (I); fixed missing metabrowser-diff-host on PR single-commit diffs; recorded, re-rendered, and visually verified 40/40 checks across all 4 native macOS demos (all WebPs <= 4.4 MB); pushed 1ff71be95 to PR #1253.
+Merged upstream origin/main (7b478d00a, v0.19.0 / macos-v0.2.0), regenerated all 4 studio macOS demos with +50% larger callouts/keycaps, published hero set metabrowser-demo-071a40fa09b9 (3.9 MB WebP) to demos release and embedded in README.md (main video only). Full make verify + make demo-check-release passed; PR #1253 is 25/25 CI green at 9762706f2 and upstream vidtk#33 is 13/13 CI green at 0b93795.
