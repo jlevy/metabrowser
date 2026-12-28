@@ -101,6 +101,13 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Monospace font face and scale consistency](specs/active/plan-2026-12-28-monospace-font-scale-consistency.md):
+  draft plan (`mb-2t4w`) from a live Chrome monospace audit pinning
+  `Planetaire Mono Text` for `Clean` mode and platform mono for `System` mode, fixing
+  oversized commit and chrome monospace surfaces (`.github-commit-body-pre`, trusted
+  KPress 4-space indented `<pre>`, KPress tooltips, chrome inline `<code>`, and Event
+  Log values), and unifying inline and block optical x-height scaling via
+  `font-size-adjust`
 - [Optical vertical alignment and View on GitHub button polish](specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md):
   draft plan under `mb-fs7w` establishing one Chrome-measured optical centerline
   contract (`icon ink == text x-height == container midpoint`) across headers, buttons,
