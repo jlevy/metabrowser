@@ -1035,7 +1035,7 @@ try {
     const bdRect = bwDownEl?.getBoundingClientRect();
     const buRect = bwUpEl?.getBoundingClientRect();
     const totalsLeftOfSpeed = Boolean(
-      btRect && bdRect && buRect && btRect.right <= bdRect.left + 1 && bdRect.right <= buRect.left + 1,
+      btRect && buRect && bdRect && btRect.right <= buRect.left + 1 && buRect.right <= bdRect.left + 1,
     );
     const writerEl = panel.querySelector(".network-status-writer-status");
     const logPathText = panel.querySelector(".network-status-log-path-text")?.textContent?.trim() ?? "";
@@ -1139,7 +1139,7 @@ try {
       popoverHeaderVisuals.bwDown.endsWith("/s") &&
       popoverHeaderVisuals.bwUp.startsWith("↑ ") &&
       popoverHeaderVisuals.bwUp.endsWith("/s") &&
-      popoverHeaderVisuals.bwTotals.startsWith("2m ↓ ") &&
+      popoverHeaderVisuals.bwTotals.startsWith("2m ↑ ") &&
       popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 5s):") &&
       popoverHeaderVisuals.panelHeight >= popoverHeaderVisuals.viewportHeight - 100,
     popoverHeaderVisuals,

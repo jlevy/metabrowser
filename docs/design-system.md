@@ -2472,10 +2472,11 @@ bar separated by a clean gap that stacks slices chronologically in arrival order
 operations happen (`reconcileLiveBrickOrder` in `static/health-status.js`) and
 canonicalizes into the standard order as it glides whole into the history belt on
 rollover), a rolling telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted
-totals on the left to colored live received (`↓`, `--meter-bw-down-text`) and sent (`↑`,
-`--meter-bw-up-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right with
-hover details, active subsystem summaries, an embedded live event-log minibrowser
-(`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
+totals on the left to colored live sent (`↑`, `--meter-bw-up-text`) and received (`↓`,
+`--meter-bw-down-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right
+(consistently upload `↑` before download `↓` across rolling totals, live speeds, and bar
+tooltips) with hover details, active subsystem summaries, an embedded live event-log
+minibrowser (`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
 `GET /api/event-log/view/*` and streaming new events silently in place on activity
 updates while pausing automatically when scrolled down), a GitHub API summary tab, and a
 minimal footer showing the subtle log folder location beside **Open full logs** (no CLI

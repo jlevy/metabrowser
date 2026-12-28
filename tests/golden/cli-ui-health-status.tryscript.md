@@ -564,10 +564,10 @@ $ node tests/dom/health-status-session.js
         "text": "2m: 53 API · 3 git sync · 5 local · 2 errors",
         "rateInLabel": "↓ 391 KB/s",
         "rateOutLabel": "↑ 0 B/s",
-        "totalsLabel": "2m ↓ 3.9 MB ↑ 4.5 KB",
+        "totalsLabel": "2m ↑ 4.5 KB ↓ 3.9 MB",
         "bytesInLabel": "↓ 3.9 MB",
         "bytesOutLabel": "↑ 4.5 KB",
-        "bandwidthTip": "Live speed (10s): ↓ 391 KB/s received · ↑ 0 B/s sent — 2m total: 3.9 MB received · 4.5 KB sent"
+        "bandwidthTip": "Live speed (10s): ↑ 0 B/s sent · ↓ 391 KB/s received — 2m total: 4.5 KB sent · 3.9 MB received"
       },
       "offlineSummary": {
         "totalLocal": 4,
@@ -589,13 +589,13 @@ $ node tests/dom/health-status-session.js
         "text": "Local only · 2m: 4 local",
         "rateInLabel": "↓ 0 B/s",
         "rateOutLabel": "↑ 1.2 KB/s",
-        "totalsLabel": "2m ↓ 0 B ↑ 12 KB",
+        "totalsLabel": "2m ↑ 12 KB ↓ 0 B",
         "bytesInLabel": "↓ 0 B",
         "bytesOutLabel": "↑ 12 KB",
-        "bandwidthTip": "Live speed (10s): ↓ 0 B/s received · ↑ 1.2 KB/s sent — 2m total: 0 B received · 12 KB sent"
+        "bandwidthTip": "Live speed (10s): ↑ 1.2 KB/s sent · ↓ 0 B/s received — 2m total: 12 KB sent · 0 B received"
       },
-      "liveTip": "Now (live 5s): 2 API · 1 git sync · 1 local · ↓ 64 KB · ↑ 4.0 KB",
-      "historyTip": "6s ago: 2 git sync · 1 local · ↓ 16 KB · ↑ 512 B"
+      "liveTip": "Now (live 5s): 2 API · 1 git sync · 1 local · ↑ 4.0 KB · ↓ 64 KB",
+      "historyTip": "6s ago: 2 git sync · 1 local · ↑ 512 B · ↓ 16 KB"
     },
     {
       "step": "createActivityConveyor phase-locks to server slots, hands off live bar seamlessly, respects reduced motion, and pauses rAF when idle or hidden",
@@ -938,13 +938,13 @@ $ node tests/dom/health-status-session.js
         "summary": "2m: 1 API · 1 git sync · 2 errors",
         "bwOrder": [
           "network-status-bw-totals",
-          "network-status-bw-down",
-          "network-status-bw-up"
+          "network-status-bw-up",
+          "network-status-bw-down"
         ],
         "bwDown": "↓ 461 B/s",
         "bwUp": "↑ 102 B/s",
-        "bwTotals": "2m ↓ 4.5 KB ↑ 1.0 KB",
-        "bwTip": "Live speed (10s): ↓ 461 B/s received · ↑ 102 B/s sent — 2m total: 4.5 KB received · 1.0 KB sent",
+        "bwTotals": "2m ↑ 1.0 KB ↓ 4.5 KB",
+        "bwTip": "Live speed (10s): ↑ 102 B/s sent · ↓ 461 B/s received — 2m total: 1.0 KB sent · 4.5 KB received",
         "footer": {
           "writerHidden": true,
           "logPath": "~/.local/state/metabrowser/events",
@@ -953,7 +953,7 @@ $ node tests/dom/health-status-session.js
           "hasOpenFullBtn": true
         },
         "wideDividerCount": 0,
-        "wideLiveTip": "Now (live 5s): 1 API · 1 git sync · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
+        "wideLiveTip": "Now (live 5s): 1 API · 1 git sync · 2 errors · ↑ 1.0 KB · ↓ 4.0 KB",
         "wideLiveOrderMode": "chronological",
         "wideLiveTickMode": "discrete",
         "wideLiveOverflow": "false",
@@ -1010,7 +1010,7 @@ $ node tests/dom/health-status-session.js
         "summary": "Local only · 2m: Local hidden",
         "bwDown": "↓ 0 B/s",
         "bwUp": "↑ 410 B/s",
-        "bwTotals": "2m ↓ 0 B ↑ 4.0 KB"
+        "bwTotals": "2m ↑ 4.0 KB ↓ 0 B"
       },
       "githubHasTotals": true,
       "githubLatencyClasses": {

@@ -1272,7 +1272,7 @@
 
   /**
    * Summarize rolling activity buckets into:
-   * - live received (`↓`) / sent (`↑`) transfer speed over `rateWindowSeconds` (default 10 s),
+   * - live sent (`↑`) / received (`↓`) transfer speed over `rateWindowSeconds` (default 10 s),
    * - muted rolling totals over `windowSeconds` (default 120 s / 2m), and
    * - a hover tooltip spelling out both live speeds and rolling totals.
    *
@@ -1353,10 +1353,10 @@
     const rateOutLabel = `↑ ${formatSize(rateBytesOutPerSec)}/s`;
     const bytesInLabel = `↓ ${formatSize(totalBytesIn)}`;
     const bytesOutLabel = `↑ ${formatSize(totalBytesOut)}`;
-    const totalsLabel = `${windowLabel} ${bytesInLabel} ${bytesOutLabel}`;
+    const totalsLabel = `${windowLabel} ${bytesOutLabel} ${bytesInLabel}`;
     const bandwidthTip =
-      `Live speed (${effectiveRateSeconds}s): ${rateInLabel} received · ${rateOutLabel} sent` +
-      ` — ${windowLabel} total: ${formatSize(totalBytesIn)} received · ${formatSize(totalBytesOut)} sent`;
+      `Live speed (${effectiveRateSeconds}s): ${rateOutLabel} sent · ${rateInLabel} received` +
+      ` — ${windowLabel} total: ${formatSize(totalBytesOut)} sent · ${formatSize(totalBytesIn)} received`;
     /** @type {string[]} */
     const parts = [];
     if (totalApi > 0) {
@@ -1407,8 +1407,8 @@
   }
 
   /**
-   * Build concise hover tooltip copy for one wide popover bar, separating received (`↓`)
-   * and sent (`↑`) bytes inside that bucket.
+   * Build concise hover tooltip copy for one wide popover bar, separating sent (`↑`)
+   * and received (`↓`) bytes inside that bucket.
    *
    * @param {ScaledActivityBar} entry
    * @param {{
@@ -1447,11 +1447,11 @@
     if (entry.errorCount > 0) {
       parts.push(`${entry.errorCount} ${entry.errorCount === 1 ? "error" : "errors"}`);
     }
-    if (entry.bytesIn > 0) {
-      parts.push(`↓ ${formatSize(entry.bytesIn)}`);
-    }
     if (entry.bytesOut > 0) {
       parts.push(`↑ ${formatSize(entry.bytesOut)}`);
+    }
+    if (entry.bytesIn > 0) {
+      parts.push(`↓ ${formatSize(entry.bytesIn)}`);
     }
     return `${prefix}: ${parts.join(" · ")}`;
   }
@@ -3230,26 +3230,26 @@
     const legendSummaryEl = makeEl(doc, "span", "network-status-legend-summary", [
       `${DEFAULT_WINDOW_S}s: Idle`,
     ]);
-    const bwDownEl = makeEl(doc, "span", "network-status-bw-down", ["↓ 0 B/s"]);
-    bwDownEl.dataset.zero = "true";
     const bwUpEl = makeEl(doc, "span", "network-status-bw-up", ["↑ 0 B/s"]);
     bwUpEl.dataset.zero = "true";
+    const bwDownEl = makeEl(doc, "span", "network-status-bw-down", ["↓ 0 B/s"]);
+    bwDownEl.dataset.zero = "true";
     const bwTotalsLabelEl = makeEl(doc, "span", "network-status-bw-totals-window", [
       `${DEFAULT_WINDOW_S}s`,
     ]);
-    const bwTotalDownEl = makeEl(doc, "span", "network-status-bw-total-down", ["↓ 0 B"]);
     const bwTotalUpEl = makeEl(doc, "span", "network-status-bw-total-up", ["↑ 0 B"]);
+    const bwTotalDownEl = makeEl(doc, "span", "network-status-bw-total-down", ["↓ 0 B"]);
     const bwTotalsEl = makeEl(doc, "span", "network-status-bw-totals", [
       bwTotalsLabelEl,
-      bwTotalDownEl,
       bwTotalUpEl,
+      bwTotalDownEl,
     ]);
-    // Order left -> right from slower rolling totals to fastest live 10 s speed so the
-    // readout aligns with the chart's time axis above it.
+    // Order left -> right from slower rolling totals to fastest live 10 s speed,
+    // with upload (↑) consistently before download (↓) across totals and live rates.
     const bandwidthEl = makeEl(doc, "span", "network-status-bandwidth", [
       bwTotalsEl,
-      bwDownEl,
       bwUpEl,
+      bwDownEl,
     ]);
     totalsEl.append(legendSummaryEl, bandwidthEl);
 

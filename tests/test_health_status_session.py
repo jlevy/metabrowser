@@ -139,11 +139,15 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert step["onlineSummary"]["rateOutLabel"].startswith("↑ ") and step["onlineSummary"][
         "rateOutLabel"
     ].endswith("/s")
-    assert "2m ↓ " in step["onlineSummary"]["totalsLabel"]
+    assert "2m ↑ " in step["onlineSummary"]["totalsLabel"]
+    assert step["onlineSummary"]["totalsLabel"].index("↑ ") < step["onlineSummary"][
+        "totalsLabel"
+    ].index("↓ ")
     assert "2m total:" in step["onlineSummary"]["bandwidthTip"]
     assert step["offlineSummary"]["text"].startswith("Local only · 2m:")
     assert step["liveTip"].startswith("Now (live 5s):")
-    assert "↓ " in step["liveTip"] and "↑ " in step["liveTip"]
+    assert "↑ " in step["liveTip"] and "↓ " in step["liveTip"]
+    assert step["liveTip"].index("↑ ") < step["liveTip"].index("↓ ")
 
     # Additive fixed-height request brick planning: 2 px contiguous slices (0 px gap, cap 7)
     # in the compact header thumbnail; 3 px bricks + 2 px gaps (cap 9, 43 px in 46 px track)
@@ -501,8 +505,8 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert "local" not in step["legendOnline"]["summary"]
     assert step["legendOnline"]["bwOrder"] == [
         "network-status-bw-totals",
-        "network-status-bw-down",
         "network-status-bw-up",
+        "network-status-bw-down",
     ]
     assert step["legendOnline"]["bwDown"].startswith("↓ ") and step["legendOnline"][
         "bwDown"
@@ -510,7 +514,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["bwUp"].startswith("↑ ") and step["legendOnline"]["bwUp"].endswith(
         "/s"
     )
-    assert step["legendOnline"]["bwTotals"].startswith("2m ↓ ")
+    assert step["legendOnline"]["bwTotals"].startswith("2m ↑ ")
     assert "2m total:" in step["legendOnline"]["bwTip"]
     assert step["legendOnline"]["footer"] == {
         "writerHidden": True,
