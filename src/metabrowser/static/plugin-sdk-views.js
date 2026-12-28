@@ -1557,15 +1557,30 @@
    * When it loads is its placement's, lazy unless the caller asks for eager
    * (docs/design-system.md, "A Repaint Keeps Its Images"). `placeholder: false` draws no box
    * for a person with no avatar, for a dense list row whose avatar comes with its row.
+   * `iconOnly: true` draws only the avatar's box (always kept even if `placeholder` is false)
+   * with no visible `.actor-name`, carrying a non-empty `name` as the icon's accessible label
+   * (`role="img"` and `aria-label`, never a tooltip attribute) and marking an unnamed icon
+   * `aria-hidden="true"`.
    *
    * @param {string} name
    * @param {{avatar?: string | null, loading?: "lazy" | "eager", className?: string,
-   *   nameClass?: string, placeholder?: boolean, avatarSize?: number}} [options]
+   *   nameClass?: string, placeholder?: boolean, avatarSize?: number,
+   *   iconOnly?: boolean}} [options]
    * @returns {HTMLElement}
    */
   function actorIdentity(name, options = {}) {
+    const iconOnly = options.iconOnly === true;
     const identity = document.createElement("span");
-    identity.className = `actor-identity${options.className ? ` ${options.className}` : ""}`;
+    identity.className = `actor-identity${iconOnly ? " actor-identity-icon-only" : ""}${options.className ? ` ${options.className}` : ""}`;
+    const labelText = String(name ?? "").trim();
+    if (iconOnly) {
+      if (labelText) {
+        identity.setAttribute("role", "img");
+        identity.setAttribute("aria-label", labelText);
+      } else {
+        identity.setAttribute("aria-hidden", "true");
+      }
+    }
     const validAvatar = safeAvatarUrl(options.avatar);
     const avatar = validAvatar !== null && !blocksRemoteAvatars() ? validAvatar : null;
     const avatarSize =
@@ -1574,7 +1589,7 @@
       options.avatarSize > 0
         ? String(Math.round(options.avatarSize))
         : "18";
-    if (validAvatar !== null || options.placeholder !== false) {
+    if (iconOnly || validAvatar !== null || options.placeholder !== false) {
       const box = document.createElement("span");
       box.className = "actor-avatar";
       box.setAttribute("aria-hidden", "true");
@@ -1608,24 +1623,28 @@
       }
       identity.append(box);
     }
-    const label = document.createElement("strong");
-    label.className = `actor-name${options.nameClass ? ` ${options.nameClass}` : ""}`;
-    label.textContent = name;
-    identity.append(label);
+    if (!iconOnly) {
+      const label = document.createElement("strong");
+      label.className = `actor-name${options.nameClass ? ` ${options.nameClass}` : ""}`;
+      label.textContent = name;
+      identity.append(label);
+    }
     return identity;
   }
 
   /**
    * The same identity as markup, for a view that writes its markup as text, as the Git
    * panel's commit summary and hover tooltip do: the box with a validated avatar image or
-   * the person glyph, then the bold name.
+   * the person glyph, then the bold name (or icon-only when `iconOnly: true`, carrying a
+   * non-empty `name` in `role="img"` and `aria-label`).
    *
    * @param {string} name
    * @param {{avatar?: string | null, loading?: "lazy" | "eager", className?: string,
-   *   nameClass?: string, avatarSize?: number}} [options]
+   *   nameClass?: string, avatarSize?: number, iconOnly?: boolean}} [options]
    * @returns {string}
    */
   function actorIdentityHtml(name, options = {}) {
+    const iconOnly = options.iconOnly === true;
     const validAvatar = safeAvatarUrl(options.avatar);
     const avatar = validAvatar !== null && !blocksRemoteAvatars() ? validAvatar : null;
     const avatarSize =
@@ -1641,11 +1660,21 @@
         : `<img class="actor-avatar-image" alt="" width="${avatarSize}" height="${avatarSize}"` +
           ` loading="${loading}" decoding="async" fetchpriority="low" crossorigin="anonymous"` +
           ` referrerpolicy="no-referrer" src="${escapeHtml(avatar)}">`;
+    const classes = `actor-identity${iconOnly ? " actor-identity-icon-only" : ""}${options.className ? ` ${escapeHtml(options.className)}` : ""}`;
+    const labelText = String(name ?? "").trim();
+    const identityAttrs = iconOnly
+      ? labelText
+        ? ` role="img" aria-label="${escapeHtml(labelText)}"`
+        : ' aria-hidden="true"'
+      : "";
+    const nameHtml = iconOnly
+      ? ""
+      : `<strong class="actor-name${options.nameClass ? ` ${escapeHtml(options.nameClass)}` : ""}">` +
+        `${escapeHtml(name)}</strong>`;
     return (
-      `<span class="actor-identity${options.className ? ` ${escapeHtml(options.className)}` : ""}">` +
+      `<span class="${classes}"${identityAttrs}>` +
       `<span class="actor-avatar" aria-hidden="true">${boxInner}</span>` +
-      `<strong class="actor-name${options.nameClass ? ` ${escapeHtml(options.nameClass)}` : ""}">` +
-      `${escapeHtml(name)}</strong></span>`
+      `${nameHtml}</span>`
     );
   }
 

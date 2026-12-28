@@ -524,11 +524,28 @@
       if (!existing || typeof existing.replaceWith !== "function") {
         continue;
       }
-      const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
-        avatar: resolved.avatarUrl,
-        loading: "eager",
-      });
-      existing.replaceWith(nextIdentity);
+      const existingImgSrc =
+        existing.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? "";
+      const nextAvatarKey = resolved.avatarUrl ?? "";
+      if (nextAvatarKey && existingImgSrc === nextAvatarKey) {
+        const labelText = resolved.name.trim();
+        if (labelText) {
+          existing.setAttribute("role", "img");
+          existing.setAttribute("aria-label", labelText);
+          existing.removeAttribute("aria-hidden");
+        } else {
+          existing.removeAttribute("role");
+          existing.removeAttribute("aria-label");
+          existing.setAttribute("aria-hidden", "true");
+        }
+      } else {
+        const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
+          avatar: resolved.avatarUrl,
+          loading: "eager",
+          iconOnly: true,
+        });
+        existing.replaceWith(nextIdentity);
+      }
       if (rowEl.dataset) {
         rowEl.dataset.mbAuthorKey = nextKey;
       }
@@ -3295,6 +3312,7 @@
         pluginSdk.actorIdentity(resolvedAuthor.name, {
           avatar: resolvedAuthor.avatarUrl,
           loading: "eager",
+          iconOnly: true,
         }),
       );
     } else {
@@ -3302,6 +3320,7 @@
       fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
         avatar: resolvedAuthor.avatarUrl,
         loading: "eager",
+        iconOnly: true,
       });
       metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
     }

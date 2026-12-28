@@ -2307,17 +2307,18 @@ type MetabrowserSdk = {
   /** Same overlay and disposal contract as mountRefMenus. */
   mountRefCopies(primary: HTMLElement, host: HTMLElement): () => void;
   /** A person, as every page draws one: an avatar's box, `--actor-avatar-size` square from
-   *  first paint, then the bold name in `.actor-name`. The box holds the avatar where
+   *  first paint, then the bold name in `.actor-name` (or icon-only with `iconOnly: true`,
+   *  carrying `name` in `role="img"` / `aria-label`). The box holds the avatar where
    *  `avatar` is an https address the caller vouches for, and the shell's person glyph
    *  where it is not or the image fails; `placeholder: false` draws no box without one
-   *  (docs/design-system.md, "Actor Identity"). */
+   *  when the name is shown (docs/design-system.md, "Actor Identity"). */
   actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;
   /** The same identity as markup, holding a validated avatar image or the person glyph. */
   actorIdentityHtml(
     name: string,
     options?: Pick<
       MetabrowserActorIdentityOptions,
-      "avatar" | "loading" | "className" | "nameClass" | "avatarSize"
+      "avatar" | "loading" | "className" | "nameClass" | "avatarSize" | "iconOnly"
     >,
   ): string;
   /** A page's external counterpart as a split button: its link, and a menu of Copy Link
@@ -6292,6 +6293,10 @@ declare global {
     placeholder?: boolean;
     /** Intrinsic pixel size written to `<img width height>` (defaults to 18). */
     avatarSize?: number;
+    /** True draws only the avatar's box (avatar image or person glyph) with no visible
+     *  `.actor-name`, carrying a non-empty `name` in `role="img"` / `aria-label` (never a
+     *  tooltip attribute), and always keeps the box even if `placeholder` is false. */
+    iconOnly?: boolean;
   };
 
   type MetabrowserChangedFilesSummary = {

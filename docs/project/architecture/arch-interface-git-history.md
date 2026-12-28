@@ -52,15 +52,16 @@ A row is the graph, then the commit, then who and when:
 | Graph gutter | Shrink-wraps **this row’s** lanes, so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
 | Ref chips | Fixed, at the chip’s [one size](#one-size); shrink last (see below) |
 | Subject | Bold, with a conventional-commit prefix regular ([Titles](arch-plugin-github-interface.md#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
-| Author | Right-aligned in a column bounded by `.git-graph-meta`’s `max-width`, sliding outward as the panel widens; it ellipsizes in that column first |
+| Author icon | Fixed, icon-only [actor identity](../../design-system.md#actor-identity) (`--actor-avatar-size` avatar or person glyph, centered in `.git-graph-meta`, with the author’s name as its accessible label; the full author name appears on the commit’s page and hover summary) |
 | Age | Fixed, at the column’s end; never cut |
 
 When a row cannot fit everything, the order it gives way in is **subject, then chips,
-then the author, never the age**: an age pushed off the row is information lost, an
-ellipsized message or name still reads, and a halved branch name does not.
+never the author icon or the age**: an age pushed off the row is information lost, an
+ellipsized message still reads, and a halved branch name does not.
 Rows are independent, with no shared column, which is also what lets a new page of
 history be appended to the list instead of rebuilding every row above it.
-The subject, the author, and the age share the row’s size and a baseline; see
+The subject and the age share the row’s size and a baseline, while the graph gutter, ref
+chips, and author icon stay centered; see
 [Row Text Shares a Baseline](../../design-system.md#row-text-shares-a-baseline) and
 [Type Scale](../../design-system.md#type-scale).
 
@@ -75,7 +76,8 @@ every line under the subject at the body size; its anatomy has one order:
    ([Titles](arch-plugin-github-interface.md#titles));
 2. the author, `.git-commit-byline`, as the shell’s
    [actor identity](../../design-system.md#actor-identity): the avatar’s box, holding
-   the person glyph, then the bold name, where a pull request has its author;
+   the resolved contributor avatar or the person glyph, then the bold full author name
+   (with a muted `@login` handle when distinct), where a pull request has its author;
 3. the identity group, `.git-commit-revision-line`: the short revision, its copy button,
    and the refs, which wrap under it when there are many, where a pull request has its
    branches;
@@ -90,7 +92,8 @@ every line under the subject at the body size; its anatomy has one order:
 6. the commit description, when present.
 
 The compact summary keeps one line of metadata, `.git-commit-meta`: the identity group,
-then the author’s name and the age, with no avatar’s box, since a hover card is bounded.
+then the full [actor identity](../../design-system.md#actor-identity) (avatar box and
+bold author name) and the age.
 
 The identity group shows the commit’s refs as the Git history row does, with the same
 kinds, trunk, and HEAD marks ([Branch Chips](#branch-chips)). The full summary makes the

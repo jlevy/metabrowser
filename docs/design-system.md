@@ -191,8 +191,9 @@ repeats.
 
 In a list row with an age and no size, a timestamp or an age ends the row, right-aligned
 at its end, so the ages of a list read as one column a reader scans down for what
-changed last. A Commits row’s age ends its line after the author (`.git-graph-age`), a
-ref selector row’s after its commit (`.source-ref-selector-age`), an agents session
+changed last.
+A Commits row’s age ends its line after the author icon (`.git-graph-age`),
+a ref selector row’s after its commit (`.source-ref-selector-age`), an agents session
 row’s after its title (`.agents-row-age`), and a guide’s commit row’s after its subject.
 A table, such as the agents Sessions table or an event log’s rows, gives its times a
 column of their own, so they read as one wherever its columns put it.
@@ -756,13 +757,18 @@ The glyph lives beside the component in the view bundle, not in the eager icon r
 `static/icons.js`, which every folder’s first paint fetches
 ([Icons and Icon Buttons](#icons-and-icon-buttons)). The box is there from first paint
 either way, so the name starts at one x and an avatar that arrives later or fails moves
-nothing. A commit’s page, commit hover card, and Commits sidebar rows draw their author
-through the markup form (`actorIdentityHtml`), resolving cached GitHub contributor
-avatars when present and falling back to the person glyph otherwise; the GitHub plugin’s
-`authorLabel` builds every author on pull request and issue pages (headers, Conversation
-cards and inline commit rows, the Commits tab, the metadata rail, Pulls and Issues rows,
-and stack menu members) through the nodes form, so the box is one size on every surface
-and core reaches no plugin for it.
+nothing. Passing `iconOnly: true` renders only the avatar’s box (always kept even if
+`placeholder` is false) with no visible `.actor-name`, carrying a non-empty `name` as
+its accessible label (`role="img"` and `aria-label`, never a tooltip attribute) and
+marking an unnamed icon `aria-hidden="true"`. A commit’s page and commit hover card draw
+their full author through the markup form (`actorIdentityHtml`), resolving cached GitHub
+contributor avatars when present and falling back to the person glyph otherwise; Commits
+sidebar rows draw an icon-only `actorIdentity` (`iconOnly: true`) so the nav list stays
+compact while the commit page and hover card carry the full author name; the GitHub
+plugin’s `authorLabel` builds every author on pull request and issue pages (headers,
+Conversation cards and inline commit rows, the Commits tab, the metadata rail, Pulls and
+Issues rows, and stack menu members) through the nodes form, so the box is one size on
+every surface and core reaches no plugin for it.
 A pull request’s or commit’s author with no usable avatar shows the person glyph so
 every surface reads consistently whether GitHub gave an avatar or not.
 `tests/dom/actor-identity-session.js` holds what each form draws
@@ -2078,7 +2084,7 @@ unsettled rather than consistently offset.
 | Row | Text on the shared baseline | Boxes that stay centered |
 | --- | --- | --- |
 | File tree row, in Files and Recent | Name, age, size, and a container child’s change letter | Icon, chevron, activity spinner, loading skeletons |
-| Git history row | Subject, author, and age | Graph gutter, ref chips |
+| Git history row | Subject and age | Graph gutter, ref chips, author icon |
 | Diff file bar | Change letter and path; change stats and notes, inside their box | Chevron, copy button, the box of change stats and notes, a Markdown, YAML, or JSON file’s **Rendered** \| **Source** chooser and its spinner, View file or View on branch control |
 
 The row keeps `align-items: center`, and each text child opts in with

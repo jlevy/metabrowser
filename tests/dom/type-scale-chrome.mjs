@@ -310,16 +310,76 @@ try {
   }
   phase("headers");
 
-  // Commits: a row's author and age, the tally's age, and, in the narrowest pane, the age
-  // whole while the author gives way.
+  // Commits: a row's subject and age (with an icon-only author identity centered beside
+  // them, never a visible .actor-name), the tally's age, and, in the narrowest pane, the
+  // author icon and age whole.
   await click('.nav-tab-bar .tab-btn[data-tab="git"]');
   await waitFor("document.querySelector('.git-graph-row .git-graph-age') !== null");
   const commits = "the Commits panel";
   await role(commits, "list text", ".git-graph-subject");
-  await role(commits, "list text", ".git-graph-meta .actor-name");
   await role(commits, "list text", ".git-graph-age");
   await accompanies(commits, ".git-graph-age", ".git-graph-subject");
-  await accompanies(commits, ".git-graph-meta .actor-name", ".git-graph-subject");
+  const rowAuthors = await evaluate(`(() => {
+    const baseline = (el) => {
+      const marker = document.createElement("span");
+      marker.style.cssText = "display: inline-block; width: 0; height: 0; overflow: hidden";
+      el.append(marker);
+      const y = marker.getBoundingClientRect().bottom;
+      marker.remove();
+      return y;
+    };
+    const rows = [...document.querySelectorAll(".git-graph-row")].filter(
+      (row) => row.getClientRects().length,
+    );
+    return rows.map((row) => {
+      const identity = row.querySelector(".git-graph-meta > .actor-identity");
+      const avatar = identity?.querySelector(".actor-avatar");
+      const subject = row.querySelector(".git-graph-subject");
+      const age = row.querySelector(".git-graph-age");
+      const rowRect = row.getBoundingClientRect();
+      const avatarRect = avatar?.getBoundingClientRect();
+      return {
+        iconOnly: identity?.classList.contains("actor-identity-icon-only") ?? false,
+        hasName: row.querySelector(".actor-name") !== null,
+        role: identity?.getAttribute("role") ?? null,
+        ariaLabel: identity?.getAttribute("aria-label") ?? "",
+        hasTitle: identity?.hasAttribute("title") ?? false,
+        hasTip: identity?.hasAttribute("data-tip-text") ?? false,
+        avatarWidth: avatarRect ? Math.round(avatarRect.width * 100) / 100 : null,
+        avatarHeight: avatarRect ? Math.round(avatarRect.height * 100) / 100 : null,
+        avatarCenterDelta: avatarRect
+          ? Math.round(
+              Math.abs((avatarRect.top + avatarRect.bottom) / 2 - (rowRect.top + rowRect.bottom) / 2) *
+                100,
+            ) / 100
+          : null,
+        baselineDelta:
+          subject && age ? Math.round(Math.abs(baseline(subject) - baseline(age)) * 100) / 100 : null,
+      };
+    });
+  })()`);
+  check(
+    `${commits}: every row draws an icon-only 18x18 author identity with accessible label and no visible .actor-name`,
+    rowAuthors.length > 0 &&
+      rowAuthors.every(
+        (row) =>
+          row.iconOnly &&
+          !row.hasName &&
+          row.role === "img" &&
+          row.ariaLabel.length > 0 &&
+          !row.hasTitle &&
+          !row.hasTip &&
+          row.avatarWidth === 18 &&
+          row.avatarHeight === 18,
+      ),
+    JSON.stringify(rowAuthors.slice(0, 3)),
+  );
+  check(
+    `${commits}: subject and age share a baseline and the author icon stays vertically centered`,
+    rowAuthors.length > 0 &&
+      rowAuthors.every((row) => row.baselineDelta <= 0.5 && row.avatarCenterDelta <= 1),
+    JSON.stringify(rowAuthors.slice(0, 3)),
+  );
   await waitFor("document.querySelector('.git-history-summary-age') !== null");
   await accompanies(commits, ".git-history-summary-age", ".git-history-summary-count");
   const narrow = await evaluate(`(async () => {
@@ -328,26 +388,32 @@ try {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const rows = [...document.querySelectorAll(".git-graph-row")].filter((row) => row.getClientRects().length);
     const cut = rows.map((row) => {
+      const avatar = row.querySelector(".git-graph-meta .actor-avatar").getBoundingClientRect();
       const age = row.querySelector(".git-graph-age").getBoundingClientRect();
       const meta = row.querySelector(".git-graph-meta").getBoundingClientRect();
-      return Math.round((age.right - meta.right) * 100) / 100;
+      return {
+        ageOverflow: Math.round((age.right - meta.right) * 100) / 100,
+        avatarWidth: Math.round(avatar.width * 100) / 100,
+      };
     });
     pane.style.width = "";
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     return { rows: rows.length, cut };
   })()`);
   check(
-    `${commits}: at the narrowest pane, ${NARROWEST + 1} px, every row's age is whole`,
-    narrow.rows > 0 && narrow.cut.every((px) => px <= 0.5),
+    `${commits}: at the narrowest pane, ${NARROWEST + 1} px, every row's author icon and age are whole`,
+    narrow.rows > 0 && narrow.cut.every((row) => row.ageOverflow <= 0.5 && row.avatarWidth === 18),
     JSON.stringify(narrow),
   );
   phase("commits");
 
-  // A commit's page: its header's lines at the body size, its revision among them.
+  // A commit's page: its header's lines at the body size, including its full author name
+  // and its revision.
   await click(".git-graph-row .git-graph-body");
   await waitFor("document.querySelector('#preview-pane .git-commit-ages') !== null");
   const commitPage = "a commit's page";
   await role(commitPage, "page title", "#preview-pane .git-commit-subject");
+  await role(commitPage, "reading text", "#preview-pane .git-commit-byline .git-commit-author");
   await role(commitPage, "reading text", "#preview-pane .git-commit-ages");
   // A short commit ID is the size of its line, and its monospace face's x-height the sans's
   // (docs/design-system.md, "Short Commit IDs"): the width of 100ex in each, measured.

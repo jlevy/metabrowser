@@ -362,6 +362,15 @@ def _baseline_rows() -> list[tuple[str, str, _El]]:
                 text("git-graph-meta", el("git-graph-age age-min")),
             ),
         ),
+        (
+            "Git history row",  # renderRow in git-panel.js
+            ".git-graph-meta",
+            el(
+                "git-graph-meta",
+                box("actor-identity actor-identity-icon-only", el("actor-avatar")),
+                text("git-graph-age age-min"),
+            ),
+        ),
     ]
     # Diff file bar: renderFileBar in the diff plugin, inside its host.
     toggle = box(
@@ -1410,7 +1419,7 @@ def test_a_person_is_one_identity_on_every_page() -> None:
     )
     assert (
         "pluginSdk.actorIdentity(resolvedAuthor.name, { "
-        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", iconOnly: true, })' in panel_flat
     )
     assert "github-pull-" not in panel and "authorLabel" not in panel, "core names no plugin's"
     ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")

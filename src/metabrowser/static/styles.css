@@ -8898,17 +8898,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
 }
 
-/* The subject and the author/age share a baseline, as a file row's name,
-   age, and size do (see .tree-item); ref chips are boxes and stay
-   centered. */
-.git-graph-body > :is(.git-graph-subject, .git-graph-meta) {
+/* The subject and the age share a baseline, as a file row's name, age,
+   and size do (see .tree-item); ref chips and the icon-only author
+   avatar are boxes and stay centered. Opting .git-graph-age into the
+   baseline inside .git-graph-meta gives .git-graph-meta the age's text
+   baseline instead of the leading avatar box's bottom edge. */
+.git-graph-body > :is(.git-graph-subject, .git-graph-meta),
+.git-graph-meta > .git-graph-age {
   align-self: baseline;
 }
 
@@ -8916,21 +8916,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
    primitive above, and the size from the row. */
 .git-graph-age {
   flex-shrink: 0;
-}
-/* In a column too narrow for both, the author gives way and the age stays whole: "never
-   the age" (docs/project/architecture/arch-interface-git-history.md, "History Rows"),
-   where the column's own clip cut the
-   age's end at the narrowest pane. */
-.git-graph-meta > .actor-identity {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.git-graph-meta > .actor-name,
-.git-graph-meta > .actor-identity > .actor-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .git-graph-more {

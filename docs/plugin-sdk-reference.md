@@ -803,8 +803,11 @@ Useful helpers include:
   on Block remote images loads images only from GitHub’s avatar host; any other image
   shows the glyph. `loading` is lazy unless the placement is built again on a repaint;
   `className` and `nameClass` add classes; `placeholder: false` draws no box for a
-  person with no avatar, for a dense list row.
-  `actorIdentityHtml` writes the same markup, its box holding the glyph;
+  person with no avatar, for a dense list row; `iconOnly: true` draws only the avatar’s
+  box (always kept even if `placeholder` is false) with no visible `.actor-name`,
+  carrying a non-empty `name` in `role="img"` and `aria-label` (never a tooltip
+  attribute). `actorIdentityHtml` writes the same markup, matching `actorIdentity` in
+  both named and icon-only modes;
 - `mountCounterpart(slot, page)` and `counterpartButton(counterpart)` for a page’s
   [View on GitHub](design-system.md#view-on-github) button.
   `mountCounterpart` asks the server for the counterpart of `page`, an address as
