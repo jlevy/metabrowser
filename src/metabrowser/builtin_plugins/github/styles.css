@@ -49,7 +49,7 @@
 .github-detail-eyebrow {
   flex: none;
 }
-.view-header-eyebrow a.folder-crumb {
+.github-detail-eyebrow a.folder-crumb {
   text-decoration: none;
 }
 /* The title and, on its last line beside the number, View on GitHub (docs/design-system.md,
