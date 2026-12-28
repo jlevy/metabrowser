@@ -4336,7 +4336,7 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   empty under each toolbar, the tab fills, and which shows only while its toolbar does.
   The scroller reserves its scrollbar’s gutter (`scrollbar-gutter: stable`) and clips
   what it holds at its padding box, so a line inside it ended its rule a gutter short of
-  the pane’s edge, 11 px with classic scrollbars, at every pane width.
+  the pane’s edge, by `--scrollbar-width` (`static/styles.css`), at every pane width.
   While the panel says it could not load, the band gives way to that alert, as the lines
   went with it when they were the panel’s; they show again with the next list.
   The cost, accepted: a line that comes or goes while the reader has scrolled, such as a
@@ -4526,6 +4526,48 @@ an unanchored CSS Grid whose implicit `auto` rows stretch across spare viewport 
 on short pages. Multi-column body/rail grids live on an inner band with
 `align-content: start` (`tests/test_companion_rail_chrome.py` and
 `test_companion_rails_and_vertical_rhythm_share_one_contract` hold these invariants).
+
+### Scrollbars
+
+Every scrollable surface in the app—the navigation column, preview panes, menus,
+popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
+inserts—shares one slim geometry owned by `static/styles.css` through the
+`--scrollbar-width`, `--scrollbar-thumb-border-width`, `--scrollbar-thumb-radius`,
+`--scrollbar-thumb`, `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` tokens.
+
+- **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
+  the thumb paints `background-color` clipped to `content-box` inside a
+  `--scrollbar-thumb-border-width` transparent border (`--scrollbar-thumb-border`). The
+  thumb keeps the full track as its pointer hit target while reading narrower than the
+  track and blending into whatever surface sits underneath (`--bg`, `--sidebar-bg`,
+  `--code-bg`, menus, or plugin surfaces) without per-container background overrides.
+  Hover rules update `background-color` rather than the `background` shorthand so
+  `background-clip: content-box` is never reset.
+- **Engine gating and KPress parity.** In Chromium and WebKit, any non-`auto`
+  `scrollbar-width` disables `::-webkit-scrollbar` and falls back to the engine’s wider
+  classic thin bar. `static/styles.css` therefore gates standard `scrollbar-width: thin`
+  and `scrollbar-color` inside `@supports not selector(::-webkit-scrollbar)` (for
+  Firefox) and resets KPress’s `scrollbar-width: thin` rules on embedded code, table,
+  math, diagram, tab, and annotation scrollers back to `auto` inside
+  `@supports selector(::-webkit-scrollbar)` so KPress inserts inherit the same slim bar
+  everywhere KPress renders.
+- **Stable gutters and intentional hides.** Primary panes (`.tree-content`,
+  `.preview-pane`, and `.network-status-body`) reserve their gutter with
+  `scrollbar-gutter: stable` ([Regions Keep Their Boxes](#regions-keep-their-boxes)).
+  Surfaces whose scrollbars are intentionally hidden—the wide-band docked KPress table
+  of contents ([Embedded Document Navigation](#embedded-document-navigation)) and the
+  horizontal network-status tab strip—pair `scrollbar-width: none` with
+  `::-webkit-scrollbar { display: none; }` so both engine paths keep them hidden while
+  the narrow overlay table-of-contents drawer retains its slim visible bar.
+- **Forced colors.** Under `@media (forced-colors: active)`, `--scrollbar-thumb`,
+  `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` map to system colors
+  (`ButtonText`, `Highlight`, and `Canvas`) so thumbs stay high-contrast without
+  expanding past their inset.
+
+`tests/test_scrollbars_chrome.py` verifies the rendered scrollbar gutters, hidden
+exceptions, KPress overrides, and forced-colors tokens against production stylesheets in
+headless Chrome; `tests/test_reserved_chrome.py` and
+`tests/test_kpress_print_contract.py` pin the stable-gutter and docked-TOC rules.
 
 ## Overlays, Menus, and Dialogs
 

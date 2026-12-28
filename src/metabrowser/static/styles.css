@@ -1003,20 +1003,18 @@
      in the spirit of Google Sheets filter views. */
   --filter-active-border: oklch(73.7% 0.1 154.1);
 
-  /* Scrollbar — shared geometry consumed by every scroll container
-     in the app via the global rules near the bottom of this file.
-     The thumb-border-width creates visual padding inside the track
-     so the visible thumb reads narrower than the track footprint,
-     which is what makes the bar feel subtle. --scrollbar-bg is the
-     per-site override: containers that sit on a non-default surface
-     (sidebar, code blocks) set it to their own background so the
-     scrollbar disappears into whatever surface it sits on. */
+  /* Scrollbar — shared geometry consumed by every scroll container in the
+     app via the global rules below. The transparent border with
+     `background-clip: content-box` creates visual inset inside the track so
+     the visible pill thumb reads narrower than the clickable track footprint
+     (7 px track − 2 × 2 px border = 3 px pill thumb) and blends into any
+     surface without per-container background overrides. */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
-  --scrollbar-width: 10px;
+  --scrollbar-thumb-border: transparent;
+  --scrollbar-width: 7px;
   --scrollbar-thumb-border-width: 2px;
-  --scrollbar-thumb-radius: 5px;
-  --scrollbar-bg: var(--bg);
+  --scrollbar-thumb-radius: var(--radius-pill);
 
   /* Skeleton cells — rendered when the inventory provider
      has not yet finalized a dir's aggregate. The slow opacity
@@ -1916,35 +1914,47 @@ body {
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Global scrollbars — every scroll container in the app inherits
-   the same minimal style. Containers that sit on a non-default
-   surface override --scrollbar-bg locally (e.g. .tree-content sets
-   it to var(--sidebar-bg), .code-block to var(--code-bg)) so the
-   thumb's matching border and the track blend with the surface. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-bg);
+/* Global scrollbars — every scroll container in the app inherits the same
+   slim geometry. Chromium 121+ (Blink) and WebKit ignore `::-webkit-scrollbar`
+   whenever `scrollbar-width` is non-`auto` (reverting to an 11 px bar in
+   Chrome and 13 px in macOS WKWebView), so the standard properties are gated
+   to engines without `::-webkit-scrollbar` (Firefox). Transparent tracks and
+   a `content-box`-clipped transparent border let every scroll surface blend
+   into its own background by construction. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 *::-webkit-scrollbar {
   width: var(--scrollbar-width);
   height: var(--scrollbar-width);
-  background: var(--scrollbar-bg);
+  background: transparent;
 }
 *::-webkit-scrollbar-track {
-  background: var(--scrollbar-bg);
+  background: transparent;
   border: none;
   box-shadow: none;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-  border: var(--scrollbar-thumb-border-width) solid var(--scrollbar-bg);
+  background-color: var(--scrollbar-thumb);
+  background-clip: content-box;
+  border: var(--scrollbar-thumb-border-width) solid var(--scrollbar-thumb-border);
   border-radius: var(--scrollbar-thumb-radius);
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover);
+  background-color: var(--scrollbar-thumb-hover);
 }
 *::-webkit-scrollbar-corner {
-  background: var(--scrollbar-bg);
+  background: transparent;
+}
+@media (forced-colors: active) {
+  :root {
+    --scrollbar-thumb: ButtonText;
+    --scrollbar-thumb-hover: Highlight;
+    --scrollbar-thumb-border: Canvas;
+  }
 }
 
 /* ── Header ──────────────────────────────────────────────────── */
@@ -3243,7 +3253,6 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
      starts or stops overflowing would narrow or widen every row by the bar. */
   scrollbar-gutter: stable;
   padding: 0 0 8px;
-  --scrollbar-bg: var(--sidebar-bg);
 }
 
 .nav-shortcut-hints {
@@ -3991,8 +4000,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* A classic scrollbar: a file that overflows would otherwise be 11px narrower
-     than one that does not, and every line would rewrap on the switch. */
+  /* A classic scrollbar: a file that overflows would otherwise be narrowed by
+     --scrollbar-width compared with one that does not, and every line would
+     rewrap on the switch. */
   scrollbar-gutter: stable;
   padding: 0;
   display: flex;
@@ -6470,6 +6480,34 @@ a.tab-btn {
   }
 }
 
+/* KPress's document.css and components.css load on demand after this sheet and
+   set `scrollbar-width: thin` on code blocks, tables, math, diagrams, tabs, and
+   annotations. In Chromium and WebKit, any non-`auto` `scrollbar-width` disables
+   `::-webkit-scrollbar` and reverts the element to the engine's classic thin bar
+   (11 px in Chrome, 13 px in macOS WKWebView). Reset those KPress scroll surfaces
+   to `auto` so they inherit `*::-webkit-scrollbar` everywhere KPress renders
+   (documents, PR/issue/commit prose, and rendered Markdown diffs), while leaving
+   `.kpress-toc` untouched so the docked rail's `scrollbar-width: none` above
+   continues hiding its scrollbar. */
+@supports selector(::-webkit-scrollbar) {
+  :root
+    :is(
+      .kpress-code,
+      .kpress-code-scroll,
+      .kpress-table-wrap,
+      .kpress-math-display,
+      .kpress-diagram-source,
+      .kpress-diagram-rendered,
+      .kpress-tab-list,
+      .kpress-tabs [role="tablist"],
+      .kpress-tab-panel,
+      .kpress .annotated-para .para-caption
+    ) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
 /* The CONTENTS title joins the app's single label tier (size arrives
    via the overridden --kpress-caps-label-size): same weight, color, and
    tracking as tabs, DIAGNOSTICS, FRONTMATTER, and table headers,
@@ -6768,7 +6806,6 @@ code.hljs {
   overflow: auto;
   padding: var(--content-padding-y) var(--content-padding-x);
   background: var(--code-bg);
-  --scrollbar-bg: var(--code-bg);
 }
 .code-block code {
   font-family: var(--font-mono);
@@ -6887,10 +6924,6 @@ pre.code-block code.hljs {
 .content-body > .code-block,
 .content-body > .code-block .hljs {
   background: var(--bg);
-}
-.content-copy-wrap > .code-block,
-.content-body > .code-block {
-  --scrollbar-bg: var(--bg);
 }
 
 /* Source views: a gutter of line numbers beside the code, and GitHub-style line
@@ -7124,7 +7157,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   border-radius: var(--radius-document);
   overflow-x: auto;
   margin: 0.5em 0;
-  --scrollbar-bg: var(--code-bg);
 }
 .md-body:not(.metabrowser-kpress-host) pre code {
   font-size: var(--mono-block-font-size);
@@ -10611,6 +10643,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.network-status-nav .tab-bar::-webkit-scrollbar {
+  display: none;
 }
 .network-status-nav .tab-btn {
   flex: none;

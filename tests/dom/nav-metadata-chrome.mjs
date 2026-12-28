@@ -159,8 +159,9 @@ const BAND = `(() => {
 // bar's, the toolbar's in front, and a band's under its last line) as far as it paints,
 // its ends against the pane's own edges inside its border. The tree's scroller reserves
 // its scrollbar's gutter (`scrollbar-gutter: stable`) and clips what it holds at its
-// padding box, so a line inside it painted its rule 11 px short of the pane's right edge
-// in a 300 px pane, wherever the tree was scrolled and whether or not it overflowed.
+// padding box, so a line inside it painted its rule short of the pane's right edge by
+// --scrollbar-width in a 300 px pane, wherever the tree was scrolled and whether or not
+// it overflowed.
 const RULES = `(() => {
   const pane = document.querySelector(".tree-pane");
   const box = pane.getBoundingClientRect();
