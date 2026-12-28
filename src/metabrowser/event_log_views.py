@@ -40,6 +40,7 @@ the Raw JSON view. A response carries at most :data:`MAX_LIMIT` rows.
 from __future__ import annotations
 
 import math
+import threading
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -790,16 +791,19 @@ def _depths(span_items: list[Item], spans: dict[str, Item]) -> dict[str, int]:
 
 
 _TABLES: LRUCache[tuple[str, str], Table] = LRUCache(maxsize=MAX_TABLES_KEPT)
+_TABLES_LOCK: Final = threading.Lock()
 
 
 def remembered(identity: str, fingerprint: str) -> Table | None:
     """The table built for content that has not changed since, or ``None``."""
 
-    return _TABLES.get((identity, fingerprint))
+    with _TABLES_LOCK:
+        return _TABLES.get((identity, fingerprint))
 
 
 def remember(identity: str, fingerprint: str, table: Table) -> None:
-    _TABLES[(identity, fingerprint)] = table
+    with _TABLES_LOCK:
+        _TABLES[(identity, fingerprint)] = table
 
 
 # ── Filters and rows ─────────────────────────────────────────────────────────────────

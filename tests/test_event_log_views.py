@@ -1193,3 +1193,141 @@ def test_graphql_batch_rows_avoid_triple_payload_amplification_and_live_view_sup
             assert third.headers.get("etag") != etag
     finally:
         event_log.log_directory = orig_dir  # type: ignore[assignment]
+
+
+def test_table_cache_is_thread_safe_under_concurrent_remember_and_lookup() -> None:
+    """B1: concurrent worker-thread `remembered()`/`remember()` calls against `_TABLES`
+    (`MAX_TABLES_KEPT = 3`) never race or raise `KeyError` during LRU eviction."""
+
+    import threading
+
+    table = _table(_line(1, "end", "request", "GET /", span=1, dur_ms=5.0, outcome="ok"))
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(8)
+
+    def worker(tid: int) -> None:
+        try:
+            barrier.wait()
+            for step in range(400):
+                ident = f"seg-{(tid + step) % 16}"
+                fp = f"fp-{step % 5}"
+                event_log_views.remember(ident, fp, table)
+                _ = event_log_views.remembered(ident, fp)
+        except BaseException as exc:  # pragma: no cover - asserted empty below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+
+
+def test_live_view_etag_validation_mode_invalidation_and_open_span_consistency(
+    tmp_path: Path,
+) -> None:
+    """B2: `If-None-Match: *` never masks 400/404/409 errors, `0600 -> 0644` chmod
+    invalidates both Table cache and ETag, and active open spans suppress ETag emission."""
+
+    import os
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import event_log_route
+
+    state = tmp_path / "state"
+    events_dir = state / event_log.EVENTS_DIRECTORY
+    events_dir.mkdir(parents=True)
+    state.chmod(0o700)
+    events_dir.chmod(0o700)
+    seg = "events-20261119T220000Z-p9-000.jsonl"
+    seg_path = events_dir / seg
+    seg_path.write_bytes(
+        _line(1, "end", "request", "GET /", span=1, dur_ms=5.0, outcome="ok").encode() + b"\n"
+    )
+    seg_path.chmod(0o600)
+
+    app = Starlette(routes=event_log_route.EVENT_LOG_ROUTES)
+    orig_dir = event_log.log_directory
+    event_log.log_directory = lambda: (state, events_dir)  # type: ignore[assignment]
+    try:
+        with TestClient(app) as client:
+            # 1. Valid idle response gets strong ETag, and `If-None-Match: *` returns 304.
+            ok_res = client.get(f"/api/event-log/view/timeline?file={seg}")
+            assert ok_res.status_code == 200
+            etag = ok_res.headers.get("etag")
+            assert etag is not None
+            assert (
+                client.get(
+                    f"/api/event-log/view/timeline?file={seg}",
+                    headers={"If-None-Match": "*"},
+                ).status_code
+                == 304
+            )
+
+            # 2. `If-None-Match: *` never masks 400 or 404 errors.
+            assert (
+                client.get(
+                    f"/api/event-log/view/timeline?file={seg}&bogus=1",
+                    headers={"If-None-Match": "*"},
+                ).status_code
+                == 400
+            )
+            assert (
+                client.get(
+                    f"/api/event-log/view/timeline?file={seg}&filter=invalid",
+                    headers={"If-None-Match": "*"},
+                ).status_code
+                == 400
+            )
+            assert (
+                client.get(
+                    f"/api/event-log/view/timeline?file={seg}&parent=999:999",
+                    headers={"If-None-Match": "*"},
+                ).status_code
+                == 404
+            )
+            assert (
+                client.get(
+                    "/api/event-log/view/timeline?file=events-20261119T220000Z-p9-999.jsonl",
+                    headers={"If-None-Match": "*"},
+                ).status_code
+                == 404
+            )
+
+            # 3. `0600 -> 0644` chmod invalidates both the Table cache and ETag on POSIX.
+            if os.name == "posix":
+                seg_path.chmod(0o644)
+                try:
+                    assert (
+                        client.get(
+                            f"/api/event-log/view/timeline?file={seg}",
+                            headers={"If-None-Match": etag},
+                        ).status_code
+                        == 409
+                    )
+                    assert (
+                        client.get(
+                            f"/api/event-log/view/timeline?file={seg}",
+                            headers={"If-None-Match": "*"},
+                        ).status_code
+                        == 409
+                    )
+                finally:
+                    seg_path.chmod(0o600)
+
+            # 4. Active in-flight open span suppresses ETag so unfinished rows are never pinned.
+            log = event_log.EventLog(events_dir, state)
+            with event_log.installed(log), event_log.span("job", "live.active"):
+                live_res = client.get(
+                    "/api/event-log/view/timeline",
+                    headers={"If-None-Match": etag},
+                )
+                assert live_res.status_code == 200
+                assert "etag" not in live_res.headers
+                assert any(row["state"] == "unfinished" for row in live_res.json()["rows"])
+            log.close()
+    finally:
+        event_log.log_directory = orig_dir  # type: ignore[assignment]

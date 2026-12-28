@@ -658,6 +658,33 @@ def test_git_loggable_args_preserve_full_command_and_redact_secrets() -> None:
     )["args"]
     assert config_logged == ["config", "http.extraheader", "[redacted]"]
 
+    # B3: `git config` valued options (`-f`/`--file`, `--type`) and Git 2.46+ `git config set`.
+    for cfg_args in (
+        ["config", "--file", "/tmp/gitcfg", "http.extraheader", "X-Custom: SECRET_B3_FILE"],
+        ["config", "-f", "/tmp/gitcfg", "http.extraheader", "X-Custom: SECRET_B3_F"],
+        ["config", "--type", "string", "http.extraheader", "X-Custom: SECRET_B3_TYPE"],
+        ["config", "--type=string", "http.extraheader", "X-Custom: SECRET_B3_TYPEEQ"],
+        ["config", "set", "http.extraheader", "X-Custom: SECRET_B3_SET"],
+        [
+            "config",
+            "set",
+            "--file",
+            "/tmp/gitcfg",
+            "http.https://github.com/.extraheader",
+            "X-Custom: SECRET_B3_SET_URL",
+        ],
+    ):
+        cfg_logged = _loggable(cfg_args, None)["args"]
+        assert isinstance(cfg_logged, list)
+        assert "SECRET_B3_" not in "\n".join(cfg_logged)
+        assert cfg_logged[-1] == "[redacted]"
+    # Non-secret `git config --get` stays intact.
+    assert _loggable(["config", "--get", "user.name"], None)["args"] == [
+        "config",
+        "--get",
+        "user.name",
+    ]
+
     no_cmd_logged = _loggable(
         [
             "-c",

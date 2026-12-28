@@ -77,8 +77,9 @@ _GIT_VALUED_OPTIONS: Final = frozenset(
     }
 )
 # Subcommands where ``-n`` takes a numeric count (as opposed to boolean ``--no-tags`` /
-# ``--no-checkout`` / ``--no-query`` in ``fetch``, ``clone``, and ``remote show``).
-_GIT_N_VALUED_SUBCOMMANDS: Final = frozenset({"log", "rev-list", "shortlog"})
+# ``--no-checkout`` / ``--no-query`` / ``--numbered`` in ``fetch``, ``clone``, ``remote``,
+# and ``shortlog``).
+_GIT_N_VALUED_SUBCOMMANDS: Final = frozenset({"log", "rev-list"})
 # Strip any URL userinfo (including already-redacted ``[credentials]@``) before calling
 # ``urllib.parse.urlsplit`` so bracketed tokens are never misparsed as IPv6 literals.
 _URL_USERINFO_STRIP: Final = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]{0,31}://)[^/\s]+@")

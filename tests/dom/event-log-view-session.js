@@ -733,6 +733,42 @@ async function main() {
       model.rowCommand(sampleRow),
       "gh api graphql --hostname github.com -f 'query=query PullCore { viewer { login } }' -f owner=octo -f name=demo",
     );
+    // B4: safe handling of non-string row.name, duplicate leading program token, REST `-f query=`,
+    // and valued non-field flags like `-H -fquery=fake`.
+    assert.equal(
+      model.rowCommand({ kind: "subprocess", name: null, attrs: { args: ["api"] } }),
+      "",
+    );
+    assert.equal(
+      model.rowCommand({ kind: "subprocess", name: "gh", attrs: { args: ["gh", "api", "user"] } }),
+      "gh api user",
+    );
+    assert.equal(
+      model.rowGraphqlQuery({
+        kind: "subprocess",
+        name: "gh api",
+        params: { endpoint: "search/issues" },
+        attrs: { args: ["api", "search/issues", "-f", "query=bug"] },
+      }),
+      "",
+    );
+    assert.equal(
+      model.rowGraphqlQuery({
+        kind: "subprocess",
+        name: "gh api",
+        attrs: {
+          args: [
+            "api",
+            "graphql",
+            "-H",
+            "-fquery=fake",
+            "-f",
+            "query=query Real { viewer { login } }",
+          ],
+        },
+      }),
+      "query Real { viewer { login } }",
+    );
   }
 
   story["requests asked of the server"] = { unrecorded };

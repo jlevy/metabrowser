@@ -267,6 +267,18 @@ def test_redacted_and_malformed_git_urls_never_crash_describe_item(
             ["HEAD"],
             "Walk Git revision graph",
         ),
+        (
+            ["shortlog", "-n", "HEAD"],
+            ["-n"],
+            ["HEAD"],
+            "Run Git (git shortlog)",
+        ),
+        (
+            ["shortlog", "-n", "-s", "HEAD"],
+            ["-n", "-s"],
+            ["HEAD"],
+            "Run Git (git shortlog)",
+        ),
     ],
 )
 def test_git_dash_n_is_subcommand_aware(

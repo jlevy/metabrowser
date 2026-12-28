@@ -778,14 +778,29 @@ export function rowCommand(row) {
   if (args.length === 0) {
     return "";
   }
-  const program = row.name.split(" ")[0] || "";
+  const program = typeof row.name === "string" ? row.name.split(" ")[0] || "" : "";
   if (!program) {
     return "";
   }
-  return [program, ...args].map(shellQuote).join(" ");
+  const normalized = args[0] === program ? args.slice(1) : args;
+  return [program, ...normalized].map(shellQuote).join(" ");
 }
 
 const FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
+const GH_API_NON_FIELD_VALUED_FLAGS = new Set([
+  "-H",
+  "--header",
+  "--hostname",
+  "-X",
+  "--method",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "--cache",
+  "--preview",
+]);
 
 /**
  * Extract the complete, untruncated GraphQL `query=` document from a `gh api graphql`
@@ -801,18 +816,32 @@ export function rowGraphqlQuery(row) {
   if (row.kind !== "subprocess") {
     return "";
   }
-  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
-  if (!Array.isArray(rawArgs) || rawArgs[0] !== "api") {
+  const program = typeof row.name === "string" ? row.name.split(" ")[0] || "" : "";
+  if (program !== "gh") {
     return "";
   }
-  for (let i = 1; i < rawArgs.length; i += 1) {
-    const arg = rawArgs[i];
-    if (typeof arg !== "string") {
+  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
+  if (!Array.isArray(rawArgs) || rawArgs.length === 0) {
+    return "";
+  }
+  const args = rawArgs[0] === "gh" ? rawArgs.slice(1) : rawArgs;
+  if (args[0] !== "api") {
+    return "";
+  }
+  let endpoint = typeof row.params?.endpoint === "string" ? row.params.endpoint : "";
+  let queryDoc = "";
+  for (let i = 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (typeof arg !== "string" || arg === "…") {
+      continue;
+    }
+    if (GH_API_NON_FIELD_VALUED_FLAGS.has(arg)) {
+      i += 1;
       continue;
     }
     let fieldVal = null;
     if (FIELD_FLAGS.has(arg)) {
-      const next = rawArgs[i + 1];
+      const next = args[i + 1];
       if (typeof next === "string") {
         fieldVal = next;
         i += 1;
@@ -823,15 +852,21 @@ export function rowGraphqlQuery(row) {
       fieldVal = arg.slice(12);
     } else if (arg.startsWith("-f=") || arg.startsWith("-F=")) {
       fieldVal = arg.slice(3);
-    } else if ((arg.startsWith("-f") || arg.startsWith("-F")) && arg.length > 2) {
+    } else if (
+      (arg.startsWith("-f") || arg.startsWith("-F")) &&
+      arg.length > 2 &&
+      arg.slice(2).includes("=")
+    ) {
       fieldVal = arg.slice(2);
+    } else if (!arg.startsWith("-") && !endpoint) {
+      endpoint = arg;
     }
     if (fieldVal?.startsWith("query=")) {
       const doc = fieldVal.slice(6);
       if (doc && doc !== "…") {
-        return doc;
+        queryDoc = doc;
       }
     }
   }
-  return "";
+  return endpoint === "graphql" ? queryDoc : "";
 }
