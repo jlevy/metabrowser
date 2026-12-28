@@ -496,12 +496,12 @@ $ node tests/dom/health-status-session.js
           "git_sync",
           "api",
           "error",
-          "local",
-          "local",
           "git_sync",
           "api",
           "api",
-          "api"
+          "api",
+          "local",
+          "local"
         ],
         []
       ],
@@ -782,7 +782,7 @@ $ node tests/dom/health-status-session.js
         "headerDividerCount": 0,
         "headerTrailingBarKinds": [
           "idle",
-          "local"
+          "idle"
         ],
         "headerTrailingBarTicks": [
           {
@@ -790,8 +790,8 @@ $ node tests/dom/health-status-session.js
             "count": 0
           },
           {
-            "mode": "discrete",
-            "count": 1
+            "mode": "idle",
+            "count": 0
           }
         ]
       },
@@ -878,7 +878,8 @@ $ node tests/dom/health-status-session.js
       ],
       "headerGrouping": {
         "headerTopChildren": [
-          "network-status-status-group"
+          "network-status-status-group",
+          "network-status-inflight"
         ],
         "statusGroupChildren": [
           "file-header-badge-slot network-status-badge-slot",
@@ -903,13 +904,29 @@ $ node tests/dom/health-status-session.js
           "Remote forge and service API calls",
           "Remote Git fetch, clone, ls-remote, and push",
           "Local server requests and on-machine work",
-          "Failed or timed-out operations"
+          "Failed or timed-out operations (always shown)"
         ],
-        "inflightInLegend": true,
+        "legendToggleStates": [
+          [
+            "api",
+            "true"
+          ],
+          [
+            "git_sync",
+            "true"
+          ],
+          [
+            "local",
+            "false"
+          ]
+        ],
+        "legendAboveMeter": true,
+        "inflightInHeaderTop": true,
+        "inflightInLegend": false,
         "inflightInMeterRow": false,
         "inflightText": "4 active",
         "inflightTip": "1 API · 1 git sync · 2 local active",
-        "summary": "2m: 1 API · 1 git sync · 2 local · 2 errors",
+        "summary": "2m: 1 API · 1 git sync · 2 errors",
         "bwOrder": [
           "network-status-bw-totals",
           "network-status-bw-down",
@@ -927,19 +944,18 @@ $ node tests/dom/health-status-session.js
           "hasOpenFullBtn": true
         },
         "wideDividerCount": 0,
-        "wideLiveTip": "Now (live 5s): 1 API · 1 git sync · 1 local · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
+        "wideLiveTip": "Now (live 5s): 1 API · 1 git sync · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
         "wideLiveOrderMode": "chronological",
         "wideLiveTickMode": "discrete",
         "wideLiveOverflow": "false",
         "wideBarWidthVar": "2px",
         "wideLiveTickCounts": {
-          "local": 1,
+          "local": 0,
           "gitSync": 1,
           "api": 1,
           "error": 2
         },
         "wideLiveOrder": [
-          "local",
           "git_sync",
           "api",
           "error",
@@ -955,6 +971,23 @@ $ node tests/dom/health-status-session.js
           "Reconnecting"
         ]
       },
+      "legendAfterEnableLocal": {
+        "localPressed": "true",
+        "summary": "2m: 1 API · 1 git sync · 2 local · 2 errors",
+        "wideLiveTickCounts": {
+          "local": 1,
+          "gitSync": 1,
+          "api": 1,
+          "error": 2
+        },
+        "wideLiveOrder": [
+          "git_sync",
+          "api",
+          "error",
+          "error",
+          "local"
+        ]
+      },
       "legendOffline": {
         "headerMeterOffline": "true",
         "buttonManualOffline": "true",
@@ -965,7 +998,7 @@ $ node tests/dom/health-status-session.js
         "gitSyncPaused": "true",
         "apiTip": "Remote API calls (paused while offline)",
         "gitSyncTip": "Remote Git sync (paused while offline)",
-        "summary": "Local only · 2m: 3 local",
+        "summary": "Local only · 2m: Idle",
         "bwDown": "↓ 0 B/s",
         "bwUp": "↑ 410 B/s",
         "bwTotals": "2m ↓ 0 B ↑ 4.0 KB"
@@ -1431,6 +1464,14 @@ $ node tests/dom/health-status-session.js extras
         },
         {
           "action": "popoverSetCategories",
+          "categories": [
+            "api",
+            "git_sync",
+            "local"
+          ]
+        },
+        {
+          "action": "popoverRefresh",
           "categories": [
             "api",
             "git_sync",

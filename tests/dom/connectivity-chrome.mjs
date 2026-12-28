@@ -186,18 +186,43 @@ try {
   await frames();
   step("scenario-1-loaded");
 
-  // Trigger one real local API fetch + poll and wait for a completed 5 s bucket to enter
-  // the calm header history tape so MenuMeters glides smoothly leftward.
-  await evaluate(`(async () => {
+  // Trigger one real local API fetch + poll: the compact top-bar Cloud icon always skips
+  // Local traffic, so its 12 history bars stay idle. Then ingest a completed remote API +
+  // Git Sync bucket into the live conveyor and verify the header icon activates remote bars
+  // and glides smoothly leftward via device-pixel-snapped GPU transform.
+  const localOnlyHeaderIdle = await evaluate(`(async () => {
     await fetch("/api/identity", { headers: { accept: "application/json" } });
     await window.MetabrowserNetworkStatus.monitor.pollNow();
+    const bars = [...document.querySelectorAll("#nav-network-btn .nav-network-tape .nav-network-bar")];
+    return bars.every((bar) => (bar.dataset.kind || "idle") === "idle");
+  })()`);
+  check(
+    "MenuMeters header thumbnail skips Local-only traffic and stays idle",
+    localOnlyHeaderIdle === true,
+    { localOnlyHeaderIdle },
+  );
+  await evaluate(`(() => {
+    const net = window.MetabrowserNetworkStatus;
+    const snap = net.monitor.snapshot();
+    const headSlot = snap.activityClock?.headSlot ?? 500;
+    net.monitor.stop();
+    net.conveyor.ingest({
+      buckets: [
+        [2, 1, 0, 0, 2048, 512],
+        [0, 0, 0, 0, 0, 0],
+      ],
+      bucketS: 5,
+      headSlot,
+      slotOffsetMs: 250,
+      receivedAtMs: performance.now(),
+    });
   })()`);
   await waitFor(
     `(() => {
     const bars = [...document.querySelectorAll("#nav-network-btn .nav-network-tape .nav-network-bar")];
     return bars.some((bar) => (bar.dataset.kind || "idle") !== "idle");
   })()`,
-    10000,
+    5000,
   );
   await frames();
 
@@ -278,6 +303,7 @@ try {
     return { after, tx, dpr, snapped };
   })()`);
   const tapeTransformAfter = tapeGlide.after;
+  await evaluate(`window.MetabrowserNetworkStatus.monitor.start()`);
 
   check(
     "header: left group (#header-home -> #root-details -> #settings-control) precedes right group (#nav-refresh -> #nav-network-btn)",
@@ -370,7 +396,7 @@ try {
     },
   );
   check(
-    "MenuMeters: live local traffic activates at least one bar and glides tape via device-pixel-snapped GPU transform",
+    "MenuMeters: remote traffic activates at least one header bar and glides tape via device-pixel-snapped GPU transform",
     Boolean(headerLayout?.bars.some((bar) => bar.kind !== "idle" && bar.level > 0)) &&
       headerLayout.tapeTransformBefore !== tapeTransformAfter &&
       tapeTransformAfter.startsWith("matrix(") &&
@@ -947,7 +973,8 @@ try {
     const legend = panel.querySelector(".network-status-meter-legend");
     const inflight = panel.querySelector(".network-status-inflight");
     const totals = panel.querySelector(".network-status-meter-totals");
-    const localSwatch = legend?.querySelector(".network-status-swatch-local");
+    const localChip = legend?.querySelector(".event-log-traffic-chip-local");
+    const localChipBeforeCs = localChip ? getComputedStyle(localChip, "::before") : null;
     const bRect = badge.getBoundingClientRect();
     const bsRect = badgeSlot?.getBoundingClientRect() ?? null;
     const oRect = offlineBtn.getBoundingClientRect();
@@ -1044,20 +1071,24 @@ try {
       wideAllIntegers,
       historyBarWidth: wideWidths[0] ?? 0,
       liveBarWidth: wideWidths.at(-1) ?? 0,
-      inflightBelowMeterRow: iRect.top >= mRect.bottom - 1,
+      inflightInHeaderTop: Math.abs(iRect.top - bRect.top) <= 4 && iRect.left >= oRect.right - 1,
+      legendAboveMeter: Boolean(legend && legend.getBoundingClientRect().bottom <= mRect.top + 1),
+      summaryHiddenOnline: panel.querySelector(".network-status-summary")?.hidden === true,
       inflightWidths: widths,
       bwWidths,
       totalsLeftOfSpeed,
       footerClean,
       legendVisible: Boolean(legend && legend.getBoundingClientRect().height > 0),
-      legendSwatchCount: legend?.querySelectorAll(".network-status-legend-item").length ?? 0,
+      legendSwatchCount: legend?.querySelectorAll("[data-legend]").length ?? 0,
       legendSummary: totals?.querySelector(".network-status-legend-summary")?.textContent?.trim() ?? "",
       bwDown: bwDownEl?.textContent?.trim() ?? "",
       bwUp: bwUpEl?.textContent?.trim() ?? "",
       bwTotals: bwTotalsEl
         ? Array.from(bwTotalsEl.children, (el) => el.textContent?.trim() ?? "").join(" ")
         : "",
-      onlineSwatchColor: localSwatch ? getComputedStyle(localSwatch).backgroundColor : "",
+      onlineSwatchColor: localChipBeforeCs
+        ? localChipBeforeCs.borderTopColor || localChipBeforeCs.backgroundColor
+        : "",
       wideLiveTip: wideLiveBar?.dataset.tipText ?? "",
       panelHeight: Math.round(panel.getBoundingClientRect().height * 10) / 10,
       viewportHeight: window.innerHeight,
@@ -1082,7 +1113,9 @@ try {
       popoverHeaderVisuals.wideColumnCount === 24 &&
       popoverHeaderVisuals.wideAllIntegers &&
       popoverHeaderVisuals.wideMaxW - popoverHeaderVisuals.wideMinW === 0 &&
-      popoverHeaderVisuals.inflightBelowMeterRow &&
+      popoverHeaderVisuals.inflightInHeaderTop &&
+      popoverHeaderVisuals.legendAboveMeter &&
+      popoverHeaderVisuals.summaryHiddenOnline &&
       Math.abs(
         popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths.Refreshing,
       ) <= 0.5 &&
@@ -1122,6 +1155,8 @@ try {
     );
     const hasRawFilterBar =
       document.querySelector("#network-status-panel .event-log-filters") !== null;
+    const hasDuplicateLiveBar =
+      document.querySelector("#network-status-panel .event-log-live-bar") !== null;
     const chipStates = Array.from(
       document.querySelectorAll("#network-status-panel .event-log-traffic-chip"),
       (el) => [el.dataset.chipValue, el.getAttribute("aria-pressed")],
@@ -1133,14 +1168,16 @@ try {
     return {
       leakedGitNames: names.filter((n) => n.startsWith("git ")),
       hasRawFilterBar,
+      hasDuplicateLiveBar,
       chipStates,
       summaryLabels,
     };
   })()`);
   check(
-    "compact popover Timeline shows 3 traffic chips (API+Git Sync active), no raw filter bar, 4-col summary strip, and excludes local git CLI rows",
+    "compact popover header has unified top traffic choosers (API+Git Sync active, Local off), no duplicate live bar or raw filter bar, 4-col summary strip, and excludes local git CLI rows",
     networkOnlyTimeline.leakedGitNames.length === 0 &&
       networkOnlyTimeline.hasRawFilterBar === false &&
+      networkOnlyTimeline.hasDuplicateLiveBar === false &&
       JSON.stringify(networkOnlyTimeline.chipStates) ===
         JSON.stringify([
           ["api", "true"],
@@ -1402,22 +1439,23 @@ try {
       req30: inspectBar(headerHistory.at(-1)),
     };
 
-    // Part B: Fresh isolated popover instance in real Chrome CSS/DOM verifies monotonic
-    // capacity stepping from clean 12-brick default (58 px) -> 16 (78 px) -> held 16 -> 24 (118 px).
+    // Part B: Fresh isolated popover instance in real Chrome CSS/DOM verifies B1 isolation,
+    // default Local-off chart filtering + instant reveal on toggle, and monotonic capacity
+    // stepping from clean 12-brick default (58 px) -> 16 (78 px) -> held 16 -> 24 (118 px).
+    const origHeaderViewport = btn.querySelector(".nav-network-tape-viewport");
     const freshBtn = document.createElement("button");
     freshBtn.type = "button";
     freshBtn.className = "icon-btn nav-network-btn";
     freshBtn.innerHTML = '<span class="nav-network-meter"></span><span class="nav-network-icon"></span>';
     freshBtn.style.cssText = "position:fixed;top:0;right:0;opacity:0;pointer-events:none";
     document.body.append(freshBtn);
-    const savedController = window.MetabrowserNetworkStatus;
     const fresh = window.MetabrowserHealthStatus.mountNetworkStatusControl({
       doc: document,
       win: window,
       button: freshBtn,
       fetch: async () => new Response(JSON.stringify({ ok: true, status: "ok", activity: { buckets: [], bucket_s: 5, head_slot: 100, slot_offset_ms: 0 } }), { status: 200, headers: { "content-type": "application/json" } }),
     });
-    window.MetabrowserNetworkStatus = savedController;
+    const singletonPreserved = window.MetabrowserNetworkStatus === net;
     fresh.monitor.stop();
     fresh.open();
     await raf();
@@ -1433,12 +1471,27 @@ try {
       lastBar: inspectBar(freshBars.at(-1)),
     });
     const freshNow = performance.now();
+    // Local is OFF by default: pure-local bucket renders idle until Local chooser is toggled ON.
+    fresh.conveyor.ingest({
+      buckets: [[0, 0, 0, 5, 4096, 0], [0, 0, 0, 0, 0, 0]],
+      bucketS: 5,
+      headSlot: 999,
+      slotOffsetMs: 0,
+      receivedAtMs: freshNow,
+    });
+    await raf();
+    await raf();
+    const freshLocalOff = readFresh();
+    fresh.panel.querySelector(".event-log-traffic-chip-local")?.click();
+    await raf();
+    await raf();
+    const freshLocalOn = readFresh();
     fresh.conveyor.ingest({
       buckets: [[4, 3, 2, 3, 16384, 2048], [0, 0, 0, 0, 0, 0]],
       bucketS: 5,
       headSlot: 1000,
       slotOffsetMs: 0,
-      receivedAtMs: freshNow,
+      receivedAtMs: freshNow + 50,
     });
     await raf();
     await raf();
@@ -1485,7 +1538,7 @@ try {
     const freshAt50 = readFresh();
     fresh.dispose();
     freshBtn.remove();
-    window.MetabrowserNetworkStatus = savedController;
+    const origHeaderViewportStillConnected = Boolean(origHeaderViewport?.isConnected);
 
     // Reopen the main popover cleanly for subsequent live-order and polish checks.
     net.open();
@@ -1493,6 +1546,10 @@ try {
     await raf();
 
     const result = {
+      singletonPreserved,
+      origHeaderViewportStillConnected,
+      freshLocalOff,
+      freshLocalOn,
       freshAt12,
       freshAt15,
       freshHeldAt16,
@@ -1541,8 +1598,13 @@ try {
     );
   };
   check(
-    "MenuMeters fixed bricks (popover): 12-brick (58 px) default track steps up monotonically 12 -> 16 (78 px) -> held 16 -> 24 (118 px) without truncating slices, caps safely at 24 (118 px) for 30/50-req bursts, paints zero 1 px overflow slivers, and keeps exact integer widths across all 24 columns",
-    tickVerification.freshAt12.maxTicks === 12 &&
+    "MenuMeters fixed bricks (popover): isolated mount preserves live header (B1); Local starts off and toggles chart live; 12-brick (58 px) default steps monotonically 12 -> 16 (78 px) -> held 16 -> 24 (118 px), caps safely at 24, paints zero 1 px overflow slivers, and keeps exact integer widths across all 24 columns",
+    tickVerification.singletonPreserved &&
+      tickVerification.origHeaderViewportStillConnected &&
+      tickVerification.freshLocalOff.lastBar.mode === "idle" &&
+      tickVerification.freshLocalOff.lastBar.tickCount === 0 &&
+      fixedBricks(tickVerification.freshLocalOn.lastBar, 5, false, 1, 3, 2) &&
+      tickVerification.freshAt12.maxTicks === 12 &&
       Math.abs(tickVerification.freshAt12.trackPx - 58) <= TOLERANCE_PX &&
       Math.abs(
         tickVerification.freshAt12.originTopPx - Math.round(tickVerification.freshAt12.originTopPx),
@@ -1579,15 +1641,60 @@ try {
     tickVerification,
   );
   check(
-    "MenuMeters contiguous bars (header thumbnail): 14 px track; 1/3/7/12/30-req and byte-only bars render pure contiguous 2.0 px slices with 0.0 px vertical gaps, cap at 7 slices, and paint zero 1 px overflow slivers",
+    "MenuMeters contiguous bars (header thumbnail): 14 px track shows remote-only API + Git Sync + Errors (skipping Local) as pure contiguous 2.0 px slices with 0.0 px vertical gaps, caps at 7 slices, and paints zero 1 px overflow slivers",
     Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
-      fixedBricks(tickVerification.header.bytesOnly, 1, false, 1, 2, 0) &&
+      tickVerification.header.bytesOnly.mode === "idle" &&
+      tickVerification.header.bytesOnly.tickCount === 0 &&
       fixedBricks(tickVerification.header.req1, 1, false, 1, 2, 0) &&
-      fixedBricks(tickVerification.header.req3, 3, false, 2, 2, 0) &&
-      fixedBricks(tickVerification.header.req7, 7, false, 3, 2, 0) &&
-      fixedBricks(tickVerification.header.req12, 7, true, 4, 2, 0) &&
-      fixedBricks(tickVerification.header.req30, 7, true, 4, 2, 0),
+      fixedBricks(tickVerification.header.req3, 2, false, 1, 2, 0) &&
+      fixedBricks(tickVerification.header.req7, 5, false, 2, 2, 0) &&
+      fixedBricks(tickVerification.header.req12, 7, true, 3, 2, 0) &&
+      fixedBricks(tickVerification.header.req30, 3, false, 3, 2, 0),
     tickVerification.header,
+  );
+
+  // B3: Guard that 420 px short viewport still holds sticky header/footer and scrollable body
+  // even when wideMeterView is at its 24-brick (118 px) hard safety ceiling.
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 420,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await evaluate(`window.dispatchEvent(new Event("resize"))`);
+  await frames();
+  const maxCapScrollCheck = await evaluate(`(() => {
+    const panel = document.getElementById("network-status-panel");
+    const wideMeter = panel.querySelector(".network-status-meter-wide");
+    const body = panel.querySelector(".network-status-body");
+    const footer = panel.querySelector(".network-status-footer");
+    const pRect = panel.getBoundingClientRect();
+    const fRect = footer.getBoundingClientRect();
+    body.scrollTop = 48;
+    const moved = body.scrollTop;
+    body.scrollTop = 0;
+    return {
+      maxTicks: Number(wideMeter?.dataset.maxTicks || "0"),
+      bodyClientHeight: body.clientHeight,
+      moved,
+      footerInside: fRect.bottom <= pRect.bottom + 0.5,
+    };
+  })()`);
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await evaluate(`window.dispatchEvent(new Event("resize"))`);
+  await frames();
+  check(
+    "popover at 24-brick ceiling: 420 px short viewport still keeps sticky footer inside and body scrollable (B3)",
+    maxCapScrollCheck.maxTicks === 24 &&
+      maxCapScrollCheck.bodyClientHeight > 0 &&
+      maxCapScrollCheck.moved > 0 &&
+      maxCapScrollCheck.footerInside,
+    maxCapScrollCheck,
   );
 
   // Verify live bar stacks incoming slices chronologically in arrival order, then
@@ -1636,7 +1743,7 @@ try {
     const liveBottomToTop = readVisualBottomToTop(wideLive);
 
     // Roll forward one slot: the completed bar slides into the rightmost history column
-    // and canonicalizes into grouped Local -> Git Sync -> API -> Error order.
+    // and canonicalizes into grouped Git Sync -> API -> Error -> Local order (Local on top).
     conveyor.ingest({
       buckets: [liveSteps.at(-1), [0, 0, 0, 0, 0, 0]],
       bucketS: 5,
@@ -1654,11 +1761,11 @@ try {
     return { liveBottomToTop, historyBottomToTop };
   })()`);
   check(
-    "MenuMeters live chronological stacking: live bar stacks slices bottom-to-top in arrival order and canonicalizes into grouped color order on rollover into history",
+    "MenuMeters live chronological stacking: live bar stacks slices bottom-to-top in arrival order and canonicalizes into Git Sync -> API -> Error -> Local order (Local on top) on rollover into history",
     JSON.stringify(liveOrderCheck.liveBottomToTop) ===
       JSON.stringify(["api", "local", "git_sync", "api"]) &&
       JSON.stringify(liveOrderCheck.historyBottomToTop) ===
-        JSON.stringify(["local", "git_sync", "api", "api"]),
+        JSON.stringify(["git_sync", "api", "api", "local"]),
     liveOrderCheck,
   );
 
@@ -1779,8 +1886,8 @@ try {
     };
   })()`);
   check(
-    "popover row spacing: event-type chips keep >= 4 px vertical clearance above row divider lines",
-    polishChecks.minChipClearancePx >= 4,
+    "popover row spacing: event-type chips keep >= 5 px vertical clearance above row divider lines (B2 @container 6px padding)",
+    polishChecks.minChipClearancePx >= 5,
     polishChecks.minChipClearancePx,
   );
   check(
@@ -2442,7 +2549,8 @@ try {
     const btn = document.getElementById("nav-network-btn");
     const legend = panel.querySelector(".network-status-meter-legend");
     const totals = panel.querySelector(".network-status-meter-totals");
-    const localSwatch = legend.querySelector(".network-status-swatch-local");
+    const localChip = legend.querySelector(".event-log-traffic-chip-local");
+    const localChipBeforeCs = localChip ? getComputedStyle(localChip, "::before") : null;
     const apiItem = legend.querySelector('[data-legend="api"]');
     const gitSyncItem = legend.querySelector('[data-legend="git_sync"]');
     const slash = btn.querySelector(".nav-network-cloud-slash");
@@ -2460,7 +2568,9 @@ try {
       apiLabel: apiItem?.textContent?.trim(),
       gitSyncLabel: gitSyncItem?.textContent?.trim(),
       summary: totals.querySelector(".network-status-legend-summary")?.textContent?.trim(),
-      offlineSwatchColor: getComputedStyle(localSwatch).backgroundColor,
+      offlineSwatchColor: localChipBeforeCs
+        ? localChipBeforeCs.borderTopColor || localChipBeforeCs.backgroundColor
+        : "",
       togglePressed: toggle?.getAttribute("aria-pressed"),
       toggleColorRgb: toggleCs ? rgb(toggleCs.color) : "",
       linkRgb: rgb(rootCs.getPropertyValue("--link").trim()),
@@ -2494,14 +2604,20 @@ try {
   });
   const forcedColorsOffline = await evaluate(`(async () => {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const panel = document.getElementById("network-status-panel");
+    const localToggle = panel.querySelector(".event-log-traffic-chip-local");
+    if (localToggle?.getAttribute("aria-pressed") !== "true") {
+      localToggle?.click();
+      await raf();
+    }
     const { conveyor } = window.MetabrowserNetworkStatus;
     const buckets = Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]);
+    buckets[19] = [8, 0, 0, 0, 0, 0]; // remote overflow burst on connected header meter (B1)
     buckets[20] = [0, 0, 0, 40, 0, 0]; // hard-capped burst (24 full 3 px bricks, no 1 px sliver)
     buckets[21] = [0, 0, 0, 20, 0, 0]; // 20 full 3 px bricks without truncation
     buckets[22] = [0, 0, 0, 3, 0, 0]; // 3 full 3 px bricks
     conveyor.ingest({ buckets, bucketS: 5, headSlot: 900, slotOffsetMs: 100 });
     await raf();
-    const panel = document.getElementById("network-status-panel");
     const wideMeter = panel.querySelector(".network-status-meter-wide");
     const headerMeter = document.querySelector("#nav-network-btn .nav-network-meter");
     const bars = wideMeter.querySelectorAll(".nav-network-tape .nav-network-bar");
@@ -2509,7 +2625,7 @@ try {
     const capTicks = bars[20]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
     const twentyTicks = bars[21]?.querySelectorAll(".nav-network-seg-local .nav-network-tick") ?? [];
     const discreteTick = bars[22]?.querySelector(".nav-network-seg-local .nav-network-tick");
-    const offlineSwatch = panel.querySelector(".network-status-swatch-local");
+    const offlineLocalChip = panel.querySelector(".event-log-traffic-chip-local");
     const bodyBg = getComputedStyle(document.body).backgroundColor;
     const bodyText = getComputedStyle(document.body).color;
     return {
@@ -2528,7 +2644,9 @@ try {
       bodyText,
       capTickBg: capTicks[0] ? getComputedStyle(capTicks[0]).backgroundColor : null,
       discreteTickBg: discreteTick ? getComputedStyle(discreteTick).backgroundColor : null,
-      offlineSwatchBg: offlineSwatch ? getComputedStyle(offlineSwatch).backgroundColor : null,
+      offlineSwatchBg: offlineLocalChip
+        ? getComputedStyle(offlineLocalChip, "::before").backgroundColor
+        : null,
     };
   })()`);
   await send("Emulation.setEmulatedMedia", { features: [] });

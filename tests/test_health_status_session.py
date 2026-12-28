@@ -449,20 +449,20 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert before["pluginLoadsBeforeOpen"] == 0
     assert before["hasStateDot"] is False
     assert before["meterBeforeIcon"] is True
-    # Header thumbnail shows exactly 12 completed history bars (no sliced 13th bar, no live
-    # bar, no divider) so newly completed bars fade in whole cleanly at rollover.
+    # Header thumbnail shows 12 completed remote-only history bars (skipping Local traffic).
     assert before["headerHistoryCount"] == 12
     assert before["headerLiveCount"] == 0
     assert before["headerDividerCount"] == 0
-    assert before["headerTrailingBarKinds"] == ["idle", "local"]
+    assert before["headerTrailingBarKinds"] == ["idle", "idle"]
     assert before["headerTrailingBarTicks"] == [
         {"mode": "idle", "count": 0},
-        {"mode": "discrete", "count": 1},
+        {"mode": "idle", "count": 0},
     ]
 
-    # Popover header pairs fixed-width status badge slot + Work offline cleanly (no Check now).
+    # Popover header pairs fixed-width status badge + Work offline on left and active/idle badge
+    # on upper right, with the unified interactive category chooser directly above the chart.
     assert step["headerGrouping"] == {
-        "headerTopChildren": ["network-status-status-group"],
+        "headerTopChildren": ["network-status-status-group", "network-status-inflight"],
         "statusGroupChildren": [
             "file-header-badge-slot network-status-badge-slot",
             "network-status-offline-host",
@@ -478,12 +478,20 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["offlineAttr"] == "false"
     assert step["legendOnline"]["legendKeys"] == ["api", "git_sync", "local", "error"]
     assert step["legendOnline"]["legendLabels"] == ["API", "Git Sync", "Local", "Errors"]
+    assert step["legendOnline"]["legendToggleStates"] == [
+        ["api", "true"],
+        ["git_sync", "true"],
+        ["local", "false"],
+    ]
+    assert step["legendOnline"]["legendAboveMeter"] is True
     assert all(step["legendOnline"]["legendTips"])
-    assert step["legendOnline"]["inflightInLegend"] is True
+    assert step["legendOnline"]["inflightInHeaderTop"] is True
+    assert step["legendOnline"]["inflightInLegend"] is False
     assert step["legendOnline"]["inflightInMeterRow"] is False
     assert step["legendOnline"]["inflightText"] == "4 active"
     assert step["legendOnline"]["inflightTip"] == "1 API · 1 git sync · 2 local active"
     assert step["legendOnline"]["summary"].startswith("2m:")
+    assert "local" not in step["legendOnline"]["summary"]
     assert step["legendOnline"]["bwOrder"] == [
         "network-status-bw-totals",
         "network-status-bw-down",
@@ -511,18 +519,34 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["wideLiveOverflow"] == "false"
     assert step["legendOnline"]["wideBarWidthVar"].endswith("px")
     assert step["legendOnline"]["wideLiveTickCounts"] == {
-        "local": 1,
+        "local": 0,
         "gitSync": 1,
         "api": 1,
         "error": 2,
     }
     assert step["legendOnline"]["wideLiveOrder"] == [
-        "local",
         "git_sync",
         "api",
         "error",
         "error",
     ]
+    assert step["legendAfterEnableLocal"] == {
+        "localPressed": "true",
+        "summary": "2m: 1 API · 1 git sync · 2 local · 2 errors",
+        "wideLiveTickCounts": {
+            "local": 1,
+            "gitSync": 1,
+            "api": 1,
+            "error": 2,
+        },
+        "wideLiveOrder": [
+            "git_sync",
+            "api",
+            "error",
+            "error",
+            "local",
+        ],
+    }
     assert step["legendOnline"]["badgeHasClonedCloud"] is True
     assert step["legendOnline"]["badgeLabel"] == "Degraded"
     assert step["legendOnline"]["badgeSizers"] == [
@@ -758,6 +782,7 @@ def test_full_logs_overlay_tracks_lazy_tab_click_and_keyboard_navigation(
         {"action": "setView", "view": "kinds"},
         {"action": "mount", "view": "timeline"},
         {"action": "popoverSetCategories", "categories": ["api", "git_sync", "local"]},
+        {"action": "popoverRefresh", "categories": ["api", "git_sync", "local"]},
     ]
     assert step["selectedAfterKeys"] == ["By kind"]
     assert step["popoverCategoriesInitial"] == ["api", "git_sync"]

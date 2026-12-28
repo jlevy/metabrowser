@@ -1341,9 +1341,10 @@
      plus vivid red Errors + download/upload speed inks + unmistakable offline shift).
      All graphic bars clear >= 3:1 contrast on header, popover, and hover grounds and stay
      inside sRGB gamut in both themes; text inks clear >= 4.5:1 on badge tints and surfaces.
-       - --meter-local (hue 205, quiet cool steel-slate — 55.8° away from the green Cloud
-         icon --status-success-text at hue 149.18 and low chroma so local bars never compete
-         with remote traffic or read as green): loopback /api/* requests and local work.
+       - --meter-local (hue 205, lighter quiet cool gray — 55.8° away from the green Cloud
+         icon --status-success-text at hue 149.18 and very low chroma so local bars read
+         clearly lighter on top of heavier remote/error slices while clearing >= 3:1):
+         loopback /api/* requests and local work.
        - --meter-api (hue 255, vivid cobalt blue — 50° from Local and Git Sync, 132° from
          red): remote forge/service API calls (gh, glab, service plugins).
        - --meter-git-sync (hue 305, rich royal purple — 50° from API blue, 82° from red):
@@ -1355,12 +1356,12 @@
        - --meter-offline-* (hue 68, warm ochre-amber aligned with file-age/warning):
          shifts local activity at a glance when operating local-only offline. */
   --meter-idle: oklch(86% 0.008 252);
-  --meter-local: oklch(57% 0.024 205);
+  --meter-local: oklch(63% 0.012 205);
   --meter-git-sync: oklch(47% 0.205 305);
   --meter-api: oklch(53% 0.172 255);
   --meter-error: oklch(55% 0.2 27.2);
-  --meter-local-bg: oklch(94.5% 0.008 205);
-  --meter-local-text: oklch(42% 0.022 205);
+  --meter-local-bg: oklch(94.5% 0.005 205);
+  --meter-local-text: oklch(44% 0.012 205);
   --meter-git-sync-bg: oklch(94% 0.03 305);
   --meter-git-sync-text: oklch(45% 0.185 305);
   --meter-api-bg: oklch(93.8% 0.03 255);
@@ -1826,12 +1827,12 @@
   --latency-slow: oklch(82% 0.16 80);
   /* Cloud Status MenuMeters dark stops — cool steel-slate local, cobalt API, royal purple git sync, red errors. */
   --meter-idle: oklch(40% 0.016 252);
-  --meter-local: oklch(68% 0.024 205);
+  --meter-local: oklch(60% 0.012 205);
   --meter-git-sync: oklch(74% 0.165 305);
   --meter-api: oklch(72% 0.145 255);
   --meter-error: oklch(72% 0.172 27.2);
-  --meter-local-bg: oklch(31% 0.014 205);
-  --meter-local-text: oklch(81% 0.022 205);
+  --meter-local-bg: oklch(31% 0.008 205);
+  --meter-local-text: oklch(80% 0.012 205);
   --meter-git-sync-bg: oklch(31% 0.072 305);
   --meter-git-sync-text: oklch(82% 0.11 305);
   --meter-api-bg: oklch(32% 0.068 255);
@@ -10200,7 +10201,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex: none;
 }
 
-/* Stacked telemetry segments inside each bar (bottom -> top: Local -> Git Sync -> API -> Errors).
+/* Stacked telemetry segments inside each bar (bottom -> top: Git Sync -> API -> Errors -> Local,
+   anchoring heavier/darker remote & error slices at the bottom and lighter gray Local on top).
    Each active category segment stacks uniform fixed-height request bricks (`--meter-brick-height`)
    separated by transparent surface gaps (`--meter-tick-gap`), with no partial top sliver. */
 .nav-network-seg {
@@ -10330,16 +10332,70 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-legend-items {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 6px 8px;
   min-width: 0;
-  overflow: hidden;
+}
+.network-status-legend-chips-host {
+  display: inline-flex;
+  min-width: 0;
+}
+.network-status-legend-chips {
+  gap: 4px;
+}
+.network-status-legend-chips > .chip {
+  padding: 1px 7px;
+  font-size: var(--label-font-size);
+  line-height: 16px;
+}
+/* Multi-select traffic category chips shared by the popover top chooser and the
+   Full Logs overlay; each chip carries a square color swatch matching the meter bars. */
+.chip.event-log-traffic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.chip.event-log-traffic-chip::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: var(--swatch-size);
+  height: var(--swatch-size);
+  box-sizing: border-box;
+  border-radius: var(--swatch-radius);
+  background: var(--swatch-color, var(--muted));
+}
+.chip.event-log-traffic-chip-api {
+  --swatch-color: var(--meter-api);
+}
+.chip.event-log-traffic-chip-git-sync {
+  --swatch-color: var(--meter-git-sync);
+}
+.chip.event-log-traffic-chip-local {
+  --swatch-color: var(--meter-local);
+}
+.network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local,
+.network-status-meter-legend[data-offline="true"] .chip.event-log-traffic-chip-local {
+  --swatch-color: var(--meter-offline-local);
+}
+.chip.event-log-traffic-chip[aria-pressed="false"]::before {
+  background: transparent;
+  border: 1.5px solid var(--swatch-color, var(--muted));
+}
+.network-status-meter-legend[data-offline="true"] .chip.event-log-traffic-chip-api,
+.network-status-meter-legend[data-offline="true"] .chip.event-log-traffic-chip-git-sync {
+  text-decoration: line-through;
+}
+.network-status-meter-legend[data-offline="true"] .chip.event-log-traffic-chip-api::before,
+.network-status-meter-legend[data-offline="true"] .chip.event-log-traffic-chip-git-sync::before {
+  background: transparent;
+  border: 1px dashed var(--muted);
 }
 .network-status-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
 }
 .network-status-swatch {
@@ -10349,29 +10405,22 @@ pre.metabrowser-source-lines.source-excerpt > code {
   height: var(--swatch-size);
   box-sizing: border-box;
   border-radius: var(--swatch-radius);
+  background: var(--swatch-color, transparent);
 }
 .network-status-swatch-api {
-  background: var(--meter-api);
+  --swatch-color: var(--meter-api);
 }
 .network-status-swatch-git-sync {
-  background: var(--meter-git-sync);
+  --swatch-color: var(--meter-git-sync);
 }
 .network-status-swatch-local {
-  background: var(--meter-local);
+  --swatch-color: var(--meter-local);
 }
 .network-status-swatch-error {
-  background: var(--meter-error);
+  --swatch-color: var(--meter-error);
 }
 .network-status-meter-legend[data-offline="true"] .network-status-swatch-local {
-  background: var(--meter-offline-local);
-}
-.network-status-legend-item[data-paused="true"] .network-status-swatch-api,
-.network-status-legend-item[data-paused="true"] .network-status-swatch-git-sync {
-  background: transparent;
-  border: 1px dashed var(--muted);
-}
-.network-status-legend-item[data-paused="true"] .network-status-legend-label {
-  text-decoration: line-through;
+  --swatch-color: var(--meter-offline-local);
 }
 /* Fixed-width square static activity badge sits below the bar row so transitions between
    Idle, Refreshing, and N active never shift either the bars or neighboring text. Use
@@ -10745,8 +10794,15 @@ th.network-status-gh-cell:nth-child(5) {
   .network-status-swatch-git-sync,
   .network-status-swatch-api,
   .network-status-swatch-error,
-  .network-status-meter-legend[data-offline="true"] .network-status-swatch-local {
+  .network-status-meter-legend[data-offline="true"] .network-status-swatch-local,
+  .chip.event-log-traffic-chip::before,
+  .network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before,
+  .network-status-meter-legend[data-offline="true"] .chip.event-log-traffic-chip-local::before {
     background: CanvasText;
+  }
+  .chip.event-log-traffic-chip[aria-pressed="false"]::before {
+    background: Canvas;
+    border-color: CanvasText;
   }
   .network-status-bw-down,
   .network-status-bw-up {

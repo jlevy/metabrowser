@@ -1123,9 +1123,11 @@ async function stepMountedControl() {
   const menuEvents = [];
   const minibrowserEvents = [];
   let pluginLoads = 0;
-  let boundFilterHandlers = null;
 
   const sdkHelpers = refHelpers(doc);
+  const drawnFilterSpecs = new Map();
+  let offlineFilterHandlers = null;
+  let legendFilterHandlers = null;
   const mockWindow = {
     innerWidth: 1024,
     innerHeight: 768,
@@ -1182,12 +1184,27 @@ async function stepMountedControl() {
       filterControls: {
         keepFocus: () => () => {},
         toggleHtml(spec) {
+          drawnFilterSpecs.set(spec.key, spec);
           return `<button class="chip chip-toggle" data-chip-key="${spec.key}" data-pressed="${spec.pressed}">${spec.label}</button>`;
         },
+        groupHtml(spec) {
+          drawnFilterSpecs.set(spec.key, spec);
+          return `<span class="chip-group" data-chip-group="${spec.key}">${spec.options.map((o) => o.label).join(",")}</span>`;
+        },
         bind(_root, handlers) {
-          boundFilterHandlers = handlers;
+          if (handlers.onToggle) {
+            offlineFilterHandlers = handlers;
+          }
+          if (handlers.onChange) {
+            legendFilterHandlers = handlers;
+          }
           return () => {
-            boundFilterHandlers = null;
+            if (offlineFilterHandlers === handlers) {
+              offlineFilterHandlers = null;
+            }
+            if (legendFilterHandlers === handlers) {
+              legendFilterHandlers = null;
+            }
           };
         },
       },
@@ -1404,19 +1421,36 @@ async function stepMountedControl() {
 
   // Capture online popover header grouping + legend + wide bar tip before toggling offline.
   const statusGroup = panel.querySelector(".network-status-status-group");
+  const headerEl = panel.querySelector(".network-status-header");
   const headerTopChildren = panel
     .querySelector(".network-status-header-top")
     .children.map((el) => el.className);
   const statusGroupChildren = statusGroup ? statusGroup.children.map((el) => el.className) : [];
+  const meterTrafficSpecOnline = drawnFilterSpecs.get("meter-traffic");
+  const errorLegendEl = panel.querySelector('[data-legend="error"]');
   const legendOnline = {
     offlineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
-    legendKeys: panel
-      .querySelectorAll(".network-status-legend-item")
-      .map((el) => el.dataset.legend),
-    legendLabels: panel.querySelectorAll(".network-status-legend-item").map((el) => el.textContent),
-    legendTips: panel
-      .querySelectorAll(".network-status-legend-item")
-      .map((el) => el.dataset.tipText),
+    legendKeys: [
+      ...(meterTrafficSpecOnline?.options ?? []).map((o) => o.value),
+      errorLegendEl?.dataset.legend,
+    ],
+    legendLabels: [
+      ...(meterTrafficSpecOnline?.options ?? []).map((o) => o.label),
+      errorLegendEl?.textContent,
+    ],
+    legendTips: [
+      ...(meterTrafficSpecOnline?.options ?? []).map((o) => o.tip),
+      errorLegendEl?.dataset.tipText,
+    ],
+    legendToggleStates: (meterTrafficSpecOnline?.options ?? []).map((o) => [
+      o.value,
+      String((meterTrafficSpecOnline?.value ?? []).includes(o.value)),
+    ]),
+    legendAboveMeter:
+      headerEl.children.indexOf(panel.querySelector(".network-status-meter-legend")) <
+      headerEl.children.indexOf(panel.querySelector(".network-status-meter-row")),
+    inflightInHeaderTop:
+      panel.querySelector(".network-status-header-top .network-status-inflight") !== null,
     inflightInLegend:
       panel.querySelector(".network-status-meter-legend .network-status-inflight") !== null,
     inflightInMeterRow:
@@ -1478,6 +1512,35 @@ async function stepMountedControl() {
       .map((el) => el.textContent),
   };
 
+  // Enabling Local in the unified top chooser immediately reveals Local bricks on the chart
+  // and updates rolling summary counts + Event Log categories together.
+  legendFilterHandlers?.onChange("meter-traffic", "local");
+  await settle();
+  const meterTrafficSpecLocalOn = drawnFilterSpecs.get("meter-traffic");
+  const legendAfterEnableLocal = {
+    localPressed: String((meterTrafficSpecLocalOn?.value ?? []).includes("local")),
+    summary: panel.querySelector(".network-status-legend-summary")?.textContent,
+    wideLiveTickCounts: {
+      local: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-local",
+      ).length,
+      gitSync: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-git-sync",
+      ).length,
+      api: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-api",
+      ).length,
+      error: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-error",
+      ).length,
+    },
+    wideLiveOrder: panel
+      .querySelectorAll(".network-status-meter-wide .nav-network-bar-live .nav-network-tick")
+      .map((el) => el.dataset.cat ?? null),
+  };
+  legendFilterHandlers?.onChange("meter-traffic", "local");
+  await settle();
+
   // Switch to GitHub API tab and verify summary rendered with latency color classes.
   const ghTab = panel.querySelectorAll(".tab-btn").find((b) => b.dataset.healthTab === "github");
   ghTab.click();
@@ -1506,7 +1569,7 @@ async function stepMountedControl() {
   // Toggle Work offline via filterControls handler and inspect offline visual shift.
   liveNowMs += 2000;
   const refreshesBeforeOffline = minibrowserEvents.filter((e) => e.action === "refresh").length;
-  boundFilterHandlers.onToggle("work-offline", true);
+  offlineFilterHandlers.onToggle("work-offline", true);
   await settle();
   const refreshesAfterOffline = minibrowserEvents.filter((e) => e.action === "refresh").length;
 
@@ -1529,16 +1592,23 @@ async function stepMountedControl() {
   await settle();
   const refreshesAfterReopen = minibrowserEvents.filter((e) => e.action === "refresh").length;
 
+  const meterTrafficSpecOffline = drawnFilterSpecs.get("meter-traffic");
+  const apiOptOffline = (meterTrafficSpecOffline?.options ?? []).find((o) => o.value === "api");
+  const gitSyncOptOffline = (meterTrafficSpecOffline?.options ?? []).find(
+    (o) => o.value === "git_sync",
+  );
   const legendOffline = {
     headerMeterOffline: button.querySelector(".nav-network-meter")?.dataset.offline,
     buttonManualOffline: button.dataset.manualOffline,
     badgeManualOffline: panel.querySelector(".network-status-badge")?.dataset.manualOffline,
     badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
     legendOfflineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
-    apiPaused: panel.querySelector('[data-legend="api"]')?.dataset.paused,
-    gitSyncPaused: panel.querySelector('[data-legend="git_sync"]')?.dataset.paused,
-    apiTip: panel.querySelector('[data-legend="api"]')?.dataset.tipText,
-    gitSyncTip: panel.querySelector('[data-legend="git_sync"]')?.dataset.tipText,
+    apiPaused: String(Boolean(apiOptOffline?.className?.includes("network-status-legend-paused"))),
+    gitSyncPaused: String(
+      Boolean(gitSyncOptOffline?.className?.includes("network-status-legend-paused")),
+    ),
+    apiTip: apiOptOffline?.tip,
+    gitSyncTip: gitSyncOptOffline?.tip,
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
@@ -1579,6 +1649,7 @@ async function stepMountedControl() {
       statusGroupChildren,
     },
     legendOnline,
+    legendAfterEnableLocal,
     legendOffline,
     githubHasTotals:
       githubSummaryText.includes("Requests12") &&

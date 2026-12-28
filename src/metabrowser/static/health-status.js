@@ -86,6 +86,10 @@
   const HANDOFF_DURATION_MS = ACTIVITY_METER_CONFIG.handoffDurationMs;
   const CONVEYOR_MAX_SLOTS = 64;
   const PENDING_PROVIDERS_KEY = Symbol.for("metabrowser.pendingHealthProviders");
+  /** @type {ReadonlyArray<TrafficFilterCategory>} */
+  const ALL_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync", "local"]);
+  /** @type {ReadonlyArray<TrafficFilterCategory>} */
+  const REMOTE_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync"]);
 
   /**
    * @typedef {"online" | "degraded" | "offline" | "disconnected"} HealthLevel
@@ -317,6 +321,7 @@
    * @typedef {{
    *   doc?: Document,
    *   win?: Window,
+   *   button?: HTMLElement | null,
    *   monitor?: ReturnType<typeof createHealthMonitor>,
    *   monitorDeps?: HealthMonitorDeps,
    *   fetch?: typeof fetch,
@@ -863,6 +868,90 @@
   }
 
   /**
+   * Normalize a list of traffic filter categories into canonical order, never empty.
+   *
+   * @param {ReadonlyArray<string> | null | undefined} categories
+   * @param {ReadonlyArray<TrafficFilterCategory>} [fallback]
+   * @returns {ReadonlyArray<TrafficFilterCategory>}
+   */
+  function normalizeMeterCategories(categories, fallback = REMOTE_TRAFFIC_CATEGORIES) {
+    if (!Array.isArray(categories)) {
+      return [...fallback];
+    }
+    const set = new Set(categories);
+    const ordered = ALL_TRAFFIC_CATEGORIES.filter((cat) => set.has(cat));
+    return ordered.length > 0 ? ordered : [...fallback];
+  }
+
+  /**
+   * Toggle one traffic category in *categories*, never allowing 0 active categories.
+   *
+   * @param {ReadonlyArray<TrafficFilterCategory>} categories
+   * @param {TrafficFilterCategory} target
+   * @returns {ReadonlyArray<TrafficFilterCategory>}
+   */
+  function toggleMeterCategory(categories, target) {
+    const current = normalizeMeterCategories(categories);
+    if (current.includes(target)) {
+      if (current.length <= 1) {
+        return current;
+      }
+      return current.filter((cat) => cat !== target);
+    }
+    return normalizeMeterCategories([...current, target], current);
+  }
+
+  /**
+   * Filter one `ScaledActivityBar` to the enabled *categories*. Errors always remain
+   * visible so failures are never hidden by category toggles; byte-only local buckets
+   * render only when `"local"` is enabled.
+   *
+   * @param {ScaledActivityBar} entry
+   * @param {ReadonlyArray<TrafficFilterCategory> | null | undefined} categories
+   * @returns {ScaledActivityBar}
+   */
+  function filterActivityBar(entry, categories) {
+    if (!Array.isArray(categories) || entry.kind === "idle") {
+      return entry;
+    }
+    const allowApi = categories.includes("api");
+    const allowGitSync = categories.includes("git_sync");
+    const allowLocal = categories.includes("local");
+    if (allowApi && allowGitSync && allowLocal) {
+      return entry;
+    }
+    const apiOk = allowApi ? entry.apiOk : 0;
+    const gitSyncOk = allowGitSync ? entry.gitSyncOk : 0;
+    const localCount = allowLocal ? entry.localCount : 0;
+    const errorCount = entry.errorCount;
+    const totalOps = apiOk + gitSyncOk + localCount + errorCount;
+    const hasVisibleBytes = allowLocal && entry.bytes > 0;
+    if (totalOps === 0 && !hasVisibleBytes) {
+      return IDLE_BAR;
+    }
+    /** @type {ActivityBarKind} */
+    const kind =
+      errorCount > 0 ? "error" : apiOk > 0 ? "api" : gitSyncOk > 0 ? "git_sync" : "local";
+    const shares = Object.freeze({
+      local: totalOps > 0 ? Number((localCount / totalOps).toFixed(4)) : hasVisibleBytes ? 1 : 0,
+      gitSync: totalOps > 0 ? Number((gitSyncOk / totalOps).toFixed(4)) : 0,
+      api: totalOps > 0 ? Number((apiOk / totalOps).toFixed(4)) : 0,
+      error: totalOps > 0 ? Number((errorCount / totalOps).toFixed(4)) : 0,
+    });
+    const units = totalOps > 0 ? totalOps : 1;
+    return Object.freeze({
+      ...entry,
+      kind,
+      height: Math.min(1, Number((units / POPOVER_MAX_DISCRETE_TICKS).toFixed(3))),
+      localCount,
+      gitSyncOk,
+      apiOk,
+      errorCount,
+      shares,
+    });
+  }
+
+  /**
    * Plan additive fixed-height request bricks (`brickHeightPx`, separated by `gapPx`) for
    * one scaled activity bar.
    *
@@ -1086,7 +1175,7 @@
       }
     }
     /** @type {ReadonlyArray<ActivityBrickCategory>} */
-    const appendOrder = ["local", "git_sync", "api", "error"];
+    const appendOrder = ["git_sync", "api", "error", "local"];
     for (const cat of appendOrder) {
       while (kept[cat] < target[cat]) {
         next.push(cat);
@@ -1189,12 +1278,17 @@
    *   rateWindowSeconds?: number,
    *   windowSeconds?: number,
    *   formatSize?: (bytes: number) => string,
+   *   categories?: ReadonlyArray<TrafficFilterCategory> | null,
    * }} [options]
    * @returns {ActivitySummaryModel}
    */
   function formatActivitySummary(buckets, options = {}) {
     const offline = options.offline === true;
     const formatSize = options.formatSize ?? defaultFormatBytes;
+    const categories = Array.isArray(options.categories) ? options.categories : null;
+    const allowApi = categories === null || categories.includes("api");
+    const allowGitSync = categories === null || categories.includes("git_sync");
+    const allowLocal = categories === null || categories.includes("local");
     const intervals = resolveActivityIntervals({
       bucket_s: options.bucketSeconds,
       rate_window_s: options.rateWindowSeconds,
@@ -1213,10 +1307,16 @@
       if (!Array.isArray(bucket)) {
         continue;
       }
-      totalApi += nonNegative(bucket[0]);
-      totalGitSync += nonNegative(bucket[1]);
+      if (allowApi) {
+        totalApi += nonNegative(bucket[0]);
+      }
+      if (allowGitSync) {
+        totalGitSync += nonNegative(bucket[1]);
+      }
       totalErr += nonNegative(bucket[2]);
-      totalLocal += nonNegative(bucket[3]);
+      if (allowLocal) {
+        totalLocal += nonNegative(bucket[3]);
+      }
       totalBytesIn += nonNegative(bucket[4]);
       totalBytesOut += nonNegative(bucket[5]);
     }
@@ -2506,21 +2606,22 @@
   }
 
   /**
-   * Build one stacked `.nav-network-bar` with Local (bottom) -> Git Sync -> API -> Errors (top).
+   * Build one stacked `.nav-network-bar` with Git Sync (bottom) -> API -> Errors -> Local (top),
+   * anchoring heavier/darker remote & error slices at the bottom and lighter gray Local on top.
    *
    * @param {Document} doc
    * @param {string} [extraClass]
    */
   function makeStackedBar(doc, extraClass = "") {
-    const segLocal = makeEl(doc, "span", "nav-network-seg nav-network-seg-local");
     const segGitSync = makeEl(doc, "span", "nav-network-seg nav-network-seg-git-sync");
     const segApi = makeEl(doc, "span", "nav-network-seg nav-network-seg-api");
     const segError = makeEl(doc, "span", "nav-network-seg nav-network-seg-error");
+    const segLocal = makeEl(doc, "span", "nav-network-seg nav-network-seg-local");
     const bar = makeEl(
       doc,
       "span",
       extraClass ? `nav-network-bar ${extraClass}` : "nav-network-bar",
-      [segLocal, segGitSync, segApi, segError],
+      [segGitSync, segApi, segError, segLocal],
     );
     bar.dataset.kind = "idle";
     bar.dataset.ticks = "idle";
@@ -2678,6 +2779,7 @@
    *   fallbackPitchPx: number,
    *   withTips: boolean,
    *   adaptiveMaxTicks: boolean,
+   *   categories: ReadonlyArray<TrafficFilterCategory> | null,
    *   tickConfig: Readonly<ActivityBarTickConfig>,
    *   lastTransform: string,
    *   lastPaintedSlot: number | null,
@@ -2706,6 +2808,7 @@
    *   withTips: boolean,
    *   showLiveSlot: boolean,
    *   adaptiveMaxTicks?: boolean,
+   *   categories?: ReadonlyArray<TrafficFilterCategory> | null,
    *   maxDiscreteTicks: number,
    *   trackHeightPx: number,
    *   sliceMode?: ActivityBarSliceMode,
@@ -2770,6 +2873,7 @@
       fallbackPitchPx: config.fallbackPitchPx,
       withTips: config.withTips,
       adaptiveMaxTicks,
+      categories: config.categories ?? null,
       tickConfig: Object.freeze({
         maxDiscreteTicks: config.maxDiscreteTicks,
         trackHeightPx: config.trackHeightPx,
@@ -2815,7 +2919,7 @@
   }
 
   /**
-   * Paint one stacked bar and its Local -> Git Sync -> API -> Errors fixed-height request
+   * Paint one stacked bar and its Git Sync -> API -> Errors -> Local fixed-height request
    * bricks (`brickHeightPx`, separated by `gapPx`). Saturated bursts fill all `cap` bricks
    * proportionally with `data-overflow="true"` rather than collapsing into a solid slab.
    *
@@ -2931,13 +3035,15 @@
     if (!rawDoc || !rawWin) {
       return null;
     }
-    const rawButton = rawDoc.getElementById("nav-network-btn");
+    const customButton = deps.button ?? null;
+    const rawButton = customButton ?? rawDoc.getElementById("nav-network-btn");
     if (!rawButton) {
       return null;
     }
     const doc = rawDoc;
     const win = rawWin;
     const button = rawButton;
+    const isolatedInstance = customButton !== null;
 
     // Remove delegated data-tip-text so app.js does not double-fire alongside our
     // pointer-only rich tooltip.
@@ -2979,6 +3085,7 @@
       fallbackPitchPx: 3,
       withTips: false,
       showLiveSlot: false,
+      categories: REMOTE_TRAFFIC_CATEGORIES,
       maxDiscreteTicks: HEADER_MAX_DISCRETE_TICKS,
       trackHeightPx: HEADER_TRACK_HEIGHT_PX,
     });
@@ -2986,7 +3093,9 @@
     // Build body-portaled popover `#network-status-panel`.
     const panel = doc.createElement("div");
     panel.className = "menu network-status-panel";
-    panel.id = "network-status-panel";
+    if (!isolatedInstance) {
+      panel.id = "network-status-panel";
+    }
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", "Network and logs");
     panel.hidden = true;
@@ -3020,13 +3129,16 @@
       }),
     ]);
     const summaryEl = makeEl(doc, "p", "network-status-summary");
+    summaryEl.hidden = true;
 
     const offlineToggleHost = makeEl(doc, "span", "network-status-offline-host");
     const statusGroup = makeEl(doc, "div", "network-status-status-group", [
       badgeSlot,
       offlineToggleHost,
     ]);
-    headerTop.append(statusGroup);
+    const inflightChip = makeEl(doc, "span", "network-status-inflight", ["Idle"]);
+    inflightChip.dataset.active = "false";
+    headerTop.append(statusGroup, inflightChip);
 
     const meterRow = makeEl(doc, "div", "network-status-meter-row");
     const wideMeter = makeEl(doc, "span", "network-status-meter-wide");
@@ -3043,57 +3155,31 @@
       withTips: true,
       showLiveSlot: true,
       adaptiveMaxTicks: true,
+      categories: REMOTE_TRAFFIC_CATEGORIES,
       maxDiscreteTicks: POPOVER_MAX_DISCRETE_TICKS,
       trackHeightPx: POPOVER_TRACK_HEIGHT_PX,
     });
     meterRow.append(wideMeter);
 
-    // Legend (4 clear bar categories: API, Git Sync, Local, Errors) + fixed-width square active/idle badge.
+    // Unified interactive top category chooser rendered through metabrowser.filterControls
+    // (API, Git Sync, Local — toggling both the popover activity chart and every Event Log
+    // tab immediately) + passive Errors indicator.
     const legendEl = makeEl(doc, "div", "network-status-meter-legend");
-    const legendItems = makeEl(doc, "div", "network-status-legend-items");
-    /**
-     * @param {string} key
-     * @param {string} swatchClass
-     * @param {string} labelText
-     * @param {string} tipText
-     */
-    const makeLegendItem = (key, swatchClass, labelText, tipText) => {
-      const swatch = makeEl(doc, "span", `network-status-swatch ${swatchClass}`);
-      swatch.setAttribute("aria-hidden", "true");
-      const label = makeEl(doc, "span", "network-status-legend-label", [labelText]);
-      const item = makeEl(doc, "span", "network-status-legend-item", [swatch, label]);
-      item.dataset.legend = key;
-      item.dataset.tipText = tipText;
-      return { item, swatch, label };
-    };
-    const apiLegend = makeLegendItem(
-      "api",
-      "network-status-swatch-api",
-      "API",
-      "Remote forge and service API calls",
-    );
-    const gitSyncLegend = makeLegendItem(
-      "git_sync",
-      "network-status-swatch-git-sync",
-      "Git Sync",
-      "Remote Git fetch, clone, ls-remote, and push",
-    );
-    const localLegend = makeLegendItem(
-      "local",
-      "network-status-swatch-local",
-      "Local",
-      "Local server requests and on-machine work",
-    );
-    const errorLegend = makeLegendItem(
-      "error",
-      "network-status-swatch-error",
-      "Errors",
-      "Failed or timed-out operations",
-    );
-    legendItems.append(apiLegend.item, gitSyncLegend.item, localLegend.item, errorLegend.item);
-    const inflightChip = makeEl(doc, "span", "network-status-inflight", ["Idle"]);
-    inflightChip.dataset.active = "false";
-    legendEl.append(legendItems, inflightChip);
+    const legendChipsHost = makeEl(doc, "span", "network-status-legend-chips-host");
+    const errorSwatch = makeEl(doc, "span", "network-status-swatch network-status-swatch-error");
+    errorSwatch.setAttribute("aria-hidden", "true");
+    const errorLabel = makeEl(doc, "span", "network-status-legend-label", ["Errors"]);
+    const errorLegendItem = makeEl(doc, "span", "network-status-legend-item", [
+      errorSwatch,
+      errorLabel,
+    ]);
+    errorLegendItem.dataset.legend = "error";
+    errorLegendItem.dataset.tipText = "Failed or timed-out operations (always shown)";
+    const legendItems = makeEl(doc, "div", "network-status-legend-items", [
+      legendChipsHost,
+      errorLegendItem,
+    ]);
+    legendEl.append(legendItems);
 
     // Live speed (ACTIVITY_RATE_WINDOW_S, colored) + muted rolling totals (ACTIVITY_WINDOW_S)
     // + hover details — each numeric cell reserves a fixed inline width with tabular numerals
@@ -3128,7 +3214,7 @@
     const subsystemsEl = makeEl(doc, "div", "network-status-subsystems");
     subsystemsEl.hidden = true;
 
-    header.append(headerTop, summaryEl, meterRow, legendEl, totalsEl, subsystemsEl);
+    header.append(headerTop, summaryEl, legendEl, meterRow, totalsEl, subsystemsEl);
 
     // ── Sticky Sub-Tab Bar ───────────────────────────────────────────────────────
     const githubActive =
@@ -3212,9 +3298,167 @@
     /** @type {PopoverTab} */
     let activeTab = "timeline";
     /** @type {ReadonlyArray<TrafficFilterCategory>} */
-    let liveCategories = ["api", "git_sync"];
+    let liveCategories = [...REMOTE_TRAFFIC_CATEGORIES];
     /** @type {"network" | "all"} */
     let liveFilter = "network";
+    let lastLegendOffline = false;
+    let lastLegendStateKey = "";
+
+    /**
+     * Render the unified top category chooser through `metabrowser.filterControls` so it
+     * belongs to the shell's single toggle-chip family (focus preservation, ARIA, styling).
+     *
+     * @param {boolean} offline
+     * @param {boolean} [force]
+     */
+    function paintLegendChips(offline, force = false) {
+      const stateKey = `${offline ? "1" : "0"}:${liveCategories.join(",")}`;
+      if (!force && stateKey === lastLegendStateKey) {
+        return;
+      }
+      lastLegendOffline = offline;
+      lastLegendStateKey = stateKey;
+      const chipOptions = [
+        {
+          value: "api",
+          label: "API",
+          className: `event-log-traffic-chip event-log-traffic-chip-api${offline ? " network-status-legend-paused" : ""}`,
+          tip: offline
+            ? "Remote API calls (paused while offline)"
+            : "Remote forge and service API calls",
+        },
+        {
+          value: "git_sync",
+          label: "Git Sync",
+          className: `event-log-traffic-chip event-log-traffic-chip-git-sync${offline ? " network-status-legend-paused" : ""}`,
+          tip: offline
+            ? "Remote Git sync (paused while offline)"
+            : "Remote Git fetch, clone, ls-remote, and push",
+        },
+        {
+          value: "local",
+          label: "Local",
+          className: "event-log-traffic-chip event-log-traffic-chip-local",
+          tip: offline
+            ? "Local server requests and on-machine work (active while offline)"
+            : "Local server requests and on-machine work",
+        },
+      ];
+      const controls = mb?.filterControls;
+      if (controls && typeof controls.groupHtml === "function") {
+        const restore = controls.keepFocus(legendChipsHost);
+        legendChipsHost.innerHTML = controls.groupHtml({
+          key: "meter-traffic",
+          select: "many",
+          layout: "wrap",
+          label: "Activity categories",
+          className: "network-status-legend-chips event-log-traffic-chips",
+          options: chipOptions,
+          value: [...liveCategories],
+        });
+        for (const node of legendChipsHost.querySelectorAll(".chip")) {
+          const chipEl = /** @type {HTMLElement} */ (node);
+          const val = chipEl.dataset?.chipValue ?? chipEl.getAttribute?.("data-chip-value") ?? "";
+          if (val) {
+            chipEl.dataset.legend = val;
+            chipEl.dataset.traffic = val;
+            if (val === "api" || val === "git_sync") {
+              chipEl.dataset.paused = offline ? "true" : "false";
+            }
+          }
+        }
+        restore();
+      } else {
+        const fallbackNodes = chipOptions.map((opt) => {
+          const btn = /** @type {HTMLButtonElement} */ (
+            makeEl(doc, "button", `chip ${opt.className}`, [opt.label])
+          );
+          btn.type = "button";
+          btn.dataset.chipKey = "meter-traffic";
+          btn.dataset.chipValue = opt.value;
+          btn.dataset.legend = opt.value;
+          btn.dataset.traffic = opt.value;
+          btn.dataset.tipText = opt.tip;
+          btn.dataset.active = liveCategories.includes(
+            /** @type {TrafficFilterCategory} */ (opt.value),
+          )
+            ? "true"
+            : "false";
+          if (opt.value === "api" || opt.value === "git_sync") {
+            btn.dataset.paused = offline ? "true" : "false";
+          }
+          btn.addEventListener("click", () => {
+            applyLiveCategories(
+              toggleMeterCategory(liveCategories, /** @type {TrafficFilterCategory} */ (opt.value)),
+            );
+          });
+          return btn;
+        });
+        legendChipsHost.replaceChildren(...fallbackNodes);
+      }
+    }
+
+    /**
+     * Update the unified category selection across the popover top chooser, activity chart,
+     * rolling summary line, and mounted Event Log minibrowser simultaneously.
+     *
+     * @param {ReadonlyArray<TrafficFilterCategory>} nextCategories
+     */
+    function applyLiveCategories(nextCategories) {
+      const normalized = normalizeMeterCategories(nextCategories, liveCategories);
+      const changed =
+        normalized.length !== liveCategories.length ||
+        normalized.some((value, idx) => value !== liveCategories[idx]);
+      liveCategories = normalized;
+      liveFilter =
+        liveCategories.includes("api") &&
+        liveCategories.includes("git_sync") &&
+        liveCategories.includes("local")
+          ? "all"
+          : "network";
+      wideMeterView.categories = liveCategories;
+      paintLegendChips(lastLegendOffline, true);
+      if (!changed) {
+        return;
+      }
+      const snap = monitor.snapshot();
+      const isOffline =
+        snap.manualOffline || snap.level === "offline" || snap.level === "disconnected";
+      const settingsMeter = asRecord(win.METABROWSER_SETTINGS).ACTIVITY_METER;
+      const settingsMeterObj =
+        settingsMeter && typeof settingsMeter === "object"
+          ? /** @type {Record<string, unknown>} */ (settingsMeter)
+          : null;
+      const intervals = resolveActivityIntervals(snap.serverHealth?.activity, settingsMeterObj);
+      paintLegendSummary(
+        formatActivitySummary(snap.buckets, {
+          offline: isOffline,
+          bucketSeconds: intervals.bucketSeconds,
+          rateWindowSeconds: intervals.rateWindowSeconds,
+          windowSeconds: intervals.totalWindowSeconds,
+          formatSize,
+          categories: liveCategories,
+        }),
+      );
+      if (!panel.hidden) {
+        renderConveyorMeter(wideMeterView, conveyor.sample(), true);
+      }
+      minibrowser?.setCategories?.(liveCategories);
+    }
+
+    const unbindLegendChips = mb?.filterControls
+      ? mb.filterControls.bind(legendChipsHost, {
+          onChange(key, value) {
+            if (
+              key === "meter-traffic" &&
+              (value === "api" || value === "git_sync" || value === "local")
+            ) {
+              applyLiveCategories(toggleMeterCategory(liveCategories, value));
+            }
+          },
+        })
+      : null;
+    paintLegendChips(false, true);
     /** @type {LiveMinibrowserHandle | null} */
     let minibrowser = null;
     /** @type {Promise<EventLogPluginExports> | null} */
@@ -3434,12 +3678,12 @@
           filter: liveFilter,
           limit: 40,
           compact: true,
-          showFilterToggle: true,
+          showFilterToggle: false,
           onViewChange(nextView) {
             syncTabSelection(nextView);
           },
           onCategoriesChange(nextCategories) {
-            liveCategories = nextCategories;
+            applyLiveCategories(nextCategories);
           },
           onFilterChange(nextFilter) {
             liveFilter = nextFilter;
@@ -3610,7 +3854,10 @@
         return;
       }
 
-      const historyEntries = frame.history(meter.visibleHistoryCount);
+      const historyEntries = frame
+        .history(meter.visibleHistoryCount)
+        .map((entry) => filterActivityBar(entry, meter.categories));
+      const liveEntry = filterActivityBar(frame.live, meter.categories);
       if (meter.adaptiveMaxTicks) {
         let peakOps = 0;
         const consider = (/** @type {ScaledActivityBar | undefined} */ item) => {
@@ -3630,7 +3877,7 @@
           consider(entry);
         }
         if (meter.showLiveSlot) {
-          consider(frame.live);
+          consider(liveEntry);
         }
         const currentCap = meter.tickConfig.maxDiscreteTicks ?? POPOVER_MAX_DISCRETE_TICKS;
         const nextCap = computePopoverStackCapacity(currentCap, peakOps);
@@ -3729,7 +3976,6 @@
       }
 
       if (meter.showLiveSlot && meter.liveBar) {
-        const liveEntry = frame.live;
         const nextLivePlan = planActivityBarTicks(liveEntry, meter.tickConfig);
         if (slotChanged) {
           meter.liveBrickOrder = [];
@@ -3887,17 +4133,7 @@
         refreshing: snap.refreshing,
       });
 
-      apiLegend.item.dataset.paused = offlineFlag;
-      apiLegend.item.dataset.tipText = isOffline
-        ? "Remote API calls (paused while offline)"
-        : "Remote forge and service API calls";
-      gitSyncLegend.item.dataset.paused = offlineFlag;
-      gitSyncLegend.item.dataset.tipText = isOffline
-        ? "Remote Git sync (paused while offline)"
-        : "Remote Git fetch, clone, ls-remote, and push";
-      localLegend.item.dataset.tipText = isOffline
-        ? "Local server requests and on-machine work (active while offline)"
-        : "Local server requests and on-machine work";
+      paintLegendChips(isOffline);
       paintLegendSummary(
         formatActivitySummary(snap.buckets, {
           offline: isOffline,
@@ -3905,6 +4141,7 @@
           rateWindowSeconds: intervals.rateWindowSeconds,
           windowSeconds: intervals.totalWindowSeconds,
           formatSize,
+          categories: liveCategories,
         }),
       );
 
@@ -3912,6 +4149,7 @@
       badge.dataset.manualOffline = manualFlag;
       badgeText.textContent = snap.label;
       summaryEl.textContent = snap.summary;
+      summaryEl.hidden = snap.level === "online";
       paintOfflineToggle(snap.manualOffline);
 
       const totalActive = snap.inFlight.api + snap.inFlight.gitSync + snap.inFlight.local;
@@ -4221,7 +4459,7 @@
             markFullTab(nextView);
           },
           onCategoriesChange(nextCategories) {
-            liveCategories = nextCategories;
+            applyLiveCategories(nextCategories);
           },
           onFilterChange(nextFilter) {
             liveFilter = nextFilter;
@@ -4372,6 +4610,7 @@
       resetMeterHandoff(wideMeterView);
       conveyor.dispose();
       unsubscribe();
+      unbindLegendChips?.();
       unbindOfflineToggle?.();
       dismissal?.dispose();
       minibrowser?.dispose();
@@ -4398,7 +4637,9 @@
       panel,
       dispose,
     });
-    hostBag().MetabrowserNetworkStatus = controller;
+    if (!isolatedInstance) {
+      hostBag().MetabrowserNetworkStatus = controller;
+    }
     return controller;
   }
 
@@ -4409,6 +4650,7 @@
     resolveActivityBarSliceMode,
     describeHealth,
     scaleActivityBars,
+    filterActivityBar,
     planActivityBarTicks,
     computePopoverStackCapacity,
     reconcileLiveBrickOrder,

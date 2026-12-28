@@ -74,45 +74,9 @@
   color: var(--text);
 }
 
-/* Compact multi-select traffic category chips whose dots match the MenuMeters bar colors. */
-.chip.event-log-traffic-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.chip.event-log-traffic-chip::before {
-  content: "";
-  display: inline-block;
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-pill);
-  background: var(--muted);
-}
-
-.chip.event-log-traffic-chip-api::before {
-  background: var(--meter-api);
-}
-
-.chip.event-log-traffic-chip-git-sync::before {
-  background: var(--meter-git-sync);
-}
-
-.chip.event-log-traffic-chip-local::before {
-  background: var(--meter-local);
-}
-
-.network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
-  background: var(--meter-offline-local);
-}
-
-@media (forced-colors: active) {
-  .chip.event-log-traffic-chip::before,
-  .network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
-    background: CanvasText;
-  }
-}
+/* Traffic category chips (`.chip.event-log-traffic-chip*`) are styled once in the shell
+   stylesheet (`src/metabrowser/static/styles.css`) so the popover top chooser and the
+   Full Logs overlay share identical square swatches before this plugin lazy-loads. */
 
 .event-log-filters {
   display: flex;
@@ -166,8 +130,9 @@
 
 /* Give compact Cloud Status popover rows clean vertical breathing room so row divider
    lines never touch colored `.event-log-kind` chips, while wide full-page Event Log
-   rows remain pinned to `--ui-row-height`. */
-.network-status-event-log .event-log-row-head {
+   rows remain pinned to `--ui-row-height`. Zero-specificity `:where(...)` keeps the
+   narrow `@container (max-width: 560px)` `6px 4px` padding active inside the popover. */
+:where(.network-status-event-log) .event-log-row-head {
   padding: 4px 4px;
 }
 
