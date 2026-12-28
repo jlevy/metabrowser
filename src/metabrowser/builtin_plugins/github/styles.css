@@ -978,6 +978,7 @@
   padding: var(--pane-header-padding-y) 0;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 .github-pull-hunk-line {
   min-height: 1lh;
@@ -3785,6 +3786,9 @@
   margin-top: 4px;
 }
 
+/* Commit-message prose stays in the chrome sans face, matching .git-commit-body-plain
+   on /commit/<sha> (docs/design-system.md, "Faces: Chrome Is Sans, Content Is Mono"),
+   so the <pre> preserves authored line breaks without falling back to raw UA monospace. */
 .github-commit-body-pre {
   margin: 0;
   padding: 8px 10px;
@@ -3792,6 +3796,9 @@
   border-radius: var(--radius-tag);
   background: var(--sidebar-bg);
   color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--body-font-size);
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
 }

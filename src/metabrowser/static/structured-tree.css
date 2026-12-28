@@ -24,6 +24,7 @@
 .structured-tree {
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   color: var(--text);
   background: var(--bg);
   height: 100%;
@@ -137,6 +138,7 @@
    its text (docs/design-system.md, "Type Scale"). */
 .tok-meta {
   font-family: var(--font-sans);
+  font-size-adjust: none;
   color: var(--muted);
 }
 

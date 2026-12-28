@@ -325,7 +325,13 @@
                                    size as ui-small; the caps treatment
                                    is the distinction
        --mono-block-font-size =ui-small  mono blocks in chrome contexts
-                                   (source views, logs, raw JSON)
+                                   (source views, diffs, logs, raw JSON),
+                                   optically scaled via --mono-block-scale
+                                   and --mono-block-font-size-adjust
+       --inline-code-font-size     inline monospace anywhere in prose or
+                                   chrome (--inline-code-scale of parent 1ex)
+       --code-block-font-size      prose-embedded monospace blocks
+                                   (--code-block-scale of parent 1ex)
        --micro-font-size     10px  deliberately-minimized marks: a chip's
                                    count badge, and the dot between a
                                    stack's badges
@@ -345,15 +351,16 @@
      appears (docs/design-system.md, "Branch Chips"). A short commit ID is
      its line's size (--font-sans-ex-height, "Short Commit IDs").
 
-     Document (rendered prose) sizes — ONE token, deliberately:
+     Document (rendered prose) sizes — ONE proportional base token:
        --document-body-font-size         prose (one step above chrome body)
-     Everything else inside a rendered document (secondary text, table
-     cells, captions, footnotes, code at every tier) is KPress's ramp,
-     derived from this one value through --kpress-host-font-size-base below.
-     Do not add a host token to restate a ratio KPress already owns: each
-     such token collapses a graded family onto one size, and the bridge rule
-     further down records what that cost. Chrome-context mono is a separate
-     concern and uses --mono-block-font-size above. */
+     Proportional sizes inside a rendered document (secondary text, table
+     cells, captions, footnotes, headings) stay on KPress's ramp, derived from
+     this one value through --kpress-host-font-size-base below. Monospace
+     inline runs (--inline-code-scale) and prose blocks (--code-block-scale)
+     scale optically from their enclosing element's 1ex via font-size-adjust so
+     every monospace role agrees across font sets and reading faces.
+     Chrome-context mono uses --mono-block-font-size and
+     --mono-block-font-size-adjust above. */
   --body-font-size: 14px;
   --nav-font-size: 13px;
   --ui-small-font-size: 12px;
@@ -398,6 +405,16 @@
   --document-body-font-size: 15px;
   --kpress-host-font-size-base: var(--document-body-font-size);
   --mono-block-font-size: var(--ui-small-font-size);
+  /* Standalone chrome monospace blocks keep nominal 12px for row virtualization
+     and 18px line rhythm, while adjusting optical x-height to 0.92x of 14px
+     --body-font-size sans across every font set and monospace face. Verified in
+     HeadlessChrome 159 and macOS 26.5 WKWebView (0.52164 Clean, 0.56457 System). */
+  --mono-block-scale: 0.92;
+  --mono-block-font-size-adjust: calc(
+    var(--font-sans-ex-height) *
+    var(--mono-block-scale) *
+    (14 / 12)
+  );
 
   /* Reading width, in CHARACTERS. The menu's "Max text width" sets this; the
      pre-paint boot script (server.py) seeds it from the cookie so the column
@@ -6032,6 +6049,7 @@ a.tab-btn {
   padding: 0 var(--badge-padding-inline);
   border-radius: var(--radius-chrome);
   font-family: var(--font-sans);
+  font-size-adjust: none;
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-bold);
   line-height: var(--badge-height);
@@ -6810,6 +6828,7 @@ code.hljs {
 .code-block code {
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   line-height: 1.5;
 }
 /* Full-file source views use the wrapper's document-scale padding. */
@@ -6974,6 +6993,7 @@ pre.code-block.metabrowser-source-lines > code {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   line-height: var(--mb-source-line-height, 1.5);
   text-align: right;
   white-space: pre;
@@ -7111,17 +7131,22 @@ pre.metabrowser-source-lines.source-excerpt > code {
   max-width: var(--doc-measure);
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
-/* Inline monospace stays slightly smaller to compensate for its fixed-width glyphs.
-   WebKit and Chrome on macOS (2026-12-01) measured six representative inline
-   samples across the standard font sets. The reader chose this scale after
-   comparing the rendered heading, prose, and table samples. */
+/* Monospace inside prose and chrome stays optically proportional to its
+   enclosing text's x-height, independent of the active monospace or prose face.
+   Inline monospace runs sit at 0.92x enclosing 1ex (WebKit and Chrome on macOS,
+   2026-12-01); prose-embedded code blocks sit one quiet step below at 0.86x
+   enclosing 1ex, matching standalone 12px chrome blocks (0.92x of 14px chrome)
+   within 0.02px on commit pages (Chrome 159, 2026-12-28). */
 :root {
   --inline-code-scale: 0.92;
   --inline-code-font-size: calc(1em * var(--inline-code-scale));
+  --code-block-scale: 0.86;
+  --code-block-font-size: calc(1em * var(--code-block-scale));
 }
 
-/* In font-size, ex reads the parent's x-height. The ratio converts the optical
-   target to a font size and adjusts the monospace face to the same target. */
+/* In font-size, ex reads the parent's x-height. The normalization ratio converts
+   each optical target to a font size and adjusts the monospace face to the same
+   ratio, so the ratio cancels out: used_ex = 1ex * scale. */
 @supports (font-size-adjust: 0.5) {
   :root {
     --inline-code-x-height-ratio: 0.5;
@@ -7130,23 +7155,62 @@ pre.metabrowser-source-lines.source-excerpt > code {
       var(--inline-code-scale) /
       var(--inline-code-x-height-ratio)
     );
+    --code-block-font-size: calc(1ex * var(--code-block-scale) / var(--inline-code-x-height-ratio));
   }
 }
 
-/* Documents, messages, rendered diffs, and fallback Markdown share the
-   inline role. Code under pre uses the code block's typography. */
-:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
+/* Role 1 — Universal inline monospace: documents, messages, rendered diffs,
+   tooltips, fallback Markdown, chrome notices, Event Log Details, and dialogs.
+   Code inside <pre> takes Role 2 or Role 3; .git-commit-sha takes Role 4. */
+code:not(pre *):not(.git-commit-sha) {
+  font-family: var(--font-mono);
   font-size: var(--inline-code-font-size, inherit);
   font-size-adjust: var(--inline-code-x-height-ratio, none);
+}
+.kpress :is(kbd:not(.kbd), samp):not(pre *),
+:root .kpress-tooltip :is(code, kbd:not(.kbd), samp):not(pre *) {
+  font-size: var(--inline-code-font-size, inherit);
+  font-size-adjust: var(--inline-code-x-height-ratio, none);
+}
+
+/* Prose inline code keeps its tinted box; chrome inline code stays unboxed. */
+:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
   /* Keep the typographic baseline and center the background on the capital
      letters. WebKit and Chrome showed the symmetric box about 1px low. */
   padding-block: 0.15em 0.05em;
 }
 
-/* A KPress document carries md-body as well as the host class. Scope the
-   fallback away from those documents so KPress owns the code block styles. */
-.md-body:not(.metabrowser-kpress-host) code {
+/* Role 2 — Prose-embedded monospace blocks: <pre> reads enclosing prose's 1ex
+   and <pre><code> inherits so 1ex never compounds and KPress's (0,1,1) code
+   rules cannot override the block scale. Excludes .code-block (frontmatter
+   source excerpts, Role 3). */
+:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block),
+:root .kpress-tooltip pre {
   font-family: var(--font-mono);
+  font-size: var(--code-block-font-size, inherit);
+  font-size-adjust: var(--inline-code-x-height-ratio, none);
+}
+:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block) code,
+:root .kpress-tooltip pre code {
+  font-family: inherit;
+  font-size: inherit;
+  font-size-adjust: inherit;
+}
+
+/* Trusted KPress emits bare <pre><code> for 4-space indented code blocks without
+   .kpress-code; give them the same surface frame as fenced .kpress-code blocks. */
+.kpress-prose pre:not(.kpress-code):not(.code-block) {
+  background: var(--kpress-doc-surface-bg);
+  border: 1px solid var(--kpress-code-border);
+  border-radius: var(--kpress-code-radius);
+  line-height: 1.5;
+  overflow-x: auto;
+  padding: 0.45rem 0.5rem;
+}
+
+/* A KPress document carries md-body as well as the host class. Scope the
+   fallback away from those documents so KPress owns the code block chrome. */
+.md-body:not(.metabrowser-kpress-host) code {
   background: var(--code-bg);
   padding: 2px 4px;
   border-radius: var(--radius-document);
@@ -7159,7 +7223,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
   margin: 0.5em 0;
 }
 .md-body:not(.metabrowser-kpress-host) pre code {
-  font-size: var(--mono-block-font-size);
   background: none;
   padding: 0;
 }
@@ -7471,6 +7534,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .data-literal {
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 /* The frontmatter ``<summary>`` reads as a one-row thead: same fill,
@@ -8457,10 +8521,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .event-log-details-open {
   margin-block-start: 6px;
 }
-/* The command a person copies to open the whole log: in the code face, its own ink. */
+/* The command a person copies to open the whole log: its own ink; universal inline
+   code owns its monospace face, size, and optical x-height. */
 .event-log-details-open code {
   color: var(--text);
-  font-family: var(--font-mono);
 }
 .event-log-details-heading {
   color: var(--text);

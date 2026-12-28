@@ -287,9 +287,14 @@ timestamps stay sans and use `--tabular-numerals`.
 One stack, `--app-mono`, serves all of it: `--font-mono` and KPress’s
 `--kpress-host-font-mono` hook both read it, so highlighted source and the code in a
 rendered Markdown document draw in the same face.
-The face still depends on the engine: SF Mono in WebKit (Safari and the macOS app), and
-Menlo in Chromium on a Mac unless the user installed SF Mono.
-The measurement behind that order sits beside the token in `static/styles.css`.
+The platform face depends on the engine: SF Mono in WebKit (Safari and the macOS app),
+and Menlo in Chromium on a Mac unless the user installed SF Mono.
+Every monospace text rule normalizes rendered glyph height with `font-size-adjust`, so
+optical x-height against enclosing prose stays invariant across monospace faces,
+interface font sets, reading fonts, and rendering engines.
+Commit-message prose (`.git-commit-body-plain` and `.github-commit-body-pre`) stays in
+the chrome sans face, while code inside a commit body uses the monospace role.
+The measurement behind the stack order sits beside `--app-mono` in `static/styles.css`.
 
 The authoritative rule, the current list of deliberate exceptions, and the reasoning for
 each live in the `── Typography roles ──` block of `static/styles.css`, next to the
@@ -412,8 +417,9 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
-| Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, and raw JSON, at the controls’ size |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at `--inline-code-scale` of enclosing `1ex` (unboxed in chrome, tinted box in prose) |
+| Prose code blocks | `--code-block-font-size` | `<pre>` and `<pre><code>` blocks inside Markdown documents, READMEs, commit bodies, pull requests, issues, rendered diffs, KPress tooltips, and fallback `.md-body`, at `--code-block-scale` of enclosing `1ex`, with bare 4-space indented `<pre>` blocks framed like `.kpress-code` |
+| Monospace blocks | `--mono-block-font-size` | Standalone chrome monospace blocks — Source, Diff code lines (`.diff-line`, `.diff-split-side`), review hunks, Structured Tree, Data Table `.data-literal`, Event Log rows/facts/attributes/tables, Agent Log headers/raw payloads, and Binary bytes — at nominal `--ui-small-font-size` with `--mono-block-font-size-adjust` (`--mono-block-scale` of `--body-font-size` sans `1ex`). Diff hunk headers (`.diff-hunk-header`) and gap fold detail (`.diff-fold-detail`) take `--mono-block-font-size` in unadjusted chrome sans |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
 
@@ -432,31 +438,60 @@ Document (rendered prose) sizes are a single token:
   Anything a reader reads as prose takes it, a pull request’s description and comments
   as much as a README, so the same text is the same size wherever it appears.
 
-KPress derives the sizes of secondary text, table cells, captions, footnotes, and code
-blocks from `--kpress-host-font-size-base` on `:root`. Its graded families preserve the
-size differences among these contexts.
+KPress derives the proportional sizes of secondary text, table cells, captions,
+footnotes, and headings from `--kpress-host-font-size-base` on `:root`. Its graded
+families preserve the size differences among these contexts.
 The Contents label uses `--label-font-size` to match app labels.
 
-Inline code uses the shared monospace face and follows the surrounding text’s x-height,
-the height of a lowercase x. The shared `--inline-code-scale` in `static/styles.css`
-keeps fixed-width glyphs slightly smaller than the text around them.
-Code follows the size of its heading, paragraph, or table cell, including inside a link.
-The same rule applies to rendered Markdown in pull request descriptions, comparisons,
-commit bodies, and plugin prose.
+Metabrowser owns optical monospace scaling across four explicit roles using
+`font-size-adjust` so perceived glyph height stays face-independent across font sets,
+reading fonts, and rendering engines:
 
-Chrome-context monospace uses `--mono-block-font-size`. Diff row reservation uses the
-same token and line-height as the rendered rows, so deferred mounting reserves the
-height the code occupies.
+- **Inline monospace (`--inline-code-scale`):** One universal rule sizes inline `<code>`
+  (and Markdown `<kbd>`/`<samp>` inside `.kpress` and `.kpress-tooltip`) to
+  `--inline-code-scale` of the enclosing text’s x-height (`1ex`), normalized via
+  `--inline-code-x-height-ratio`. The same rule covers headings, links, paragraphs,
+  lists, table cells, footnotes, KPress tooltips, fallback `.md-body`, chrome notices,
+  Event Log Details, and dialogs.
+  Prose inline code keeps its tinted box; chrome inline code stays unboxed.
+- **Prose-embedded monospace blocks (`--code-block-scale`):** `<pre>` blocks in KPress
+  prose, fallback `.md-body`, and KPress tooltips scale to `--code-block-scale` of their
+  enclosing prose’s `1ex`, sitting one quiet step below inline code.
+  Nested `pre code` resets `font-family`, `font-size`, and `font-size-adjust` to
+  `inherit` so `1ex` never compounds.
+  Bare 4-space indented `<pre>` blocks in KPress prose receive the same surface frame as
+  fenced `.kpress-code` blocks.
+- **Standalone chrome monospace blocks (`--mono-block-font-size` and
+  `--mono-block-font-size-adjust`):** Source, Diff code lines, PR review hunks,
+  Structured Tree, Data Table `.data-literal`, Event Log rows/facts/attributes/tables,
+  Agent Log headers/raw payloads, and Binary bytes keep nominal `--ui-small-font-size`
+  so Diff row reservation and Source line-number gutters retain fixed geometry, while
+  `--mono-block-font-size-adjust` scales x-height to `--mono-block-scale` of
+  `--body-font-size` sans `1ex` — matching commit-body code blocks optically to the diff
+  lines directly beneath them.
+  Sans-serif elements nested inside monospace containers (`.file-header-badge`,
+  `.tok-meta`, `.event-log-name[data-prose="true"]`, `.table-stored-mark`) reset
+  `font-size-adjust: none`.
+- **Short commit IDs (`.git-commit-sha`):** Inherit their line’s size with
+  `font-size-adjust: var(--font-sans-ex-height)` so every ID matches the x-height of the
+  sans line around it.
+
 Browser zoom scales the whole interface.
 Diff code uses the app’s type scale even when the browser’s root font preference
 changes.
 
 Use the ramp for new size roles.
-Keep KPress’s graded sizes on its existing base-size hook.
+Keep KPress’s proportional sizes on its existing base-size hook.
 
 `test_documents_read_in_the_reading_font_and_chrome_prose_in_sans` in
-`tests/test_prose_faces_chrome.py` checks the inline size and face against the
-surrounding text and checks that code blocks keep their size roles.
+`tests/test_prose_faces_chrome.py` verifies optical x-height ratios (`±1.5%`) across all
+four font-set and reading-font combinations for inline code, fenced and 4-space indented
+prose code blocks, KPress tooltips, fallback `.md-body`, chrome notices/details/dialogs,
+standalone chrome blocks, PR commit prose, and commit-to-diff continuity.
+`test_every_monospace_rule_declares_an_optical_scale` and
+`test_no_unstyled_pre_class_omits_typography` in `tests/test_design_vocabulary.py`
+enforce statically that every `--font-mono` text rule sets an approved optical scale and
+every constructed `<pre>` maps to an explicit typography rule.
 
 `test_font_sizes_come_from_the_type_scale` in `tests/test_design_vocabulary.py` holds
 every stylesheet the app ships to this, plugins included.
@@ -500,8 +535,10 @@ Keep these roles distinct:
 - byte counts, durations, timestamps, and numeric table columns use tabular numerals;
 - the numbers of a count summary are bold, and its words regular
   ([Count Summaries Bold Their Numbers](#count-summaries-bold-their-numbers));
-- code uses monospaced text without forcing prose into a code style, and paths stay in
-  the sans navigation face.
+- code uses monospaced text with optical x-height scaling (universal inline code
+  anywhere in prose or chrome, prose code blocks, and standalone chrome blocks) without
+  forcing prose into a code style; commit-message prose stays sans while code inside a
+  commit body uses the monospace role, and paths stay in the sans navigation face.
 
 Do not shrink essential text to fit.
 Prefer truncation with an accessible full-value tooltip or allow a panel to scroll.
@@ -925,9 +962,11 @@ The app pins all sizes in px and deliberately does not scale with the browser’
 default-font-size preference.
 Standalone KPress documents preserve browser-preference scaling through a `1rem` base,
 but its embedded type system consumes the host’s px value through
-`--kpress-host-font-size-base`. Within a container-query band, every rendered font size
-and bullet offset derives from KPress’s internal base variable, so changing the browser
-root size cannot distort the embedded document’s type ratios.
+`--kpress-host-font-size-base`. Within a container-query band, every proportional font
+size and bullet offset derives from KPress’s internal base variable, while monospace
+inline and block elements derive optically from their enclosing element’s `1ex` via
+`font-size-adjust`, so changing the browser root size cannot distort the embedded
+document’s type or monospace ratios.
 The host hook lives on `:root` so body-portaled KPress overlays inherit the same scale,
 and KPress can still re-root its internal base to the print size on paper.
 KPress deliberately keeps layout lengths and container-query thresholds root-relative; a
@@ -5633,7 +5672,7 @@ These rows have a steady background while their controls appear.
 | --- | --- |
 | `.data-grid` | The table: chrome in `--font-sans` at the body size, a hairline in `--border` under each row, the header in the resting label type and on `--bg`, staying at the top of its scroll box, and `--hover-bg` under the pointer |
 | `.data-num` | A number, or a numeric column’s cell or header: right-aligned, in `--tabular-numerals`, never wrapped |
-| `.data-literal` | A literal value, a key, timestamp, hex, JSON, or `null`, in `--font-mono` at `--mono-block-font-size` |
+| `.data-literal` | A literal value, a key, timestamp, hex, JSON, or `null`, in `--font-mono` at `--mono-block-font-size` with `--mono-block-font-size-adjust` |
 | `.data-label` | The resting label type a header has, for a heading that is not a `.data-grid` header, as a Distribution group’s is |
 
 **Every value is visible, and none is mistaken for another.**

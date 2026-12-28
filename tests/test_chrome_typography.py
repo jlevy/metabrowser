@@ -20,7 +20,7 @@ from pathlib import Path
 STATIC_DIR = Path(__file__).resolve().parents[1] / "src" / "metabrowser" / "static"
 PLUGINS_DIR = STATIC_DIR.parent / "builtin_plugins"
 # Every stylesheet the app ships: a plugin's chrome is chrome.
-STYLE_FILES = (STATIC_DIR / "styles.css", *sorted(PLUGINS_DIR.glob("*/*.css")))
+STYLE_FILES = (*sorted(STATIC_DIR.glob("*.css")), *sorted(PLUGINS_DIR.glob("*/*.css")))
 SEARCH_PALETTE_JS = STATIC_DIR / "search-palette.js"
 KEYBOARD_SHORTCUTS_JS = STATIC_DIR / "keyboard-shortcuts.js"
 
@@ -32,20 +32,27 @@ MONO_DECLARATION_RE = re.compile(r"(?:^|;)\s*font(?:-family)?\s*:[^;]*--font-mon
 # regression: it is chrome, and chrome is sans.
 #
 # Rendered content — the user's own text, where character alignment carries meaning:
-#   code.hljs, .code-block code, .md-body:not(.metabrowser-kpress-host) code,
-#   .log-event-raw *
+#   code:not(pre *):not(.git-commit-sha) (universal inline code, Role 1),
+#   prose-embedded <pre> blocks (Role 2), code.hljs, .code-block code,
+#   .log-event-raw * (Role 3)
 # Named exceptions, each deliberate:
 #   .compression-badge          a 7px glyph, iconography rather than text
 #   .log-event-header           structured log values (type, timestamps), not paths
-#   .git-commit-sha             an object id, where every character is identity
+#   .git-commit-sha             an object id, where every character is identity (Role 4)
 MONO_ALLOWED_SELECTORS = frozenset(
     {
+        # Universal inline monospace across documents, tooltips, notices, Event Log
+        # Details, and dialogs (Role 1).
+        "code:not(pre *):not(.git-commit-sha)",
+        # Prose-embedded monospace blocks in KPress documents/messages, fallback
+        # .md-body, and KPress tooltips (Role 2).
+        ":is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block)",
+        ":root .kpress-tooltip pre",
         "code.hljs",
         ".code-block code",
         # A source view's line numbers sit on the code's own lines, so they take the
         # code's face and line box; any other face would drift off the lines.
         ".source-line-numbers",
-        ".md-body:not(.metabrowser-kpress-host) code",
         ".log-event-raw pre",
         ".log-event-raw code",
         # A diff's lines and its excerpts in review comments and Guided Review.
@@ -72,8 +79,6 @@ MONO_ALLOWED_SELECTORS = frozenset(
         ".event-log-fact-value",
         ".event-log-attrs",
         ".event-log-cell-start",
-        # The command a page's Details tells a person to run, which is code they copy.
-        ".event-log-details-open code",
     }
 )
 
@@ -116,13 +121,33 @@ def _rules(css: str) -> list[tuple[str, str]]:
     ]
 
 
+def _split_selectors(selectors: str) -> list[str]:
+    """Split a CSS selector list on top-level commas, preserving `:is(...)` arguments."""
+    parts: list[str] = []
+    depth = 0
+    current = ""
+    for char in selectors:
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        if depth == 0 and char == ",":
+            if stripped := " ".join(current.split()):
+                parts.append(stripped)
+            current = ""
+        else:
+            current += char
+    if stripped := " ".join(current.split()):
+        parts.append(stripped)
+    return parts
+
+
 def test_monospace_is_confined_to_content_and_named_exceptions() -> None:
     offenders = []
     for selectors, body in _rules(_read_styles()):
         if not MONO_DECLARATION_RE.search(body):
             continue
-        individual = [part.strip() for part in selectors.split(",") if part.strip()]
-        for selector in individual:
+        for selector in _split_selectors(selectors):
             if selector not in MONO_ALLOWED_SELECTORS:
                 offenders.append(selector)
     assert offenders == [], (
@@ -134,7 +159,7 @@ def test_monospace_is_confined_to_content_and_named_exceptions() -> None:
 
 def test_path_surfaces_never_declare_monospace() -> None:
     for selectors, body in _rules(_read_styles()):
-        individual = {part.strip() for part in selectors.split(",") if part.strip()}
+        individual = set(_split_selectors(selectors))
         for path_selector in PATH_SELECTORS:
             if path_selector in individual:
                 assert not MONO_DECLARATION_RE.search(body), (

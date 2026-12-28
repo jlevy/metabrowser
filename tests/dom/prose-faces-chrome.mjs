@@ -113,26 +113,140 @@ const MARK = `async (probes, waitMs, pollMs) => {
     sample.remove();
     return height;
   };
-  const scale = Number.parseFloat(
-    getComputedStyle(document.documentElement).getPropertyValue("--inline-code-scale"),
-  );
-  if (!(scale > 0 && scale < 1)) throw new Error("inline code's optical scale must be below one");
-  const codeStyle = (scope, selector, blockToken) => {
+  const rootStyle = getComputedStyle(document.documentElement);
+  const inlineScale = Number.parseFloat(rootStyle.getPropertyValue("--inline-code-scale"));
+  const blockScale = Number.parseFloat(rootStyle.getPropertyValue("--code-block-scale"));
+  const monoBlockScale = Number.parseFloat(rootStyle.getPropertyValue("--mono-block-scale"));
+  if (!(inlineScale > 0 && inlineScale < 1)) {
+    throw new Error("inline code's optical scale must be below one");
+  }
+  if (!(blockScale > 0 && blockScale < inlineScale)) {
+    throw new Error("prose code block optical scale must sit below inline code scale");
+  }
+  if (!(monoBlockScale > 0 && monoBlockScale < 1)) {
+    throw new Error("standalone chrome mono block scale must be below one");
+  }
+  const chromeBodyRef = document.createElement("span");
+  chromeBodyRef.style.cssText =
+    "position:absolute;font-family:var(--font-sans);font-size:var(--body-font-size);font-size-adjust:none";
+  document.body.append(chromeBodyRef);
+  const chromeBodyEx = xHeight(chromeBodyRef);
+  chromeBodyRef.remove();
+  const codeStyle = (scope, selector, role = "inline") => {
     const code = scope.querySelector(selector);
     if (!code) return null;
     const style = getComputedStyle(code);
-    const { fontSize, fontFamily } = style;
-    const parent = code.parentElement;
-    if (!blockToken) {
-      return { fontFamily, size: xHeight(code), expected: xHeight(parent) * scale };
+    const { fontSize, fontFamily, fontSizeAdjust, borderTopWidth, backgroundColor } = style;
+    const ex = xHeight(code);
+    if (role === "prose-block") {
+      // Both <pre> and <pre><code> measure against the enclosing prose parent of <pre>,
+      // proving exact --code-block-scale and zero 1ex compounding.
+      const pre = code.tagName === "PRE" ? code : code.closest("pre");
+      const enclosing = pre?.parentElement ?? code.parentElement;
+      const encEx = xHeight(enclosing);
+      return {
+        fontFamily,
+        fontSize: Number.parseFloat(fontSize),
+        fontSizeAdjust,
+        ex,
+        encEx,
+        expected: encEx * blockScale,
+        ratio: ex / encEx,
+        targetRatio: blockScale,
+      };
     }
-    const sample = document.createElement("span");
-    sample.style.fontSize = "var(" + blockToken + ")";
-    parent.append(sample);
-    const expected = Number.parseFloat(getComputedStyle(sample).fontSize);
-    sample.remove();
-    return { fontFamily, size: Number.parseFloat(fontSize), expected };
+    if (role === "chrome-block") {
+      return {
+        fontFamily,
+        fontSize: Number.parseFloat(fontSize),
+        fontSizeAdjust,
+        ex,
+        encEx: chromeBodyEx,
+        expected: chromeBodyEx * monoBlockScale,
+        ratio: ex / chromeBodyEx,
+        targetRatio: monoBlockScale,
+        nominalPx: 12,
+      };
+    }
+    if (role === "chrome-sans") {
+      return {
+        fontFamily,
+        fontSize: Number.parseFloat(fontSize),
+        fontSizeAdjust,
+        ex,
+        encEx: chromeBodyEx,
+        expected: chromeBodyEx,
+        ratio: ex / chromeBodyEx,
+        targetRatio: 1,
+        nominalPx: 14,
+      };
+    }
+    const parent = code.parentElement;
+    const encEx = xHeight(parent);
+    return {
+      fontFamily,
+      fontSize: Number.parseFloat(fontSize),
+      fontSizeAdjust,
+      borderTopWidth,
+      backgroundColor,
+      ex,
+      encEx,
+      expected: encEx * inlineScale,
+      ratio: ex / encEx,
+      targetRatio: inlineScale,
+    };
   };
+  const docScope = [...document.querySelectorAll(".metabrowser-markdown-document")].find(unstaged);
+  let barePreFrame = null;
+  if (docScope) {
+    const fenced = docScope.querySelector("pre.kpress-code");
+    const bare = docScope.querySelector("pre:not(.kpress-code):not(.code-block)");
+    if (fenced && bare) {
+      const f = getComputedStyle(fenced);
+      const b = getComputedStyle(bare);
+      barePreFrame = {
+        borderStyle: b.borderTopStyle,
+        borderWidth: b.borderTopWidth,
+        borderMatches: b.borderTopColor === f.borderTopColor,
+        bgMatches: b.backgroundColor === f.backgroundColor,
+        paddingMatches: b.paddingLeft === f.paddingLeft && Number.parseFloat(b.paddingLeft) > 0,
+      };
+    }
+  }
+  const tooltipScope = document.querySelector('[data-face-place="kpress-tooltip"] .kpress-tooltip');
+  const chromeMonoScope = document.querySelector('[data-face-place="chrome-mono"]');
+  const commitDiffLine = [
+    ...document.querySelectorAll("#preview-pane :is(.diff-line, .diff-split-side)"),
+  ].find(unstaged);
+  const commitBodyPre = [
+    ...document.querySelectorAll("#preview-pane .git-commit-body pre.kpress-code"),
+  ].find(unstaged);
+  const commitSha = [...document.querySelectorAll("#preview-pane .git-commit-sha")].find(unstaged);
+  const commitHunkHeader = [...document.querySelectorAll("#preview-pane .diff-hunk-header")].find(
+    unstaged,
+  );
+  const commitChecks =
+    commitDiffLine && commitBodyPre && commitSha && commitHunkHeader
+      ? {
+          diffLine: codeStyle(
+            commitDiffLine.parentElement,
+            ":is(.diff-line, .diff-split-side)",
+            "chrome-block",
+          ),
+          bodyPreEx: xHeight(commitBodyPre),
+          diffLineEx: xHeight(commitDiffLine),
+          sha: {
+            fontFamily: getComputedStyle(commitSha).fontFamily,
+            ex: xHeight(commitSha),
+            encEx: xHeight(commitSha.closest(".git-commit-revision-line")),
+          },
+          hunkHeader: {
+            fontFamily: getComputedStyle(commitHunkHeader).fontFamily,
+            fontSize: Number.parseFloat(getComputedStyle(commitHunkHeader).fontSize),
+            fontSizeAdjust: getComputedStyle(commitHunkHeader).fontSizeAdjust,
+          },
+        }
+      : null;
   return {
     html: [document.documentElement.dataset.proseFont, document.documentElement.dataset.appFont],
     stacks: {
@@ -143,6 +257,69 @@ const MARK = `async (probes, waitMs, pollMs) => {
       chrome: reference("--font-sans"),
       mono: reference("--font-mono"),
     },
+    barePreFrame,
+    tooltipChecks: tooltipScope
+      ? [
+          ["p > code", "inline", codeStyle(tooltipScope, "p > code", "inline")],
+          ["p > kbd", "inline", codeStyle(tooltipScope, "p > kbd", "inline")],
+          ["p > samp", "inline", codeStyle(tooltipScope, "p > samp", "inline")],
+          ["pre", "prose-block", codeStyle(tooltipScope, "pre", "prose-block")],
+          ["pre > code", "prose-block", codeStyle(tooltipScope, "pre > code", "prose-block")],
+        ]
+      : null,
+    chromeMonoChecks: chromeMonoScope
+      ? {
+          inline: [
+            [".notice > code", codeStyle(chromeMonoScope, ".notice > code", "inline")],
+            [
+              ".event-log-details-open > code",
+              codeStyle(chromeMonoScope, ".event-log-details-open > code", "inline"),
+            ],
+            [".modal-body > code", codeStyle(chromeMonoScope, ".modal-body > code", "inline")],
+          ],
+          blocks: [
+            [".code-block > code", codeStyle(chromeMonoScope, ".code-block > code", "chrome-block")],
+            [
+              ".source-line-numbers",
+              codeStyle(chromeMonoScope, ".source-line-numbers", "chrome-block"),
+            ],
+            [
+              ".metabrowser-diff-host .diff-line",
+              codeStyle(chromeMonoScope, ".metabrowser-diff-host .diff-line", "chrome-block"),
+            ],
+            [".data-literal", codeStyle(chromeMonoScope, ".data-literal", "chrome-block")],
+            [".structured-tree", codeStyle(chromeMonoScope, ".structured-tree", "chrome-block")],
+            [".github-pull-hunk", codeStyle(chromeMonoScope, ".github-pull-hunk", "chrome-block")],
+            [".event-log-name", codeStyle(chromeMonoScope, ".event-log-name", "chrome-block")],
+            [
+              ".event-log-fact-value",
+              codeStyle(chromeMonoScope, ".event-log-fact-value", "chrome-block"),
+            ],
+            [".event-log-attrs", codeStyle(chromeMonoScope, ".event-log-attrs", "chrome-block")],
+            [
+              ".event-log-cell-start",
+              codeStyle(chromeMonoScope, ".event-log-cell-start", "chrome-block"),
+            ],
+          ],
+          sans: [
+            [
+              ".github-commit-body-pre",
+              codeStyle(chromeMonoScope, ".github-commit-body-pre", "chrome-sans"),
+            ],
+            [
+              '.event-log-name[data-prose="true"]',
+              codeStyle(chromeMonoScope, '.event-log-name[data-prose="true"]', "chrome-sans"),
+            ],
+          ],
+          tokMeta: (() => {
+            const node = chromeMonoScope.querySelector(".structured-tree .tok-meta");
+            if (!node) return null;
+            const style = getComputedStyle(node);
+            return { fontFamily: style.fontFamily, fontSizeAdjust: style.fontSizeAdjust };
+          })(),
+        }
+      : null,
+    commitChecks,
     probes: probes.map((probe) => {
       const node = holder(probe);
       if (node === null) return { name: probe.name, missing: true };
@@ -150,8 +327,8 @@ const MARK = `async (probes, waitMs, pollMs) => {
       const found = {
         name: probe.name,
         family: getComputedStyle(node).fontFamily,
-        code: probe.code?.map(([selector, blockToken]) =>
-          codeStyle(node.closest(probe.selector), selector, blockToken),
+        code: probe.code?.map(([selector, role]) =>
+          codeStyle(node.closest(probe.selector), selector, role),
         ),
       };
       if (probe.heading !== undefined) {
@@ -175,6 +352,8 @@ const PLACE = `(async () => {
   const mb = window.metabrowser;
   await mb.ensureKindAssets("pull-request");
   await mb.ensureKindAssets("diff");
+  await mb.ensureKindAssets("event-log");
+  await mb.loadStructuredTree();
   await mb.ensureAsset("inert-html");
   const inert = window.MetabrowserInertHtml;
   const { blockRow, changeRuns, sanitizeBlock } = await import(
@@ -219,6 +398,7 @@ const PLACE = `(async () => {
         { kind: "added", html: "<h1>Comparison (<code>current</code>)</h1>" },
         { kind: "added", html: "<h2>A section among the changes <code>check</code></h2>" },
         { kind: "added", html: "<p>A Markdown file among a pull request's changes. <code>result</code></p>" },
+        { kind: "added", html: '<pre class="kpress-code"><code>diff --check</code></pre>' },
       ].map((block) => blockRow(block, build)),
     ),
   );
@@ -257,6 +437,36 @@ const PLACE = `(async () => {
     [["div", "chrome-prose"]],
     view("<h2>A message's section</h2><p>A message in a plugin's Markdown.</p>"),
   );
+  // Body-portaled KPress tooltip with inline code, kbd, samp, and a <pre><code> block.
+  const tooltip = document.createElement("div");
+  tooltip.className = "kpress-tooltip kpress-tooltip-visible";
+  tooltip.style.cssText = "position:static;opacity:1;visibility:visible";
+  tooltip.innerHTML =
+    '<div class="kpress-tooltip-content">' +
+    "<p>Tooltip prose with <code>tip_code</code>, <kbd>K</kbd>, and <samp>ok</samp>.</p>" +
+    "<pre><code>tip_block()</code></pre>" +
+    "</div>";
+  place("kpress-tooltip", [], tooltip);
+  // App chrome inline code, standalone 12 px chrome monospace blocks, PR commit prose,
+  // Event Log rows/facts/tables, and sans elements nested inside monospace containers.
+  const chromeMono = document.createElement("div");
+  chromeMono.innerHTML =
+    '<div class="notice">Run <code>metab config set inventory_max_files 1000</code> and restart.</div>' +
+    '<div class="event-log-details-open">Browse log: <code>metab logs serve</code></div>' +
+    '<div class="modal-body">Pass <code>--port 8000</code> to bind.</div>' +
+    '<pre class="code-block metabrowser-source-lines">' +
+    '<span class="source-line-numbers">1</span><code>source_line()</code></pre>' +
+    '<div class="metabrowser-diff-host"><div class="diff-line"><span class="diff-line-text">+ unified_line()</span></div></div>' +
+    '<table><tr><td class="data-literal">null</td></tr></table>' +
+    '<div class="structured-tree"><span class="tok-key">items</span><span class="tok-meta">(3 more)</span></div>' +
+    '<pre class="github-pull-hunk"><span class="github-pull-hunk-line">+ added_line</span></pre>' +
+    '<pre class="github-commit-body-pre">PR commit body prose stays sans.</pre>' +
+    '<div class="event-log-row-head"><span class="event-log-name">GET /api/tree</span>' +
+    '<span class="event-log-name" data-prose="true">Loaded folder tree</span></div>' +
+    '<dl class="event-log-facts"><dt>Command</dt><dd class="event-log-fact-value">git status</dd></dl>' +
+    '<pre class="event-log-attrs">{"ok":true}</pre>' +
+    '<table class="event-log-table"><tbody><tr><td class="event-log-cell event-log-cell-start">git.log</td></tr></tbody></table>';
+  place("chrome-mono", [], chromeMono);
 })()`;
 
 const DOCUMENT = "document";
@@ -273,12 +483,17 @@ const PAGES = [
         text: "A paragraph of document prose",
         heading: "A document section",
         code: [
-          ["h1 > code"],
-          ["h2 a code"],
-          ["p em code"],
-          ["th code"],
-          ["td code"],
-          ["pre > code", "--kpress-font-size-mono"],
+          ["h1 > code", "inline"],
+          ["h2 a code", "inline"],
+          ["p em code", "inline"],
+          ["p > kbd", "inline"],
+          ["p > samp", "inline"],
+          ["th code", "inline"],
+          ["td code", "inline"],
+          ["pre.kpress-code", "prose-block"],
+          ["pre.kpress-code > code", "prose-block"],
+          ["pre:not(.kpress-code):not(.code-block)", "prose-block"],
+          ["pre:not(.kpress-code):not(.code-block) > code", "prose-block"],
         ],
       },
       {
@@ -287,7 +502,11 @@ const PAGES = [
         selector: '[data-face-place="chrome-prose"]',
         text: "A message about the content.",
         heading: "A message section",
-        code: [["h1 > code"]],
+        code: [
+          ["h1 > code", "inline"],
+          ["pre.kpress-code > code", "prose-block"],
+          ["pre:not(.kpress-code):not(.code-block) > code", "prose-block"],
+        ],
       },
       {
         name: "a Markdown file in a pull request's Changes",
@@ -295,7 +514,12 @@ const PAGES = [
         selector: '[data-face-place="changes"]',
         text: "A Markdown file among",
         heading: "A section among the changes",
-        code: [["h1 > code"], ["h2 > code"], ["p > code"]],
+        code: [
+          ["h1 > code", "inline"],
+          ["h2 > code", "inline"],
+          ["p > code", "inline"],
+          ["pre.kpress-code > code", "prose-block"],
+        ],
       },
       {
         name: "a plugin's md-body Markdown",
@@ -303,7 +527,12 @@ const PAGES = [
         selector: '[data-face-place="md-body"]',
         text: "A plugin's Markdown view.",
         heading: "A plugin's section",
-        code: [["h1 > code"], ["h2 > code"], ["pre > code", "--mono-block-font-size"]],
+        code: [
+          ["h1 > code", "inline"],
+          ["h2 > code", "inline"],
+          ["pre", "prose-block"],
+          ["pre > code", "prose-block"],
+        ],
         // The md-body fallback's own h2, which no rule sets italic.
         fallback: true,
       },
@@ -334,7 +563,12 @@ const PAGES = [
         selector: ".folder-overview-panel .metabrowser-markdown-document",
         text: "A paragraph of README prose",
         heading: "A README section",
-        code: [["h1 > code"], ["p > code"]],
+        code: [
+          ["h1 > code", "inline"],
+          ["p > code", "inline"],
+          ["pre.kpress-code > code", "prose-block"],
+          ["pre:not(.kpress-code):not(.code-block) > code", "prose-block"],
+        ],
       },
     ],
   },
@@ -346,7 +580,11 @@ const PAGES = [
         kind: CHROME,
         selector: ".git-commit-body",
         text: "A commit body paragraph",
-        code: [["p > code"]],
+        code: [
+          ["p > code", "inline"],
+          ["pre.kpress-code", "prose-block"],
+          ["pre.kpress-code > code", "prose-block"],
+        ],
       },
     ],
   },
@@ -406,14 +644,39 @@ async function main() {
               PROBE_WAIT_MS,
             );
             await browser.evaluate(PLACE);
+          } else if (path.startsWith("/commit/")) {
+            await browser.waitFor(
+              "!!document.querySelector('#preview-pane :is(.diff-line, .diff-split-side)') && !!document.querySelector('#preview-pane .git-commit-body pre.kpress-code')",
+              PROBE_WAIT_MS * 2,
+            );
           }
           const read = await browser.evaluate(
             `(${MARK})(${JSON.stringify(page.probes)}, ${PROBE_WAIT_MS}, ${PROBE_POLL_MS})`,
           );
           const where = `${prose} reading font, ${set} fonts`;
+          const withinOptical = (entry) =>
+            entry != null && Math.abs(entry.ex - entry.expected) <= 0.015 * entry.expected;
           console.error(`${where}, ${path}: ${Date.now() - started} ms`);
           check(`${where}: <html> says so`, read.html.join(" ") === `${prose} ${set}`, read.html);
           if (page.place) {
+            const docProbe = read.probes[0];
+            const ratioOf = (list, sel) => {
+              const found = list?.find(([s]) => s === sel);
+              return found ? found[found.length - 1]?.ratio?.toFixed(3) : "?";
+            };
+            const docCodes = page.probes[0].code ?? [];
+            const docRatio = (sel) =>
+              docProbe?.code?.[docCodes.findIndex(([s]) => s === sel)]?.ratio?.toFixed(3) ?? "?";
+            console.error(
+              `  ratios [${where}]: doc-inline=${docRatio("p em code")}x kbd=${docRatio("p > kbd")}x ` +
+                `fenced=${docRatio("pre.kpress-code > code")}x barePre=${docRatio("pre:not(.kpress-code):not(.code-block)")}x ` +
+                `tipCode=${ratioOf(read.tooltipChecks, "p > code")}x tipPre=${ratioOf(read.tooltipChecks, "pre > code")}x ` +
+                `noticeCode=${ratioOf(read.chromeMonoChecks?.inline, ".notice > code")}x ` +
+                `source=${ratioOf(read.chromeMonoChecks?.blocks, ".code-block > code")}x ` +
+                `evFact=${ratioOf(read.chromeMonoChecks?.blocks, ".event-log-fact-value")}x ` +
+                `evCell=${ratioOf(read.chromeMonoChecks?.blocks, ".event-log-cell-start")}x ` +
+                `prCommitBody=${ratioOf(read.chromeMonoChecks?.sans, ".github-commit-body-pre")}x`,
+            );
             // Chrome prose is under the upright rule in both passes, so the serif-to-sans
             // guard below cannot see a change confined to it. Its KPress h2 is the
             // Document view's article placed in it, so the two boxes from one read match.
@@ -425,6 +688,107 @@ async function main() {
               chromeH2 != null && documentH2 != null && chromeH2.box === documentH2.box,
               `${chromeH2?.box}, not ${documentH2?.box}`,
             );
+            const frame = read.barePreFrame;
+            check(
+              `${where}: bare 4-space indented <pre> carries .kpress-code surface framing`,
+              frame != null &&
+                frame.borderStyle === "solid" &&
+                frame.borderWidth === "1px" &&
+                frame.borderMatches &&
+                frame.bgMatches &&
+                frame.paddingMatches,
+              JSON.stringify(frame),
+            );
+            for (const [selector, role, entry] of read.tooltipChecks ?? []) {
+              check(
+                `${where}: KPress tooltip ${selector} matches ${role} optical x-height (±1.5%) and mono face`,
+                withinOptical(entry) && entry.fontFamily === read.stacks.mono,
+                entry
+                  ? `${entry.ratio.toFixed(4)}x (target ${entry.targetRatio}x, ex=${entry.ex.toFixed(3)} vs ${entry.expected.toFixed(3)}); ${entry.fontFamily}`
+                  : "missing tooltip probe",
+              );
+            }
+            for (const [selector, entry] of read.chromeMonoChecks?.inline ?? []) {
+              check(
+                `${where}: chrome ${selector} matches inline optical x-height (±1.5%), mono face, and stays unboxed`,
+                withinOptical(entry) &&
+                  entry.fontFamily === read.stacks.mono &&
+                  entry.borderTopWidth === "0px",
+                entry
+                  ? `${entry.ratio.toFixed(4)}x (ex=${entry.ex.toFixed(3)} vs ${entry.expected.toFixed(3)}), border=${entry.borderTopWidth}`
+                  : "missing chrome inline probe",
+              );
+            }
+            for (const [selector, entry] of read.chromeMonoChecks?.blocks ?? []) {
+              check(
+                `${where}: chrome block ${selector} is 12px nominal, mono face, and 0.92x optical x-height (±1.5%)`,
+                withinOptical(entry) &&
+                  entry.fontSize === 12 &&
+                  entry.fontFamily === read.stacks.mono,
+                entry
+                  ? `${entry.fontSize}px, ${entry.ratio.toFixed(4)}x (ex=${entry.ex.toFixed(3)} vs ${entry.expected.toFixed(3)}); ${entry.fontFamily}`
+                  : "missing chrome block probe",
+              );
+            }
+            for (const [selector, entry] of read.chromeMonoChecks?.sans ?? []) {
+              check(
+                `${where}: ${selector} renders in unadjusted 14px chrome sans (1.00x ±1.5%)`,
+                withinOptical(entry) &&
+                  entry.fontSize === 14 &&
+                  entry.fontFamily === read.stacks.chrome &&
+                  entry.fontSizeAdjust === "none",
+                entry
+                  ? `${entry.fontSize}px, adj=${entry.fontSizeAdjust}, ${entry.ratio.toFixed(4)}x; ${entry.fontFamily}`
+                  : "missing chrome sans probe",
+              );
+            }
+            const tokMeta = read.chromeMonoChecks?.tokMeta;
+            check(
+              `${where}: .structured-tree .tok-meta resets to unadjusted chrome sans`,
+              tokMeta != null &&
+                tokMeta.fontFamily === read.stacks.chrome &&
+                tokMeta.fontSizeAdjust === "none",
+              JSON.stringify(tokMeta),
+            );
+          }
+          if (path.startsWith("/commit/")) {
+            const cc = read.commitChecks;
+            if (cc) {
+              console.error(
+                `  commit [${where}]: bodyPre=${cc.bodyPreEx.toFixed(3)}px diffLine=${cc.diffLineEx.toFixed(3)}px ` +
+                  `(${cc.diffLine?.ratio?.toFixed(3)}x) sha=${(cc.sha.ex / cc.sha.encEx).toFixed(3)}x`,
+              );
+            }
+            check(
+              `${where}: commit page .diff-line is 12px nominal, mono face, and 0.92x optical x-height (±1.5%)`,
+              cc != null &&
+                withinOptical(cc.diffLine) &&
+                cc.diffLine.fontSize === 12 &&
+                cc.diffLine.fontFamily === read.stacks.mono,
+              JSON.stringify(cc?.diffLine),
+            );
+            check(
+              `${where}: commit body code block and diff lines below it match within 0.05 px`,
+              cc != null && Math.abs(cc.bodyPreEx - cc.diffLineEx) <= 0.05,
+              cc
+                ? `bodyPre=${cc.bodyPreEx.toFixed(3)}px vs diff=${cc.diffLineEx.toFixed(3)}px`
+                : "missing",
+            );
+            check(
+              `${where}: commit page .git-commit-sha matches revision line x-height (1.00x ±1.5%)`,
+              cc != null &&
+                cc.sha.fontFamily === read.stacks.mono &&
+                Math.abs(cc.sha.ex - cc.sha.encEx) <= 0.015 * cc.sha.encEx,
+              JSON.stringify(cc?.sha),
+            );
+            check(
+              `${where}: commit page .diff-hunk-header stays unadjusted 12px sans`,
+              cc != null &&
+                cc.hunkHeader.fontSize === 12 &&
+                cc.hunkHeader.fontFamily === read.stacks.chrome &&
+                cc.hunkHeader.fontSizeAdjust === "none",
+              JSON.stringify(cc?.hunkHeader),
+            );
           }
           for (const [index, probe] of page.probes.entries()) {
             const found = read.probes[index];
@@ -433,16 +797,13 @@ async function main() {
               check(`${label} is shown`, false);
               continue;
             }
-            for (const [index, [selector, blockToken]] of (probe.code ?? []).entries()) {
-              const role = blockToken ? "block font size" : "shared optical x-height";
-              const code = found.code[index];
+            for (const [codeIdx, [selector, role]] of (probe.code ?? []).entries()) {
+              const code = found.code[codeIdx];
               check(
-                `${label}: ${selector} matches the ${role} and uses the mono face`,
-                code != null &&
-                  Math.abs(code.size - code.expected) < 0.05 &&
-                  code.fontFamily === read.stacks.mono,
+                `${label}: ${selector} matches ${role} optical x-height (±1.5%) and uses the mono face`,
+                withinOptical(code) && code.fontFamily === read.stacks.mono,
                 code
-                  ? `${code.size}, expected ${code.expected}; ${code.fontFamily}`
+                  ? `${code.ratio.toFixed(4)}x (target ${code.targetRatio}x, ex=${code.ex.toFixed(3)} vs ${code.expected.toFixed(3)}); ${code.fontFamily}`
                   : "no code shown",
               );
             }

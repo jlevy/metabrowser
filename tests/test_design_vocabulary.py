@@ -1664,6 +1664,7 @@ _TYPE_SCALE_TOKENS = frozenset(
         "--label-font-size",
         "--mono-block-font-size",
         "--inline-code-font-size",
+        "--code-block-font-size",
         "--git-ref-font-size",
         "--micro-font-size",
     }
@@ -4046,6 +4047,9 @@ _SERIF = re.compile(
 _FACE_TOKEN = re.compile(r"--kpress-(?:host-)?font-")
 # A rule on KPress's own elements, which would set a document's face around its hooks.
 _KPRESS_CLASS = re.compile(r"\.kpress(?:-[\w-]+)?\b")
+# Code elements inside KPress may declare the shared monospace face or inherit it from an
+# enclosing `<pre>` block; prose elements inside KPress never declare a font-family.
+_KPRESS_CODE_SUBJECT = re.compile(r"(?:^|[\s>+~])(?:pre|code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*$")
 # The rules on <html> that hold the reading font and the font sets, and the face tokens
 # each declares; every face rule outside them is refused.
 _FACE_ROOTS = {
@@ -4170,9 +4174,13 @@ def test_serif_is_only_for_documents() -> None:
             else:
                 assert _SERIF.search(family) is None, f"{where} sets a serif: {family}"
                 assert "--prose-sans-font" not in family, f"{where} sets chrome prose's face"
-                assert not (family and _KPRESS_CLASS.search(selector)), (
-                    f"{where} sets a face on KPress's own element: {family}"
-                )
+                is_kpress_code_mono = family in {
+                    "var(--font-mono)",
+                    "inherit",
+                } and bool(_KPRESS_CODE_SUBJECT.search(selector))
+                assert not (
+                    family and _KPRESS_CLASS.search(selector) and not is_kpress_code_mono
+                ), f"{where} sets a face on KPress's own element: {family}"
             # Only chrome prose sets a face by context, so no rule on a page reaches a
             # document it shows.
             assert not faces, f"{where} sets a face token: {sorted(faces)}"
@@ -6927,3 +6935,184 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
 
     # Info button glyph carries no vertical translate offset, aligning with the Settings gear.
     assert "translate" not in dict(_declarations(_rule(styles_text, ".root-details-trigger svg")))
+
+
+# ── Monospace optical scaling and <pre> typography guardrails ────────
+
+_APPROVED_MONO_ADJUST_VALUES = frozenset(
+    {
+        "var(--inline-code-x-height-ratio, none)",
+        "var(--inline-code-x-height-ratio)",
+        "var(--mono-block-font-size-adjust)",
+        "var(--font-sans-ex-height)",
+    }
+)
+# Iconography glyph using --font-mono, not readable text.
+_MONO_SCALE_EXEMPT = frozenset({("styles.css", ".compression-badge")})
+# Non-vendor browser JS/HTML sources that can construct <pre> elements.
+_PRE_CONSTRUCTION = re.compile(
+    r"""<pre\b(?P<html_attrs>[^>]*)>|"""
+    r"""\b(?:createElement|h|element|make)\(\s*["']pre["'](?P<call_rest>[^;]{0,120})""",
+    re.DOTALL,
+)
+# Every constructed <pre> in browser JS maps to one of these styled owners:
+# - class name whose stylesheet rule explicitly declares both font-family and font-size
+#   (and font-size-adjust when monospace)
+# - `code-block`, whose `<code>` child is styled by `.code-block code` (leaving `<pre>` at
+#   inherited 14px so unhighlighted `1lh` stays 21px, documented in styles.css)
+# - `log-event-raw` parent rule (`.log-event-raw pre` in agents/agent-log.css)
+_STYLING_PRE_CLASSES = frozenset(
+    {
+        "code-block",
+        "data-literal",
+        "event-log-attrs",
+        "github-commit-body-pre",
+        "github-pull-hunk",
+    }
+)
+
+
+def test_every_monospace_rule_declares_an_optical_scale() -> None:
+    """Every --font-mono text rule sets an approved font-size-adjust optical role.
+
+    Without font-size-adjust, monospace faces drift 9-14% across font sets and engines,
+    and rules that omit font-size fall back to 14px (1.125x optical x-height in Clean).
+    """
+
+    offenders: list[str] = []
+    seen_mono_rules = 0
+    all_rules: dict[tuple[str, str], dict[str, str]] = {}
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            all_rules[(name, selector)] = declarations
+            family = declarations.get("font-family", "")
+            shorthand = declarations.get("font", "")
+            uses_mono = "--font-mono" in family or "--font-mono" in shorthand
+            if not uses_mono or (name, selector) in _MONO_SCALE_EXEMPT:
+                continue
+            seen_mono_rules += 1
+            adjust = declarations.get("font-size-adjust")
+            if adjust not in _APPROVED_MONO_ADJUST_VALUES:
+                offenders.append(
+                    f"{name}: {selector} declares --font-mono without an approved "
+                    f"font-size-adjust (got {adjust!r})"
+                )
+                continue
+            size = declarations.get("font-size")
+            if (
+                adjust == "var(--mono-block-font-size-adjust)"
+                and size != "var(--mono-block-font-size)"
+            ):
+                offenders.append(
+                    f"{name}: {selector} uses --mono-block-font-size-adjust without "
+                    f"font-size: var(--mono-block-font-size) (got {size!r})"
+                )
+            elif adjust in {
+                "var(--inline-code-x-height-ratio, none)",
+                "var(--inline-code-x-height-ratio)",
+            } and size not in {
+                "var(--inline-code-font-size, inherit)",
+                "var(--inline-code-font-size)",
+                "var(--code-block-font-size, inherit)",
+                "var(--code-block-font-size)",
+            }:
+                offenders.append(
+                    f"{name}: {selector} uses --inline-code-x-height-ratio without an "
+                    f"optical size token (got {size!r})"
+                )
+    assert seen_mono_rules >= 15, f"expected at least 15 monospace rules, saw {seen_mono_rules}"
+    assert not offenders, "\n  ".join(["unscaled monospace rules:", *offenders])
+
+    # Prose <pre><code> companion rules must reset font-family, font-size, and
+    # font-size-adjust to inherit so 1ex never compounds and KPress's (0,1,1) code rules
+    # cannot override the block scale.
+    for selector in (
+        ":is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block) code",
+        ":root .kpress-tooltip pre code",
+    ):
+        decls = all_rules[("styles.css", selector)]
+        assert decls.get("font-family") == "inherit", selector
+        assert decls.get("font-size") == "inherit", selector
+        assert decls.get("font-size-adjust") == "inherit", selector
+
+    # Sans-serif elements nested inside monospace containers must reset font-size-adjust
+    # so they never inherit a monospace adjustment onto proportional sans glyphs.
+    for key in (
+        ("styles.css", ".file-header-badge"),
+        ("structured-tree.css", ".tok-meta"),
+        ("event_log/styles.css", '.event-log-name[data-prose="true"]'),
+        ("table/styles.css", ".table-stored-mark"),
+    ):
+        assert all_rules[key].get("font-size-adjust") == "none", key
+
+
+def test_no_unstyled_pre_class_omits_typography() -> None:
+    """Every constructed <pre> in browser JS maps to an explicit typography rule.
+
+    Prevents any <pre class="..."> (like the former .github-commit-body-pre bug) from
+    silently falling back to raw user-agent monospace at inherited body size (1.125x).
+    """
+
+    all_rules: dict[str, dict[str, str]] = {}
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            all_rules.setdefault(selector, {}).update(declarations)
+
+    # Every styling class a JS <pre> claims must explicitly declare font-family and
+    # font-size (for .code-block, owned by `.code-block code` to preserve unhighlighted 1lh).
+    class_owners = {
+        "code-block": ".code-block code",
+        "data-literal": ".data-literal",
+        "event-log-attrs": ".event-log-attrs",
+        "github-commit-body-pre": ".github-commit-body-pre",
+        "github-pull-hunk": ".github-pull-hunk",
+    }
+    for cls, owner in class_owners.items():
+        decls = all_rules.get(owner, {})
+        assert "font-family" in decls and "font-size" in decls, (
+            f"pre owner {owner} (for .{cls}) must declare both font-family and font-size"
+        )
+    # Bare <pre> inside `.log-event-raw` is owned by `.log-event-raw pre`.
+    log_raw_pre = all_rules.get(".log-event-raw pre", {})
+    assert "font-family" in log_raw_pre and "font-size" in log_raw_pre
+    assert log_raw_pre.get("font-size-adjust") == "var(--mono-block-font-size-adjust)"
+
+    # Scan every non-vendor browser JS file for constructed <pre> elements.
+    js_files = sorted(
+        path
+        for root in (STATIC, REPO_ROOT / BUILTIN_PLUGINS)
+        for path in root.rglob("*.js")
+        if "vendor" not in path.relative_to(REPO_ROOT / "src" / "metabrowser").parts
+    )
+    unclassified: list[str] = []
+    found_sites = 0
+    for path in js_files:
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        text = path.read_text(encoding="utf-8")
+        # Strip line comments and block comments so doc examples do not produce false hits.
+        code = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+        code = re.sub(r"//[^\n]*", "", code)
+        for match in _PRE_CONSTRUCTION.finditer(code):
+            found_sites += 1
+            snippet = match.group(0)
+            attrs = match.group("html_attrs") or ""
+            call_rest = match.group("call_rest") or ""
+            # Check for a known styled class in class="..." or JS helper args.
+            if any(cls in attrs or cls in call_rest for cls in _STYLING_PRE_CLASSES):
+                continue
+            # event-log-views.js scrollablePre(className, ...) passes className through;
+            # verify every call site passes event-log-attrs.
+            if rel.endswith("event_log/event-log-views.js") and 'make("pre", className' in snippet:
+                calls = re.findall(r"(?<!function )scrollablePre\(\s*([^\n)]+)", code)
+                assert calls and all("event-log-attrs" in call for call in calls), calls
+                continue
+            # agents/agent-log.js mounts bare <pre><code> directly inside `.log-event-raw`.
+            if (
+                rel.endswith("agents/agent-log.js")
+                and "rawEl.innerHTML" in code[max(0, match.start() - 40) : match.start()]
+            ):
+                continue
+            unclassified.append(f"{rel}: {snippet.strip()!r}")
+    assert found_sites >= 7, f"expected at least 7 <pre> construction sites, saw {found_sites}"
+    assert not unclassified, "\n  ".join(["unstyled <pre> elements:", *unclassified])
