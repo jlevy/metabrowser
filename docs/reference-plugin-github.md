@@ -106,8 +106,12 @@ objects instead of copying them; see
 
 Choose **Pulls** beside Files and Commits, or press `P`. The list starts on **Open**;
 **Closed** includes merged pull requests, and **All** shows both.
-The first time, the main pane opens the top pull request in the list, as Commits opens
-the newest commit; after that, Pulls returns to the pull request you last had open.
+The first time (and after Home `0`), the main pane opens the `/pulls` overview page,
+matching how **Issues** (`I`) opens `/issues` and **Files** (`F`) opens `/view/`.
+Switching away to another tab and back restores the pull request, stack, or filtered
+list you last had open; clicking the already-active **Pulls** tab (or using the `↑` /
+`U` eyebrow breadcrumb on any pull request or stack page) returns directly to `/pulls`,
+and clicking it again on a filtered list resets to the default open list.
 Each filter shows its total when the catalog knows it.
 When you open a pull request the list does not show, by a link, Quick Search, Back, or a
 stack key, the list moves to **All**, or to the pull request’s own filter when it is too

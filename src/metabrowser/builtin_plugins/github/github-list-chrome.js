@@ -1389,8 +1389,17 @@ export function mountListToolbar(host, options) {
           facets = normalizedFacets;
         }
       }
+      const prevQ = current.q;
       current = next;
-      if (doc.activeElement !== searchInput && searchInput.value !== current.q) {
+      if (next.q !== prevQ && searchTimer !== null) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+      if (
+        searchTimer === null &&
+        (next.q !== prevQ || doc.activeElement !== searchInput) &&
+        searchInput.value !== current.q
+      ) {
         searchInput.value = current.q;
         searchClear.hidden = current.q.length === 0;
       }

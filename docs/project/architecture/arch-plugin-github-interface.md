@@ -1212,17 +1212,29 @@ the staged `{ ready, activate, cancelPending, dispose }` handoff lifecycle throu
 `static/pull-route.js` and `static/issue-route.js` so switching across tabs produces no
 blank frames or redundant reloads.
 
-Each page renders the standard `.view-header` frame (`mb.mountViewHeaderFrame`) with
-live Open / Closed / All `.tab-btn` filters (carrying the canonical counts so unfiltered
-`.view-header-line` stays non-duplicative and speaks only for filtered matching counts
-or delayed refresh status) and the View on GitHub button after the title, and mounts its
-rows through `mb.objects.mountList` (`static/object-list.js`). Each `/pulls` wide row
-displays the state icon, title (`mb.titleNodes`), pull request number, actor identity
-(`mb.actorIdentity`), `head → base` merge refs (`mb.mergeRefs`), labels (lazily enriched
-from `GET labels` when uncolored labels appear), updated age (`mb.ageLabel`), and
-reserved trailing slots for `changes` (`mb.changeLineNodes`) and `readiness`
-(`readinessIcon`) facets that fill in place without moving layout or replacing avatar
-DOM nodes ([Object Data Model](arch-object-model.md)).
+Each page renders the standard `.view-header` frame (`mb.mountViewHeaderFrame`) with a
+clickable `owner/repo` eyebrow crumb linking to `/view/`, sentence-case title
+(`"Pull requests"` or `"Issues"`), live Open / Closed / All `.tab-btn` filters (carrying
+the canonical counts so unfiltered `.view-header-line` stays non-duplicative and speaks
+only for filtered matching counts or delayed refresh status), and the View on GitHub
+button after the title, and mounts its rows through `mb.objects.mountList`
+(`static/object-list.js`, relying on the delayed skeleton during pending loads).
+Whenever `/pulls` or `/issues` holds the main pane,
+`url.state === page.state === sidebar.state` holds across both surfaces: toggling
+`Open`, `Closed`, or `All` in either the sidebar toolbar or `.view-header-tabs`
+preserves active `?q=`, facets, sort, order, and `?density=` query parameters.
+Detail pages (`/pull/<n>`, `/stack/<n>`, and `/issue/<n>`) mount the shared
+`.view-header-eyebrow` breadcrumb (`detailEyebrow` in `github-ui.js`:
+`[↑] owner/repo / Pull requests /` or `[↑] owner/repo / Issues /`) outside
+`.github-pull-cold` so its divider rule aligns with `.app-header` on frame 0 and `U`
+(`header.parent`) navigates up to the matching overview list even when the navigation
+pane is hidden. Each `/pulls` wide row displays the state icon, title (`mb.titleNodes`),
+pull request number, actor identity (`mb.actorIdentity`), `head → base` merge refs
+(`mb.mergeRefs`), labels (lazily enriched from `GET labels` when uncolored labels
+appear), updated age (`mb.ageLabel`), and reserved trailing slots for `changes`
+(`mb.changeLineNodes`) and `readiness` (`readinessIcon`) facets that fill in place
+without moving layout or replacing avatar DOM nodes
+([Object Data Model](arch-object-model.md)).
 
 **Under a filter the page shows a window of the saved list, read beside the list.** With
 a search, a facet filter, or an order the reader chose, its rows are the server’s answer

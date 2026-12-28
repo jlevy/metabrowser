@@ -92,7 +92,7 @@ $ node tests/dom/github-pulls-page-session.js
     },
     {
       "step": "/pulls wide-row page mount, counts, activation, live facets, filter URL sync, and disposal",
-      "headerTitle": "Pull Requests",
+      "headerTitle": "Pull requests",
       "headerLineText": "",
       "headerSummaryNumbers": [],
       "headerTabs": [
@@ -465,6 +465,11 @@ $ node tests/dom/github-pulls-page-session.js
           "asks": 1
         }
       ]
+    },
+    {
+      "step": "pulls page applyStateFromSidebar preserves filtered query params",
+      "synced": true,
+      "url": "/pulls?state=closed&q=filtered&label=bug&density=compact"
     }
   ]
 }

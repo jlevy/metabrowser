@@ -808,6 +808,234 @@ async function main() {
     });
   }
 
+  // ── 8. Issues sidebar parity: reveal, aria-current, numbered shortcuts, home(),
+  //       and sidebar-to-page state sync preserving filtered query params ────────────
+  {
+    const assert = require("node:assert/strict");
+    const openRows = [
+      makeIssueObject(201, { title: "Open alpha" }),
+      makeIssueObject(202, { title: "Open beta" }),
+    ];
+    const closedRows = [
+      makeIssueObject(301, { title: "Closed gamma", state: "closed", state_reason: "completed" }),
+    ];
+    const attachedShortcuts = [];
+    const scrolledRows = [];
+    const filterChanges = [];
+    const prevFetch = globalThis.fetch;
+
+    globalThis.fetch = async (url, init = {}) => {
+      const method = init.method ?? "GET";
+      const parsed = new URL(String(url), "http://localhost");
+      if (parsed.pathname === "/api/plugin/github/issues-prefetch") {
+        return {
+          status: 202,
+          headers: { get: () => null },
+          async json() {
+            return {};
+          },
+        };
+      }
+      if (parsed.pathname === "/api/plugin/github/issue" && method === "GET") {
+        const num = Number(parsed.searchParams.get("number"));
+        if (num === 301) {
+          return {
+            status: 200,
+            headers: { get: () => null },
+            async json() {
+              return {
+                state: "current",
+                number: 301,
+                record: { issue: { number: 301, state: "closed", state_reason: "completed" } },
+              };
+            },
+          };
+        }
+      }
+      if (parsed.pathname === "/api/plugin/github/issues" && method === "GET") {
+        const state = parsed.searchParams.get("state") ?? "open";
+        const rows = state === "closed" ? closedRows : openRows;
+        return {
+          status: 200,
+          headers: { get: () => `"parity-${state}"` },
+          async json() {
+            return makeIssuesEnvelope(state, rows, {
+              filter_totals: { open: 2, closed: 1, all: 3 },
+            });
+          },
+        };
+      }
+      return {
+        status: 200,
+        headers: { get: () => null },
+        async json() {
+          return {};
+        },
+      };
+    };
+
+    const panelHost = doc.createElement("div");
+    const toolbarEl = doc.createElement("div");
+    const metadataEl = doc.createElement("div");
+    const pageHost = doc.createElement("div");
+    const origCreateElement = doc.createElement.bind(doc);
+    doc.createElement = (tag) => {
+      const node = origCreateElement(tag);
+      node.scrollIntoView = (opts) => {
+        if (node.dataset?.issueNumber) {
+          scrolledRows.push({
+            number: Number(node.dataset.issueNumber),
+            block: opts?.block ?? null,
+          });
+        }
+      };
+      // Populate chip buttons when `filtersEl.innerHTML` is written by `controls.groupHtml`.
+      let rawHtml = "";
+      Object.defineProperty(node, "innerHTML", {
+        get() {
+          return rawHtml;
+        },
+        set(value) {
+          rawHtml = String(value);
+          if (node.classList?.contains("github-pulls-filters")) {
+            const buttons = ["open", "closed", "all"].map((chipVal) => {
+              const btn = origCreateElement("button");
+              btn.dataset.chipValue = chipVal;
+              btn.textContent = chipVal;
+              return btn;
+            });
+            node.replaceChildren(...buttons);
+            const origQsa = node.querySelectorAll.bind(node);
+            node.querySelectorAll = (sel) => (sel === "button" ? buttons : origQsa(sel));
+          }
+        },
+      });
+      return node;
+    };
+    const panelMb = {
+      ...sandbox.metabrowser,
+      shortcuts: {
+        attach(el, spec) {
+          attachedShortcuts.push({
+            id: spec.id,
+            numbered: spec.numbered === true,
+            value: el.dataset?.chipValue ?? null,
+          });
+          return { detach() {}, retarget() {} };
+        },
+      },
+    };
+
+    try {
+      const panelHandle = panelMod.mountIssuesPanel(
+        panelHost,
+        {
+          issuesNav: {
+            filter: "open",
+            current: null,
+            shown: true,
+            checkout: false,
+            toolbar: toolbarEl,
+            metadata: metadataEl,
+            operationalStatus: null,
+            refreshParts: null,
+            scrollRoot: panelHost,
+            open() {},
+            pageFor: () => null,
+            onPageChange: () => () => {},
+            filterChanged(state) {
+              filterChanges.push(state);
+            },
+            onIssuesDisabled() {},
+          },
+        },
+        panelMb,
+      );
+      await settle();
+
+      // Reveal in-filter issue #202: sets aria-current="page", updates focusedIndex, scrolls into view.
+      panelHandle.setCurrent(202);
+      await settle();
+      const row202 = collectByClass(panelHost, "github-issues-row").find(
+        (r) => r.dataset.issueNumber === "202",
+      );
+      const ariaCurrent202 = row202?.getAttribute("aria-current") ?? null;
+      const tabIndex202 = row202?.tabIndex ?? null;
+      assert.equal(ariaCurrent202, "page");
+      assert.equal(tabIndex202, 0);
+      assert.equal(attachedShortcuts.length, 3);
+
+      // Re-reveal with `again: true` scrolls again.
+      const scrollsBeforeAgain = scrolledRows.length;
+      panelHandle.setCurrent(202, { again: true });
+      await settle();
+      const scrollsAfterAgain = scrolledRows.length;
+      assert.ok(scrollsAfterAgain > scrollsBeforeAgain);
+
+      // Out-of-filter issue #301 triggers offline lookup and switches sidebar filter to `closed`.
+      panelHandle.setCurrent(301);
+      await settle();
+      const filterAfterOutOfFilter = panelHandle.currentFilter();
+      const row301 = collectByClass(panelHost, "github-issues-row").find(
+        (r) => r.dataset.issueNumber === "301",
+      );
+      const ariaCurrent301 = row301?.getAttribute("aria-current") ?? null;
+      assert.equal(filterAfterOutOfFilter, "closed");
+      assert.equal(ariaCurrent301, "page");
+
+      // Home resets filter to `open`, clears current, and resets focusedIndex to 0.
+      panelHandle.home();
+      await settle();
+      const filterAfterHome = panelHandle.currentFilter();
+      const rowsAfterHome = collectByClass(panelHost, "github-issues-row");
+      const firstTabIndexAfterHome = rowsAfterHome[0]?.tabIndex ?? null;
+      const anySelectedAfterHome = rowsAfterHome.some(
+        (r) => r.getAttribute("aria-current") === "page",
+      );
+      assert.equal(filterAfterHome, "open");
+      assert.equal(firstTabIndexAfterHome, 0);
+      assert.equal(anySelectedAfterHome, false);
+
+      // Mount filtered `/issues?q=crash&label=bug&density=compact` and toggle sidebar state -> preserves query!
+      sandbox.location.pathname = "/issues";
+      sandbox.location.search = "?q=crash&label=bug&density=compact";
+      sandbox.location.href = "http://localhost/issues?q=crash&label=bug&density=compact";
+      const pageHandle = pageMod.mountIssuesPage(pageHost, {}, sandbox.metabrowser);
+      await pageHandle.ready;
+      await settle();
+      const synced = pageHandle.applyStateFromSidebar("closed");
+      await settle();
+      const urlAfterSidebarSync = `${sandbox.location.pathname}${sandbox.location.search}`;
+      const sidebarFilterAfterSync = panelHandle.currentFilter();
+      assert.equal(synced, true);
+      assert.equal(urlAfterSidebarSync, "/issues?state=closed&q=crash&label=bug&density=compact");
+      assert.equal(sidebarFilterAfterSync, "closed");
+
+      pageHandle.dispose();
+      panelHandle.dispose();
+
+      steps.push({
+        step: "issues sidebar reveal parity, numbered shortcuts, home, and filtered state sync",
+        attachedShortcuts,
+        ariaCurrent202,
+        tabIndex202,
+        scrolledOnAgain: scrollsAfterAgain > scrollsBeforeAgain,
+        filterAfterOutOfFilter,
+        ariaCurrent301,
+        filterChanges,
+        filterAfterHome,
+        firstTabIndexAfterHome,
+        anySelectedAfterHome,
+        synced,
+        urlAfterSidebarSync,
+        sidebarFilterAfterSync,
+      });
+    } finally {
+      globalThis.fetch = prevFetch;
+      doc.createElement = origCreateElement;
+    }
+  }
+
   Date.now = RealDateNow;
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }

@@ -4855,6 +4855,9 @@ function beginPreviewNavigation(claim) {
 
 /** @param {number} claim */
 function endPreviewNavigation(claim) {
+  if (isPreviewClaimCurrent(claim)) {
+    shellKeymap?.syncPane();
+  }
   const preview = document.getElementById("preview-pane");
   if (!preview || preview.getAttribute("data-preview-pending-claim") !== String(claim)) {
     return;
@@ -4886,7 +4889,12 @@ function attachMainTabs() {
       cancelPreview: cancelMainTabPreview,
       filesShown: resumeRootSummaryRefresh,
       filesHidden: closeFilterMenu,
-      flushPull: () => pullPageHost?.page()?.flush?.(),
+      flushPage: () => {
+        pullPageHost?.page()?.flush?.();
+        if (typeof issuePageHost !== "undefined") {
+          issuePageHost?.page()?.flush?.();
+        }
+      },
       // Read when called: the tree controller is created after the main tabs.
       focusFilesRow: () => treeKeyboard?.focusCurrent() ?? false,
       isGitHistoryLanding,
@@ -5027,16 +5035,16 @@ function initNavTabs() {
       return;
     }
     if (mainTabs) {
-      mainTabs.open(panel);
+      mainTabs.open(panel, { fromClick: true });
       return;
     }
     const intent = ++mainTabIntent;
-    if (!button.classList.contains("active")) {
+    if (!button.classList.contains("active") || panel === "pulls" || panel === "issues") {
       void window.MetabrowserAssets?.ensureAsset("main-tabs")
         .then(() => {
           const tabs = attachMainTabs();
           if (intent === mainTabIntent) {
-            tabs?.open(panel);
+            tabs?.open(panel, { fromClick: true });
           }
         })
         .catch(console.error);
@@ -5056,6 +5064,7 @@ function shellKeymapShell() {
     goHome,
     navToggle: () => navCollapse?.button ?? null,
     openFolder: navigateToFolder,
+    openRoute: (href) => mainTabs?.openRoute(href) ?? false,
     selectPreviewTab,
     toggleFilterMenu,
     toggleNav: () => navCollapse?.toggle(),
@@ -9266,6 +9275,31 @@ async function openQuickSearchPull(number) {
     : outcome;
 }
 
+/** @param {number} number @returns {Promise<QuickFileOpenOutcome>} */
+async function openQuickSearchIssue(number) {
+  if (window.METABROWSER_TREE_SOURCE !== undefined) {
+    window.location.assign(`/issue/${number}`);
+    return { status: "cancelled" };
+  }
+  const intent = ++mainTabIntent;
+  const claim = previewPane.snapshot().claim;
+  const host = await loadIssuePageHost();
+  if (intent !== mainTabIntent || !isPreviewClaimCurrent(claim)) {
+    return { status: "cancelled" };
+  }
+  mainTabs?.remember();
+  const routes = window.MetabrowserIssueRoute;
+  const naming = () => routes?.parseIssue(window.location.pathname)?.number ?? null;
+  const shown = naming() === number;
+  const outcome = await host.open({ number });
+  if (outcome.status === "opened" && shown && naming() === number) {
+    void mainTabs?.reveal("open", { again: true });
+  }
+  return outcome.status === "opened"
+    ? { ...outcome, focusTarget: document.getElementById("preview-pane") }
+    : outcome;
+}
+
 /**
  * The pane when the pull-request page's code could not be loaded.
  *
@@ -10160,35 +10194,7 @@ function initQuickFileFinder() {
       quickFileCatalogFeed?.onEventChange([{ op: "remove", path }]);
     },
     openPull: hasPulls ? openQuickSearchPull : undefined,
-    openIssue: hasIssues
-      ? (n) => {
-          const hasIssueView =
-            typeof window.metabrowser?.getRegisteredView === "function"
-              ? window.metabrowser.getRegisteredView("issue", "issue") !== null
-              : true;
-          if (!hasIssueView) {
-            const repo = window.METABROWSER_REPOSITORY_CONTEXT;
-            if (
-              repo &&
-              typeof repo.owner === "string" &&
-              typeof repo.name === "string" &&
-              typeof window.open === "function"
-            ) {
-              const host =
-                typeof repo.host === "string" && repo.host.length > 0 ? repo.host : "github.com";
-              window.open(
-                `https://${host}/${repo.owner}/${repo.name}/issues/${n}`,
-                "_blank",
-                "noopener,noreferrer",
-              );
-              return { status: "opened" };
-            }
-          }
-          return window.MetabrowserMainTabs?.openRoute?.(`/issue/${n}`)
-            ? { status: "opened" }
-            : { status: "cancelled" };
-        }
-      : undefined,
+    openIssue: hasIssues ? openQuickSearchIssue : undefined,
     openFile: (path) => {
       // Search hits can outlive deep inventory changes that are outside the
       // shallow event stream. Force the existing ETag path to confirm the file

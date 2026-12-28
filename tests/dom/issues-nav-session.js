@@ -235,6 +235,7 @@ async function main() {
           setShown: (v) => navLog.push(`setShown:${v}`),
           setCurrent: (n, opts) => navLog.push(`setCurrent:${n}:${opts?.preserveScroll === true}`),
           setFilter: (f) => navLog.push(`setFilter:${f}`),
+          home: () => navLog.push("home"),
           move: (d) => {
             navLog.push(`move:${d}`);
             return true;
@@ -277,6 +278,18 @@ async function main() {
 
   capturedHost.filterChanged("closed");
   assert.equal(loc.search, "?state=closed");
+  assert.equal(nav.overviewHref(), "/issues?state=closed");
+
+  // Sidebar state toggle on a filtered `/issues?...` preserves q, facets, and density.
+  loc = { pathname: "/issues", search: "?q=crash&label=bug&density=compact" };
+  nav.routeChanged();
+  capturedHost.filterChanged("closed");
+  assert.equal(loc.search, "?state=closed&q=crash&label=bug&density=compact");
+  assert.equal(nav.overviewHref(), "/issues?state=closed");
+
+  // Home delegates to the panel handle's `home()` and resets overviewHref() to `/issues`.
+  registeredPanel.home();
+  assert.equal(nav.overviewHref(), "/issues");
 
   // Keyboard bindings via real registry.
   const listeners = new Map();

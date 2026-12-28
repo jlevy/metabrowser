@@ -449,6 +449,9 @@ The title carries the meaning; the symbol only marks the tab.
 | `pencil.circle` | SF Symbol | A draft pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `xmark.circle` | SF Symbol | A closed pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `arrow.triangle.merge` | SF Symbol | A merged pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `smallcircle.filled.circle` | SF Symbol | An open issue or Issues overview in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `checkmark.circle` | SF Symbol | A completed closed issue in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `circle.slash` | SF Symbol | A closed not-planned issue in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `square.3.layers.3d` | SF Symbol | A stack in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `circle.circle` | SF Symbol | A commit in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `list.bullet` | SF Symbol | A list in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
@@ -476,7 +479,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `moon`, Lucide `moon` | Registry | The dark theme | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `serif`, KPress `serif` | Registry | The serif reading font: a vector “A” matching KPress’s `serif` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
-| `↑` | Text | The parent folder, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js` | `--muted` | `--ui-small-font-size` |
+| `↑` | Text | The parent folder or overview page, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js`, `builtin_plugins/github/github-ui.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
 | `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `builtin_plugins/github/pull-page.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |

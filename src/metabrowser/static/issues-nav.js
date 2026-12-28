@@ -49,10 +49,36 @@
   }
 
   /**
+   * Update only `state` in a list query string, preserving active `?q=`, facets, sort,
+   * order, and `?density=` while dropping incompatible `substate` on state changes.
+   *
+   * @param {string} basePath
+   * @param {string} search
+   * @param {string} state
+   */
+  function listHrefWithState(basePath, search, state) {
+    const prev = new URLSearchParams(search);
+    const prevState = prev.get("state") || "open";
+    const next = new URLSearchParams();
+    if (state !== "open") {
+      next.set("state", state);
+    }
+    for (const [key, value] of prev.entries()) {
+      if (key === "state" || (key === "substate" && state !== prevState)) {
+        continue;
+      }
+      next.append(key, value);
+    }
+    const qs = next.toString();
+    return qs ? `${basePath}?${qs}` : basePath;
+  }
+
+  /**
    * @param {{
    *   routes: MetabrowserPublicIssueRouteRuntime,
    *   location(): {pathname: string, search: string},
    *   pushHref(href: string): void,
+   *   syncListState?(state: string): boolean,
    *   activeTab(): string | null,
    *   registerPanel(panel: MetabrowserNavPanel): void,
    *   removePanel(panelId: string): void,
@@ -178,7 +204,12 @@
       filter = state;
       const { pathname, search } = deps.location();
       if (deps.routes.parseIssues(pathname, search) !== null) {
-        const href = deps.routes.issuesHref(state);
+        if (deps.syncListState?.(state) === true) {
+          const next = deps.location();
+          lastPlace = `${next.pathname}${next.search}`;
+          return;
+        }
+        const href = listHrefWithState("/issues", search, state);
         deps.pushHref(href);
         lastPlace = href;
       }
@@ -213,6 +244,11 @@
       return false;
     }
 
+    function currentFilter() {
+      const live = /** @type {{currentFilter?: () => string} | null} */ (handle)?.currentFilter?.();
+      return live === "open" || live === "closed" || live === "all" ? live : filter;
+    }
+
     /** @param {{preserveScroll?: boolean, again?: boolean}} [options] */
     function routeChanged(options = {}) {
       if (disposed || disabled) {
@@ -226,9 +262,12 @@
         deps.activate(targetTab);
       }
       const here = issueAddress(deps.routes, pathname, search);
-      if (here !== null && here.filter !== null && here.filter !== filter && place !== lastPlace) {
+      if (here !== null && here.filter !== null) {
+        const changed = here.filter !== currentFilter() && place !== lastPlace;
         filter = here.filter;
-        handle?.setFilter?.(filter);
+        if (changed) {
+          handle?.setFilter?.(filter);
+        }
       }
       lastPlace = place;
       handle?.setCurrent(here?.page ?? null, {
@@ -244,7 +283,11 @@
 
     function home() {
       filter = "open";
-      handle?.setFilter?.("open");
+      if (typeof handle?.home === "function") {
+        handle.home();
+      } else {
+        handle?.setFilter?.("open");
+      }
     }
 
     function start() {
@@ -293,6 +336,8 @@
     return Object.freeze({
       start,
       dispose,
+      currentFilter,
+      overviewHref: () => deps.routes.issuesHref(currentFilter()),
       routeChanged,
       onShow,
       onHide,
@@ -460,6 +505,8 @@
         routes,
         checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
         location: () => window.location,
+        syncListState: (state) =>
+          routes.attachedHost()?.listPage?.()?.applyStateFromSidebar?.(state) === true,
         pushHref: (href) => {
           window.history.pushState(null, "", href);
           shell.rememberMainTabAddress();
@@ -566,9 +613,11 @@
   window.MetabrowserIssuesNav = Object.freeze({
     bindShortcuts,
     createIssuesNav,
+    currentFilter: () => current?.currentFilter() ?? "open",
     dispose,
     init,
     issueAddress,
+    overviewHref: () => current?.overviewHref() ?? "/issues",
     registerKeys,
     routeChanged: (/** @type {{preserveScroll?: boolean}} */ options) =>
       current?.routeChanged(options),

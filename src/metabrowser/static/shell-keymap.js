@@ -278,13 +278,28 @@
     }
 
     /**
-     * The committed view header's control for Up: the Up button in its eyebrow, a file's
-     * and a folder's alike, which has no parent to open at the served root.
+     * The committed view header's control for Up: the Up button in its eyebrow, a file's,
+     * a folder's, or a GitHub detail page's alike, which has no parent to open at the
+     * served root.
      */
     function headerParent() {
       const header = committed().find((child) => child.classList.contains("file-header"));
+      const folderUp = header?.querySelector(".folder-up[data-nav-dir]:not([disabled])") ?? null;
+      if (folderUp) {
+        return /** @type {HTMLElement} */ (folderUp);
+      }
+      const host = committed().find(
+        (child) =>
+          child.classList.contains("pull-request-host") ||
+          child.classList.contains("pull-stack-host") ||
+          child.classList.contains("issue-host") ||
+          child.classList.contains("github-pull"),
+      );
+      const eyebrow = Array.from(host?.children ?? []).find((child) =>
+        child.classList.contains("view-header-eyebrow"),
+      );
       return /** @type {HTMLElement | null} */ (
-        header?.querySelector(".folder-up[data-nav-dir]:not([disabled])") ?? null
+        eyebrow?.querySelector(".folder-up[data-nav-route]:not([disabled])") ?? null
       );
     }
 
@@ -329,23 +344,36 @@
     // nothing and leaves the key alone.
     const releaseParent = registerCommand({
       copy: {
-        action: "Parent folder",
-        description: "Open the folder that contains the current file or folder.",
+        action: "Parent",
+        description: "Open the parent folder, or return to the Pull requests or Issues overview.",
         hint: "Up",
       },
       group: "controls",
       handler: (target) => {
         const dir = target.dataset.navDir;
-        if (dir === undefined) {
-          return false;
+        if (dir !== undefined) {
+          shell.openFolder(dir);
+          return true;
         }
-        shell.openFolder(dir);
-        return true;
+        const route = target.dataset.navRoute;
+        if (route !== undefined && typeof shell.openRoute === "function") {
+          const href =
+            route === "/pulls"
+              ? (window.MetabrowserPullsNav?.overviewHref?.() ?? route)
+              : route === "/issues"
+                ? (window.MetabrowserIssuesNav?.overviewHref?.() ?? route)
+                : route;
+          return shell.openRoute(href);
+        }
+        return false;
       },
       id: "header.parent",
       key: "u",
       order: 10,
-      surfaces: { help: "always", reveal: "always" },
+      // Not on the revealed strip, whose seven items are measured (REVEAL_STRIP_MAX_ITEMS
+      // in keyboard-help.js): Shift badges the [↑] control directly, so the strip keeps
+      // its room for unbadged keys such as ⌃N / ⌃P Stack (as shell.nav-toggle does below).
+      surfaces: { help: "always" },
     });
     /** @type {MetabrowserPublicShortcutTarget | null} */
     let parentTarget = null;

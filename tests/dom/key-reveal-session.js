@@ -559,6 +559,10 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     openFolder(dir) {
       did.push(`opened the folder "${dir}"`);
     },
+    openRoute(href) {
+      did.push(`opened route "${href}"`);
+      return true;
+    },
     selectPreviewTab(bar, tabId) {
       for (const button of bar.querySelectorAll(".tab-btn")) {
         const on = button.dataset.tab === tabId;
@@ -691,9 +695,65 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     stage(answer).commit();
   }
 
-  /** renderPreviewNode with a pull request's page, which has no view tab bar of the shell's. */
+  /** renderPreviewNode with a pull request's page, whose detail eyebrow holds Up (`U`). */
   function openPullPage(number) {
-    preview.replaceChildren(element(document, "article", { class: "pull-page" }, `#${number}`));
+    const up = element(
+      document,
+      "button",
+      {
+        "aria-label": "Open Pull requests",
+        class: "icon-btn folder-up",
+        "data-nav-route": "/pulls",
+        type: "button",
+      },
+      "↑",
+    );
+    const eyebrow = element(
+      document,
+      "div",
+      { class: "view-header-eyebrow github-detail-eyebrow", "data-kbd-badge-anchor": "" },
+      up,
+    );
+    preview.replaceChildren(
+      element(
+        document,
+        "div",
+        { class: "content-body pull-request-host github-pull" },
+        eyebrow,
+        element(document, "article", { class: "pull-page" }, `#${number}`),
+      ),
+    );
+    installed();
+  }
+
+  /** renderPreviewNode with an issue's page, whose detail eyebrow holds Up (`U`). */
+  function openIssuePage(number) {
+    const up = element(
+      document,
+      "button",
+      {
+        "aria-label": "Open Issues",
+        class: "icon-btn folder-up",
+        "data-nav-route": "/issues",
+        type: "button",
+      },
+      "↑",
+    );
+    const eyebrow = element(
+      document,
+      "div",
+      { class: "view-header-eyebrow github-detail-eyebrow", "data-kbd-badge-anchor": "" },
+      up,
+    );
+    preview.replaceChildren(
+      element(
+        document,
+        "div",
+        { class: "content-body issue-host github-pull github-issue-page" },
+        eyebrow,
+        element(document, "article", { class: "issue-page" }, `#${number}`),
+      ),
+    );
     installed();
   }
 
@@ -811,7 +871,7 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     cancelPreview() {},
     filesShown() {},
     filesHidden() {},
-    flushPull() {},
+    flushPage() {},
     focusFilesRow: () => tree?.focusCurrent() ?? false,
     isGitHistoryLanding: () => false,
     isPullAddress: (pathname) => pathname.startsWith("/pull"),
@@ -1253,6 +1313,7 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     mountSelector,
     open,
     openCommit,
+    openIssuePage,
     openPullPage,
     pointer,
     press,
@@ -2037,10 +2098,20 @@ const PARTS = {
     );
     hosted.location.pathname = "/pull/7";
     hosted.openPullPage(7);
+    const pullFocus = hosted.document.activeElement.textContent;
+    const controlNOutside = hosted.press("n", { ctrlKey: true });
+    const uOnPull = hosted.press("u");
+    hosted.location.pathname = "/issue/42";
+    hosted.openIssuePage(42);
+    const uOnIssue = hosted.press("u");
+    hosted.location.pathname = "/pull/7";
+    hosted.openPullPage(7);
     steps.push(
       hosted.record("a pull request outside a stack has no Control-N or Control-P", {
-        focus: hosted.document.activeElement.textContent,
-        pressed: { key: "Control-n", handled: hosted.press("n", { ctrlKey: true }) },
+        focus: pullFocus,
+        pressed: { key: "Control-n", handled: controlNOutside },
+        upOnPull: uOnPull,
+        upOnIssue: uOnIssue,
       }),
     );
     hosted.stack.inStack = true;

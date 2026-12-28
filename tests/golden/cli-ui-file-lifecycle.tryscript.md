@@ -687,9 +687,7 @@ $ node tests/dom/preview-pane-state-session.js
       },
       "Pulls": {
         "address": "/pulls",
-        "state": {
-          "pullsLanding": true
-        },
+        "state": null,
         "tab": "pulls",
         "pane": "pull-request",
         "scroll": 0,
@@ -795,9 +793,7 @@ $ node tests/dom/preview-pane-state-session.js
       },
       "Pulls, after home": {
         "address": "/pulls",
-        "state": {
-          "pullsLanding": true
-        },
+        "state": null,
         "tab": "pulls",
         "pane": "pull-request",
         "scroll": 0,

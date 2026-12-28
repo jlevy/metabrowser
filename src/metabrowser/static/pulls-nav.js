@@ -69,11 +69,36 @@
   }
 
   /**
+   * Update only `state` in a list query string, preserving active `?q=`, facets, sort,
+   * order, and `?density=` while dropping incompatible `substate` on state changes.
+   *
+   * @param {string} basePath
+   * @param {string} search
+   * @param {string} state
+   */
+  function listHrefWithState(basePath, search, state) {
+    const prev = new URLSearchParams(search);
+    const prevState = prev.get("state") || "open";
+    const next = new URLSearchParams();
+    if (state !== "open") {
+      next.set("state", state);
+    }
+    for (const [key, value] of prev.entries()) {
+      if (key === "state" || (key === "substate" && state !== prevState)) {
+        continue;
+      }
+      next.append(key, value);
+    }
+    const qs = next.toString();
+    return qs ? `${basePath}?${qs}` : basePath;
+  }
+
+  /**
    * @param {{
    *   routes: MetabrowserPublicPullRouteRuntime,
    *   location(): {pathname: string, search: string},
    *   pushHref(href: string): void,
-   *   landing?(): boolean,
+   *   syncListState?(state: string): boolean,
    *   activeTab(): string | null,
    *   registerPanel(panel: {id: string, label: string, focusRow: () => boolean, onFirstShow: null, onShow: () => void, onHide: () => void, reveal: (how: {scroll: "nearest" | "keep", again?: boolean}) => void, home: () => void}): void,
    *   activate(panelId: string): void,
@@ -145,7 +170,6 @@
               kind: KIND,
               pullsNav: Object.freeze({
                 filter,
-                landing: () => deps.landing?.() === true,
                 current: here?.page ?? null,
                 file: here?.file ?? null,
                 shown,
@@ -227,10 +251,15 @@
       filter = state;
       const { pathname, search } = deps.location();
       if (deps.routes.parsePulls(pathname, search) !== null) {
-        const href = deps.routes.pullsHref(state);
+        if (deps.syncListState?.(state) === true) {
+          const next = deps.location();
+          lastPlace = place(next.pathname, next.search);
+          return;
+        }
+        const href = listHrefWithState("/pulls", search, state);
         deps.pushHref(href);
         // The page is at that place now, so Back to the filter it left is a step to another.
-        lastPlace = href;
+        lastPlace = place("/pulls", href.includes("?") ? href.slice(href.indexOf("?")) : "");
       }
     }
 
@@ -275,7 +304,7 @@
      */
     function place(pathname, search) {
       const list = deps.routes.parsePulls(pathname, search);
-      return list === null ? pathname : deps.routes.pullsHref(list.state);
+      return list === null ? pathname : listHrefWithState("/pulls", search, list.state);
     }
 
     /**
@@ -311,6 +340,9 @@
         preserveScroll = false;
       }
       const here = address();
+      if (here?.filter) {
+        filter = here.filter;
+      }
       if (handle !== null) {
         handle.setCurrent(here?.page ?? null, here?.file ?? null, {
           preserveScroll,
@@ -346,7 +378,13 @@
      * request the `/view/` Home opens, and the filter the list's address the tab's next
      * open lands on.
      */
+    function currentFilter() {
+      const live = /** @type {{currentFilter?: () => string} | null} */ (handle)?.currentFilter?.();
+      return live === "open" || live === "closed" || live === "all" ? live : filter;
+    }
+
     function home() {
+      filter = "open";
       if (!disposed) {
         handle?.home?.();
       }
@@ -373,14 +411,8 @@
     }
 
     return Object.freeze({
-      /**
-       * The address a switch to the tab lands on when it would land on the list: the top
-       * pull request's page, or null while the list holds none or the view is not mounted.
-       */
-      landingHref() {
-        const top = /** @type {{topPull?: () => number | null} | null} */ (handle)?.topPull?.();
-        return typeof top === "number" ? deps.routes.pullHref(top, "") : null;
-      },
+      currentFilter,
+      overviewHref: () => deps.routes.pullsHref(currentFilter()),
       /** Quick Search selected it: warm its page (pulls-panel.js, `pick`). @param {number} number */
       pickPull(number) {
         /** @type {{pick?: (number: number) => void} | null} */ (handle)?.pick?.(number);
@@ -792,9 +824,8 @@
         routes,
         checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
         location: () => window.location,
-        // A switch to the tab before the list held a pull request (main-tabs.js, openMainTab).
-        landing: () =>
-          window.location.pathname === "/pulls" && window.history.state?.pullsLanding === true,
+        syncListState: (state) =>
+          routes.attachedHost()?.listPage?.()?.applyStateFromSidebar?.(state) === true,
         pushHref: (href) => {
           window.history.pushState(null, "", href);
           shell.rememberMainTabAddress();
@@ -892,13 +923,14 @@
   window.MetabrowserPullsNav = Object.freeze({
     bindShortcuts,
     createPullsNav,
+    currentFilter: () => current?.currentFilter() ?? "open",
     dispose,
     init,
+    overviewHref: () => current?.overviewHref() ?? "/pulls",
     pullAddress,
     registerKeys,
     routeChanged: (/** @type {{preserveScroll?: boolean}} */ options) =>
       current?.routeChanged(options),
-    landingHref: () => current?.landingHref() ?? null,
     pickPull: (/** @type {number} */ number) => current?.pickPull(number),
     tabForAddress,
   });

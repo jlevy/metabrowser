@@ -11,6 +11,8 @@
   const shellTitle = document.title;
   const fileHeader = ":scope > .view-header";
   const pullHeader = ":scope > .github-pull > .page-header .github-pull-title";
+  const issueHeader =
+    ":scope > .issue-host > .page-header .github-pull-title, :scope > .github-issue-page > .page-header .github-pull-title";
   const commitStage = ":scope > .git-commit-stage";
   const stackOverview = "Stack Overview";
   const pullsList = "Pull requests";
@@ -67,6 +69,12 @@
   /** @param {...(string | null | undefined)} parts */
   function contextText(...parts) {
     return parts.filter(Boolean).join(" · ");
+  }
+
+  /** @param {string} state @param {string} search */
+  function listContext(state, search) {
+    const searched = (new URLSearchParams(search).get("q") ?? "").trim().length > 0;
+    return contextText(filters.get(state), searched ? "Search" : null);
   }
 
   function sourceContext() {
@@ -202,8 +210,8 @@
     if (list) {
       return {
         title: pullsList,
-        icon: "list",
-        context: filters.get(list.state),
+        icon: "gitPullRequest",
+        context: listContext(list.state, search),
         committed: !!preview?.querySelector(
           ":scope > .pull-request-list-host > .github-pulls-page",
         ),
@@ -213,14 +221,14 @@
     const issueRoutes = window.MetabrowserIssueRoute;
     const issue = issueRoutes?.parseIssue(pathname);
     if (issue) {
-      const heading = preview?.querySelector(
-        ":scope > .issue-page-host .github-pull-title, :scope > .github-issue .github-pull-title",
+      const heading = preview?.querySelector(issueHeader);
+      const host = /** @type {HTMLElement | null | undefined} */ (
+        heading?.closest(".issue-host, .github-issue-page")
       );
-      const host = heading?.closest(".issue-page-host, .github-issue");
       const number = `#${issue.number}`;
       const committed =
         !!heading &&
-        !(/** @type {HTMLElement | null} */ (host)?.inert) &&
+        !host?.inert &&
         heading.querySelector(".github-pull-number")?.textContent === number;
       const title = committed
         ? heading.querySelector(".github-pull-title-text")?.textContent
@@ -239,7 +247,7 @@
       return {
         title: issuesList,
         icon: "circleDot",
-        context: filters.get(issueListRoute.state),
+        context: listContext(issueListRoute.state, search),
         committed: !!preview?.querySelector(":scope > .issue-list-host"),
       };
     }
@@ -455,7 +463,7 @@
         return (
           node === preview ||
           node?.matches(
-            ".view-header, .github-pull, .pull-request-list-host, .issue-list-host, .issue-page-host, .github-issue",
+            ".view-header, .github-pull, .pull-request-list-host, .issue-list-host, .issue-host, .github-issue-page",
           ) === true ||
           !!node?.closest(
             ".view-header-title, .page-header.github-pull-header, .git-commit-subject",

@@ -95,7 +95,7 @@
   }
 
   /**
-   * @type {{pageFor: (number: number) => unknown} | null}
+   * @type {{pageFor: (number: number) => unknown, listPage?: () => {applyStateFromSidebar?: (state: string) => boolean} | null} | null}
    */
   let attached = null;
   /** @type {Set<() => void>} */
@@ -112,6 +112,7 @@
    *
    * @template {{
    *   activate?: () => void,
+   *   applyStateFromSidebar?: (state: string) => boolean,
    *   flush?: () => void,
    *   ready?: Promise<void>,
    *   cancelPending?: () => void,
@@ -260,7 +261,9 @@
 
     /** @returns {Promise<{status: "opened" | "cancelled"}>} */
     async function showList() {
-      if (shown()?.number === "list") {
+      const current = shown();
+      if (current?.number === "list") {
+        current.handle?.activate?.();
         return { status: "opened" };
       }
       return take("list", deps.mountList);
@@ -292,6 +295,10 @@
       release,
       onHistory,
       open,
+      listPage: () => {
+        const current = shown();
+        return current !== null && current.number === "list" ? current.handle : null;
+      },
       page: () => {
         const current = shown();
         return current !== null && typeof current.number === "number" ? current.handle : null;

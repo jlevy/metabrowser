@@ -81,6 +81,7 @@ import {
   changedPaths,
   changesDocuments,
   describeLabel,
+  detailEyebrow,
   FAST_POLL_MS,
   h,
   headerSentence,
@@ -97,6 +98,7 @@ import {
   paintSizeLine,
   pullAge,
   relativeAge,
+  repoNameFromSource,
   retellAges,
   rowStrut,
   SLOW_POLL_MS,
@@ -2167,8 +2169,9 @@ export function mountStackPage(container, ctx, mb) {
   const body = h("div", { class: "github-pull-body page-reading-column" });
   const bodyProgress = mb.createLoadingProgress("missing", "Loading the stack comparison");
   const headerProgress = mb.createLoadingProgress("updating", "Updating the stack comparison");
+  const eyebrow = detailEyebrow({ entity: "pull", mb, signal: listening.signal });
   const live = h("span", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
-  container.replaceChildren(header, tabColumn, body, live);
+  container.replaceChildren(eyebrow.element, header, tabColumn, body, live);
 
   // The route's tab, "" for the front page, and the tab it shows, which the front page's
   // choice decides once the stack is read.
@@ -2776,6 +2779,10 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
+    const repo = repoNameFromSource(knownSource ?? envelope?.github_url ?? null);
+    if (repo !== null) {
+      eyebrow.setRepo(repo);
+    }
     const offline = isOffline();
     const rawNotices = statusNotices(envelope, shown, error, failed);
     // Tier 1: while offline with a rendered stack comparison already visible, suppress

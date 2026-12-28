@@ -313,7 +313,7 @@
    * `open` takes `{stack: true}` for another of its tabs and a plain route for a member's
    * page.
    *
-   * @template {{land?: (route: {tab: string, file?: string}) => void, setTab?: (tab: string) => void, showFile?: (path: string) => unknown, showCommit?: (sha: string) => unknown, flush?: () => void, ready?: Promise<void>, cancelPending?: () => void, dispose?: () => void}} Handle
+   * @template {{activate?: () => void, applyStateFromSidebar?: (state: string) => boolean, land?: (route: {tab: string, file?: string}) => void, setTab?: (tab: string) => void, showFile?: (path: string) => unknown, showCommit?: (sha: string) => unknown, flush?: () => void, ready?: Promise<void>, cancelPending?: () => void, dispose?: () => void}} Handle
    * @param {{
    *   claim: () => number,
    *   isCurrent: (claim: number) => boolean,
@@ -521,9 +521,11 @@
       return opening;
     }
 
-    /** Show the list's address in the pane, unless it already holds the pane. */
+    /** Show the list's address in the pane, or resync it when it already holds the pane. */
     async function showList() {
-      if (shown()?.number === "list") {
+      const current = shown();
+      if (current?.number === "list") {
+        current.handle?.activate?.();
         return { status: /** @type {const} */ ("opened") };
       }
       return take("list", deps.mountList);
@@ -625,6 +627,11 @@
       release,
       onHistory,
       open,
+      /** The mounted `/pulls` overview page handle when it holds the pane, or null. */
+      listPage() {
+        const current = shown();
+        return current !== null && current.number === "list" ? current.handle : null;
+      },
       /** The handle of the pull request's page holding the pane, for what sits beside it, or null. */
       page: shownPage,
       /**
@@ -653,7 +660,7 @@
    * The host the shell made, which it makes once, for what sits beside the pane and cannot
    * reach the shell's own copy: the Pulls tab. Null until a pull-request route has opened.
    *
-   * @type {{pageFor: (number: number) => unknown, stackFor: (number: number) => unknown} | null}
+   * @type {{pageFor: (number: number) => unknown, stackFor: (number: number) => unknown, listPage?: () => {applyStateFromSidebar?: (state: string) => boolean} | null} | null}
    */
   let attached = null;
   /** @type {Set<() => void>} */
@@ -783,7 +790,7 @@
   }
 
   window.MetabrowserPullRoute = Object.freeze({
-    /** @returns {{pageFor: (number: number) => unknown, stackFor: (number: number) => unknown} | null} */
+    /** @returns {{pageFor: (number: number) => unknown, stackFor: (number: number) => unknown, listPage?: () => {applyStateFromSidebar?: (state: string) => boolean} | null} | null} */
     attachedHost: () => attached,
     /** A page became available, started replacement, or was disposed. @param {() => void} listener */
     onPageChange(listener) {
