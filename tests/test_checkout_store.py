@@ -1509,11 +1509,12 @@ def test_a8_checkout_store_ignores_offline_hint_and_avoids_double_record_failure
             # Yield so _keep_fresh() runs its first iteration and parks on _settled.wait().
             await asyncio.sleep(0)
             coord.apply_hint(hint="offline")
-            # Yield two turns for any erroneous call_soon_threadsafe(_settled.set) + wake,
-            # then drain any job that _keep_fresh() might have started.
-            await asyncio.sleep(0)
+            # Turn 1: any erroneous call_soon_threadsafe(_settled.set) runs now, before
+            # _keep_fresh() wakes and clears _settled on the next turn.
             await asyncio.sleep(0)
             assert not store._settled.is_set()  # pyright: ignore[reportPrivateUsage]
+            # Turn 2: allow _keep_fresh() to process any wake, then drain any started job.
+            await asyncio.sleep(0)
             await coordinator.drain(timeout_s=5.0)
             assert acquires == 0
             assert coord.host_state("github.com").consecutive_failures == 0
