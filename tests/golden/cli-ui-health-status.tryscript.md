@@ -140,6 +140,11 @@ $ node tests/dom/health-status-session.js
     },
     {
       "step": "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
+      "filterRegression": {
+        "remoteFilteredToLocal": "idle",
+        "byteOnlyFilteredToLocal": "local",
+        "byteOnlyFilteredToRemote": "idle"
+      },
       "barSliceMode": "fixed",
       "resolvedSliceModes": {
         "defaultMode": "fixed",
@@ -554,6 +559,7 @@ $ node tests/dom/health-status-session.js
         "windowSeconds": 120,
         "windowLabel": "2m",
         "idle": false,
+        "hiddenLocal": false,
         "offline": false,
         "text": "2m: 53 API · 3 git sync · 5 local · 2 errors",
         "rateInLabel": "↓ 391 KB/s",
@@ -578,6 +584,7 @@ $ node tests/dom/health-status-session.js
         "windowSeconds": 120,
         "windowLabel": "2m",
         "idle": false,
+        "hiddenLocal": false,
         "offline": true,
         "text": "Local only · 2m: 4 local",
         "rateInLabel": "↓ 0 B/s",
@@ -780,6 +787,8 @@ $ node tests/dom/health-status-session.js
         "headerHistoryCount": 12,
         "headerLiveCount": 0,
         "headerDividerCount": 0,
+        "headerConveyorActiveOnLocalOnly": false,
+        "headerConveyorPhaseOnLocalOnly": 0,
         "headerTrailingBarKinds": [
           "idle",
           "idle"
@@ -998,7 +1007,7 @@ $ node tests/dom/health-status-session.js
         "gitSyncPaused": "true",
         "apiTip": "Remote API calls (paused while offline)",
         "gitSyncTip": "Remote Git sync (paused while offline)",
-        "summary": "Local only · 2m: Idle",
+        "summary": "Local only · 2m: Local hidden",
         "bwDown": "↓ 0 B/s",
         "bwUp": "↑ 410 B/s",
         "bwTotals": "2m ↓ 0 B ↑ 4.0 KB"
@@ -1464,14 +1473,6 @@ $ node tests/dom/health-status-session.js extras
         },
         {
           "action": "popoverSetCategories",
-          "categories": [
-            "api",
-            "git_sync",
-            "local"
-          ]
-        },
-        {
-          "action": "popoverRefresh",
           "categories": [
             "api",
             "git_sync",

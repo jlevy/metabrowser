@@ -6627,8 +6627,8 @@ def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> 
 def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
     """Activity meter colors, latency scale, running status, and header icon alignment (`mb-d924`).
 
-    - Local steel-slate stays >= 50 deg away from the green Cloud glyph (`--status-success-text`),
-      all three cool non-error meter categories (Local steel-slate, API cobalt blue, Git Sync
+    - Local cool gray stays >= 50 deg away from the green Cloud glyph (`--status-success-text`),
+      all three cool non-error meter categories (Local cool gray, API cobalt blue, Git Sync
       royal purple) stay >= 75 deg away from Error red and pairwise >= 45 deg separated, every
       meter/latency/running token stays strictly inside linear sRGB gamut in both themes, meter
       bars clear >= 3.0:1 graphic contrast on every host surface, and meter chips clear >= 4.5:1.

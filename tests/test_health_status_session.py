@@ -100,6 +100,11 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "latencyMode": "latency",
         "invalidFallback": "fixed",
     }
+    assert step["filterRegression"] == {
+        "remoteFilteredToLocal": "idle",
+        "byteOnlyFilteredToLocal": "local",
+        "byteOnlyFilteredToRemote": "idle",
+    }
     assert step["headerCount"] == 12
     assert step["wideCount"] == 24
     trailing = step["trailingSix"]
@@ -453,6 +458,8 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert before["headerHistoryCount"] == 12
     assert before["headerLiveCount"] == 0
     assert before["headerDividerCount"] == 0
+    assert before["headerConveyorActiveOnLocalOnly"] is False
+    assert before["headerConveyorPhaseOnLocalOnly"] == 0
     assert before["headerTrailingBarKinds"] == ["idle", "idle"]
     assert before["headerTrailingBarTicks"] == [
         {"mode": "idle", "count": 0},
@@ -566,7 +573,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOffline"]["gitSyncPaused"] == "true"
     assert "paused" in step["legendOffline"]["apiTip"]
     assert "paused" in step["legendOffline"]["gitSyncTip"]
-    assert step["legendOffline"]["summary"].startswith("Local only · 2m:")
+    assert step["legendOffline"]["summary"] == "Local only · 2m: Local hidden"
     assert step["liveStreaming"] == {
         "refreshedOnActivityChange": True,
         "pausedWhileScrolled": True,
@@ -782,7 +789,6 @@ def test_full_logs_overlay_tracks_lazy_tab_click_and_keyboard_navigation(
         {"action": "setView", "view": "kinds"},
         {"action": "mount", "view": "timeline"},
         {"action": "popoverSetCategories", "categories": ["api", "git_sync", "local"]},
-        {"action": "popoverRefresh", "categories": ["api", "git_sync", "local"]},
     ]
     assert step["selectedAfterKeys"] == ["By kind"]
     assert step["popoverCategoriesInitial"] == ["api", "git_sync"]

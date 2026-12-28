@@ -1825,7 +1825,7 @@
   --latency-normal: oklch(78% 0.135 124);
   --latency-moderate: oklch(81% 0.14 94);
   --latency-slow: oklch(82% 0.16 80);
-  /* Cloud Status MenuMeters dark stops — cool steel-slate local, cobalt API, royal purple git sync, red errors. */
+  /* Cloud Status MenuMeters dark stops — lighter cool gray local, cobalt API, royal purple git sync, red errors. */
   --meter-idle: oklch(40% 0.016 252);
   --meter-local: oklch(60% 0.012 205);
   --meter-git-sync: oklch(74% 0.165 305);
@@ -10407,23 +10407,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
   border-radius: var(--swatch-radius);
   background: var(--swatch-color, transparent);
 }
-.network-status-swatch-api {
-  --swatch-color: var(--meter-api);
-}
-.network-status-swatch-git-sync {
-  --swatch-color: var(--meter-git-sync);
-}
-.network-status-swatch-local {
-  --swatch-color: var(--meter-local);
-}
 .network-status-swatch-error {
   --swatch-color: var(--meter-error);
 }
-.network-status-meter-legend[data-offline="true"] .network-status-swatch-local {
-  --swatch-color: var(--meter-offline-local);
-}
-/* Fixed-width square static activity badge sits below the bar row so transitions between
-   Idle, Refreshing, and N active never shift either the bars or neighboring text. Use
+/* Fixed-width square static activity badge sits on the upper right of the status row so
+   transitions between Idle, Refreshing, and N active never shift neighboring controls. Use
    `em` (font-size only) rather than `ch` so flipping `font-weight` on `[data-active="true"]`
    never changes the box width on variable-font renderers. */
 .network-status-inflight {
@@ -10790,14 +10778,8 @@ th.network-status-gh-cell:nth-child(5) {
     --meter-seg-fill: CanvasText;
   }
   .nav-network-tick,
-  .network-status-swatch-local,
-  .network-status-swatch-git-sync,
-  .network-status-swatch-api,
   .network-status-swatch-error,
-  .network-status-meter-legend[data-offline="true"] .network-status-swatch-local,
-  .chip.event-log-traffic-chip::before,
-  .network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before,
-  .network-status-meter-legend[data-offline="true"] .chip.event-log-traffic-chip-local::before {
+  .chip.event-log-traffic-chip::before {
     background: CanvasText;
   }
   .chip.event-log-traffic-chip[aria-pressed="false"]::before {

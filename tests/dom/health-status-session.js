@@ -613,8 +613,18 @@ function stepScaleActivityBars(api) {
     capNow = api.computePopoverStackCapacity(capNow, peak);
     capacitySteps.push({ peak, cap: capNow });
   }
+  // C1: Filtering a pure-remote bucket carrying bytes to ["local"] must stay idle (never
+  // synthesize a phantom local brick), while a genuine byte-only bucket stays local.
+  const remoteOnlyWithBytes = api.scaleActivityBars([[5, 0, 0, 0, 10240, 256]], 1)[0];
+  const byteOnlyLocal = api.scaleActivityBars([[0, 0, 0, 0, 4096, 0]], 1)[0];
+  const filterRegression = {
+    remoteFilteredToLocal: api.filterActivityBar(remoteOnlyWithBytes, ["local"]).kind,
+    byteOnlyFilteredToLocal: api.filterActivityBar(byteOnlyLocal, ["local"]).kind,
+    byteOnlyFilteredToRemote: api.filterActivityBar(byteOnlyLocal, ["api", "git_sync"]).kind,
+  };
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
+    filterRegression,
     barSliceMode: api.ACTIVITY_METER_CONFIG.barSliceMode,
     resolvedSliceModes: {
       defaultMode: api.resolveActivityBarSliceMode(null),
@@ -1389,6 +1399,8 @@ async function stepMountedControl() {
     headerHistoryCount: button.querySelectorAll(".nav-network-tape .nav-network-bar").length,
     headerLiveCount: button.querySelectorAll(".nav-network-bar-live").length,
     headerDividerCount: button.querySelectorAll(".nav-network-meter-divider").length,
+    headerConveyorActiveOnLocalOnly: controller.conveyor.sample().active,
+    headerConveyorPhaseOnLocalOnly: controller.conveyor.sample().phase,
     headerTrailingBarKinds: button
       .querySelectorAll(".nav-network-tape .nav-network-bar")
       .slice(-2)
@@ -1603,10 +1615,8 @@ async function stepMountedControl() {
     badgeManualOffline: panel.querySelector(".network-status-badge")?.dataset.manualOffline,
     badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
     legendOfflineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
-    apiPaused: String(Boolean(apiOptOffline?.className?.includes("network-status-legend-paused"))),
-    gitSyncPaused: String(
-      Boolean(gitSyncOptOffline?.className?.includes("network-status-legend-paused")),
-    ),
+    apiPaused: String(Boolean(apiOptOffline?.tip?.includes("paused while offline"))),
+    gitSyncPaused: String(Boolean(gitSyncOptOffline?.tip?.includes("paused while offline"))),
     apiTip: apiOptOffline?.tip,
     gitSyncTip: gitSyncOptOffline?.tip,
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,

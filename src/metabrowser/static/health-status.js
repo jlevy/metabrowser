@@ -234,6 +234,7 @@
    *   maxSlots?: number,
    *   initialWindowCount?: number,
    *   includeLive?: boolean,
+   *   activeCategories?: ReadonlyArray<TrafficFilterCategory> | null,
    *   onFrame?: (frame: ActivityConveyorFrame) => void,
    * }} ActivityConveyorDeps
    * @typedef {{
@@ -256,6 +257,7 @@
    *   windowSeconds: number,
    *   windowLabel: string,
    *   idle: boolean,
+   *   hiddenLocal: boolean,
    *   offline: boolean,
    *   text: string,
    *   rateInLabel: string,
@@ -920,12 +922,15 @@
     if (allowApi && allowGitSync && allowLocal) {
       return entry;
     }
+    const originalOps = entry.apiOk + entry.gitSyncOk + entry.localCount + entry.errorCount;
     const apiOk = allowApi ? entry.apiOk : 0;
     const gitSyncOk = allowGitSync ? entry.gitSyncOk : 0;
     const localCount = allowLocal ? entry.localCount : 0;
     const errorCount = entry.errorCount;
     const totalOps = apiOk + gitSyncOk + localCount + errorCount;
-    const hasVisibleBytes = allowLocal && entry.bytes > 0;
+    // Only synthesize a byte-only local brick when the raw bucket itself had zero ops
+    // (never turn a filtered-out remote bucket carrying bytes into a phantom local bar).
+    const hasVisibleBytes = allowLocal && originalOps === 0 && entry.bytes > 0;
     if (totalOps === 0 && !hasVisibleBytes) {
       return IDLE_BAR;
     }
@@ -1300,6 +1305,7 @@
     let totalGitSync = 0;
     let totalErr = 0;
     let totalLocal = 0;
+    let rawLocal = 0;
     let totalBytesIn = 0;
     let totalBytesOut = 0;
     const list = Array.isArray(buckets) ? buckets : [];
@@ -1314,8 +1320,10 @@
         totalGitSync += nonNegative(bucket[1]);
       }
       totalErr += nonNegative(bucket[2]);
+      const localOps = nonNegative(bucket[3]);
+      rawLocal += localOps;
       if (allowLocal) {
-        totalLocal += nonNegative(bucket[3]);
+        totalLocal += localOps;
       }
       totalBytesIn += nonNegative(bucket[4]);
       totalBytesOut += nonNegative(bucket[5]);
@@ -1363,8 +1371,13 @@
     if (totalErr > 0) {
       parts.push(`${totalErr} ${totalErr === 1 ? "error" : "errors"}`);
     }
-    const body =
-      idle || parts.length === 0 ? `${windowLabel}: Idle` : `${windowLabel}: ${parts.join(" · ")}`;
+    const hiddenLocal =
+      offline && !allowLocal && parts.length === 0 && (rawLocal > 0 || totalBytes > 0);
+    const body = hiddenLocal
+      ? `${windowLabel}: Local hidden`
+      : idle || parts.length === 0
+        ? `${windowLabel}: Idle`
+        : `${windowLabel}: ${parts.join(" · ")}`;
     const text = offline ? `Local only · ${body}` : body;
     return Object.freeze({
       totalLocal,
@@ -1381,6 +1394,7 @@
       windowSeconds,
       windowLabel,
       idle,
+      hiddenLocal,
       offline,
       text,
       rateInLabel,
@@ -1503,6 +1517,8 @@
         ? Math.floor(deps.initialWindowCount)
         : HEADER_BAR_COUNT;
     let includeLive = deps.includeLive !== false;
+    /** @type {ReadonlyArray<TrafficFilterCategory> | null} */
+    let activeCategories = Array.isArray(deps.activeCategories) ? [...deps.activeCategories] : null;
     let hidden = isHiddenFn();
     let dataVersion = 0;
     /** @type {number | null} */
@@ -1542,7 +1558,7 @@
       const endSlot = withLive ? currentSlot : currentSlot - 1;
       for (let slot = startSlot; slot <= endSlot; slot += 1) {
         const entry = slotMap.get(slot);
-        if (entry && entry.kind !== "idle") {
+        if (entry && filterActivityBar(entry, activeCategories).kind !== "idle") {
           return true;
         }
       }
@@ -1814,6 +1830,31 @@
       }
     }
 
+    /** @param {ReadonlyArray<TrafficFilterCategory> | null} nextCategories */
+    function setActiveCategories(nextCategories) {
+      if (disposed) {
+        return;
+      }
+      const next = Array.isArray(nextCategories) ? [...nextCategories] : null;
+      const same =
+        next === activeCategories ||
+        (Array.isArray(next) &&
+          Array.isArray(activeCategories) &&
+          next.length === activeCategories.length &&
+          next.every((value, idx) => value === activeCategories?.[idx]));
+      if (same) {
+        return;
+      }
+      activeCategories = next;
+      const frame = sample(nowFn());
+      onFrame?.(frame);
+      if (shouldAnimate(frame)) {
+        scheduleTick();
+      } else {
+        cancelLoop();
+      }
+    }
+
     /** @param {boolean} nextHidden */
     function setHidden(nextHidden) {
       if (disposed) {
@@ -1861,6 +1902,7 @@
       step,
       setWindowCount,
       setIncludeLive,
+      setActiveCategories,
       setHidden,
       syncLoop,
       isRunning: () => rafId !== null,
@@ -3322,7 +3364,7 @@
         {
           value: "api",
           label: "API",
-          className: `event-log-traffic-chip event-log-traffic-chip-api${offline ? " network-status-legend-paused" : ""}`,
+          className: "event-log-traffic-chip event-log-traffic-chip-api",
           tip: offline
             ? "Remote API calls (paused while offline)"
             : "Remote forge and service API calls",
@@ -3330,7 +3372,7 @@
         {
           value: "git_sync",
           label: "Git Sync",
-          className: `event-log-traffic-chip event-log-traffic-chip-git-sync${offline ? " network-status-legend-paused" : ""}`,
+          className: "event-log-traffic-chip event-log-traffic-chip-git-sync",
           tip: offline
             ? "Remote Git sync (paused while offline)"
             : "Remote Git fetch, clone, ls-remote, and push",
@@ -3369,6 +3411,8 @@
         }
         restore();
       } else {
+        // Test-only fallback when filterControls is not injected; uses data-active rather
+        // than duplicating filterControls's toggle ARIA contract.
         const fallbackNodes = chipOptions.map((opt) => {
           const btn = /** @type {HTMLButtonElement} */ (
             makeEl(doc, "button", `chip ${opt.className}`, [opt.label])
@@ -3399,6 +3443,19 @@
     }
 
     /**
+     * Keep conveyor rAF gating aligned with what is actually visible on screen:
+     * remote-only while the popover is closed (so local-only browsing incurs zero idle
+     * header-glide frames) and including Local whenever the popover is open with Local on.
+     */
+    function syncConveyorCategories() {
+      conveyor.setActiveCategories(
+        !panel.hidden && liveCategories.includes("local")
+          ? ALL_TRAFFIC_CATEGORIES
+          : REMOTE_TRAFFIC_CATEGORIES,
+      );
+    }
+
+    /**
      * Update the unified category selection across the popover top chooser, activity chart,
      * rolling summary line, and mounted Event Log minibrowser simultaneously.
      *
@@ -3409,6 +3466,9 @@
       const changed =
         normalized.length !== liveCategories.length ||
         normalized.some((value, idx) => value !== liveCategories[idx]);
+      if (!changed) {
+        return;
+      }
       liveCategories = normalized;
       liveFilter =
         liveCategories.includes("api") &&
@@ -3418,9 +3478,7 @@
           : "network";
       wideMeterView.categories = liveCategories;
       paintLegendChips(lastLegendOffline, true);
-      if (!changed) {
-        return;
-      }
+      syncConveyorCategories();
       const snap = monitor.snapshot();
       const isOffline =
         snap.manualOffline || snap.level === "offline" || snap.level === "disconnected";
@@ -3442,8 +3500,10 @@
       );
       if (!panel.hidden) {
         renderConveyorMeter(wideMeterView, conveyor.sample(), true);
+        if (activeTab !== "github") {
+          minibrowser?.setCategories?.(liveCategories);
+        }
       }
-      minibrowser?.setCategories?.(liveCategories);
     }
 
     const unbindLegendChips = mb?.filterControls
@@ -4010,6 +4070,7 @@
       isHidden: () => doc.hidden === true,
       initialWindowCount: HEADER_BAR_COUNT,
       includeLive: false,
+      activeCategories: REMOTE_TRAFFIC_CATEGORIES,
       onFrame(frame) {
         renderConveyorMeter(headerMeterView, frame, false);
         if (!panel.hidden) {
@@ -4030,6 +4091,7 @@
       const summaryKey = [
         model.offline ? "1" : "0",
         model.idle ? "1" : "0",
+        model.hiddenLocal ? "1" : "0",
         model.windowLabel,
         model.totalApi,
         model.totalGitSync,
@@ -4053,7 +4115,9 @@
       }
       const hasCounts =
         model.totalApi > 0 || model.totalGitSync > 0 || model.totalLocal > 0 || model.totalErr > 0;
-      if (model.idle || !hasCounts) {
+      if (model.hiddenLocal) {
+        nodes.push(`${model.windowLabel}: Local hidden`);
+      } else if (model.idle || !hasCounts) {
         nodes.push(`${model.windowLabel}: Idle`);
       } else {
         nodes.push(`${model.windowLabel}: `);
@@ -4249,6 +4313,7 @@
       }
       conveyor.setIncludeLive(false);
       conveyor.setWindowCount(HEADER_BAR_COUNT);
+      syncConveyorCategories();
       syncMonitorActive();
       dismissal?.closed();
     }
@@ -4266,6 +4331,7 @@
         positionPanel();
         conveyor.setIncludeLive(true);
         conveyor.setWindowCount(POPOVER_BAR_COUNT);
+        syncConveyorCategories();
         renderConveyorMeter(wideMeterView, conveyor.sample(), true);
         lastLiveFingerprint = liveActivityFingerprint(monitor.snapshot());
         lastLiveRefreshAt = nowClock();

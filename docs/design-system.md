@@ -2410,14 +2410,15 @@ online, solid amber (`--status-warning-text`) when degraded, hollow red
 (`--status-error-text`) when passively offline, hollow red with a diagonal slash when
 **Work offline** is active, and dashed hollow red when the local server is disconnected,
 with `forced-colors: active` rules.
-Activity bars stack bottom-to-top in three distinct cool traffic channels plus vivid red
-errors so no non-error bar ever reads as an error in the compact header icon: quiet cool
-steel-slate Local (`--meter-local`, well separated in hue and chroma from the green
-Cloud glyph `--status-success-text`, shifting to warm amber-ochre
-`--meter-offline-local` while offline), rich royal purple Git Sync (`--meter-git-sync`),
-vivid cobalt blue API (`--meter-api`), and top-stacked red Errors (`--meter-error`),
-with connectivity probes (`link`) contributing only to Errors when failed rather than
-adding a fifth bar color.
+Activity bars stack bottom-to-top in canonical `Git Sync -> API -> Errors -> Local`
+order across three distinct cool traffic channels plus vivid red errors, anchoring
+heavier remote and error slices at the bottom with lighter gray Local slices on top so
+no non-error bar ever reads as an error in the compact header icon: rich royal purple
+Git Sync (`--meter-git-sync`), vivid cobalt blue API (`--meter-api`), vivid red Errors
+(`--meter-error`), and lighter cool gray Local (`--meter-local`, well separated in hue
+and chroma from the green Cloud glyph `--status-success-text`, shifting to warm
+amber-ochre `--meter-offline-local` while offline), with connectivity probes (`link`)
+contributing only to Errors when failed rather than adding a fifth bar color.
 Within each bucket, individual requests stack additively as uniform fixed-height bricks
 (`--meter-brick-height`, configurable via `ACTIVITY_METER_CONFIG.barSliceMode`
 defaulting to `"fixed"`) with no partial `1 px` top overflow slivers, so earlier bricks
@@ -5651,9 +5652,9 @@ stacked commit legend (`.pulse-commit-swatch` for `Added`, `Removed`, and `Merge
 Overview and Pulse), the file-type distribution legend
 (`.file-type-summary-legend-swatch` on File Overview and Treemap, sized to
 `--mb-distribution-track-height` so each swatch matches the bar it keys), the Cloud
-Status activity-meter legend (`.network-status-swatch` for `Local`, `Remote API`, and
-`Error`), and Chart.js canvas legends in `static/charts.js` (equal `boxWidth` and
-`boxHeight`, never circular point styles).
+Status activity-meter legend (`.chip.event-log-traffic-chip` for `API`, `Git Sync`, and
+`Local` and `.network-status-swatch` for `Errors`), and Chart.js canvas legends in
+`static/charts.js` (equal `boxWidth` and `boxHeight`, never circular point styles).
 Hover shimmers on swatches inherit `border-radius` so the highlight follows the square
 edge cleanly.
 

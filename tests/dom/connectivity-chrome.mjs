@@ -2606,10 +2606,20 @@ try {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const panel = document.getElementById("network-status-panel");
     const localToggle = panel.querySelector(".event-log-traffic-chip-local");
-    if (localToggle?.getAttribute("aria-pressed") !== "true") {
-      localToggle?.click();
+    // C2: Verify unpressed Local swatch stays hollow (Canvas fill + CanvasText border)
+    // while offline in forced-colors before enabling Local.
+    if (localToggle?.getAttribute("aria-pressed") === "true") {
+      localToggle.click();
       await raf();
     }
+    const unpressedLocalBefore = panel.querySelector(".event-log-traffic-chip-local");
+    const unpressedCs = unpressedLocalBefore
+      ? getComputedStyle(unpressedLocalBefore, "::before")
+      : null;
+    const unpressedOfflineSwatchBg = unpressedCs?.backgroundColor ?? null;
+    const unpressedOfflineSwatchBorder = unpressedCs?.borderTopColor ?? null;
+    unpressedLocalBefore?.click();
+    await raf();
     const { conveyor } = window.MetabrowserNetworkStatus;
     const buckets = Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]);
     buckets[19] = [8, 0, 0, 0, 0, 0]; // remote overflow burst on connected header meter (B1)
@@ -2644,6 +2654,8 @@ try {
       bodyText,
       capTickBg: capTicks[0] ? getComputedStyle(capTicks[0]).backgroundColor : null,
       discreteTickBg: discreteTick ? getComputedStyle(discreteTick).backgroundColor : null,
+      unpressedOfflineSwatchBg,
+      unpressedOfflineSwatchBorder,
       offlineSwatchBg: offlineLocalChip
         ? getComputedStyle(offlineLocalChip, "::before").backgroundColor
         : null,
@@ -2664,6 +2676,8 @@ try {
       forcedColorsOffline.capTickBg === forcedColorsOffline.bodyText &&
       forcedColorsOffline.capTickBg !== forcedColorsOffline.bodyBg &&
       forcedColorsOffline.discreteTickBg === forcedColorsOffline.bodyText &&
+      forcedColorsOffline.unpressedOfflineSwatchBg === forcedColorsOffline.bodyBg &&
+      forcedColorsOffline.unpressedOfflineSwatchBorder === forcedColorsOffline.bodyText &&
       forcedColorsOffline.offlineSwatchBg === forcedColorsOffline.bodyText,
     forcedColorsOffline,
   );
