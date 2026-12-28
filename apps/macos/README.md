@@ -590,7 +590,7 @@ which this one does not repeat.
 ### Release Notes
 
 Keep one approved note per app release under `apps/macos/release-notes/`, named by the
-app version. Use the [0.1.0 draft](release-notes/0.1.0.md) as the first-release example.
+app version: [0.2.0](release-notes/0.2.0.md), [0.1.0](release-notes/0.1.0.md).
 
 Review the [native fragments](changelog.d/README.md) and the delta from the previous
 `macos-v` tag. State the app’s OS and hardware requirements and the CLI version it
