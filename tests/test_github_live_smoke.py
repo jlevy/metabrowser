@@ -159,9 +159,10 @@ def test_live_tree_url_with_a_slash_containing_ref(tmp_path: Path) -> None:
     status = json.loads(source.stdout.split("status: 200\n", 1)[1])
     assert (status["pin"], status["ref_name"]) == (oid, branch)
 
-    # The repository status drives Commits, which uses the mirror's default branch.
+    # The repository status drives Commits, which follows the served revision pin so Files
+    # and Commits stay on the same branch (`session_git_location`).
     repo = _ok(home, "api", "/api/git/repo", "-C", url, path=anonymous)
-    assert json.loads(repo.stdout.split("status: 200\n", 1)[1])["head"]["revision"] == default_oid
+    assert json.loads(repo.stdout.split("status: 200\n", 1)[1])["head"]["revision"] == oid
 
 
 def test_live_missing_repository_is_a_typed_state(tmp_path: Path) -> None:
