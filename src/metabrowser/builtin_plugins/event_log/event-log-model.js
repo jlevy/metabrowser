@@ -730,7 +730,7 @@ export function rowSubtitle(row, compact = false) {
   const base = typeof row.summary === "string" ? row.summary : "";
   const status = row.attrs && typeof row.attrs === "object" ? row.attrs.http_status : null;
   if (typeof status === "number" && Number.isFinite(status)) {
-    const cue = status === 304 ? "304 unchanged" : status >= 400 ? `HTTP ${status}` : "";
+    const cue = status === 304 ? "304 unchanged" : status >= 400 ? `status ${status}` : "";
     if (cue) {
       return base ? `${base} · ${cue}` : cue;
     }
