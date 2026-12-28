@@ -12,6 +12,35 @@
  */
 
 /**
+ * @typedef {Object} EventRowCaller Nearest enclosing job/request provenance for a span.
+ * @property {string} [job]
+ * @property {string} [job_label]
+ * @property {string} [job_key]
+ * @property {string} [request]
+ * @property {string} [request_query]
+ * @property {number} [queued_ms]
+ */
+
+/**
+ * @typedef {Object} EventRowParams Structured parameters parsed from a CLI subprocess span.
+ * @property {string} [endpoint]
+ * @property {string} [method]
+ * @property {string} [hostname]
+ * @property {Record<string, string>} [headers]
+ * @property {string} [operation]
+ * @property {Record<string, string>} [variables]
+ * @property {Record<string, string>} [fields]
+ * @property {string} [query]
+ * @property {string} [jq]
+ * @property {string} [template]
+ * @property {string} [input]
+ * @property {string} [subcommand]
+ * @property {string[]} [flags]
+ * @property {string[]} [operands]
+ * @property {string[]} [args]
+ */
+
+/**
  * @typedef {Object} EventRow One item of the log as the server answers it.
  * @property {"span" | "mark" | "report"} type
  * @property {string} key `<pid>:<span>` for a span, else `<pid>@<record>`.
@@ -19,6 +48,11 @@
  * @property {TrafficCategory} [traffic] Provider-agnostic traffic category (`api`, `git_sync`, `local`, `link`).
  * @property {string} [provider] Optional service/tool provider (`github`, `gitlab`, `git`).
  * @property {string} name
+ * @property {string} [cli] Concise single-line CLI command for subprocess rows (`gh ...`, `git ...`).
+ * @property {string} [summary] Plain domain-language semantics for the row.
+ * @property {string} [command] Complete shell-quoted untruncated CLI command.
+ * @property {EventRowParams} [params] Structured CLI parameters, headers, variables, and query.
+ * @property {EventRowCaller} [caller] Internal job/request provenance preserved across unwrapping.
  * @property {number} start_ms Milliseconds after the log's first record.
  * @property {number | null} dur_ms How long it took, once it ended.
  * @property {number | null} elapsed_ms `dur_ms`, or an unfinished span's age at the log's end.
@@ -662,4 +696,178 @@ export function compactOutcomeLabel(row) {
     return "";
   }
   return row.outcome.replace(/_/g, " ");
+}
+
+/**
+ * Primary row headline: real CLI command (`gh ...` / `git ...`) for subprocess rows,
+ * plain domain semantics for unwrapped jobs in compact mode, else the raw span name.
+ *
+ * @param {EventRow} row
+ * @param {boolean} [compact]
+ * @returns {{ text: string, prose: boolean }}
+ */
+export function rowHeadline(row, compact = false) {
+  if (typeof row.cli === "string" && row.cli) {
+    return { text: row.cli, prose: false };
+  }
+  if (compact && row.kind === "job" && typeof row.summary === "string" && row.summary) {
+    return { text: row.summary, prose: true };
+  }
+  return { text: row.name, prose: false };
+}
+
+/**
+ * Secondary human-readable semantic line shown beside the badge in compact/narrow rows.
+ *
+ * @param {EventRow} row
+ * @param {boolean} [compact]
+ * @returns {string}
+ */
+export function rowSubtitle(row, compact = false) {
+  if (compact && row.kind === "job" && typeof row.summary === "string" && row.summary) {
+    return "";
+  }
+  const base = typeof row.summary === "string" ? row.summary : "";
+  const status = row.attrs && typeof row.attrs === "object" ? row.attrs.http_status : null;
+  if (typeof status === "number" && Number.isFinite(status)) {
+    const cue = status === 304 ? "304 unchanged" : status >= 400 ? `status ${status}` : "";
+    if (cue) {
+      return base ? `${base} · ${cue}` : cue;
+    }
+  }
+  return base;
+}
+
+const SHELL_SAFE_TOKEN = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/**
+ * POSIX shell-quote *token* identically to Python's `shlex.quote`.
+ *
+ * @param {string} token
+ * @returns {string}
+ */
+function shellQuote(token) {
+  if (!token) {
+    return "''";
+  }
+  if (SHELL_SAFE_TOKEN.test(token)) {
+    return token;
+  }
+  return `'${token.replace(/'/g, "'\"'\"'")}'`;
+}
+
+/**
+ * Reconstruct the complete, shell-quoted, untruncated CLI invocation for a subprocess
+ * row from its single-source `attrs.args` (falling back to `row.command` if present).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function rowCommand(row) {
+  if (typeof row.command === "string" && row.command) {
+    return row.command;
+  }
+  if (row.kind !== "subprocess") {
+    return "";
+  }
+  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
+  if (!Array.isArray(rawArgs) || rawArgs.length === 0) {
+    return "";
+  }
+  const args = rawArgs.filter((item) => typeof item === "string" && item !== "…");
+  if (args.length === 0) {
+    return "";
+  }
+  const program = typeof row.name === "string" ? row.name.split(" ")[0] || "" : "";
+  if (!program) {
+    return "";
+  }
+  const normalized = args[0] === program ? args.slice(1) : args;
+  return [program, ...normalized].map(shellQuote).join(" ");
+}
+
+const FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
+const GH_API_NON_FIELD_VALUED_FLAGS = new Set([
+  "-H",
+  "--header",
+  "--hostname",
+  "-X",
+  "--method",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "--cache",
+  "-p",
+  "--preview",
+]);
+
+/**
+ * Extract the complete, untruncated GraphQL `query=` document from a `gh api graphql`
+ * row's single-source `attrs.args` (falling back to `row.params.query` if present).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function rowGraphqlQuery(row) {
+  if (typeof row.params?.query === "string" && row.params.query) {
+    return row.params.query;
+  }
+  if (row.kind !== "subprocess") {
+    return "";
+  }
+  const program = typeof row.name === "string" ? row.name.split(" ")[0] || "" : "";
+  if (program !== "gh") {
+    return "";
+  }
+  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
+  if (!Array.isArray(rawArgs) || rawArgs.length === 0) {
+    return "";
+  }
+  const args = rawArgs[0] === "gh" ? rawArgs.slice(1) : rawArgs;
+  if (args[0] !== "api") {
+    return "";
+  }
+  let endpoint = typeof row.params?.endpoint === "string" ? row.params.endpoint : "";
+  let queryDoc = "";
+  for (let i = 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (typeof arg !== "string" || arg === "…") {
+      continue;
+    }
+    if (GH_API_NON_FIELD_VALUED_FLAGS.has(arg)) {
+      i += 1;
+      continue;
+    }
+    let fieldVal = null;
+    if (FIELD_FLAGS.has(arg)) {
+      const next = args[i + 1];
+      if (typeof next === "string") {
+        fieldVal = next;
+        i += 1;
+      }
+    } else if (arg.startsWith("--field=")) {
+      fieldVal = arg.slice(8);
+    } else if (arg.startsWith("--raw-field=")) {
+      fieldVal = arg.slice(12);
+    } else if (arg.startsWith("-f=") || arg.startsWith("-F=")) {
+      fieldVal = arg.slice(3);
+    } else if (
+      (arg.startsWith("-f") || arg.startsWith("-F")) &&
+      arg.length > 2 &&
+      arg.slice(2).includes("=")
+    ) {
+      fieldVal = arg.slice(2);
+    } else if (!arg.startsWith("-") && !endpoint) {
+      endpoint = arg;
+    }
+    if (fieldVal?.startsWith("query=")) {
+      const doc = fieldVal.slice(6);
+      if (doc && doc !== "…") {
+        queryDoc = doc;
+      }
+    }
+  }
+  return endpoint === "graphql" ? queryDoc : "";
 }

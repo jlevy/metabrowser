@@ -630,6 +630,17 @@
             "traffic": "git_sync",
             "provider": "git",
             "name": "git fetch",
+            "cli": "git fetch --prune -- https://github.com/octo/demo.git",
+            "summary": "Fetch refs from github.com/octo/demo",
+            "params": {
+              "subcommand": "fetch",
+              "flags": [
+                "--prune"
+              ],
+              "operands": [
+                "https://github.com/octo/demo.git"
+              ]
+            },
             "start_ms": 124899.8,
             "dur_ms": 1810.2,
             "outcome": "ok",
@@ -821,6 +832,11 @@
             "kind": "job",
             "traffic": "local",
             "name": "comparison_cache.manifest",
+            "summary": "Build diff file list",
+            "caller": {
+              "request": "GET /api/plugin/github/pull-comparison",
+              "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+            },
             "start_ms": 199910.0,
             "dur_ms": null,
             "outcome": null,
@@ -916,6 +932,26 @@
             "traffic": "local",
             "provider": "git",
             "name": "git diff-tree",
+            "cli": "git diff-tree --raw -z 4922384 519dabc",
+            "summary": "Compare Git trees",
+            "params": {
+              "subcommand": "diff-tree",
+              "flags": [
+                "--raw",
+                "-z"
+              ],
+              "operands": [
+                "4922384",
+                "519dabc"
+              ]
+            },
+            "caller": {
+              "job": "comparison_cache.manifest",
+              "job_label": "Build diff file list",
+              "job_key": "store 4922384 519dabc merge_base",
+              "request": "GET /api/plugin/github/pull-comparison",
+              "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+            },
             "start_ms": 199930.0,
             "dur_ms": null,
             "outcome": null,
@@ -1249,6 +1285,17 @@
             "traffic": "git_sync",
             "provider": "git",
             "name": "git fetch",
+            "cli": "git fetch --prune -- https://github.com/octo/demo.git",
+            "summary": "Fetch refs from github.com/octo/demo",
+            "params": {
+              "subcommand": "fetch",
+              "flags": [
+                "--prune"
+              ],
+              "operands": [
+                "https://github.com/octo/demo.git"
+              ]
+            },
             "start_ms": 124899.8,
             "dur_ms": 1810.2,
             "outcome": "ok",

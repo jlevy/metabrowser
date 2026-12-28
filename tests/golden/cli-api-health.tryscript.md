@@ -591,11 +591,11 @@ status: 200
     "bytes": 3130,
     "records": 13,
     "skipped": 2,
-    "spans": 3,
+    "spans": 2,
     "unfinished": 1,
     "started": "2026-11-19T21:02:34.756Z",
     "ended": "2026-11-19T21:03:40.515Z",
-    "extent_ms": 65759.0,
+    "extent_ms": 65758.8,
     "pids": [
       4242
     ],
@@ -619,27 +619,54 @@ status: 200
   "rows": [
     {
       "type": "span",
-      "key": "4242:8",
-      "kind": "job",
+      "key": "4242:9",
+      "kind": "subprocess",
       "traffic": "api",
-      "name": "mirror_refresh.MirrorSession._pull_job",
+      "provider": "github",
+      "name": "gh auth",
+      "cli": "gh auth status --active --hostname github.com --json hosts",
+      "summary": "Check active GitHub CLI account",
+      "params": {
+        "subcommand": "auth status",
+        "hostname": "github.com",
+        "flags": [
+          "--active",
+          "--json",
+          "hosts"
+        ]
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "request": "POST /api/plugin/github/pull-refresh"
+      },
       "start_ms": 0.0,
-      "dur_ms": 15045.2,
-      "outcome": "failed",
+      "dur_ms": 15007.8,
+      "outcome": "timeout",
       "state": "ended",
       "client": null,
       "pid": 4242,
-      "span": 8,
+      "span": 9,
       "parent": null,
       "attrs": {
-        "key": "demo:pull/615",
-        "network": false,
-        "failure": "network_error",
-        "failure_message": "gh did not answer within 15 s"
+        "args": [
+          "auth",
+          "status",
+          "--active",
+          "--hostname",
+          "github.com",
+          "--json",
+          "hosts"
+        ],
+        "timeout_s": 15.0,
+        "stdout_bytes": 0,
+        "stderr_tail": "",
+        "stalled": "before any answer"
       },
-      "elapsed_ms": 15045.2,
-      "children": 1,
-      "below": 1,
+      "elapsed_ms": 15007.8,
+      "children": 0,
+      "below": 0,
       "matched": true
     },
     {
@@ -648,7 +675,12 @@ status: 200
       "kind": "job",
       "traffic": "local",
       "name": "comparison_cache.manifest",
-      "start_ms": 35756.0,
+      "summary": "Build diff file list",
+      "caller": {
+        "request": "GET /api/plugin/github/pull-comparison",
+        "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+      },
+      "start_ms": 35755.8,
       "dur_ms": null,
       "outcome": null,
       "state": "unfinished",
@@ -716,11 +748,11 @@ status: 200
     "bytes": 3130,
     "records": 13,
     "skipped": 2,
-    "spans": 3,
+    "spans": 2,
     "unfinished": 1,
     "started": "2026-11-19T21:02:34.756Z",
     "ended": "2026-11-19T21:03:40.515Z",
-    "extent_ms": 65759.0,
+    "extent_ms": 65758.8,
     "pids": [
       4242
     ],
@@ -749,9 +781,9 @@ status: 200
     0,
     0,
     0,
-    3
+    2
   ],
-  "timed": 3,
+  "timed": 2,
   "limit": 2,
   "max_limit": 1000,
   "items": [
@@ -761,7 +793,12 @@ status: 200
       "kind": "job",
       "traffic": "local",
       "name": "comparison_cache.manifest",
-      "start_ms": 35756.0,
+      "summary": "Build diff file list",
+      "caller": {
+        "request": "GET /api/plugin/github/pull-comparison",
+        "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+      },
+      "start_ms": 35755.8,
       "dur_ms": null,
       "outcome": null,
       "state": "unfinished",
@@ -778,25 +815,52 @@ status: 200
     },
     {
       "type": "span",
-      "key": "4242:8",
-      "kind": "job",
+      "key": "4242:9",
+      "kind": "subprocess",
       "traffic": "api",
-      "name": "mirror_refresh.MirrorSession._pull_job",
+      "provider": "github",
+      "name": "gh auth",
+      "cli": "gh auth status --active --hostname github.com --json hosts",
+      "summary": "Check active GitHub CLI account",
+      "params": {
+        "subcommand": "auth status",
+        "hostname": "github.com",
+        "flags": [
+          "--active",
+          "--json",
+          "hosts"
+        ]
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "request": "POST /api/plugin/github/pull-refresh"
+      },
       "start_ms": 0.0,
-      "dur_ms": 15045.2,
-      "outcome": "failed",
+      "dur_ms": 15007.8,
+      "outcome": "timeout",
       "state": "ended",
       "client": null,
       "pid": 4242,
-      "span": 8,
+      "span": 9,
       "parent": null,
       "attrs": {
-        "key": "demo:pull/615",
-        "network": false,
-        "failure": "network_error",
-        "failure_message": "gh did not answer within 15 s"
+        "args": [
+          "auth",
+          "status",
+          "--active",
+          "--hostname",
+          "github.com",
+          "--json",
+          "hosts"
+        ],
+        "timeout_s": 15.0,
+        "stdout_bytes": 0,
+        "stderr_tail": "",
+        "stalled": "before any answer"
       },
-      "elapsed_ms": 15045.2,
+      "elapsed_ms": 15007.8,
       "path": []
     }
   ],
@@ -850,11 +914,11 @@ status: 200
     "bytes": 3130,
     "records": 13,
     "skipped": 2,
-    "spans": 3,
+    "spans": 2,
     "unfinished": 1,
     "started": "2026-11-19T21:02:34.756Z",
     "ended": "2026-11-19T21:03:40.515Z",
-    "extent_ms": 65759.0,
+    "extent_ms": 65758.8,
     "pids": [
       4242
     ],
@@ -883,21 +947,20 @@ status: 200
     0,
     0,
     0,
-    3
+    2
   ],
   "kinds": [
     {
       "kind": "job",
-      "count": 2,
-      "timed": 2,
+      "count": 1,
+      "timed": 1,
       "outcomes": {
-        "failed": 1,
         "unfinished": 1
       },
-      "p50_ms": 15045.2,
+      "p50_ms": 30003.0,
       "p95_ms": 30003.0,
       "max_ms": 30003.0,
-      "total_ms": 45048.2,
+      "total_ms": 30003.0,
       "histogram": [
         0,
         0,
@@ -905,7 +968,7 @@ status: 200
         0,
         0,
         0,
-        2
+        1
       ],
       "names": [
         {
@@ -916,15 +979,6 @@ status: 200
           "p95_ms": 30003.0,
           "max_ms": 30003.0,
           "total_ms": 30003.0
-        },
-        {
-          "name": "mirror_refresh.MirrorSession._pull_job",
-          "count": 1,
-          "failed": 1,
-          "p50_ms": 15045.2,
-          "p95_ms": 15045.2,
-          "max_ms": 15045.2,
-          "total_ms": 15045.2
         }
       ],
       "names_more": 0
@@ -1013,48 +1067,19 @@ status: 200
     "bytes": 3130,
     "records": 13,
     "skipped": 2,
-    "spans": 3,
+    "spans": 2,
     "unfinished": 1,
     "started": "2026-11-19T21:02:34.756Z",
     "ended": "2026-11-19T21:03:40.515Z",
-    "extent_ms": 65759.0,
+    "extent_ms": 65758.8,
     "pids": [
       4242
     ],
     "continues": false
   },
   "kinds": [],
-  "failures": 2,
+  "failures": 1,
   "causes": [
-    {
-      "cause": "network_error",
-      "source": "state",
-      "count": 1,
-      "kinds": {
-        "job": 1
-      },
-      "names": {
-        "mirror_refresh.MirrorSession._pull_job": 1
-      },
-      "first": "2026-11-19T21:02:49.801Z",
-      "last": "2026-11-19T21:02:49.801Z",
-      "message": "gh did not answer within 15 s",
-      "addresses": [],
-      "examples": [
-        {
-          "ts": "2026-11-19T21:02:49.801Z",
-          "key": "4242:8",
-          "pid": 4242,
-          "span": 8,
-          "kind": "job",
-          "name": "mirror_refresh.MirrorSession._pull_job",
-          "outcome": "failed",
-          "dur_ms": 15045.2,
-          "address": null,
-          "path": []
-        }
-      ]
-    },
     {
       "cause": "timeout",
       "source": "outcome",
@@ -1080,13 +1105,15 @@ status: 200
           "outcome": "timeout",
           "dur_ms": 15007.8,
           "address": null,
-          "path": [
-            {
-              "key": "4242:8",
-              "kind": "job",
-              "name": "mirror_refresh.MirrorSession._pull_job"
-            }
-          ]
+          "path": [],
+          "cli": "gh auth status --active --hostname github.com --json hosts",
+          "summary": "Check active GitHub CLI account",
+          "caller": {
+            "job": "mirror_refresh.MirrorSession._pull_job",
+            "job_label": "Refresh pull request #615",
+            "job_key": "demo:pull/615",
+            "request": "POST /api/plugin/github/pull-refresh"
+          }
         }
       ]
     }
@@ -1108,7 +1135,12 @@ status: 200
         "kind": "job",
         "traffic": "local",
         "name": "comparison_cache.manifest",
-        "start_ms": 35756.0,
+        "summary": "Build diff file list",
+        "caller": {
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
+        "start_ms": 35755.8,
         "dur_ms": null,
         "outcome": null,
         "state": "unfinished",
@@ -1176,11 +1208,11 @@ status: 200
     "bytes": 3130,
     "records": 13,
     "skipped": 2,
-    "spans": 2,
+    "spans": 1,
     "unfinished": 0,
     "started": "2026-11-19T21:02:34.756Z",
     "ended": "2026-11-19T21:03:40.515Z",
-    "extent_ms": 65759.0,
+    "extent_ms": 65758.8,
     "pids": [
       4242
     ],
@@ -1204,27 +1236,54 @@ status: 200
   "rows": [
     {
       "type": "span",
-      "key": "4242:8",
-      "kind": "job",
+      "key": "4242:9",
+      "kind": "subprocess",
       "traffic": "api",
-      "name": "mirror_refresh.MirrorSession._pull_job",
+      "provider": "github",
+      "name": "gh auth",
+      "cli": "gh auth status --active --hostname github.com --json hosts",
+      "summary": "Check active GitHub CLI account",
+      "params": {
+        "subcommand": "auth status",
+        "hostname": "github.com",
+        "flags": [
+          "--active",
+          "--json",
+          "hosts"
+        ]
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "request": "POST /api/plugin/github/pull-refresh"
+      },
       "start_ms": 0.0,
-      "dur_ms": 15045.2,
-      "outcome": "failed",
+      "dur_ms": 15007.8,
+      "outcome": "timeout",
       "state": "ended",
       "client": null,
       "pid": 4242,
-      "span": 8,
+      "span": 9,
       "parent": null,
       "attrs": {
-        "key": "demo:pull/615",
-        "network": false,
-        "failure": "network_error",
-        "failure_message": "gh did not answer within 15 s"
+        "args": [
+          "auth",
+          "status",
+          "--active",
+          "--hostname",
+          "github.com",
+          "--json",
+          "hosts"
+        ],
+        "timeout_s": 15.0,
+        "stdout_bytes": 0,
+        "stderr_tail": "",
+        "stalled": "before any answer"
       },
-      "elapsed_ms": 15045.2,
-      "children": 1,
-      "below": 1,
+      "elapsed_ms": 15007.8,
+      "children": 0,
+      "below": 0,
       "matched": true
     }
   ],

@@ -489,7 +489,7 @@ status: 200
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [

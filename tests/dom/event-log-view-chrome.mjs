@@ -250,7 +250,45 @@ async function main() {
       return { ...focused, afterEnter: after, keptFocus: kept };
     })();
 
-    // A phone's width: the bar and the offset give way, and nothing overflows.
+    // A popover-width pane (311..560 px): CLI headline stays monospace on line 1, muted
+    // semantic subtitle appears beside the badge on line 2, and expanding the CLI row
+    // reveals keyboard-scrollable detail blocks with zero horizontal overflow (A9).
+    await chrome.send("Emulation.setDeviceMetricsOverride", {
+      width: 760,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await sleep(250);
+    await chrome.evaluate(`__v().q('[data-key="7007:24"] .event-log-row-head').click()`);
+    await chrome.waitFor(`__v().q('[data-key="7007:24"] .event-log-detail') !== null`);
+    measured.cliCompact = await chrome.evaluate(`(() => {
+      const body = __v().body;
+      const bodyBox = body.getBoundingClientRect();
+      const row = __v().q('[data-key="7007:24"]');
+      const semantic = row.querySelector(".event-log-semantic");
+      const detail = row.querySelector(".event-log-detail");
+      const command = detail.querySelector(".event-log-command-block");
+      const regions = [...detail.querySelectorAll(".event-log-attrs")].map((pre) => ({
+        tabIndex: pre.tabIndex,
+        role: pre.getAttribute("role"),
+        label: pre.getAttribute("aria-label"),
+      }));
+      return {
+        paneWidth: Math.round(bodyBox.width),
+        headline: row.querySelector(".event-log-name").textContent.trim(),
+        semanticShown: semantic !== null && getComputedStyle(semantic).display !== "none",
+        semanticText: semantic?.textContent.trim() ?? "",
+        commandShown: command !== null && command.textContent.includes("gh api graphql"),
+        regions,
+        noOverflow: body.scrollWidth <= bodyBox.width + 1,
+      };
+    })()`);
+    await chrome.evaluate(`__v().q('[data-key="7007:24"] .event-log-row-head').click()`);
+    await chrome.waitFor(`__v().q('[data-key="7007:24"] .event-log-detail') === null`);
+
+    // A phone's width (<= 310 px pane): the bar, offset, and semantic subtitle give way,
+    // and nothing overflows.
     measured.narrow = {};
     await chrome.send("Emulation.setDeviceMetricsOverride", {
       width: 560,
@@ -262,12 +300,16 @@ async function main() {
     measured.narrow = await chrome.evaluate(`(() => {
       const body = __v().body;
       const row = __v().q('[data-key="7007:2"]');
+      const cliRow = __v().q('[data-key="7007:24"]');
+      const semantic = cliRow?.querySelector(".event-log-semantic") ?? null;
       const bar = __v().q(".event-log-filters");
       const barBox = bar.getBoundingClientRect();
       const chips = [...bar.querySelectorAll(".chip")];
       return {
+        paneWidth: Math.round(body.getBoundingClientRect().width),
         barShown: getComputedStyle(row.querySelector(".event-log-bar")).display !== "none",
         whenShown: getComputedStyle(row.querySelector(".event-log-when")).display !== "none",
+        semanticShown: semantic !== null && getComputedStyle(semantic).display !== "none",
         noOverflow: body.scrollWidth <= body.getBoundingClientRect().width + 1,
         nameShown: row.querySelector(".event-log-name").getBoundingClientRect().width > 40,
         // Every choice of the bar is inside the pane, the last "at least" among them:

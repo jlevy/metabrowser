@@ -177,7 +177,11 @@ status: 200
               "kind": "request",
               "name": "POST /api/plugin/github/pull-refresh"
             }
-          ]
+          ],
+          "summary": "Refresh pull request #615",
+          "caller": {
+            "request": "POST /api/plugin/github/pull-refresh"
+          }
         }
       ]
     }
@@ -199,6 +203,11 @@ status: 200
         "kind": "job",
         "traffic": "local",
         "name": "comparison_cache.manifest",
+        "summary": "Build diff file list",
+        "caller": {
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
         "start_ms": 68531.0,
         "dur_ms": null,
         "outcome": null,

@@ -732,7 +732,16 @@
                     "kind": "job",
                     "name": "mirror_refresh.MirrorSession._pull_job"
                   }
-                ]
+                ],
+                "summary": "Connectivity check to api.github.com:443 · connect timeout",
+                "caller": {
+                  "job": "mirror_refresh.MirrorSession._pull_job",
+                  "job_label": "Refresh pull request #615",
+                  "job_key": "demo:pull/615",
+                  "queued_ms": 0.2,
+                  "request": "POST /api/plugin/github/pull-refresh",
+                  "request_query": "number=615"
+                }
               },
               {
                 "ts": "2026-11-19T22:01:02.051Z",
@@ -750,7 +759,12 @@
                     "kind": "request",
                     "name": "POST /api/plugin/github/pull-refresh"
                   }
-                ]
+                ],
+                "summary": "Refresh pull request #615",
+                "caller": {
+                  "request": "POST /api/plugin/github/pull-refresh",
+                  "request_query": "number=615"
+                }
               },
               {
                 "ts": "2026-11-19T22:01:00.016Z",
@@ -773,7 +787,17 @@
                     "kind": "job",
                     "name": "mirror_refresh.MirrorSession._pull_job"
                   }
-                ]
+                ],
+                "cli": "gh api graphql",
+                "summary": "Refresh pull request #615 (GraphQL)",
+                "caller": {
+                  "job": "mirror_refresh.MirrorSession._pull_job",
+                  "job_label": "Refresh pull request #615",
+                  "job_key": "demo:pull/615",
+                  "queued_ms": 0.2,
+                  "request": "POST /api/plugin/github/pull-refresh",
+                  "request_query": "number=615"
+                }
               }
             ]
           },
@@ -810,7 +834,12 @@
                     "kind": "request",
                     "name": "POST /api/plugin/github/pull-refresh"
                   }
-                ]
+                ],
+                "summary": "Refresh pull request #615 files",
+                "caller": {
+                  "request": "POST /api/plugin/github/pull-refresh",
+                  "request_query": "number=615"
+                }
               },
               {
                 "ts": "2026-11-19T22:02:01.328Z",
@@ -833,7 +862,17 @@
                     "kind": "job",
                     "name": "pull_files_refresh.refresh_files"
                   }
-                ]
+                ],
+                "cli": "gh api repos/octo/demo/pulls/615/files",
+                "summary": "Fetch pull request #615 files",
+                "caller": {
+                  "job": "pull_files_refresh.refresh_files",
+                  "job_label": "Refresh pull request #615 files",
+                  "job_key": "demo:files/615",
+                  "queued_ms": 0.1,
+                  "request": "POST /api/plugin/github/pull-refresh",
+                  "request_query": "number=615"
+                }
               }
             ]
           }
@@ -893,6 +932,11 @@
               "kind": "job",
               "traffic": "local",
               "name": "comparison_cache.manifest",
+              "summary": "Build diff file list",
+              "caller": {
+                "request": "GET /api/plugin/github/pull-comparison",
+                "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+              },
               "start_ms": 199910.0,
               "dur_ms": null,
               "outcome": null,
@@ -921,6 +965,26 @@
               "traffic": "local",
               "provider": "git",
               "name": "git diff-tree",
+              "cli": "git diff-tree --raw -z 4922384 519dabc",
+              "summary": "Compare Git trees",
+              "params": {
+                "subcommand": "diff-tree",
+                "flags": [
+                  "--raw",
+                  "-z"
+                ],
+                "operands": [
+                  "4922384",
+                  "519dabc"
+                ]
+              },
+              "caller": {
+                "job": "comparison_cache.manifest",
+                "job_label": "Build diff file list",
+                "job_key": "store 4922384 519dabc merge_base",
+                "request": "GET /api/plugin/github/pull-comparison",
+                "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+              },
               "start_ms": 199930.0,
               "dur_ms": null,
               "outcome": null,

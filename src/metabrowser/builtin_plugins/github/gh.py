@@ -414,18 +414,17 @@ async def _run(
     exe = gh_executable()
     if exe is None:
         raise GhUnavailableError
-    # Every gh process is a span in the event log (metabrowser.event_log): its command
-    # without field values or headers, its deadline, the budget it is charged to
-    # (gh_budget.current_budget), the lane it serves (gh_lanes.current_lane), a
-    # fingerprint that is the same for two calls that ask
-    # GitHub the same thing (fingerprint), how it ended, and the cause its error text
-    # names; for a read of GitHub's answer, its HTTP status and what it cost. Its time is
-    # gh's: the clock stops when gh exits, before its output is read. When the span it runs
-    # in has taken one of the coordinator's network slots, it also records how long that
-    # span had waited for them when it started (``parent_queued_ms``,
-    # mirror_refresh.NetworkSlots), so the wait just before each call is the difference
-    # from the call before it, and a call with none ran outside a slot. The request report
-    # (gh_requests) reads these.
+    # Every gh process is a span in the event log (metabrowser.event_log): its secret-safe
+    # command arguments (keeping non-secret parameters in full), its deadline, the budget it
+    # is charged to (gh_budget.current_budget), the lane it serves (gh_lanes.current_lane),
+    # a fingerprint that is the same for two calls that ask GitHub the same thing
+    # (fingerprint), how it ended, and the cause its error text names; for a read of
+    # GitHub's answer, its HTTP status and what it cost. Its time is gh's: the clock stops
+    # when gh exits, before its output is read. When the span it runs in has taken one of
+    # the coordinator's network slots, it also records how long that span had waited for
+    # them when it started (``parent_queued_ms``, mirror_refresh.NetworkSlots), so the wait
+    # just before each call is the difference from the call before it, and a call with none
+    # ran outside a slot. The request report (gh_requests) reads these.
     attrs: dict[str, object] = {
         "args": loggable_args(args),
         "timeout_s": timeout_s,
@@ -575,35 +574,85 @@ def _unreachable(cause: network_cause.NetworkCause, diagnostic: str = "") -> GhE
     return _noted(_counted(GhError(message, state="network_error", cause=cause)))
 
 
-# Options whose value is data rather than the command: a GraphQL query or field, a header,
-# a jq program. The event log keeps the option and the field's name, never the value.
+# Options that carry ``name=value`` fields or ``Name: value`` headers. Non-secret values
+# (such as ``owner``, ``name``, ``number``, ``query``, ``If-None-Match``, and ``--jq``
+# expressions) are recorded in full so users can inspect the exact ``gh`` CLI that ran;
+# only genuine credential/secret headers and fields are redacted.
 _FIELD_OPTIONS: Final = frozenset({"-f", "-F", "--field", "--raw-field"})
 _HEADER_OPTIONS: Final = frozenset({"-H", "--header"})
-_PROGRAM_OPTIONS: Final = frozenset({"-q", "--jq", "-t", "--template", "--input"})
+# Shared secret-identifier pattern for both headers and fields: matches compound names
+# (``X-CSRFToken``, ``X-AccessToken``, ``X-ClientSecret``, ``X-SessionId``, ``X-MyApiKey``,
+# ``session_id``, ``authorization``) while requiring word boundaries around the short
+# ``auth`` stem so ``author`` / ``authorLogin`` and ``X-GitHub-Api-Version`` stay intact.
+_SECRET_NAME: Final = re.compile(
+    r"(?i)(?:authorization|token|password|passwd|secret|api[-_]?key|credential|cookie|private[-_]?key|session|(?:^|[-_])auth(?:$|[-_]))"
+)
+
+
+def _redact_field_arg(raw: str) -> str:
+    """Keep a ``-f``/``-F`` argument's full value unless its name is a secret."""
+
+    name, eq, value = raw.partition("=")
+    if eq and _SECRET_NAME.search(name.strip()):
+        return f"{name}=[redacted]"
+    if eq:
+        return f"{name}={event_log.redact_secrets(value)}"
+    return event_log.redact_secrets(raw)
+
+
+def _redact_header_arg(raw: str) -> str:
+    """Keep a ``-H``/``--header`` argument's full value unless its header name is sensitive."""
+
+    name, colon, value = raw.partition(":")
+    if colon and _SECRET_NAME.search(name.strip()):
+        return f"{name.strip()}: [redacted]"
+    if colon:
+        return f"{name.strip()}: {event_log.redact_secrets(value.lstrip())}"
+    return event_log.redact_secrets(raw)
 
 
 def loggable_args(args: Sequence[str]) -> list[str]:
-    """*args* as the event log records them: no field values, header values, or programs.
+    """*args* as the event log records them: complete and untruncated, with secrets redacted.
 
-    ``-f query=…`` keeps the field's name; ``-H 'If-None-Match: …'`` the header's. What
-    remains is passed through :func:`metabrowser.event_log.redact`.
+    Preserves non-secret field values (GraphQL queries and variables), non-secret headers
+    (``X-GitHub-Api-Version``, ``If-None-Match``), and ``--jq`` filters without ``…``
+    placeholders. Sensitive headers (``Authorization``, ``Proxy-Authorization``,
+    ``Cookie``, ``Set-Cookie``, ``X-Api-Key``, ``X-CSRFToken``, ``X-SessionId``, etc.),
+    sensitive field names (``authorization``, ``token``, ``password``, ``secret``,
+    ``session``, ``api_key``, ``credential``, ``private_key``, etc.), attached Cobra/pflag
+    short forms (``-H...``, ``-f...``, ``-F...``), URL userinfo, and embedded tokens are
+    always replaced with ``[redacted]`` / ``[token]`` / ``[credentials]``.
     """
 
     out: list[str] = []
     rest = iter(args)
     for arg in rest:
         if arg in _FIELD_OPTIONS:
-            out += [arg, f"{next(rest, '').partition('=')[0][:60]}=…"]
+            out.append(arg)
+            value = next(rest, None)
+            if value is not None:
+                out.append(_redact_field_arg(value))
+        elif arg.startswith(("--field=", "--raw-field=")):
+            opt, _, value = arg.partition("=")
+            out.append(f"{opt}={_redact_field_arg(value)}")
+        elif arg.startswith(("-f=", "-F=")):
+            out.append(f"{arg[:3]}{_redact_field_arg(arg[3:])}")
+        elif arg.startswith(("-f", "-F")) and len(arg) > 2 and "=" in arg[2:]:
+            out.append(f"{arg[:2]}{_redact_field_arg(arg[2:])}")
         elif arg in _HEADER_OPTIONS:
-            out += [arg, f"{next(rest, '').partition(':')[0][:60]}: …"]
-        elif arg in _PROGRAM_OPTIONS:
-            next(rest, None)
-            out += [arg, "…"]
+            out.append(arg)
+            value = next(rest, None)
+            if value is not None:
+                out.append(_redact_header_arg(value))
+        elif arg.startswith("--header="):
+            opt, _, value = arg.partition("=")
+            out.append(f"{opt}={_redact_header_arg(value)}")
+        elif arg.startswith("-H="):
+            out.append(f"-H={_redact_header_arg(arg[3:])}")
+        elif arg.startswith("-H") and len(arg) > 2 and ":" in arg[2:]:
+            out.append(f"-H{_redact_header_arg(arg[2:])}")
         else:
-            out.append(event_log.redact(arg, limit=200))
-        if len(out) >= event_log.MAX_LOGGED_ARGS:
-            out.append("…")
-            break
+            out.append(event_log.redact_secrets(arg))
     return out
 
 
