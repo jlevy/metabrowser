@@ -1001,7 +1001,11 @@ def test_styles_css_promotes_tab_active_color_to_root() -> None:
 
 def test_styles_css_keeps_tab_padding_compact() -> None:
     css = _read_styles_css()
-    assert "--file-tab-padding-y: 4px;" in css
+    tab_btn_start = css.index(".tab-btn {")
+    tab_btn_block = css[tab_btn_start : css.index("}", tab_btn_start)]
+    assert "block-size: var(--section-bar-height);" in tab_btn_block
+    assert "text-box: var(--text-box-trim-caps);" in tab_btn_block
+    assert "--file-tab-align-adjust" not in css
 
 
 def test_styles_css_keeps_recency_list_states() -> None:

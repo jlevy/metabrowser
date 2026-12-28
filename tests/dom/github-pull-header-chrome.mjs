@@ -916,12 +916,12 @@ const MEASURE = `async (name, change, tab, width) => {
     statusBadgeHeight: badge ? box(badge).height : null,
     labels: [...header.querySelectorAll(".github-pull-label")].map((chip) => {
       const style = getComputedStyle(chip);
-      // A baseline-aligned marker measures the capital band independently of its line box.
-      const cap = document.createElement("span");
-      cap.style.cssText = "display:inline-block;width:0;height:1cap;vertical-align:baseline";
-      chip.append(cap);
-      const capOffset = centre(box(cap)) - centre(box(chip));
-      cap.remove();
+      // A baseline-aligned marker measures the x-height band independently of its line box.
+      const ex = document.createElement("span");
+      ex.style.cssText = "display:inline-block;width:0;height:1ex;vertical-align:baseline";
+      chip.append(ex);
+      const exOffset = centre(box(ex)) - centre(box(chip));
+      ex.remove();
       return {
         name: chip.textContent,
         color: chip.dataset.color ?? null,
@@ -935,7 +935,7 @@ const MEASURE = `async (name, change, tab, width) => {
           style.borderTopWidth, style.borderTopLeftRadius, Math.round(box(chip).height * 100) / 100,
         ].join(" "),
         height: box(chip).height,
-        capOffset,
+        exOffset,
         left: Math.round(box(chip).left * 100) / 100,
         width: Math.round(box(chip).width * 100) / 100,
       };
@@ -3047,8 +3047,8 @@ async function main() {
               }
               check(`${where}: the pane does not scroll sideways`, !read.paneScrolls);
               check(
-                `${where}: both link and chevron are muted at rest with no fill`,
-                states.open.ink === want.muted &&
+                `${where}: link uses primary text ink and chevron is muted at rest with no fill`,
+                states.open.ink === want.text &&
                   states.more.ink === want.muted &&
                   states.open.fill === "rgba(0, 0, 0, 0)" &&
                   states.more.fill === "rgba(0, 0, 0, 0)",
@@ -3118,9 +3118,9 @@ async function main() {
             }),
           );
           check(
-            `${theme}: label capitals center inside the compact chip`,
-            shape.labels.every((chip) => Math.abs(chip.capOffset) <= 0.5),
-            JSON.stringify(shape.labels.map(({ name, capOffset }) => ({ name, capOffset }))),
+            `${theme}: label x-height band centers inside the compact chip`,
+            shape.labels.every((chip) => Math.abs(chip.exOffset) <= 0.5),
+            JSON.stringify(shape.labels.map(({ name, exOffset }) => ({ name, exOffset }))),
           );
           const neutralBox = shape.labels.find((chip) => chip.name === "no color")?.box;
           for (const chip of shape.labels) {

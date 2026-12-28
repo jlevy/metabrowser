@@ -96,6 +96,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding-block: 4px;
+  text-box: var(--text-box-trim);
 }
 .table-chip-remove {
   display: inline-flex;
@@ -240,7 +242,7 @@
   vertical-align: middle;
   white-space: nowrap;
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 .table-view .data-grid thead th {
   padding-top: 6px;
@@ -385,6 +387,8 @@
 }
 .table-ref {
   display: inline-block;
+  box-sizing: border-box;
+  block-size: var(--compact-chip-height);
   max-width: 100%;
   padding: 0 var(--compact-chip-padding-inline);
   overflow: hidden;
@@ -393,6 +397,8 @@
   color: var(--text);
   font-size: var(--ui-small-font-size);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  align-content: center;
+  text-box: var(--text-box-trim);
   text-decoration: none;
   text-overflow: ellipsis;
   vertical-align: middle;
@@ -577,7 +583,7 @@
   padding: 0 10px;
   border-radius: var(--radius-pill);
   line-height: calc(var(--chip-height) - 2 * var(--btn-border-width));
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 .table-live-pill[hidden]:not([data-slot]) {
   display: none;

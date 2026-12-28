@@ -237,7 +237,7 @@
   font-weight: var(--weight-normal);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
   white-space: nowrap;
 }
 

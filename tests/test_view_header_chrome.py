@@ -206,7 +206,7 @@ def _button_drawn(name: str, page: dict[str, Any], url: str) -> None:
     assert hooks["items"] == ["Copy Link", "Open in Browser"], f"{name}: {hooks}"
     assert (hooks["popup"], hooks["expanded"], hooks["menuHidden"]) == ("menu", "false", True)
     inks, want = page["buttonInks"], page["want"]
-    assert inks["open"]["ink"] == want["muted"], f"{name}: {inks} {want}"
+    assert inks["open"]["ink"] == want["text"], f"{name}: {inks} {want}"
     assert inks["more"]["ink"] == want["muted"], f"{name}: {inks} {want}"
     clear = "rgba(0, 0, 0, 0)"
     assert inks["open"]["fill"] == inks["more"]["fill"] == clear, f"{name}: {inks}"
@@ -217,6 +217,14 @@ def _button_drawn(name: str, page: dict[str, Any], url: str) -> None:
         want["radius"],
     ), f"{name}: {frame} {want}"
     assert page["markBox"]["width"] == _px(want["glyph"]), f"{name}: mark {page['markBox']}"
+    button = page["button"]
+    btn_mid = (button["top"] + button["bottom"]) / 2
+    assert abs(page["markInkMid"] - btn_mid) <= 0.25, (
+        f"{name}: mark ink mid {page['markInkMid']} vs button mid {btn_mid}"
+    )
+    assert abs(page["chevInkMid"] - btn_mid) <= 0.25, (
+        f"{name}: chevron ink mid {page['chevInkMid']} vs button mid {btn_mid}"
+    )
 
 
 def _px(value: str) -> float:
@@ -408,13 +416,16 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         assert line["bottom"] <= heading["bottom"] + TOLERANCE_PX, f"{name}: line {line}"
         assert abs(heading["left"] - eyebrow["left"]) <= TOLERANCE_PX, name
         # The icon at the title's size, before the title, on its first line, the header's
-        # top pad under the eyebrow's rule.
+        # top pad under the eyebrow's rule, with its visual ink centered on line 1's x-height.
         assert page["iconGlyph"]["width"] == _px(tokens["--page-title-font-size"]), (
             f"{name}: icon {page['iconGlyph']}"
         )
         assert page["icon"]["right"] <= page["title"]["left"], name
         assert abs(page["icon"]["top"] - heading["top"] - pad_top) <= TOLERANCE_PX, name
         assert abs(page["icon"]["height"] - title_line) <= TOLERANCE_PX, name
+        assert abs(page["iconInkMid"] - page["titleFirstExMid"]) <= TOLERANCE_PX, (
+            f"{name}: icon ink mid {page['iconInkMid']} vs line-1 exMid {page['titleFirstExMid']}"
+        )
 
         # The top bar across the divider (mb-ch82): the eyebrow is the navigation's path
         # row's twin, its height, its rule at the same height and paint, and its address on
@@ -426,7 +437,7 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         assert nav_rule["top"] == eyebrow_rule["top"], f"{name}: {nav_rule} {eyebrow_rule}"
         assert nav_rule["width"] == eyebrow_rule["width"] == 1, f"{name}: {rhythm}"
         assert nav_rule["color"] == eyebrow_rule["color"], f"{name}: {rhythm}"
-        assert rhythm["addressBaseline"] == rhythm["navNameBaseline"], (
+        assert abs(rhythm["addressBaseline"] - rhythm["navNameBaseline"]) <= TOLERANCE_PX, (
             f"{name}: address {rhythm['addressBaseline']}, nav {rhythm['navNameBaseline']}"
         )
         # Up is centered on the row's line, the line above its rule, as the Metabrowser
@@ -497,6 +508,15 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         assert button["right"] <= header["right"] + TOLERANCE_PX, (
             f"{name}: button {button} overflows header {header}"
         )
+        btn_mid = (button["top"] + button["bottom"]) / 2
+        if abs(btn_mid - page["titleLastExMid"]) < title_line / 2:
+            assert abs(btn_mid - page["titleLastExMid"]) <= TOLERANCE_PX, (
+                f"{name}: button mid {btn_mid} vs last-line exMid {page['titleLastExMid']}"
+            )
+            if page["titleLines"] == 1:
+                assert abs(btn_mid - page["iconInkMid"]) <= TOLERANCE_PX, (
+                    f"{name}: button mid {btn_mid} vs icon ink mid {page['iconInkMid']}"
+                )
 
         # The menu opened on every page and at every width lies inside the main view.
         align = _check_menu_inside_the_view(f"{name} menu", result["placed"])

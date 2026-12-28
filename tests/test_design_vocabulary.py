@@ -460,12 +460,12 @@ def test_row_text_shares_one_baseline() -> None:
     # sits on the title's baseline as text does (docs/design-system.md, "View Headers"). No
     # flex baseline rule reaches either: an item holding only a pending skeleton, aligned
     # as a flex item, would sit the skeleton's bottom edge on the baseline.
-    # The title's button slot (`.view-header-end`) is neither row: a box in the title's run
-    # that holds the View on GitHub mark and no text, so it has no baseline to set on the
-    # title's and sits on the bottom of the title's line instead (static/styles.css).
-    # tests/dom/view-header-chrome.mjs measures it after the title, at its slot's height.
+    # The title's button slot (`.view-header-end`) sits on the title's x-height centerline via
+    # `vertical-align: middle`, and `.view-header-heading` uses `align-items: first baseline`
+    # solely to anchor `.view-header-icon`'s zero-width strut onto line 1's baseline (never
+    # the metadata line or pending skeleton, which stays inline inside `.view-header-title-group`).
     for selector, _is_items in rules:
-        if selector.startswith(".view-header-end"):
+        if selector.startswith(".view-header-end") or selector == ".view-header-heading":
             continue
         assert not re.search(r"\.(?:file-header|view-header)", selector), (
             f"{selector} aligns a view header's text to a baseline"
@@ -561,15 +561,17 @@ def test_branch_chips_are_bold_and_square() -> None:
 
 
 def test_badges_center_their_capitals_in_the_box_they_had() -> None:
-    """A badge trims its line to the capitals and the baseline, and centers what is left.
+    """A badge trims its line to its x-height band via `--text-box-trim` and centers it.
 
     Core and GitHub status badges share `--badge-height` (20px) and `--badge-padding-inline`,
-    while compact badges opt into `--compact-chip-height` (16px).
+    while compact badges opt into `--compact-chip-height` (16px). Explicitly uppercase-only
+    chrome (`.tab-btn`, `.kbd`, `.tree-container-badge`, `.diff-file-kind`) trims via
+    `--text-box-trim-caps`.
     """
     shell = dict(_rules_of(STATIC / "styles.css"))
     base = shell[".file-header-badge"]
     assert base["display"] == "inline-block", "text-box trims a block container's line"
-    assert base["text-box"] == "trim-both cap alphabetic"
+    assert base["text-box"] == "var(--text-box-trim)"
     assert base["align-content"] == "center"
     assert base["white-space"] == "nowrap", "a fixed-height badge holds one line"
     assert base["padding"] == "0 var(--badge-padding-inline)" and "border" not in base
@@ -579,6 +581,8 @@ def test_badges_center_their_capitals_in_the_box_they_had() -> None:
     pull = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))[".github-pull-badge"]
     assert pull["padding-block"] == "0" and pull["border"].startswith("1px ")
     assert pull["block-size"] == "var(--badge-height)"
+    for selector in (".tab-btn", ".kbd", ".tree-container-badge"):
+        assert shell[selector]["text-box"] == "var(--text-box-trim-caps)", selector
 
 
 def test_row_targets_share_the_hover_token() -> None:
@@ -3424,9 +3428,10 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
         == "auto minmax(0, 1fr) auto"
     ), "the number is a track of its own, after the title it is never clamped with"
     title_icon = github[".github-pull-title > .github-pull-state-icon"]
-    assert (title_icon["width"], title_icon["height"]) == ("1em", "1lh")
+    assert (title_icon["width"], title_icon["height"]) == ("1em", "auto")
     title_glyph = github[".github-pull-title > .github-pull-state-icon svg"]
     assert (title_glyph["width"], title_glyph["height"]) == ("1em", "1em")
+    assert title_glyph["vertical-align"] == "middle"
     # Links take the link token rather than the browser's blue, all but the title's View on
     # GitHub button, which is a chip and takes a chip's ink (mb-4wqh).
     assert github[".github-pull-header a:not(:where(.view-header-end *))"]["color"] == (
@@ -7130,3 +7135,104 @@ def test_no_unstyled_pre_class_omits_typography() -> None:
             unclassified.append(f"{rel}: {snippet.strip()!r}")
     assert found_sites >= 7, f"expected at least 7 <pre> construction sites, saw {found_sites}"
     assert not unclassified, "\n  ".join(["unstyled <pre> elements:", *unclassified])
+
+
+# ── Optical vertical alignment and View on GitHub guardrails ─────────
+
+_ALLOWED_TEXT_BOX = frozenset({"var(--text-box-trim)", "var(--text-box-trim-caps)"})
+_RETIRED_OFFSET_TOKENS = (
+    "--text-icon-offset-y",
+    "--nav-icon-lift",
+    "--badge-icon-vertical-align",
+    "--file-tab-align-adjust",
+    "--link-icon-baseline-sink",
+)
+_NUMERIC_VERTICAL_ALIGN_RE = re.compile(r"(?:^|[\s(])[-+]?\d|calc\(", re.IGNORECASE)
+_ICON_OR_SVG_SUBJECT_RE = re.compile(
+    r"(?:\.[a-z][\w-]*(?:icon|glyph|mark|caret|chevron)(?![\w-])|(?:^|[\s>+~:(,])svg(?![\w-]))"
+)
+
+
+def test_text_box_uses_optical_tokens_and_never_sits_on_flex_containers() -> None:
+    """`text-box` uses only the two optical trim tokens and never declares on a flex container.
+
+    CSS `text-box-trim` trims only block containers and is a silent no-op on `display: flex`
+    and `display: inline-flex` containers (`mb-pkkb`). Obsolete per-site icon offset tokens
+    remain retired across every stylesheet.
+    """
+    styles_path = STATIC / "styles.css"
+    root = _root_rule(styles_path)
+    assert root["--text-box-trim"] == "trim-both ex alphabetic"
+    assert root["--text-box-trim-caps"] == "trim-both cap alphabetic"
+
+    token_offenders: list[str] = []
+    flex_offenders: list[str] = []
+    retired_offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        raw = sheet.read_text(encoding="utf-8")
+        for token in _RETIRED_OFFSET_TOKENS:
+            if token in raw:
+                retired_offenders.append(f"{name}: references retired token {token}")
+        for selector, declarations in _rules_of(sheet):
+            tb = declarations.get("text-box")
+            if tb is None:
+                continue
+            if tb not in _ALLOWED_TEXT_BOX:
+                token_offenders.append(f"{name} {selector}: text-box: {tb}")
+            display = declarations.get("display", "")
+            if display in {"flex", "inline-flex"}:
+                flex_offenders.append(f"{name} {selector}: display: {display} with text-box: {tb}")
+    assert not retired_offenders, "\n".join(retired_offenders)
+    assert not token_offenders, "\n".join(token_offenders)
+    assert not flex_offenders, "\n".join(flex_offenders)
+
+
+def test_icons_never_carry_ad_hoc_vertical_translates_or_numeric_vertical_align() -> None:
+    """Icons self-center in their SVG viewBox and align via flex or keyword `vertical-align`.
+
+    Ad-hoc pixel translates (`translate: 0 -1px`, `transform: translateY(...)`) and numeric
+    `vertical-align` nudges (`-0.2em`, `-0.125em`, `calc(...)`) are forbidden on icon/SVG
+    rules across core and plugin stylesheets (`mb-pkkb`).
+    """
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            branches = _expand_is_branches(selector)
+            if not any(_ICON_OR_SVG_SUBJECT_RE.search(branch) for branch in branches):
+                continue
+            va = declarations.get("vertical-align", "")
+            if va and _NUMERIC_VERTICAL_ALIGN_RE.search(va):
+                offenders.append(f"{name} {selector}: numeric vertical-align: {va}")
+            tr = declarations.get("translate", "")
+            tf = declarations.get("transform", "")
+            has_tr = bool(tr) and tr.lower() not in {"none", "0", "0px", "0 0"}
+            has_ty = bool(re.search(r"\btranslate(?:Y|3d)?\(", tf, re.IGNORECASE))
+            if has_tr or has_ty:
+                prop = f"translate: {tr}" if has_tr else f"transform: {tf}"
+                offenders.append(f"{name} {selector}: vertical {prop}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_view_on_github_ink_and_contrast() -> None:
+    """`.counterpart-open` uses full primary `--text` ink while `.counterpart-more` stays muted."""
+    styles_path = STATIC / "styles.css"
+    shell = dict(_rules_of(styles_path))
+    assert shell[".counterpart-open"]["color"] == "var(--text)"
+    assert "color" not in shell[".counterpart-more"]
+    assert shell['.counterpart-more[aria-expanded="true"]']["color"] == "var(--text)"
+
+    for theme, tokens in _theme_tokens().items():
+        open_ink = _resolved(tokens, "--text")
+        more_ink = _resolved(tokens, "--muted")
+        for surface in ("--viz-surface", "--hover-bg"):
+            bg = _resolved(tokens, surface)
+            open_ratio = _contrast(open_ink, bg)
+            more_ratio = _contrast(more_ink, bg)
+            assert open_ratio >= 10.0, (
+                f".counterpart-open ({theme}) on {surface}: {open_ratio:.2f}:1"
+            )
+            assert more_ratio >= _AA_GRAPHIC, (
+                f".counterpart-more ({theme}) on {surface}: {more_ratio:.2f}:1"
+            )

@@ -50,7 +50,7 @@
   display: grid;
   grid-template-columns: minmax(0, auto) auto;
   place-content: start;
-  align-items: end;
+  align-items: last baseline;
   column-gap: 8px;
 }
 /* A cold header seen with its title "Pull request #7", held at two lines (below) for want
@@ -66,15 +66,23 @@
 .github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
   min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
-.github-pull-title-row > .view-header-end {
-  margin-block-end: calc(
-    (
-      var(--page-title-font-size) *
-      var(--page-title-line-height) -
-      var(--view-header-counterpart-height)
-    ) /
-    2
-  );
+/* Anchor the split button to the title's last line's x-height centerline via a title-font
+   zero-width strut and `vertical-align: middle`, matching `.view-header-title-group` across
+   Clean and System fonts with no hardcoded line-height pixel arithmetic. */
+:where(.github-pull-title-row) > .view-header-end {
+  display: inline-block;
+  block-size: auto;
+  font-size: var(--page-title-font-size);
+  line-height: var(--page-title-line-height);
+  white-space: nowrap;
+}
+:where(.github-pull-title-row) > .view-header-end::before {
+  content: "\200b";
+}
+:where(.github-pull-title-row) > .view-header-end > .counterpart {
+  vertical-align: middle;
+  font-size: var(--body-font-size);
+  line-height: normal;
 }
 /* A page mounted with no record in hand holds its cold header and tab column out of sight
    for the shell's quiet period, and pull-page.js lifts the hold with the first header that
@@ -112,6 +120,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-content: start;
+  align-items: first baseline;
   column-gap: 0.35em;
 }
 .github-pull-title-text {
@@ -144,7 +153,7 @@
   font-weight: var(--pull-number-weight);
 }
 .github-pull-title-with-state > .github-pull-number {
-  align-self: end;
+  align-self: last baseline;
   white-space: nowrap;
 }
 /* One line: the author's sentence is cut short instead of wrapping the row, which made it
@@ -306,6 +315,11 @@
      (static/styles.css, `.summary-toggle`). */
   padding: 0 6px 0 var(--summary-toggle-pull);
   line-height: normal;
+}
+.github-pull-summary-brief > span:not(.change-line-group, .change-line-stats),
+.github-pull-summary-brief .change-line-group > span,
+.github-pull-summary-brief .change-line-stats > span {
+  text-box: var(--text-box-trim);
 }
 /* The pull request's state leads the row of its ages (mb-4ydo): the badge, as wide as the
    widest state's (`.github-pull-state-slot`), then when it was opened, updated, merged, or
@@ -478,7 +492,7 @@
   font-weight: var(--weight-normal);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 /* A label GitHub gave a color is painted as github.com paints it, in our chip's box: the
    formula of github.com's own label stylesheets (its global .hx_IssueLabel and Primer
@@ -732,14 +746,14 @@
   background: var(--sidebar-bg);
   font-size: var(--body-font-size);
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 /* Trim and vertically balance the author name beside its avatar inside card heads only,
    gated on text-box support so engines without it keep their single untrimmed line height. */
-@supports (text-box: trim-both cap alphabetic) {
+@supports (text-box: trim-both ex alphabetic) {
   .github-pull-card-head .actor-identity > .actor-name {
-    text-box: trim-both cap alphabetic;
-    margin-block: max(0px, calc((var(--actor-avatar-size) - 1cap) / 2));
+    text-box: var(--text-box-trim);
+    margin-block: max(0px, calc((var(--actor-avatar-size) - 1ex) / 2));
   }
 }
 .github-pull-card-head .github-pull-age,
@@ -1096,7 +1110,7 @@
   color: var(--muted);
   white-space: nowrap;
   align-content: center;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 /* The Checks tab's Merge status section, which opens it: the verdict's badge and sentence,
    then a row for each requirement, as a check's row is, its status's badge in a column as
@@ -1220,31 +1234,24 @@
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
-/* PR and issue titles, list rows, status labels and stack links use the shell's text-adjacent
-   optical alignment. Only ink moves; slots, badges and their hit targets do not.
-   Badge glyphs align via --badge-icon-vertical-align instead of translate, and standalone
-   20x20 wide-row cells sit already centered with no offset. */
-.github-pull-state-icon > svg,
-.github-issue-state-icon > svg,
-.github-pull-readiness-icon > svg,
-.github-pull-stack-icon > svg {
-  translate: 0 var(--text-icon-offset-y);
-}
-.github-pull-wide-state > .github-pull-state-icon > svg,
-.github-issue-wide-state > .github-issue-state-icon > svg,
-.github-pull-wide-readiness > .github-pull-readiness-icon > svg {
-  translate: none;
-}
-/* Center the title-size glyph in the first line even when the title wraps. */
+/* Anchor the title-size state icon to line 1's x-height centerline via a zero-width
+   inline strut and `vertical-align: middle`, matching `.view-header-icon`. */
 .github-pull-title > .github-pull-state-icon,
 .github-pull-title > .github-issue-state-icon {
+  display: inline-block;
   width: 1em;
-  height: 1lh;
+  height: auto;
+}
+.github-pull-title > .github-pull-state-icon::before,
+.github-pull-title > .github-issue-state-icon::before {
+  content: "\200b";
 }
 .github-pull-title > .github-pull-state-icon svg,
 .github-pull-title > .github-issue-state-icon svg {
+  display: inline-block;
   width: 1em;
   height: 1em;
+  vertical-align: middle;
 }
 
 /* ── A pull request's status ─────────────────────────────────────
@@ -1299,15 +1306,15 @@
   color: var(--muted);
 }
 /* A chip's glyph, before its label (pull-readiness.js, `chip`): the app's one glyph size,
-   aligned via --badge-icon-vertical-align to the midpoint between cap and x-height centers
-   (extending slightly below baseline), so the glyph neither moves the label nor grows the
-   box. A sizer's is the same box, empty. */
+   aligned via `vertical-align: middle` onto the x-height centerline, matching the badge's
+   `--text-box-trim` label without moving the label or growing the box. A sizer's is the
+   same box, empty. */
 .github-pull-badge-glyph {
   display: inline-block;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-inline-end: 4px;
-  vertical-align: var(--badge-icon-vertical-align);
+  vertical-align: middle;
 }
 .github-pull-badge-glyph > svg {
   display: block;
@@ -1371,6 +1378,8 @@
   max-width: 100%;
 }
 .github-pulls-filters .chip {
+  block-size: auto;
+  min-block-size: var(--chip-height);
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -1849,13 +1858,12 @@
 .github-pull-stack-trigger > .github-pull-stack-icon > svg {
   width: var(--toggle-chevron-size);
   height: var(--toggle-chevron-size);
-  translate: none;
 }
 .github-pull-stack-trigger > .github-pull-stack-position {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
   padding-block: 4px;
 }
 /* Another stack named in a badge: the Layers glyph before its number, at the text's
@@ -1865,7 +1873,7 @@
   width: 1em;
   height: 1em;
   margin-inline-end: 3px;
-  vertical-align: -0.125em;
+  vertical-align: middle;
 }
 .github-pull-stack-other svg {
   display: block;
@@ -2214,7 +2222,7 @@
   padding-block: 4px;
 }
 .github-pull-guide-card-head > :not(.github-pull-badge) {
-  text-box: trim-both cap alphabetic;
+  text-box: var(--text-box-trim);
 }
 .github-pull-guide-outline {
   margin-block-end: 1rem;

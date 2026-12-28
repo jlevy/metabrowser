@@ -17,7 +17,11 @@ assert(
 
 const CIRCLE_X = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>`;
 const CIRCLE_CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>`;
-const CHECK_CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>`;
+const CHECK_CHECK = `<svg viewBox="0 -0.25 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>`;
+const GITHUB_MARK = `<svg viewBox="-1.5 -1.75 19 19" fill="currentColor"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>`;
+const CHEVRON = `<svg class="toggle-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+const SERIF_MARK = `<svg viewBox="0 0.5 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20 12 5l5 15"/><path d="M8.7 15h6.6"/><path d="M5 20h4"/><path d="M15 20h4"/><path d="M10.5 5h3"/></svg>`;
+const DOC_MARK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`;
 const AVATAR = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/></svg>`;
 
 const HTML = `<!doctype html>
@@ -95,9 +99,20 @@ const HTML = `<!doctype html>
     <span class="git-ref git-ref-local" id="ref-compact-desc"><span class="git-ref-label">fix/buggy_pipe</span></span>
     <span class="git-ref git-ref-local git-ref-standard" id="ref-standard-desc"><span class="git-ref-label">fix/buggy_pipe</span></span>
     <details class="github-pull-stack-disclosure"><summary class="btn github-pull-stack-trigger disclosure-toggle" id="stack-trigger"><span class="github-pull-stack-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></span><span class="github-pull-stack-position">12/12</span></summary></details>
-    <span class="chip-group counterpart-group" id="cp-group"><a class="chip counterpart-open"><span class="counterpart-label">View on GitHub</span></a><button type="button" class="chip counterpart-more" aria-label="More"><span class="chip-menu-caret"></span></button></span>
+    <span class="chip-group counterpart-group" id="cp-group"><a class="chip counterpart-open" id="cp-open" href="#gh"><span class="counterpart-mark">${GITHUB_MARK}</span></a><button type="button" class="chip chip-menu-trigger counterpart-more disclosure-toggle" id="cp-more" aria-label="More"><span class="chip-menu-caret">${CHEVRON}</span></button></span>
     <button type="button" class="btn table-live-pill" id="live-pill">Live</button>
     <a href="#checks" id="clickable-checks-link"><span class="file-header-badge github-pull-badge github-pull-tone" id="clickable-checks-badge" data-tone="danger">Checks failing</span></a>
+    <a href="#row" class="table-ref" id="ctrl-table-ref">orders/42</a>
+  </div>
+  <div class="row" id="controls-optical">
+    <button type="button" class="btn" id="ctrl-btn">Refresh</button>
+    <div class="tab-bar" role="tablist"><button type="button" class="tab-btn active" id="ctrl-tab-btn">Overview</button><a class="tab-btn" id="ctrl-tab-link" href="#src">Source</a></div>
+    <button type="button" class="menu-seg" id="ctrl-seg-serif" aria-label="Serif">${SERIF_MARK}</button>
+    <button type="button" class="menu-item" id="ctrl-menu-item" style="width: auto;"><span class="menu-item-icon">${DOC_MARK}</span><span class="menu-item-label">Copy Link</span></button>
+    <button type="button" class="summary-toggle" id="ctrl-sum-toggle" style="display: inline-flex; align-items: center; gap: 6px;"><span>8 files changed</span><span class="summary-toggle-chevron">${CHEVRON}</span></button>
+    <button type="button" class="section-disclosure-trigger" id="ctrl-sec-disc">Details</button>
+    <button type="button" class="fold-expander" id="ctrl-fold" style="width: 240px;">Show 12 lines</button>
+    <kbd class="kbd" id="ctrl-kbd">Enter</kbd>
   </div>
   <div class="menu git-ref-menu" id="ref-menu-sample" style="position: static;">
     <div class="menu-link-url git-ref-menu-header"><div class="git-ref-menu-kind">Local branch</div><div class="git-ref-menu-name">codex/treemap-first-paint-geometry</div></div>
@@ -174,7 +189,7 @@ const HTML = `<!doctype html>
     </span>
     <button type="button" class="chip chip-toggle" id="seg-toggle-check-off" data-check="off" aria-pressed="true">Custom</button>
     <span class="chip-menu" aria-expanded="false">
-      <button type="button" class="chip chip-menu-trigger disclosure-toggle" id="seg-menu-trigger" data-active="true">Past week<span class="chip-menu-caret"></span></button>
+      <button type="button" class="chip chip-menu-trigger disclosure-toggle" id="seg-menu-trigger" data-active="true">Past week<span class="chip-menu-caret">${CHEVRON}</span></button>
     </span>
     <button type="button" class="chip-clear" id="seg-chip-clear">Clear all</button>
   </div>
@@ -234,6 +249,20 @@ const PROBE = `(() => {
     m.remove();
     return { base: mr.bottom, cap: mr.width, ex: mr.height };
   };
+  const svgInkMid = (svg) => {
+    const b = svg.getBBox();
+    const vb = svg.viewBox.baseVal;
+    const r = svg.getBoundingClientRect();
+    const tf = getComputedStyle(svg).transform;
+    if (tf && tf !== "none") {
+      const m = new DOMMatrix(tf);
+      const cx = b.x + b.width / 2 - (vb.x + vb.width / 2);
+      const cy = b.y + b.height / 2 - (vb.y + vb.height / 2);
+      const rcy = m.b * cx + m.d * cy;
+      return r.top + r.height / 2 + rcy * (r.height / vb.height);
+    }
+    return r.top + (b.y + b.height / 2 - vb.y) * (r.height / vb.height);
+  };
   const boxMetrics = (id, textSel = null) => {
     const box = document.getElementById(id);
     const br = box.getBoundingClientRect();
@@ -241,18 +270,18 @@ const PROBE = `(() => {
     const innerTop = br.top + parseFloat(cs.borderTopWidth);
     const innerBottom = br.bottom - parseFloat(cs.borderBottomWidth);
     const innerMid = (innerTop + innerBottom) / 2;
-    const p = probe(textSel ? box.querySelector(textSel) : box);
-    const capMid = p.base - p.cap / 2;
-    const exMid = p.base - p.ex / 2;
+    const p = textSel === false ? null : probe(textSel ? box.querySelector(textSel) : box);
+    const capMid = p ? p.base - p.cap / 2 : null;
+    const exMid = p ? p.base - p.ex / 2 : null;
     const svg = box.querySelector("svg");
     let svgInfo = null;
     if (svg) {
       const sr = svg.getBoundingClientRect();
-      const smid = (sr.top + sr.bottom) / 2;
+      const smid = svgInkMid(svg);
       svgInfo = {
         midFromInner: +(smid - innerMid).toFixed(2),
-        midFromEx: +(smid - exMid).toFixed(2),
-        botFromBase: +(sr.bottom - p.base).toFixed(2),
+        midFromEx: exMid !== null ? +(smid - exMid).toFixed(2) : null,
+        botFromBase: p ? +(sr.bottom - p.base).toFixed(2) : null,
       };
     }
     return {
@@ -262,9 +291,10 @@ const PROBE = `(() => {
       fontSize: cs.fontSize,
       fontFamily: cs.fontFamily,
       lineHeight: cs.lineHeight,
-      cap: +p.cap.toFixed(2),
-      ex: +p.ex.toFixed(2),
-      capMidErr: +(capMid - innerMid).toFixed(2),
+      cap: p ? +p.cap.toFixed(2) : null,
+      ex: p ? +p.ex.toFixed(2) : null,
+      exMidErr: exMid !== null ? +(exMid - innerMid).toFixed(2) : null,
+      capMidErr: capMid !== null ? +(capMid - innerMid).toFixed(2) : null,
       svg: svgInfo,
     };
   };
@@ -289,6 +319,38 @@ const PROBE = `(() => {
       "pr-fail", "pr-ok", "pr-met",
       "lbl-lower", "lbl-title", "req", "topic",
     ].map((id) => boxMetrics(id)),
+    labelDescender: (() => {
+      const el = document.getElementById("lbl-lower");
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const p = probe(el);
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+      const descent = ctx.measureText(el.textContent).actualBoundingBoxDescent;
+      const innerBottom = r.bottom - parseFloat(cs.borderBottomWidth);
+      return {
+        clearance: +(innerBottom - p.base).toFixed(2),
+        descent: +descent.toFixed(2),
+      };
+    })(),
+    controls: {
+      btn: boxMetrics("ctrl-btn"),
+      chipJoined: boxMetrics("seg-joined-first", ":scope > .chip"),
+      chipMenu: boxMetrics("seg-menu-trigger"),
+      tabBtn: boxMetrics("ctrl-tab-btn"),
+      tabLink: boxMetrics("ctrl-tab-link"),
+      segSerif: boxMetrics("ctrl-seg-serif", false),
+      menuItem: boxMetrics("ctrl-menu-item", ".menu-item-label"),
+      sumToggle: boxMetrics("ctrl-sum-toggle", "span"),
+      secDisc: boxMetrics("ctrl-sec-disc"),
+      fold: boxMetrics("ctrl-fold"),
+      kbd: boxMetrics("ctrl-kbd"),
+      tableRef: boxMetrics("ctrl-table-ref"),
+      livePill: boxMetrics("live-pill"),
+      cpOpen: boxMetrics("cp-open", false),
+      cpMore: boxMetrics("cp-more", false),
+      vtBadge: boxMetrics("vt-badge"),
+    },
     headers: {
       cardLower: boxMetrics("card-head-lower", ".actor-name"),
       cardLowerBaseDelta: baselineDelta("card-head-lower", ".actor-name", ".github-pull-age"),
@@ -380,8 +442,8 @@ const PROBE = `(() => {
           svgW: +svg.width.toFixed(2),
           svgH: +svg.height.toFixed(2),
           svgTranslate: getComputedStyle(svgEl).translate,
-          svgMidErr: +((svg.top + svg.bottom) / 2 - innerMid).toFixed(2),
-          capMidErr: +(pos.base - pos.cap / 2 - innerMid).toFixed(2),
+          svgMidErr: +(svgInkMid(svgEl) - innerMid).toFixed(2),
+          exMidErr: +(pos.base - pos.ex / 2 - innerMid).toFixed(2),
         };
       })(),
       cpGroupH: +document.getElementById("cp-group").getBoundingClientRect().height.toFixed(2),
@@ -619,24 +681,85 @@ try {
 
       for (const b of m.badges) {
         assert(
-          Math.abs(b.capMidErr) <= 0.35,
-          `${label} ${b.id}: capMidErr ${b.capMidErr}px exceeds 0.35px`,
+          Math.abs(b.exMidErr) <= 0.35,
+          `${label} ${b.id}: exMidErr ${b.exMidErr}px exceeds 0.35px`,
         );
         if (b.svg) {
-          const expectedMidFromEx = -(b.cap - b.ex) / 4;
           assert(
-            Math.abs(b.svg.midFromInner) <= 1.0,
-            `${label} ${b.id}: icon midFromInner ${b.svg.midFromInner}px exceeds 1.0px`,
+            Math.abs(b.svg.midFromInner) <= 0.35,
+            `${label} ${b.id}: icon ink midFromInner ${b.svg.midFromInner}px exceeds 0.35px`,
           );
           assert(
-            Math.abs(b.svg.midFromEx - expectedMidFromEx) <= 0.35,
-            `${label} ${b.id}: icon midFromEx ${b.svg.midFromEx}px differs from (cap-ex)/4 (${expectedMidFromEx.toFixed(2)}px)`,
+            Math.abs(b.svg.midFromEx) <= 0.35,
+            `${label} ${b.id}: icon ink midFromEx ${b.svg.midFromEx}px exceeds 0.35px`,
           );
           assert(
             b.svg.botFromBase > 0,
             `${label} ${b.id}: icon should extend below baseline (${b.svg.botFromBase}px)`,
           );
         }
+      }
+      assert(
+        m.labelDescender.clearance >= m.labelDescender.descent - 0.25,
+        `${label} 16px .github-pull-label "bug" descender clearance ${m.labelDescender.clearance}px < descent ${m.labelDescender.descent}px`,
+      );
+
+      // Unified optical alignment across all control families (mb-pkkb):
+      // natural-case controls center on exMid (<= 0.35px); uppercase-only controls
+      // (.tab-btn, .kbd, .tree-container-badge) center on capMid (<= 0.35px);
+      // every SVG icon centers its true getBBox() ink on innerMid (<= 0.35px).
+      for (const [name, c] of [
+        ["btn", m.controls.btn],
+        ["chipJoined", m.controls.chipJoined],
+        ["chipMenu", m.controls.chipMenu],
+        ["menuItem", m.controls.menuItem],
+        ["sumToggle", m.controls.sumToggle],
+        ["secDisc", m.controls.secDisc],
+        ["fold", m.controls.fold],
+        ["tableRef", m.controls.tableRef],
+        ["livePill", m.controls.livePill],
+      ]) {
+        assert(
+          Math.abs(c.exMidErr) <= 0.35,
+          `${label} ${name}: exMidErr ${c.exMidErr}px exceeds 0.35px`,
+        );
+        if (c.svg) {
+          assert(
+            Math.abs(c.svg.midFromInner) <= 0.35,
+            `${label} ${name}: svg ink midFromInner ${c.svg.midFromInner}px exceeds 0.35px`,
+          );
+          assert(
+            Math.abs(c.svg.midFromEx) <= 0.35,
+            `${label} ${name}: svg ink midFromEx ${c.svg.midFromEx}px exceeds 0.35px`,
+          );
+        }
+      }
+      for (const [name, c] of [
+        ["tabBtn", m.controls.tabBtn],
+        ["tabLink", m.controls.tabLink],
+        ["kbd", m.controls.kbd],
+        ["vtBadge", m.controls.vtBadge],
+      ]) {
+        assert(
+          Math.abs(c.capMidErr) <= 0.35,
+          `${label} ${name}: capMidErr ${c.capMidErr}px exceeds 0.35px`,
+        );
+      }
+      assert.equal(m.controls.tabBtn.outerH, 30, `${label} .tab-btn height must stay 30px`);
+      assert.equal(m.controls.tabLink.outerH, 30, `${label} a.tab-btn height must stay 30px`);
+      assert(
+        m.controls.secDisc.outerH >= 18,
+        `${label} .section-disclosure-trigger hit height ${m.controls.secDisc.outerH}px`,
+      );
+      for (const [name, c] of [
+        ["segSerif", m.controls.segSerif],
+        ["cpOpen", m.controls.cpOpen],
+        ["cpMore", m.controls.cpMore],
+      ]) {
+        assert(
+          Math.abs(c.svg.midFromInner) <= 0.25,
+          `${label} ${name}: icon-only ink midFromInner ${c.svg.midFromInner}px exceeds 0.25px`,
+        );
       }
 
       const req = m.badges.find((b) => b.id === "req");
@@ -654,8 +777,8 @@ try {
       ]) {
         assert.equal(h.outerH, 30, `${label} ${name} height`);
         assert(
-          Math.abs(h.capMidErr) <= 0.5,
-          `${label} ${name}: capMidErr ${h.capMidErr}px exceeds 0.5px`,
+          Math.abs(h.exMidErr) <= 0.5,
+          `${label} ${name}: exMidErr ${h.exMidErr}px exceeds 0.5px`,
         );
       }
       assert(
@@ -686,8 +809,8 @@ try {
         `${label} .github-pull-wide-labels baseline delta ${m.wideLabelsBaselineDelta}px`,
       );
       assert(
-        Math.abs(m.storedMark.capMidErr) <= 0.35,
-        `${label} .table-stored-mark capMidErr ${m.storedMark.capMidErr}px`,
+        Math.abs(m.storedMark.exMidErr) <= 0.35,
+        `${label} .table-stored-mark exMidErr ${m.storedMark.exMidErr}px`,
       );
       assert.equal(m.chipRemove.w, m.chipRemove.h, `${label} .table-chip-remove stays circular`);
       assert.equal(m.chipRemove.flexShrink, "0", `${label} .table-chip-remove does not shrink`);
@@ -727,15 +850,15 @@ try {
             `${label} ${name} clips descender ink (clearance ${ref.descenderClearance}px < descent ${ref.descent}px)`,
           );
         }
-        assert(Math.abs(ref.capMidErr) <= 0.35, `${label} ${name} capMidErr ${ref.capMidErr}px`);
+        assert(Math.abs(ref.exMidErr) <= 0.35, `${label} ${name} exMidErr ${ref.exMidErr}px`);
       }
       assert(
-        Math.abs(m.tiers.refCompact.capMidErr) <= 0.35,
-        `${label} .git-ref compact capMidErr ${m.tiers.refCompact.capMidErr}px`,
+        Math.abs(m.tiers.refCompact.exMidErr) <= 0.35,
+        `${label} .git-ref compact exMidErr ${m.tiers.refCompact.exMidErr}px`,
       );
       assert(
-        Math.abs(m.tiers.refStandard.capMidErr) <= 0.35,
-        `${label} .git-ref-standard capMidErr ${m.tiers.refStandard.capMidErr}px`,
+        Math.abs(m.tiers.refStandard.exMidErr) <= 0.35,
+        `${label} .git-ref-standard exMidErr ${m.tiers.refStandard.exMidErr}px`,
       );
       assert.equal(m.tiers.stackTrigger.h, 20, `${label} .github-pull-stack-trigger height`);
       assert.equal(m.tiers.stackTrigger.svgW, 12, `${label} stack trigger icon width`);
@@ -746,12 +869,12 @@ try {
         `${label} stack trigger icon translate should be none`,
       );
       assert(
-        Math.abs(m.tiers.stackTrigger.svgMidErr) <= 0.5,
+        Math.abs(m.tiers.stackTrigger.svgMidErr) <= 0.35,
         `${label} stack trigger icon center offset ${m.tiers.stackTrigger.svgMidErr}px`,
       );
       assert(
-        Math.abs(m.tiers.stackTrigger.capMidErr) <= 0.5,
-        `${label} stack trigger text center offset ${m.tiers.stackTrigger.capMidErr}px`,
+        Math.abs(m.tiers.stackTrigger.exMidErr) <= 0.35,
+        `${label} stack trigger text center offset ${m.tiers.stackTrigger.exMidErr}px`,
       );
       assert.equal(m.tiers.cpGroupH, 24, `${label} .counterpart-group height`);
       assert.equal(m.tiers.livePillH, 24, `${label} .table-live-pill height`);

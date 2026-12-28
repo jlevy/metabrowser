@@ -43,7 +43,7 @@ from typing import Any, NamedTuple, get_args
 from urllib.parse import unquote
 
 from devtools import render_icon_catalog
-from metabrowser import kpress_adapter, shell_glyphs
+from metabrowser import kpress_adapter, shell_glyphs, source_kind_marks
 from metabrowser.builtin_plugins.github.pull_status import BUCKETS
 from metabrowser.root_identity import KIND_LABELS, IdentityKind
 
@@ -838,11 +838,23 @@ def test_the_apps_root_marks_are_the_same_glyphs_and_words_as_the_page() -> None
 # ── SoftSchema icon catalog ──────────────────────────────────────────
 
 
-def _expand_js_stroke_const(text: str) -> str:
-    match = re.search(r"(?:var SA|const STROKE) =\s*((?:[^\n;]+|\n)+?);", text)
-    if match is None:
-        return ""
-    return "".join(a or b for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", match.group(1)))
+def _expand_js_stroke_consts(text: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for var_name in ("S", "SA", "STROKE"):
+        match = re.search(rf"(?:var|const) {var_name} =\s*((?:[^\n;]+|\n)+?);", text)
+        if match is None:
+            continue
+        rhs = match.group(1)
+        if "`" in rhs:
+            expanded = re.search(r"`([^`]*)`", rhs)
+            if expanded is not None:
+                value = expanded.group(1)
+                for key, val in found.items():
+                    value = value.replace(f"${{{key}}}", val)
+                found[var_name] = value
+                continue
+        found[var_name] = "".join(a or b for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", rhs))
+    return found
 
 
 def _svg_markup_for_entry(entry: dict[str, Any]) -> str | None:
@@ -854,19 +866,21 @@ def _svg_markup_for_entry(entry: dict[str, Any]) -> str | None:
     if source in DRAWN:
         path = _resolve(defined_in)
         text = path.read_text(encoding="utf-8")
-        stroke = _expand_js_stroke_const(text)
-        def_match = re.search(rf"(?:^\s*|\b){re.escape(icon_id)}\s*[:=]", text, re.M)
+        consts = _expand_js_stroke_consts(text)
+        def_match = re.search(
+            rf"(?:^\s*|\b){re.escape(icon_id)}\s*[:=]\s*(?://[^\n]*\n\s*)?[\"'`]<svg\b",
+            text,
+            re.M,
+        )
         if def_match is None:
             return None
         opened = text.index("<svg", def_match.start())
         closed = text.index("</svg>", opened) + len("</svg>")
         raw = text[opened:closed]
-        if source == "Registry" and "${SA}" in raw:
-            raw = raw.replace("${SA}", stroke)
-        elif source == "Registry" and "SA" in raw and "viewBox=" not in raw:
-            raw = f"<svg {stroke}>{raw[raw.index('>') + 1 :]}"
-        if "${STROKE}" in raw:
-            raw = raw.replace("${STROKE}", stroke)
+        for key, val in consts.items():
+            raw = raw.replace(f"${{{key}}}", val)
+        if source == "Registry" and "SA" in raw and "viewBox=" not in raw:
+            raw = f"<svg {consts.get('SA', '')}>{raw[raw.index('>') + 1 :]}"
         return re.sub(r"""['"]\s*\+\s*['"]""", "", raw)
     if source == "CSS mask":
         css = _BLOCK_COMMENT.sub("", _resolve(defined_in).read_text(encoding="utf-8"))
@@ -885,9 +899,9 @@ def _svg_markup_for_entry(entry: dict[str, Any]) -> str | None:
             return str(getattr(shell_glyphs, icon_id))
         if defined_in == "static/source-kind-glyphs.json":
             glyphs = _kind_glyphs()
-            for glyph in glyphs.values():
+            for kind, glyph in glyphs.items():
                 if glyph["id"] == icon_id:
-                    return f"{shell_glyphs.LUCIDE_SVG_OPEN}{glyph['elements']}</svg>"
+                    return source_kind_marks.source_kind_svg(kind)  # type: ignore[arg-type]
     return None
 
 
@@ -1026,7 +1040,7 @@ def test_drawn_svg_ink_bounds_match_catalog_and_stay_centered() -> None:
         view_box = [float(part) for part in entry["view_box"].split()]
         vb_center_y = view_box[1] + view_box[3] / 2
         ink_center_y = computed["y"] + computed["height"] / 2
-        assert abs(ink_center_y - vb_center_y) <= 1.5, (
+        assert abs(ink_center_y - vb_center_y) <= 0.15, (
             f"{entry['id']} vertical center {ink_center_y} drifts from viewBox center {vb_center_y}"
         )
         max_ratio = max(computed["width"], computed["height"]) / max(view_box[2], view_box[3])

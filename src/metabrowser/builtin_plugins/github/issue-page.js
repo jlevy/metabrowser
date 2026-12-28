@@ -1506,7 +1506,7 @@ export function mountIssuePage(container, ctx, mb) {
         statusRow.hidden = !msgText && model.remedy === null;
         showNote(meta, model.freshness, { sized: false, after: false });
         /** @type {HTMLElement[]} */
-        const parts = [heading, counterpartCorner];
+        const parts = [h("div", { class: "github-pull-title-row" }, [heading, counterpartCorner])];
         if (seed !== null) {
           placeChildren(openedRow, [
             issueStateBadge(seed.state, ISSUE_STATES[seed.state].label),
@@ -1637,7 +1637,11 @@ export function mountIssuePage(container, ctx, mb) {
     statusRow.hidden = !statusMsg && end.childNodes.length === 0;
 
     /** @type {HTMLElement[]} */
-    const headerChildren = [heading, counterpartCorner, openedRow, stateRow];
+    const headerChildren = [
+      h("div", { class: "github-pull-title-row" }, [heading, counterpartCorner]),
+      openedRow,
+      stateRow,
+    ];
     if (issue.labels.length > 0) {
       headerChildren.push(labelsRow);
     }

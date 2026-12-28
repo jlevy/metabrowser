@@ -35,10 +35,13 @@ def _glyphs() -> dict[str, dict[str, str]]:
 
 
 def source_kind_svg(kind: IdentityKind) -> str:
-    """The inline SVG for a root of *kind*: the glyph file's elements in Lucide's 24-point box.
+    """The inline SVG for a root of *kind*: the glyph file's elements in its centered 24-unit box.
 
     The file is the package's own and holds only bundled SVG paths, so the markup is trusted;
     no part of it comes from the folder or the repository being served.
     """
 
-    return f"{LUCIDE_SVG_OPEN}{_glyphs()[kind]['elements']}</svg>"
+    glyph = _glyphs()[kind]
+    view_box = glyph.get("viewBox", "0 0 24 24")
+    svg_open = LUCIDE_SVG_OPEN.replace('viewBox="0 0 24 24"', f'viewBox="{view_box}"', 1)
+    return f"{svg_open}{glyph['elements']}</svg>"
