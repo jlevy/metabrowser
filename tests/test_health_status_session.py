@@ -683,6 +683,11 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
     assert "12" in cli_detail["params"]
     assert "query VisiblePullCores" in cli_detail["query"]
     assert "gh api graphql --hostname github.com" in cli_detail["command"]
+    assert cli_detail["scrollableRegions"] == [
+        {"tabIndex": 0, "role": "region", "label": "GraphQL query"},
+        {"tabIndex": 0, "role": "region", "label": "Command"},
+        {"tabIndex": 0, "role": "region", "label": "Raw attributes"},
+    ]
     assert cli_detail["hasCallerJob"] is True
     assert cli_detail["hasEllipsisValue"] is False
     assert compact["categoriesAfterFinalToggle"] == ["api", "git_sync", "local"]

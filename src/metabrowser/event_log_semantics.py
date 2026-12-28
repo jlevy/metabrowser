@@ -46,7 +46,6 @@ _GH_OTHER_VALUED_OPTIONS: Final = frozenset(
 
 _GIT_VALUED_OPTIONS: Final = frozenset(
     {
-        "-n",
         "--max-count",
         "--depth",
         "--deepen",
@@ -77,6 +76,12 @@ _GIT_VALUED_OPTIONS: Final = frozenset(
         "--work-tree",
     }
 )
+# Subcommands where ``-n`` takes a numeric count (as opposed to boolean ``--no-tags`` /
+# ``--no-checkout`` / ``--no-query`` in ``fetch``, ``clone``, and ``remote show``).
+_GIT_N_VALUED_SUBCOMMANDS: Final = frozenset({"log", "rev-list", "shortlog"})
+# Strip any URL userinfo (including already-redacted ``[credentials]@``) before calling
+# ``urllib.parse.urlsplit`` so bracketed tokens are never misparsed as IPv6 literals.
+_URL_USERINFO_STRIP: Final = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]{0,31}://)[^/\s]+@")
 
 # Plain domain descriptions for GraphQL query operations sent by built-in plugins.
 _GRAPHQL_OPERATION_LABELS: Final[dict[str, str]] = {
@@ -267,11 +272,17 @@ def build_caller(
 
 
 def _split_gh_option(arg: str) -> tuple[str, str | None]:
-    """Split ``--opt=val`` into ``("--opt", "val")`` or return ``(arg, None)``."""
+    """Split ``--opt=val`` or attached pflag short forms (``-Hval``, ``-f=val``)."""
 
     if arg.startswith("--") and "=" in arg:
         opt, _, val = arg.partition("=")
         return opt, val
+    if arg.startswith(("-f=", "-F=", "-H=", "-q=", "-X=", "-t=")):
+        return arg[:2], arg[3:]
+    if arg.startswith(("-f", "-F")) and len(arg) > 2 and "=" in arg[2:]:
+        return arg[:2], arg[2:]
+    if arg.startswith("-H") and len(arg) > 2 and ":" in arg[2:]:
+        return "-H", arg[2:]
     return arg, None
 
 
@@ -666,11 +677,20 @@ def _parse_gh_other(args: Sequence[str]) -> tuple[str, str, dict[str, Any]]:
 
 
 def _describe_remote_target(operand: str) -> str:
-    """Short human-friendly target name from a Git remote name or URL."""
+    """Short human-friendly target name from a Git remote name or URL.
+
+    Strips any URL userinfo (including already-redacted ``[credentials]@``) before calling
+    ``urllib.parse.urlsplit`` and catches ``ValueError`` so malformed or bracketed URLs
+    never abort view construction.
+    """
 
     if "://" in operand:
-        parsed = urllib.parse.urlsplit(operand)
-        host = parsed.hostname or ""
+        stripped = _URL_USERINFO_STRIP.sub(r"\1", operand, count=1)
+        try:
+            parsed = urllib.parse.urlsplit(stripped)
+            host = parsed.hostname or ""
+        except ValueError:
+            return operand
         path = parsed.path.strip("/")
         if path.endswith(".git"):
             path = path[:-4]
@@ -704,7 +724,14 @@ def _parse_git(args: Sequence[str]) -> tuple[str, str, dict[str, Any]]:
             continue
         if arg.startswith("-"):
             flags.append(arg)
-            if arg in _GIT_VALUED_OPTIONS and idx + 1 < len(rest):
+            takes_value = arg in _GIT_VALUED_OPTIONS or (
+                arg == "-n"
+                and (
+                    subcommand in _GIT_N_VALUED_SUBCOMMANDS
+                    or (idx + 1 < len(rest) and rest[idx + 1].isascii() and rest[idx + 1].isdigit())
+                )
+            )
+            if takes_value and idx + 1 < len(rest):
                 flags.append(rest[idx + 1])
                 idx += 2
                 continue

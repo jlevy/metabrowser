@@ -1219,6 +1219,23 @@ $ node tests/dom/health-status-session.js extras
           "params": "OperationVisiblePullCoresEndpointgraphqlMethodPOSTHostnamegithub.comowneroctonamedemop012p113",
           "query": "query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }",
           "command": "gh api graphql --hostname github.com --method POST --include -f 'query=query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }' -f owner=octo -f name=demo -F p0=12 -F p1=13",
+          "scrollableRegions": [
+            {
+              "tabIndex": 0,
+              "role": "region",
+              "label": "GraphQL query"
+            },
+            {
+              "tabIndex": 0,
+              "role": "region",
+              "label": "Command"
+            },
+            {
+              "tabIndex": 0,
+              "role": "region",
+              "label": "Raw attributes"
+            }
+          ],
           "hasCallerJob": true,
           "hasEllipsisValue": false
         },

@@ -533,6 +533,31 @@ def _derive_table(table: Table, kept_items: list[Item]) -> Table:
             kept_spans[cloned.key] = cloned
         else:
             kept_points.append(cloned)
+
+    # When an intermediate wrapper span (e.g. an elided ``job``) was removed between a kept
+    # child and a kept outer ancestor (such as a failed outer ``job`` or ``request``),
+    # reparent the child to its nearest kept same-pid ancestor rather than detaching it.
+    def _nearest_kept_parent(item: Item) -> int | None:
+        if item.parent is None:
+            return None
+        direct_key = f"{item.pid}:{item.parent}"
+        if direct_key in kept_spans:
+            return item.parent
+        above_key: str | None = direct_key
+        seen: set[str] = {item.key}
+        while above_key is not None and above_key not in seen:
+            seen.add(above_key)
+            if above_key in kept_spans and kept_spans[above_key].pid == item.pid:
+                return kept_spans[above_key].span
+            ancestor = table.spans.get(above_key)
+            above_key = ancestor.parent_key if ancestor is not None else None
+        return None
+
+    for cloned in kept_spans.values():
+        cloned.parent = _nearest_kept_parent(cloned)
+    for point in kept_points:
+        point.parent = _nearest_kept_parent(point)
+
     all_kept = [*kept_spans.values(), *kept_points]
     first = min((item.start for item in all_kept), default=table.first)
     last = table.last if all_kept else first
@@ -551,21 +576,29 @@ def _derive_table(table: Table, kept_items: list[Item]) -> Table:
     )
 
 
-def _elidable_wrapper_jobs(table: Table) -> set[str]:
+_REMOTE_TRAFFIC_CATEGORIES: Final[frozenset[str]] = frozenset({"api", "git_sync", "link"})
+
+
+def _elidable_wrapper_jobs(
+    table: Table,
+    *,
+    categories: frozenset[str] = _REMOTE_TRAFFIC_CATEGORIES,
+) -> set[str]:
     """Internal Python ``job`` spans whose remote work is represented by kept CLI/link children.
 
     In remote-focused views (``filter=network`` and remote-only ``traffic=`` queries),
     showing internal job names like ``pull_cores._prepare`` or
     ``mirror_refresh.StoreSession._refresh_job`` at the top level hides the actual
     ``gh ...`` and ``git ...`` commands underneath collapsed rows. Elide a ``job`` span
-    when:
+    only when descendants *surviving the active category filter* (*categories*) fully
+    represent it:
 
-    1. It has at least one non-``job`` remote/link descendant (``api``, ``git_sync``, or
-       ``link``) in *table*; and
-    2. If the job is still ``unfinished``, at least one of those remote descendants is also
-       ``unfinished`` (so the active CLI command itself surfaces as running); and
-    3. If the job failed, at least one of those remote descendants also failed (so a
-       Python failure after a successful ``gh`` call is never hidden).
+    1. It has at least one non-``job`` descendant in *categories*; and
+    2. If the job is still ``unfinished``, at least one of those surviving descendants is
+       also ``unfinished`` (so the active CLI command itself surfaces as running); and
+    3. If the job failed, at least one of those surviving descendants also failed (so a
+       Python failure after a successful ``gh`` call, or a cross-category failure under a
+       single-category filter such as ``traffic=api``, is never hidden).
 
     Every promoted child keeps its parent job/request metadata in ``item.caller``.
     """
@@ -577,7 +610,7 @@ def _elidable_wrapper_jobs(table: Table) -> set[str]:
         traffic = table.traffic.get(item.key) or event_log.classify_traffic(
             item.kind, item.name, item.attrs
         )
-        if traffic not in ("api", "git_sync", "link"):
+        if traffic not in categories:
             continue
         above = item.parent_key
         while above is not None:
@@ -669,7 +702,7 @@ def filter_traffic(table: Table, categories: tuple[str, ...]) -> Table:
         return table
 
     if "local" not in effective:
-        elidable_jobs = _elidable_wrapper_jobs(table)
+        elidable_jobs = _elidable_wrapper_jobs(table, categories=effective)
         kept = [
             item
             for item in table.items
@@ -839,13 +872,14 @@ def _matches(query: Query, table: Table, item: Item) -> bool:
         return True
     if query.name is None:
         return False
+    # Evaluate cheap predicates (kind, outcome, client, cause, min_ms) before parsing CLI semantics.
+    if not replace(query, name=None).matches(record):
+        return False
     semantics = event_log_semantics.describe_item(
         item.kind, item.name, item.attrs, caller=item.caller
     )
     searchable = " ".join(part for part in (semantics.cli, semantics.summary) if part)
-    if query.name not in searchable:
-        return False
-    return replace(query, name=None).matches(record)
+    return query.name in searchable
 
 
 def _state(item: Item) -> str:
@@ -864,6 +898,15 @@ def _row(table: Table, item: Item) -> dict[str, Any]:
     semantics = event_log_semantics.describe_item(
         item.kind, item.name, item.attrs, caller=item.caller
     )
+    # Keep wire payloads single-source (1.0x instead of 3.0x on large GraphQL batches):
+    # ``attrs["args"]`` already carries every argument untruncated once, so omit duplicate
+    # ``command`` and ``params["query"]`` copies from row JSON; the browser derives the
+    # copyable command and GraphQL query block lazily on expand from ``attrs["args"]``.
+    row_params = (
+        {k: v for k, v in semantics.params.items() if k != "query"}
+        if semantics.params is not None
+        else None
+    )
     row: dict[str, Any] = {
         "type": item.type,
         "key": item.key,
@@ -873,8 +916,7 @@ def _row(table: Table, item: Item) -> dict[str, Any]:
         "name": item.name,
         **({"cli": semantics.cli} if semantics.cli is not None else {}),
         **({"summary": semantics.summary} if semantics.summary is not None else {}),
-        **({"command": semantics.command} if semantics.command is not None else {}),
-        **({"params": semantics.params} if semantics.params is not None else {}),
+        **({"params": row_params} if row_params else {}),
         **({"caller": item.caller} if item.caller is not None else {}),
         "start_ms": table.offset_ms(item),
         "dur_ms": item.dur_ms,

@@ -1076,7 +1076,6 @@
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",
-            "command": "git fetch --prune -- https://github.com/octo/demo.git",
             "params": {
               "subcommand": "fetch",
               "flags": [
@@ -1478,7 +1477,6 @@
             "name": "gh api",
             "cli": "gh api graphql",
             "summary": "Refresh pull request #615 (GraphQL)",
-            "command": "gh api graphql -f 'query=…'",
             "params": {
               "endpoint": "graphql"
             },

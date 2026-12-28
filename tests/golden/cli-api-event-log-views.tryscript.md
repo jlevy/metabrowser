@@ -392,7 +392,6 @@ status: 200
       "name": "gh api",
       "cli": "gh api graphql",
       "summary": "Refresh pull request #615 (GraphQL)",
-      "command": "gh api graphql -f 'query=…'",
       "params": {
         "endpoint": "graphql"
       },
@@ -777,7 +776,6 @@ status: 200
       "name": "gh api",
       "cli": "gh api graphql",
       "summary": "Refresh pull request #615 (GraphQL)",
-      "command": "gh api graphql -f 'query=…'",
       "params": {
         "endpoint": "graphql"
       },
@@ -925,7 +923,6 @@ status: 200
       "name": "gh api",
       "cli": "gh api graphql",
       "summary": "Refresh pull request #615 (GraphQL)",
-      "command": "gh api graphql -f 'query=…'",
       "params": {
         "endpoint": "graphql"
       },
@@ -983,7 +980,6 @@ status: 200
       "name": "git diff-tree",
       "cli": "git diff-tree --raw -z 4922384 519dabc",
       "summary": "Compare Git trees",
-      "command": "git diff-tree --raw -z 4922384 519dabc",
       "params": {
         "subcommand": "diff-tree",
         "flags": [
@@ -1584,7 +1580,6 @@ status: 200
         "name": "git diff-tree",
         "cli": "git diff-tree --raw -z 4922384 519dabc",
         "summary": "Compare Git trees",
-        "command": "git diff-tree --raw -z 4922384 519dabc",
         "params": {
           "subcommand": "diff-tree",
           "flags": [

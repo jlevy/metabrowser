@@ -206,10 +206,12 @@ to a request.
 ### Privacy
 
 The log is the user’s own and holds request paths and the folders they name.
-It never holds a token: a `gh` command line keeps field and header names but not their
-values (`gh.loggable_args`), a `git` command line drops its `-c` settings, and all
-process text passes through `event_log.redact`, which removes GitHub tokens, URL
-credentials, authorization values, and escape codes.
+It never holds a token: a `gh` command line preserves non-secret field and header values
+while redacting sensitive headers and secret field names (`gh.loggable_args`), a `git`
+command line drops pre-command `-c` settings and redacts sensitive post-command config
+values such as `http.extraheader`, and all logged text passes through
+`event_log.redact_secrets` / `event_log.redact`, which strips GitHub tokens, URL
+credentials, authorization and cookie values, secret fields, and escape codes.
 
 ### Reading the Log
 

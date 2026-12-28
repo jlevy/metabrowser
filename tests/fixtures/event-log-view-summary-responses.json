@@ -967,7 +967,6 @@
               "name": "git diff-tree",
               "cli": "git diff-tree --raw -z 4922384 519dabc",
               "summary": "Compare Git trees",
-              "command": "git diff-tree --raw -z 4922384 519dabc",
               "params": {
                 "subcommand": "diff-tree",
                 "flags": [

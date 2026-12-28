@@ -493,6 +493,123 @@ def test_gh_command_lines_redact_sensitive_headers_fields_and_embedded_secrets()
     assert "note=https://[credentials]@github.com/o/r [token]" in logged
 
 
+def test_gh_loggable_args_redacts_compound_headers_session_fields_and_attached_short_flags() -> (
+    None
+):
+    """A2: compound headers, authorization/session fields, and Cobra/pflag attached short
+    options (`-H...`, `-f...`, `-F...`) are always redacted while non-secret options stay."""
+
+    args = [
+        "api",
+        "repos/o/r",
+        "-H",
+        "X-CSRFToken: SECRET_CSRF",
+        "-H",
+        "X-AccessToken: SECRET_ACCESS",
+        "-H",
+        "X-ClientSecret: SECRET_CLIENT",
+        "-H",
+        "X-SessionId: SECRET_SESSID",
+        "-H",
+        "X-MyApiKey: SECRET_MYAPI",
+        "-H",
+        "X-GitHub-Api-Version: 2022-11-28",
+        "-f",
+        "authorization=SECRET_AUTH_FIELD",
+        "-f",
+        "session=SECRET_SESSION_FIELD",
+        "-f",
+        "session_id=SECRET_SESSION_ID",
+        "-HAuthorization: Custom SECRET_ATTACHED_AUTH",
+        "-HCookie: a=1; b=SECRET_ATTACHED_COOKIE",
+        "-H=X-Api-Key: SECRET_EQ_HEADER",
+        "-fauth=SECRET_ATTACHED_F_AUTH",
+        "-f=token=SECRET_EQ_FIELD",
+        "-Fcredential=SECRET_ATTACHED_CRED",
+        "-fprivate_key=SECRET_ATTACHED_PRIVKEY",
+        "-fauthor=octocat",
+    ]
+    logged = gh_module.loggable_args(args)
+    joined = "\n".join(logged)
+    for leaked in (
+        "SECRET_CSRF",
+        "SECRET_ACCESS",
+        "SECRET_CLIENT",
+        "SECRET_SESSID",
+        "SECRET_MYAPI",
+        "SECRET_AUTH_FIELD",
+        "SECRET_SESSION_FIELD",
+        "SECRET_SESSION_ID",
+        "SECRET_ATTACHED_AUTH",
+        "SECRET_ATTACHED_COOKIE",
+        "SECRET_EQ_HEADER",
+        "SECRET_ATTACHED_F_AUTH",
+        "SECRET_EQ_FIELD",
+        "SECRET_ATTACHED_CRED",
+        "SECRET_ATTACHED_PRIVKEY",
+    ):
+        assert leaked not in joined
+    assert "X-CSRFToken: [redacted]" in logged
+    assert "X-AccessToken: [redacted]" in logged
+    assert "X-ClientSecret: [redacted]" in logged
+    assert "X-SessionId: [redacted]" in logged
+    assert "X-MyApiKey: [redacted]" in logged
+    assert "X-GitHub-Api-Version: 2022-11-28" in logged
+    assert "authorization=[redacted]" in logged
+    assert "session=[redacted]" in logged
+    assert "session_id=[redacted]" in logged
+    assert "-HAuthorization: [redacted]" in logged
+    assert "-HCookie: [redacted]" in logged
+    assert "-H=X-Api-Key: [redacted]" in logged
+    assert "-fauth=[redacted]" in logged
+    assert "-f=token=[redacted]" in logged
+    assert "-Fcredential=[redacted]" in logged
+    assert "-fprivate_key=[redacted]" in logged
+    assert "-fauthor=octocat" in logged
+
+
+def test_redact_secrets_clears_multi_cookie_and_comma_authorization_headers() -> None:
+    """A3: multi-cookie `Cookie:` / `Set-Cookie:` and comma-delimited `Authorization:` schemes
+    are redacted to end of line without leaking trailing segments."""
+
+    cookie = event_log.redact_secrets("Cookie: sid=abc; _gh_sess=SUPERSECRET; theme=dark")
+    assert cookie == "Cookie: [redacted]"
+    set_cookie = event_log.redact_secrets("Set-Cookie: a=1; b=SUPERSECRET; HttpOnly")
+    assert set_cookie == "Set-Cookie: [redacted]"
+    digest = event_log.redact_secrets(
+        'Authorization: Digest username="alice", realm="gh", response="DEAD_BEEF_SECRET"'
+    )
+    assert digest == "Authorization: [redacted]"
+    aws4 = event_log.redact_secrets(
+        "Authorization: AWS4-HMAC-SHA256 Credential=AKIA/2026, Signature=SECRET_SIG"
+    )
+    assert aws4 == "Authorization: [redacted]"
+    # Prose around a secret field still preserves following non-secret words.
+    assert (
+        event_log.redact_secrets("curl failed with x-api-key: SECRET_VAL set")
+        == "curl failed with x-api-key: [redacted] set"
+    )
+
+
+def test_redact_secrets_runs_in_linear_time_on_adversarial_inputs() -> None:
+    """A4: `_URL_CREDENTIALS` and secret-field scanning stay strictly O(N) on 64 KiB inputs."""
+
+    import time
+
+    adversarial = [
+        "a-" * 32_000,
+        "a-" * 32_000 + " https://user@host",
+        "token" * 12_000,
+        "token" * 12_000 + "=secret_value",
+    ]
+    for sample in adversarial:
+        started = time.perf_counter()
+        result = event_log.redact_secrets(sample)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        assert elapsed_ms < 150.0, f"redact_secrets took {elapsed_ms:.1f} ms on {len(sample)} chars"
+        assert "secret_value" not in result
+
+
 def test_git_loggable_args_preserve_full_command_and_redact_secrets() -> None:
     from metabrowser.git.process import _loggable  # pyright: ignore[reportPrivateUsage]
 
@@ -514,6 +631,43 @@ def test_git_loggable_args_preserve_full_command_and_redact_secrets() -> None:
     assert "https://[credentials]@github.com/octo/demo.git" in logged
     assert refspecs[-1] in logged
     assert all("…" not in word for word in logged)
+
+    # A3: post-subcommand `-c`/`--config` extraheader, `git config http.extraheader`, and
+    # no-subcommand invocations (`_command_index` is None) never leak header values.
+    clone_logged = _loggable(
+        [
+            "clone",
+            "-c",
+            "http.extraheader=X-Custom-Auth: Key SUPERSECRET_CLONE",
+            "--config=http.https://github.com/.extraheader=X-Api-Key: Key SUPERSECRET_URL",
+            "-chttp.extraheader=Bearer SUPERSECRET_ATTACHED",
+            "https://github.com/octo/demo.git",
+        ],
+        None,
+    )["args"]
+    assert isinstance(clone_logged, list)
+    assert "SUPERSECRET_CLONE" not in "\n".join(clone_logged)
+    assert "SUPERSECRET_URL" not in "\n".join(clone_logged)
+    assert "SUPERSECRET_ATTACHED" not in "\n".join(clone_logged)
+    assert "http.extraheader=[redacted]" in clone_logged
+    assert "--config=http.https://github.com/.extraheader=[redacted]" in clone_logged
+    assert "-chttp.extraheader=[redacted]" in clone_logged
+
+    config_logged = _loggable(
+        ["config", "http.extraheader", "X-Custom: Key SUPERSECRET_CFG"], None
+    )["args"]
+    assert config_logged == ["config", "http.extraheader", "[redacted]"]
+
+    no_cmd_logged = _loggable(
+        [
+            "-c",
+            "http.extraheader=Authorization: Bearer SUPERSECRET_NOCMD",
+            "--config-env=http.extraheader=MY_HDR_ENV",
+            "--version",
+        ],
+        None,
+    )["args"]
+    assert no_cmd_logged == ["--version"]
 
 
 def test_pull_cores_25_batch_fits_within_max_line_bytes_untruncated(

@@ -705,6 +705,35 @@ async function main() {
     "no extent": model.axisBar({ start_ms: 0, elapsed_ms: 1 }, 0, 0.003),
     "a share of the longest": model.lengthShare(15, 60),
   };
+  {
+    const sampleRow = {
+      kind: "subprocess",
+      name: "gh api",
+      cli: "gh api graphql -f owner=octo -f name=demo",
+      summary: "Fetch pull request details (PullCore)",
+      attrs: {
+        args: [
+          "api",
+          "graphql",
+          "--hostname",
+          "github.com",
+          "-f",
+          "query=query PullCore { viewer { login } }",
+          "-f",
+          "owner=octo",
+          "-f",
+          "name=demo",
+        ],
+      },
+    };
+    assert.equal(model.rowHeadline(sampleRow, true).text, sampleRow.cli);
+    assert.equal(model.rowSubtitle(sampleRow, true), sampleRow.summary);
+    assert.equal(model.rowGraphqlQuery(sampleRow), "query PullCore { viewer { login } }");
+    assert.equal(
+      model.rowCommand(sampleRow),
+      "gh api graphql --hostname github.com -f 'query=query PullCore { viewer { login } }' -f owner=octo -f name=demo",
+    );
+  }
 
   story["requests asked of the server"] = { unrecorded };
   process.stdout.write(`${JSON.stringify(story, null, 2)}\n`);

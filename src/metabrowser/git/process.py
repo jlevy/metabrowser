@@ -1469,11 +1469,95 @@ async def run_git(
             raise
 
 
+# Git config keys whose values carry credentials or custom auth headers (such as
+# ``http.extraheader`` or ``http.<url>.extraheader``), redacted completely when passed
+# via post-subcommand ``-c``/``--config`` or ``git config``.
+_SENSITIVE_GIT_CONFIG_KEY: Final = re.compile(
+    r"(?i)(?:^|\.)extraheader$|(?:authorization|token|password|passwd|secret|api[-_]?key|credential|private[-_]?key|session|cookie)(?!file\b)"
+)
+
+
+def _redact_git_config_setting(raw: str) -> str:
+    """Redact a ``key=value`` Git configuration setting when its key is sensitive."""
+
+    key, eq, value = raw.partition("=")
+    if eq and _SENSITIVE_GIT_CONFIG_KEY.search(key.strip()):
+        return f"{key}=[redacted]"
+    if eq:
+        return f"{key}={event_log.redact_secrets(value)}"
+    return event_log.redact_secrets(raw)
+
+
+def _drop_global_config_flags(args: Sequence[str]) -> list[str]:
+    """Strip pre-command ``-c`` and ``--config-env`` pairs when no subcommand is present."""
+
+    kept: list[str] = []
+    rest = iter(args)
+    for arg in rest:
+        if arg in {"-c", "--config-env"}:
+            next(rest, None)
+            continue
+        if arg.startswith("--config-env=") or (arg.startswith("-c") and len(arg) > 2):
+            continue
+        kept.append(arg)
+    return kept
+
+
 def _loggable(args: Sequence[str], policy: GitProcessPolicy | None) -> dict[str, object]:
-    """A Git command line as the event log records it: from the command on, secret-redacted."""
+    """A Git command line as the event log records it: from the command on, secret-redacted.
+
+    Pre-subcommand ``-c`` / ``--config-env`` flags are dropped (including when no subcommand
+    appears, e.g. ``git -c ... --version``). Post-subcommand ``-c``/``--config`` settings
+    and ``git config <key> <value>`` pairs redact sensitive keys such as
+    ``http.extraheader`` in full before general secret redaction.
+    """
 
     index = _command_index(args)
-    words = [event_log.redact_secrets(arg) for arg in args[(index or 0) :]]
+    raw_words: Sequence[str] = (
+        args[index:] if index is not None else _drop_global_config_flags(args)
+    )
+    subcommand = raw_words[0] if index is not None and raw_words else ""
+
+    words: list[str] = []
+    rest = iter(raw_words)
+    after_dashdash = False
+    config_positionals = 0
+    redact_next_config_value = False
+    for arg in rest:
+        if not after_dashdash and arg == "--":
+            after_dashdash = True
+            words.append(arg)
+            continue
+        if not after_dashdash and arg in {"-c", "--config", "--config-env"}:
+            words.append(arg)
+            value = next(rest, None)
+            if value is not None:
+                words.append(_redact_git_config_setting(value))
+            continue
+        if not after_dashdash and arg.startswith(("--config=", "--config-env=")):
+            opt, _, value = arg.partition("=")
+            words.append(f"{opt}={_redact_git_config_setting(value)}")
+            continue
+        if not after_dashdash and arg.startswith("-c") and len(arg) > 2 and "=" in arg[2:]:
+            words.append(f"-c{_redact_git_config_setting(arg[2:])}")
+            continue
+        if subcommand == "config" and (after_dashdash or not arg.startswith("-")):
+            if config_positionals == 0:
+                # The "config" subcommand itself.
+                words.append(event_log.redact_secrets(arg))
+            elif config_positionals == 1:
+                words.append(event_log.redact_secrets(arg))
+                if _SENSITIVE_GIT_CONFIG_KEY.search(arg.strip()):
+                    redact_next_config_value = True
+            elif redact_next_config_value:
+                words.append("[redacted]")
+                redact_next_config_value = False
+            else:
+                words.append(event_log.redact_secrets(arg))
+            config_positionals += 1
+            continue
+        words.append(event_log.redact_secrets(arg))
+
     attrs: dict[str, object] = {"args": words}
     if policy is not None:
         attrs["timeout_s"] = policy.timeout_s

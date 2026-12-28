@@ -151,7 +151,6 @@
             "name": "gh api",
             "cli": "gh api graphql",
             "summary": "Refresh pull request #615 (GraphQL)",
-            "command": "gh api graphql -f 'query=…'",
             "params": {
               "endpoint": "graphql"
             },
@@ -285,7 +284,6 @@
             "name": "git diff-tree",
             "cli": "git diff-tree --raw -z 4922384 519dabc",
             "summary": "Compare Git trees",
-            "command": "git diff-tree --raw -z 4922384 519dabc",
             "params": {
               "subcommand": "diff-tree",
               "flags": [
@@ -470,7 +468,6 @@
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",
-            "command": "git fetch --prune -- https://github.com/octo/demo.git",
             "params": {
               "subcommand": "fetch",
               "flags": [
@@ -546,7 +543,6 @@
             "name": "gh api",
             "cli": "gh api repos/octo/demo/pulls/615/files",
             "summary": "Fetch pull request #615 files",
-            "command": "gh api --hostname github.com --method GET --include repos/octo/demo/pulls/615/files",
             "params": {
               "endpoint": "repos/octo/demo/pulls/615/files",
               "method": "GET",
@@ -610,7 +606,6 @@
             "name": "gh auth",
             "cli": "gh auth status --active --hostname github.com --json hosts",
             "summary": "Check active GitHub CLI account",
-            "command": "gh auth status --active --hostname github.com --json hosts",
             "params": {
               "subcommand": "auth status",
               "hostname": "github.com",
@@ -1514,7 +1509,6 @@
             "name": "gh api",
             "cli": "gh api graphql",
             "summary": "Refresh pull request #615 (GraphQL)",
-            "command": "gh api graphql -f 'query=…'",
             "params": {
               "endpoint": "graphql"
             },
@@ -1572,7 +1566,6 @@
             "name": "git diff-tree",
             "cli": "git diff-tree --raw -z 4922384 519dabc",
             "summary": "Compare Git trees",
-            "command": "git diff-tree --raw -z 4922384 519dabc",
             "params": {
               "subcommand": "diff-tree",
               "flags": [
@@ -1633,7 +1626,6 @@
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",
-            "command": "git fetch --prune -- https://github.com/octo/demo.git",
             "params": {
               "subcommand": "fetch",
               "flags": [
@@ -1672,7 +1664,6 @@
             "name": "gh api",
             "cli": "gh api repos/octo/demo/pulls/615/files",
             "summary": "Fetch pull request #615 files",
-            "command": "gh api --hostname github.com --method GET --include repos/octo/demo/pulls/615/files",
             "params": {
               "endpoint": "repos/octo/demo/pulls/615/files",
               "method": "GET",
@@ -1736,7 +1727,6 @@
             "name": "gh auth",
             "cli": "gh auth status --active --hostname github.com --json hosts",
             "summary": "Check active GitHub CLI account",
-            "command": "gh auth status --active --hostname github.com --json hosts",
             "params": {
               "subcommand": "auth status",
               "hostname": "github.com",

@@ -626,7 +626,6 @@ status: 200
       "name": "gh auth",
       "cli": "gh auth status --active --hostname github.com --json hosts",
       "summary": "Check active GitHub CLI account",
-      "command": "gh auth status --active --hostname github.com --json hosts",
       "params": {
         "subcommand": "auth status",
         "hostname": "github.com",
@@ -823,7 +822,6 @@ status: 200
       "name": "gh auth",
       "cli": "gh auth status --active --hostname github.com --json hosts",
       "summary": "Check active GitHub CLI account",
-      "command": "gh auth status --active --hostname github.com --json hosts",
       "params": {
         "subcommand": "auth status",
         "hostname": "github.com",
@@ -1245,7 +1243,6 @@ status: 200
       "name": "gh auth",
       "cli": "gh auth status --active --hostname github.com --json hosts",
       "summary": "Check active GitHub CLI account",
-      "command": "gh auth status --active --hostname github.com --json hosts",
       "params": {
         "subcommand": "auth status",
         "hostname": "github.com",

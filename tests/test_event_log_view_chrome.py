@@ -207,11 +207,28 @@ def _check_the_errors_view_has_no_filter_bar_and_four_parts(measured: dict[str, 
 def _check_a_narrow_pane_drops_the_bar_and_the_offset_and_keeps_the_name(
     measured: dict[str, Any],
 ) -> None:
+    cli_compact = measured["cliCompact"]
+    assert 311 <= cli_compact["paneWidth"] <= 560, (
+        f"expected 311..560 px pane for CLI subtitle check, got {cli_compact['paneWidth']}"
+    )
+    assert cli_compact["headline"] == "gh api graphql"
+    assert cli_compact["semanticShown"] is True
+    assert cli_compact["semanticText"] == "Refresh pull request #615 (GraphQL)"
+    assert cli_compact["commandShown"] is True
+    assert cli_compact["noOverflow"] is True
+    assert cli_compact["regions"] == [
+        {"tabIndex": 0, "role": "region", "label": "Command"},
+        {"tabIndex": 0, "role": "region", "label": "Raw attributes"},
+    ]
+
     narrow = dict(measured["narrow"])
     bar = narrow.pop("filterBar")
+    pane_width = narrow.pop("paneWidth")
+    assert pane_width <= 310, f"expected <= 310 px pane for extra-narrow collapse, got {pane_width}"
     assert narrow == {
         "barShown": False,
         "whenShown": False,
+        "semanticShown": False,
         "noOverflow": True,
         "nameShown": True,
     }

@@ -896,3 +896,300 @@ def test_wrapper_job_elision_keeps_queued_and_post_subprocess_failed_jobs() -> N
     # And searching a promoted root CLI row matches it directly at root.
     matched_promoted = _roots(net, name="Verify GitHub account")["rows"]
     assert any(r["key"] == "1:2" and r["matched"] is True for r in matched_promoted)
+
+
+def test_redacted_git_urls_render_cleanly_through_views_and_live_route(tmp_path: Path) -> None:
+    """A1: end-to-end regression feeding `_loggable()` output for `ssh://` and credentialed
+    `https://` remotes plus malformed bracketed URLs through `timeline()` and `read_live_view()`."""
+
+    from metabrowser import event_log_route
+    from metabrowser.git.process import _loggable  # pyright: ignore[reportPrivateUsage]
+
+    ssh_args = _loggable(["fetch", "ssh://git@github.com/octo/demo.git"], None)["args"]
+    https_args = _loggable(
+        ["fetch", "https://user:ghp_" + ("a" * 36) + "@github.com/octo/demo.git"], None
+    )["args"]
+    bad_args = _loggable(["ls-remote", "https://[broken"], None)["args"]
+    raw = "\n".join(
+        [
+            _line(
+                1,
+                "end",
+                "subprocess",
+                "git fetch",
+                span=1,
+                dur_ms=10.0,
+                outcome="ok",
+                attrs={"args": ssh_args},
+            ),
+            _line(
+                2,
+                "end",
+                "subprocess",
+                "git fetch",
+                span=2,
+                dur_ms=12.0,
+                outcome="ok",
+                attrs={"args": https_args},
+            ),
+            _line(
+                3,
+                "end",
+                "subprocess",
+                "git ls-remote",
+                span=3,
+                dur_ms=8.0,
+                outcome="ok",
+                attrs={"args": bad_args},
+            ),
+        ]
+    ).encode()
+
+    table = event_log_views.filter_network(event_log_views.build_table(raw))
+    rows = _roots(table)["rows"]
+    assert [r["summary"] for r in rows] == [
+        "Fetch refs from github.com/octo/demo",
+        "Fetch refs from github.com/octo/demo",
+        "List remote refs on https://[broken",
+    ]
+
+    state = tmp_path / "state"
+    events_dir = state / event_log.EVENTS_DIRECTORY
+    events_dir.mkdir(parents=True)
+    state.chmod(0o700)
+    events_dir.chmod(0o700)
+    seg = "events-20261119T220000Z-p9-000.jsonl"
+    seg_path = events_dir / seg
+    seg_path.write_bytes(raw)
+    seg_path.chmod(0o600)
+    status, answer = event_log_route.read_live_view(
+        "timeline", {"file": seg, "filter": "network"}, state=state, directory=events_dir
+    )
+    assert status == 200
+    assert len(answer["rows"]) == 3
+
+
+def test_filter_traffic_only_elides_wrapper_when_kept_category_accounts_for_state() -> None:
+    """A5: under `traffic=api`, a failed or unfinished `api` job whose failed/running child is
+    `git_sync` must NOT be elided, because the `git_sync` child is filtered out."""
+
+    table = _table(
+        # Failed api job with ok gh api + failed git fetch -> kept under traffic=api!
+        _line(
+            1,
+            "start",
+            "job",
+            "mirror_refresh.MirrorSession._pull_job",
+            span=1,
+            attrs={"network": True},
+        ),
+        _line(
+            2,
+            "end",
+            "subprocess",
+            "gh api",
+            span=2,
+            parent=1,
+            dur_ms=40.0,
+            outcome="ok",
+            attrs={"args": ["api", "repos/o/r"], "host": "api.github.com"},
+        ),
+        _line(
+            3,
+            "end",
+            "subprocess",
+            "git fetch",
+            span=3,
+            parent=1,
+            dur_ms=80.0,
+            outcome="failed",
+            attrs={"args": ["fetch", "origin"], "cause": "connect_timeout"},
+        ),
+        _line(
+            4,
+            "end",
+            "job",
+            "mirror_refresh.MirrorSession._pull_job",
+            span=1,
+            dur_ms=130.0,
+            outcome="failed",
+            attrs={"network": True, "cause": "connect_timeout"},
+        ),
+        # Unfinished api job with ok gh api + running git fetch -> kept under traffic=api!
+        _line(
+            5,
+            "start",
+            "job",
+            "mirror_refresh.MirrorSession._pull_job",
+            span=10,
+            attrs={"network": True},
+        ),
+        _line(
+            6,
+            "end",
+            "subprocess",
+            "gh api",
+            span=11,
+            parent=10,
+            dur_ms=25.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        _line(
+            7,
+            "open",
+            "subprocess",
+            "git fetch",
+            span=12,
+            parent=10,
+            dur_ms=900.0,
+            attrs={"args": ["fetch", "origin"]},
+        ),
+    )
+
+    api_only = event_log_views.filter_traffic(table, ("api",))
+    api_roots = {r["key"]: r["outcome"] for r in _roots(api_only)["rows"]}
+    assert "1:1" in api_roots and api_roots["1:1"] == "failed"
+    assert "1:10" in api_roots and api_roots["1:10"] is None
+
+    # When BOTH api and git_sync are selected, both wrappers ARE represented and elided.
+    both = event_log_views.filter_traffic(table, ("api", "git_sync"))
+    both_roots = {r["key"] for r in _roots(both)["rows"]}
+    assert "1:1" not in both_roots and "1:3" in both_roots
+    assert "1:10" not in both_roots and "1:12" in both_roots
+
+
+def test_derive_table_reparents_children_when_intermediate_wrapper_job_is_elided() -> None:
+    """A6: eliding an intermediate ok wrapper job inside a kept outer failed job reparents
+    kept descendants under the outer job instead of detaching them to root."""
+
+    table = _table(
+        _line(1, "start", "job", "outer.refresh", span=1, attrs={"network": True}),
+        _line(2, "start", "job", "pull_cores._prepare", span=2, parent=1, attrs={"network": True}),
+        _line(
+            3,
+            "end",
+            "subprocess",
+            "gh api",
+            span=3,
+            parent=2,
+            dur_ms=45.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        _line(4, "end", "job", "pull_cores._prepare", span=2, dur_ms=50.0, outcome="ok"),
+        _line(
+            5,
+            "end",
+            "job",
+            "outer.refresh",
+            span=1,
+            dur_ms=90.0,
+            outcome="failed",
+            attrs={"error": "RuntimeError: boom after child"},
+        ),
+    )
+
+    net = event_log_views.filter_network(table)
+    roots = _roots(net)["rows"]
+    assert [(r["key"], r["children"], r["outcome"]) for r in roots] == [("1:1", 1, "failed")]
+    children = event_log_views.timeline(
+        net, event_log_views.parse_filter({}), parent="1:1", offset=0, limit=10
+    )["rows"]
+    assert [(r["key"], r["parent"], r["cli"]) for r in children] == [("1:3", "1:1", "gh api user")]
+
+
+def test_graphql_batch_rows_avoid_triple_payload_amplification_and_live_view_supports_etag(
+    tmp_path: Path,
+) -> None:
+    """A7: 40 batched 33 KiB GraphQL spans serialize single-source (~1.0x instead of 3.0x),
+    and idle live view HTTP requests answer 304 Not Modified on matching If-None-Match."""
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import event_log_route
+    from metabrowser.builtin_plugins.github import gh as gh_module
+    from metabrowser.builtin_plugins.github import pull_cores
+
+    batch_args = gh_module.loggable_args(
+        [
+            "api",
+            "graphql",
+            "--hostname",
+            "github.com",
+            "--method",
+            "POST",
+            "--include",
+            "-f",
+            f"query={pull_cores._batch_query(25)}",  # pyright: ignore[reportPrivateUsage]
+            "-f",
+            "owner=octo",
+            "-f",
+            "name=demo",
+            *[item for i in range(25) for item in ("-F", f"p{i}={100 + i}")],
+        ]
+    )
+    raw_lines = [
+        _line(
+            i + 1,
+            "end",
+            "subprocess",
+            "gh api",
+            span=i + 1,
+            dur_ms=40.0,
+            outcome="ok",
+            attrs={"args": batch_args, "host": "api.github.com", "http_status": 200},
+        )
+        for i in range(40)
+    ]
+    raw_bytes = "\n".join(raw_lines).encode()
+    table = event_log_views.build_table(raw_bytes)
+    answer = event_log_views.timeline(
+        table, event_log_views.parse_filter({}), parent=None, offset=0, limit=40
+    )
+    payload_bytes = len(json.dumps(answer).encode())
+    assert payload_bytes < int(len(raw_bytes) * 1.15), (
+        f"payload amplification too high: {payload_bytes} B vs {len(raw_bytes)} B raw"
+    )
+    first_row = answer["rows"][0]
+    assert "command" not in first_row
+    assert "query" not in (first_row.get("params") or {})
+    assert first_row["attrs"]["args"] == batch_args
+
+    # Idle live view ETag / 304 check via ASGI route.
+    state = tmp_path / "state"
+    events_dir = state / event_log.EVENTS_DIRECTORY
+    events_dir.mkdir(parents=True)
+    state.chmod(0o700)
+    events_dir.chmod(0o700)
+    seg = "events-20261119T220000Z-p9-000.jsonl"
+    seg_path = events_dir / seg
+    seg_path.write_bytes(raw_lines[0].encode() + b"\n")
+    seg_path.chmod(0o600)
+    app = Starlette(routes=event_log_route.EVENT_LOG_ROUTES)
+    orig_dir = event_log.log_directory
+    event_log.log_directory = lambda: (state, events_dir)  # type: ignore[assignment]
+    try:
+        with TestClient(app) as client:
+            first = client.get(f"/api/event-log/view/timeline?file={seg}")
+            assert first.status_code == 200
+            etag = first.headers.get("etag")
+            assert etag and etag.startswith('W/"')
+            second = client.get(
+                f"/api/event-log/view/timeline?file={seg}",
+                headers={"If-None-Match": etag},
+            )
+            assert second.status_code == 304
+            assert second.content == b""
+            # Appending a new record invalidates the ETag cleanly.
+            with seg_path.open("ab") as handle:
+                handle.write(raw_lines[1].encode() + b"\n")
+            third = client.get(
+                f"/api/event-log/view/timeline?file={seg}",
+                headers={"If-None-Match": etag},
+            )
+            assert third.status_code == 200
+            assert third.headers.get("etag") != etag
+    finally:
+        event_log.log_directory = orig_dir  # type: ignore[assignment]

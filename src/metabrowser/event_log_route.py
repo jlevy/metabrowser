@@ -43,6 +43,7 @@ the page saw of a failure the server's records name, so they are listed apart, u
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -55,7 +56,7 @@ from typing import Any, Final, Literal
 from urllib.parse import urlencode
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from metabrowser import event_log, network_cause
@@ -814,6 +815,22 @@ def read_live_view(
     fallback = files[0].name if files and health.role == "one_shot" else None
     chosen = requested_file or current or fallback
 
+    include_open = requested_file is None or requested_file == writing_name
+    extra = _open_span_lines() if include_open else b""
+
+    cached_table: views.Table | None = None
+    cache_identity: str | None = None
+    cache_fingerprint: str | None = None
+    if chosen is not None and not extra:
+        try:
+            st = (directory / chosen).stat()
+        except OSError:
+            st = None
+        if st is not None:
+            cache_identity = f"live:{directory}:{chosen}"
+            cache_fingerprint = f"{st.st_ino}:{st.st_mtime_ns}:{st.st_size}"
+            cached_table = views.remembered(cache_identity, cache_fingerprint)
+
     data = b""
     if chosen is not None:
         if chosen not in listed:
@@ -821,34 +838,38 @@ def read_live_view(
                 "error": "This log file was not found.",
                 "code": "event_log_file_missing",
             }
-        try:
-            data = home.read_private_file_bounded(
-                state,
-                f"{event_log.EVENTS_DIRECTORY}/{chosen}",
-                max_bytes=event_log.MAX_FILE_BYTES + event_log.MAX_LINE_BYTES,
-                shared="refuse",
-            )
-        except FileNotFoundError:
-            return 404, {
-                "error": "This log file was not found.",
-                "code": "event_log_file_missing",
-            }
-        except (home.PrivateStorageError, home.PrivateFileTooLargeError, OSError) as exc:
-            return 409, {
-                "error": "This log could not be read.",
-                "code": "event_log_unreadable",
-                "detail": str(exc),
-            }
+        if cached_table is None:
+            try:
+                data = home.read_private_file_bounded(
+                    state,
+                    f"{event_log.EVENTS_DIRECTORY}/{chosen}",
+                    max_bytes=event_log.MAX_FILE_BYTES + event_log.MAX_LINE_BYTES,
+                    shared="refuse",
+                )
+            except FileNotFoundError:
+                return 404, {
+                    "error": "This log file was not found.",
+                    "code": "event_log_file_missing",
+                }
+            except (home.PrivateStorageError, home.PrivateFileTooLargeError, OSError) as exc:
+                return 409, {
+                    "error": "This log could not be read.",
+                    "code": "event_log_unreadable",
+                    "detail": str(exc),
+                }
 
-    include_open = requested_file is None or requested_file == writing_name
-    extra = _open_span_lines() if include_open else b""
     if extra:
         combined = data + (b"\n" if data and not data.endswith(b"\n") else b"") + extra
     else:
         combined = data
 
     try:
-        table = views.build_table(combined)
+        if cached_table is not None:
+            table = cached_table
+        else:
+            table = views.build_table(combined)
+            if cache_identity is not None and cache_fingerprint is not None:
+                views.remember(cache_identity, cache_fingerprint, table)
         if filter_mode == "network":
             table = views.filter_network(table)
         if traffic_filter:
@@ -890,7 +911,52 @@ def read_live_view(
     return 200, answer
 
 
-async def _api_event_log_view(request: Request, view: LiveViewName) -> JSONResponse:
+def _live_view_idle_etag(
+    view: LiveViewName,
+    params: dict[str, str],
+    *,
+    directory: Path,
+) -> str | None:
+    """Weak ETag for an idle live event-log view (no in-flight open spans).
+
+    Returns ``None`` while any span is actively open so live ``elapsed_ms`` ticks keep
+    returning ``200``; when idle, enables ``304 Not Modified`` on 1 Hz polls without
+    re-reading or re-serializing multi-megabyte log segments.
+    """
+
+    requested_file = params.get("file") or None
+    health = event_log.health()
+    writing = event_log.current_file()
+    writing_name = (
+        health.segment
+        if health.writer == "recording" and writing is not None and writing.parent == directory
+        else None
+    )
+    include_open = requested_file is None or requested_file == writing_name
+    if include_open and _open_span_lines():
+        return None
+    files = event_log.list_files(directory)
+    listed = {f.name for f in files}
+    current = writing_name if writing_name in listed else None
+    fallback = files[0].name if files and health.role == "one_shot" else None
+    chosen = requested_file or current or fallback
+    stat_sig = "empty"
+    if chosen is not None:
+        if chosen not in listed:
+            return None
+        try:
+            st = (directory / chosen).stat()
+        except OSError:
+            return None
+        stat_sig = f"{chosen}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}"
+    digest = hashlib.blake2b(
+        f"{view}|{stat_sig}|{urlencode(sorted(params.items()))}".encode(),
+        digest_size=16,
+    ).hexdigest()
+    return f'W/"{digest}"'
+
+
+async def _api_event_log_view(request: Request, view: LiveViewName) -> Response:
     try:
         state, directory = event_log.log_directory()
     except ValueError as exc:
@@ -902,35 +968,43 @@ async def _api_event_log_view(request: Request, view: LiveViewName) -> JSONRespo
             },
             status_code=409,
         )
+    params = dict(request.query_params)
+    etag = await asyncio.to_thread(_live_view_idle_etag, view, params, directory=directory)
+    if etag is not None and request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": "no-cache"},
+        )
     status, answer = await asyncio.to_thread(
         read_live_view,
         view,
-        dict(request.query_params),
+        params,
         state=state,
         directory=directory,
     )
-    return JSONResponse(answer, status_code=status)
+    headers = {"ETag": etag, "Cache-Control": "no-cache"} if status == 200 and etag else None
+    return JSONResponse(answer, status_code=status, headers=headers)
 
 
-async def api_event_log_view_timeline(request: Request) -> JSONResponse:
+async def api_event_log_view_timeline(request: Request) -> Response:
     """Live Timeline view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "timeline")
 
 
-async def api_event_log_view_slowest(request: Request) -> JSONResponse:
+async def api_event_log_view_slowest(request: Request) -> Response:
     """Live Latency view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "slowest")
 
 
-async def api_event_log_view_kinds(request: Request) -> JSONResponse:
+async def api_event_log_view_kinds(request: Request) -> Response:
     """Live By kind view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "kinds")
 
 
-async def api_event_log_view_errors(request: Request) -> JSONResponse:
+async def api_event_log_view_errors(request: Request) -> Response:
     """Live Errors view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "errors")

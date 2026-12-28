@@ -189,17 +189,33 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # GitHub's token prefixes (ghp_, gho_, ghu_, ghs_, ghr_) and fine-grained tokens.
 _TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b")
-# To the last ``@`` before the host, as ``cache.lender.redact_userinfo`` reads a userinfo:
-# in ``https://me@example.com:token@host/`` the token is the userinfo's.
-_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s]+@", re.IGNORECASE)
-# A header's whole value; a scheme's credential; a named secret's value after : or =.
-_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n,;]*")
-_SCHEME_CREDENTIAL = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}")
-# The name may be compound (``access_token``, ``client_secret``, ``GITHUB_TOKEN``,
-# ``x-api-key``): any word around the secret's own.
-_SECRET_FIELD = re.compile(
-    r"(?i)(?<![\w-])([\w-]*(?:token|password|passwd|secret|api[_-]?key)[\w-]*)(\s*[:=]\s*)[^\s,;]+"
+# Strictly linear O(N): bounded RFC 3986 scheme length with negative lookbehind on
+# scheme characters prevents repeated backtracking across hyphenated or dotted text.
+# Still matches greedily to the last ``@`` before the host, as
+# ``cache.lender.redact_userinfo`` reads a userinfo.
+_URL_CREDENTIALS = re.compile(
+    r"(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]{0,31}://)[^/\s]+@",
+    re.IGNORECASE,
 )
+# Match to end of line so multi-cookie ``Cookie``/``Set-Cookie`` headers (``a=1; b=2``)
+# and comma-separated ``Authorization`` schemes (``Digest ...``, ``AWS4-HMAC-SHA256 ...``)
+# are redacted in full.
+_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n]*")
+_SCHEME_CREDENTIAL = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}")
+# Strictly linear O(N) secret-field redaction: scan each ``name[:=]value`` token once
+# with a single maximal identifier match (no overlapping quantifiers) and redact when the
+# identifier contains a secret keyword (including compound names such as ``access_token``,
+# ``client_secret``, ``GITHUB_TOKEN``, ``X-CSRFToken``, ``x-api-key``, ``session_id``).
+_KEY_VALUE_TOKEN = re.compile(r"(?<![\w-])([\w-]+)(\s*[:=]\s*)([^\s,;]+)")
+_SECRET_KEY_NAME = re.compile(
+    r"(?i)(?:token|password|passwd|secret|api[_-]?key|credential|private[_-]?key|session)"
+)
+
+
+def _redact_secret_field_match(match: re.Match[str]) -> str:
+    if _SECRET_KEY_NAME.search(match.group(1)):
+        return f"{match.group(1)}{match.group(2)}[redacted]"
+    return match.group(0)
 
 
 def client_id(raw: str | bytes | None) -> str | None:
@@ -215,16 +231,20 @@ def redact_secrets(text: str) -> str:
     """*text* without tokens, URL credentials, auth headers, escape codes, or control chars.
 
     Never truncates *text* or inserts ellipses, so command arguments and queries stay
-    complete while secrets are always stripped.
+    complete while secrets are always stripped. Runs in strictly linear O(N) time.
     """
 
     cleaned = _ANSI.sub("", text)
     cleaned = _CONTROL.sub(" ", cleaned)
     cleaned = _TOKEN.sub("[token]", cleaned)
-    cleaned = _URL_CREDENTIALS.sub(r"\1[credentials]@", cleaned)
-    cleaned = _AUTH_HEADER.sub(r"\1\2[redacted]", cleaned)
+    if "://" in cleaned and "@" in cleaned:
+        cleaned = _URL_CREDENTIALS.sub(r"\1[credentials]@", cleaned)
+    has_kv = ":" in cleaned or "=" in cleaned
+    if has_kv:
+        cleaned = _AUTH_HEADER.sub(r"\1\2[redacted]", cleaned)
     cleaned = _SCHEME_CREDENTIAL.sub(r"\1 [redacted]", cleaned)
-    cleaned = _SECRET_FIELD.sub(r"\1\2[redacted]", cleaned)
+    if has_kv:
+        cleaned = _KEY_VALUE_TOKEN.sub(_redact_secret_field_match, cleaned)
     return cleaned
 
 

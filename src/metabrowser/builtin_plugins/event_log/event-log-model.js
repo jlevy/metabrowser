@@ -737,3 +737,101 @@ export function rowSubtitle(row, compact = false) {
   }
   return base;
 }
+
+const SHELL_SAFE_TOKEN = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/**
+ * POSIX shell-quote *token* identically to Python's `shlex.quote`.
+ *
+ * @param {string} token
+ * @returns {string}
+ */
+function shellQuote(token) {
+  if (!token) {
+    return "''";
+  }
+  if (SHELL_SAFE_TOKEN.test(token)) {
+    return token;
+  }
+  return `'${token.replace(/'/g, "'\"'\"'")}'`;
+}
+
+/**
+ * Reconstruct the complete, shell-quoted, untruncated CLI invocation for a subprocess
+ * row from its single-source `attrs.args` (falling back to `row.command` if present).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function rowCommand(row) {
+  if (typeof row.command === "string" && row.command) {
+    return row.command;
+  }
+  if (row.kind !== "subprocess") {
+    return "";
+  }
+  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
+  if (!Array.isArray(rawArgs) || rawArgs.length === 0) {
+    return "";
+  }
+  const args = rawArgs.filter((item) => typeof item === "string" && item !== "…");
+  if (args.length === 0) {
+    return "";
+  }
+  const program = row.name.split(" ")[0] || "";
+  if (!program) {
+    return "";
+  }
+  return [program, ...args].map(shellQuote).join(" ");
+}
+
+const FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
+
+/**
+ * Extract the complete, untruncated GraphQL `query=` document from a `gh api graphql`
+ * row's single-source `attrs.args` (falling back to `row.params.query` if present).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function rowGraphqlQuery(row) {
+  if (typeof row.params?.query === "string" && row.params.query) {
+    return row.params.query;
+  }
+  if (row.kind !== "subprocess") {
+    return "";
+  }
+  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
+  if (!Array.isArray(rawArgs) || rawArgs[0] !== "api") {
+    return "";
+  }
+  for (let i = 1; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i];
+    if (typeof arg !== "string") {
+      continue;
+    }
+    let fieldVal = null;
+    if (FIELD_FLAGS.has(arg)) {
+      const next = rawArgs[i + 1];
+      if (typeof next === "string") {
+        fieldVal = next;
+        i += 1;
+      }
+    } else if (arg.startsWith("--field=")) {
+      fieldVal = arg.slice(8);
+    } else if (arg.startsWith("--raw-field=")) {
+      fieldVal = arg.slice(12);
+    } else if (arg.startsWith("-f=") || arg.startsWith("-F=")) {
+      fieldVal = arg.slice(3);
+    } else if ((arg.startsWith("-f") || arg.startsWith("-F")) && arg.length > 2) {
+      fieldVal = arg.slice(2);
+    }
+    if (fieldVal?.startsWith("query=")) {
+      const doc = fieldVal.slice(6);
+      if (doc && doc !== "…") {
+        return doc;
+      }
+    }
+  }
+  return "";
+}

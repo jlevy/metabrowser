@@ -31,6 +31,8 @@ import {
   outcomeLabel,
   outcomeTone,
   pageParams,
+  rowCommand,
+  rowGraphqlQuery,
   rowHeadline,
   rowSubtitle,
   statusFilterLabel,
@@ -626,6 +628,24 @@ function appendCallerFacts(facts, caller) {
 }
 
 /**
+ * Create a keyboard-scrollable `<pre>` region for bounded code/CLI/attribute blocks
+ * (WCAG 2.1 SC 2.1.1).
+ *
+ * @param {string} className
+ * @param {string} label
+ * @param {string} textContent
+ * @returns {HTMLElement}
+ */
+function scrollablePre(className, label, textContent) {
+  const pre = make("pre", className, [textContent]);
+  pre.tabIndex = 0;
+  pre.setAttribute("tabindex", "0");
+  pre.setAttribute("role", "region");
+  pre.setAttribute("aria-label", label);
+  return pre;
+}
+
+/**
  * The detail a row opens to: for CLI subprocesses, leads with the semantics, full
  * untruncated command, and parsed parameters before deeper internal caller context and
  * raw attributes; for other rows, shows semantics, structured facts, and attributes.
@@ -636,7 +656,8 @@ function appendCallerFacts(facts, caller) {
  */
 function detail(row, compact = false, mb = null) {
   const attrsObj = record(row.attrs);
-  const hasCommand = typeof row.command === "string" && row.command.length > 0;
+  const fullCommand = rowCommand(row);
+  const hasCommand = fullCommand.length > 0;
   const facts = make("dl", "event-log-facts");
 
   if (hasCommand) {
@@ -711,7 +732,7 @@ function detail(row, compact = false, mb = null) {
     }
     body.append(facts);
     if (attrs !== "{}") {
-      body.append(make("pre", "event-log-attrs", [attrs]));
+      body.append(scrollablePre("event-log-attrs", "Raw attributes", attrs));
     }
     return body;
   }
@@ -720,8 +741,12 @@ function detail(row, compact = false, mb = null) {
     body.append(make("p", "event-log-detail-summary", [row.summary]));
   }
   const paramsList = buildParamsList(row.params);
-  const queryDoc = typeof row.params?.query === "string" ? row.params.query : "";
-  const commandBlock = make("pre", "event-log-attrs event-log-command-block", [row.command ?? ""]);
+  const queryDoc = rowGraphqlQuery(row);
+  const commandBlock = scrollablePre(
+    "event-log-attrs event-log-command-block",
+    "Command",
+    fullCommand,
+  );
 
   if (queryDoc) {
     // For GraphQL invocations, show key parameters up front so variables are visible
@@ -732,7 +757,7 @@ function detail(row, compact = false, mb = null) {
     }
     body.append(
       make("div", "event-log-detail-label", ["GraphQL query"]),
-      make("pre", "event-log-attrs event-log-query-block", [queryDoc]),
+      scrollablePre("event-log-attrs event-log-query-block", "GraphQL query", queryDoc),
       make("div", "event-log-detail-label", ["Command"]),
       commandBlock,
     );
@@ -747,7 +772,7 @@ function detail(row, compact = false, mb = null) {
   if (attrs !== "{}") {
     body.append(
       make("div", "event-log-detail-label", ["Raw attributes"]),
-      make("pre", "event-log-attrs", [attrs]),
+      scrollablePre("event-log-attrs", "Raw attributes", attrs),
     );
   }
   return body;
@@ -1772,12 +1797,21 @@ export function mountEventLogView(container, ctx, mb, view) {
           const caller = record(example.caller);
           const callerJob = text(caller.job);
           const callerLabel = text(caller.job_label);
+          const callerRequest = text(caller.request);
+          const callerQuery = text(caller.request_query);
+          const requestLine = callerRequest
+            ? callerQuery
+              ? `${callerRequest}?${callerQuery}`
+              : callerRequest
+            : "";
           const context =
             above.length > 0
               ? above
               : callerJob
                 ? [callerLabel ? `${callerLabel} (${callerJob})` : callerJob]
-                : [];
+                : requestLine
+                  ? [requestLine]
+                  : [];
           const cli = text(example.cli);
           // A probe's name already begins with its kind; saying both is "probe probe ...".
           const kind = text(example.kind);

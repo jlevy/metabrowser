@@ -185,9 +185,12 @@ In remote-scoped views (`filter=network` and remote-only `traffic=` queries), de
 Python `job` wrappers (such as `pull_cores._prepare` or
 `mirror_refresh.StoreSession._refresh_job`) are unwrapped so the actual `gh …` and
 upstream `git …` invocations appear directly at the top level with route-owned `cli`,
-`summary`, `command`, `params`, and `caller` fields (`event_log_semantics.py`); queued
-or independently failing jobs remain visible, and expanding any promoted row reveals its
-full untruncated command, structured parameters, and internal caller provenance:
+`summary`, `params`, and `caller` fields (`event_log_semantics.py`), while the browser
+derives the full copyable command and GraphQL query block lazily on expand from
+single-source `attrs.args` (keeping wire payloads at 1× alongside idle `ETag` / `304`
+live-view caching); queued or independently failing jobs remain visible, and expanding
+any promoted row reveals its full untruncated command, structured parameters, and
+internal caller provenance:
 
 ```shell
 metab api '/api/event-log/view/errors?filter=network'

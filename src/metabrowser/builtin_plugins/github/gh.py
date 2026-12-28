@@ -580,11 +580,12 @@ def _unreachable(cause: network_cause.NetworkCause, diagnostic: str = "") -> GhE
 # only genuine credential/secret headers and fields are redacted.
 _FIELD_OPTIONS: Final = frozenset({"-f", "-F", "--field", "--raw-field"})
 _HEADER_OPTIONS: Final = frozenset({"-H", "--header"})
-_SECRET_HEADER_NAME: Final = re.compile(
-    r"(?i)(?:^|[-_])(?:authorization|auth|cookie|token|secret|password|passwd|api[-_]?key|credential|session)(?:$|[-_])"
-)
-_SECRET_FIELD_NAME: Final = re.compile(
-    r"(?i)(?:token|password|passwd|secret|api[-_]?key|credential|cookie|private[-_]?key|(?:^|[-_])auth(?:$|[-_]))"
+# Shared secret-identifier pattern for both headers and fields: matches compound names
+# (``X-CSRFToken``, ``X-AccessToken``, ``X-ClientSecret``, ``X-SessionId``, ``X-MyApiKey``,
+# ``session_id``, ``authorization``) while requiring word boundaries around the short
+# ``auth`` stem so ``author`` / ``authorLogin`` and ``X-GitHub-Api-Version`` stay intact.
+_SECRET_NAME: Final = re.compile(
+    r"(?i)(?:authorization|token|password|passwd|secret|api[-_]?key|credential|cookie|private[-_]?key|session|(?:^|[-_])auth(?:$|[-_]))"
 )
 
 
@@ -592,7 +593,7 @@ def _redact_field_arg(raw: str) -> str:
     """Keep a ``-f``/``-F`` argument's full value unless its name is a secret."""
 
     name, eq, value = raw.partition("=")
-    if eq and _SECRET_FIELD_NAME.search(name.strip()):
+    if eq and _SECRET_NAME.search(name.strip()):
         return f"{name}=[redacted]"
     if eq:
         return f"{name}={event_log.redact_secrets(value)}"
@@ -603,7 +604,7 @@ def _redact_header_arg(raw: str) -> str:
     """Keep a ``-H``/``--header`` argument's full value unless its header name is sensitive."""
 
     name, colon, value = raw.partition(":")
-    if colon and _SECRET_HEADER_NAME.search(name.strip()):
+    if colon and _SECRET_NAME.search(name.strip()):
         return f"{name.strip()}: [redacted]"
     if colon:
         return f"{name.strip()}: {event_log.redact_secrets(value.lstrip())}"
@@ -616,8 +617,10 @@ def loggable_args(args: Sequence[str]) -> list[str]:
     Preserves non-secret field values (GraphQL queries and variables), non-secret headers
     (``X-GitHub-Api-Version``, ``If-None-Match``), and ``--jq`` filters without ``…``
     placeholders. Sensitive headers (``Authorization``, ``Proxy-Authorization``,
-    ``Cookie``, ``Set-Cookie``, ``X-Api-Key``, etc.), sensitive field names (``token``,
-    ``password``, ``secret``, ``api_key``, etc.), URL userinfo, and embedded tokens are
+    ``Cookie``, ``Set-Cookie``, ``X-Api-Key``, ``X-CSRFToken``, ``X-SessionId``, etc.),
+    sensitive field names (``authorization``, ``token``, ``password``, ``secret``,
+    ``session``, ``api_key``, ``credential``, ``private_key``, etc.), attached Cobra/pflag
+    short forms (``-H...``, ``-f...``, ``-F...``), URL userinfo, and embedded tokens are
     always replaced with ``[redacted]`` / ``[token]`` / ``[credentials]``.
     """
 
@@ -632,6 +635,10 @@ def loggable_args(args: Sequence[str]) -> list[str]:
         elif arg.startswith(("--field=", "--raw-field=")):
             opt, _, value = arg.partition("=")
             out.append(f"{opt}={_redact_field_arg(value)}")
+        elif arg.startswith(("-f=", "-F=")):
+            out.append(f"{arg[:3]}{_redact_field_arg(arg[3:])}")
+        elif arg.startswith(("-f", "-F")) and len(arg) > 2 and "=" in arg[2:]:
+            out.append(f"{arg[:2]}{_redact_field_arg(arg[2:])}")
         elif arg in _HEADER_OPTIONS:
             out.append(arg)
             value = next(rest, None)
@@ -640,6 +647,10 @@ def loggable_args(args: Sequence[str]) -> list[str]:
         elif arg.startswith("--header="):
             opt, _, value = arg.partition("=")
             out.append(f"{opt}={_redact_header_arg(value)}")
+        elif arg.startswith("-H="):
+            out.append(f"-H={_redact_header_arg(arg[3:])}")
+        elif arg.startswith("-H") and len(arg) > 2 and ":" in arg[2:]:
+            out.append(f"-H{_redact_header_arg(arg[2:])}")
         else:
             out.append(event_log.redact_secrets(arg))
     return out

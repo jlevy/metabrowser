@@ -632,7 +632,6 @@
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",
-            "command": "git fetch --prune -- https://github.com/octo/demo.git",
             "params": {
               "subcommand": "fetch",
               "flags": [
@@ -935,7 +934,6 @@
             "name": "git diff-tree",
             "cli": "git diff-tree --raw -z 4922384 519dabc",
             "summary": "Compare Git trees",
-            "command": "git diff-tree --raw -z 4922384 519dabc",
             "params": {
               "subcommand": "diff-tree",
               "flags": [
@@ -1289,7 +1287,6 @@
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",
-            "command": "git fetch --prune -- https://github.com/octo/demo.git",
             "params": {
               "subcommand": "fetch",
               "flags": [

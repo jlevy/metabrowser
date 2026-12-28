@@ -210,3 +210,75 @@ def test_legacy_ellipsis_logs_never_echo_placeholder_values_in_cli_or_params() -
     assert sem.cli == "gh api graphql"
     assert sem.summary == "Refresh pull request #615 (GraphQL)"
     assert sem.params == {"endpoint": "graphql"}
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_summary"),
+    [
+        (
+            ["fetch", "--prune", "https://[credentials]@github.com/octo/demo.git"],
+            "Fetch refs from github.com/octo/demo",
+        ),
+        (
+            ["fetch", "ssh://[credentials]@github.com/octo/demo.git"],
+            "Fetch refs from github.com/octo/demo",
+        ),
+        (
+            ["ls-remote", "https://[broken"],
+            "List remote refs on https://[broken",
+        ),
+    ],
+)
+def test_redacted_and_malformed_git_urls_never_crash_describe_item(
+    args: list[str], expected_summary: str
+) -> None:
+    """A1: redacted `[credentials]@` and malformed bracketed URLs never raise ValueError."""
+
+    sem = describe_item("subprocess", f"git {args[0]}", {"args": args})
+    assert sem.summary == expected_summary
+    assert sem.cli == format_full_command("git", args)
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_flags", "expected_operands", "expected_summary"),
+    [
+        (["fetch", "-n", "origin"], ["-n"], ["origin"], "Fetch refs from origin"),
+        (
+            ["clone", "-n", "https://github.com/octo/demo.git", "/tmp/dest"],
+            ["-n"],
+            ["https://github.com/octo/demo.git", "/tmp/dest"],
+            "Clone repository github.com/octo/demo",
+        ),
+        (
+            ["remote", "show", "-n", "origin"],
+            ["-n"],
+            ["show", "origin"],
+            "Inspect remote origin",
+        ),
+        (
+            ["log", "-n", "10", "--oneline"],
+            ["-n", "10", "--oneline"],
+            [],
+            "Read Git commit history",
+        ),
+        (
+            ["rev-list", "-n", "5", "HEAD"],
+            ["-n", "5"],
+            ["HEAD"],
+            "Walk Git revision graph",
+        ),
+    ],
+)
+def test_git_dash_n_is_subcommand_aware(
+    args: list[str],
+    expected_flags: list[str],
+    expected_operands: list[str],
+    expected_summary: str,
+) -> None:
+    """A8: boolean `-n` in fetch/clone/remote never swallows the remote or URL."""
+
+    sem = describe_item("subprocess", f"git {args[0]}", {"args": args})
+    assert sem.params is not None
+    assert sem.params.get("flags", []) == expected_flags
+    assert sem.params.get("operands", []) == expected_operands
+    assert sem.summary == expected_summary

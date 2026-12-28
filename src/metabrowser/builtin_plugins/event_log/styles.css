@@ -333,7 +333,7 @@
 
 .event-log-facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 2px 12px;
   margin: 0 0 8px;
 }
@@ -364,6 +364,11 @@
   border: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+}
+
+.event-log-attrs:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .event-log-command-block {
