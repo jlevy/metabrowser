@@ -879,7 +879,7 @@ def test_recording_optional_stack_metadata_answers_real_routes(
     _stage_and_publish_source(home, source, opened=False)
     repository = ListedRepository(home, source.slug, "octo", "demo")
     monkeypatch.setattr(
-        "metabrowser.builtin_plugins.github.pull_stacks_route.served_repository",
+        "metabrowser.builtin_plugins.github.pull_list_route.served_repository",
         lambda _app: repository,
     )
     clock = [FETCHED_AT]
@@ -1252,4 +1252,22 @@ def test_hidden_pulls_panel_startup_deferral_and_wakeup_paths() -> None:
         "timersAfterDispose": 0,
         "listenersAfterDispose": 0,
         "requestsAfterDispose": 0,
+    }
+
+
+def test_pulls_request_does_not_report_plugin_error_as_invalid_response() -> None:
+    """Degraded HTTP 200 plugin_error responses translate to 500 before invalid_response checks."""
+
+    facts = run_session("github-pulls-plugin-error-behavior.js")
+    assert facts == {
+        "listDegradedStatus": 500,
+        "refreshDegradedStatus": 500,
+        "malformedStatus": 200,
+        "failureDetails": [
+            {
+                "action": "refresh",
+                "scope": "github.pulls",
+                "code": "invalid_response",
+            }
+        ],
     }

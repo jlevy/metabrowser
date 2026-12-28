@@ -72,8 +72,10 @@ function createSdk(behavior = {}) {
   const watchers = new Map();
   const shown = new Set();
   const shell = new Map();
+  const helpers = refHelpers(document);
   const sdk = {
-    createLoadingProgress: refHelpers(document).createLoadingProgress,
+    createLoadingProgress: helpers.createLoadingProgress,
+    latencyClass: helpers.latencyClass,
     formatInteger: (value) => String(value),
     icons: { toggle: "<svg data-icon='toggle'></svg>" },
     viewState: {
@@ -560,10 +562,18 @@ async function main() {
       rows: latency.slice(0, 7),
     };
     click(rowFor(container, "7007:46"));
+    const slowDetail = detailOf(rowFor(container, "7007:46"));
     story["a slow row opens to where it ran"] = {
       requests: taken(),
       path: rowFor(container, "7007:46").childNodes[1].textContent,
-      facts: detailOf(rowFor(container, "7007:46"))?.childNodes[0].textContent,
+      summary: slowDetail?.childNodes.find((n) => n.classes?.has("event-log-detail-summary"))
+        ?.textContent,
+      command: slowDetail?.childNodes.find((n) => n.classes?.has("event-log-command-block"))
+        ?.textContent,
+      params: slowDetail?.childNodes.find((n) => n.classes?.has("event-log-params"))?.textContent,
+      facts: slowDetail?.childNodes.find(
+        (n) => n.classes?.has("event-log-facts") && !n.classes?.has("event-log-params"),
+      )?.textContent,
     };
     bound.get(container.childNodes[1]).onChange("event-log-kind", "subprocess", "many");
     await settle();
@@ -695,6 +705,73 @@ async function main() {
     "no extent": model.axisBar({ start_ms: 0, elapsed_ms: 1 }, 0, 0.003),
     "a share of the longest": model.lengthShare(15, 60),
   };
+  {
+    const sampleRow = {
+      kind: "subprocess",
+      name: "gh api",
+      cli: "gh api graphql -f owner=octo -f name=demo",
+      summary: "Fetch pull request details (PullCore)",
+      attrs: {
+        args: [
+          "api",
+          "graphql",
+          "--hostname",
+          "github.com",
+          "-f",
+          "query=query PullCore { viewer { login } }",
+          "-f",
+          "owner=octo",
+          "-f",
+          "name=demo",
+        ],
+      },
+    };
+    assert.equal(model.rowHeadline(sampleRow, true).text, sampleRow.cli);
+    assert.equal(model.rowSubtitle(sampleRow, true), sampleRow.summary);
+    assert.equal(model.rowGraphqlQuery(sampleRow), "query PullCore { viewer { login } }");
+    assert.equal(
+      model.rowCommand(sampleRow),
+      "gh api graphql --hostname github.com -f 'query=query PullCore { viewer { login } }' -f owner=octo -f name=demo",
+    );
+    // B4: safe handling of non-string row.name, duplicate leading program token, REST `-f query=`,
+    // and valued non-field flags like `-H -fquery=fake`.
+    assert.equal(
+      model.rowCommand({ kind: "subprocess", name: null, attrs: { args: ["api"] } }),
+      "",
+    );
+    assert.equal(
+      model.rowCommand({ kind: "subprocess", name: "gh", attrs: { args: ["gh", "api", "user"] } }),
+      "gh api user",
+    );
+    assert.equal(
+      model.rowGraphqlQuery({
+        kind: "subprocess",
+        name: "gh api",
+        params: { endpoint: "search/issues" },
+        attrs: { args: ["api", "search/issues", "-f", "query=bug"] },
+      }),
+      "",
+    );
+    assert.equal(
+      model.rowGraphqlQuery({
+        kind: "subprocess",
+        name: "gh api",
+        attrs: {
+          args: [
+            "api",
+            "graphql",
+            "-H",
+            "-fquery=fake",
+            "-p",
+            "-fquery=fake-preview",
+            "-f",
+            "query=query Real { viewer { login } }",
+          ],
+        },
+      }),
+      "query Real { viewer { login } }",
+    );
+  }
 
   story["requests asked of the server"] = { unrecorded };
   process.stdout.write(`${JSON.stringify(story, null, 2)}\n`);

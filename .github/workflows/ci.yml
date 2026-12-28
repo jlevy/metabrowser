@@ -1,7 +1,7 @@
 name: CI
 
 # The suite as parallel jobs with one verdict, ci-ok. The design and four-tier cadence live
-# in docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md, and
+# in docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md, and
 # docs/dev-e2e-testing.md covers time limits and shard balance. `make ci-report` measures
 # job times. devtools/check_ci.py (run by `make lint-check`) enforces every workflow
 # invariant, and tests/test_check_ci.py + tests/test_ci_gate.py test both positive and

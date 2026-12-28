@@ -149,3 +149,45 @@ def test_every_recorded_answer_is_ok_but_the_refusal() -> None:
                 assert answer["status"] == 404
             else:
                 assert answer["status"] == 200, key
+
+
+def test_open_browser_report_uses_unfinished_running_tone() -> None:
+    """Open browser reports share the unfinished running tone and label with unfinished spans."""
+    import json
+    import subprocess
+
+    from tests.required_tools import require_node
+
+    model_path = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "event_log"
+        / "event-log-model.js"
+    )
+    script = (
+        f"import {{ isRowRunning, outcomeTone, outcomeLabel, compactOutcomeLabel }} "
+        f"from {json.dumps(model_path.as_uri())};"
+        "const openReport = { type: 'report', state: 'report', event: 'open', outcome: null };"
+        "const closedReport = { type: 'report', state: 'report', event: 'end', outcome: 'ok' };"
+        "const unfinished = { type: 'span', state: 'unfinished', outcome: null };"
+        "console.log(JSON.stringify({"
+        "  openReport: [isRowRunning(openReport), outcomeTone(openReport), outcomeLabel(openReport), compactOutcomeLabel(openReport)],"
+        "  closedReport: [isRowRunning(closedReport), outcomeTone(closedReport), outcomeLabel(closedReport), compactOutcomeLabel(closedReport)],"
+        "  unfinished: [isRowRunning(unfinished), outcomeTone(unfinished), outcomeLabel(unfinished), compactOutcomeLabel(unfinished)],"
+        "}));"
+    )
+    result = subprocess.run(
+        [require_node(), "--input-type=module", "-e", script],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "openReport": [True, "unfinished", "still waiting", "running"],
+        "closedReport": [False, "ok", "ok", ""],
+        "unfinished": [True, "unfinished", "unfinished", "running"],
+    }

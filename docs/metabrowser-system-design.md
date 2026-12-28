@@ -156,14 +156,15 @@ assets live on disk.
 Never let an upstream outage wipe mounted views, wedge interactive controls, or block
 local reads, search, and diffs.
 Surface connectivity health and live server activity through the header’s unified
-**Cloud Status** control (`#nav-network-btn`, placed left of **Refresh** and the menu
-gear): a smooth MenuMeters-style stacked activity meter paired with a sculpted
-status-colored cloud glyph (online, degraded, passive offline, manual offline, or server
-disconnected) backed by memory-only `GET /api/health`. Clicking Cloud Status opens a
-scrollable popover (`#network-status-panel`) with the **Work offline** toggle,
-per-subsystem health summaries, and an embedded live JSONL event-log minibrowser
-(Timeline, Errors, By kind, Latency, and GitHub API) so transport diagnostics and slow
-operations stay one click away without cluttering content views.
+**Cloud Status** control (`#nav-network-btn`, right-aligned beside **Refresh**, while
+Info and the Metabrowser menu gear sit beside the root name on the left): a smooth
+MenuMeters-style stacked activity meter paired with a sculpted status-colored cloud
+glyph (online, degraded, passive offline, manual offline, or server disconnected) backed
+by memory-only `GET /api/health`. Clicking Cloud Status opens a scrollable popover
+(`#network-status-panel`) with the **Work offline** toggle, per-subsystem health
+summaries, and an embedded live JSONL event-log minibrowser (Timeline, Errors, By kind,
+Latency, and GitHub API) so transport diagnostics and slow operations stay one click
+away without cluttering content views.
 
 Error presentation follows a **Two-Tier Error UX Grammar**: ambient connectivity,
 transient, and rate-limit degradations stay out of healthy local Git and cached content
@@ -172,9 +173,9 @@ states (such as corrupt saved data offering **Reset saved data**, or missing Git
 authentication) render a single calm inline notice with at most one primary action.
 See [Operational Status](design-system.md#operational-status) and
 [Reader Messages](design-system-messages.md).
-Ongoing work to coordinate connectivity, refresh health telemetry, and online/offline
-fault simulation is tracked in the
-[online/offline graceful handling plan](project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md),
+Connectivity coordination, refresh health telemetry, and online/offline fault simulation
+are detailed in the
+[online/offline graceful handling plan](project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md),
 alongside
 [prefetching what each view shows first](project/specs/active/plan-2026-11-30-prefetch-visible-first.md),
 [Mirror Acquisition and Refresh](project/architecture/arch-mirror-acquisition-and-refresh.md),

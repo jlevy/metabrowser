@@ -17,8 +17,9 @@ instructions.
    contents or a folder’s Overview receives most of the viewport.
 2. **Color has one meaning.** Status, file type, chart threshold, and selection colors
    come from tokens instead of local literals.
-3. **Text remains selectable.** Use real text and DOM structure for labels and data;
-   reserve canvas for charts.
+3. **Text remains selectable.** Use real text and DOM structure for labels and data in
+   the browser shell, and opt every informational view into selection in the native
+   macOS app; reserve canvas for charts.
 4. **Large content degrades gracefully.** Truncation, lazy mounting, virtualization, and
    background indexing must remain visible to the user.
    Size limits are claims about cost and must be measured, not assumed; see
@@ -210,6 +211,55 @@ A Files tree row places the age just after the name and its size or count at the
 edge. The Pulls sidebar uses the same age spacing after the diff toggle on pull requests
 and after the pull count on stack headings.
 The readiness icon and PR number anchor the right edge of a pull request’s summary line.
+
+## Latency
+
+Operation latencies share one OKLCH spectrum across Event Log rows, detail facts, By
+kind latency summaries, and Cloud Status GitHub API latency metrics, mirroring
+[File Age](#file-age) and file sizes.
+One helper owns the tier mapping — `latencyClass()` and `LATENCY_TIERS` in
+`static/plugin-sdk-views.js` (exposed on `window.metabrowser.latencyClass` with zero
+eager startup bytes) — and four shared classes in `static/styles.css` (`.latency-fast`,
+`.latency-normal`, `.latency-moderate`, `.latency-slow`) bind the themed `--latency-*`
+tokens and tabular numerals:
+
+- Faster durations read lighter and greener (`--latency-fast`, `--latency-normal`) at
+  normal weight.
+- Mid-range durations shift into warm yellow (`--latency-moderate`).
+- Slow durations take a darker golden yellow (`--latency-slow`) at bold weight
+  (`--weight-bold`), never red (red is reserved for errors).
+
+Active in-progress rows (`running` / `unfinished` / `still waiting`) pair the standard
+inline progress spinner (`.spinner.spinner-sm`, stopped under
+`prefers-reduced-motion: reduce`) with calm muted gray non-bold outcome text
+(`--event-log-unfinished: var(--muted)`, `--weight-normal`) so active status matches the
+neutral spinner and never competes with bold slow-latency readouts beside it; the
+waterfall timeline bar uses warm orange-ish yellow (`--status-running`, well separated
+from `--status-error`). `tests/test_design_vocabulary.py` holds WCAG AA contrast and
+sRGB gamut bounds for every `--latency-*` and `--status-running` token in both themes.
+
+### CLI-First Event Log Rows
+
+Remote-focused Event Log and Cloud Status views (`filter=network` and remote-only
+`traffic=` filters in `event_log_views.py`) promote real `gh …` and upstream `git …` CLI
+invocations directly to top-level rows rather than nesting them under internal Python
+background job wrappers such as `pull_cores._prepare`:
+
+- **Lead with the actual command.** Subprocess rows show the scannable CLI invocation
+  (`cli`, rendered in `--font-mono`) as the row headline and pair it with plain
+  domain-language semantics (`summary`, rendered in muted `--font-sans` via
+  `.event-log-semantic` in compact/narrow rows and inside the expanded detail drawer).
+- **Never hide non-secret arguments behind ellipses.** `gh.loggable_args()` and
+  `git/process.py:_loggable()` record non-secret field values, headers, `--jq` filters,
+  and GraphQL queries in full (within `MAX_LINE_BYTES` in `event_log.py`) while strictly
+  redacting credentials, tokens, URL userinfo, and sensitive headers or field names
+  through `event_log.redact_secrets()`.
+- **Reveal internal provenance at a deeper level.** Expanding any row displays its
+  complete, shell-quoted, untruncated command, structured parameters (and full GraphQL
+  query when present), response metrics, and internal caller context (`caller`: parent
+  job label, Python job name, enclosing HTTP request, and network-slot queue wait),
+  while full file logs and `filter=all` retain the complete
+  `request -> job -> subprocess` waterfall.
 
 ## Typography
 
@@ -806,7 +856,7 @@ keeps it.
 | The Files totals, tracked and ignored, and the live figures | `treeSummaryHtml`, `treeSummaryCountHtml`, and `treeSummarySizeHtml` in `static/navigation.js` |
 | The Files filter’s remark, “Filtered to 1,234 files.” | `filteredTallyParts` in `static/tree-filter-model.js`, painted by `_renderFilteredTally` in `static/app.js` in one span of its line |
 | The Commits tally | `renderHistorySummary` in `static/git-panel.js` |
-| The Pulls count, “448 pull requests · 12 open” | `.github-pulls-total-line` in the GitHub plugin’s `pulls-panel.js` |
+| The Pulls and Issues sidebar counts (“448 pull requests · 12 open”, “15 issues · 0 open”) and filtered `/pulls` and `/issues` matching counts (“12 matching pull requests”) | `renderListNavTotalLine` and `renderListHeaderLine` in the GitHub plugin’s `github-list-chrome.js` (`.github-pulls-total-line` and `.view-header-line`), through `metabrowser.countPartsNodes` |
 | A Pulls stack row’s size, “Stack #286 · 4 pulls” | `paintStackRow` in the GitHub plugin’s `pulls-panel.js`, through `metabrowser.countPartsNodes`, after the stack’s label ([Stack Groups in the Pulls Tab](project/architecture/arch-plugin-github-interface.md#stack-groups-in-the-pulls-tab)) |
 | A pull request’s Checks summary, “Some checks were not successful: 1 failing · 3 successful” | `paintChecks` in the GitHub plugin’s `pull-page.js`, through `metabrowser.countPartsNodes`, after `gh`’s headline, its dots `.summary-punctuation` in a line muted already, each saying a comma in its place |
 | A commit’s files outside the served folder, “2 files outside this folder” | `renderCommitDetail` in `static/git-panel.js`, in one span of its line |
@@ -1492,11 +1542,11 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands between the **Cloud Status** control
-  (`#nav-network-btn`) and the Metabrowser menu’s gear on every page, as a circular
-  arrow named Refresh.
-  The server writes it into the page, glyph and all, so nothing in the header appears or
-  moves after the first paint.
+  header, where the navigation’s Refresh stands immediately to the left of the **Cloud
+  Status** control (`#nav-network-btn`) at the right edge of the header (while the
+  Metabrowser menu’s gear stands beside Info on the left), as a circular arrow named
+  Refresh. The server writes it into the page, glyph and all, so nothing in the header
+  appears or moves after the first paint.
   While a refresh is running, the button stays in place with `aria-disabled` and a
   spinner in the glyph’s slot.
   A quick press shows the spinner briefly, including when the data was already fresh.
@@ -2372,10 +2422,12 @@ navigation’s text size and spacing, keeps pull request counts, freshness, and 
 place, announces state changes politely, and restores focus cleanly when its action
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
-**Cloud Status control and popover.** The shell header places `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) tightly beside
-`#nav-refresh` and `#settings-control` at the right edge of the narrow navigation
-column. Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
+**Cloud Status control and popover.** The shell header groups the root Home link, Info
+(`#root-details`), and the Metabrowser menu gear (`#settings-control`) tightly on the
+left, and right-aligns `#nav-refresh` immediately left of `#nav-network-btn`
+(`static/health-status.js`, loaded on demand in `shell-tools`) at the right edge of the
+narrow navigation column.
+Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
 (`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
 newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
 the left of a sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in
@@ -2385,29 +2437,95 @@ online, solid amber (`--status-warning-text`) when degraded, hollow red
 (`--status-error-text`) when passively offline, hollow red with a diagonal slash when
 **Work offline** is active, and dashed hollow red when the local server is disconnected,
 with `forced-colors: active` rules.
-Activity bars stack calm slate Local (`--meter-local`), high-contrast upstream purple
-Remote API (`--meter-api`), and Error (`--meter-error`) segments, and shift to warm
-amber-ochre (`--meter-offline-*`) while offline.
+Activity bars stack bottom-to-top in canonical `Git Sync -> API -> Errors -> Local`
+order across three distinct cool traffic channels plus vivid red errors, anchoring
+heavier remote and error slices at the bottom with lighter gray Local slices on top so
+no non-error bar ever reads as an error in the compact header icon: rich royal purple
+Git Sync (`--meter-git-sync`), vivid cobalt blue API (`--meter-api`), vivid red Errors
+(`--meter-error`), and lighter cool gray Local (`--meter-local`, well separated in hue
+and chroma from the green Cloud glyph `--status-success-text`, shifting to warm
+amber-ochre `--meter-offline-local` while offline), with connectivity probes (`link`)
+contributing only to Errors when failed rather than adding a fifth bar color.
+Within each bucket, individual requests stack additively as uniform fixed-height bricks
+(`--meter-brick-height`, configurable via `ACTIVITY_METER_CONFIG.barSliceMode`
+defaulting to `"fixed"`) with no partial `1 px` top overflow slivers, so earlier bricks
+never shrink or squeeze as more requests accumulate.
+The taller popover chart starts at a consistent default stack capacity
+(`POPOVER_MAX_DISCRETE_TICKS`, `ACTIVITY_METER_CONFIG.popoverTrackHeightPx`), uses
+integer vertical header rhythm, integer-pixel-snapped horizontal glide, uniform fixed
+bricks (`ACTIVITY_METER_CONFIG.brickHeightPx`), and generous transparent surface gaps
+(`--meter-tick-gap` / `ACTIVITY_METER_CONFIG.tickGapPx`) so bricks and white-space gaps
+never alias on scaled displays.
+Whenever a larger burst arrives, `computePopoverStackCapacity` in
+`static/health-status.js` monotonically raises the popover’s max stack size in clean
+whole-brick increments (`ACTIVITY_METER_CONFIG.popoverMaxStackStep`, up to the viewport
+safety ceiling `ACTIVITY_METER_CONFIG.popoverHardMaxDiscreteTicks`) and holds that
+higher scale going forward so stacks are not cut off and the meter never bounces back
+and forth. The compact header thumbnail drops vertical slice gaps
+(`ACTIVITY_METER_CONFIG.headerTickGapPx` / `.nav-network-meter .nav-network-bar`) so its
+narrow micro-bars paint as pure contiguous stacked bars up to
+`HEADER_MAX_DISCRETE_TICKS`, focuses solely on remote traffic (`API`, `Git Sync`, and
+`Errors`, skipping `Local` via `filterActivityBar`), and snaps horizontal glide to
+physical device pixels (`window.devicePixelRatio`). If a bucket exceeds the compact
+header’s fixed height or the popover’s hard safety ceiling, `planActivityBarTicks` fills
+all capacity bricks proportionally across every present category via largest-remainder
+with a guaranteed minimum of one full-size brick per present category
+(`error -> api -> gitSync -> local` tie-break priority) and marks `data-overflow="true"`
+for hover tooltips and semantics without painting a thin top sliver.
+Every wide popover column shares an exact integer pixel width (`--meter-bar-width`) so
+the conveyor glides with zero horizontal width wobble.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
 opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
-nearly full viewport height consistently across all tabs, pairing the status badge and
-**Work offline** toggle at the top, a full-width 24-bar activity meter
-(`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S` = 5 s per bar: 23 gliding
-completed history bars plus 1 unboxed regular live bar separated by a clean gap that
-glides whole into the history belt on rollover), a 3-swatch legend paired with a
-fixed-width active/idle pill below the bars, a rolling telemetry row ordered from slower
-rolling `ACTIVITY_WINDOW_S` (120 s / 2m) muted totals on the left to colored live
-received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer
-speeds over `ACTIVITY_RATE_WINDOW_S` (10 s) on the right with hover details, active
-subsystem summaries, an embedded live event-log minibrowser (`mountLiveMinibrowser` in
-`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*` and streaming
-new events silently in place on activity updates while pausing automatically when
-scrolled down), a GitHub API summary tab, and a minimal footer showing the subtle log
-folder location beside **Open full logs** (no CLI command or raw JSON dump link, and
-writer status only when paused or unavailable).
-Live-updating readouts — active-task badges, transfer speeds, and rolling totals —
-reserve fixed inline widths with tabular numerals (`--tabular-numerals`) so changing
-values never shift neighboring icons or labels.
+nearly full viewport height consistently across all tabs, pairing a square, fixed-width
+status badge (`.network-status-badge` inside `.file-header-badge-slot` sized with
+`.file-header-badge-sizer` across every compact label in `NETWORK_STATUS_BADGE_LABELS`:
+`Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`, using `--radius-chrome`),
+the interactive **Work offline** toggle beside it on the left, and the fixed-width
+square active/idle status badge (`.network-status-inflight`, `--radius-chrome`) in the
+upper right on the same top line so clicking **Work offline** or changing task counts
+never shifts adjacent controls (hiding the redundant `.network-status-summary` line
+while healthy `"online"` and surfacing it only for non-online diagnostics), a unified
+interactive top category chooser directly above the bars
+([Color Swatches](#color-swatches): toggleable `API`, `Git Sync`, and `Local` buttons —
+defaulting to `API` + `Git Sync` active with `Local` off, never allowing zero active
+categories, and immediately updating the popover chart, rolling counts, and every Event
+Log tab together — beside the passive `Errors` indicator, with `API` and `Git Sync`
+showing paused state while offline), a full-width 24-bar activity meter
+(`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history
+bars sorted in canonical bottom-to-top category order (`Git Sync`, `API`, `Errors`,
+`Local`, anchoring heavier/darker remote and error slices at the bottom with lighter
+gray `Local` slices on top and same-type slices adjacent) plus 1 unboxed regular live
+bar separated by a clean gap that stacks slices chronologically in arrival order as
+operations happen (`reconcileLiveBrickOrder` in `static/health-status.js`) and
+canonicalizes into the standard order as it glides whole into the history belt on
+rollover), a rolling telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted
+totals on the left to colored live sent (`↑`, `--meter-bw-up-text`) and received (`↓`,
+`--meter-bw-down-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right
+(consistently upload `↑` before download `↓` across rolling totals, live speeds, and bar
+tooltips) with hover details, active subsystem summaries, an embedded live event-log
+minibrowser (`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
+`GET /api/event-log/view/*` and streaming new events silently in place on activity
+updates while pausing automatically when scrolled down), a GitHub API summary tab, and a
+minimal footer showing the subtle log folder location beside **Open full logs** (no CLI
+command or raw JSON dump link, and writer status only when paused or unavailable).
+Inside the compact popover minibrowser, category filtering is owned by the popover
+header’s unified top chooser (`showFilterToggle: false`), rows carry semantic traffic
+badges (`api`, `git sync`, `link`, `local`) and omit noisy `"ok"` outcomes on healthy
+rows, and the summary strip locks onto a fixed 4-column tabular grid (`Records`,
+`Spans`, always-present `Unfinished`, and `Covers` carrying the full `From` UTC
+timestamp in a pointer tooltip) so live ticks and tab switches never shift widths or
+wrap columns. The full-page event-log views (`Open full logs` and saved `events-*.jsonl`
+files) retain the full engineering filter bar with human-readable `Status` labels
+(`Succeeded`, `Failed`, `Timed out`, `Cancelled`, `Abandoned`, `Never completed`,
+`In progress`). Live-updating readouts and every popover tab stay layout-stable during
+streaming updates and tab switches: `#network-status-panel` locks consistent outer
+dimensions with `scrollbar-gutter: stable` on `.network-status-body`, tab labels stay
+single-line, active-task badges and transfer speed/total cells reserve fixed inline
+widths with tabular numerals (`--tabular-numerals`) on a non-wrapping telemetry strip,
+summary and GitHub API stat strips lock onto fixed 4-column grids, narrow
+Timeline/Latency/Errors rows use fixed trailing column widths, and `By kind` and
+`GitHub API` tables use `table-layout: fixed` with explicit numeric column widths so
+changing counts and durations never shift neighboring controls or columns.
 Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
 rather than inline **Details** disclosures injected into content headers or footers.
 
@@ -3035,12 +3153,13 @@ shipped fonts, including ordinary navigation beside KPress prose, enlarged text,
 and PR titles, and PR rows.
 The test checks inline position against the text baseline and the effect of moving
 centered glyphs without repositioning slots or labels.
-In the sidebar heading, `--heading-icon-offset-y` places the source mark on the name’s
-capital-height band.
-Info uses the source mark’s ink center as its reference.
-The folder variants have slightly different ink bounds inside their shared 24-unit SVG
-box, so `--source-mark-ink-offset-y` carries that difference to Info at the current icon
-size.
+In the sidebar header (`.app-header`), the source mark’s ink, the Info button, the
+Settings gear (grouped on the left beside Info), Refresh, and Cloud Status (grouped on
+the right) all share the header’s single flex centerline.
+The folder and Git source-kind glyphs carry small SVG-only ink offsets inside their
+shared 24-unit boxes (`.header-root-kind[data-root-kind="folder"] > svg` and
+`[data-root-kind="git"] > svg`) so their ink aligns with Info, the Settings gear, and
+the right-hand utility icons without displacing any button or its hit target.
 
 A tree row’s leading slot is the glyph’s own width, `--tree-icon-slot`, which is
 `--icon-glyph`: a folder’s or a container’s chevron, a file’s type icon, a change
@@ -3120,7 +3239,21 @@ appear.
 
 At rest an icon button is a bare muted glyph with no border and no fill.
 It raises a hover surface and a hairline border only while hovered, focused, or holding
-a menu open; hover, keyboard focus, and “my menu is open” are one visual state.
+a menu or popover open; hover, keyboard focus, and “my menu is open” are one visual
+state.
+
+The same frameless-at-rest hover contract (`--chrome-hover-border-width`,
+`--chrome-rest-border`, `--chrome-hover-border`, `--chrome-hover-bg`, and
+`--chrome-hover-radius` on `:root` in `static/styles.css`) governs every bare chrome
+trigger beside it — the navigation Home link (`.header-path`), view-header folder crumbs
+(`.folder-crumb`), object-list row disclosures (`.mb-object-disclosure`), and table
+column-menu triggers (`.table-head-menu`). Each reserves a transparent 1 px border at
+rest (switching to `Canvas` at rest and `Highlight` when surfaced under
+`forced-colors: active`) and raises the shared hover surface, hairline border, and
+corner radius on hover, focus, or open-popup state so layout never shifts under the
+pointer. Use-site classes on `.icon-btn` (such as `.github-list-search-clear`) position
+or resize the button through `--icon-btn-size` and never clear its border or override
+its corner radius.
 
 Do not give an icon button a resting border or background.
 A permanent box around one icon makes it read as a heavier, more primary control than
@@ -3338,8 +3471,13 @@ stop, because each is an independent control.
 ### Filters Say What They Do Not Know
 
 A filter that prunes rows must not imply the result is complete when it is not.
-Where a surface can only judge what it has loaded, it renders a `.filter-note` saying
-so. Missing data is never treated as a non-match: a pending size, an absent mtime, or an
+Where a surface can only judge what it has loaded, it says so, and a filter, a search,
+and a count of what a list did in a window follow one rule: “none” is said only of a
+whole list. From a part of one, a count is a lower bound, “34+”, a zero is left out, and
+an empty result is pending while the rest loads and otherwise says that the match may
+not have been fetched yet
+([a filtered Pull requests page](project/architecture/arch-plugin-github-interface.md#the-pulls-wide-row-page)).
+Missing data is never treated as a non-match: a pending size, an absent mtime, or an
 unclassified path leaves a row in place rather than making it flicker as filtered.
 
 ## File Types
@@ -3530,8 +3668,9 @@ table without coordinating.
 
 The semantic table is the source of exact values, and a compact summary above it is what
 a folder shows first: in the manner of GitHub’s Languages box, a legend of the largest
-families under the population bars, each a dot in its color as tall as the tracks above
-it, its bold name, and its muted share, with one neutral **Other** for the rest.
+families under the population bars, each a square swatch
+([Color Swatches](#color-swatches)) in its color as tall as the tracks above it, its
+bold name, and its muted share, with one neutral **Other** for the rest.
 Which families it names is data, decided on the route by `file_type_legend.py`, whose
 docstring has the rule: the largest families, at most `LEGEND_TYPE_LIMIT`, that are at
 least `LEGEND_MINIMUM_SHARE_PERCENT` of the population, the share below which the table
@@ -3541,20 +3680,19 @@ Nine families and Other are never taken for one another by color: every family h
 color of its own, `MINIMUM_HOUSE_DELTA_E` or more from every other in both themes
 (`devtools/check_file_type_colors.py`), Other’s neutral is several times that from every
 family (`OTHER_CLEARANCE_FLOORS`, in
-`test_other_is_clear_of_every_family_in_both_themes`), and the name beside each dot says
-what the dot’s color does not.
+`test_other_is_clear_of_every_family_in_both_themes`), and the name beside each swatch
+says what the swatch’s color does not.
 A caption naming the population labels the legend and the table for assistive technology
-only.
-Legend items wrap whole: in a pane too narrow for a line of them a dot never ends a
-line with its name on the next, no entry is cut or clipped, and they read in order down
-the lines (`tests/test_overview_label_column_chrome.py`). In the Overview’s wide band,
-where an expanded README’s table of contents becomes a rail, the legend leaves its place
-under the bars for that rail’s track beside File Overview, KPress’s 3rem gap past the
-card and its 15rem width, from the section’s top, one entry to a line with its share at
-the line’s end (`.file-overview-body`, `overview.css`). Inside the track it takes the
-table of contents’ own inset, so the two read as one column: each dot sits on the line
-of the contents’ entry marks, each name starts where a level-1 entry’s text does at any
-root font size, and each share ends where the entries do
+only. Legend items wrap whole: in a pane too narrow for a line of them a swatch never
+ends a line with its name on the next, no entry is cut or clipped, and they read in
+order down the lines (`tests/test_overview_label_column_chrome.py`). In the Overview’s
+wide band, where an expanded README’s table of contents becomes a rail, the legend
+leaves its place under the bars for that rail’s track beside File Overview, KPress’s
+3rem gap past the card and its 15rem width, from the section’s top, one entry to a line
+with its share at the line’s end (`.file-overview-body`, `overview.css`). Inside the
+track it takes the table of contents’ own inset, so the two read as one column: each
+swatch sits on the line of the contents’ entry marks, each name starts where a level-1
+entry’s text does at any root font size, and each share ends where the entries do
 (`tests/test_overview_readme_toc_chrome.py`; `tests/test_kpress_dependency_contract.py`
 pins the KPress values the rail copies).
 The switch follows the pane’s width alone, by the same container query, so in narrower
@@ -3625,14 +3763,14 @@ The hover marks what its handle names.
 A segment names one value, its family’s share of its row, so pointing at it marks that
 segment alone: its tooltip describes that value, and lifting the family’s other marks
 would say it describes them too.
-A family’s legend entry, its dot and its words, names the family, so pointing at it
+A family’s legend entry, its swatch and its words, names the family, so pointing at it
 marks every mark of the family on screen: its segment in each tally row that has one,
 Files, Ignored, and Total, and, while Details is open, its own row’s bar there, not its
 extensions’ rows, which are its parts and other values.
 Details opened or closed under a pointer still on an entry, as a key can, marks or
 unmarks that row as it appears or goes.
 Either way the family’s entry is marked too, so the key answers with what it keys: its
-dot lifts and shimmers as the marks do, and its name takes the family’s ink, the
+swatch lifts and shimmers as the marks do, and its name takes the family’s ink, the
 family’s color mixed toward the text ink by `--mb-distribution-ink-share`, which keeps
 4.5:1 for every family on both pages where the family’s own color would not
 (`test_a_hovered_legend_entrys_ink_reads_for_every_family`). Nothing in the entry moves
@@ -3738,6 +3876,41 @@ revision chosen there reloads the page on Commits at its newest commit
 ([The Ref Selector](#the-ref-selector)). `static/git-panel.js` (`landOnNewestCommit`)
 owns the selection; `tests/dom/git-commit-history-session.js` runs it.
 
+### Cross-Tab Visual Stability and Shared List Pages
+
+Switching between Files, Pulls, Issues, and Commits — or between sub-tabs within a view
+— never blanks the reading pane, flashes a transient reload, or shifts shared chrome.
+
+- **Staged atomic handoff.** Every main-pane route (files, folders, commits, `/pulls`,
+  `/issues`, `/pull/<n>`, and `/issue/<n>`) retains the outgoing view’s DOM inert while
+  the incoming view mounts off-screen in `.preview-file-stage` and commits only once its
+  `ready` promise resolves (`static/pull-route.js`, `static/issue-route.js`). Outgoing
+  list pages stop live work through `cancelPending()` without removing their DOM until
+  the replacement swaps in, eliminating blank frames and two-step header or tab-bar
+  height jumps.
+- **Shared controllers and delayed refresh copy.** Both `/pulls` and `/issues` attach to
+  their sidebar panel’s live controller for unfiltered default-sort queries and spin up
+  a page-owned filtered controller only when search, facet filters, or non-default sort
+  are active, so revisiting either tab paints cached rows, tab tallies, and facets
+  synchronously with no redundant fetch.
+  Transient `"Refreshing…"` text carries `.mb-delayed-loading` so fast local checks
+  never flash.
+- **One list-page chrome contract for Pulls and Issues.** Both `/pulls` and `/issues`
+  build their page shell (`createListPageShell`), empty states (`renderListPageEmpty` ->
+  `.mb-object-empty`, aligned to `--content-padding-x` plus `--reading-inset`), header
+  line (`renderListHeaderLine`), sidebar total line (`renderListNavTotalLine`), and
+  two-row filter toolbar (`mountListToolbar`: row 1 search and row density, row 2 filter
+  menus and chips) through `builtin_plugins/github/github-list-chrome.js`. Unfiltered
+  `/pulls` and `/issues` leave `.view-header-line` empty instead of duplicating the
+  canonical `Open / Closed / All` counts already displayed in `.view-header-tabs` (while
+  sidebar `.nav-metadata` bands continue to carry the repository total line).
+  `.view-header-line` speaks only when a filter is active (bold `.summary-number`
+  matching count) or a refresh is in progress.
+
+`tests/test_tab_switching_and_list_parity_chrome.py` verifies empty-state geometry,
+header/tally symmetry, toolbar height lock, zero blank frames, zero redundant `/issues`
+revisit reads, and sub-pixel chrome stability across all tabs in headless Chrome.
+
 The bar is as wide as the pane and sits under the identity it belongs to and over the
 content it switches.
 A use site does not pad, recolor, or re-letter it.
@@ -3792,8 +3965,10 @@ Home keeps what a fresh load would only fetch again, or keeps itself:
   Files already shows the root at `/view/`, so Back returns to where the reader was, and
   a pull request’s page writes its place into its entry first.
 
-Home uses a folder crumb’s hover surface and link-colored focus ring around the icon and
-name. The [source kind mark](#source-kind-marks) keeps its own tooltip.
+Home uses the shared frameless chrome trigger hover surface, hairline hover border, and
+link-colored focus ring around the icon and name, matching the adjacent Info and
+Metabrowser menu buttons without shifting layout.
+The [source kind mark](#source-kind-marks) keeps its own tooltip.
 The link’s accessible name is “Home:” followed by the visible name, including the ref
 and commit for a pin without a mirror.
 It stays a link to `/view/`, so a modified or middle click and its context menu do what
@@ -4297,8 +4472,8 @@ Right-placed companion surfaces belong to one of three explicit layout families:
     for key/value facets, `.section-heading` without a rule for drill-down lists),
     badge, actor identity, and weight from the shared design tokens, on `--bg` with
     whitespace separation and zero inter-section horizontal rules.
-    Empty read-only rail sections are omitted, and `Labels` stay canonically in
-    `.github-pull-header`.
+    Empty read-only rail sections are omitted, except one whose content has not been
+    read, which says so; `Labels` stay canonically in `.github-pull-header`.
   - **Narrow panes:** below the wide band, a collapsible metadata rail sits at the top
     of the body band (aligned to `--content-padding-x`) as a flat, borderless disclosure
     on `--bg` with `.section-disclosure-trigger` (no shaded box or duplicate native
@@ -5496,6 +5671,39 @@ Color alone cannot distinguish series, thresholds, or success and failure.
 Destroy SDK-created Chart.js instances when their view is disposed so their theme
 subscription is also released.
 
+### Color Swatches
+
+Every data-series, chart, and legend color swatch is a square, keyed to one
+corner-radius token (`--swatch-radius`, aliased to `--radius-chrome`) and one default
+square dimension (`--swatch-size`) in `static/styles.css`. That single shape covers the
+stacked commit legend (`.pulse-commit-swatch` for `Added`, `Removed`, and `Merge` on
+Overview and Pulse), the file-type distribution legend
+(`.file-type-summary-legend-swatch` on File Overview and Treemap, sized to
+`--mb-distribution-track-height` so each swatch matches the bar it keys), the Cloud
+Status activity-meter legend (`.chip.event-log-traffic-chip` for `API`, `Git Sync`, and
+`Local` and `.network-status-swatch` for `Errors`), and Chart.js canvas legends in
+`static/charts.js` (equal `boxWidth` and `boxHeight`, never circular point styles).
+Hover shimmers on swatches inherit `border-radius` so the highlight follows the square
+edge cleanly.
+
+Circles (`--radius-circle` and SVG `<circle>` vertices) are reserved for semantically
+circular UI elements and never key a data-series color:
+
+- **User and actor avatars** (`.actor-avatar`, `.github-assignee-avatar`);
+- **Commit and timeline graph vertices** (commit-graph lane circles in
+  `static/git-graph.js` and `.github-pull-commit::after` on pull request timelines);
+- **Rotating progress and live-activity spinners** (`.spinner`,
+  `.index-progress-spinner`, `.file-active .tree-item-activity`);
+- **Circular control chrome** (`.table-chip-remove` inside pill-shaped table filter
+  chips and `.tree-folder > .tree-toggle`).
+
+`test_color_swatches_are_square_through_one_radius_token` in
+`tests/test_design_vocabulary.py` enforces `--swatch-radius` and `forced-colors`
+visibility across every host and built-in plugin stylesheet and rejects circular radii
+on swatch and legend subjects; `tests/test_chart_theme_behavior_js.py`
+(`tests/dom/chart-theme-behavior.js`) pins square Chart.js legend boxes on the runtime
+chart configuration.
+
 ### Timelines Name Their Unit and Increments
 
 Every timeline or cadence bar chart states its timeframe and per-bar bucket unit
@@ -6030,16 +6238,30 @@ has the WebKit and Chrome frame counts behind each part of this rule.
 ## Text Selection
 
 Text selection is content behavior.
-Informational text, including errors, logs, file contents, status explanations, and
-labels, must remain selectable for search and debugging.
+Informational text—including versions, paths, errors, logs, file contents, status
+explanations, and labels—must remain selectable for search, copying, and debugging.
 Disable selection only on controls whose primary behavior is clicking, dragging,
 toggling, or navigation.
-Never put `user-select: none` on a container whose descendants include content.
-Do not set `user-select: none` on a broad container because its children are mostly
-interactive. A control that shows or hides content is a disclosure toggle and takes the
-shared rule in
-[Disclosure Toggles Never Select Text](#disclosure-toggles-never-select-text).
-Pair every `user-select` with `-webkit-user-select`, which is the only one WebKit reads.
+
+- **Browser shell:** HTML text is selectable by default.
+  Never put `user-select: none` on a container whose descendants include content.
+  Do not set `user-select: none` on a broad container because its children are mostly
+  interactive. A control that shows or hides content is a disclosure toggle and takes the
+  shared rule in
+  [Disclosure Toggles Never Select Text](#disclosure-toggles-never-select-text).
+  Pair every `user-select` with `-webkit-user-select`, which is the only one WebKit
+  reads.
+- **Native macOS app:** SwiftUI `Text` and AppKit `NSTextField` labels default to
+  non-selectable, so every informational surface must opt in at the surface level rather
+  than relying on ad hoc per-label modifiers.
+  Apply `.textSelection(.enabled)` at the root of each SwiftUI informational pane or
+  status view, use `NSTextField.selectableLabel` or
+  `NSTextField.selectableWrappingLabel` for AppKit informational labels, and use
+  `PathText` for single-line middle-truncated paths
+  (`apps/macos/Sources/Metabrowser/PathText.swift`). Leave selection disabled only on
+  interactive controls whose primary behavior is clicking, dragging, toggling, or list
+  selection (buttons, toggles, disclosure toggles, title-bar controls, and list-row
+  pickers).
 
 ## Interface Copy
 
@@ -6134,6 +6356,46 @@ without freezing incidental wording throughout the codebase.
 - Modal dialogs label themselves, keep background content inert, contain focus, and
   restore focus on every close path.
 - Print views hide host chrome and retain the rendered document or source content.
+
+## Native macOS App
+
+The native AppKit and SwiftUI shell in `apps/macos/` shares the principles above and
+adds rules specific to macOS chrome and native views:
+
+- **Selectable informational text:** Every native surface that displays information to
+  the user—Settings panes, About, status and error views, Open URL prompts and examples,
+  and web-pane headers and error overlays—keeps its text selectable and copyable
+  ([Text Selection](#text-selection)).
+- **Anchored loading chrome and consistent status typography:** Full-window loading
+  states (`StartingView` in `apps/macos/Sources/Metabrowser/StatusView.swift`) anchor
+  the spinner, primary status line, and target path at a stable vertical position so
+  variable details (queue notices and clone progress) appear and wrap below without
+  shifting the header ([Regions Keep Their Boxes](#regions-keep-their-boxes)). Every
+  secondary status line beneath the headline uses one shared body font
+  (`SettingsTypography.body`) and one muted secondary ink rather than mixing `.callout`
+  sizes or alternating primary and secondary text colors.
+- **Title-bar drag space and fixed navigation slots:** `NavigationTitleBar` reserves a
+  fixed chooser slot bounded by `NavigationTitleBar.maxChooserSlotWidth` so the Back and
+  Forward arrows keep the same horizontal position regardless of repository name length.
+  Long repository names truncate with a tail ellipsis before the chooser chevron, while
+  `TitleBarTitleView` sizes its frame to its visible text and chevron
+  (`preferredWidth(maxWidth:)`) so empty space between a short name and Back stays
+  outside the non-draggable control and drags or zooms the window like the rest of the
+  title bar.
+- **External links:** Native SwiftUI links that open a URL in the default browser use
+  `ExternalLink` (`apps/macos/Sources/Metabrowser/ExternalLink.swift`, backed by
+  AppKit’s `ExternalLinkButton`) rather than a bare SwiftUI `Link`: system link color,
+  trailing `arrow.up.right` icon, hover underline, native pointing-hand cursor,
+  destination URL tooltip, and link accessibility so every click activates navigation
+  cleanly inside selectable panes.
+- **About and Settings:** About reports both the native macOS app version and, when a
+  verified CLI backend is connected, the `metab` CLI version
+  (`AppIdentity.aboutCLIVersionLine`), leaving exact executable paths to Settings.
+  About’s connected CLI line and credit lines match AppKit’s standard About version-line
+  font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
+  lines share one type size and color.
+  Settings panes use the two plain-text sizes in `SettingsTypography`, keep one vertical
+  scroller per pane, and leave window sizing to AppKit.
 
 ## Review Checklist
 

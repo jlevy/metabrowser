@@ -33,8 +33,8 @@ import { avatarUrl } from "./pull-page.js";
  * @typedef {{
  *   authors?: string[],
  *   labels?: Array<{name: string, color?: string | null, description?: string | null}>,
- *   assignees?: string[],
- *   milestones?: string[],
+ *   assignees?: string[] | null,
+ *   milestones?: string[] | null,
  *   types?: Array<{name: string, color?: string | null, description?: string | null}>,
  * }} ListFacets
  */
@@ -372,13 +372,15 @@ export function partitionRowLabels(labels, maxVisible = MAX_VISIBLE_ROW_LABELS) 
 }
 
 /**
- * Describe a truthful empty-state message for `/issues` or `/pulls`.
+ * Describe a truthful empty-state message for `/issues` or `/pulls`. *whole* is false for a
+ * saved list that lacks some of what GitHub counts, among which a filter's matches may be.
  *
  * @param {ListEntity} entity
  * @param {{
  *   state: ListStateFilter,
  *   hasIssuesEnabled?: boolean,
  *   hasFilters?: boolean,
+ *   whole?: boolean,
  *   reason?: string | null,
  * }} info
  * @returns {{text: string, canClearFilters: boolean}}
@@ -398,7 +400,8 @@ export function describeListEmptyState(entity, info) {
     };
   }
   if (info.hasFilters) {
-    return { text: `No ${plural} match the current filters.`, canClearFilters: true };
+    const fetched = info.whole === false ? " fetched so far" : "";
+    return { text: `No ${plural}${fetched} match the current filters.`, canClearFilters: true };
   }
   if (info.state === "open") {
     return { text: `No open ${plural}.`, canClearFilters: false };
@@ -407,6 +410,280 @@ export function describeListEmptyState(entity, info) {
     return { text: `No closed ${plural}.`, canClearFilters: false };
   }
   return { text: `No ${plural} in this repository.`, canClearFilters: false };
+}
+
+/**
+ * Create the shared wide-row list-page shell used by both `/pulls` and `/issues` so both
+ * pages share one DOM structure, class contract, status/advisory placement, and footer
+ * Load More control by construction.
+ *
+ * @param {HTMLElement} container
+ * @param {Document} doc
+ * @param {{
+ *   entity: ListEntity,
+ *   mb: MetabrowserPublicSdk,
+ *   onLoadMore: () => void,
+ * }} options
+ */
+export function createListPageShell(container, doc, options) {
+  const { entity, mb, onLoadMore } = options;
+  const plural = entity === "issue" ? "issues" : "pull requests";
+  const root = doc.createElement("div");
+  root.className =
+    entity === "issue" ? "github-pulls-page github-issues-page" : "github-pulls-page";
+  root.tabIndex = -1;
+
+  const headerHost = doc.createElement("div");
+  headerHost.className = "github-pulls-page-header";
+  const toolbarHost = doc.createElement("div");
+  toolbarHost.className = "github-list-toolbar-host";
+  const statusHost = doc.createElement("div");
+  statusHost.className = "github-pulls-page-status";
+  statusHost.hidden = true;
+  const advisoryEl = doc.createElement("p");
+  advisoryEl.className = "notice github-pulls-advisory";
+  advisoryEl.setAttribute("data-severity", "warning");
+  advisoryEl.setAttribute("role", "status");
+  advisoryEl.hidden = true;
+  const bodyHost = doc.createElement("div");
+  bodyHost.className = "github-pulls-page-body";
+  const listHost = doc.createElement("div");
+  listHost.className = "github-pulls-page-list";
+  const footHost = doc.createElement("div");
+  footHost.className = "github-pulls-page-foot";
+  bodyHost.append(listHost, footHost);
+  root.append(headerHost, toolbarHost, statusHost, advisoryEl, bodyHost);
+
+  const loadMoreBtn = doc.createElement("button");
+  loadMoreBtn.type = "button";
+  loadMoreBtn.className = "btn github-pulls-load-more";
+  loadMoreBtn.textContent = `Load more ${plural}`;
+  loadMoreBtn.hidden = true;
+  loadMoreBtn.addEventListener("click", onLoadMore);
+  const loadMoreProgress =
+    typeof mb.createLoadingProgress === "function"
+      ? mb.createLoadingProgress("updating", `Loading more ${plural}`, doc)
+      : null;
+  if (loadMoreProgress) {
+    loadMoreProgress.hidden = true;
+  }
+  footHost.hidden = true;
+  footHost.replaceChildren(...(loadMoreProgress ? [loadMoreBtn, loadMoreProgress] : [loadMoreBtn]));
+
+  container.removeAttribute("data-preview-empty");
+  container.replaceChildren(root);
+
+  /**
+   * @param {boolean} canLoadMore
+   * @param {boolean} loadingMore
+   */
+  function syncLoadMore(canLoadMore, loadingMore) {
+    if (canLoadMore) {
+      footHost.hidden = false;
+      loadMoreBtn.hidden = false;
+      loadMoreBtn.disabled = false;
+      loadMoreBtn.removeAttribute("aria-busy");
+      if (loadMoreProgress) {
+        loadMoreProgress.hidden = true;
+      }
+    } else if (loadingMore) {
+      footHost.hidden = false;
+      loadMoreBtn.hidden = false;
+      loadMoreBtn.disabled = true;
+      loadMoreBtn.setAttribute("aria-busy", "true");
+      if (loadMoreProgress) {
+        loadMoreProgress.hidden = false;
+      }
+    } else {
+      footHost.hidden = true;
+      loadMoreBtn.hidden = true;
+      loadMoreBtn.disabled = false;
+      loadMoreBtn.removeAttribute("aria-busy");
+      if (loadMoreProgress) {
+        loadMoreProgress.hidden = true;
+      }
+    }
+  }
+
+  return Object.freeze({
+    root,
+    headerHost,
+    toolbarHost,
+    statusHost,
+    advisoryEl,
+    bodyHost,
+    listHost,
+    footHost,
+    loadMoreBtn,
+    syncLoadMore,
+  });
+}
+
+/**
+ * Render the canonical wide-row empty state into *emptyContainer* for both `/pulls` and
+ * `/issues`, guaranteeing identical `.mb-object-empty` padding, typography, and optional
+ * Clear filters button placement across both list pages.
+ *
+ * @param {HTMLElement} emptyContainer
+ * @param {Document} doc
+ * @param {{
+ *   text: string,
+ *   canClearFilters?: boolean,
+ *   onClearFilters?: () => void,
+ * }} info
+ */
+export function renderListPageEmpty(emptyContainer, doc, info) {
+  if (!info.text) {
+    emptyContainer.replaceChildren();
+    return;
+  }
+  const wrap = doc.createElement("div");
+  wrap.className = "mb-object-empty";
+  const msg = doc.createElement("p");
+  msg.className = "github-list-empty-text";
+  msg.textContent = info.text;
+  wrap.append(msg);
+  if (info.canClearFilters && typeof info.onClearFilters === "function") {
+    const btn = doc.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.textContent = "Clear filters";
+    btn.addEventListener("click", info.onClearFilters);
+    wrap.append(btn);
+  }
+  emptyContainer.replaceChildren(wrap);
+}
+
+/**
+ * Format filtered match count parts (`"3 matching issues"` / `"34+ matching pull requests"`)
+ * for `.view-header-line`. Unfiltered state totals live on the Open / Closed / All header
+ * tabs rather than repeating the page title and tab tallies in `.view-header-line`.
+ *
+ * @param {ListEntity} entity
+ * @param {number | null} count
+ * @param {boolean} whole
+ * @param {MetabrowserPublicSdk} mb
+ * @returns {MetabrowserCountParts | null}
+ */
+export function formatMatchingCountParts(entity, count, whole, mb) {
+  if (typeof count !== "number" || (!whole && count === 0)) {
+    return null;
+  }
+  const singular = entity === "issue" ? " matching issue" : " matching pull request";
+  const plural = entity === "issue" ? " matching issues" : " matching pull requests";
+  const label = count === 1 && whole ? singular : plural;
+  const formatted =
+    typeof mb.formatInteger === "function" ? mb.formatInteger(count) : String(count);
+  return [{ number: `${formatted}${whole ? "" : "+"}` }, label];
+}
+
+/**
+ * Paint `.view-header-line` identically for `/pulls` and `/issues`: only non-duplicative
+ * filtered match counts (bold numerals via `mb.countPartsNodes`) and live refresh/update
+ * progress (delayed by `--loading-state-delay` so fast local reads never flash).
+ *
+ * @param {HTMLElement} lineSlot
+ * @param {{
+ *   entity: ListEntity,
+ *   count: MetabrowserCountParts | null,
+ *   refreshing: boolean,
+ *   replacing?: boolean,
+ * }} line
+ * @param {MetabrowserPublicSdk} mb
+ * @param {Document} doc
+ */
+export function renderListHeaderLine(lineSlot, { entity, count, refreshing, replacing }, mb, doc) {
+  /** @type {Node[]} */
+  const nodes = [];
+  if (count !== null) {
+    const item = doc.createElement("span");
+    item.className = "view-header-item";
+    if (typeof mb.countPartsNodes === "function") {
+      item.append(...mb.countPartsNodes(count));
+    } else {
+      item.textContent = count
+        .map((part) =>
+          typeof part === "string"
+            ? part
+            : "number" in part
+              ? part.number
+              : "status" in part
+                ? `${part.count} ${part.letter}`
+                : "separator" in part
+                  ? part.separator
+                  : part.punctuation,
+        )
+        .join("");
+    }
+    if (item.childNodes.length > 0 || (item.textContent ?? "").length > 0) {
+      nodes.push(item);
+    }
+  }
+  if (refreshing) {
+    if (nodes.length > 0) {
+      const sep = doc.createElement("span");
+      sep.className = "summary-punctuation view-header-sep mb-delayed-loading";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      nodes.push(sep);
+    }
+    const status = doc.createElement("span");
+    status.className = "view-header-item mb-refreshing-text mb-delayed-loading";
+    status.textContent = "Refreshing…";
+    nodes.push(status);
+  } else if (replacing && typeof mb.createLoadingProgress === "function") {
+    const plural = entity === "issue" ? "issues" : "pull requests";
+    nodes.push(mb.createLoadingProgress("updating", `Loading matching ${plural}`, doc));
+  }
+  lineSlot.replaceChildren(...nodes);
+}
+
+/**
+ * Paint the shared `.github-pulls-total-line` count summary inside a sidebar `.nav-metadata`
+ * line (`#nav-metadata-pulls` or `#nav-metadata-issues`). Keeps the line's height with a
+ * non-breaking space while counts are unknown.
+ *
+ * @param {HTMLElement} statusEl
+ * @param {{total: MetabrowserCountParts, scope: MetabrowserCountParts | null} | null} summary
+ * @param {MetabrowserPublicSdk} mb
+ * @param {Document} doc
+ */
+export function renderListNavTotalLine(statusEl, summary, mb, doc) {
+  if (summary === null) {
+    statusEl.replaceChildren("\u00a0");
+    return;
+  }
+  const paintParts = (/** @type {MetabrowserCountParts} */ parts) =>
+    typeof mb.countPartsNodes === "function"
+      ? mb.countPartsNodes(parts)
+      : [
+          parts
+            .map((part) =>
+              typeof part === "string"
+                ? part
+                : "number" in part
+                  ? part.number
+                  : "separator" in part
+                    ? part.separator
+                    : "punctuation" in part
+                      ? part.punctuation
+                      : `${part.count} ${part.letter}`,
+            )
+            .join(""),
+        ];
+  const line = doc.createElement("span");
+  line.className = "github-pulls-total-line";
+  const lead = doc.createElement("span");
+  lead.className = "github-pulls-total-lead";
+  lead.append(...paintParts(summary.total));
+  line.append(lead);
+  if (summary.scope !== null) {
+    const scope = doc.createElement("span");
+    scope.className = "github-pulls-total-scope";
+    scope.append(...paintParts(summary.scope));
+    line.append(scope);
+  }
+  statusEl.replaceChildren(line);
 }
 
 /**
@@ -645,12 +922,16 @@ export function mountListToolbar(host, options) {
   let openMenu = null;
   /** @type {(() => void) | null} */
   let unbindMenus = null;
+  let stopped = false;
   let disposed = false;
 
   const bar = doc.createElement("div");
   bar.className = "github-list-toolbar";
   bar.setAttribute("role", "search");
   bar.setAttribute("aria-label", entity === "issue" ? "Filter issues" : "Filter pull requests");
+
+  const topRow = doc.createElement("div");
+  topRow.className = "github-list-toolbar-top";
 
   // Search box (persistent input element so typing never loses focus across toolbar syncs).
   const searchWrap = doc.createElement("div");
@@ -678,15 +959,21 @@ export function mountListToolbar(host, options) {
   searchClear.hidden = current.q.length === 0;
   searchWrap.append(searchInput, searchClear);
 
+  // Row density sits beside Search on row 1 so row 2 holds only filters and never wraps
+  // onto a 3rd row when switching between Pulls Open/Closed/All or Issues facets.
+  const densityHost = doc.createElement("div");
+  densityHost.className = "github-list-density-host";
+  topRow.append(searchWrap, densityHost);
+
   const filtersWrap = doc.createElement("div");
   filtersWrap.className = "github-list-filters";
 
-  bar.append(searchWrap, filtersWrap);
+  bar.append(topRow, filtersWrap);
   host.replaceChildren(bar);
 
   /** @param {Partial<ListQueryState>} patch */
   function emit(patch) {
-    if (disposed) {
+    if (stopped || disposed) {
       return;
     }
     const next = {
@@ -704,6 +991,9 @@ export function mountListToolbar(host, options) {
       clearTimeout(searchTimer);
       searchTimer = null;
     }
+    if (stopped || disposed) {
+      return;
+    }
     const nextQ = searchInput.value.trim();
     searchClear.hidden = searchInput.value.length === 0;
     if (nextQ !== current.q) {
@@ -712,6 +1002,9 @@ export function mountListToolbar(host, options) {
   }
 
   searchInput.addEventListener("input", () => {
+    if (stopped || disposed) {
+      return;
+    }
     searchClear.hidden = searchInput.value.length === 0;
     if (searchTimer !== null) {
       clearTimeout(searchTimer);
@@ -719,6 +1012,9 @@ export function mountListToolbar(host, options) {
     searchTimer = setTimeout(flushSearch, SEARCH_DEBOUNCE_MS);
   });
   searchInput.addEventListener("keydown", (event) => {
+    if (stopped || disposed) {
+      return;
+    }
     if (event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
@@ -735,7 +1031,19 @@ export function mountListToolbar(host, options) {
       }
     }
   });
+  searchInput.addEventListener("focus", () => {
+    if (stopped || disposed) {
+      return;
+    }
+    if (openMenu !== null) {
+      openMenu = null;
+      renderFilters();
+    }
+  });
   searchClear.addEventListener("click", () => {
+    if (stopped || disposed) {
+      return;
+    }
     searchInput.value = "";
     flushSearch();
     searchInput.focus();
@@ -791,10 +1099,13 @@ export function mountListToolbar(host, options) {
   }
 
   function renderFilters() {
-    if (!fc) {
+    if (!fc || stopped || disposed) {
       return;
     }
-    const restoreFocus = typeof fc.keepFocus === "function" ? fc.keepFocus(filtersWrap) : null;
+    const restoreFocus =
+      doc.activeElement !== searchInput && typeof fc.keepFocus === "function"
+        ? fc.keepFocus(bar)
+        : null;
     unbindMenus?.();
     unbindMenus = null;
 
@@ -955,27 +1266,24 @@ export function mountListToolbar(host, options) {
       }),
     );
 
-    parts.push(
-      fc.groupHtml({
-        key: "density",
-        label: "Row density",
-        select: "one",
-        layout: "joined",
-        className: "github-list-density-group",
-        value: current.density,
-        options: [
-          { value: "comfortable", label: "Comfortable" },
-          { value: "compact", label: "Compact" },
-        ],
-      }),
-    );
-
     if (hasCustomServerQuery(entity, current)) {
       parts.push(fc.clearHtml({ label: "Clear filters" }));
     }
 
+    densityHost.innerHTML = fc.groupHtml({
+      key: "density",
+      label: "Row density",
+      select: "one",
+      layout: "joined",
+      className: "github-list-density-group",
+      value: current.density,
+      options: [
+        { value: "comfortable", label: "Comfortable" },
+        { value: "compact", label: "Compact" },
+      ],
+    });
     filtersWrap.innerHTML = parts.filter(Boolean).join("");
-    unbindMenus = fc.bind(filtersWrap, {
+    unbindMenus = fc.bind(bar, {
       onChange(key, value) {
         if (key === "substate") {
           emit({ substate: value === "all" || value === "" ? null : value });
@@ -986,6 +1294,9 @@ export function mountListToolbar(host, options) {
         }
       },
       onMenuToggle(key, open) {
+        if (stopped || disposed) {
+          return;
+        }
         openMenu = open ? key : openMenu === key ? null : openMenu;
         renderFilters();
       },
@@ -1041,13 +1352,27 @@ export function mountListToolbar(host, options) {
 
   renderFilters();
 
+  /** Stop pending timers and interactive bindings while keeping DOM intact for staged handoff. */
+  function cancelPending() {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    unbindMenus?.();
+    unbindMenus = null;
+  }
+
   return Object.freeze({
     /**
      * @param {ListQueryState} nextQuery
      * @param {ListFacets | null | undefined} [nextFacets]
      */
     sync(nextQuery, nextFacets) {
-      if (disposed) {
+      if (stopped || disposed) {
         return;
       }
       const next = { ...nextQuery, labels: [...nextQuery.labels] };
@@ -1073,14 +1398,13 @@ export function mountListToolbar(host, options) {
         renderFilters();
       }
     },
+    cancelPending,
     dispose() {
-      disposed = true;
-      if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-        searchTimer = null;
+      if (disposed) {
+        return;
       }
-      unbindMenus?.();
-      unbindMenus = null;
+      disposed = true;
+      cancelPending();
       bar.remove();
     },
   });

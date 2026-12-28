@@ -609,4 +609,543 @@ def test_the_table_cache_is_keyed_on_what_the_content_is() -> None:
 def test_the_views_vocabulary_is_the_writers(story: event_log_views.Table) -> None:
     log = event_log_views.log_summary(story)
     assert log["kinds"] == list(event_log.KINDS)
-    assert log["outcomes"] == list(event_log.OUTCOMES)
+    assert log["outcomes"] == list(event_log_views.VIEW_OUTCOMES)
+    assert "never_completed" in log["outcomes"]
+    assert "in_progress" in log["outcomes"]
+    assert log["traffic"] == list(event_log.TRAFFIC_CATEGORIES)
+
+
+def test_in_progress_and_never_completed_filters_are_strictly_disjoint() -> None:
+    """A1: ``outcome=in_progress`` matches genuinely unfinished spans and open browser
+    reports (``outcome=None``) and excludes terminal ``never_completed`` failures and
+    instantaneous marks; ``outcome=never_completed`` does the exact inverse."""
+
+    table = _table(
+        _line(1, "mark", "lifecycle", "server.start"),
+        _line(2, "start", "job", "active.sync", span=2, attrs={"network": True}),
+        _line(3, "open", "job", "active.sync", span=2, dur_ms=4200.0, attrs={"network": True}),
+        _line(
+            4,
+            "open",
+            "browser",
+            "wait githubPull:refresh",
+            client="abcd1234",
+            dur_ms=11000.0,
+            attrs={"path": "/pull/1"},
+        ),
+        _line(
+            5,
+            "end",
+            "browser",
+            "fetch /api/plugin/github/pulls",
+            client="abcd1234-1",
+            dur_ms=5200.0,
+            outcome="never_completed",
+            attrs={"path": "/pull/1"},
+        ),
+        _line(6, "end", "request", "GET /api/tree", span=6, dur_ms=12.0, outcome="ok"),
+    )
+
+    in_prog_q = event_log_views.parse_filter({"outcome": "in_progress"})
+    never_q = event_log_views.parse_filter({"outcome": "never_completed"})
+
+    in_prog_timeline = event_log_views.timeline(table, in_prog_q, parent=None, offset=0, limit=20)[
+        "rows"
+    ]
+    assert {(r["name"], r["outcome"], r["state"]) for r in in_prog_timeline} == {
+        ("active.sync", None, "unfinished"),
+        ("wait githubPull:refresh", None, "report"),
+    }
+    assert all(r["outcome"] != "never_completed" for r in in_prog_timeline)
+
+    never_timeline = event_log_views.timeline(table, never_q, parent=None, offset=0, limit=20)[
+        "rows"
+    ]
+    assert [(r["name"], r["outcome"]) for r in never_timeline] == [
+        ("fetch /api/plugin/github/pulls", "never_completed"),
+    ]
+
+    # Slowest ranks items with elapsed_ms: unfinished spans qualify; open browser reports
+    # have elapsed_ms=None until their end record arrives, so only active.sync appears here.
+    in_prog_slowest = event_log_views.slowest(table, in_prog_q, limit=20)["items"]
+    assert [r["name"] for r in in_prog_slowest] == ["active.sync"]
+    never_slowest = event_log_views.slowest(table, never_q, limit=20)["items"]
+    assert [r["name"] for r in never_slowest] == ["fetch /api/plugin/github/pulls"]
+
+    in_prog_kinds = event_log_views.by_kind(table, in_prog_q)["kinds"]
+    assert {entry["name"] for g in in_prog_kinds for entry in g["names"]} == {
+        "active.sync",
+        "wait githubPull:refresh",
+    }
+    never_kinds = event_log_views.by_kind(table, never_q)["kinds"]
+    assert [entry["name"] for g in never_kinds for entry in g["names"]] == [
+        "fetch /api/plugin/github/pulls"
+    ]
+
+
+def test_untagged_remote_refresh_jobs_classify_before_child_subprocesses_spawn() -> None:
+    """A6: In-flight or early-failed ``RefreshCoordinator`` jobs classify as remote
+    (``api`` or ``git_sync``) without waiting for a child subprocess, while local
+    background jobs and local ``.observe`` stay ``local``."""
+
+    table = _table(
+        _line(
+            1, "start", "job", "pull_prefetch._run", span=1, attrs={"key": "p:1", "network": True}
+        ),
+        _line(
+            2,
+            "end",
+            "job",
+            "mirror_refresh.StoreSession._refresh_job",
+            span=2,
+            dur_ms=4.0,
+            outcome="failed",
+            attrs={"key": "m:1", "network": False},
+        ),
+        _line(
+            3,
+            "start",
+            "job",
+            "checkout_store.CheckoutStore._acquire_job",
+            span=3,
+            attrs={"key": "c:1", "network": False},
+        ),
+        _line(
+            4,
+            "end",
+            "job",
+            "mirror_refresh.MirrorSession.observe",
+            span=4,
+            dur_ms=2.0,
+            outcome="ok",
+            attrs={"key": "m:1:observe", "network": False},
+        ),
+        _line(
+            5,
+            "end",
+            "job",
+            "git.pulse_prepare",
+            span=5,
+            dur_ms=8.0,
+            outcome="ok",
+            attrs={"key": "d"},
+        ),
+    )
+
+    rows = {r["name"]: r["traffic"] for r in _roots(table)["rows"]}
+    assert rows["pull_prefetch._run"] == "api"
+    assert rows["mirror_refresh.StoreSession._refresh_job"] == "git_sync"
+    assert rows["checkout_store.CheckoutStore._acquire_job"] == "git_sync"
+    assert rows["mirror_refresh.MirrorSession.observe"] == "local"
+    assert rows["git.pulse_prepare"] == "local"
+
+    api_names = {r["name"] for r in _roots(event_log_views.filter_traffic(table, ("api",)))["rows"]}
+    assert api_names == {"pull_prefetch._run"}
+    git_names = {
+        r["name"] for r in _roots(event_log_views.filter_traffic(table, ("git_sync",)))["rows"]
+    }
+    assert git_names == {
+        "mirror_refresh.StoreSession._refresh_job",
+        "checkout_store.CheckoutStore._acquire_job",
+    }
+    local_names = {
+        r["name"] for r in _roots(event_log_views.filter_traffic(table, ("local",)))["rows"]
+    }
+    assert local_names == {"mirror_refresh.MirrorSession.observe", "git.pulse_prepare"}
+
+
+def test_rows_emit_semantic_traffic_and_provider_and_jobs_inherit_remote_children(
+    story: event_log_views.Table,
+) -> None:
+    # Request stays local even when wrapping remote work; job wrapping gh api inherits "api".
+    roots = _roots(story)["rows"]
+    refresh_req = next(r for r in roots if r["key"] == "7007:22")
+    assert refresh_req["traffic"] == "local"
+    assert "provider" not in refresh_req
+
+    job_rows = event_log_views.timeline(
+        story, event_log_views.parse_filter({}), parent="7007:22", offset=0, limit=10
+    )["rows"]
+    assert job_rows[0]["key"] == "7007:23"
+    assert job_rows[0]["traffic"] == "api"
+
+    inner = event_log_views.timeline(
+        story, event_log_views.parse_filter({}), parent="7007:23", offset=0, limit=10
+    )["rows"]
+    assert [(r["name"], r["traffic"], r.get("provider")) for r in inner] == [
+        ("gh api", "api", "github"),
+        ("probe api.github.com:443", "link", None),
+    ]
+    assert inner[0]["cli"] == "gh api graphql"
+    assert inner[0]["caller"]["job"] == "mirror_refresh.MirrorSession._pull_job"
+    assert inner[0]["caller"]["job_label"] == "Refresh pull request #615"
+    assert inner[0]["caller"]["request"] == "POST /api/plugin/github/pull-refresh"
+
+    # Remote-only traffic filtering promotes `gh` and `probe` calls directly to top-level
+    # rows (eliding wrapper jobs `7007:23` and `7007:39`) while preserving caller context.
+    api_table = event_log_views.filter_traffic(story, ("api",))
+    api_roots = _roots(api_table)["rows"]
+    api_root_keys = {r["key"] for r in api_roots}
+    assert {"7007:24", "7007:25", "7007:40", "7007:41"} <= api_root_keys
+    assert "7007:23" not in api_root_keys
+    assert "7007:39" not in api_root_keys
+    assert "7007:22" not in api_root_keys
+    rest_row = next(r for r in api_roots if r["key"] == "7007:41")
+    assert rest_row["cli"] == "gh api repos/octo/demo/pulls/615/files"
+    assert rest_row["summary"] == "Fetch pull request #615 files"
+    assert rest_row["caller"]["job"] == "pull_files_refresh.refresh_files"
+
+    with pytest.raises(ViewError) as raised:
+        event_log_views.parse_traffic("unknown")
+    assert raised.value.code == "invalid_query"
+
+
+def test_wrapper_job_elision_keeps_queued_and_post_subprocess_failed_jobs() -> None:
+    """Remote-only views elide wrapper jobs only when kept CLI children represent their
+    active/failed state; pre-spawn queued jobs, between-call active jobs, and post-gh
+    Python failures stay visible so nothing is hidden."""
+
+    table = _table(
+        # 1. Normal completed job wrapping a gh call -> elided, gh promoted.
+        _line(1, "start", "job", "pull_cores._prepare", span=1, attrs={"network": True}),
+        _line(
+            2,
+            "end",
+            "subprocess",
+            "gh api",
+            span=2,
+            parent=1,
+            dur_ms=50.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        _line(3, "end", "job", "pull_cores._prepare", span=1, dur_ms=60.0, outcome="ok"),
+        # 2. Job that succeeded on gh then failed in Python -> kept so Python crash surfaces.
+        _line(4, "start", "job", "activity.refresh_repo_activity", span=3, attrs={"network": True}),
+        _line(
+            5,
+            "end",
+            "subprocess",
+            "gh api",
+            span=4,
+            parent=3,
+            dur_ms=40.0,
+            outcome="ok",
+            attrs={"args": ["api", "repos/o/r/activity"], "host": "api.github.com"},
+        ),
+        _line(
+            6,
+            "end",
+            "job",
+            "activity.refresh_repo_activity",
+            span=3,
+            dur_ms=55.0,
+            outcome="failed",
+            attrs={"error": "ValueError: malformed payload"},
+        ),
+        # 3. Unfinished job whose child gh call already ended ok -> kept while between calls.
+        _line(7, "start", "job", "repo_metadata.refresh", span=5, attrs={"network": True}),
+        _line(
+            8,
+            "end",
+            "subprocess",
+            "gh api",
+            span=6,
+            parent=5,
+            dur_ms=20.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        # 4. Unfinished job whose child gh call is ALSO unfinished -> elided, gh shows running.
+        _line(9, "start", "job", "pull_cores._prepare", span=7, attrs={"network": True}),
+        _line(
+            10,
+            "open",
+            "subprocess",
+            "gh api",
+            span=8,
+            parent=7,
+            dur_ms=2100.0,
+            attrs={
+                "args": ["api", "graphql", "-f", "owner=o", "-f", "name=r"],
+                "host": "api.github.com",
+            },
+        ),
+    )
+
+    net = event_log_views.filter_network(table)
+    root_keys = {r["key"] for r in _roots(net)["rows"]}
+    assert "1:1" not in root_keys  # completed wrapper elided
+    assert "1:2" in root_keys  # promoted gh api user
+    assert "1:3" in root_keys  # failed post-gh job kept
+    assert "1:5" in root_keys  # unfinished between-calls job kept
+    assert "1:7" not in root_keys  # unfinished wrapper with active gh child elided
+    assert "1:8" in root_keys  # active gh child promoted to root
+
+    # Searching by CLI endpoint or human summary matches rows (keeping kept parent as context).
+    matched_roots = _roots(net, name="repos/o/r/activity")["rows"]
+    assert [(r["key"], r["matched"]) for r in matched_roots] == [("1:3", False)]
+    matched_children = event_log_views.timeline(
+        net,
+        event_log_views.parse_filter({"name": "repos/o/r/activity"}),
+        parent="1:3",
+        offset=0,
+        limit=10,
+    )["rows"]
+    assert [(r["key"], r["matched"]) for r in matched_children] == [("1:4", True)]
+    # And searching a promoted root CLI row matches it directly at root.
+    matched_promoted = _roots(net, name="Verify GitHub account")["rows"]
+    assert any(r["key"] == "1:2" and r["matched"] is True for r in matched_promoted)
+
+
+def test_redacted_git_urls_render_cleanly_through_views_and_live_route(tmp_path: Path) -> None:
+    """A1: end-to-end regression feeding `_loggable()` output for `ssh://` and credentialed
+    `https://` remotes plus malformed bracketed URLs through `timeline()` and `read_live_view()`."""
+
+    from metabrowser import event_log_route
+    from metabrowser.git.process import _loggable  # pyright: ignore[reportPrivateUsage]
+
+    ssh_args = _loggable(["fetch", "ssh://git@github.com/octo/demo.git"], None)["args"]
+    https_args = _loggable(
+        ["fetch", "https://user:ghp_" + ("a" * 36) + "@github.com/octo/demo.git"], None
+    )["args"]
+    bad_args = _loggable(["ls-remote", "https://[broken"], None)["args"]
+    raw = "\n".join(
+        [
+            _line(
+                1,
+                "end",
+                "subprocess",
+                "git fetch",
+                span=1,
+                dur_ms=10.0,
+                outcome="ok",
+                attrs={"args": ssh_args},
+            ),
+            _line(
+                2,
+                "end",
+                "subprocess",
+                "git fetch",
+                span=2,
+                dur_ms=12.0,
+                outcome="ok",
+                attrs={"args": https_args},
+            ),
+            _line(
+                3,
+                "end",
+                "subprocess",
+                "git ls-remote",
+                span=3,
+                dur_ms=8.0,
+                outcome="ok",
+                attrs={"args": bad_args},
+            ),
+        ]
+    ).encode()
+
+    table = event_log_views.filter_network(event_log_views.build_table(raw))
+    rows = _roots(table)["rows"]
+    assert [r["summary"] for r in rows] == [
+        "Fetch refs from github.com/octo/demo",
+        "Fetch refs from github.com/octo/demo",
+        "List remote refs on https://[broken",
+    ]
+
+    state = tmp_path / "state"
+    events_dir = state / event_log.EVENTS_DIRECTORY
+    events_dir.mkdir(parents=True)
+    state.chmod(0o700)
+    events_dir.chmod(0o700)
+    seg = "events-20261119T220000Z-p9-000.jsonl"
+    seg_path = events_dir / seg
+    seg_path.write_bytes(raw)
+    seg_path.chmod(0o600)
+    status, answer = event_log_route.read_live_view(
+        "timeline", {"file": seg, "filter": "network"}, state=state, directory=events_dir
+    )
+    assert status == 200
+    assert len(answer["rows"]) == 3
+
+
+def test_filter_traffic_only_elides_wrapper_when_kept_category_accounts_for_state() -> None:
+    """A5: under `traffic=api`, a failed or unfinished `api` job whose failed/running child is
+    `git_sync` must NOT be elided, because the `git_sync` child is filtered out."""
+
+    table = _table(
+        # Failed api job with ok gh api + failed git fetch -> kept under traffic=api!
+        _line(
+            1,
+            "start",
+            "job",
+            "mirror_refresh.MirrorSession._pull_job",
+            span=1,
+            attrs={"network": True},
+        ),
+        _line(
+            2,
+            "end",
+            "subprocess",
+            "gh api",
+            span=2,
+            parent=1,
+            dur_ms=40.0,
+            outcome="ok",
+            attrs={"args": ["api", "repos/o/r"], "host": "api.github.com"},
+        ),
+        _line(
+            3,
+            "end",
+            "subprocess",
+            "git fetch",
+            span=3,
+            parent=1,
+            dur_ms=80.0,
+            outcome="failed",
+            attrs={"args": ["fetch", "origin"], "cause": "connect_timeout"},
+        ),
+        _line(
+            4,
+            "end",
+            "job",
+            "mirror_refresh.MirrorSession._pull_job",
+            span=1,
+            dur_ms=130.0,
+            outcome="failed",
+            attrs={"network": True, "cause": "connect_timeout"},
+        ),
+        # Unfinished api job with ok gh api + running git fetch -> kept under traffic=api!
+        _line(
+            5,
+            "start",
+            "job",
+            "mirror_refresh.MirrorSession._pull_job",
+            span=10,
+            attrs={"network": True},
+        ),
+        _line(
+            6,
+            "end",
+            "subprocess",
+            "gh api",
+            span=11,
+            parent=10,
+            dur_ms=25.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        _line(
+            7,
+            "open",
+            "subprocess",
+            "git fetch",
+            span=12,
+            parent=10,
+            dur_ms=900.0,
+            attrs={"args": ["fetch", "origin"]},
+        ),
+    )
+
+    api_only = event_log_views.filter_traffic(table, ("api",))
+    api_roots = {r["key"]: r["outcome"] for r in _roots(api_only)["rows"]}
+    assert "1:1" in api_roots and api_roots["1:1"] == "failed"
+    assert "1:10" in api_roots and api_roots["1:10"] is None
+
+    # When BOTH api and git_sync are selected, both wrappers ARE represented and elided.
+    both = event_log_views.filter_traffic(table, ("api", "git_sync"))
+    both_roots = {r["key"] for r in _roots(both)["rows"]}
+    assert "1:1" not in both_roots and "1:3" in both_roots
+    assert "1:10" not in both_roots and "1:12" in both_roots
+
+
+def test_derive_table_reparents_children_when_intermediate_wrapper_job_is_elided() -> None:
+    """A6: eliding an intermediate ok wrapper job inside a kept outer failed job reparents
+    kept descendants under the outer job instead of detaching them to root."""
+
+    table = _table(
+        _line(1, "start", "job", "outer.refresh", span=1, attrs={"network": True}),
+        _line(2, "start", "job", "pull_cores._prepare", span=2, parent=1, attrs={"network": True}),
+        _line(
+            3,
+            "end",
+            "subprocess",
+            "gh api",
+            span=3,
+            parent=2,
+            dur_ms=45.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        _line(4, "end", "job", "pull_cores._prepare", span=2, dur_ms=50.0, outcome="ok"),
+        _line(
+            5,
+            "end",
+            "job",
+            "outer.refresh",
+            span=1,
+            dur_ms=90.0,
+            outcome="failed",
+            attrs={"error": "RuntimeError: boom after child"},
+        ),
+    )
+
+    net = event_log_views.filter_network(table)
+    roots = _roots(net)["rows"]
+    assert [(r["key"], r["children"], r["outcome"]) for r in roots] == [("1:1", 1, "failed")]
+    children = event_log_views.timeline(
+        net, event_log_views.parse_filter({}), parent="1:1", offset=0, limit=10
+    )["rows"]
+    assert [(r["key"], r["parent"], r["cli"]) for r in children] == [("1:3", "1:1", "gh api user")]
+
+
+def test_graphql_batch_rows_avoid_triple_payload_amplification() -> None:
+    """A7: 40 batched 33 KiB GraphQL spans serialize single-source (~1.0x instead of 3.0x)."""
+
+    from metabrowser.builtin_plugins.github import gh as gh_module
+    from metabrowser.builtin_plugins.github import pull_cores
+
+    batch_args = gh_module.loggable_args(
+        [
+            "api",
+            "graphql",
+            "--hostname",
+            "github.com",
+            "--method",
+            "POST",
+            "--include",
+            "-f",
+            f"query={pull_cores._batch_query(25)}",  # pyright: ignore[reportPrivateUsage]
+            "-f",
+            "owner=octo",
+            "-f",
+            "name=demo",
+            *[item for i in range(25) for item in ("-F", f"p{i}={100 + i}")],
+        ]
+    )
+    raw_lines = [
+        _line(
+            i + 1,
+            "end",
+            "subprocess",
+            "gh api",
+            span=i + 1,
+            dur_ms=40.0,
+            outcome="ok",
+            attrs={"args": batch_args, "host": "api.github.com", "http_status": 200},
+        )
+        for i in range(40)
+    ]
+    raw_bytes = "\n".join(raw_lines).encode()
+    table = event_log_views.build_table(raw_bytes)
+    answer = event_log_views.timeline(
+        table, event_log_views.parse_filter({}), parent=None, offset=0, limit=40
+    )
+    payload_bytes = len(json.dumps(answer).encode())
+    assert payload_bytes < int(len(raw_bytes) * 1.15), (
+        f"payload amplification too high: {payload_bytes} B vs {len(raw_bytes)} B raw"
+    )
+    first_row = answer["rows"][0]
+    assert "command" not in first_row
+    assert "query" not in (first_row.get("params") or {})
+    assert first_row["attrs"]["args"] == batch_args

@@ -20,11 +20,13 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal, TypedDict
 from weakref import WeakKeyDictionary
 
 from metabrowser.builtin_plugins.github import gh_budget, pull_list, pull_list_route
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.contributors import (
     read_commit_attributions_and_profiles,
 )
@@ -680,14 +682,12 @@ def commits_refresh_wanted(
 
 
 def start_commits_refresh(
-    view: PullCommitsView,
-    ask: CommitsRefreshRequest,
-    *,
-    wanted: bool,
-    record: PullRecord | None,
-    known: KnownCommitHead | None,
+    view: PullCommitsView, ask: CommitsRefreshRequest, *, wanted: bool
 ) -> CommitsRefreshStart:
     """Start or join one PR commits refresh job synchronously on the event loop.
+
+    The job decides again whether it is wanted, and lists from the record and the head it
+    then finds (:func:`~.catalog_wait.decide_again`).
 
     No ``await`` sits between checking ``coordinator.running(key)``, enforcing
     :data:`MAX_PULL_JOBS` for *view*'s coordinator, and calling ``coordinator.start(...)``,
@@ -712,6 +712,10 @@ def start_commits_refresh(
 
     async def _job() -> None:
         try:
+            decided = await decide_again(partial(commits_refresh_wanted, view, ask))
+            if decided is None or not decided[0]:
+                return
+            _, record, known = decided
             await refresh_pull_commits(
                 repository,
                 ask.number,

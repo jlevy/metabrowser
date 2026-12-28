@@ -19,7 +19,7 @@ import sys
 import uuid
 from collections.abc import Callable, Generator, Iterator, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -126,7 +126,7 @@ def built_apart(
 
 
 _OWNER = """
-import json, sqlite3, sys
+import fcntl, json, os, sqlite3, sys
 db = sqlite3.connect(sys.argv[1], isolation_level=None)
 assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
 db.execute("PRAGMA wal_autocheckpoint=0")
@@ -134,6 +134,9 @@ db.execute("BEGIN IMMEDIATE")
 for sql, values in json.loads(sys.argv[2]):
     db.execute(sql, values)
 db.execute("COMMIT")
+if sys.argv[3] == "held":
+    # SQLite's PENDING_BYTE (os.h), never closed: closing would drop the owner's locks.
+    fcntl.lockf(os.open(sys.argv[1], os.O_RDWR), fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 0x40000000)
 print("ready", flush=True)
 sys.stdin.readline()
 """
@@ -141,7 +144,10 @@ sys.stdin.readline()
 
 @contextlib.contextmanager
 def owned_by_another_process(
-    database: Path, statements: Sequence[tuple[str, Sequence[object]]]
+    database: Path,
+    statements: Sequence[tuple[str, Sequence[object]]],
+    *,
+    reads_held_off: bool = False,
 ) -> Generator[None]:
     """Another process commits *statements* to *database* and keeps it open, then is killed.
 
@@ -150,10 +156,16 @@ def owned_by_another_process(
     killed, as a server is that was stopped with no chance to close, so the log stays
     with what it wrote and nobody owns it. That is how every server leaves the stores it
     wrote, and a store closed in the test's own process never is.
+
+    With *reads_held_off* it also holds, until it is killed, the lock SQLite takes on
+    its way to writing the database file itself, which no connection of another
+    process begins a read past: each one waits SQLite's own busy timeout, or as long as
+    it was told to.
     """
 
+    held = "held" if reads_held_off else "free"
     owner = subprocess.Popen(
-        [sys.executable, "-c", _OWNER, str(database), json.dumps(statements)],
+        [sys.executable, "-c", _OWNER, str(database), json.dumps(statements), held],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -260,3 +272,29 @@ def snapshot(directory: Path) -> Snapshot:
             content,
         )
     return entries
+
+
+SQLITE_FCHOWN_SKIP: Final = (
+    "SQLite as root sets the owner of every log and index it opens, which moves their status times"
+)
+
+
+def require_no_fchown_by_sqlite() -> None:
+    """Skip the calling test where SQLite itself moves the status time of a log it opens.
+
+    Run as root, SQLite gives every ``-wal`` and ``-shm`` it opens the owner of the
+    database, a connection that only reads among them, so that the database's owner can
+    still open what root created. The owner is usually the one they have, and the call
+    moves their status times all the same, which :func:`snapshot` compares: seen
+    2026-12-26 on SQLite 3.55.0, where ``strace`` shows the ``fchown`` and a read-only
+    connection moved the status time of a log whose bytes and modification time stood.
+    So a test that has this process open a database beside its log, and then holds the
+    directory to an equal snapshot, fails as root on a change that is SQLite's and says
+    nothing about the product. It asks here first, as a test that stages a refusal asks
+    ``tests/mode_denials.py``. CI runs as an ordinary user and runs them, so strict mode
+    fails the skip there (``docs/dev-e2e-testing.md``, "Skips").
+    """
+
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is not None and geteuid() == 0:
+        pytest.skip(SQLITE_FCHOWN_SKIP)

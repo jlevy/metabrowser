@@ -750,6 +750,28 @@ def _invalid_request(message: str, status_code: int = 400) -> JSONResponse:
     return JSONResponse({"error": message, "code": "invalid_request"}, status_code=status_code)
 
 
+# What a list whose catalog could not be read in time says to a reader.
+CATALOG_BUSY_TEXT: Final = (
+    "The data saved for this repository is in use and could not be read. Try again in a moment."
+)
+
+
+def _catalog_busy() -> JSONResponse:
+    """``503 cache_busy`` for a list whose catalog was in use and not read.
+
+    Not an envelope: one that says ``absent`` tells a page the repository was never
+    fetched, and the page then asks GitHub for a list this cache may hold. Core shows
+    a plugin's ``5xx`` as its own answer for a view whose data could not be loaded
+    (``plugin_error``, with this sentence as its ``detail``), which is not an envelope
+    either: the page keeps the rows it has, says the list could not be loaded, asks
+    GitHub nothing, and reads again at its next poll.
+    """
+
+    return JSONResponse(
+        {"error": CATALOG_BUSY_TEXT, "code": "cache_busy"}, status_code=503, headers=_NO_STORE
+    )
+
+
 async def pull_timeline_handler(request: Request) -> Response:
     """``GET /api/plugin/github/pull-timeline?number=<n>[&record_revision=<sha256>]``.
 
@@ -966,7 +988,9 @@ async def pulls_handler(request: Request) -> Response:
     """Catalog window or lightweight search projection — see :mod:`.pull_list_route`.
 
     Both read from the cache alone. A window carries an entity tag so the tab can
-    poll cheaply. Search returns only its lightweight results and catalog status.
+    poll cheaply. Search returns only its lightweight results and catalog status. A
+    window whose catalog was in use and not read is ``503 cache_busy``
+    (:func:`_catalog_busy`).
     """
 
     from metabrowser.builtin_plugins.github.catalog_query import (
@@ -974,6 +998,7 @@ async def pulls_handler(request: Request) -> Response:
         StaleCursorError,
         parse_catalog_query,
     )
+    from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
     from metabrowser.builtin_plugins.github.pull_list_route import (
         ListWindow,
         envelope_etag,
@@ -1003,13 +1028,16 @@ async def pulls_handler(request: Request) -> Response:
     await _resolve(request)
     view = list_view(request.app, window.name)
     try:
-        envelope = await asyncio.to_thread(pull_list_envelope, view, window)
+        with one_wait():
+            envelope = await asyncio.to_thread(pull_list_envelope, view, window)
     except StaleCursorError as exc:
         return JSONResponse(
             {"error": str(exc), "code": "catalog_stale"},
             status_code=409,
             headers=_NO_STORE,
         )
+    except CatalogBusyError:
+        return _catalog_busy()
     if envelope["reason"] != "not_github":
         _warm_page_modules()
     etag = envelope_etag(envelope, window)
@@ -1027,6 +1055,7 @@ async def issues_handler(request: Request) -> Response:
         StaleCursorError,
         parse_catalog_query,
     )
+    from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
     from metabrowser.builtin_plugins.github.issue_catalog import issue_catalog_search
     from metabrowser.builtin_plugins.github.issue_list_route import (
         envelope_etag,
@@ -1047,13 +1076,16 @@ async def issues_handler(request: Request) -> Response:
         return JSONResponse({**matches, "refreshing": view.refreshing}, headers=_NO_STORE)
 
     try:
-        found = await asyncio.to_thread(read_issue_catalog_window, view, query)
+        with one_wait():
+            found = await asyncio.to_thread(read_issue_catalog_window, view, query)
     except StaleCursorError as exc:
         return JSONResponse(
             {"error": str(exc), "code": "catalog_stale"},
             status_code=409,
             headers=_NO_STORE,
         )
+    except CatalogBusyError:
+        return _catalog_busy()
     envelope = issue_list_envelope(view, found, query)
     etag = envelope_etag(envelope, query)
     headers = {**_NO_STORE, "etag": etag}
@@ -1069,6 +1101,11 @@ async def issues_refresh_handler(request: Request) -> JSONResponse:
     from metabrowser.builtin_plugins.github.catalog_query import (
         CatalogFilterQuery,
         CatalogQueryError,
+    )
+    from metabrowser.builtin_plugins.github.catalog_wait import (
+        CatalogBusyError,
+        answer_by,
+        one_wait,
     )
     from metabrowser.builtin_plugins.github.issue_list_route import (
         issue_list_envelope,
@@ -1096,17 +1133,29 @@ async def issues_refresh_handler(request: Request) -> JSONResponse:
             status_code=409,
             headers=_NO_STORE,
         )
-    wanted = await asyncio.to_thread(refresh_wanted, view, ask)
+    # One wait for the answer, as for the pull requests' list, and no job in it.
+    until = answer_by()
+    try:
+        with one_wait(until):
+            wanted = await asyncio.to_thread(refresh_wanted, view, ask)
+    except CatalogBusyError:
+        # As for the pull requests' list: no first read of a list this cache may hold.
+        return _catalog_busy()
     with gh_lanes.serving(ask.lane):
         if wanted == "probe":
             wanted = await probe_issue_list(view)
         window = CatalogFilterQuery(entity="issue", state=ask.name, sort="created", limit=0)
-        found = await asyncio.to_thread(read_issue_catalog_window, view, window)
+        try:
+            with one_wait(until):
+                found = await asyncio.to_thread(read_issue_catalog_window, view, window)
+        except CatalogBusyError:
+            return _catalog_busy()
         with _whose(ask.retry):
             started = start_refresh(view, ask, wanted=wanted)
     after = issue_list_view(request.app)
     if not after.refreshing:
-        found = await asyncio.to_thread(read_issue_catalog_window, after, window)
+        with contextlib.suppress(CatalogBusyError), one_wait(until):
+            found = await asyncio.to_thread(read_issue_catalog_window, after, window)
     envelope = issue_list_envelope(after, found, window)
     answer = {
         "refresh": started,
@@ -1139,9 +1188,17 @@ async def pulls_refresh_handler(request: Request) -> JSONResponse:
     it. The ask reads only the scan's stamp for it, never Git: a look at the mirror's base
     branches, when only a moved one could start a scan, runs as a job of its own after the
     answer, and starts the scan itself.
+
+    A catalog in use that was not read is ``503 cache_busy`` and starts nothing
+    (:func:`_catalog_busy`).
     """
 
     from metabrowser.builtin_plugins.github import gh_lanes
+    from metabrowser.builtin_plugins.github.catalog_wait import (
+        CatalogBusyError,
+        answer_by,
+        one_wait,
+    )
     from metabrowser.builtin_plugins.github.pull_list_route import (
         ListRequestError,
         ListWindow,
@@ -1169,7 +1226,16 @@ async def pulls_refresh_handler(request: Request) -> JSONResponse:
             {"error": "this server serves no GitHub repository", "code": "not_github"},
             status_code=409,
         )
-    wanted = await asyncio.to_thread(refresh_wanted, view, ask)
+    # Every read of the list for this answer is in one wait, which begins here. Nothing
+    # else is: a job started in it would end with it.
+    until = answer_by()
+    try:
+        with one_wait(until):
+            wanted = await asyncio.to_thread(refresh_wanted, view, ask)
+    except CatalogBusyError:
+        # Nothing is known of what is saved, so no job is started: one that took the
+        # catalog for none would ask GitHub for a list this cache may hold.
+        return _catalog_busy()
     # The Pulls tab asks for the list it shows; a pull request page names the ``attended``
     # lane, for the list behind it. The probe, the catalog's job, and the scan copy it.
     with gh_lanes.serving(ask.lane):
@@ -1180,7 +1246,11 @@ async def pulls_refresh_handler(request: Request) -> JSONResponse:
         # Read before the start, as the file list's refresh does: a job with no gh to run
         # writes its stamp at once, and an answer read after the start would race that write.
         window = ListWindow(ask.name, limit=0)
-        found = await asyncio.to_thread(read_catalog_window, view, window)
+        try:
+            with one_wait(until):
+                found = await asyncio.to_thread(read_catalog_window, view, window)
+        except CatalogBusyError:
+            return _catalog_busy()
         with _whose(ask.retry):
             started = start_refresh(view, ask, wanted=wanted)
     # Nothing is awaited from the start to here, so a job this request started has done
@@ -1189,15 +1259,25 @@ async def pulls_refresh_handler(request: Request) -> JSONResponse:
     if not after.refreshing:
         # No job runs, but one may have ended during that read: read again, after
         # refreshing, so an answer that says nothing is refreshing shows how it ended.
-        found = await asyncio.to_thread(read_catalog_window, after, window)
+        # A catalog in use by now leaves the answer as it was read before the start.
+        with contextlib.suppress(CatalogBusyError), one_wait(until):
+            found = await asyncio.to_thread(read_catalog_window, after, window)
     envelope = list_envelope(after, found, window)
     from metabrowser.builtin_plugins.github.pull_route import pull_host
-    from metabrowser.builtin_plugins.github.pull_status_scan import ask_status_scan, scan_ended_at
+    from metabrowser.builtin_plugins.github.pull_status_scan import (
+        ask_status_scan,
+        scan_ended_at,
+        status_scan,
+    )
 
     host = pull_host(request.app)
     # The catalog as this ask read it before the list's start: a first read the job just
     # started is not yet one the scan may follow.
     listed = found.listed if found is not None else None
+    # Read before the start, as ``read_catalog_window`` above does: a status scan started
+    # by ``ask_status_scan`` would otherwise finish while yielded on a worker thread and
+    # race its own stamp into ``status_scan_at`` on the ``202`` response.
+    status_scan_at = await scan_ended_at(view.repository, view.coordinator, until=until)
     with gh_lanes.serving(ask.lane):
         scan = await ask_status_scan(
             view.repository,
@@ -1206,13 +1286,20 @@ async def pulls_refresh_handler(request: Request) -> JSONResponse:
             git_dir=host.pulls.git_dir if host is not None else None,
             retry=ask.retry,
             changed=wanted == "changed",
+            until=until,
         )
+    if scan == "not_due":
+        # No scan was started or joined; pick up any scan this process finished while
+        # ``ask_status_scan`` awaited its read, without yielding to ``_look_job``.
+        remembered = status_scan(view.coordinator, view.repository.source).latest(None)
+        if remembered is not None and (status_scan_at is None or remembered.at > status_scan_at):
+            status_scan_at = remembered.at
     answer = {
         "refresh": started,
         "pulls": dict(envelope),
         "status_route": status_route(ask.name),
         "status_scan": scan,
-        "status_scan_at": await scan_ended_at(view.repository, view.coordinator),
+        "status_scan_at": status_scan_at,
     }
     return JSONResponse(answer, status_code=200 if started == "not_due" else 202, headers=_NO_STORE)
 
@@ -2045,21 +2132,34 @@ async def releases_refresh_handler(request: Request) -> Response:
     )
 
 
+# What a clear that waited its time for a use of the saved data says to a reader.
+CLEAR_BUSY_TEXT: Final = (
+    "The data saved for this repository is in use, so none of it was cleared. "
+    "Try again in a moment."
+)
+
+
 async def cache_clear_handler(request: Request) -> JSONResponse:
     """``POST /api/plugin/github/cache-clear`` — discard the served repository's GitHub cache.
 
     The body is an empty JSON object. Everything this build of the plugin keeps for the
-    repository goes, under the lock its writers take (:func:`.pull_record.clear_pulls`),
-    and is fetched again when it is next wanted: ``cleared`` counts the files removed.
+    repository goes (:func:`.pull_record.clear_pulls`) and is fetched again when it is
+    next wanted: ``cleared`` counts the files removed.
     What another version keeps is in a store of its own, which stays and is not brought
-    back into this one. The repository's source and Git store stay. A cache that refuses
-    answers ``409`` with ``cache_unwritable`` and why. The failures that name this route
-    say what to paste.
+    back into this one. The repository's source and Git store stay.
+
+    Every refusal is a ``409``. Core answers a plugin's ``5xx`` with a ``200`` of its own
+    (``plugin_error``), which a page would take for a clear that was made. A clear that
+    waited its time for a use of the data to end, this process's or that of whoever
+    holds the store's lock, removed nothing and says ``cache_busy``: the same request
+    again is the remedy. A cache that refuses says ``cache_unwritable`` and why. The
+    failures that name this route say what to paste.
     """
 
     from metabrowser.builtin_plugins.github.gh_lists import cache_failure_reason
     from metabrowser.builtin_plugins.github.pull_list_route import served_repository
     from metabrowser.builtin_plugins.github.pull_record import clear_pulls
+    from metabrowser.cache.local_sqlite import DirLockTimeoutError, PoolCloseTimeoutError
     from metabrowser.cache.locks import run_lock_section
     from metabrowser.home import PrivateStorageError
 
@@ -2077,6 +2177,10 @@ async def cache_clear_handler(request: Request) -> JSONResponse:
         )
     try:
         cleared = await run_lock_section(partial(clear_pulls, repository.home, repository.slug))
+    except (DirLockTimeoutError, PoolCloseTimeoutError):
+        return JSONResponse(
+            {"error": CLEAR_BUSY_TEXT, "code": "cache_busy"}, status_code=409, headers=_NO_STORE
+        )
     except (PrivateStorageError, OSError) as exc:
         name = repository.source.removeprefix("https://github.com/")
         return JSONResponse(
@@ -2088,9 +2192,6 @@ async def cache_clear_handler(request: Request) -> JSONResponse:
             status_code=409,
             headers=_NO_STORE,
         )
-    from metabrowser.builtin_plugins.github import pull_timeline
-
-    pull_timeline.clear_states(str(repository.home), repository.slug)
     return JSONResponse({"cleared": cleared, "source": repository.source}, headers=_NO_STORE)
 
 
@@ -2560,11 +2661,11 @@ async def pull_commits_refresh_handler(request: Request) -> JSONResponse:
             status_code=409,
             headers=_NO_STORE,
         )
-    wanted, record, known = await asyncio.to_thread(commits_refresh_wanted, view, ask)
+    wanted, _record, _known = await asyncio.to_thread(commits_refresh_wanted, view, ask)
     # Read before the start so a fast local-Git job does not race this response read.
     envelope, _stamp = await pull_commits_answer(view)
     with _whose(ask.retry):
-        started = start_commits_refresh(view, ask, wanted=wanted, record=record, known=known)
+        started = start_commits_refresh(view, ask, wanted=wanted)
     after = pull_commits_view(request.app, ask.number)
     if not after.refreshing:
         envelope, _stamp = await pull_commits_answer(after)

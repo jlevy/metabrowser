@@ -155,7 +155,8 @@ MAX_JOBS: Final = 40
 MAX_REPEATS: Final = 20
 # Decimal places a share keeps.
 _SHARE_DIGITS: Final = 3
-# The header a conditional call sends, as gh.loggable_args keeps it: its name, and no value.
+# The header a conditional call sends, matched by header-name prefix (non-secret ETag
+# values are preserved by gh.loggable_args).
 _CONDITIONAL_ARG: Final = "if-none-match:"
 # The options of ``gh api`` that take a value, so the path is the first word that is neither
 # one of them nor its value (gh.gh_api and gh.gh_graphql).

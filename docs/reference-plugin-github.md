@@ -606,6 +606,11 @@ echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/owner
 In a checkout, omit `-C` (it defaults to `.`) instead, since the address would clone the
 repository. The cache-related failures below name this command.
 
+The command waits for a read or a refresh still using that data, and for another
+Metabrowser that holds the store’s lock.
+Where that does not end in time it clears nothing and answers `cache_busy`; run it
+again.
+
 The command clears what the running version of Metabrowser saved.
 Versions that save this data in different shapes keep it apart, each in a store of its
 own inside the cache, so installing another version neither changes nor clears what this
@@ -646,7 +651,7 @@ account’s scopes.
 | `lender_missing` | The checkout this clone borrows from has moved, gone, or can no longer lend | Run the command again with `--checkout <new path>` |
 | `account_changed`, `head_mismatch` | The `gh` account changed, or the pull request kept moving, during the read | **Retry** |
 | `fetch_failed`, `git_failed` | Git failed | **Retry**; for a clone, `--log-level debug` shows Git’s own message |
-| `cache_unwritable` | The cache refused the write | Fix what the message names, or clear the repository’s cache |
+| `cache_unwritable` | The cache refused the write, or the saved data stayed in use while the write waited | A message that ends “Retry in a moment” means the saved data was in use: **Retry**, and do not clear the cache, which would throw away what is saved. Otherwise fix what the message names, or clear the repository’s cache |
 | `newer_cache`, `unknown_cache` | The cache’s layout is a newer Metabrowser’s, or what this version saved for the repository cannot be verified | Upgrade for a newer layout; otherwise clear the repository’s cache |
 
 A pull request’s conversation can stand while its **Changes** cannot.

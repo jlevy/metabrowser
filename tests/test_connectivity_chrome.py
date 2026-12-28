@@ -5,8 +5,9 @@ Serves two isolated live ``metab`` instances in parallel — a local Git checkou
 ``METABROWSER_EVENT_LOG=1`` writing into private per-test state directories — and drives
 one headless Chrome page via ``tests/dom/connectivity-chrome.mjs`` across three scenarios:
 
-1. Header Cloud Status control geometry & ordering (``#nav-network-btn`` ->
-   ``#nav-refresh`` -> ``#settings-control``), calm 12-bar completed-history header
+1. Header control geometry & ordering (left group ``#header-home`` -> ``#root-details``
+   -> ``#settings-control``; right-aligned group ``#nav-refresh`` -> ``#nav-network-btn``),
+   calm 12-bar completed-history header
    thumbnail (no live bar, no divider, zero height transitions) placed left of the
    sculpted 3-puff cumulus status-colored Cloud icon (zero ``.nav-network-state-dot``),
    stacked OKLCH segments, pointer-only hover tooltip (``MetabrowserTooltip.show``)
@@ -17,8 +18,8 @@ one headless Chrome page via ``tests/dom/connectivity-chrome.mjs`` across three 
    clamping (210 px), status badge + ``Work offline`` paired cleanly at the top (no
    redundant ``Check now`` button), ``Timeline`` first tab, full-width 24-bar meter (5 s
    default buckets: 23 gliding history bars + 1 unboxed regular live bar separated by a
-   clean gap), 3-swatch legend with a fixed-width active/idle pill below the bars,
-   explicit ``2m`` totals on the left + colored ``↓``/``↑`` 10 s live speed on the right,
+   clean gap), 4-swatch legend with a fixed-width active/idle pill below the bars,
+   explicit ``2m`` totals on the left + colored ``↑``/``↓`` 10 s live speed on the right,
    warm-amber offline color shift, internal body scrolling without clipping, lazy-loaded
    embedded ``event-log`` minibrowser streaming live events in place across ``Timeline``,
    ``Errors``, ``By kind``, and ``Latency`` against live ``/api/event-log/view/*`` routes

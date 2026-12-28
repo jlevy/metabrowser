@@ -216,7 +216,7 @@
    800 cells, 790 of them Python's, holding the Python entry for 2.5 s, two
    runs each at a load average near 30 (2026-11-18). With only the pointer's
    cell shimmering: 16 composited layers, 3 shimmer animations (the two
-   Python segments and the entry's dot), the display drawing 87 to 90 frames
+   Python segments and the entry's swatch), the display drawing 87 to 90 frames
    in 25 ms, and a page frame interval of 16.7 ms at the 95th percentile.
    With every family cell shimmering, as this rule once let it: 1,629 layers,
    793 animations, 35 to 41 frames in 570 to 650 ms, and 66.7 ms.

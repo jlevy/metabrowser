@@ -3038,7 +3038,11 @@ def test_count_summaries_bold_their_numbers_through_one_token() -> None:
         "static/app.js": "window.MetabrowserFormatters.countPartsNodes(document, parts)",
         "static/git-panel.js": "window.MetabrowserFormatters.countPartsNodes(document, [",
         "builtin_plugins/diff/diff-view.js": "words.append(...paint(parts));",
-        "builtin_plugins/github/pulls-panel.js": "mb.countPartsNodes(summary.total)",
+        "builtin_plugins/github/github-list-chrome.js": "mb.countPartsNodes(",
+        "builtin_plugins/github/pulls-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/issues-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/pulls-page.js": "renderListHeaderLine(",
+        "builtin_plugins/github/issues-page.js": "renderListHeaderLine(",
         "builtin_plugins/github/pull-page.js": "mb.countPartsNodes(counted)",
     }
     for path, painted in painters.items():
@@ -4965,6 +4969,7 @@ _STATUS_FILL_TOKENS = (
     "--status-success",
     "--status-warning",
     "--status-warning-strong",
+    "--status-running",
     "--status-error",
     "--status-error-strong",
     "--status-info",
@@ -5182,6 +5187,230 @@ def test_buttons_share_the_button_radius_token() -> None:
     )
     shell = dict(_rules_of(STATIC / "styles.css"))
     assert shell[".btn"]["border-radius"] == "var(--radius-button)"
+
+
+_SWATCH_SELECTOR = re.compile(r"\.[\w-]*swatch[\w-]*\b", re.IGNORECASE)
+_LEGEND_OR_SERIES_SELECTOR = re.compile(r"\.[\w-]*(?:swatch|legend|series)[\w-]*\b", re.IGNORECASE)
+_CIRCULAR_RADIUS = re.compile(r"(?:var\(--radius-(?:circle|pill)\)|50%|100%|999+px)", re.IGNORECASE)
+_FORCED_COLORS_MEDIA = re.compile(r"@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{")
+
+
+def _parse_px_radius(value: str) -> float | None:
+    if value == "0":
+        return 0.0
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)px", value)
+    return float(match.group(1)) if match else None
+
+
+def _resolve_radius_token(
+    value: str,
+    tokens: dict[str, str],
+    *,
+    start_token: str | None = None,
+) -> str | None:
+    """Follow `var(--...)` aliases for a radius declaration; return None if cyclic or unknown."""
+
+    seen: set[str] = {start_token} if start_token is not None else set()
+    current = value.strip()
+    while (alias := re.fullmatch(r"var\((--[\w-]+)\)", current)) is not None:
+        target = alias[1]
+        if target in seen or target not in tokens:
+            return None
+        seen.add(target)
+        current = tokens[target].strip()
+    return current
+
+
+def _swatch_subject(selector: str) -> str:
+    """Return the subject compound of *selector* without `:has(...)`/`:not(...)` predicates.
+
+    Matches rules only by what the selector actually targets, so descendant rules under a
+    legend container (e.g., `.network-status-meter-legend .network-status-inflight`) or
+    `:has(.file-type-summary-legend)` conditions on a sibling/parent do not falsely match
+    the legend or swatch class. Branches inside `:is(...)` / `:where(...)` are reduced to
+    their own subject compounds.
+    """
+
+    compounds = _compounds(selector)
+    subject = compounds[-1] if compounds else selector.strip()
+    out: list[str] = []
+    index = 0
+    length = len(subject)
+    while index < length:
+        matched_pseudo = False
+        for pseudo in (":has(", ":not(", ":is(", ":where("):
+            if subject.startswith(pseudo, index):
+                start = index + len(pseudo)
+                depth = 1
+                pos = start
+                while pos < length and depth > 0:
+                    if subject[pos] == "(":
+                        depth += 1
+                    elif subject[pos] == ")":
+                        depth -= 1
+                    pos += 1
+                inner = subject[start : pos - 1]
+                if pseudo in (":is(", ":where("):
+                    branch_subjects = [
+                        _swatch_subject(part.strip())
+                        for part in _split_top(inner, ",")
+                        if part.strip()
+                    ]
+                    out.append(f"{pseudo}{', '.join(branch_subjects)})")
+                index = pos
+                matched_pseudo = True
+                break
+        if not matched_pseudo:
+            out.append(subject[index])
+            index += 1
+    return "".join(out)
+
+
+def _forced_colors_rules(path: Path) -> list[tuple[str, dict[str, str]]]:
+    """Every `(selector, declarations)` inside `@media (forced-colors: active)` blocks of *path*."""
+
+    css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    found: list[tuple[str, dict[str, str]]] = []
+    for match in _FORCED_COLORS_MEDIA.finditer(css):
+        start = match.end()
+        depth = 1
+        pos = start
+        while pos < len(css) and depth > 0:
+            if css[pos] == "{":
+                depth += 1
+            elif css[pos] == "}":
+                depth -= 1
+            pos += 1
+        block = css[start : pos - 1]
+        for selectors, body in _style_rules(block):
+            decls = dict(_declarations(body))
+            for sel in _split_top(selectors, ","):
+                found.append((sel.strip(), decls))
+    return found
+
+
+def test_color_swatches_are_square_through_one_radius_token() -> None:
+    """Data-series, chart, and legend color swatches are square via `--swatch-radius`.
+
+    Every swatch rule across host and built-in plugin stylesheets consumes
+    `var(--swatch-radius)` (with hover/sheen pseudo-elements inheriting it), never
+    `var(--radius-circle)` or `50%`, `--swatch-radius` resolves to a crisp square corner
+    radius (`0` or <= 2px) across all themes and overrides, and every swatch family keeps
+    `CanvasText` visibility under `@media (forced-colors: active)`. Runtime square Chart.js
+    legend boxes are pinned in `tests/dom/chart-theme-behavior.js`
+    (docs/design-system.md, "Color Swatches").
+    """
+
+    root = _root_rule(STATIC / "styles.css")
+    assert "--swatch-radius" in root, "--swatch-radius must be defined on :root"
+    assert "--swatch-size" in root, "--swatch-size must be defined on :root"
+
+    themes = _theme_tokens()
+    for theme_name, theme_tokens in themes.items():
+        value = theme_tokens.get("--swatch-radius", "")
+        assert not _CIRCULAR_RADIUS.search(value), (
+            f"--swatch-radius in {theme_name} must not alias a circle or pill: {value!r}"
+        )
+        resolved = _resolve_radius_token(value, theme_tokens, start_token="--swatch-radius")
+        resolved_px = _parse_px_radius(resolved) if resolved is not None else None
+        assert resolved_px is not None and 0.0 <= resolved_px <= 2.0, (
+            f"--swatch-radius in {theme_name} must resolve to a crisp square radius (0..2px), "
+            f"got {resolved!r}"
+        )
+
+    swatch_boxes: list[tuple[Path, str]] = []
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            if "--swatch-radius" in declarations:
+                raw_radius = declarations["--swatch-radius"]
+                if _CIRCULAR_RADIUS.search(raw_radius):
+                    problems.append(
+                        f"{name} {selector}: --swatch-radius override must not be circular: "
+                        f"{raw_radius!r}"
+                    )
+                else:
+                    for theme_name, theme_tokens in themes.items():
+                        scoped_tokens = {**theme_tokens, **declarations}
+                        resolved = _resolve_radius_token(
+                            raw_radius, scoped_tokens, start_token="--swatch-radius"
+                        )
+                        px = _parse_px_radius(resolved) if resolved is not None else None
+                        if px is None or not (0.0 <= px <= 2.0):
+                            problems.append(
+                                f"{name} {selector}: --swatch-radius override in {theme_name} "
+                                f"must resolve to 0..2px, got {raw_radius!r} -> {resolved!r}"
+                            )
+                            break
+
+            subject = _swatch_subject(selector)
+            radius = declarations.get("border-radius")
+            if (
+                radius is not None
+                and _LEGEND_OR_SERIES_SELECTOR.search(subject)
+                and _CIRCULAR_RADIUS.search(radius)
+            ):
+                problems.append(f"{name} {selector}: circular border-radius {radius!r}")
+            if not _SWATCH_SELECTOR.search(subject):
+                continue
+            is_pseudo = "::" in subject
+            defines_box = (
+                ("width" in declarations or "inline-size" in declarations)
+                and ("height" in declarations or "block-size" in declarations)
+                and not is_pseudo
+            )
+            if defines_box:
+                swatch_boxes.append((sheet, subject))
+                if radius != "var(--swatch-radius)":
+                    problems.append(
+                        f"{name} {selector}: swatch box must set "
+                        f"border-radius: var(--swatch-radius), got {radius!r}"
+                    )
+            elif radius is not None:
+                allowed = (
+                    {"var(--swatch-radius)", "inherit"} if is_pseudo else {"var(--swatch-radius)"}
+                )
+                if radius not in allowed:
+                    problems.append(
+                        f"{name} {selector}: swatch border-radius must be one of "
+                        f"{sorted(allowed)}, got {radius!r}"
+                    )
+
+    for sheet, box_subject in swatch_boxes:
+        fc_rules = _forced_colors_rules(sheet)
+        has_forced_visibility = any(
+            box_subject in _swatch_subject(fc_sel)
+            and any(
+                "canvastext" in fc_decls.get(prop, "").lower()
+                for prop in ("background", "background-color", "border", "border-color")
+            )
+            for fc_sel, fc_decls in fc_rules
+        )
+        if not has_forced_visibility:
+            problems.append(
+                f"{_sheet_name(sheet)} {box_subject}: swatch must set CanvasText in "
+                "@media (forced-colors: active) so it stays visible against Canvas"
+            )
+
+    assert not problems, "\n".join(problems)
+    assert {sel for _, sel in swatch_boxes} >= {
+        ".network-status-swatch",
+        ".pulse-commit-swatch",
+        ".file-type-summary-legend-swatch",
+    }
+
+    # Chart.js canvas legends never switch to circular point-style dots; runtime square
+    # dimensions (boxWidth > 0, boxWidth === boxHeight, usePointStyle !== true) are pinned
+    # against the live config object in tests/dom/chart-theme-behavior.js.
+    charts_js = (STATIC / "charts.js").read_text(encoding="utf-8")
+    assert not re.search(r"\busePointStyle\s*:\s*true\b", charts_js)
+
+    # The design system documents the square swatch contract and circular exceptions.
+    doc = (REPO_ROOT / "docs" / "design-system.md").read_text(encoding="utf-8")
+    assert "### Color Swatches" in doc
+    section = doc.split("### Color Swatches", 1)[1].split("\n### ", 1)[0]
+    assert "--swatch-radius" in section and "--radius-circle" in section
 
 
 _FIELD_CONSUMERS = (".menu-select", ".menu-number", ".source-ref-selector-filter")
@@ -5958,7 +6187,7 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     )
     assert "nav-toolbar-row" in issues_panel
     assert "controls.groupHtml" in issues_panel
-    assert "mb.countPartsNodes" in issues_panel
+    assert "renderListNavTotalLine" in issues_panel
 
     # Static GitHub pills must use compact chrome tokens without duplicate declarations.
     github_css = github_dir / "styles.css"
@@ -6068,3 +6297,508 @@ def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
     )
     assert "companion-rail-heading" in rail_js
     assert "github-rail-heading" not in rail_js
+
+
+def test_frameless_chrome_triggers_share_one_hover_border_contract() -> None:
+    """Every frameless chrome trigger (icon buttons, nav Home trigger, eyebrow folder crumbs,
+    object-list disclosures, and table column/chip triggers) shares `.icon-btn`'s resting
+    border and surfaced hover/focus-visible/open-popup tokens, keeps forced-colors hover
+    distinct from rest, and no `.icon-btn` use-site class clobbers its border or radius."""
+
+    styles_path = STATIC / "styles.css"
+    styles_text = styles_path.read_text(encoding="utf-8")
+    root = _root_rule(styles_path)
+    shell_rules = _rules_of(styles_path)
+    table_css = REPO_ROOT / BUILTIN_PLUGINS / "table" / "styles.css"
+
+    # Strip `:not(...)` and `:has(...)` arguments before matching target tokens so negated
+    # or contextual classes (e.g. `:not(.nav-collapse-toggle)`) never count as targets.
+    def _strip_nested(selector: str, names: tuple[str, ...]) -> str:
+        out = selector
+        for name in names:
+            pattern = re.compile(rf":{name}\((?:[^()]|\([^()]*\))*\)")
+            while True:
+                replaced = pattern.sub("", out)
+                if replaced == out:
+                    break
+                out = replaced
+        return out
+
+    def _has_class_token(text: str, class_name: str) -> bool:
+        return bool(
+            re.search(rf"(?:^|[^a-zA-Z0-9_-])\.{re.escape(class_name)}(?![a-zA-Z0-9_-])", text)
+        )
+
+    def _subject_of(selector: str) -> str:
+        return _compounds(selector)[-1]
+
+    _state_markers = (
+        ":hover",
+        ":focus-visible",
+        ":focus",
+        ":active",
+        ":disabled",
+        "aria-disabled",
+        "aria-expanded",
+        "[hidden",
+    )
+
+    def _decls_for(sheet: Path, class_name: str, state: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for sel, decls in _rules_of(sheet):
+            subject = _strip_nested(_subject_of(sel), ("not", "has"))
+            if not _has_class_token(subject, class_name):
+                continue
+            stripped_sel = _strip_nested(sel, ("not", "has"))
+            is_disabled = ":disabled" in stripped_sel or "aria-disabled" in stripped_sel
+            if state == "rest":
+                if any(marker in stripped_sel for marker in _state_markers):
+                    continue
+                if len(_compounds(sel)) > 1:
+                    continue
+            elif state == "hover":
+                if is_disabled or ":hover" not in subject:
+                    continue
+            elif state == "focus-visible":
+                if is_disabled or ":focus-visible" not in subject:
+                    continue
+            elif state == "open":
+                if is_disabled or 'aria-expanded="true"' not in stripped_sel:
+                    continue
+            out.update(decls)
+        return out
+
+    # Canonical contract read from `.icon-btn` itself (single source of truth).
+    icon_rest = _decls_for(styles_path, "icon-btn", "rest")
+    icon_hover = _decls_for(styles_path, "icon-btn", "hover")
+    icon_focus = _decls_for(styles_path, "icon-btn", "focus-visible")
+    icon_open = _decls_for(styles_path, "icon-btn", "open")
+
+    rest_border = icon_rest.get("border", "")
+    rest_radius = icon_rest.get("border-radius", "")
+    surfaced_bg = icon_hover.get("background", "")
+    surfaced_border = icon_hover.get("border-color", "")
+
+    assert "solid" in rest_border and "var(--" in rest_border, (
+        f".icon-btn must reserve a tokenized resting border: {rest_border!r}"
+    )
+    assert surfaced_bg.startswith("var(--") and surfaced_border.startswith("var(--"), (
+        f".icon-btn:hover must raise tokenized background and border-color: {icon_hover}"
+    )
+    for token in re.findall(
+        r"var\((--[a-z0-9-]+)\)", f"{rest_border} {rest_radius} {surfaced_bg} {surfaced_border}"
+    ):
+        assert token in root, f"shared chrome trigger token {token} missing from :root"
+
+    # `.icon-btn` itself must surface identically on :hover, :focus-visible, and open popups,
+    # while keeping `.nav-collapse-toggle` unframed at rest despite `aria-expanded="true"`.
+    for state_name, decls in (("focus-visible", icon_focus), ("open", icon_open)):
+        assert decls.get("background") == surfaced_bg, (
+            f".icon-btn ({state_name}) diverged from hover background: {decls}"
+        )
+        assert decls.get("border-color") == surfaced_border, (
+            f".icon-btn ({state_name}) diverged from hover border-color: {decls}"
+        )
+    nav_collapse_el = _El("icon-btn nav-collapse-toggle")
+    for sel, _decls in shell_rules:
+        if 'aria-expanded="true"' in sel and _has_class_token(_subject_of(sel), "icon-btn"):
+            assert not _matches_complex(sel, nav_collapse_el), (
+                f"{sel} must exclude .nav-collapse-toggle so its resting expanded state stays unframed"
+            )
+
+    # Every other frameless chrome trigger (core + table plugin) must share `.icon-btn`'s
+    # resting border and surfaced tokens across :hover, :focus-visible, and open-popup states.
+    triggers: list[tuple[Path, str, bool, bool]] = [
+        # (sheet, class_name, shares_radius, has_open_popup_state)
+        (styles_path, "header-path", True, False),
+        (styles_path, "folder-crumb", True, False),
+        (styles_path, "mb-object-disclosure", True, False),
+        (table_css, "table-chip-remove", False, False),
+        (table_css, "table-head-menu", True, True),
+    ]
+    for sheet, cls, shares_radius, has_open in triggers:
+        rest = _decls_for(sheet, cls, "rest")
+        assert rest.get("border") == rest_border, (
+            f"{_sheet_name(sheet)} .{cls} resting border {rest.get('border')!r} != .icon-btn {rest_border!r}"
+        )
+        if shares_radius:
+            assert rest.get("border-radius") == rest_radius, (
+                f"{_sheet_name(sheet)} .{cls} border-radius {rest.get('border-radius')!r} != .icon-btn {rest_radius!r}"
+            )
+        states = ("hover", "focus-visible", "open") if has_open else ("hover", "focus-visible")
+        for state in states:
+            decls = _decls_for(sheet, cls, state)
+            assert decls.get("background") == surfaced_bg, (
+                f"{_sheet_name(sheet)} .{cls} ({state}) missing shared hover background {surfaced_bg!r}: {decls}"
+            )
+            assert decls.get("border-color") == surfaced_border, (
+                f"{_sheet_name(sheet)} .{cls} ({state}) missing shared hover border-color {surfaced_border!r}: {decls}"
+            )
+
+    # Settings gear wrapper surfaces `.settings-btn` with the same tokens when open.
+    settings_open = _decls_for(styles_path, "settings-btn", "open")
+    assert settings_open.get("background") == surfaced_bg, (
+        f".settings-btn (open) missing shared hover background {surfaced_bg!r}: {settings_open}"
+    )
+    assert settings_open.get("border-color") == surfaced_border, (
+        f".settings-btn (open) missing shared hover border-color {surfaced_border!r}: {settings_open}"
+    )
+
+    # Forced-colors mode must keep surfaced borders visibly distinct from rest via system colors.
+    fc_blocks = re.findall(
+        r"@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}",
+        styles_text,
+        flags=re.S,
+    )
+    fc_root: dict[str, str] = {}
+    for block in fc_blocks:
+        for sel_list, body in _style_rules(block):
+            if any(sel.strip() == ":root" for sel in _split_top(sel_list, ",")):
+                fc_root.update(_declarations(body))
+    hover_border_var = re.search(r"var\((--[a-z0-9-]+)\)", surfaced_border)
+    rest_border_var = re.search(r"solid\s+var\((--[a-z0-9-]+)\)", rest_border)
+    assert hover_border_var is not None and rest_border_var is not None
+    fc_hover = fc_root.get(hover_border_var.group(1), "")
+    fc_rest = fc_root.get(rest_border_var.group(1), "")
+    assert fc_hover == "Highlight", (
+        f"@media (forced-colors: active) must set {hover_border_var.group(1)} to Highlight: {fc_root}"
+    )
+    assert fc_rest and fc_rest != fc_hover, (
+        f"@media (forced-colors: active) must keep {rest_border_var.group(1)} distinct from {fc_hover}: {fc_root}"
+    )
+
+    # No separate open-state overrides on header icon triggers that should inherit `.icon-btn`.
+    for sel, decls in shell_rules:
+        if 'aria-expanded="true"' in sel and any(
+            _has_class_token(_subject_of(sel), name)
+            for name in ("root-details-trigger", "nav-network-btn", "source-ref-selector-toggle")
+        ):
+            raise AssertionError(
+                f"{sel} must inherit the unified .icon-btn open-state border rule instead of "
+                f"declaring a separate override: {decls}"
+            )
+
+    # Hardened mechanism guard: extract every real `.icon-btn` use-site class across all
+    # browser sources (comments stripped, any class order, plus `toggleHtml({icon, className})`),
+    # and verify no stylesheet rule targeting any of them clears border or forks radius.
+    quoted_str = re.compile(r"""(["'`])([^"'`\n]*)\1""")
+    class_ident = re.compile(r"^[a-z][a-z0-9_-]*$")
+    toggle_call = re.compile(r"\btoggleHtml\s*\(\s*\{((?:\{[^{}]*\}|[^{}])*)\}", flags=re.S)
+    icon_btn_use_sites: set[str] = set()
+    for src in _browser_sources():
+        raw = src.read_text(encoding="utf-8")
+        if src.suffix == ".py":
+            cleaned = re.sub(r"^\s*#.*$", "", raw, flags=re.M)
+        else:
+            cleaned = _strip_js_comments(raw)
+        for match in quoted_str.finditer(cleaned):
+            tokens = match.group(2).split()
+            if "icon-btn" in tokens and all(class_ident.fullmatch(tok) for tok in tokens):
+                for tok in tokens:
+                    if tok != "icon-btn" and not tok.startswith("icon-btn-"):
+                        icon_btn_use_sites.add(tok)
+        for match in toggle_call.finditer(cleaned):
+            body = match.group(1)
+            if re.search(r"\bicon\s*:", body):
+                cls_match = re.search(r"""\bclassName\s*:\s*(["'])([^"']+)\1""", body)
+                if cls_match:
+                    for tok in cls_match.group(2).split():
+                        if (
+                            class_ident.fullmatch(tok)
+                            and tok != "icon-btn"
+                            and not tok.startswith("icon-btn-")
+                        ):
+                            icon_btn_use_sites.add(tok)
+
+    # Sanity guard on the scanner itself: must catch class-before-icon-btn and toggleHtml sites.
+    assert {
+        "filter-drawer-toggle",
+        "diff-file-copy",
+        "github-list-search-clear",
+        "table-ch-probe",
+    } <= icon_btn_use_sites, (
+        f".icon-btn use-site scanner missed expected sites: {sorted(icon_btn_use_sites)}"
+    )
+
+    border_props = {
+        "border",
+        "border-top",
+        "border-right",
+        "border-bottom",
+        "border-left",
+        "border-inline",
+        "border-block",
+    }
+
+    def _clears_border(decls: dict[str, str]) -> str | None:
+        for prop in border_props:
+            val = decls.get(prop)
+            if val is not None:
+                first = val.strip().split()[0].lower() if val.strip() else ""
+                if first in {"0", "0px", "none"}:
+                    return f"{prop}: {val}"
+        width = decls.get("border-width")
+        if width is not None and width.strip().lower() in {"0", "0px"}:
+            return f"border-width: {width}"
+        style = decls.get("border-style")
+        if style is not None and style.strip().lower() == "none":
+            return f"border-style: {style}"
+        return None
+
+    allowed_radii = {None, rest_radius, "var(--radius-chrome)"}
+    for sheet in _stylesheets():
+        for sel, decls in _rules_of(sheet):
+            subject = _strip_nested(_subject_of(sel), ("not", "has"))
+            matched = [cls for cls in icon_btn_use_sites if _has_class_token(subject, cls)]
+            if not matched:
+                continue
+            cleared = _clears_border(decls)
+            assert cleared is None, (
+                f"{_sheet_name(sheet)} {sel} (targeting .icon-btn use site {matched}) "
+                f"clobbers .icon-btn's hover border with {cleared!r}"
+            )
+            radius = decls.get("border-radius")
+            assert radius in allowed_radii, (
+                f"{_sheet_name(sheet)} {sel} (targeting .icon-btn use site {matched}) "
+                f"forks .icon-btn's corner radius with {radius!r}"
+            )
+
+
+def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> None:
+    """Static status displays in `#network-status-panel` and `event_log` stay square
+    (`--radius-chrome` -> `0`, never `--radius-pill`), and `.network-status-badge` reserves
+    a fixed slot width via `.file-header-badge-slot` + `.file-header-badge-sizer` so
+    clicking Work offline never shifts adjacent controls (`mb-8ywo`, `mb-p210`).
+    """
+    styles_path = STATIC / "styles.css"
+    event_log_css_path = REPO_ROOT / BUILTIN_PLUGINS / "event_log" / "styles.css"
+    health_js = (STATIC / "health-status.js").read_text(encoding="utf-8")
+
+    root_tokens: dict[str, str] = {}
+    for selector, decls in _rules_of(styles_path):
+        if selector == ":root":
+            root_tokens.update(decls)
+    assert root_tokens.get("--radius-chrome") == "0"
+
+    shell_rules = dict(_rules_of(styles_path))
+    for selector in (".network-status-inflight", ".network-status-badge"):
+        decls = shell_rules[selector]
+        assert decls.get("border-radius") == "var(--radius-chrome)", (selector, decls)
+        assert decls.get("border-radius") != "var(--radius-pill)", (selector, decls)
+
+    # No non-interactive status display in `#network-status-panel` or `event_log/styles.css`
+    # may use pill rounding (`--radius-pill` is reserved for clickable buttons/chips and
+    # decorative circular dots), and the shell's direct-child clickable-chip rules must
+    # exclude multi-part row buttons (e.g. `.event-log-row-head > .event-log-kind`).
+    for sheet in (styles_path, event_log_css_path):
+        for selector, decls in _rules_of(sheet):
+            if decls.get("border-radius") != "var(--radius-pill)":
+                continue
+            if any(token in selector for token in (".network-status-", ".event-log-")):
+                assert "::before" in selector or ".chip" in selector or ".btn" in selector, (
+                    f"{sheet.name} {selector} uses --radius-pill on a non-button static display"
+                )
+            if "> :is(.file-header-badge" in selector:
+                assert re.search(r":not\(\s*:has\(>\s*:not\(", selector), (
+                    f"direct-child clickable-chip rule must guard against multi-part rows: {selector}"
+                )
+
+    # Fixed-width Cloud Status badge reuses `.file-header-badge-slot` + sizers for every
+    # compact label `describeHealth()` can emit.
+    assert "file-header-badge-slot network-status-badge-slot" in health_js
+    assert "file-header-badge-sizer" in health_js
+    labels_match = re.search(
+        r"const NETWORK_STATUS_BADGE_LABELS = Object\.freeze\(\[([^\]]*)\]\)",
+        health_js,
+    )
+    assert labels_match is not None
+    sizer_labels = set(re.findall(r'"([^"]+)"', labels_match.group(1)))
+    describe_block = health_js[
+        health_js.index("function describeHealth(") : health_js.index(
+            "function resolveActivityBarSliceMode("
+        )
+    ]
+    emitted_labels = set(re.findall(r'\blabel = "([^"]+)"', describe_block))
+    assert emitted_labels <= sizer_labels, (emitted_labels, sizer_labels)
+    assert "Working offline" not in emitted_labels
+    assert "Server disconnected" not in emitted_labels
+
+
+def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
+    """Activity meter colors, latency scale, running status, and header icon alignment (`mb-d924`).
+
+    - Local cool gray stays >= 50 deg away from the green Cloud glyph (`--status-success-text`),
+      all three cool non-error meter categories (Local cool gray, API cobalt blue, Git Sync
+      royal purple) stay >= 75 deg away from Error red and pairwise >= 45 deg separated, every
+      meter/latency/running token stays strictly inside linear sRGB gamut in both themes, meter
+      bars clear >= 3.0:1 graphic contrast on every host surface, and meter chips clear >= 4.5:1.
+    - Every `--latency-*` token clears >= 4.5:1 on `--bg`, `--sidebar-bg`, `--hover-bg`, and
+      `--viz-surface-raised` in both themes; `.latency-slow` takes bold weight while faster
+      tiers stay normal weight (including on `.network-status-gh-value` summary stats).
+    - `--status-running` sits in warm orange-ish yellow (>= 45 deg away from `--status-error`)
+      for unfinished timeline bars, while running outcome text renders in muted gray non-bold
+      beside the neutral progress spinner.
+    - CSS meter brick geometry (`styles.css`) single-sources with `ACTIVITY_METER_CONFIG` in
+      `static/health-status.js`, and no `1 px` `box-shadow` overflow sliver is painted on top
+      of activity bars.
+    - `.root-details-trigger svg` carries no vertical `translate`, sharing the `.app-header`
+      flex centerline with `.settings-btn svg`.
+    """
+    styles_path = STATIC / "styles.css"
+    health_js_path = STATIC / "health-status.js"
+    event_log_css_path = REPO_ROOT / BUILTIN_PLUGINS / "event_log" / "styles.css"
+    shell_rules = dict(_rules_of(styles_path))
+    event_log_root = _root_rule(event_log_css_path)
+
+    surfaces = ("--bg", "--sidebar-bg", "--hover-bg", "--viz-surface-raised")
+    meter_bars = ("--meter-local", "--meter-git-sync", "--meter-api", "--meter-error")
+    meter_chips = (
+        ("--meter-local-text", "--meter-local-bg"),
+        ("--meter-git-sync-text", "--meter-git-sync-bg"),
+        ("--meter-api-text", "--meter-api-bg"),
+    )
+    latency_tokens = (
+        "--latency-fast",
+        "--latency-normal",
+        "--latency-moderate",
+        "--latency-slow",
+    )
+    gamut_tokens = (
+        *meter_bars,
+        "--meter-local-bg",
+        "--meter-local-text",
+        "--meter-git-sync-bg",
+        "--meter-git-sync-text",
+        "--meter-api-bg",
+        "--meter-api-text",
+        "--meter-bw-down-text",
+        "--meter-bw-up-text",
+        "--meter-offline-local",
+        "--meter-offline-text",
+        "--status-running",
+        *latency_tokens,
+    )
+
+    def _linear_srgb(oklch_value: str) -> tuple[float, float, float]:
+        lightness, chroma, hue = _oklch_channels(oklch_value)
+        hr = math.radians(hue)
+        a = chroma * math.cos(hr)
+        b = chroma * math.sin(hr)
+        l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
+        m_ = lightness - 0.1055613458 * a - 0.0638541728 * b
+        s_ = lightness - 0.0894841775 * a - 1.2914855480 * b
+        l_lin, m_lin, s_lin = l_**3, m_**3, s_**3
+        return (
+            4.0767416621 * l_lin - 3.3077115913 * m_lin + 0.2309699292 * s_lin,
+            -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin,
+            -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin,
+        )
+
+    for theme, tokens in _theme_tokens().items():
+        for name in gamut_tokens:
+            rgb = _linear_srgb(_resolved(tokens, name))
+            assert all(0.0 <= channel <= 1.0 for channel in rgb), (
+                f"{name} ({theme}) falls outside linear sRGB gamut: {rgb}"
+            )
+
+        # Meter bar graphic contrast and pairwise hue separation (incl. Local vs Cloud green).
+        cloud_hue = _oklch_channels(_resolved(tokens, "--status-success-text"))[2]
+        local_hue = _oklch_channels(_resolved(tokens, "--meter-local"))[2]
+        assert _hue_gap(local_hue, cloud_hue) >= 50.0, (theme, local_hue, cloud_hue)
+
+        hues = {name: _oklch_channels(_resolved(tokens, name))[2] for name in meter_bars}
+        for i, first in enumerate(meter_bars):
+            for second in meter_bars[i + 1 :]:
+                assert _hue_gap(hues[first], hues[second]) >= 45.0, (
+                    theme,
+                    first,
+                    second,
+                    hues[first],
+                    hues[second],
+                )
+            if first != "--meter-error":
+                # Every non-error meter color stays cool and far from error red (>= 75 deg).
+                assert _hue_gap(hues[first], hues["--meter-error"]) >= 75.0, (
+                    theme,
+                    first,
+                    hues[first],
+                    hues["--meter-error"],
+                )
+            bar_color = _resolved(tokens, first)
+            for surface in surfaces:
+                ratio = _contrast(bar_color, _resolved(tokens, surface))
+                assert ratio >= _AA_GRAPHIC, f"{first} on {surface} ({theme}): {ratio:.2f}:1"
+
+        for fg_tok, bg_tok in meter_chips:
+            ratio = _contrast(_resolved(tokens, fg_tok), _resolved(tokens, bg_tok))
+            assert ratio >= _AA_TEXT, f"{fg_tok} on {bg_tok} ({theme}): {ratio:.2f}:1"
+
+        # Running status sits in warm amber-yellow, clear of error red.
+        error_hue = _oklch_channels(_resolved(tokens, "--status-error"))[2]
+        running_hue = _oklch_channels(_resolved(tokens, "--status-running"))[2]
+        assert _hue_gap(running_hue, error_hue) >= 45.0, (theme, running_hue, error_hue)
+        for surface in surfaces:
+            ratio = _contrast(_resolved(tokens, "--status-running"), _resolved(tokens, surface))
+            assert ratio >= _AA_GRAPHIC, f"--status-running on {surface} ({theme}): {ratio:.2f}:1"
+
+        # Latency spectrum clears WCAG AA text contrast on every surface in both themes.
+        for tok in latency_tokens:
+            ink = _resolved(tokens, tok)
+            for surface in surfaces:
+                ratio = _contrast(ink, _resolved(tokens, surface))
+                assert ratio >= _AA_TEXT, f"{tok} on {surface} ({theme}): {ratio:.2f}:1"
+
+    assert shell_rules[".latency-fast"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-normal"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-moderate"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-slow"]["font-weight"] == "var(--weight-bold)"
+    assert (
+        shell_rules[
+            ".network-status-gh-value:is(.latency-fast, .latency-normal, .latency-moderate)"
+        ]["font-weight"]
+        == "var(--weight-normal)"
+    )
+
+    # Event log renders running/unfinished outcome text in calm muted gray non-bold beside the
+    # neutral spinner and points the waterfall timeline bar at warm --status-running.
+    assert event_log_root["--event-log-unfinished"] == "var(--muted)"
+    assert event_log_root["--event-log-bar-unfinished"] == "var(--status-running)"
+    event_log_text = event_log_css_path.read_text(encoding="utf-8")
+    unfinished_outcome = dict(
+        _declarations(
+            _rule(event_log_text, '.event-log-row[data-tone="unfinished"] .event-log-outcome')
+        )
+    )
+    assert unfinished_outcome["color"] == "var(--event-log-unfinished)"
+    assert unfinished_outcome["font-weight"] == "var(--weight-normal)"
+
+    # CSS meter geometry stays single-sourced with ACTIVITY_METER_CONFIG in health-status.js,
+    # and no 1 px box-shadow overflow sliver is painted above activity bars.
+    styles_text = styles_path.read_text(encoding="utf-8")
+    health_js = health_js_path.read_text(encoding="utf-8")
+    cfg_match = re.search(
+        r"const ACTIVITY_METER_CONFIG = Object\.freeze\(\{(.*?)\n  \}\);",
+        health_js,
+        flags=re.S,
+    )
+    assert cfg_match is not None
+    cfg_ints = {key: int(val) for key, val in re.findall(r"(\w+):\s*(\d+)\b", cfg_match.group(1))}
+    base_bar = dict(_declarations(_rule(styles_text, ".nav-network-bar")))
+    header_bar = dict(_declarations(_rule(styles_text, ".nav-network-meter .nav-network-bar")))
+    wide_meter = shell_rules[".network-status-meter-wide"]
+    assert base_bar["--meter-brick-height"] == f"{cfg_ints['brickHeightPx']}px"
+    assert base_bar["--meter-tick-gap"] == f"{cfg_ints['tickGapPx']}px"
+    assert header_bar["--meter-brick-height"] == f"{cfg_ints['headerBrickHeightPx']}px"
+    assert header_bar["--meter-tick-gap"] == f"{cfg_ints['headerTickGapPx']}px"
+    assert wide_meter["--meter-track-height"] == f"{cfg_ints['popoverTrackHeightPx']}px"
+    expected_init_track = (
+        cfg_ints["popoverMaxDiscreteTicks"] * cfg_ints["brickHeightPx"]
+        + (cfg_ints["popoverMaxDiscreteTicks"] - 1) * cfg_ints["tickGapPx"]
+    )
+    assert cfg_ints["popoverTrackHeightPx"] == expected_init_track
+    assert 'data-overflow="true"' not in styles_text
+    summary_rule = dict(_declarations(_rule(styles_text, ".network-status-summary")))
+    assert summary_rule["line-height"].endswith("px")
+
+    # Info button glyph carries no vertical translate offset, aligning with the Settings gear.
+    assert "translate" not in dict(_declarations(_rule(styles_text, ".root-details-trigger svg")))

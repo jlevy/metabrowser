@@ -6,10 +6,10 @@ request's deadline armed on that clock, and ``cli-ui-github-source-deadline.trys
 pins its record. These tests hold the record to what must be true however its details
 change: every request a source sends has the one deadline; a request with no answer, or
 with an answer whose body never comes, is given up when that deadline passes and not a
-second before; the surface then says a failure and sends nothing by itself, as it does
-for a connection that was refused; a reader's Retry is sent and answered; an answer inside
-the deadline is taken; and a server that answers nothing is read no faster than its
-requests are given up, and asked nothing.
+second before; the surface then says a failure and asks nothing by itself, as it does
+for a connection that was refused, though it follows a job that runs to its end; a
+reader's Retry is sent and answered; an answer inside the deadline is taken; and a server
+that answers nothing is read no faster than its requests are given up, and asked nothing.
 """
 
 from __future__ import annotations
@@ -138,19 +138,44 @@ def test_a_request_never_answered_is_given_up_at_its_deadline_and_not_before(
         assert (at["work"], at["error"]) == ("failed", "TimeoutError"), entry
 
 
+#: The one story in which something is left to follow a request that was given up.
+FOLLOWED: Final = "a read while a job runs ends at its deadline"
+
+
 def test_nothing_follows_a_request_given_up_until_a_reader_asks(
     unanswered: dict[str, Any],
 ) -> None:
     for entry in unanswered["stories"]:
-        # An hour on, and for the page's own ask when the reader leaves and comes back.
-        for look in (entry["later"], entry.get("returned", entry["later"])):
-            assert look["asked"] == [], entry
-            assert look["work"] == "failed", entry
+        if entry["story"] == FOLLOWED:
+            continue
+        # An hour on, nothing has been sent and the surface still says the failure.
+        assert entry["later"]["asked"] == [] and entry["later"]["work"] == "failed", entry
         retried = entry["retried"]
         assert _sent(retried["asked"]), entry
         assert not _given_up(retried["asked"]), entry
         assert not [line for line in retried["asked"] if any(how in line for how in LOST)]
         assert retried["work"] == "idle" and "error" not in retried, entry
+
+
+def test_an_ask_given_up_is_sent_once_more_when_the_reader_comes_back(
+    unanswered: dict[str, Any],
+) -> None:
+    for entry in _stories(unanswered, "an automatic ask ends at its deadline"):
+        *_, (_, *own) = _sent(entry["sent"]["asked"])
+        asks = [sent for sent in _sent(entry["returned"]["asked"]) if sent[1] == "POST"]
+        assert [again for _at, *again in asks] == [own] and own[0] == "POST", entry
+        assert entry["returned"]["work"] == "idle", entry
+
+
+def test_a_job_whose_read_was_given_up_is_read_again_and_seen_to_its_end(
+    unanswered: dict[str, Any],
+) -> None:
+    for entry in _stories(unanswered, FOLLOWED):
+        later = _sent(entry["later"]["asked"])
+        # Reads only, the first of them after a wait, and the job's end is what they find.
+        assert later and {method for _at, method, _path in later} == {"GET"}, entry
+        assert later[0][0] > _given_up(entry["at"]["asked"])[0][0], entry
+        assert entry["later"]["work"] == "idle", entry
 
 
 def test_a_press_never_answered_ends_as_a_failure_and_the_next_press_is_sent(

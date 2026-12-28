@@ -57,10 +57,12 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
+import { renderListNavTotalLine } from "./github-list-chrome.js";
 import {
   browserRequests,
   VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
   createOperationalRequests,
+  routeStatus,
 } from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
@@ -267,6 +269,8 @@ const FAILURES = Object.freeze({
   not_found_or_private: "GitHub could not find this repository or grant access to it.",
 });
 const REFRESH_FAILED = "Could not refresh the list.";
+/** What a failure adds while rows stay on screen under it. */
+export const LAST_LOADED = " Showing the pull requests last loaded.";
 const WATCH_SETUP_RETRY_MS = 120_000;
 /**
  * Ambient connectivity and rate-limit outcomes: when cached pull requests are already
@@ -315,6 +319,8 @@ const CHECKOUT_NOT_LISTED =
  *   count_at: string | null,
  *   limit: number,
  *   next_after: number | null,
+ *   matched?: number | null,
+ *   unknown?: string[],
  *   position?: number | null,
  *   rows: Record<string, any>[],
  * }} PullsEnvelope
@@ -487,6 +493,16 @@ function rateHoldMs(envelope, nowMs) {
 /** @param {PullsEnvelope | null} envelope */
 function watchPaused(envelope) {
   return shouldPauseRefreshWatch(envelope?.last_refresh?.outcome ?? "");
+}
+
+/**
+ * Whether the list's last refresh failed or waits out a limit, whichever place says so: the
+ * operational status, or Cloud Status alone (`describeOperationalStatus`).
+ *
+ * @param {PullsModel["connection"]} connection
+ */
+export function isFailing(connection) {
+  return connection?.state === "paused" || connection?.state === "unavailable";
 }
 
 /**
@@ -728,7 +744,7 @@ export function describePulls(envelope, page) {
   if (known && (envelope.total === 0 || (envelope.fetched === 0 && envelope.complete))) {
     model.empty = page.filter === "all" ? "No pull requests." : `No ${page.filter} pull requests.`;
   }
-  const cached = holding ? " Showing the pull requests last loaded." : "";
+  const cached = holding ? LAST_LOADED : "";
   const heldByRate = rateHoldMs(envelope, page.nowMs) > 0;
   const asking = page.requesting === true || envelope.refreshing;
   const working = asking || envelope.state === "pending" || envelope.state === "absent";
@@ -843,7 +859,7 @@ export function describePulls(envelope, page) {
  * @param {unknown} value
  * @returns {value is PullsEnvelope}
  */
-function isEnvelope(value) {
+export function isEnvelope(value) {
   if (value === null || typeof value !== "object") {
     return false;
   }
@@ -911,7 +927,7 @@ export function markedRow(marked, previous, next) {
  *
  * @param {PullsResponse} response
  */
-function pinChanged(response) {
+export function pinChanged(response) {
   const body = /** @type {Record<string, unknown> | null} */ (
     response.body !== null && typeof response.body === "object" ? response.body : null
   );
@@ -1020,6 +1036,31 @@ function emptyList() {
  */
 function contentOf(envelope) {
   return JSON.stringify([envelope.source, envelope.list, envelope.reader, envelope.generation]);
+}
+
+/**
+ * What an answer to a filter depends on, as a list's *envelope* tells it: the rows saved,
+ * by their content (`contentOf`), their number in this list and in all, and when GitHub was
+ * last read for them, whether any are still to come, and whether they hold every field a
+ * filter reads, which only its *facets* say (`null`, catalog_query.py). Two reads of a
+ * filter between which this stayed the same answer the same, so a filtered window is read
+ * again when it moves (filtered-pulls.js). `generation` alone does not say it: older pages
+ * append rows without moving it.
+ *
+ * @param {PullsEnvelope} envelope
+ * @param {import("./github-list-chrome.js").ListFacets | null} facets
+ */
+export function catalogKey(envelope, facets) {
+  return JSON.stringify([
+    contentOf(envelope),
+    envelope.fetched,
+    envelope.total,
+    envelope.catalog_fetched,
+    envelope.fetched_at,
+    envelope.complete,
+    facets?.assignees === null,
+    facets?.milestones === null,
+  ]);
 }
 
 /**
@@ -1203,6 +1244,9 @@ export function createPullsController(deps, options = {}) {
   const refreshReads = new Set();
   /** @type {string | null} */
   let painted = null;
+  /** The catalog subscribers last heard of (`catalogHeld`). */
+  /** @type {string | null | undefined} */
+  let told;
 
   /** The opening a key held down is waiting for, and the row it is for. */
   /** @type {unknown} */
@@ -2065,8 +2109,21 @@ export function createPullsController(deps, options = {}) {
     });
   }
 
+  /**
+   * The shown list's `catalogKey`: undefined before its first answer, and null while the
+   * server does not give one. The facets are the last read's, since an ask's answer has none.
+   */
+  function catalogHeld() {
+    const { envelope, error } = held();
+    if (error !== null) {
+      return null;
+    }
+    return envelope === null ? undefined : catalogKey(envelope, lastFacets);
+  }
+
   // Compared without its rows, which their version stands for: an unchanged list costs a
-  // string of its envelope, and not of its thousand rows.
+  // string of its envelope, and not of its thousand rows. Subscribers also hear of a catalog
+  // that moved with nothing to paint here, as older pages arrive past the rows held.
   /** @param {number[]} [arrivals] One paint only, never stored in a held list. */
   function render(arrivals = []) {
     if (disposed) {
@@ -2081,9 +2138,16 @@ export function createPullsController(deps, options = {}) {
       identity,
       held().content,
     ]);
-    if (key !== painted || arrivals.length > 0) {
+    const repaint = key !== painted || arrivals.length > 0;
+    if (repaint) {
       painted = key;
       deps.render(next, identity, arrivals);
+    } else {
+      deps.retellAges?.();
+    }
+    const catalog = catalogHeld();
+    if (repaint || catalog !== told) {
+      told = catalog;
       for (const listener of [...listeners]) {
         try {
           listener();
@@ -2091,8 +2155,6 @@ export function createPullsController(deps, options = {}) {
           console.error("pulls controller subscriber error", error);
         }
       }
-    } else {
-      deps.retellAges?.();
     }
     noteOutside();
     landOnTop();
@@ -4912,14 +4974,19 @@ export function createPullsController(deps, options = {}) {
       const requesting = isActive && refreshReads.size > 0;
       const hasFailure = refreshFailure(envelope, { includeWhileRefreshing: true }) !== null;
       const paused = hasFailure || watchPaused(envelope) || rateHoldMs(envelope, deps.now()) > 0;
+      // Whether what is saved is about to change, so that no row may be a list not read yet:
+      // a job reads it, or an ask for one is on its way, or is next, as it is for a stale
+      // list not asked for yet. An ask for a current list is its probe, every
+      // `probe_every_s`, and starts a job only when GitHub has something new.
+      const due =
+        isActive &&
+        !paused &&
+        envelope.reason !== "not_github" &&
+        (envelope.state === "pending" ||
+          envelope.state === "absent" ||
+          (envelope.state === "stale" && list.askedAt === null));
       const refreshing =
-        online() &&
-        (envelope.refreshing ||
-          requesting ||
-          (isActive &&
-            !paused &&
-            envelope.reason !== "not_github" &&
-            (envelope.state === "pending" || envelope.state === "absent")));
+        online() && (envelope.refreshing || (requesting && envelope.state !== "current") || due);
       /** @type {"absent" | "loading" | "pending" | "current" | "stale" | "unavailable"} */
       const status =
         list.error !== null || (hasFailure && envelope.state === "absent")
@@ -4944,6 +5011,8 @@ export function createPullsController(deps, options = {}) {
     source: () => held().envelope?.source ?? null,
     /** Latest cached filter facets from the active envelope, or null. */
     facets: () => lastFacets,
+    /** What an answer to a filter depends on now, as far as it is known (`catalogHeld`). */
+    catalog: catalogHeld,
     /**
      * Subscribe to controller model and row updates.
      *
@@ -5075,14 +5144,15 @@ async function request(perf, method, route, options) {
       invalidCode = error instanceof SyntaxError ? "invalid_response" : "transport_failed";
     }
   }
-  if (response.status >= 200 && response.status < 300 && listOperation) {
+  const status = routeStatus(response, decoded);
+  if (status >= 200 && status < 300 && listOperation) {
     const envelope = route.split("?")[0] === PULLS_ROUTE ? decoded : decoded?.pulls;
     if (!isEnvelope(envelope)) {
       reportFailure(response, invalidCode);
     }
   }
   return {
-    status: response.status,
+    status,
     etag: response.headers.get("etag"),
     body: decoded,
     // A record read for a selection is the opening page's first read, catalog verdict and all.
@@ -6841,17 +6911,7 @@ export function mountPullsPanel(container, ctx, mb) {
     list.setAttribute("aria-label", model.listName);
     list.hidden = model.rows.length === 0;
     // Keep the count's space while it loads; operational status never enters this band.
-    const summary = model.countSummary;
-    status.replaceChildren(
-      summary === null
-        ? "\u00a0"
-        : h("span", { class: "github-pulls-total-line" }, [
-            h("span", { class: "github-pulls-total-lead" }, mb.countPartsNodes(summary.total)),
-            summary.scope === null
-              ? null
-              : h("span", { class: "github-pulls-total-scope" }, mb.countPartsNodes(summary.scope)),
-          ]),
-    );
+    renderListNavTotalLine(status, model.countSummary, mb, status.ownerDocument);
     const listMissing = model.connection?.state === "working";
     operational.update(panelShown ? model.operation : null);
     if (model.advisory === null) {

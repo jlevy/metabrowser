@@ -1,13 +1,15 @@
 # Feature: Instant Transitions and Stable Layout
 
-**Date:** 2026-11-11
+**Date:** 2026-11-11 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Approved and in progress.
 Phase 1 landed in #373, #378, #370, #369, #372, and #368, except H89 (rejected) and H90
-(unresolved, not on `main`), and its closing round, exp-079, landed in #431. Phases 2
-and 3 have not started.
+(unresolved, not on `main`), and its closing round, exp-079, landed in #431. Staged
+cross-tab preview handoff and fixed-height list-toolbar stabilization eliminating
+flicker and shift across Pulls, Issues, Files, and Commits tabs landed in #1265
+(`8c7750175`, `mb-vijg`). Phases 2 and 3 have not started.
 Epic `mb-mpo0` tracks every item as a bead.
 
 ## Overview

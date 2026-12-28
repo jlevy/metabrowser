@@ -11,8 +11,11 @@ import {
   beginPage,
   bucketLabels,
   chooseMinimum,
+  classifyRowTraffic,
+  compactOutcomeLabel,
   createShared,
   createTimeline,
+  DEFAULT_TRAFFIC_CATEGORIES,
   emptyFilters,
   failPage,
   filterParams,
@@ -21,14 +24,24 @@ import {
   formatDuration,
   formatOffset,
   holds,
+  isRowRunning,
   lengthShare,
   minimumChoices,
+  normalizeTrafficCategories,
   outcomeLabel,
   outcomeTone,
   pageParams,
+  rowCommand,
+  rowGraphqlQuery,
+  rowHeadline,
+  rowSubtitle,
+  statusFilterLabel,
   takePage,
   toggleChoice,
   toggleRow,
+  toggleTrafficCategory,
+  trafficLabel,
+  trafficQueryParams,
   wantsPage,
 } from "./event-log-model.js";
 
@@ -38,15 +51,19 @@ import {
 /** @typedef {import("./event-log-model.js").TimelineLine} TimelineLine */
 /** @typedef {import("./event-log-model.js").Order} Order */
 /** @typedef {import("./event-log-model.js").Shared} Shared */
+/** @typedef {import("./event-log-model.js").TrafficCategory} TrafficCategory */
+/** @typedef {import("./event-log-model.js").TrafficFilterCategory} TrafficFilterCategory */
 /** @typedef {"timeline" | "latency" | "kinds" | "errors"} ViewName */
 /** @typedef {"network" | "all"} LiveEventLogFilter */
 /**
  * @typedef {MetabrowserPublicRenderContext & {
  *   liveEventLog?: boolean,
  *   liveFilter?: LiveEventLogFilter,
+ *   liveCategories?: ReadonlyArray<TrafficFilterCategory>,
  *   liveLimit?: number,
  *   liveKey?: string,
  *   liveOrder?: Order,
+ *   compact?: boolean,
  *   onOrderChange?: (order: Order) => void,
  *   onShowInTimeline?: (key: string) => void,
  *   readLiveView?: (
@@ -59,8 +76,10 @@ import {
 /**
  * @typedef {{
  *   view?: ViewName | "slowest",
+ *   categories?: ReadonlyArray<TrafficFilterCategory>,
  *   filter?: LiveEventLogFilter,
  *   limit?: number,
+ *   compact?: boolean,
  *   showFilterToggle?: boolean,
  *   readLiveView?: (
  *     route: string,
@@ -68,11 +87,33 @@ import {
  *     signal: AbortSignal,
  *   ) => Promise<Record<string, unknown>>,
  *   onViewChange?: (view: ViewName) => void,
+ *   onCategoriesChange?: (categories: ReadonlyArray<TrafficFilterCategory>) => void,
  *   onFilterChange?: (filter: LiveEventLogFilter) => void,
  * }} LiveMinibrowserOptions
  */
 
-const LIVE_FILTER_KEY = "event-log-live-filter";
+const LIVE_TRAFFIC_KEY = "event-log-traffic";
+/** @type {ReadonlyArray<{ value: TrafficFilterCategory, label: string, className: string, tip: string }>} */
+const TRAFFIC_CHIP_SPECS = Object.freeze([
+  {
+    value: "api",
+    label: "API",
+    className: "event-log-traffic-chip event-log-traffic-chip-api",
+    tip: "Remote forge and service API calls",
+  },
+  {
+    value: "git_sync",
+    label: "Git Sync",
+    className: "event-log-traffic-chip event-log-traffic-chip-git-sync",
+    tip: "Remote Git fetch, clone, ls-remote, and push",
+  },
+  {
+    value: "local",
+    label: "Local",
+    className: "event-log-traffic-chip event-log-traffic-chip-local",
+    tip: "Local server requests and on-machine work",
+  },
+]);
 let liveMinibrowserSerial = 0;
 
 /**
@@ -247,32 +288,118 @@ function heading(name, figureText) {
 /**
  * The summary strip every view opens with: what the file holds.
  *
+ * In compact popover mode (`compact === true`), always renders a fixed 4-column grid
+ * (`Records` | `Spans` | `Unfinished` | `Covers`) with no `From` column (the start
+ * timestamp lives in `data-tip-text` on `Covers`) and `Unfinished` permanently present
+ * so live counter ticks and tab switches never shift widths or pop columns in and out.
+ *
  * @param {Record<string, unknown>} log
  * @param {MetabrowserPublicSdk} mb
+ * @param {boolean} [compact]
  */
-function summaryStrip(log, mb) {
-  const strip = make("div", "event-log-summary");
-  /** @param {string} label @param {string} value */
-  const stat = (label, value) =>
-    strip.append(
-      make("div", "event-log-stat", [
-        make("span", "event-log-stat-label", [label]),
-        make("span", "event-log-stat-value", [value]),
-      ]),
-    );
+function summaryStrip(log, mb, compact = false) {
+  const strip = make(
+    "div",
+    compact ? "event-log-summary event-log-summary-compact" : "event-log-summary",
+  );
+  /**
+   * @param {string} label
+   * @param {string} value
+   * @param {{ tip?: string, zero?: boolean }} [opts]
+   */
+  const stat = (label, value, opts = {}) => {
+    const valEl = make("span", "event-log-stat-value", [value]);
+    if (typeof opts.zero === "boolean") {
+      valEl.dataset.zero = String(opts.zero);
+    }
+    const cell = make("div", "event-log-stat", [
+      make("span", "event-log-stat-label", [label]),
+      valEl,
+    ]);
+    if (opts.tip) {
+      cell.dataset.tipText = opts.tip;
+    }
+    strip.append(cell);
+  };
+  const unfinished = count(log.unfinished);
+  const started = text(log.started);
+  const startedLabel = started ? `From ${started.slice(0, 19).replace("T", " ")} UTC` : "";
   stat("Records", mb.formatInteger(count(log.records)));
   stat("Spans", mb.formatInteger(count(log.spans)));
-  const unfinished = count(log.unfinished);
+  if (compact) {
+    stat(log.continues === true ? "No end here" : "Unfinished", mb.formatInteger(unfinished), {
+      zero: unfinished === 0,
+    });
+    stat("Covers", formatDuration(figure(log.extent_ms)) || "0 ms", {
+      tip: startedLabel || undefined,
+    });
+    return strip;
+  }
   if (unfinished > 0) {
     // A span with no end here may have ended in the segment that follows (`continues`).
     stat(log.continues === true ? "No end here" : "Unfinished", mb.formatInteger(unfinished));
   }
   stat("Covers", formatDuration(figure(log.extent_ms)));
-  const started = text(log.started);
   if (started) {
     stat("From", `${started.slice(0, 19).replace("T", " ")} UTC`);
   }
   return strip;
+}
+
+/**
+ * Update an already-mounted compact 4-column summary strip in place so live streaming
+ * refreshes never recreate `.event-log-stat` nodes or dismiss an open `Covers` tooltip.
+ *
+ * @param {HTMLElement} strip
+ * @param {Record<string, unknown>} log
+ * @param {MetabrowserPublicSdk} mb
+ * @returns {boolean} True when updated in place; false if the strip should be rebuilt.
+ */
+function updateCompactSummaryStrip(strip, log, mb) {
+  const cells = strip.querySelectorAll(".event-log-stat");
+  if (cells.length !== 4) {
+    return false;
+  }
+  const unfinished = count(log.unfinished);
+  const started = text(log.started);
+  const startedLabel = started ? `From ${started.slice(0, 19).replace("T", " ")} UTC` : "";
+  /** @type {Array<[string, string, { zero?: boolean, tip?: string }]>} */
+  const specs = [
+    ["Records", mb.formatInteger(count(log.records)), {}],
+    ["Spans", mb.formatInteger(count(log.spans)), {}],
+    [
+      log.continues === true ? "No end here" : "Unfinished",
+      mb.formatInteger(unfinished),
+      { zero: unfinished === 0 },
+    ],
+    ["Covers", formatDuration(figure(log.extent_ms)) || "0 ms", { tip: startedLabel || undefined }],
+  ];
+  for (let i = 0; i < specs.length; i += 1) {
+    const cell = /** @type {HTMLElement} */ (cells[i]);
+    const labelEl = cell.querySelector(".event-log-stat-label");
+    const valEl = /** @type {HTMLElement | null} */ (cell.querySelector(".event-log-stat-value"));
+    if (!labelEl || !valEl) {
+      return false;
+    }
+    const [label, value, opts] = specs[i];
+    if (labelEl.textContent !== label) {
+      labelEl.textContent = label;
+    }
+    if (valEl.textContent !== value) {
+      valEl.textContent = value;
+    }
+    if (typeof opts.zero === "boolean") {
+      valEl.dataset.zero = String(opts.zero);
+    }
+    if (opts.tip) {
+      if (cell.dataset.tipText !== opts.tip) {
+        cell.dataset.tipText = opts.tip;
+      }
+    } else if (i === 3) {
+      delete cell.dataset.tipText;
+    }
+  }
+  return true;
 }
 
 /**
@@ -327,8 +454,8 @@ function drawFilters(host, mb, filters, vocabulary, order) {
       key: FILTER_OUTCOME,
       select: "many",
       layout: "wrap",
-      label: "Outcome",
-      options: vocabulary.outcomes.map((value) => ({ value, label: value.replace(/_/g, " ") })),
+      label: "Status",
+      options: vocabulary.outcomes.map((value) => ({ value, label: statusFilterLabel(value) })),
       value: filters.outcome,
     }) +
     controls.groupHtml({
@@ -382,32 +509,260 @@ export function chosen(filters, key, value) {
 // ── Rows ────────────────────────────────────────────────────────────────────────────
 
 /**
- * The detail a row opens to: what the log says of it, then its attributes as written.
+ * Append a label/value row to a `<dl>` facts list when *value* is non-empty.
+ *
+ * @param {HTMLElement} listNode
+ * @param {string} label
+ * @param {string} value
+ * @param {{ extraClass?: string, prose?: boolean }} [options]
+ */
+function appendFact(listNode, label, value, options = {}) {
+  if (!value) {
+    return;
+  }
+  const base = options.prose === true ? "event-log-fact-prose" : "event-log-fact-value";
+  const ddClass = options.extraClass ? `${base} ${options.extraClass}` : base;
+  listNode.append(make("dt", "", [label]), make("dd", ddClass, [value]));
+}
+
+/**
+ * Render structured CLI parameters (endpoint, method, headers, GraphQL variables, flags,
+ * operands) without ever hiding long values behind ellipses.
+ *
+ * @param {import("./event-log-model.js").EventRowParams | undefined} params
+ * @returns {HTMLElement | null}
+ */
+function buildParamsList(params) {
+  if (!params || typeof params !== "object") {
+    return null;
+  }
+  const dl = make("dl", "event-log-facts event-log-params");
+  /** @type {Array<[string, unknown]>} */
+  const scalarFacts = [
+    ["Operation", params.operation],
+    ["Endpoint", params.endpoint],
+    ["Method", params.method],
+    ["Hostname", params.hostname],
+    ["Subcommand", params.subcommand],
+    ["jq", params.jq],
+    ["Template", params.template],
+    ["Input", params.input],
+  ];
+  for (const [label, val] of scalarFacts) {
+    if (typeof val === "string" && val) {
+      appendFact(dl, label, val);
+    }
+  }
+  for (const map of [params.variables, params.fields]) {
+    if (map && typeof map === "object") {
+      for (const [key, val] of Object.entries(map)) {
+        if (typeof val === "string") {
+          appendFact(dl, key, val);
+        }
+      }
+    }
+  }
+  if (params.headers && typeof params.headers === "object") {
+    for (const [key, val] of Object.entries(params.headers)) {
+      if (typeof val === "string") {
+        appendFact(dl, `Header ${key}`, val);
+      }
+    }
+  }
+  /** @type {Array<[string, unknown]>} */
+  const listFacts = [
+    ["Flags", params.flags],
+    ["Arguments", params.operands],
+    ["Arguments", params.args],
+  ];
+  for (const [label, items] of listFacts) {
+    if (Array.isArray(items) && items.length > 0) {
+      appendFact(dl, label, items.join(" "));
+    }
+  }
+  return dl.childNodes.length > 0 ? dl : null;
+}
+
+/**
+ * Append internal caller provenance (`caller.job`, `caller.request`, `caller.queued_ms`)
+ * to a `<dl>` facts list at the deeper detail level.
+ *
+ * @param {HTMLElement} facts
+ * @param {import("./event-log-model.js").EventRowCaller | undefined} caller
+ */
+function appendCallerFacts(facts, caller) {
+  if (!caller || typeof caller !== "object") {
+    return;
+  }
+  if (typeof caller.job === "string" && caller.job) {
+    const label =
+      typeof caller.job_label === "string" && caller.job_label
+        ? `${caller.job_label} (${caller.job})`
+        : caller.job;
+    appendFact(facts, "Triggered by", label, { prose: Boolean(caller.job_label) });
+  }
+  if (typeof caller.request === "string" && caller.request) {
+    const req =
+      typeof caller.request_query === "string" && caller.request_query
+        ? `${caller.request}?${caller.request_query}`
+        : caller.request;
+    appendFact(facts, "Request", req);
+  }
+  if (typeof caller.job_key === "string" && caller.job_key) {
+    appendFact(facts, "Job key", caller.job_key);
+  }
+  if (typeof caller.queued_ms === "number" && Number.isFinite(caller.queued_ms)) {
+    appendFact(facts, "Queued", formatDuration(caller.queued_ms));
+  }
+}
+
+/**
+ * Create a keyboard-scrollable `<pre>` region for bounded code/CLI/attribute blocks
+ * (WCAG 2.1 SC 2.1.1).
+ *
+ * @param {string} className
+ * @param {string} label
+ * @param {string} textContent
+ * @returns {HTMLElement}
+ */
+function scrollablePre(className, label, textContent) {
+  const pre = make("pre", className, [textContent]);
+  pre.tabIndex = 0;
+  pre.setAttribute("tabindex", "0");
+  pre.setAttribute("role", "region");
+  pre.setAttribute("aria-label", label);
+  return pre;
+}
+
+/**
+ * The detail a row opens to: for CLI subprocesses, leads with the semantics, full
+ * untruncated command, and parsed parameters before deeper internal caller context and
+ * raw attributes; for other rows, shows semantics, structured facts, and attributes.
  *
  * @param {EventRow} row
+ * @param {boolean} [compact]
+ * @param {MetabrowserPublicSdk | null} [mb]
  */
-function detail(row) {
+function detail(row, compact = false, mb = null) {
+  const attrsObj = record(row.attrs);
+  const fullCommand = rowCommand(row);
+  const hasCommand = fullCommand.length > 0;
   const facts = make("dl", "event-log-facts");
-  /** @param {string} label @param {string} value */
-  const fact = (label, value) => {
-    if (value) {
-      facts.append(make("dt", "", [label]), make("dd", "event-log-fact-value", [value]));
+
+  if (hasCommand) {
+    const httpStatus = figure(attrsObj.http_status);
+    if (httpStatus !== null) {
+      appendFact(facts, "HTTP status", String(httpStatus));
     }
-  };
-  fact(row.span === null ? "Record" : "Span", row.key);
-  fact("Client", row.client ?? "");
-  fact("Began", formatOffset(row.start_ms));
-  fact("Took", formatDuration(row.dur_ms));
+    const cost = figure(attrsObj.cost);
+    if (cost !== null) {
+      appendFact(facts, "API cost", String(cost));
+    }
+    const exitCode = figure(attrsObj.exit);
+    if (exitCode !== null) {
+      appendFact(facts, "Exit", String(exitCode));
+    }
+    const cause = text(attrsObj.cause);
+    if (cause) {
+      appendFact(facts, "Cause", cause);
+    }
+    const errText =
+      text(attrsObj.failure_message) ||
+      text(attrsObj.error) ||
+      text(attrsObj.stderr_tail) ||
+      (text(attrsObj.stalled) ? `timed out ${text(attrsObj.stalled)}` : "");
+    if (errText) {
+      appendFact(facts, "Error", errText);
+    }
+    appendCallerFacts(facts, row.caller);
+  } else {
+    if (compact && row.kind === "job") {
+      appendFact(facts, "Function", row.name);
+    }
+    appendCallerFacts(facts, row.caller);
+  }
+
+  if (compact) {
+    appendFact(facts, "Category", trafficLabel(classifyRowTraffic(row)));
+    appendFact(facts, "Kind", row.kind);
+    if (row.provider) {
+      appendFact(facts, "Provider", row.provider);
+    }
+  }
+  appendFact(facts, row.span === null ? "Record" : "Span", row.key);
+  appendFact(facts, "Client", row.client ?? "");
+  appendFact(facts, "Began", formatOffset(row.start_ms));
+  appendFact(facts, "Took", formatDuration(row.dur_ms), {
+    extraClass: mb?.latencyClass?.(row.dur_ms) ?? "",
+  });
+  if (hasCommand) {
+    const budget = text(attrsObj.budget);
+    if (budget) {
+      appendFact(facts, "Budget", budget);
+    }
+    const lane = text(attrsObj.lane);
+    if (lane) {
+      appendFact(facts, "Lane", lane);
+    }
+  }
   if (row.state === "unfinished") {
-    fact("Open records", String(row.opens ?? 0));
+    appendFact(facts, "Open records", String(row.opens ?? 0));
   }
   if (row.orphan === true) {
-    fact("Started", "before this file: the span above it is in an earlier file");
+    appendFact(facts, "Started", "before this file: the span above it is in an earlier file");
   }
-  const body = make("div", "event-log-detail", [facts]);
+
+  const body = make("div", "event-log-detail");
   const attrs = JSON.stringify(row.attrs, null, 2);
+
+  if (!hasCommand) {
+    if (typeof row.summary === "string" && row.summary) {
+      body.append(make("p", "event-log-detail-summary", [row.summary]));
+    }
+    body.append(facts);
+    if (attrs !== "{}") {
+      body.append(scrollablePre("event-log-attrs", "Raw attributes", attrs));
+    }
+    return body;
+  }
+
+  if (typeof row.summary === "string" && row.summary) {
+    body.append(make("p", "event-log-detail-summary", [row.summary]));
+  }
+  const paramsList = buildParamsList(row.params);
+  const queryDoc = rowGraphqlQuery(row);
+  const commandBlock = scrollablePre(
+    "event-log-attrs event-log-command-block",
+    "Command",
+    fullCommand,
+  );
+
+  if (queryDoc) {
+    // For GraphQL invocations, show key parameters up front so variables are visible
+    // immediately without scrolling past a multi-line query document, then show the
+    // complete query and complete command with zero ellipsis truncation.
+    if (paramsList) {
+      body.append(make("div", "event-log-detail-label", ["Parameters"]), paramsList);
+    }
+    body.append(
+      make("div", "event-log-detail-label", ["GraphQL query"]),
+      scrollablePre("event-log-attrs event-log-query-block", "GraphQL query", queryDoc),
+      make("div", "event-log-detail-label", ["Command"]),
+      commandBlock,
+    );
+  } else {
+    body.append(make("div", "event-log-detail-label", ["Command"]), commandBlock);
+    if (paramsList) {
+      body.append(make("div", "event-log-detail-label", ["Parameters"]), paramsList);
+    }
+  }
+
+  body.append(make("div", "event-log-detail-label", ["Details"]), facts);
   if (attrs !== "{}") {
-    body.append(make("pre", "event-log-attrs", [attrs]));
+    body.append(
+      make("div", "event-log-detail-label", ["Raw attributes"]),
+      scrollablePre("event-log-attrs", "Raw attributes", attrs),
+    );
   }
   return body;
 }
@@ -422,8 +777,10 @@ const departingDetails = new WeakMap();
  * @param {EventRow} row
  * @param {boolean} open
  * @param {boolean} [animate]
+ * @param {boolean} [compact]
+ * @param {MetabrowserPublicSdk | null} [mb]
  */
-function setRowDetail(shown, row, open, animate = false) {
+function setRowDetail(shown, row, open, animate = false, compact = false, mb = null) {
   const head = shown.firstElementChild;
   head?.setAttribute("aria-expanded", String(open));
   const last = /** @type {HTMLElement | null} */ (shown.lastChild);
@@ -436,7 +793,7 @@ function setRowDetail(shown, row, open, animate = false) {
       const arriving = make(
         "div",
         `event-log-detail-disclosure disclosure-slide${animate ? " disclosure-slide-enter" : ""}`,
-        [make("div", "disclosure-slide-content", [detail(row)])],
+        [make("div", "disclosure-slide-content", [detail(row, compact, mb)])],
       );
       shown.append(arriving);
       if (animate) {
@@ -521,7 +878,11 @@ function hasFocus(node) {
 }
 
 /**
- * One row: a button that opens its detail, with the span's kind, name, bar, and ending.
+ * One row: a button that opens its detail, with the span's badge, name, bar, and ending.
+ *
+ * In compact popover mode (`options.compact === true`), shows the semantic traffic badge
+ * (`api`, `git sync`, `link`, `local`) instead of raw `subprocess`/`job` and omits noisy
+ * `"ok"` labels on healthy rows.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {EventRow} row
@@ -530,37 +891,71 @@ function hasFocus(node) {
  *   open: boolean,
  *   bar: {left: number, width: number},
  *   showPath: boolean,
+ *   compact?: boolean,
  *   onToggle: (row: EventRow) => void,
  *   onShow?: (key: string) => void,
  * }} options
  */
 function rowElement(mb, row, options) {
+  const compact = options.compact === true;
   const tone = outcomeTone(row);
+  const traffic = classifyRowTraffic(row);
+  const badgeText = compact ? trafficLabel(traffic) : row.kind;
+  const outcomeText = compact ? compactOutcomeLabel(row) : outcomeLabel(row);
   const head = make("button", "disclosure-toggle event-log-row-head");
   head.setAttribute("type", "button");
   head.setAttribute("aria-expanded", options.open ? "true" : "false");
   const chevron = make("span", "event-log-chevron");
   chevron.innerHTML = mb.icons.toggle;
   chevron.setAttribute("aria-hidden", "true");
-  const kind = make("span", "file-header-badge event-log-kind", [row.kind]);
-  const name = make("span", "event-log-name", [row.name]);
+  const kind = make("span", "file-header-badge event-log-kind", [badgeText]);
+  if (compact) {
+    kind.dataset.traffic = traffic;
+  }
+  const headline = rowHeadline(row, compact);
+  const subtitle = rowSubtitle(row, compact);
+  const name = make("span", "event-log-name", [headline.text]);
+  if (headline.prose) {
+    name.dataset.prose = "true";
+  }
+  if (headline.text) {
+    name.dataset.tipText = headline.text;
+  }
   const track = make("span", "event-log-bar");
   const fill = make("span", "event-log-bar-fill");
   fill.style.setProperty("--event-log-bar-left", `${(options.bar.left * 100).toFixed(2)}%`);
   fill.style.setProperty("--event-log-bar-width", `${(options.bar.width * 100).toFixed(2)}%`);
   track.append(fill);
   const when = make("span", "event-log-when", [formatOffset(row.start_ms)]);
-  const elapsed = make("span", "event-log-dur", [formatDuration(row.elapsed_ms)]);
-  const outcome = make("span", "event-log-outcome", [outcomeLabel(row)]);
-  head.append(chevron, kind, name, track, when, elapsed, outcome);
+  const durClass = mb.latencyClass?.(row.elapsed_ms) ?? "";
+  const elapsed = make("span", durClass ? `event-log-dur ${durClass}` : "event-log-dur", [
+    formatDuration(row.elapsed_ms),
+  ]);
+  /** @type {Array<Node | string>} */
+  const outcomeChildren = [];
+  if (outcomeText) {
+    if (isRowRunning(row)) {
+      const spinner = make("span", "spinner spinner-sm event-log-outcome-spinner");
+      spinner.setAttribute("aria-hidden", "true");
+      outcomeChildren.push(spinner);
+    }
+    outcomeChildren.push(outcomeText);
+  }
+  const outcome = make("span", "event-log-outcome", outcomeChildren);
+  const semantic = make("span", "event-log-semantic", subtitle ? [subtitle] : []);
+  if (subtitle) {
+    semantic.dataset.tipText = subtitle;
+  }
+  head.append(chevron, kind, name, track, when, elapsed, outcome, semantic);
   // The parts are columns, which a screen reader reads as one run of words: say which is which.
   head.setAttribute(
     "aria-label",
     [
-      `${row.kind} ${row.name}`,
+      `${badgeText} ${headline.text}`,
+      subtitle,
       `began ${formatOffset(row.start_ms)}`,
       row.elapsed_ms === null ? "" : `took ${formatDuration(row.elapsed_ms)}`,
-      outcomeLabel(row),
+      outcomeText,
     ]
       .filter(Boolean)
       .join(", "),
@@ -570,6 +965,7 @@ function rowElement(mb, row, options) {
   shown.setAttribute("data-tone", tone);
   shown.setAttribute("data-type", row.type);
   shown.setAttribute("data-key", row.key);
+  shown.setAttribute("data-traffic", traffic);
   shown.style.setProperty("--event-log-depth", String(options.depth));
   if (row.matched === false) {
     shown.setAttribute("data-context", "");
@@ -582,7 +978,7 @@ function rowElement(mb, row, options) {
     }
   }
   if (options.open) {
-    setRowDetail(shown, row, true);
+    setRowDetail(shown, row, true, false, compact, mb);
   }
   return shown;
 }
@@ -641,9 +1037,10 @@ export function mountEventLogView(container, ctx, mb, view) {
   mounts.set(container, mount);
   const path = ctx.path ?? "";
   const live = ctx.liveEventLog === true || typeof ctx.readLiveView === "function";
+  const compact = ctx.compact === true;
   const sharedKey = live ? (ctx.liveKey ?? "__live_event_log__") : path;
   const shared = acquireShared(sharedKey);
-  const filterable = view !== "errors";
+  const filterable = !compact && view !== "errors";
   const parts = frame(container, filterable);
   // The views of one file choose their filters together: this object is theirs, and
   // `applied` is the choice this view last drew, so a view shown again after another
@@ -710,7 +1107,13 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     /** @type {Record<string, string>} */
     const liveParams = { ...extra };
-    if (ctx.liveFilter && !Object.hasOwn(liveParams, "filter")) {
+    if (
+      Array.isArray(ctx.liveCategories) &&
+      !Object.hasOwn(liveParams, "filter") &&
+      !Object.hasOwn(liveParams, "traffic")
+    ) {
+      Object.assign(liveParams, trafficQueryParams(ctx.liveCategories));
+    } else if (ctx.liveFilter && !Object.hasOwn(liveParams, "filter")) {
       liveParams.filter = ctx.liveFilter;
     }
     if (
@@ -746,8 +1149,24 @@ export function mountEventLogView(container, ctx, mb, view) {
       outcomes: list(log.outcomes).map(text),
       edges: list(log.edges_ms).map(count),
     };
-    parts.summary.replaceChildren(summaryStrip(log, mb));
+    const existingStrip = /** @type {HTMLElement | null} */ (parts.summary.firstElementChild);
+    const updatedInPlace =
+      compact &&
+      Boolean(existingStrip?.classList.contains("event-log-summary-compact")) &&
+      updateCompactSummaryStrip(/** @type {HTMLElement} */ (existingStrip), log, mb);
     const skipped = skippedNotice(log, mb);
+    if (updatedInPlace) {
+      const existingNotice = parts.summary.querySelector(".event-log-notice");
+      if (skipped === null) {
+        existingNotice?.remove();
+      } else if (existingNotice) {
+        existingNotice.textContent = skipped.textContent;
+      } else {
+        parts.summary.append(skipped);
+      }
+      return;
+    }
+    parts.summary.replaceChildren(summaryStrip(log, mb, compact));
     if (skipped) {
       parts.summary.append(skipped);
     }
@@ -788,9 +1207,10 @@ export function mountEventLogView(container, ctx, mb, view) {
     if (line.kind === "row") {
       const row = line.row;
       const liveElapsed = row.state === "unfinished" ? Math.round(row.elapsed_ms ?? 0) : "";
+      const httpStatus = record(row.attrs).http_status ?? "";
       return [
         `row:${row.key}`,
-        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}`,
+        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}|${row.cli ?? row.name}|${row.summary ?? ""}|${httpStatus}`,
       ];
     }
     if (line.kind === "more") {
@@ -810,6 +1230,7 @@ export function mountEventLogView(container, ctx, mb, view) {
         open: line.open,
         bar: axisBar(line.row, extent, MIN_BAR),
         showPath: false,
+        compact,
         onToggle: toggleTimelineRow,
       });
     }
@@ -858,7 +1279,7 @@ export function mountEventLogView(container, ctx, mb, view) {
       const reused = held?.signature === signature;
       const node = reused ? held.node : buildLine(line, extent);
       if (reused && line.kind === "row" && line.open !== held.open) {
-        setRowDetail(node, line.row, line.open, line.row.key === toggledKey);
+        setRowDetail(node, line.row, line.open, line.row.key === toggledKey, compact, mb);
       }
       now.set(identity, { signature, node, open: line.kind === "row" && line.open });
     }
@@ -1132,7 +1553,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     const node = rowNodes.get(picked.key);
     if (node) {
-      setRowDetail(node, picked, open, true);
+      setRowDetail(node, picked, open, true, compact, mb);
     }
   };
 
@@ -1166,6 +1587,7 @@ export function mountEventLogView(container, ctx, mb, view) {
         open: opened.has(row.key),
         bar: { left: 0, width: Math.max(MIN_BAR, lengthShare(row.elapsed_ms, longest)) },
         showPath: true,
+        compact,
         onToggle: toggleListed,
         onShow: showInTimeline,
       });
@@ -1186,7 +1608,7 @@ export function mountEventLogView(container, ctx, mb, view) {
 
   /**
    * @param {Array<[string, string]>} columns
-   * @param {Array<Array<string>>} rows
+   * @param {Array<Array<string | {text: string, className?: string}>>} rows
    */
   const table = (columns, rows) => {
     const headRow = make(
@@ -1202,15 +1624,34 @@ export function mountEventLogView(container, ctx, mb, view) {
       make(
         "tr",
         "",
-        cells.map((cell, index) =>
-          make("td", `event-log-cell event-log-cell-${columns[index]?.[1] ?? "start"}`, [cell]),
-        ),
+        cells.map((cell, index) => {
+          const cellText = typeof cell === "string" ? cell : cell.text;
+          const extraClass = typeof cell === "string" ? "" : (cell.className ?? "");
+          const baseClass = `event-log-cell event-log-cell-${columns[index]?.[1] ?? "start"}`;
+          const td = make("td", extraClass ? `${baseClass} ${extraClass}` : baseClass, [cellText]);
+          if (index === 0 && cellText) {
+            td.dataset.tipText = cellText;
+          }
+          return td;
+        }),
       ),
     );
     return make("table", "event-log-table", [
       make("thead", "", [headRow]),
       make("tbody", "", body),
     ]);
+  };
+
+  /**
+   * Render one duration value with its design-system latency tier class when present.
+   *
+   * @param {number | null} ms
+   * @returns {Node | string}
+   */
+  const latencySpan = (ms) => {
+    const formatted = formatDuration(ms);
+    const cls = mb.latencyClass?.(ms) ?? "";
+    return formatted && cls ? make("span", cls, [formatted]) : formatted;
   };
 
   /** @param {Record<string, unknown>} answer */
@@ -1233,14 +1674,21 @@ export function mountEventLogView(container, ctx, mb, view) {
         .map(([word, n]) => `${word.replace(/_/g, " ")} ${mb.formatInteger(count(n))}`)
         .join(" · ");
       const names = list(group.names).map(record);
+      /** @type {Array<Node | string>} */
+      const lineParts = [outcomes];
+      if (group.p50_ms !== null) {
+        lineParts.push(
+          " — median ",
+          latencySpan(figure(group.p50_ms)),
+          ", 95th ",
+          latencySpan(figure(group.p95_ms)),
+          ", longest ",
+          latencySpan(figure(group.max_ms)),
+        );
+      }
       const section = make("section", "event-log-kind-section", [
         heading(text(group.kind), mb.formatInteger(count(group.count))),
-        make("p", "event-log-kind-line", [
-          outcomes,
-          group.p50_ms === null
-            ? ""
-            : ` — median ${formatDuration(figure(group.p50_ms))}, 95th ${formatDuration(figure(group.p95_ms))}, longest ${formatDuration(figure(group.max_ms))}`,
-        ]),
+        make("p", "event-log-kind-line", lineParts),
         table(
           [
             ["Name", "start"],
@@ -1251,15 +1699,20 @@ export function mountEventLogView(container, ctx, mb, view) {
             ["Longest", "end"],
             ["Total", "end"],
           ],
-          names.map((row) => [
-            text(row.name),
-            mb.formatInteger(count(row.count)),
-            mb.formatInteger(count(row.failed)),
-            formatDuration(figure(row.p50_ms)),
-            formatDuration(figure(row.p95_ms)),
-            formatDuration(figure(row.max_ms)),
-            formatDuration(figure(row.total_ms)),
-          ]),
+          names.map((row) => {
+            const p50 = figure(row.p50_ms);
+            const p95 = figure(row.p95_ms);
+            const max = figure(row.max_ms);
+            return [
+              text(row.name),
+              mb.formatInteger(count(row.count)),
+              mb.formatInteger(count(row.failed)),
+              { text: formatDuration(p50), className: mb.latencyClass?.(p50) ?? "" },
+              { text: formatDuration(p95), className: mb.latencyClass?.(p95) ?? "" },
+              { text: formatDuration(max), className: mb.latencyClass?.(max) ?? "" },
+              formatDuration(figure(row.total_ms)),
+            ];
+          }),
         ),
       ]);
       const more = count(group.names_more);
@@ -1330,15 +1783,34 @@ export function mountEventLogView(container, ctx, mb, view) {
         const items = make("ul", "event-log-examples");
         for (const example of examples) {
           const above = list(example.path).map((span) => text(record(span).name));
+          const caller = record(example.caller);
+          const callerJob = text(caller.job);
+          const callerLabel = text(caller.job_label);
+          const callerRequest = text(caller.request);
+          const callerQuery = text(caller.request_query);
+          const requestLine = callerRequest
+            ? callerQuery
+              ? `${callerRequest}?${callerQuery}`
+              : callerRequest
+            : "";
+          const context =
+            above.length > 0
+              ? above
+              : callerJob
+                ? [callerLabel ? `${callerLabel} (${callerJob})` : callerJob]
+                : requestLine
+                  ? [requestLine]
+                  : [];
+          const cli = text(example.cli);
           // A probe's name already begins with its kind; saying both is "probe probe ...".
           const kind = text(example.kind);
           const name = text(example.name);
-          const called = name.startsWith(`${kind} `) ? name : `${kind} ${name}`;
+          const called = cli || (name.startsWith(`${kind} `) ? name : `${kind} ${name}`);
           items.append(
             exampleLine(
               example,
               `${called} — ${text(example.outcome)} after ${formatDuration(figure(example.dur_ms))}` +
-                (above.length > 0 ? ` (in ${above.join(" > ")})` : ""),
+                (context.length > 0 ? ` (in ${context.join(" > ")})` : ""),
             ),
           );
         }
@@ -1388,6 +1860,7 @@ export function mountEventLogView(container, ctx, mb, view) {
         open: opened.has(row.key),
         bar: { left: 0, width: 1 },
         showPath: true,
+        compact,
         onToggle: toggleListed,
         onShow: showInTimeline,
       });
@@ -1664,7 +2137,8 @@ function normalizeLiveView(value) {
 /**
  * Mount a live event-log minibrowser inside *container* (for the Cloud Status popover
  * or full-viewport log overlay), switching between `errors`, `timeline`, `latency`
- * (`slowest`), and `kinds` and toggling between `network` and `all` activity.
+ * (`slowest`), and `kinds` and filtering across provider-agnostic traffic categories
+ * (`API`, `Git Sync`, `Local`).
  *
  * @param {HTMLElement} container
  * @param {LiveMinibrowserOptions | undefined} options
@@ -1673,45 +2147,76 @@ function normalizeLiveView(value) {
 export function createLiveMinibrowser(container, options, mb) {
   const opts = options ?? {};
   const liveKey = `__live_event_log__:${++liveMinibrowserSerial}`;
+  const compact = opts.compact === true;
   const limit =
     typeof opts.limit === "number" && Number.isFinite(opts.limit) && opts.limit > 0
       ? Math.floor(opts.limit)
       : 40;
   /** @type {ViewName} */
   let currentView = normalizeLiveView(opts.view);
-  /** @type {LiveEventLogFilter} */
-  let currentFilter = opts.filter === "all" ? "all" : "network";
+  /** @type {TrafficFilterCategory[]} */
+  let currentCategories = opts.categories
+    ? normalizeTrafficCategories(opts.categories)
+    : opts.filter === "all"
+      ? ["api", "git_sync", "local"]
+      : [...DEFAULT_TRAFFIC_CATEGORIES];
   /** @type {Order} */
   let currentOrder = "newest";
   let disposed = false;
   // Hold one reference to the shared state for the minibrowser's whole lifetime so
-  // switching tabs, toggling Network only / All activity, refreshing, or clicking
-  // "Show in timeline" never drops active Kind/Outcome/At-least filters or focus.
+  // switching tabs, toggling category chips, refreshing, or clicking "Show in timeline"
+  // never drops active filters or focus.
   acquireShared(liveKey);
+
+  /** @returns {LiveEventLogFilter} */
+  const currentFilterMode = () =>
+    currentCategories.includes("local") &&
+    currentCategories.includes("api") &&
+    currentCategories.includes("git_sync")
+      ? "all"
+      : "network";
 
   const showFilterToggle = opts.showFilterToggle !== false;
   const bar = showFilterToggle ? make("div", "event-log-live-bar") : null;
   const host = make("div", "event-log-live-host");
   container.replaceChildren(...(bar ? [bar] : []), host);
 
-  const paintFilterBar = () => {
-    if (!bar || !mb.filterControls) {
+  const syncCategoryButtons = () => {
+    const controls = mb.filterControls;
+    if (!bar || !controls) {
       return;
     }
-    const restore = mb.filterControls.keepFocus(bar);
-    bar.innerHTML = mb.filterControls.groupHtml({
-      key: LIVE_FILTER_KEY,
-      select: "one",
-      layout: "joined",
-      label: "Activity scope",
-      options: [
-        { value: "network", label: "Network only" },
-        { value: "all", label: "All activity" },
-      ],
-      value: currentFilter,
+    const restore = controls.keepFocus(bar);
+    bar.innerHTML = controls.groupHtml({
+      key: LIVE_TRAFFIC_KEY,
+      select: "many",
+      layout: "wrap",
+      label: "Traffic categories",
+      className: "event-log-traffic-chips",
+      options: TRAFFIC_CHIP_SPECS.map((spec) => ({
+        value: spec.value,
+        label: spec.label,
+        className: spec.className,
+        tip: spec.tip,
+      })),
+      value: currentCategories,
     });
     restore();
   };
+
+  let unbindBar = () => {};
+  if (bar && mb.filterControls) {
+    unbindBar = mb.filterControls.bind(bar, {
+      onChange(key, value) {
+        if (key !== LIVE_TRAFFIC_KEY) {
+          return;
+        }
+        if (value === "api" || value === "git_sync" || value === "local") {
+          setCategories(toggleTrafficCategory(currentCategories, value));
+        }
+      },
+    });
+  }
 
   const renderCurrent = () => {
     if (disposed) {
@@ -1720,10 +2225,12 @@ export function createLiveMinibrowser(container, options, mb) {
     /** @type {EventLogRenderContext} */
     const liveCtx = {
       liveEventLog: true,
-      liveFilter: currentFilter,
+      liveCategories: [...currentCategories],
+      liveFilter: currentFilterMode(),
       liveLimit: limit,
       liveKey,
       liveOrder: currentOrder,
+      compact,
       onOrderChange: (nextOrder) => {
         currentOrder = nextOrder;
       },
@@ -1739,19 +2246,34 @@ export function createLiveMinibrowser(container, options, mb) {
     mountEventLogView(host, liveCtx, mb, currentView);
   };
 
-  /** @param {LiveEventLogFilter} nextFilter */
-  const setFilter = (nextFilter) => {
+  /** @param {ReadonlyArray<TrafficFilterCategory>} nextCategories */
+  const setCategories = (nextCategories) => {
     if (disposed) {
       return;
     }
-    const normalized = nextFilter === "all" ? "all" : "network";
-    if (normalized === currentFilter) {
+    const normalized = normalizeTrafficCategories(nextCategories, currentCategories);
+    if (
+      normalized.length === currentCategories.length &&
+      normalized.every((value, idx) => value === currentCategories[idx])
+    ) {
       return;
     }
-    currentFilter = normalized;
-    paintFilterBar();
-    opts.onFilterChange?.(currentFilter);
+    const prevMode = currentFilterMode();
+    currentCategories = normalized;
+    syncCategoryButtons();
+    opts.onCategoriesChange?.([...currentCategories]);
+    const nextMode = currentFilterMode();
+    if (nextMode !== prevMode) {
+      opts.onFilterChange?.(nextMode);
+    }
     renderCurrent();
+  };
+
+  /** @param {LiveEventLogFilter} nextFilter */
+  const setFilter = (nextFilter) => {
+    setCategories(
+      nextFilter === "all" ? ["api", "git_sync", "local"] : [...DEFAULT_TRAFFIC_CATEGORIES],
+    );
   };
 
   /** @param {ViewName | "slowest"} nextView */
@@ -1768,18 +2290,7 @@ export function createLiveMinibrowser(container, options, mb) {
     renderCurrent();
   };
 
-  const unbindFilter =
-    bar && mb.filterControls
-      ? mb.filterControls.bind(bar, {
-          onChange(key, value) {
-            if (key === LIVE_FILTER_KEY) {
-              setFilter(value === "all" ? "all" : "network");
-            }
-          },
-        })
-      : null;
-
-  paintFilterBar();
+  syncCategoryButtons();
   renderCurrent();
 
   return Object.freeze({
@@ -1795,19 +2306,23 @@ export function createLiveMinibrowser(container, options, mb) {
       renderCurrent();
     },
     setView,
+    setCategories,
+    getCategories() {
+      return [...currentCategories];
+    },
     setFilter,
     getView() {
       return currentView;
     },
     getFilter() {
-      return currentFilter;
+      return currentFilterMode();
     },
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
-      unbindFilter?.();
+      unbindBar();
       disposeEventLogView(host);
       releaseShared(liveKey);
       container.replaceChildren();

@@ -3625,6 +3625,78 @@ async function main() {
       pulseStylesheetRetrySucceeded:
         pulseSheetLinks.length === 2 && pulseSheetLinks[1]._connected === true,
     });
+
+    // The window's counts come from lists that can be held only in part, while GitHub is
+    // read or when it could not be.
+    /** What Pulse shows of a window with these pull request and issue counts. */
+    async function countsShown(pulls, issues) {
+      const store = storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-pulse-part", repository: "github.com/octo/demo" }),
+      });
+      const activity = sampleGhActivity({
+        pull_velocity: { ...pulls, open_total: 1198, open_ready: 0, open_failing: 0 },
+        issue_velocity: { ...issues, open_total: 2, covers_since: null },
+      });
+      const fetchPart = async (url) =>
+        String(url).startsWith("/api/plugin/github/activity")
+          ? makeResponse(200, activity)
+          : reuseFetch(url);
+      storeApi.registerPulseProjections(store, { fetch: fetchPart, gitPollIntervalMs: 5 });
+      const held = [
+        store.projection({ name: "github-activity", params: { window: "30d" } }),
+        store.projection({
+          name: "git-pulse",
+          params: { window: "30d", scope: "default", include_churn: "1", sync: "0" },
+        }),
+      ];
+      await waitForCondition(
+        () => held.every((handle) => handle.get() !== undefined),
+        "the window's counts",
+      );
+      const element = doc.createElement("div");
+      doc.body.append(element);
+      const view = await pulseView.renderPulseView(
+        element,
+        { path: "" },
+        { ...mb, objects: store },
+        { isGithub: true, fetch: fetchPart },
+      );
+      /** @param {string} name */
+      const figures = (name) => {
+        const box = element.querySelector(`.folder-pulse-kpi-${name}`);
+        return [".pulse-kpi-value", ".pulse-kpi-sub"].map(
+          (part) => box.querySelector(part)?.textContent ?? null,
+        );
+      };
+      const shown = {
+        pulls: figures("pulls"),
+        issues: figures("issues"),
+        bars: Array.from(element.querySelectorAll(".folder-pulse-velocity-row"), (row) => ({
+          said: row.querySelector(".folder-pulse-velocity-legend").textContent,
+          spoken: row.querySelector(".folder-pulse-velocity-track").getAttribute("aria-label"),
+          tips: Array.from(row.querySelectorAll(".folder-pulse-velocity-seg"), (segment) =>
+            segment.getAttribute("data-tip-text"),
+          ),
+        })),
+      };
+      view.dispose();
+      element.remove();
+      for (const handle of held) {
+        handle.release();
+      }
+      return shown;
+    }
+    const some = { available: true, opened: 1200, merged: 5, closed: 0 };
+    const none = { available: true, opened: 0, merged: 0, closed: 0 };
+    const someIssues = { available: true, opened: 4, closed: 0 };
+    const noIssues = { available: true, opened: 0, closed: 0 };
+    steps.push({
+      step: "counts from a whole list, and from the part of one that is held",
+      whole: await countsShown({ ...some, limited: false }, { ...someIssues, bounded: false }),
+      part: await countsShown({ ...some, limited: true }, { ...someIssues, bounded: true }),
+      wholeNone: await countsShown({ ...none, limited: false }, { ...noIssues, bounded: false }),
+      partNone: await countsShown({ ...none, limited: true }, { ...noIssues, bounded: true }),
+    });
   }
 
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);

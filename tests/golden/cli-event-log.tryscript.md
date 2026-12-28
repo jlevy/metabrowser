@@ -111,7 +111,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -170,7 +177,11 @@ status: 200
               "kind": "request",
               "name": "POST /api/plugin/github/pull-refresh"
             }
-          ]
+          ],
+          "summary": "Refresh pull request #615",
+          "caller": {
+            "request": "POST /api/plugin/github/pull-refresh"
+          }
         }
       ]
     }
@@ -190,7 +201,13 @@ status: 200
         "type": "span",
         "key": "4242:12",
         "kind": "job",
+        "traffic": "local",
         "name": "comparison_cache.manifest",
+        "summary": "Build diff file list",
+        "caller": {
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
         "start_ms": 68531.0,
         "dur_ms": null,
         "outcome": null,

@@ -1,3 +1,4 @@
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -226,6 +227,19 @@ staticChart.destroy();
   sandbox.MetabrowserTheme.notifyChanged({ mode: "light", resolved: "light" });
   const repaintedFirstRuntimeChart = chartInstances.at(-1);
 
+  for (const runtimeChart of [firstRuntimeChart, repaintedFirstRuntimeChart]) {
+    const labels = runtimeChart.options?.plugins?.legend?.labels;
+    assert.ok(
+      labels &&
+        typeof labels.boxWidth === "number" &&
+        labels.boxWidth > 0 &&
+        labels.boxWidth === labels.boxHeight &&
+        labels.usePointStyle !== true,
+      `Chart.js legend labels must use square non-circular boxes, got: ${JSON.stringify(labels)}`,
+    );
+  }
+  const legendBoxSquare = true;
+
   // Render B while A is still the installed lifecycle. Committing B disposes
   // A only; it must not destroy the chart B just staged in another container.
   const secondStage = lifecycle.begin();
@@ -264,6 +278,7 @@ staticChart.destroy();
           destroyedOnRepaint: firstRuntimeChart.destroyCalls,
           repaintedSeries: repaintedFirstRuntimeChart.data.datasets[0].borderColor,
           specTokenPreserved: firstPayload.charts[0].series[0].color,
+          legendBoxSquare,
         },
         stagedReplacement: {
           firstCommitted,

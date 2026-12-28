@@ -95,6 +95,7 @@ function refHelpers(document) {
     changeSizeLineNodes: sandbox.metabrowser.changeSizeLineNodes,
     changeSizeLineHtml: sandbox.metabrowser.changeSizeLineHtml,
     formatSize: sandbox.metabrowser.formatSize,
+    latencyClass: sandbox.metabrowser.latencyClass,
     ...ageHelpers(document),
     menus: sandbox.metabrowser.menus,
     loadChangedFilesTree: () => Promise.resolve(tree),

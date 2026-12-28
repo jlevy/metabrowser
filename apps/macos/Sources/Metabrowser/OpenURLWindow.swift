@@ -10,9 +10,9 @@ import ShellCore
 final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     private var panel = OpenURLPanel()
     private let field = NSTextField()
-    private let message = NSTextField(wrappingLabelWithString: "")
+    private let message = NSTextField.selectableWrappingLabel()
     private let spinner = NSProgressIndicator()
-    private let progressLabel = NSTextField(labelWithString: "")
+    private let progressLabel = NSTextField.selectableLabel()
     private let openButton = NSButton(title: "Open", target: nil, action: nil)
     private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     private let content = NSStackView()
@@ -43,10 +43,10 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     private func build(in window: NSWindow) {
         let inner = Self.width - 2 * Self.margin
-        let prompt = NSTextField(wrappingLabelWithString:
+        let prompt = NSTextField.selectableWrappingLabel(
             "Open a GitHub repository, pull request, commit, file, or folder in Metabrowser’s copy.")
         prompt.preferredMaxLayoutWidth = inner
-        let examples = NSTextField(wrappingLabelWithString: """
+        let examples = NSTextField.selectableWrappingLabel("""
             https://github.com/jlevy/metabrowser
             github.com/jlevy/metabrowser
             jlevy/metabrowser
@@ -65,7 +65,6 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         field.widthAnchor.constraint(equalToConstant: inner).isActive = true
         message.preferredMaxLayoutWidth = inner
         message.textColor = .systemRed
-        message.isSelectable = true
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false

@@ -6,7 +6,7 @@
 
 **Status:** Complete.
 Bead `mb-h8zb` tracks it.
-The [fast CI plan](../specs/active/plan-2026-11-16-fast-ci.md) acts on it.
+The [fast CI plan](../specs/archive/plan-2026-11-16-fast-ci.md) acts on it.
 Every number is measured from GitHub Actions run data unless it is marked as an
 estimate; [Methodology](#methodology) says how, and
 [What Was Not Measured](#what-was-not-measured) lists the estimates.
@@ -549,7 +549,7 @@ GitHub merge queue, or run them on `main` after the merge.
 
 With 1 through 5, a pull request’s wall clock is estimated at 4 to 5 minutes and its
 runner minutes at 39 to 49, against 20.5 and 84 today.
-The [fast CI plan](../specs/active/plan-2026-11-16-fast-ci.md) gives the design, the
+The [fast CI plan](../specs/archive/plan-2026-11-16-fast-ci.md) gives the design, the
 argument for each check’s coverage, and the order.
 
 ## Next Steps

@@ -535,7 +535,7 @@ const SECTION_TIPS = `(async () => {
 
 // The gear menu: where its title, its labelled row, and its foot start, against the menu.
 const GEAR = `(() => {
-  const menu = document.querySelector("#settings-control .settings-menu");
+  const menu = document.querySelector(".settings-menu");
   const left = (element) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {

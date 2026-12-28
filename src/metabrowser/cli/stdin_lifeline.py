@@ -63,7 +63,8 @@ def _read_until_eof(fd: int) -> None:
             chunk = os.read(fd, _READ_BYTES)
         except BlockingIOError:
             try:
-                select.select([fd], [], [])
+                if not _wait_until_readable(fd):
+                    return
             except OSError:
                 return
             continue
@@ -71,6 +72,19 @@ def _read_until_eof(fd: int) -> None:
             return
         if not chunk:
             return
+
+
+def _wait_until_readable(fd: int) -> bool:
+    """Block until ``fd`` has data or has ended; whether it is still a descriptor to read.
+
+    With ``poll``, which waits on a descriptor of any number: ``select`` raises
+    ``ValueError`` for one past ``FD_SETSIZE``. A descriptor that is not open cannot be
+    waited on, which ``poll`` reports and does not raise.
+    """
+
+    watcher = select.poll()
+    watcher.register(fd, select.POLLIN)
+    return not any(flags & select.POLLNVAL for _, flags in watcher.poll())
 
 
 def watch_for_eof(on_eof: Callable[[], object], *, fd: int = 0) -> threading.Thread:

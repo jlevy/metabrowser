@@ -430,6 +430,16 @@
     return new RegExp(terms.join("|"), "giu");
   }
 
+  /**
+   * What a search that found nothing says. Only a list held whole can answer that nothing
+   * matches: a part of one may still be missing the match.
+   * @param {string} kind
+   * @param {boolean} complete
+   */
+  function noMatchMessage(kind, complete) {
+    return complete ? `No matching ${kind}.` : `No matching ${kind} fetched yet.`;
+  }
+
   /** @param {{fetch?: typeof fetch, maxResults?: number}} [options] */
   function createPullProvider(options = {}) {
     const read = options.fetch ?? ((resource, init) => window.fetch(resource, init));
@@ -550,7 +560,7 @@
             ? `${results.length} pull ${results.length === 1 ? "request" : "requests"} shown.`
             : body.refreshing
               ? "Pull requests are still loading. Try again shortly."
-              : "No matching pull requests.";
+              : noMatchMessage("pull requests", body.complete);
         const coverage = body.limited ? " Search by number for older pull requests." : "";
         return {
           complete: body.complete,
@@ -762,7 +772,7 @@
             ? `${results.length} ${results.length === 1 ? "issue" : "issues"} shown.`
             : body.refreshing
               ? "Issues are still loading. Try again shortly."
-              : "No matching issues.";
+              : noMatchMessage("issues", body.complete);
         return {
           complete: body.complete,
           providerId: ISSUE_PROVIDER_ID,

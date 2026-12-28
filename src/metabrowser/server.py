@@ -1780,19 +1780,34 @@ def _source_ref_revision_html(pin: GitRevisionSubject, *, checkout: bool) -> str
     )
 
 
+# How long a page's HTML waits to learn from the cache that its repository has no Issues.
+# A page that has not learned it by then draws the tab, and takes it away once it does
+# (static/issues-nav.js). Only a look that something holds up meets this: one takes 1 ms,
+# and the first in a process, which imports the modules that read the cache and finds a
+# checkout's repository, took 319 to 470 ms on a four-core machine with a load of 12.
+ISSUES_TAB_WAIT_S: Final = 2.0
+
+
 def _cached_issues_enabled_for(home: Path, slug: str, source: str) -> bool:
     from metabrowser.cache.paths import source_pulls_catalog
 
     catalog_path = home / source_pulls_catalog(slug)
     if not catalog_path.is_file():
         return True
+    from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
     from metabrowser.builtin_plugins.github.issue_catalog import read_issue_catalog
     from metabrowser.builtin_plugins.github.repo_metadata import cached_has_issues_enabled
 
-    issue_state = read_issue_catalog(home, slug)
-    if issue_state is not None and issue_state.source == source:
-        return issue_state.has_issues_enabled
-    return cached_has_issues_enabled(home, slug, source) is not False
+    # Only what can be read at once: a catalog in use is not waited for, and one that was
+    # not read says nothing against the tab.
+    try:
+        with one_wait(time.monotonic()):
+            issue_state = read_issue_catalog(home, slug)
+            if issue_state is not None and issue_state.source == source:
+                return issue_state.has_issues_enabled
+            return cached_has_issues_enabled(home, slug, source) is not False
+    except CatalogBusyError:
+        return True
 
 
 def _cached_issues_tab_enabled(target_app: Any, mirror: Any) -> bool:
@@ -1824,6 +1839,22 @@ def _cached_issues_tab_enabled(target_app: Any, mirror: Any) -> bool:
     if repo is None:
         return True
     return _cached_issues_enabled_for(repo.home, repo.slug, repo.source)
+
+
+async def _issues_tab_drawn(target_app: Any, mirror: Any) -> bool:
+    """Whether a page draws the Issues tab: unless the cache says its repository has none.
+
+    No page's first paint waits for a catalog in use, which the look passes by
+    (:func:`_cached_issues_enabled_for`). Where the look itself is held up, by a writer
+    that is opening the catalog or for want of a worker thread, the page goes on without
+    it after :data:`ISSUES_TAB_WAIT_S`.
+    """
+
+    look = asyncio.to_thread(_cached_issues_tab_enabled, target_app, mirror)
+    try:
+        return await asyncio.wait_for(look, ISSUES_TAB_WAIT_S)
+    except TimeoutError:
+        return True
 
 
 async def index(
@@ -2113,11 +2144,7 @@ async def index(
     # checkout's revisions and subdirectories. It costs a plain folder nothing,
     # and a page with the tab draws it at first paint so the tabs never shift.
     pulls_tab = repository_context is not None
-    issues_tab = (
-        await asyncio.to_thread(_cached_issues_tab_enabled, request.app, mirror)
-        if pulls_tab
-        else False
-    )
+    issues_tab = pulls_tab and await _issues_tab_drawn(request.app, mirror)
     pulls_in_front = pulls_tab and (pull_page or pull_list)
     issues_in_front = issues_tab and (issue_list or issue_page)
     # A commit's address lands on Commits, so it is drawn in front, with its toolbar and its
@@ -2200,8 +2227,8 @@ async def index(
         if issues_tab
         else ""
     )
-    # The navigation's one Refresh, at the top of the navigation pane just before the
-    # Metabrowser menu, an icon button as the menu's gear is, on every page and under every
+    # The navigation's one Refresh, at the right side of the navigation header immediately
+    # left of Cloud Status (`nav_network`), an icon button on every page and under every
     # tab. It is here, glyph and all, from the first paint (shell_glyphs.py), so nothing in
     # the header appears or moves after it. A press refreshes what the page shows, the parts
     # on screen first (static/refresh-plan.js, which wires it once `shell-tools` loads).
@@ -2921,69 +2948,17 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>{nav_network}{nav_refresh}
-        <!-- The Metabrowser menu. The gear names the product rather than
-             standing as an unlabelled settings control: the wordmark that
-             used to sit on its own line above the path is this menu's title,
-             which returns that line of the navigation column — the app's
-             scarcest width — to the path. Inside: two icon-segment choosers
-             (theme + reading font), a small font-set dropdown
-             (#app-font-select, options from _FONT_SETS), a privacy checkbox
-             (Block remote images, which reloads the page because the server's
-             policy follows it), and the same build version line printed by
-             `metab --version`. Other choices apply instantly.
-             app.js (initSettingsControl) fills the icon segments and wires
-             open/select + the dropdown. The wrapper's aria-expanded drives the
-             menu's visibility via CSS.
-
-             The title is a link to the project rather than a label: it is the
-             one place the product names itself, so it is where someone goes
-             looking for the project. It carries its own accessible name saying
-             where it goes — the bare wordmark would announce as the menu's
-             name repeated — and it is not aria-hidden, because a control that
-             cannot be reached is not a control. -->
+        </div>
+        <!-- The Metabrowser menu trigger. The gear sits on the left beside Info
+             (`[name] [i] [gear]`) and opens the body-level `#settings-menu` anchored
+             under `#settings-btn` so narrow sidebars never clip it and wide sidebars
+             never detach it from the gear. app.js (initSettingsControl) fills the
+             icon segments and wires open/positioning/select + the dropdown. -->
         <div class="settings-toggle" id="settings-control" aria-expanded="false">
           <button class="icon-btn settings-btn" id="settings-btn" type="button"
-                  aria-haspopup="true" aria-label="Metabrowser menu"></button>
-          <div class="settings-menu menu" role="menu" aria-label="Metabrowser">
-            <a class="menu-title menu-title-link" href="https://github.com/jlevy/metabrowser"
-               target="_blank" rel="noopener noreferrer"
-               aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow"
-               aria-hidden="true">→</span></a>
-            <div class="menu-separator"></div>
-            <div class="menu-chooser" role="group" aria-label="Theme">
-              <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" data-tip-text="System theme" aria-label="System theme"></button>
-              <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" data-tip-text="Light theme" aria-label="Light theme"></button>
-              <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="dark" data-tip-text="Dark theme" aria-label="Dark theme"></button>
-            </div>
-            <div class="menu-separator"></div>
-            <div class="menu-chooser" role="group" aria-label="Reading font">
-              <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="serif" data-tip-text="Serif reading font" aria-label="Serif reading font"></button>
-              <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" data-tip-text="Sans-serif reading font" aria-label="Sans-serif reading font"></button>
-            </div>
-            <div class="menu-separator"></div>
-            <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
-            <div class="menu-separator"></div>
-            <label class="menu-row" for="default-diff-layout">Default diff layout
-              <select class="field" id="default-diff-layout" disabled
-                      data-tip-text="Layout for source diffs in new comparisons">
-                <option value="split">Split</option>
-                <option value="unified">Unified</option>
-              </select>
-            </label>
-            <div class="menu-separator"></div>
-            <label class="menu-row" for="doc-max-chars-input">Max text width
-              <input class="field menu-number" id="doc-max-chars-input" type="number"
-                     min="40" max="160" step="1" inputmode="numeric"
-                     data-tip-text="Characters per line in rendered documents"></label>
-            <div class="menu-separator"></div>
-            <label class="menu-row" for="block-remote-images-input">Block remote images
-              <input class="menu-check" id="block-remote-images-input" type="checkbox"{remote_images_checked} disabled
-                     data-tip-text="Show an untrusted document's images from the web as their alt text. Reloads the page"></label>
-            <div class="menu-separator"></div>
-            <div class="menu-version">{version_line}</div>
-          </div>
-        </div>
+                  aria-haspopup="true" aria-controls="settings-menu"
+                  aria-label="Metabrowser menu"></button>
+        </div>{nav_refresh}{nav_network}
       </header>
       <div class="tab-bar nav-tab-bar" role="tablist">
         <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{issues_button}{commits_button}
@@ -3041,6 +3016,47 @@ async def index(
               aria-label="Hide navigation"></button>
     </div>
   </main>
+  <!-- Body-level Metabrowser menu anchored under #settings-btn by app.js
+       (initSettingsControl) so narrow .tree-pane sidebars never clip its rows
+       and wide sidebars keep it directly beneath the gear. -->
+  <div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Metabrowser" hidden>
+    <a class="menu-title menu-title-link" href="https://github.com/jlevy/metabrowser"
+       target="_blank" rel="noopener noreferrer"
+       aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow"
+       aria-hidden="true">→</span></a>
+    <div class="menu-separator"></div>
+    <div class="menu-chooser" role="group" aria-label="Theme">
+      <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" data-tip-text="System theme" aria-label="System theme"></button>
+      <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" data-tip-text="Light theme" aria-label="Light theme"></button>
+      <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="dark" data-tip-text="Dark theme" aria-label="Dark theme"></button>
+    </div>
+    <div class="menu-separator"></div>
+    <div class="menu-chooser" role="group" aria-label="Reading font">
+      <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="serif" data-tip-text="Serif reading font" aria-label="Serif reading font"></button>
+      <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" data-tip-text="Sans-serif reading font" aria-label="Sans-serif reading font"></button>
+    </div>
+    <div class="menu-separator"></div>
+    <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
+    <div class="menu-separator"></div>
+    <label class="menu-row" for="default-diff-layout">Default diff layout
+      <select class="field" id="default-diff-layout" disabled
+              data-tip-text="Layout for source diffs in new comparisons">
+        <option value="split">Split</option>
+        <option value="unified">Unified</option>
+      </select>
+    </label>
+    <div class="menu-separator"></div>
+    <label class="menu-row" for="doc-max-chars-input">Max text width
+      <input class="field menu-number" id="doc-max-chars-input" type="number"
+             min="40" max="160" step="1" inputmode="numeric"
+             data-tip-text="Characters per line in rendered documents"></label>
+    <div class="menu-separator"></div>
+    <label class="menu-row" for="block-remote-images-input">Block remote images
+      <input class="menu-check" id="block-remote-images-input" type="checkbox"{remote_images_checked} disabled
+             data-tip-text="Show an untrusted document's images from the web as their alt text. Reloads the page"></label>
+    <div class="menu-separator"></div>
+    <div class="menu-version">{version_line}</div>
+  </div>
   <!-- Core shell scripts are local and first-paint critical. Optional
        third-party libraries are vendored into the wheel and loaded by
        the async enhancement loader below so they cannot block initial

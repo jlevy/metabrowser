@@ -201,6 +201,8 @@ The dispatcher awaits an `async def` handler and runs a synchronous one in Starl
 threadpool. An exception, or a response of status 500 or above, is logged and answered
 with a `plugin_error` JSON body instead of a server error, so one broken hook degrades
 its own view and nothing else.
+Its status is 200: `fetchPluginData` rejects on that body, and a view that fetches its
+hook itself has to check for it, or takes it for the data.
 
 `/plugin-static/<plugin>/<file>` serves the plugin’s directory through a traversal
 guard. The shell addresses those files under a stamp of the whole directory, which
@@ -361,7 +363,10 @@ and the measurements behind them are
   `sqlite_access.py`, run cold `0 -> 1` `O_NOFOLLOW` admission before SQLite opens a
   descriptor, and perform hot per-call privacy checks through FD-free
   `PrivateDirectory.verify_entry` so no extra `open()` or `close()` drops SQLite’s WAL
-  POSIX locks.
+  POSIX locks. Reads of a database the process keeps no pooled connection to, copies of
+  its files, and snapshots look at its files first, and take turns within the process
+  for the same reason, with each other, with a writer’s first open, and with a close of
+  the pooled connections.
 - **Evidence.** `tests/test_sqlite_guest_access.py` runs each case of
   `tests/sqlite_guest_scenarios.py` with a real owner in another process, as an
   unprivileged user, and compares the folder before and after;

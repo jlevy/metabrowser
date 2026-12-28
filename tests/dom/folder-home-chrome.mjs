@@ -349,27 +349,60 @@ try {
     JSON.stringify({ name: named?.name?.value, role: named?.role?.value }),
   );
 
-  // Hover paints the name as a link in the navigation does.
-  const rest = await evaluate(
-    `getComputedStyle(document.querySelector(".header-path")).backgroundColor`,
-  );
+  // Hover paints the name with the exact same hover surface, hover border, corner radius,
+  // and zero layout shift as the adjacent header icon buttons.
+  const restLook = await evaluate(`(() => {
+    const el = document.querySelector(".header-path");
+    const icon = document.getElementById("settings-btn");
+    const cs = getComputedStyle(el);
+    const ics = getComputedStyle(icon);
+    const r = el.getBoundingClientRect();
+    return {
+      bg: cs.backgroundColor,
+      border: cs.borderTopColor,
+      radius: cs.borderTopLeftRadius,
+      iconRadius: ics.borderTopLeftRadius,
+      box: { left: r.left, top: r.top, width: r.width, height: r.height },
+    };
+  })()`);
   await pointer("mouseMoved", await heading());
-  await frames();
-  const hovered = await evaluate(
-    `getComputedStyle(document.querySelector(".header-path")).backgroundColor`,
-  );
-  const hoverToken = await evaluate(`(() => {
+  const hoveredLook = await evaluate(`(() => {
+    const el = document.querySelector(".header-path");
+    return Promise.all(el.getAnimations().map((a) => a.finished.catch(() => null))).then(() => {
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return {
+        bg: cs.backgroundColor,
+        border: cs.borderTopColor,
+        radius: cs.borderTopLeftRadius,
+        box: { left: r.left, top: r.top, width: r.width, height: r.height },
+      };
+    });
+  })()`);
+  const tokens = await evaluate(`(() => {
     const probe = document.createElement("div");
     probe.style.background = "var(--hover-bg)";
+    probe.style.border = "1px solid var(--border)";
     document.body.append(probe);
-    const value = getComputedStyle(probe).backgroundColor;
+    const cs = getComputedStyle(probe);
+    const out = { hoverBg: cs.backgroundColor, hoverBorder: cs.borderTopColor };
     probe.remove();
-    return value;
+    return out;
   })()`);
+  const noShift =
+    Math.abs(hoveredLook.box.left - restLook.box.left) <= 0.1 &&
+    Math.abs(hoveredLook.box.top - restLook.box.top) <= 0.1 &&
+    Math.abs(hoveredLook.box.width - restLook.box.width) <= 0.1 &&
+    Math.abs(hoveredLook.box.height - restLook.box.height) <= 0.1;
   check(
-    "hover paints the name with the hover token",
-    hovered === hoverToken && hovered !== rest,
-    JSON.stringify({ rest, hovered, hoverToken }),
+    "hover paints the name with the hover surface, hover border, matching radius, and zero layout shift",
+    hoveredLook.bg === tokens.hoverBg &&
+      hoveredLook.bg !== restLook.bg &&
+      hoveredLook.border === tokens.hoverBorder &&
+      hoveredLook.border !== restLook.border &&
+      restLook.radius === restLook.iconRadius &&
+      noShift,
+    JSON.stringify({ restLook, hoveredLook, tokens, noShift }),
   );
   await shot("hover");
 

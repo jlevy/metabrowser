@@ -17,8 +17,9 @@ stands until its deadline and is given up then: a second before, the surface sti
 waits, and at the deadline it says a failure.
 That holds for a first read, the source’s own ask, a read while a job runs, a reader’s
 Retry, and the releases’ next page.
-Nothing follows by itself, as nothing follows a connection that was refused; a reader’s
-press is sent and answered.
+Nothing is asked by itself, as nothing is after a connection that was refused, until a
+reader leaves and comes back or presses Retry, and that ask is sent and answered.
+A job whose read was given up is read again, and its end is seen.
 
 ```console
 $ node tests/dom/github-source-deadline-session.js
@@ -89,9 +90,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "16:00:30 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -163,9 +166,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "16:00:30 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -199,17 +204,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "later": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
-      },
-      "retried": {
         "asked": [
-          "16:00:30 POST /api/plugin/github/repo-metadata-refresh {\"retry\":true} -> joined",
-          "16:00:30 GET /api/plugin/github/repo-metadata -> running",
-          "16:00:30 GET /api/plugin/github/repo-metadata -> running",
-          "16:00:30 GET /api/plugin/github/repo-metadata -> running",
-          "16:00:30 GET /api/plugin/github/repo-metadata"
+          "15:00:31 GET /api/plugin/github/repo-metadata -> running",
+          "15:00:31 GET /api/plugin/github/repo-metadata -> running",
+          "15:00:31 GET /api/plugin/github/repo-metadata -> running",
+          "15:00:31 GET /api/plugin/github/repo-metadata"
         ],
         "work": "idle"
       }
@@ -320,9 +319,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/activity-refresh {} -> started",
+          "16:00:30 GET /api/plugin/github/activity"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -394,9 +395,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/activity-refresh {} -> started",
+          "16:00:30 GET /api/plugin/github/activity"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -430,17 +433,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "later": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
-      },
-      "retried": {
         "asked": [
-          "16:00:30 POST /api/plugin/github/activity-refresh {\"retry\":true} -> joined",
-          "16:00:30 GET /api/plugin/github/activity -> running",
-          "16:00:30 GET /api/plugin/github/activity -> running",
-          "16:00:30 GET /api/plugin/github/activity -> running",
-          "16:00:30 GET /api/plugin/github/activity"
+          "15:00:31 GET /api/plugin/github/activity -> running",
+          "15:00:31 GET /api/plugin/github/activity -> running",
+          "15:00:31 GET /api/plugin/github/activity -> running",
+          "15:00:31 GET /api/plugin/github/activity"
         ],
         "work": "idle"
       }
@@ -551,9 +548,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/releases-refresh {} -> started",
+          "16:00:30 GET /api/plugin/github/releases"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -625,9 +624,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/releases-refresh {} -> started",
+          "16:00:30 GET /api/plugin/github/releases"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -661,17 +662,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "later": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
-      },
-      "retried": {
         "asked": [
-          "16:00:30 POST /api/plugin/github/releases-refresh {\"retry\":true} -> joined",
-          "16:00:30 GET /api/plugin/github/releases -> running",
-          "16:00:30 GET /api/plugin/github/releases -> running",
-          "16:00:30 GET /api/plugin/github/releases -> running",
-          "16:00:30 GET /api/plugin/github/releases"
+          "15:00:31 GET /api/plugin/github/releases -> running",
+          "15:00:31 GET /api/plugin/github/releases -> running",
+          "15:00:31 GET /api/plugin/github/releases -> running",
+          "15:00:31 GET /api/plugin/github/releases"
         ],
         "work": "idle"
       }
@@ -781,9 +776,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+          "16:00:30 GET /api/plugin/github/contributors"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -854,9 +851,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "returned": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
+        "asked": [
+          "16:00:30 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+          "16:00:30 GET /api/plugin/github/contributors"
+        ],
+        "work": "idle"
       },
       "retried": {
         "asked": [
@@ -890,22 +889,11 @@ $ node tests/dom/github-source-deadline-session.js
         "error": "TimeoutError"
       },
       "later": {
-        "asked": [],
-        "work": "failed",
-        "error": "TimeoutError"
-      },
-      "retried": {
         "asked": [
-          "16:00:30 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> joined",
-          "16:00:30 GET /api/plugin/github/contributors -> running",
-          "16:00:30 GET /api/plugin/github/contributors -> running",
-          "16:00:30 GET /api/plugin/github/contributors -> running",
-          "16:00:30 GET /api/plugin/github/contributors",
-          "16:00:30 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> started",
-          "16:00:30 GET /api/plugin/github/contributors -> running",
-          "16:00:30 GET /api/plugin/github/contributors -> running",
-          "16:00:30 GET /api/plugin/github/contributors -> running",
-          "16:00:30 GET /api/plugin/github/contributors"
+          "15:00:31 GET /api/plugin/github/contributors -> running",
+          "15:00:31 GET /api/plugin/github/contributors -> running",
+          "15:00:31 GET /api/plugin/github/contributors -> running",
+          "15:00:31 GET /api/plugin/github/contributors"
         ],
         "work": "idle"
       }

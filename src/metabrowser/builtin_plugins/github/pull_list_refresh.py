@@ -28,6 +28,7 @@ from typing import Any, Final, Literal
 from metabrowser import event_log
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_catalog, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, as_a_write
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     GhCursorError,
@@ -396,7 +397,7 @@ def _next_scan(
         return "updated", False
     if prefix_wanted(state, name, target):
         return name, False
-    return ("all", True) if not state.done["all"] else (None, False)
+    return ("all", True) if state.backfill_due else (None, False)
 
 
 _LIST: Final = "the pull-request list"
@@ -408,14 +409,20 @@ async def _publish(
     proposed: CatalogState,
     rows: tuple[PullListRow, ...],
 ) -> bool:
-    return await _write_catalog(
+    return await _at_catalog(
         repository, partial(publish_page, repository, previous, proposed, rows)
     )
 
 
-async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]) -> T:
+async def _at_catalog[T](repository: ListedRepository, step: Callable[[], T]) -> T:
+    """Run *step* at the catalog, a write or what the job goes on from, or say why it failed.
+
+    What it reads waits for a catalog in use as long as its writes do
+    (:func:`~.catalog_wait.as_a_write`). Read as one never fetched, a catalog that was
+    only in use would have GitHub asked for pages no publication then takes.
+    """
     try:
-        return await run_lock_section(write)
+        return await as_a_write(step)
     except NewerCatalogError as exc:
         raise newer_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
@@ -424,7 +431,13 @@ async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]
         raise unknown_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
         ) from exc
-    except (PrivateStorageError, OSError, sqlite3.Error, CatalogUnusableError) as exc:
+    except (
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        CatalogUnusableError,
+        CatalogBusyError,
+    ) as exc:
         # The job's own catch records only the message, so the cause is logged here.
         log.warning(
             "the pull-request catalog of %s could not be written: %s",
@@ -443,7 +456,9 @@ async def _stop_at_kept_catalog(repository: ListedRepository) -> None:
     a writer leaves as it is.
     """
 
-    refusal = await asyncio.to_thread(catalog_refusal, repository.home, repository.slug)
+    refusal = await _at_catalog(
+        repository, partial(catalog_refusal, repository.home, repository.slug)
+    )
     if refusal is None:
         return
     kind, why = refusal
@@ -493,9 +508,9 @@ async def refresh_pull_list(
         repository = await claim_source(repository)
         source_claimed = True
         # Before GitHub is asked: a store that cannot be born now could keep no page.
-        await _write_catalog(repository, partial(bear_store, repository))
+        await _at_catalog(repository, partial(bear_store, repository))
         await _stop_at_kept_catalog(repository)
-        await _write_catalog(repository, partial(upgrade_catalog, repository))
+        await _at_catalog(repository, partial(upgrade_catalog, repository))
         if is_manual_offline():
             raise PullDataError("network_error", "offline mode is active")
         persisted_hold = await asyncio.to_thread(
@@ -528,7 +543,9 @@ async def refresh_pull_list(
         asked_lane = gh_lanes.current_lane()
         delta_asked = False
         while True:
-            previous = await asyncio.to_thread(read_catalog, repository.home, repository.slug)
+            previous = await _at_catalog(
+                repository, partial(read_catalog, repository.home, repository.slug)
+            )
             state = (
                 previous
                 if previous is not None
@@ -536,19 +553,6 @@ async def refresh_pull_list(
                 and previous.source == repository.source
                 else None
             )
-            if state is not None and state.projection_version < CATALOG_PROJECTION:
-                # Enrich already cached rows once without discarding their offline view.
-                # Only the full backfill restarts. Filtered activity progress and the
-                # mutable-data watermark remain useful. A losing writer rereads.
-                upgraded = state.model_copy(
-                    update={
-                        "projection_version": CATALOG_PROJECTION,
-                        "backfill_cursor": None,
-                        "done": {**state.done, "all": False},
-                    }
-                )
-                await _publish(repository, previous, upgraded, ())
-                continue
             selected, wanted = demand() if demand else (name, target)
             force = take_retry() if take_retry else False
             asked = (retry or force) and state is not None
@@ -566,7 +570,7 @@ async def refresh_pull_list(
             cursor = None
             if state is not None:
                 if backfill:
-                    cursor = state.backfill_cursor
+                    cursor = state.backfill_from
                 elif scan == "updated":
                     cursor = state.delta_cursor
                 elif scan in activity_deferred:
@@ -576,8 +580,9 @@ async def refresh_pull_list(
             try:
                 async with slot if slot is not None else contextlib.nullcontext():
                     now_check = pull_list.utc_now()
-                    last_refresh = await asyncio.to_thread(
-                        read_list_refresh, repository.home, repository.slug, "all"
+                    last_refresh = await _at_catalog(
+                        repository,
+                        partial(read_list_refresh, repository.home, repository.slug, "all"),
                     )
                     if rate_limit_holds(last_refresh, now=now_check):
                         assert last_refresh is not None
@@ -636,7 +641,13 @@ async def refresh_pull_list(
                     )
                     retry = True
                 elif backfill:
-                    retry_state = state.model_copy(update={"backfill_cursor": None})
+                    # The backfill begins again. For a whole list that was being read
+                    # again, clearing the cursor alone would say that pass had ended, so
+                    # the checkpoint also claims no projection (``rows_projection``).
+                    retry_state = state.model_copy(
+                        update={"backfill_cursor": None}
+                        | ({"projection_version": 0} if state.done["all"] else {})
+                    )
                 else:
                     retry_state = state.model_copy(
                         update={
@@ -687,10 +698,19 @@ async def refresh_pull_list(
                 if reached:
                     changes.update(fetched_at=started_at, watermark=watermark or state.watermark)
             elif backfill:
-                changes.update(
-                    backfill_cursor=None if page.done else page.cursor,
-                    done=dict.fromkeys(PULL_LIST_NAMES, True) if page.done else state.done,
-                )
+                changes.update(backfill_cursor=None if page.done else page.cursor)
+                if page.done:
+                    changes.update(done=dict.fromkeys(PULL_LIST_NAMES, True))
+                if state.done["all"]:
+                    # A page of the pass that reads a whole list again, for rows an
+                    # earlier projection wrote. Its first page says the pass has begun,
+                    # in the same write as its rows, and its cursor stands until the
+                    # last: ``done`` stays, since no pull request is missing meanwhile
+                    # (:attr:`~.pull_catalog.CatalogState.rows_projection`). A backfill
+                    # that completes a list for the first time claims no more than that:
+                    # rows before the cursor it resumed after may be an earlier
+                    # projection's, and this pass then follows it.
+                    changes.update(projection_version=CATALOG_PROJECTION)
             elif cursor is not None and state.prefix_heads[scan] != page.prefix_head:
                 # The provider's activity window moved while the cursor was open.
                 # Keep its rows and restart coverage from the new head.
@@ -714,6 +734,11 @@ async def refresh_pull_list(
                     done=done,
                     prefix_heads={**state.prefix_heads, scan: page.prefix_head},
                 )
+                if done["all"]:
+                    # A reader's scan of every state reached the end, so the backfill has
+                    # no page left. Its cursor goes with it: on a whole list a cursor
+                    # says the list is being read again.
+                    changes.update(backfill_cursor=None)
             proposed = state.model_copy(update=changes)
             accepted = await _publish(repository, previous, proposed, page.rows)
             if accepted:
@@ -799,7 +824,8 @@ async def refresh_pull_list(
 
     assert state is not None
     if state.epoch == published_epoch:
-        if state.done["all"] and state.cached["all"] >= pull_catalog.POST_BACKFILL_VACUUM_MIN_ROWS:
+        ended = not state.backfill_due
+        if ended and state.cached["all"] >= pull_catalog.POST_BACKFILL_VACUUM_MIN_ROWS:
             await run_lock_section(partial(pull_catalog.vacuum_catalog_after_backfill, repository))
         timing = CatalogRefreshTiming(
             epoch=state.epoch, finished_at=finished_at, duration_ms=duration_ms, github=github

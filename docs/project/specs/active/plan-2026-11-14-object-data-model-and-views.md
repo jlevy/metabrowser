@@ -1,19 +1,25 @@
 # Feature: Object Data Model, Views, and View State
 
-**Date:** 2026-11-14 (revised 2026-12-19)
+**Date:** 2026-11-14 (revised 2026-12-19; last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In progress (2026-12-19; revised 2026-12-23; epic `mb-g5d8`, task
-`mb-aumr`). Phase 1 (`mb-ihv9`) is merged on `main`, establishing `mb.objects`,
+**Status:** In progress (governing epic `mb-g5d8`; 2026-12-19 plan-revision task
+`mb-aumr` closed). Phase 1 (`mb-ihv9`) is merged on `main`, establishing `mb.objects`,
 `mb.objects.projection`, `mb.objects.mountList`, `src/metabrowser/objects/common.py`,
 `builtin_plugins/github/pulls-page.js`, and
 [Object Data Model Architecture](../../architecture/arch-object-model.md).
-Phases 2–4 (`mb-w4wu`, `mb-zdeq`, `mb-i2xz`) remain open.
-This specification replaced the seven-document draft in pull request
+Downstream Repository Pulse and GitHub Issues work has also merged on `main`, shipping
+the unified `/api/updates` composer (`#1144`), GitHub activity and releases sources
+(`#1145`, `#1162`), Pulse and Activity tabs (`#1185`, `#1186`), and GitHub Issues
+(`#1200`–`#1204`, `#1212`–`#1216`, `#1218`–`#1220`), advancing `catalog.sqlite3` to
+`CATALOG_SCHEMA = 9` (`4c996132e`, `mb-kqxe`). Phases 2–4 (`mb-w4wu` core
+`file`/`folder`/`commit`/`ref` adapters, `/status`, and the folder `Files` view;
+`mb-zdeq`; `mb-i2xz`) remain open under `mb-g5d8`. This specification replaced the
+seven-document draft in pull request
 [#570](https://github.com/jlevy/metabrowser/pull/570) with one self-contained plan,
 decoupling Host Mode (`mb-ycjx`), and aligning natively with
-[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md).
+[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](../done/plan-2026-12-14-repository-pulse-and-overview.md).
 All eight decisions under
 [Settled Decisions (2026-12-19)](#settled-decisions-2026-12-19) (`OD-1`–`OD-8`) are
 settled as Option A (with `OD-8` assigning `I` globally to `Issues`, `D` to
@@ -21,8 +27,7 @@ settled as Option A (with `OD-8` assigning `I` globally to `Issues`, `D` to
 confirmed. The prerequisite SQLite WAL and Hybrid Blob provider cache
 (`cache/local_sqlite.py`, `cache/provider_blobs.py`) landed at `CATALOG_SCHEMA = 6`
 (pull requests #1126, #1127, and #1129; `mb-vzw0` closed, optional Phase 4 tracked as
-`mb-9jfz`); `catalog.sqlite3` on `main` has since advanced to `CATALOG_SCHEMA = 8` via
-Repository Pulse Phases 1–2.
+`mb-9jfz`), before Pulse and Issues advanced `catalog.sqlite3` to `CATALOG_SCHEMA = 9`.
 
 ## Overview
 
@@ -365,7 +370,7 @@ One `ref` object serves commit ref chips, the branch/tag chooser, Active Branche
 
 **GitHub Issues surface and shared infrastructure reuse:** Full GitHub issue browsing is
 phased after core Repository Pulse (Phases 4 and 5 in
-[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md)),
+[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](../done/plan-2026-12-14-repository-pulse-and-overview.md)),
 while its `issue` type (`metabrowser.github:Issue/v1`), collection, and shared UI
 primitives fit natively into this data model with zero rework:
 
@@ -1293,8 +1298,8 @@ New Repository Pulse and Issues tables extend `catalog.sqlite3` starting at
 [OD-7](#od-7-first-implementation-slice-and-alignment-with-repository-pulse), **Track
 Order A** is confirmed: Phase 1 of this plan (`objects/`, `mb.objects`,
 `mb.objects.projection`, `mb.objects.mountList`, and `/pulls`) lands first so
-[Repository Pulse](plan-2026-12-14-repository-pulse-and-overview.md) (Phases 1–3) and
-phased Issues build natively on `mb.objects`, `mb.objects.projection`, and
+[Repository Pulse](../done/plan-2026-12-14-repository-pulse-and-overview.md) (Phases
+1–3) and phased Issues build natively on `mb.objects`, `mb.objects.projection`, and
 `mb.objects.mountList` from day one with zero transitional `pulse-store.js`.
 
 ### Phase 1: Shared Primitives, Browser Store, and Pull Requests Page
@@ -1555,9 +1560,11 @@ approved redesign simplifies and updates it as follows:
   [Git Status and Working-Tree Diffs](plan-2026-08-26-git-status-and-working-tree-diffs.md),
   [Plugin Sources and Isolation](plan-2026-11-12-plugin-sources.md),
   [Operational Views of Claude Code and Codex](plan-2026-11-19-agent-operations-views.md),
-  [Native macOS App](plan-2026-11-10-native-macos-app.md),
-  [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md),
-  and the completed
+  and [Native macOS App](plan-2026-11-10-native-macos-app.md)
+- Completed companion plans:
+  [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](../done/plan-2026-12-14-repository-pulse-and-overview.md),
+  [GitHub Issues Browsing and Pull Request Parity](../done/plan-2026-12-24-github-issues-and-pr-parity.md),
+  and
   [Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
   (Phases 1–3 live on `main` in pull requests #1126, #1127, and #1129)
 - Earlier draft superseded by this revision: pull request

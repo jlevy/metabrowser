@@ -2,24 +2,31 @@
 
 ``tests/dom/github-refresh-hold-lift-session.js`` runs the production object store and
 GitHub projections against a recorded server on a recorded clock, and
-``cli-ui-github-refresh-hold-lift.tryscript.md`` and
-``cli-ui-github-refresh-failed-requests.tryscript.md`` pin its record. These tests hold the
+``cli-ui-github-refresh-hold-lift.tryscript.md``,
+``cli-ui-github-refresh-failed-requests.tryscript.md``, and
+``cli-ui-github-refresh-reconnects.tryscript.md`` pin its record. These tests hold the
 record to the contract in ``arch-plugin-github.md`` (Refresh Holds) and
 ``arch-object-model.md`` (Revalidation): the envelope's hold answers the page's own
 automatic ask; a hold is read again at its ``retry_at`` while a surface holds it and the
 page is shown, and whenever a surface takes it; an answer that leaves it stale is read again
 after a wait that widens; and nothing reads again in a loop. An automatic ask is made once
 for each hold its answers name, so a job that started and then failed is asked for again
-when the backoff it left lifts, and a hold the server goes on naming is not asked through.
+when the backoff it left lifts, and a hold the server goes on naming is not asked through,
+whatever the page's own clock says of it.
 An ask is judged by its own request, so nothing is sent because a request failed: a server
-that cannot answer is read at a widening interval and asked nothing.
+that cannot answer is read at a widening interval and asked nothing. An ask that got no
+answer is sent once more when a surface takes the projection again, and when the browser's
+connection comes back. One the server refused was answered, and is not.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime
+from itertools import pairwise
 from typing import Any, Final
 
 import pytest
@@ -46,6 +53,18 @@ def failed_requests() -> dict[str, Any]:
     return run_session("github-refresh-hold-lift-session.js", "failed-requests")
 
 
+@pytest.fixture(scope="module")
+def reconnects() -> dict[str, Any]:
+    """The session's fourth part: the browser loses its connection and has it back."""
+    return run_session("github-refresh-hold-lift-session.js", "reconnects")
+
+
+@pytest.fixture(scope="module")
+def refusals() -> dict[str, Any]:
+    """The session's fifth part: the server answers the ask with a refusal."""
+    return run_session("github-refresh-hold-lift-session.js", "refusals")
+
+
 #: Every projection the GitHub sources serve, a contributor's own page among them, and each
 #: way a request fails in the third part: the server has stopped, or answers 500.
 PROJECTIONS: Final = {(name, None) for name in NAMES} | {("github-contributors", "octocat")}
@@ -66,8 +85,42 @@ def _stories(record: dict[str, Any], story: str) -> list[dict[str, Any]]:
     return found
 
 
-def _looks(entry: dict[str, Any]) -> list[dict[str, Any]]:
-    return [value for value in entry.values() if isinstance(value, dict) and "asked" in value]
+def _told_of_every_projection(record: dict[str, Any], story: str) -> list[dict[str, Any]]:
+    """*story*'s entries, which cover every projection."""
+    stories = _stories(record, story)
+    assert {(entry["name"], entry["login"]) for entry in stories} == PROJECTIONS
+    return stories
+
+
+#: A request as a story logs it when the page sends it: ``"<time> <method> <path> ..."``.
+#: A line that says it was answered late or given up names neither method second.
+_SENT: Final = re.compile(r"\d\d:\d\d:\d\d (?:GET|POST) /")
+
+
+def _request_logs(value: Any) -> Iterator[list[str]]:
+    """Every list of requests in *value*, however a story nests or names it."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _request_logs(item)
+    elif isinstance(value, list):
+        if any(isinstance(item, str) and _SENT.match(item) for item in value):
+            yield value
+        else:
+            for item in value:
+                yield from _request_logs(item)
+
+
+def _armed(value: Any) -> Iterator[int]:
+    """How many revalidations each look in *value* found armed."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "armed":
+                yield item if isinstance(item, int) else len(item)
+            else:
+                yield from _armed(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _armed(item)
 
 
 def _method(line: str) -> str:
@@ -85,10 +138,6 @@ def _posts(asked: list[str]) -> list[str]:
 
 def _body(post: str) -> dict[str, Any]:
     return json.loads(post.split(" ", 3)[3].rsplit(" -> ", 1)[0])
-
-
-def _path(line: str) -> str:
-    return line.split(" ", 3)[2]
 
 
 def _seconds(clock_time: str) -> int:
@@ -115,6 +164,13 @@ def test_a_warm_up_refused_by_its_own_share_leaves_the_pages_ask_free(
         first_post = _posts(opened["asked"])[0]
         assert _body(first_post) == {} and first_post.endswith("-> started"), entry
         assert opened["work"] != "held", entry
+
+
+def test_a_partial_list_is_topped_up_as_a_warm_up_and_once(record: dict[str, Any]) -> None:
+    (entry,) = _stories(record, "a partial list is topped up as a warm-up, once")
+    (ask,) = _posts(entry["opened"]["asked"])
+    assert _body(ask) == {"speculative": True} and ask.endswith("-> not_due"), entry
+    assert entry["returned"]["asked"] == [], entry
 
 
 def test_a_hold_asks_nothing_until_its_time_then_reads_and_asks(record: dict[str, Any]) -> None:
@@ -263,6 +319,14 @@ def test_a_hold_weeks_ahead_is_not_read_until_the_timer_can_wait_no_longer(
     assert at_bound["work"] == "held" and len(at_bound["armed"]) == 1, entry
 
 
+def test_another_repositorys_projections_are_asked_for_afresh(record: dict[str, Any]) -> None:
+    for entry in _told_of_every_projection(
+        record, "another repository's projections are asked for afresh"
+    ):
+        assert _answers(entry["opened"]) == _answers(entry["other"]) == ["started"], entry
+        assert _method(entry["other"][0]) == "GET", entry
+
+
 def test_a_job_that_fails_is_asked_for_again_once_for_each_lift(
     failed_jobs: dict[str, Any],
 ) -> None:
@@ -382,6 +446,41 @@ def test_a_backoff_the_server_goes_on_naming_is_not_asked_through(
     assert later["work"] == "idle" and later["armed"] == [], entry
 
 
+def test_a_page_whose_clock_runs_ahead_starts_no_job_inside_a_backoff(
+    failed_jobs: dict[str, Any],
+) -> None:
+    for entry in _told_of_every_projection(
+        failed_jobs,
+        "a page whose clock runs ahead asks a failing GitHub again only as a backoff lifts",
+    ):
+        started = [_seconds(at) for at in entry["startedAt"]]
+        gaps = [later - earlier for earlier, later in pairwise(started)]
+        # GitHub is asked again for as long as it fails, and never inside the backoff the last
+        # failure left, whether the server refuses what the page sends then or would let it
+        # through, as it would a contributor's own lookup.
+        assert gaps and min(gaps) >= failed_jobs["backoffSeconds"], entry
+        # What the server refuses is not sent again while it names the same hold.
+        assert len(entry["refusedAt"]) <= len(started), entry
+
+
+def test_a_backoff_named_again_at_a_later_time_is_another_hold(
+    failed_jobs: dict[str, Any],
+) -> None:
+    stories = _stories(failed_jobs, "a backoff named again at a later time is another hold")
+    assert {entry["name"] for entry in stories} == set(NAMES)
+    for entry in stories:
+        assert _answers(entry["failed"]) == ["started"], entry
+        # The page's clock has passed the backoff, which the server goes on naming: it is
+        # read again and not asked through.
+        until = entry["untilTheRetry"]
+        assert until["reads"] > 2 and until["asks"] == 0, entry
+        # The same reason at a later time is another hold: the first read that names it asks
+        # at once, and the server holds that ask. The next is when it names none.
+        read, ask, *_ = since = entry["sinceTheRetry"]
+        assert _method(read) == "GET" and ask.split(" ")[0] == read.split(" ")[0], entry
+        assert _answers(since) == ["not_due", "started"], entry
+
+
 def test_a_backoff_that_lifted_unheld_is_asked_at_by_the_surface_that_takes_it(
     failed_jobs: dict[str, Any],
 ) -> None:
@@ -398,11 +497,11 @@ def test_a_backoff_that_lifted_unheld_is_asked_at_by_the_surface_that_takes_it(
     assert opened["work"] == "idle" and opened["armed"] == [], entry
 
 
-def test_an_ask_whose_request_fails_is_not_sent_again_until_a_reader_retries(
+def test_an_ask_whose_request_fails_is_sent_again_only_as_a_reader_comes_back(
     failed_requests: dict[str, Any],
 ) -> None:
     for entry in _failed_stories(
-        failed_requests, "an ask whose request fails is not sent again by itself"
+        failed_requests, "an ask whose request fails is sent again when a reader comes back"
     ):
         # Two surfaces hold the projection: one read, one ask, and the ask got no answer.
         assert len(_gets(entry["opened"])) == 1, entry
@@ -410,24 +509,31 @@ def test_an_ask_whose_request_fails_is_not_sent_again_until_a_reader_retries(
         assert entry["work"] == "failed" and "failed" in entry["shown"], entry
         # Nothing follows it in an hour, and nothing is armed to.
         assert entry["hourLater"] == [] and entry["armed"] == [], entry
-        # Surfaces that let the projection go and take it again do not send it again either.
-        assert _posts(entry["returned"]) == [], entry
+        # Two surfaces that take it again send it once between them, the same ask.
+        (own,), (again,) = _posts(entry["opened"]), _posts(entry["returned"])
+        assert _body(again) == _body(own) and again.endswith("-> started"), entry
         # A reader's Retry is one ask, the reader's own.
         (retry,) = _posts(entry["retried"])
         assert _body(retry).get("retry") is True and retry.endswith("-> started"), entry
 
 
-def test_a_read_that_fails_while_a_job_runs_ends_the_wait_and_sends_nothing(
+def test_a_job_whose_reads_fail_is_followed_to_its_end_and_nothing_is_asked(
     failed_requests: dict[str, Any],
 ) -> None:
     for entry in _failed_stories(
-        failed_requests, "a read that fails while a job runs ends the wait for it"
+        failed_requests, "a job whose reads fail is read at a widening interval to its end"
     ):
-        assert _answers(entry["opened"]) == ["started"], entry
-        # The failed read is the last request: no ask and no read follows it.
-        assert entry["opened"][-1].endswith(f"GET {_path(entry['opened'][-1])} -> {entry['how']}")
-        assert entry["work"] == "failed" and "failed" in entry["shown"], entry
-        assert entry["hourLater"] == [] and entry["armed"] == [], entry
+        ask, *reads = entry["afterTheFirstRead"]
+        assert _answers([ask]) == ["started"] and _posts(reads) == [], entry
+        # The surfaces say the failure while the job is still read.
+        assert reads[-1].endswith(f" -> {entry['how']}") and entry["work"] == "failed", entry
+        failing, gaps = entry["failing"], entry["failing"]["gaps"]
+        assert failing["asks"] == 0 and failing["reads"] == len(gaps) + 1 > 3, entry
+        # A wait that only widens, and a bound it settles at.
+        assert min(gaps) >= 1 and gaps == sorted(gaps) and gaps[-1] > gaps[0], entry
+        assert gaps[-1] == gaps[-2], entry
+        # Once the server answers, the job is seen to its end, and it needed no second ask.
+        assert (entry["answersAgain"], entry["asksSince"], entry["armed"]) == ("idle", 0, []), entry
 
 
 def test_a_first_read_that_fails_is_one_request_and_so_is_each_retry(
@@ -480,17 +586,208 @@ def test_a_retry_pressed_inside_the_failure_notification_is_the_only_ask_that_fo
         assert entry["reads"] == 1 and entry["work"] == "failed" and entry["armed"] == [], entry
 
 
-def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(
-    record: dict[str, Any], failed_jobs: dict[str, Any]
+def test_an_answer_with_no_envelope_stays_asked_for_the_hold_it_was_sent_under(
+    refusals: dict[str, Any],
 ) -> None:
-    for entry in [*record["stories"], *failed_jobs["stories"]]:
-        for look in _looks(entry):
-            assert len(look.get("armed", [])) <= 1, entry
+    stories = _stories(
+        refusals, "an answer with no envelope stays asked for the hold it was sent under"
+    )
+    assert {entry["name"] for entry in stories} == set(NAMES)
+    for entry in stories:
+        # The page's clock has passed the hold, so it asks, and the answer carries no envelope.
+        read, ask = entry["atLift"]
+        assert _method(read) == "GET" and _answers([ask]) == ["409"], entry
+        # The server goes on naming that hold: it is read again, and not asked again.
+        assert entry["whileHeld"]["reads"] > 2 and entry["whileHeld"]["asks"] == 0, entry
+        # The first read that names no hold is another hold than the ask was sent under.
+        read, ask = entry["serverLifted"]
+        assert _method(read) == "GET" and _answers([ask]) == ["409"], entry
+
+
+def test_an_ask_the_server_refuses_is_not_sent_again_when_a_reader_comes_back(
+    refusals: dict[str, Any], failed_requests: dict[str, Any]
+) -> None:
+    # After a 500 or no answer at all, the same return sends the ask once more.
+    for entry in _failed_stories(
+        failed_requests, "an ask whose request fails is sent again when a reader comes back"
+    ):
+        assert len(_posts(entry["returned"])) == 1, entry
+    for entry in _told_of_every_projection(
+        refusals, "an ask the server refuses is not sent again when a reader comes back"
+    ):
+        read, ask = entry["opened"]
+        assert _method(read) == "GET" and _answers([ask]) == ["400"], entry
+        assert entry["work"] == "failed", entry
+        # A refusal is the server's answer: taking the projection again asks nothing.
+        assert entry["returned"] == [], entry
+        # A reader's Retry is the reader's own ask, and the server lets it through.
+        (retry,) = entry["retried"]
+        assert _body(retry).get("retry") is True and retry.endswith("-> started"), entry
+
+
+def test_an_ask_the_connection_took_with_it_is_sent_once_it_is_back(
+    reconnects: dict[str, Any],
+) -> None:
+    for entry in _told_of_every_projection(
+        reconnects, "an ask the connection took with it is sent once it is back"
+    ):
+        (own,) = _posts(entry["sent"])
+        # It is given up as the connection goes, without poisoning the projection to failed,
+        # and nothing is sent while it is gone.
+        (given_up,) = entry["lost"]
+        assert "given up POST" in given_up and given_up.endswith(": AbortError"), entry
+        assert entry["lostWork"] == ("held" if entry["login"] else "idle"), entry
+        assert entry["lostError"] is False, entry
+        assert entry["hourLater"] == [], entry
+        # A contributor's own page is held here, as its first lookup goes whatever the hold.
+        (again,) = _posts(entry["back"])
+        assert _body(again) == _body(own) and again.endswith("-> started"), entry
+        assert entry["work"] == ("held" if entry["login"] else "idle"), entry
+
+
+def test_a_press_the_connection_took_with_it_is_told_aborted(
+    reconnects: dict[str, Any],
+) -> None:
+    for entry in _told_of_every_projection(
+        reconnects, "a press the connection took with it is told aborted"
+    ):
+        # Not `failed`, which a view would say, nor `superseded`, after which it asks again.
+        assert _answers(entry["lost"]) == ["never answered"], entry
+        assert (entry["ended"], entry["work"], entry["back"]) == ("aborted", "idle", []), entry
+
+
+def test_an_ask_that_got_no_answer_is_sent_once_for_each_reconnect(
+    reconnects: dict[str, Any],
+) -> None:
+    for entry in _told_of_every_projection(
+        reconnects, "an ask that got no answer is sent once each time the connection is back"
+    ):
+        assert _answers(entry["opened"]) == ["no answer"], entry
+        assert [_answers(back) for back in entry["returns"]] == [["no answer"], ["started"]], entry
+        assert entry["work"] == "idle", entry
+
+
+def test_a_backoff_that_stands_is_waited_out_across_a_reconnect(
+    reconnects: dict[str, Any],
+) -> None:
+    for entry in _told_of_every_projection(
+        reconnects, "a backoff that stands when the connection is back is waited out"
+    ):
+        # The server would let a contributor's own lookup through it, so the page must wait.
+        assert _answers(entry["failed"]) == ["started"] and entry["said"], entry
+        assert entry["back"] == [], entry
+        assert _answers(entry["lifted"]) == ["started"] and entry["work"] == "idle", entry
+
+
+def test_a_lift_and_a_reconnect_that_coincide_have_one_ask_answered(
+    reconnects: dict[str, Any],
+) -> None:
+    stories = _stories(reconnects, "a lift and a reconnect that coincide end in one ask answered")
+    told = Counter((entry["name"], entry["login"], entry["first"]) for entry in stories)
+    assert told == Counter(
+        (*ref, first) for ref in PROJECTIONS for first in ("the lift", "the connection")
+    )
+    for entry in stories:
+        sent = _posts(entry["asked"])
+        answered = [line for line in entry["asked"] if " answered POST " in line]
+        given_up = [line for line in entry["asked"] if " given up POST " in line]
+        assert len(answered) == 1 and answered[0].endswith("-> started"), entry
+        # The read a lift is owed can take the place of the reconnect's ask, once.
+        assert len(sent) == len(answered) + len(given_up) <= 2, entry
+        assert entry["work"] == "idle" and entry["armed"] == [], entry
+
+
+def test_a_job_the_connection_was_lost_under_is_followed_to_its_end(
+    reconnects: dict[str, Any],
+) -> None:
+    for entry in _told_of_every_projection(
+        reconnects, "a job the connection was lost under is followed to its end"
+    ):
+        (answered,) = [line for line in entry["opened"] if " answered POST " in line]
+        assert answered.endswith("-> started") and "-> running" not in str(entry["opened"]), entry
+        assert entry["gone"]["asks"] == entry["back"]["asks"] == 0 < entry["back"]["reads"], entry
+        assert entry["work"] == "idle" and entry["armed"] == [], entry
+
+
+def test_a_contributors_own_page_resumes_following_a_running_job_on_return(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "a contributor's own page resumes following a running job when a reader returns",
+    )
+    assert entry["whileRunning"] == "in_flight" and entry["markedRefreshing"] is True, entry
+    # Leaving cancels the poll; returning resumes polling without sending a second POST.
+    assert _posts(entry["returned"]) == [] and len(_gets(entry["returned"])) >= 1, entry
+    assert entry["work"] == "idle" and entry["stale"] is False, entry
+
+
+def test_a_contributors_own_unanswered_first_lookup_retries_through_a_hold(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "a contributor's own unanswered first lookup retries through a hold on reconnect and return",
+    )
+    assert _answers(entry["openedReconnect"]) == ["503"], entry
+    assert _answers(entry["back"]) == ["started"], entry
+    assert _body(_posts(entry["back"])[0]) == {"logins": ["octocat"], "selected": True}, entry
+    assert _answers(entry["openedRemount"]) == ["503"], entry
+    assert _answers(entry["returned"]) == ["started"], entry
+    assert _body(_posts(entry["returned"])[0]) == {"logins": ["octocat"], "selected": True}, entry
+
+
+def test_aborted_or_unanswered_retry_on_contributors_page_waits_out_backoff(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "an aborted or unanswered Retry on a contributor's own page still waits out a standing backoff",
+    )
+    assert entry["ended"] == "aborted" and entry["afterReconnect"] == [], entry
+    assert _answers(entry["liftedAfterReconnect"]) == ["started"], entry
+    assert _answers(entry["failedRetry"]) == ["503"], entry
+    assert _posts(entry["afterReturn"]) == [], entry
+    assert _answers(entry["liftedAfterReturn"]) == ["started"], entry
+
+
+def test_retry_on_reconnect_or_return_shows_work_in_flight_and_clears_prior_failure(
+    reconnects: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        reconnects,
+        "a retry on reconnect or return shows work in flight and clears a prior failure",
+    )
+    assert entry["failedWork"] == "failed", entry
+    assert (entry["onReconnectWork"], entry["onReconnectFreshness"]) == (
+        "in_flight",
+        "refreshing",
+    ), entry
+    assert (entry["onReturnWork"], entry["onReturnFreshness"]) == ("in_flight", "refreshing"), entry
+    assert entry["after409Work"] == "idle" and entry["after409Error"] is False, entry
+
+
+def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(
+    record: dict[str, Any],
+    failed_jobs: dict[str, Any],
+    failed_requests: dict[str, Any],
+    reconnects: dict[str, Any],
+    refusals: dict[str, Any],
+) -> None:
+    parts = (record, failed_jobs, failed_requests, reconnects, refusals)
+    for entry in [story for part in parts for story in part["stories"]]:
+        assert all(armed <= 1 for armed in _armed(entry)), entry
+        for asked in _request_logs(entry):
             # At any one time a projection reads at most twice, around its one ask, and
-            # once more for each read that found the job it follows still running.
+            # once more for each read that found the job it follows still running. A
+            # reader's Retry is the reader's own: one story presses three at once.
             at = Counter(
                 (line.split(" ")[0], _method(line))
-                for line in look["asked"]
-                if not line.endswith("-> running")
+                for line in asked
+                if _SENT.match(line)
+                and not line.endswith("-> running")
+                and not (_method(line) == "POST" and _body(line).get("retry") is True)
             )
-            assert all(count <= (2 if method == "GET" else 1) for (_, method), count in at.items())
+            assert all(
+                count <= (2 if method == "GET" else 1) for (_, method), count in at.items()
+            ), entry

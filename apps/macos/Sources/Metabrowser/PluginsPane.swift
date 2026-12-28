@@ -97,6 +97,7 @@ struct PluginsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .textSelection(.enabled)
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { model.show(runtime.setup) }
@@ -117,7 +118,7 @@ struct PluginsView: View {
             }
             .padding(12)
         case .unavailable(let message):
-            Text(message).foregroundStyle(.secondary).textSelection(.enabled).padding(12)
+            Text(message).foregroundStyle(.secondary).padding(12)
         case .inventory(let inventory):
             if inventory.plugins.isEmpty && inventory.errors.isEmpty {
                 Text("No plugins were discovered.").foregroundStyle(.secondary).padding(12)
@@ -133,7 +134,6 @@ struct PluginsView: View {
                             ForEach(Array(inventory.errors.enumerated()), id: \.offset) { _, error in
                                 Text(error).foregroundStyle(.orange)
                                     .fixedSize(horizontal: false, vertical: true)
-                                    .textSelection(.enabled)
                             }
                         }
                         .padding(.horizontal, 12)

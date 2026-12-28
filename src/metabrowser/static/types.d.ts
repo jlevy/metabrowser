@@ -2236,6 +2236,8 @@ type MetabrowserSdk = {
     readAnchor: () => MetabrowserScrollAnchor | null,
     mutate: () => void,
   ): void;
+  /** Map a duration in milliseconds to its design-system latency class (`latency-*`), or `""`. */
+  latencyClass(ms: number | null | undefined): string;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
   /** An age as every surface draws one (`MetabrowserFormatters.ageLabel`): its label in its
    *  freshness class, after `options.className`, which places it. */

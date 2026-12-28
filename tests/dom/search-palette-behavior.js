@@ -1527,6 +1527,9 @@ async function pullSearchSession() {
         if (url.endsWith("?q=older")) {
           return Promise.resolve(reply([], { limited: true }));
         }
+        if (url.endsWith("?q=%23997")) {
+          return Promise.resolve(reply([]));
+        }
         if (url.endsWith("?q=%2377")) {
           coldReads += 1;
           if (coldReads === 2) {
@@ -1902,6 +1905,17 @@ async function pullSearchSession() {
   type("#998");
   await afterCooldown;
   equal("a later miss can ask for a new refresh", warmRequests, 2);
+  // The list GitHub was asked for is still a part of the repository's, so the number may
+  // be one it has not reached: the line may not say that there is none.
+  const partMissStatus = progress.textContent;
+  const wholeMissComplete = searchCompletes();
+  type("#997");
+  await wholeMissComplete;
+  const wholeMissStatus = progress.textContent;
+  check(
+    "a miss in a part of the list is not said as a miss in all of it",
+    partMissStatus !== wholeMissStatus,
+  );
   delete sandbox.Date;
   // Plain folders send the file target, so the hash remains part of the file name.
   const plain = await controller.search({ match: "fuzzy", query: "#render", target: "file" });
@@ -1940,6 +1954,8 @@ async function pullSearchSession() {
     cold,
     exactKeptReading,
     pullOpenFailure,
+    partMissStatus,
+    wholeMissStatus,
     requests: requests.map(({ method, url }) => `${method} ${url}`),
   };
   palette.dispose();

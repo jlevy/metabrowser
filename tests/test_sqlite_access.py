@@ -4,6 +4,7 @@ subjects. The scenarios with real owners are ``tests/test_sqlite_guest_access.py
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
@@ -27,6 +28,7 @@ from metabrowser.sqlite_access import (
     sqlite_generation,
 )
 from metabrowser.sqlite_readers import ReaderPool
+from tests.full_of_open_files import run_full_of_open_files
 
 
 def _database(path: Path, *, wal: bool = False) -> Path:
@@ -310,6 +312,43 @@ def test_a_full_queue_is_busy(tmp_path: Path) -> None:
         assert caught.value.state == "busy"
     finally:
         pool.close()
+
+
+_READS_A_DATABASE = r"""
+import json, sys, time
+from pathlib import Path
+from metabrowser.sqlite_readers import ReaderPool
+
+pool = ReaderPool(size=1, temporary_root=Path(sys.argv[1]))
+try:
+    with pool.scratch() as scratch:
+        answer = pool.call(
+            "info",
+            {"path": sys.argv[2], "scratch": str(scratch)},
+            deadline=time.monotonic() + 10,
+            subject="s",
+        )
+finally:
+    pool.close()
+print(json.dumps(answer["database"]["objects"]))
+"""
+
+
+def test_a_process_with_more_files_open_than_select_can_wait_on_is_answered(
+    tmp_path: Path,
+) -> None:
+    """The wait for a reader's answer has no ceiling on the descriptor's number.
+
+    The pipe to a reader takes whatever number is free. With every number ``select``
+    accepts taken, a wait through ``select`` raised ``ValueError`` out of every read of
+    a database, and cost the reader its place each time. Such a process is answered as
+    one with few files open is.
+    """
+
+    db = _database(tmp_path / "app.db")
+    done = run_full_of_open_files(_READS_A_DATABASE, str(tmp_path), str(db))
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"table": 1, "view": 1}
 
 
 def test_a_worker_loads_only_the_access_module(tmp_path: Path) -> None:

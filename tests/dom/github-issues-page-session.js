@@ -6,12 +6,15 @@
 //
 // `node tests/dom/github-issues-page-session.js` prints the record;
 // `tests/test_github_issues_page_session.py` holds it to its invariants.
+//
+// `github-issues-unanswered-session.js` opens the same page on a recorded clock.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
 const { FakeElement } = require("./pulls-test-dom.js");
+const { clockDeadlines } = require("./request-deadlines.js");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const emitWarning = process.emitWarning;
@@ -251,7 +254,13 @@ function collectByClass(root, className) {
   return out;
 }
 
-async function main() {
+/**
+ * The page both Issues views are mounted on: the DOM, the real SDK, and the two modules,
+ * with `serve` naming what answers its requests. On *clock* (`createClock` in
+ * github-refresh-recorded-server.js), the page's time, its timers, and the deadline of each
+ * request are that clock's; without it the time stands still.
+ */
+async function openPage(clock = null) {
   const doc = createDom();
   const listMod = await import(pathToFileURL(path.join(staticDir, "object-list.js")).href);
 
@@ -259,8 +268,8 @@ async function main() {
   const openedRoutes = [];
   const windowListeners = new Map();
   const fakeNowMs = Date.parse("2026-12-19T12:05:00Z");
-  const RealDateNow = Date.now;
-  Date.now = () => fakeNowMs;
+  const deadlines = clock === null ? null : clockDeadlines(clock);
+  Date.now = clock === null ? () => fakeNowMs : clock.now;
 
   const locationObj = {
     origin: "http://localhost",
@@ -287,7 +296,8 @@ async function main() {
   };
 
   const sandbox = createSdkSandbox({
-    AbortSignal,
+    AbortSignal: deadlines?.signals ?? AbortSignal,
+    ...(clock === null ? {} : { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }),
     performance,
     document: doc,
     location: locationObj,
@@ -394,6 +404,28 @@ async function main() {
   const pageMod = await import(pathToFileURL(path.join(githubDir, "issues-page.js")).href);
   const panelMod = await import(pathToFileURL(path.join(githubDir, "issues-panel.js")).href);
 
+  return {
+    doc,
+    sandbox,
+    deadlines,
+    chromeMod,
+    pageMod,
+    panelMod,
+    pushedHrefs,
+    openedRoutes,
+    windowListeners,
+    filterHandlers: () => boundHandlers,
+    serve(handler) {
+      fetchHandler = handler;
+    },
+  };
+}
+
+async function main() {
+  const RealDateNow = Date.now;
+  const page = await openPage();
+  const { doc, sandbox, chromeMod, pageMod, panelMod } = page;
+  const { pushedHrefs, openedRoutes, windowListeners } = page;
   const steps = [];
 
   // 1. Shared list query codec, label overflow partitioning, and truthful empty states.
@@ -507,7 +539,7 @@ async function main() {
     ];
     const closedRowsPage1 = [makeIssueObject(8, { state: "closed", state_reason: "completed" })];
     const closedRowsPage2 = [makeIssueObject(7, { state: "closed", state_reason: "not_planned" })];
-    fetchHandler = async (url) => {
+    page.serve(async (url) => {
       seenUrls.push(url);
       const parsed = new URL(url, "http://localhost");
       const state = parsed.searchParams.get("state") ?? "open";
@@ -553,7 +585,7 @@ async function main() {
         headers: { get: () => '"etag-o"' },
         json: async () => makeIssuesEnvelope("open", openRows),
       };
-    };
+    });
 
     const container = doc.createElement("div");
     doc.body.appendChild(container);
@@ -592,14 +624,14 @@ async function main() {
     firstRow?.dispatch("click", { button: 0 });
 
     // Pick author=ada via toolbar filter -> updates URL and narrows rows to #10.
-    boundHandlers?.onMenuPick?.("author", "ada");
+    page.filterHandlers()?.onMenuPick?.("author", "ada");
     await settle();
     const afterAuthorNumbers = collectByClass(container, "github-issue-wide-number").map(
       (el) => el.textContent,
     );
 
     // Clear filters -> restores full open window.
-    boundHandlers?.onClear?.();
+    page.filterHandlers()?.onClear?.();
     await settle();
 
     // Switch to Closed tab -> shows backfill_capped advisory and Load more button.
@@ -623,7 +655,7 @@ async function main() {
 
     // Live density toggle -> updates page dataset and repaints rows without refetching.
     const fetchesBeforeDensity = seenUrls.length;
-    boundHandlers?.onChange?.("density", "compact");
+    page.filterHandlers()?.onChange?.("density", "compact");
     await settle();
     const fetchesAfterDensity = seenUrls.length;
     const pageEl = collectByClass(container, "github-pulls-page")[0];
@@ -661,7 +693,7 @@ async function main() {
     let disabledCalls = 0;
     const openedFromPanel = [];
     let staleReturned = false;
-    fetchHandler = async (url) => {
+    page.serve(async (url) => {
       requests += 1;
       const parsed = new URL(url, "http://localhost");
       if (parsed.searchParams.get("after") === "20" && !staleReturned) {
@@ -690,7 +722,7 @@ async function main() {
             next_after: staleReturned ? null : "20",
           }),
       };
-    };
+    });
 
     const panelHost = doc.createElement("div");
     const toolbarEl = doc.createElement("div");
@@ -780,7 +812,11 @@ async function main() {
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { collectByClass, makeIssueObject, openPage };

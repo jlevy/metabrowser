@@ -318,9 +318,9 @@ own tooltip. Every marked cell lifts, and none grows
 ([Hover Styles the Thing Under the Pointer](../../design-system.md#hover-styles-the-thing-under-the-pointer)).
 Only the file or remainder under the pointer also shimmers, on the hover anchor, which
 lies under the labels, so its sheen does too.
-A family’s cells take the lift alone while the bars and the entry’s dot shimmer: a
-family can hold every cell the map draws, and a shimmer per cell is an animation each.
-The cost is measured beside the rule in the folder plugin’s stylesheet.
+A family’s cells take the lift alone while the bars and the entry’s square swatch
+shimmer: a family can hold every cell the map draws, and a shimmer per cell is an
+animation each. The cost is measured beside the rule in the folder plugin’s stylesheet.
 A nesting folder lifts without the shimmer, which would cover its children.
 A layout replaces the cells: it lets go of a cell’s hover, which the browser enters
 again on the new cell, and draws an entry’s hover again on the new cells.
@@ -558,6 +558,11 @@ request none of its scripts, styles, or pulse routes.
   showing branches (enriched with linked pull-request rows from `/api/source/refs` and
   `github/activity?branch=`) beside Git tags using inline `mb.refChip` menus (zero
   ad-hoc buttons).
+- **A count from a part of a list is a lower bound.** The pull-request and issue counts
+  of the window come from the saved lists.
+  While one of those is held only in part (`limited` in `pull_velocity`, `bounded` in
+  `issue_velocity`), Pulse writes what it holds as “200+ opened” and leaves out a zero,
+  which is not known to be none.
 - **Deep links and counterpart routing.** Overview’s compact commit timeline opens
   `Pulse` (`L`) (`/view/#pulse`), the root `.view-header` latest release chip and
   Overview release links open `/view/#pulse-releases` (expanding and scrolling to
@@ -588,6 +593,20 @@ none of its scripts, styles, or activity routes.
   clumped `Update/v1` members through `/api/updates/item` (subscribing live to
   `"github-contributors"` so open disclosures repaint when canonical identities arrive),
   `.git-ref` and `.git-commit-sha` pills, and keyset `Load more` pagination.
+- **A feed that lacks a source says so.** The feed is as empty for a source nobody has
+  fetched as for one that holds nothing, so the coverage bar names, from the states in
+  `/api/updates` (`SourceCoverage`), every source not loaded yet and every one that
+  could not be loaded.
+  The pull request and Issues sources with nothing saved are not loaded yet until their
+  catalog’s last refresh fails, and then could not be loaded with its outcome: each
+  reads its catalog’s refresh stamp (`catalog_stamp` and `issue_list_stamp` in
+  `ActivitySnapshot`). It speaks of the feed as last read, which is not read again when
+  the pull request or Issues list arrives.
+  Two sentences stand for GitHub’s sources together: that the feed is local Git only,
+  without a signed-in `gh`, and that GitHub activity refreshes, while the first is on
+  its way. An empty feed says that nothing matches, or that there is no activity, only
+  once every source has answered; until then it names, in the bar’s words, each that has
+  not.
 - **Shared projections, Overview / Contributors handoffs, and counterpart routing.**
   Overview’s `Recent Activity` panel (`repo.recent-activity`) and `Activity` share the
   canonical `"updates"` projection (`window=30d&scope=default`), so opening `Activity`

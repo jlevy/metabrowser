@@ -1143,7 +1143,7 @@ holds the one helper and the one rule in source.
 | Stack group | A row of the tree: the chevron, then “Stack #N” in the label register (`.group-heading.github-pull-stack-label`), with no icon, the stack’s size as a count summary, “· 4 pulls” ([Heading Tallies](../../design-system.md#heading-tallies)), and its age just after the count; its Stack Overview row and its pull requests one icon slot and gap in, that row’s Layers glyph and each state icon under the label’s start, and each title under “Stack Overview” | [Stack Groups in the Pulls Tab](#stack-groups-in-the-pulls-tab) |
 | Open, Closed, All | `metabrowser.filterControls.groupHtml`, joined and exclusive, the tab’s toolbar in the navigation’s toolbar slot; Open is the default | Small, muted tallies show each filter’s exact catalog total. Zero is visible and unknown is distinct. See [Choosing Among Values](../../design-system.md#choosing-among-values). |
 | Count | The first line of the [navigation metadata line](../../design-system.md#navigation-metadata-line). Open and All read “31 pull requests · 3 open,” and Closed reads “31 pull requests · 28 closed.” Both numbers are bold, the words are regular, and the dot is muted ([Count Summaries Bold Their Numbers](../../design-system.md#count-summaries-bold-their-numbers)). The total ellipsizes before the state tally, and the line stays one line tall | The total counts the repository, and the tally counts the selected state. Known counts stay while a new filter loads. A missing state count leaves just the total, and an unknown total reserves the line. |
-| Refresh | The navigation’s Refresh, `.icon-btn`, at the top of the navigation pane, just before the Metabrowser menu’s gear, on every page and under every tab, from the first paint, so the header never moves; a circular arrow with a spinner in its place after a press ([Every Icon-Only Control Is the Same Control](../../design-system.md#every-icon-only-control-is-the-same-control)) | With Pulls in front it refreshes the list and the pull request page beside it first, then the rest of the page ([Refresh, Retry, and Reload Page](../../design-system.md#refresh-retry-and-reload-page)). The tooltip gives the time and duration of the last completed list refresh. |
+| Refresh | The navigation’s Refresh, `.icon-btn`, right-aligned at the top of the navigation pane immediately left of Cloud Status (while the Metabrowser menu’s gear sits beside Info on the left), on every page and under every tab, from the first paint, so the header never moves; a circular arrow with a spinner in its place after a press ([Every Icon-Only Control Is the Same Control](../../design-system.md#every-icon-only-control-is-the-same-control)) | With Pulls in front it refreshes the list and the pull request page beside it first, then the rest of the page ([Refresh, Retry, and Reload Page](../../design-system.md#refresh-retry-and-reload-page)). The tooltip gives the time and duration of the last completed list refresh. |
 | Connection | The shared operational status shows actionable copy when a load is incomplete or fails. The list reserves breathing rows during the first load and uses the Files-scan spinner when more rows arrive. | Cached rows stay visible. See [Loading States Are Shapes, Not Sentences](../../design-system.md#loading-states-are-shapes-not-sentences). |
 | Progress below the rows | The delayed Files-scan mark while more results arrive. “~N pull requests fetched” when the scan has a count. | The mark clears when the filter’s last row arrives. |
 
@@ -1197,20 +1197,67 @@ for the rows’ keys.
 
 ### The `/pulls` Wide-Row Page
 
-Navigating to `/pulls` mounts `mountPullsPage` (`builtin_plugins/github/pulls-page.js`)
-in the main pane rather than a static placeholder.
-The page shares the Pulls tab’s live `createPullsController` and `mb.objects` store
-(falling back to a standalone session on a direct cold load), renders the standard
-`.view-header` frame (`mb.mountViewHeaderFrame`) with live Open / Closed / All
-`.tab-btn` filters and the View on GitHub button after the title, and mounts the
-repository’s pull requests as wide rows through `mb.objects.mountList`
-(`static/object-list.js`). Each wide row displays the state icon, title
-(`mb.titleNodes`), pull request number, actor identity (`mb.actorIdentity`),
-`head → base` merge refs (`mb.mergeRefs`), labels (lazily enriched from `GET labels`
-when uncolored labels appear), updated age (`mb.ageLabel`), and reserved trailing slots
-for `changes` (`mb.changeLineNodes`) and `readiness` (`readinessIcon`) facets that fill
-in place without moving layout or replacing avatar DOM nodes
-([Object Data Model](arch-object-model.md)).
+Navigating to `/pulls` mounts `mountPullsPage` (`builtin_plugins/github/pulls-page.js`),
+and navigating to `/issues` mounts `mountIssuesPage`
+(`builtin_plugins/github/issues-page.js`). Both pages share one list-page chrome
+contract in `builtin_plugins/github/github-list-chrome.js` (`createListPageShell`,
+`createListStateTabs`, two-row `mountListToolbar`, `renderListPageEmpty` onto
+`.mb-object-empty`, and `renderListHeaderLine`), while both sidebar panels share
+`renderListNavTotalLine` for their `.nav-metadata` total line
+([Cross-Tab Visual Stability and Shared List Pages](../../design-system.md#cross-tab-visual-stability-and-shared-list-pages)).
+Each page shares its sidebar tab’s live controller for unfiltered default-sort queries
+(falling back to a standalone session on a direct cold load and creating a page-owned
+filtered controller when search, facets, or non-default sort are active) and implements
+the staged `{ ready, activate, cancelPending, dispose }` handoff lifecycle through
+`static/pull-route.js` and `static/issue-route.js` so switching across tabs produces no
+blank frames or redundant reloads.
+
+Each page renders the standard `.view-header` frame (`mb.mountViewHeaderFrame`) with
+live Open / Closed / All `.tab-btn` filters (carrying the canonical counts so unfiltered
+`.view-header-line` stays non-duplicative and speaks only for filtered matching counts
+or delayed refresh status) and the View on GitHub button after the title, and mounts its
+rows through `mb.objects.mountList` (`static/object-list.js`). Each `/pulls` wide row
+displays the state icon, title (`mb.titleNodes`), pull request number, actor identity
+(`mb.actorIdentity`), `head → base` merge refs (`mb.mergeRefs`), labels (lazily enriched
+from `GET labels` when uncolored labels appear), updated age (`mb.ageLabel`), and
+reserved trailing slots for `changes` (`mb.changeLineNodes`) and `readiness`
+(`readinessIcon`) facets that fill in place without moving layout or replacing avatar
+DOM nodes ([Object Data Model](arch-object-model.md)).
+
+**Under a filter the page shows a window of the saved list, read beside the list.** With
+a search, a facet filter, or an order the reader chose, its rows are the server’s answer
+to that query (`GET /api/plugin/github/pulls`), while the shared controller goes on
+reading the list itself.
+One answer speaks only for the rows saved when it was read, so
+`builtin_plugins/github/filtered-pulls.js` holds two rules apart from the page:
+
+- **When the window is read** (`createFilteredPulls`). The reader’s query, **Load
+  more**, and **Retry** read it, and so does a change of the list it came from, which
+  `catalogKey` in `pulls-panel.js` names: rows added or changed, the list completed, or
+  every row read again for a field an earlier version’s rows lack.
+  One read runs at a time, under the deadline of the list’s own reads
+  (`operational-requests.js`), and what changed during one that is answered is read once
+  it ends. One that fails is followed by none at once: it waits for the reader, for the
+  list to move after that, or for a list that had stopped answering to answer again.
+  A route that raises has failed too, though its dispatcher answers with a 200
+  ([Data Hooks and Plugin Files](arch-plugin-system.md#data-hooks-and-plugin-files)).
+- **What is said of it** (`describeFilteredPulls`). “No pull requests match” and a count
+  of zero are said of a whole list only, and of a stale one only once nothing is
+  refreshing it. Until then a window without rows is pending, as a loading list is, and a
+  count of what has matched so far is a lower bound, “34+ matching pull requests”.
+  Once nothing is running that would bring the rest, a sentence says what is missing:
+  the pull requests not fetched yet, or the field that `unknown` names in the answer.
+  Under a failure, the list’s or the window’s own, what was last loaded stands, also
+  while the list is tried again and where only Cloud Status tells of the failure.
+  A failure of the window’s own read is what the status says, whatever the list says of
+  itself, since only its **Retry** reads the window again; where the list’s refresh
+  failed too, the same press asks for it.
+  It says that the pull requests last loaded are shown only where some are, or where
+  none is known to match.
+
+`tests/dom/github-filtered-pulls-session.js` runs both over random walks of a list that
+grows, changes, fails, and comes back, and compares each count and sentence with what
+that list holds.
 
 ## Stacks
 

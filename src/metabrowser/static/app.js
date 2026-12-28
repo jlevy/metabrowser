@@ -604,7 +604,7 @@ function applyThemeMode(mode, persist) {
   if (persist) {
     writePrefCookie(THEME_MODE_KEY, normalized);
   }
-  markChooserSegments("#settings-control [data-theme-choice]", "themeChoice", normalized);
+  markChooserSegments("#settings-menu [data-theme-choice]", "themeChoice", normalized);
 }
 
 function applyProseFont(font, persist) {
@@ -613,7 +613,7 @@ function applyProseFont(font, persist) {
   if (persist) {
     writePrefCookie(PROSE_FONT_KEY, normalized);
   }
-  markChooserSegments("#settings-control [data-font-choice]", "fontChoice", normalized);
+  markChooserSegments("#settings-menu [data-font-choice]", "fontChoice", normalized);
 }
 
 function applyDocMaxChars(chars, persist) {
@@ -645,34 +645,18 @@ function initSettingsControl() {
 
   const wrap = document.getElementById("settings-control");
   const btn = document.getElementById("settings-btn");
-  if (wrap && btn) {
+  const menu = document.getElementById("settings-menu");
+  if (wrap && btn && menu) {
     btn.innerHTML = ICONS.gear || "";
 
-    // Fill each segment with its icon and wire instant-apply on click. The
-    // menu stays open while picking — two choosers share one panel.
-    var themeSegs = queryHtmlAll("[data-theme-choice]", wrap);
-    for (var i = 0; i < themeSegs.length; i++) {
-      themeSegs[i].innerHTML = themeModeIcon(themeSegs[i].dataset.themeChoice);
-      themeSegs[i].addEventListener("click", (e) => {
-        var segment = e.currentTarget;
-        if (segment instanceof HTMLElement) {
-          applyThemeMode(segment.dataset.themeChoice, true);
-        }
-      });
-    }
-    var fontSegs = queryHtmlAll("[data-font-choice]", wrap);
-    for (var j = 0; j < fontSegs.length; j++) {
-      fontSegs[j].innerHTML = proseFontIcon(fontSegs[j].dataset.fontChoice);
-      fontSegs[j].addEventListener("click", (e) => {
-        var segment = e.currentTarget;
-        if (segment instanceof HTMLElement) {
-          applyProseFont(segment.dataset.fontChoice, true);
-        }
-      });
-    }
-    // Font-set dropdown: options come from the markup (server _FONT_SETS). Keep
-    // the stored value if it is still a known option, else fall back to the
-    // first (default) option, then apply and wire instant change.
+    const wireChooser = (attr, key, icon, apply) => {
+      for (const seg of queryHtmlAll(`[${attr}]`, menu)) {
+        seg.innerHTML = icon(seg.dataset[key]);
+        seg.addEventListener("click", () => apply(seg.dataset[key], true));
+      }
+    };
+    wireChooser("data-theme-choice", "themeChoice", themeModeIcon, applyThemeMode);
+    wireChooser("data-font-choice", "fontChoice", proseFontIcon, applyProseFont);
     var fontSelect = /** @type {HTMLSelectElement | null} */ (
       document.getElementById("app-font-select")
     );
@@ -693,10 +677,6 @@ function initSettingsControl() {
       });
     }
 
-    // Reading width. `input` applies live so the column follows the number as
-    // it is typed or stepped; `change` (commit, blur) is what normalizes and
-    // writes back, so an out-of-range or half-typed value is not snapped under
-    // the caret mid-edit.
     var charsInput = /** @type {HTMLInputElement | null} */ (
       document.getElementById("doc-max-chars-input")
     );
@@ -716,14 +696,31 @@ function initSettingsControl() {
       });
     }
 
+    var positionMenu = () => {
+      if (menu.hidden) {
+        return;
+      }
+      var r = btn.getBoundingClientRect();
+      var vw = window.innerWidth || 1024;
+      var w = menu.offsetWidth || 190;
+      menu.style.top = `${Math.round(r.bottom + 4)}px`;
+      menu.style.left = `${Math.round(Math.min(Math.max(8, r.left), Math.max(8, vw - w - 8)))}px`;
+    };
     var isOpen = () => wrap.getAttribute("aria-expanded") === "true";
     var setOpen = (open) => {
       wrap.setAttribute("aria-expanded", open ? "true" : "false");
+      menu.hidden = !open;
+      if (open) {
+        positionMenu();
+        window.addEventListener("resize", positionMenu);
+      } else {
+        window.removeEventListener("resize", positionMenu);
+      }
     };
     var dismissal = window.metabrowser.menus?.dismissible({
       name: "settings-menu",
       trigger: btn,
-      inside: (node) => wrap.contains(node),
+      inside: (node) => wrap.contains(node) || menu.contains(node),
       isOpen,
       close: () => setOpen(false),
     });
@@ -732,15 +729,26 @@ function initSettingsControl() {
       setOpen(!isOpen());
       dismissal?.[isOpen() ? "opened" : "closed"]();
     });
+    btn.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key === "Tab" && !event.shiftKey && isOpen()) {
+        event.preventDefault();
+        var first = menu.querySelector("a,button,select,input");
+        if (first instanceof HTMLElement) {
+          first.focus();
+        }
+      }
+    });
 
-    // Segments exist now — re-sync the active markers.
     markChooserSegments(
-      "#settings-control [data-theme-choice]",
+      "#settings-menu [data-theme-choice]",
       "themeChoice",
       normalizeThemeMode(document.documentElement.getAttribute("data-theme-mode") || "system"),
     );
     markChooserSegments(
-      "#settings-control [data-font-choice]",
+      "#settings-menu [data-font-choice]",
       "fontChoice",
       normalizeProseFont(document.documentElement.getAttribute("data-prose-font")),
     );
