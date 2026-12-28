@@ -1409,7 +1409,20 @@ def test_r7_sleep_wake_clears_checkout_store_backoff_and_offline_adopts_cached_r
             )
             try:
                 store.start()
-                await asyncio.sleep(0.05)
+                await store.ensure_open()
+                # Wait for _start_serving() to resume past ensure_open(), subscribe to
+                # connectivity, evaluate _should_defer_auto(), and park in _keep_fresh().
+                deadline = time.monotonic() + 5.0
+                while store._unsubscribe_connectivity is None:  # pyright: ignore[reportPrivateUsage]
+                    assert not store._tasks[0].done(), (  # pyright: ignore[reportPrivateUsage]
+                        "CheckoutStore._start_serving exited before subscribing"
+                    )
+                    assert time.monotonic() < deadline, (
+                        "CheckoutStore._start_serving did not finish startup"
+                    )
+                    await asyncio.sleep(0.005)
+                # Drain any erroneously started acquisition job so should_not_acquire fires.
+                await coordinator.drain(timeout_s=5.0)
                 return store.state()
             finally:
                 await store.aclose()
@@ -1493,9 +1506,15 @@ def test_a8_checkout_store_ignores_offline_hint_and_avoids_double_record_failure
             coord.apply_hint(hint="offline")
             store._subscribe_connectivity()  # pyright: ignore[reportPrivateUsage]
             task = asyncio.create_task(store._keep_fresh())  # pyright: ignore[reportPrivateUsage]
-            await asyncio.sleep(0.05)
+            # Yield so _keep_fresh() runs its first iteration and parks on _settled.wait().
+            await asyncio.sleep(0)
             coord.apply_hint(hint="offline")
-            await asyncio.sleep(0.05)
+            # Yield two turns for any erroneous call_soon_threadsafe(_settled.set) + wake,
+            # then drain any job that _keep_fresh() might have started.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert not store._settled.is_set()  # pyright: ignore[reportPrivateUsage]
+            await coordinator.drain(timeout_s=5.0)
             assert acquires == 0
             assert coord.host_state("github.com").consecutive_failures == 0
 
