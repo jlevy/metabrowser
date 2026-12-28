@@ -154,13 +154,13 @@ jobs:
               && uv --config-file uv.toml tool run \
                 --refresh-package metabrowser \
                 --exclude-newer-package "metabrowser=$bound" \
-                "metabrowser@$RELEASE_VERSION" --doctor; then
+                "metabrowser@$RELEASE_VERSION" doctor; then
               exit 0
             fi
             printf 'Pinned invocation not ready (attempt %s); retrying...\n' "$attempt" >&2
             sleep 30
           done
-          printf 'Pinned metabrowser@%s failed --help/--doctor after publish\n' "$RELEASE_VERSION" >&2
+          printf 'Pinned metabrowser@%s failed --help/doctor after publish\n' "$RELEASE_VERSION" >&2
           exit 1
 
       - name: Emit separate release evidence record
@@ -174,7 +174,7 @@ jobs:
             --mode release \
             --pypi-state "$PYPI_STATE" \
             --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION --help" \
-            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION --doctor"
+            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION doctor"
 
       - name: Upload release evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

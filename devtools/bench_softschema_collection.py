@@ -138,7 +138,7 @@ def _measure(root: Path, repeats: int) -> dict[str, object]:
                 actual = yaml_parser_mode()
                 if actual != expected:
                     raise SystemExit(
-                        f"Expected {expected} parser, found {actual}. Run metab --doctor."
+                        f"Expected {expected} parser, found {actual}. Run metab doctor."
                     )
                 samples[expected].append(_trial(root))
     finally:
