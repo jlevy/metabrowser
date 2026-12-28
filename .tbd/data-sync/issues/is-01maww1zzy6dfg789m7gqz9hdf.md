@@ -3,17 +3,22 @@ type: is
 id: is-01maww1zzy6dfg789m7gqz9hdf
 title: CLI-first user-facing event log rows with full untruncated git/gh arguments
 kind: feature
-status: in_progress
+status: closed
 priority: 2
-version: 8
+version: 9
 delegate: antigravity-832dc705@spud10.local
 labels: []
 dependencies: []
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-27T23:06:03.133Z
-updated_at: 2026-12-28T03:48:22.494Z
+updated_at: 2026-12-28T04:25:23.922Z
 started_at: 2026-12-27T23:15:30.588Z
+closed_at: 2026-12-28T04:25:23.922Z
+close_reason: "Merged to main via Stack #1270 (PR #1267 + PR #1269, commit 122b0a7)."
+resolution: null
+duplicate_of: null
 ---
 Promote real user-facing gh and git CLI invocations (with clear semantics and full untruncated parameters/details) instead of opaque internal Python job names like pull_cores._prepare at the top level of Cloud Status / Event Log rows; reveal internal job/function context cleanly at a deeper level; eliminate silent ellipsis (...) hiding long argument values while preserving secret redaction.
 

@@ -3,9 +3,9 @@ type: is
 id: is-01mawm2y49w5rrh15qsnqde0dj
 title: Polish Cloud Status meter aliasing/palette, latency color scale, running amber+spinner, and popover row spacing
 kind: feature
-status: in_progress
+status: closed
 priority: 2
-version: 10
+version: 11
 delegate: antigravity-f9c9953b@spud10.local
 labels: []
 dependencies: []
@@ -19,9 +19,14 @@ child_order_hints:
   - is-01mawz4yt9b0aw9tkacacg2jj0
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-27T20:46:45.384Z
-updated_at: 2026-12-28T00:00:05.959Z
+updated_at: 2026-12-28T04:25:23.494Z
 started_at: 2026-12-27T20:47:06.251Z
+closed_at: 2026-12-28T04:25:23.494Z
+close_reason: "Merged to main via Stack #1270 (PR #1267 + PR #1269, commit 122b0a7)."
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes
