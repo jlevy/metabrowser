@@ -1,20 +1,7 @@
-// Filter controls — the one chip family every filtering surface uses.
-// See docs/design-system.md ("Filter Controls") for the visual
-// contract and docs/project/specs/done/
-// plan-2026-08-09-nav-filter-controls.md for why it exists.
-//
-// Three shapes, one atom:
-//   .chip                        the pill itself
-//   .chip-group[data-layout=joined] single-row segmented control
-//   .chip-group[data-layout=wrap]   wrapping cluster of independent
-//                                   chips
-//   .chip-toggle                 a standalone boolean chip
-//
-// Single-select segments carry role="radio"/aria-checked; multi-select
-// chips carry aria-pressed. ARIA and styling stay in step.
-//
-// This module owns markup and interaction, never state: it reports
-// what the user asked for and lets the caller decide what to store.
+// Filter controls — shared chip family (docs/design-system.md, "Filter Controls").
+// Shapes: .chip, .chip-group[data-layout=joined|wrap], .chip-toggle.
+// Single-select uses role="radio"/aria-checked; multi-select uses aria-pressed.
+// Owns markup and interaction only; callers own state.
 
 (() => {
   /** @param {unknown} value */
@@ -76,10 +63,8 @@
     return /^[a-z]$/.test(letter) ? ` data-menu-key="${letter}"` : "";
   }
 
-  /** @param {{showCheck?: boolean}} spec */
-  function checkAttr(spec) {
-    return spec.showCheck === false ? ' data-check="off"' : "";
-  }
+  /** @param {boolean | undefined} showCheck */
+  const checkAttr = (showCheck) => (showCheck === false ? ' data-check="off"' : "");
 
   /**
    * `key`, on a dropdown's option, is the letter that chooses its row while the menu is
@@ -126,7 +111,7 @@
     const cls = spec.className ? ` ${esc(spec.className)}` : "";
     return (
       `<span class="chip-group${cls}" data-select="${select}" data-layout="${layout}"` +
-      `${checkAttr(spec)} data-chip-group="${esc(spec.key)}"` +
+      `${checkAttr(spec.showCheck)} data-chip-group="${esc(spec.key)}"` +
       ` role="${role}" aria-label="${esc(spec.label)}">${segments}</span>`
     );
   }
@@ -167,7 +152,7 @@
       );
     }
     return (
-      `<button type="button" class="chip chip-toggle${cls}"${checkAttr(spec)}` +
+      `<button type="button" class="chip chip-toggle${cls}"${checkAttr(spec.showCheck)}` +
       ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
       `${controls}${ariaLabel}${tip}>${esc(spec.label || "")}${badge}</button>`
     );
