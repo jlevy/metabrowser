@@ -219,7 +219,7 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     _require_signed_in_gh()
     home = tmp_path / "home"
     route = "/api/plugin/github/pulls"
-    window_route = f"{route}?state=all&limit=100"
+    window_route = f"{route}?state=all&sort=created&limit=100"
     # Resolve the explicit repository URL before observing HTTP-route behavior. Cold
     # acquisition performs its separate provider repository-size admission check.
     acquired = _run(home, "fetch", REPO_URL)
@@ -245,10 +245,20 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
 
     listed = _envelope(_run(home, "api", window_route, "-C", REPO_URL, path=offline))
     opened = _envelope(_run(home, "api", route, "-C", REPO_URL, path=offline))
-    # A closed window includes merged PRs. An explicit numeric cursor keeps this fork
-    # fixture reachable even after it falls outside the newest100 metadata rows.
-    closed_route = f"{route}?state=closed&after={MERGED_FROM_FORK + 1}&limit=1"
+    # A closed window includes merged PRs; `at=` on state=all jumps directly to the
+    # merged-from-fork fixture even after it falls outside the newest 100 rows.
+    closed_route = f"{route}?state=closed&limit=100"
     closed = _envelope(_run(home, "api", closed_route, "-C", REPO_URL, path=offline))
+    fork = _envelope(
+        _run(
+            home,
+            "api",
+            f"{route}?state=all&at={MERGED_FROM_FORK}&limit=1",
+            "-C",
+            REPO_URL,
+            path=offline,
+        )
+    )
     after = _github_pull_counts()
     assert listed["state"] == "current" and listed["list"] == "all"
     assert listed["reader"].startswith("gh:")
@@ -258,7 +268,10 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     assert listed["fetched"] == listed["catalog_fetched"]
     assert len(listed["rows"]) == min(100, listed["fetched"])
     assert listed["limit"] == 100
-    assert opened["list"] == "open" and all(row["state"] == "open" for row in opened["rows"])
+    # Open PRs include drafts (whose display state is "draft").
+    assert opened["list"] == "open" and all(
+        row["state"] in {"open", "draft"} for row in opened["rows"]
+    )
     assert closed["list"] == "closed"
     assert opened["repository_total"] == closed["repository_total"] == listed["repository_total"]
     assert opened["total"] + closed["total"] == listed["repository_total"]
@@ -281,10 +294,11 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     shared = [number for number in expected if lower <= number <= upper]
     assert len(shared) >= min(50, len(expected)), "the live windows moved too far apart to compare"
     assert [number for number in actual if lower <= number <= upper] == shared
-    assert closed["rows"][0]["number"] == MERGED_FROM_FORK
-    merged = closed["rows"][0]
-    assert merged["merged"] is True and merged["state"] == "closed"
-    assert merged["head_repository"] != REPOSITORY
+    assert any(row["state"] == "merged" and row["merged_at"] for row in closed["rows"])
+    assert fork["rows"][0]["number"] == MERGED_FROM_FORK
+    merged = fork["rows"][0]
+    assert merged["state"] == "merged" and merged["merged_at"]
+    assert merged["head"]["repository"] != REPOSITORY
 
     again = _envelope(_run(home, "api", window_route, "-C", REPO_URL, path=offline))
     assert again["rows"] == listed["rows"] and again["generation"] == listed["generation"]
