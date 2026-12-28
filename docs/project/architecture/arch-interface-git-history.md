@@ -373,6 +373,40 @@ available in the mirror.
 repository menu. The remote action appears when the app can identify the matching GitHub
 repository and ref.
 
+#### Compact Labels in Tight Spaces
+
+In space-tight contexts—currently only Commits tab navigation rows (`.git-graph-row`,
+via `compactNavRefLabels` in `static/git-panel.js`)—long ref names are compacted before
+rendering so narrow navigation columns keep room for the graph gutter, commit subject,
+and author/age metadata.
+Every other surface (commit summary headers, commit hover cards, pull-request and stack
+headers, the Files revision row and chooser, and folder views) keeps full-length labels.
+
+The shared helpers `mb.compactRefLabel` and `mb.compactRefLabels` in
+`static/plugin-sdk-views.js` own the rule, governed by `DEFAULT_COMPACT_REF_MAX_CHARS`,
+`DEFAULT_COMPACT_REF_MIN_PREFIX`, and `DEFAULT_COMPACT_REF_MIN_SUFFIX` in the same file:
+
+- Labels already within `DEFAULT_COMPACT_REF_MAX_CHARS` Unicode code points pass through
+  unchanged.
+- Longer labels replace one contiguous window with a single ellipsis (`…`, U+2026)
+  counted inside the budget, never cutting before `DEFAULT_COMPACT_REF_MIN_PREFIX` code
+  points and keeping at least `DEFAULT_COMPACT_REF_MIN_SUFFIX` trailing code points when
+  the budget allows.
+- Candidate windows are scored against the corpus of known ref names in the view,
+  preferring to elide shared subsequences (minimizing unique characters lost first, then
+  favoring more common shared runs and delimiter boundaries, with clean tail-favoring
+  middle elision as the tie-breaker) and resolving collisions deterministically across
+  distinct refs.
+
+`mb.refChip` and `mb.refChipHtml` accept `displayLabel` for the visible `.git-ref-label`
+text while keeping the full `label` in `data-tip-text`, `aria-label`, and
+`data-ref-menu`, so tooltips, assistive names, the action menu header, copy actions,
+in-app navigation, and GitHub links always use the complete ref name.
+`mb.mountRefMenus` mirrors the full `label` onto `.git-ref-menu-hit`’s `data-tip-text`
+whenever the underlying chip is compacted, CSS-ellipsized, or clipped by its row, and
+omits it on unclipped full-length chips
+([Tooltips Add Information](../../design-system.md#tooltips-add-information)).
+
 ### Merge Direction
 
 A merge between two branches always reads **source → target**, left to right: the branch

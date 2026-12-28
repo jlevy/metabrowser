@@ -826,8 +826,523 @@
   const { delegateOwnerAttribute, ownDelegate, escapeHtml, formatSize } = mb;
 
   /**
+   * Default visible character budget (in Unicode code points, including the single `…`
+   * U+2026) when compacting a ref chip label for a space-tight context such as a Commits
+   * navigation row. Sized so a narrow navigation column still leaves room for the commit
+   * graph gutter, the subject floor, and author/age metadata beside a branch or tag chip.
+   */
+  const DEFAULT_COMPACT_REF_MAX_CHARS = 18;
+
+  /**
+   * Minimum leading Unicode code points preserved before an elision in a compacted ref
+   * label (`cutStart >= minPrefix`), so the reader always keeps the opening namespace or
+   * stem and never sees a leading ellipsis.
+   */
+  const DEFAULT_COMPACT_REF_MIN_PREFIX = 5;
+
+  /**
+   * Minimum trailing Unicode code points preserved after an elision when the budget
+   * allows, keeping the distinguishing end of a branch or tag visible.
+   */
+  const DEFAULT_COMPACT_REF_MIN_SUFFIX = 4;
+
+  /**
+   * Shortest contiguous shared substring (in Unicode code points) counted as corpus
+   * redundancy when scoring candidate elision windows across sibling ref names.
+   */
+  const COMPACT_REF_MIN_SHARED_LEN = 3;
+
+  /**
+   * Shared contiguous run length at which the run-length bonus saturates, so multi-segment
+   * shared prefixes or middles outweigh accidental 3-character overlaps without growing
+   * without bound.
+   */
+  const COMPACT_REF_RUN_CAP = 24;
+
+  /** Delimiters where starting or ending an elision avoids splitting a token mid-word. */
+  const COMPACT_REF_DELIMITERS = new Set(["/", "-", "_", ".", ":"]);
+
+  /** Maximum colliding-group size solved with exact backtracking before greedy fallback. */
+  const COMPACT_REF_EXACT_COLLISION_LIMIT = 8;
+
+  /**
    * @typedef {{
-   *   label?: string, kind?: string, head?: boolean,
+   *   allLabels?: Iterable<string>,
+   *   maxChars?: number,
+   *   minPrefix?: number,
+   *   minSuffix?: number,
+   * }} CompactRefOptions
+   * @typedef {{
+   *   maxChars: number,
+   *   minPrefix: number,
+   *   minSuffix: number,
+   * }} NormalizedCompactRefOptions
+   * @typedef {{
+   *   corpusSet: Set<string>,
+   *   gramDocFreq: Map<string, number>,
+   * }} RefCorpusIndex
+   * @typedef {{
+   *   s: number,
+   *   sharedChars: number,
+   *   score: number,
+   *   distance: number,
+   *   result: string,
+   * }} CompactRefCandidate
+   */
+
+  /**
+   * @param {CompactRefOptions | undefined} options
+   * @returns {NormalizedCompactRefOptions}
+   */
+  function normalizeCompactRefOptions(options) {
+    const maxChars =
+      typeof options?.maxChars === "number" && Number.isFinite(options.maxChars)
+        ? Math.floor(options.maxChars)
+        : DEFAULT_COMPACT_REF_MAX_CHARS;
+    const minPrefix =
+      typeof options?.minPrefix === "number" && Number.isFinite(options.minPrefix)
+        ? Math.max(0, Math.floor(options.minPrefix))
+        : DEFAULT_COMPACT_REF_MIN_PREFIX;
+    const minSuffix =
+      typeof options?.minSuffix === "number" && Number.isFinite(options.minSuffix)
+        ? Math.max(0, Math.floor(options.minSuffix))
+        : DEFAULT_COMPACT_REF_MIN_SUFFIX;
+    return { maxChars, minPrefix, minSuffix };
+  }
+
+  /**
+   * Build a 3-gram document-frequency index over distinct ref labels in `allLabels`.
+   * Each distinct label contributes at most 1 per 3-gram so internal repetition inside
+   * one name is never mistaken for sharing across siblings.
+   *
+   * @param {Iterable<string>} allLabels
+   * @returns {RefCorpusIndex}
+   */
+  function buildRefCorpusIndex(allLabels) {
+    /** @type {Set<string>} */
+    const corpusSet = new Set();
+    for (const raw of allLabels) {
+      const name = String(raw ?? "");
+      if (name) {
+        corpusSet.add(name);
+      }
+    }
+    /** @type {Map<string, number>} */
+    const gramDocFreq = new Map();
+    if (corpusSet.size <= 1) {
+      return { corpusSet, gramDocFreq };
+    }
+    for (const name of corpusSet) {
+      const chars = Array.from(name);
+      if (chars.length < COMPACT_REF_MIN_SHARED_LEN) {
+        continue;
+      }
+      /** @type {Set<string>} */
+      const seen = new Set();
+      for (let i = 0; i <= chars.length - COMPACT_REF_MIN_SHARED_LEN; i += 1) {
+        const gram = chars[i] + chars[i + 1] + chars[i + 2];
+        if (!seen.has(gram)) {
+          seen.add(gram);
+          gramDocFreq.set(gram, (gramDocFreq.get(gram) ?? 0) + 1);
+        }
+      }
+    }
+    return { corpusSet, gramDocFreq };
+  }
+
+  /**
+   * Score every code-point position of `label` by how many other labels in `corpus` share
+   * a contiguous substring of length `>= COMPACT_REF_MIN_SHARED_LEN` covering it, returning
+   * O(1)-query prefix sums for shared-character counts and normalized commonality weights.
+   *
+   * @param {string} label
+   * @param {string[]} chars
+   * @param {RefCorpusIndex} corpus
+   * @returns {{sharedPrefix: Int32Array, weightPrefix: Float64Array}}
+   */
+  function scoreRefPositions(label, chars, corpus) {
+    const len = chars.length;
+    const sharedPrefix = new Int32Array(len + 1);
+    const weightPrefix = new Float64Array(len + 1);
+    const selfCount = corpus.corpusSet.has(label) ? 1 : 0;
+    if (corpus.corpusSet.size <= selfCount || len < COMPACT_REF_MIN_SHARED_LEN) {
+      return { sharedPrefix, weightPrefix };
+    }
+    const charPeers = new Int32Array(len);
+    for (let j = 0; j <= len - COMPACT_REF_MIN_SHARED_LEN; j += 1) {
+      const gram = chars[j] + chars[j + 1] + chars[j + 2];
+      const peers = (corpus.gramDocFreq.get(gram) ?? 0) - selfCount;
+      if (peers > 0) {
+        for (let offset = 0; offset < COMPACT_REF_MIN_SHARED_LEN; offset += 1) {
+          if (peers > charPeers[j + offset]) {
+            charPeers[j + offset] = peers;
+          }
+        }
+      }
+    }
+    const runLen = new Int32Array(len);
+    let maxPeers = 0;
+    for (let i = 0; i < len; ) {
+      if (charPeers[i] === 0) {
+        i += 1;
+        continue;
+      }
+      let end = i;
+      while (end < len && charPeers[end] > 0) {
+        if (charPeers[end] > maxPeers) {
+          maxPeers = charPeers[end];
+        }
+        end += 1;
+      }
+      const span = end - i;
+      for (let k = i; k < end; k += 1) {
+        runLen[k] = span;
+      }
+      i = end;
+    }
+    const maxPeerLog = maxPeers > 0 ? Math.log2(1 + maxPeers) : 1;
+    for (let i = 0; i < len; i += 1) {
+      const peers = charPeers[i];
+      sharedPrefix[i + 1] = sharedPrefix[i] + (peers > 0 ? 1 : 0);
+      if (peers > 0) {
+        const normPeer = Math.log2(1 + peers) / maxPeerLog;
+        const runFactor = Math.min(runLen[i], COMPACT_REF_RUN_CAP) / COMPACT_REF_RUN_CAP;
+        const weight = (0.5 + 0.5 * normPeer) * (0.5 + 0.5 * runFactor);
+        weightPrefix[i + 1] = weightPrefix[i] + weight;
+      } else {
+        weightPrefix[i + 1] = weightPrefix[i];
+      }
+    }
+    return { sharedPrefix, weightPrefix };
+  }
+
+  /**
+   * Gentle delimiter-boundary bonus for eliding `[s, e)`: cutting cleanly at both ends
+   * (`>= 1.9`) always beats splitting a token on one end (`<= 1.3`), and absorbing a
+   * trailing delimiter (`…alpha`) beats leaving a leading delimiter on the suffix.
+   *
+   * @param {string[]} chars
+   * @param {number} s
+   * @param {number} e
+   * @returns {number}
+   */
+  function compactBoundaryScore(chars, s, e) {
+    let bonus = 0;
+    if (s > 0) {
+      if (COMPACT_REF_DELIMITERS.has(chars[s])) {
+        bonus += 1.2;
+      } else if (COMPACT_REF_DELIMITERS.has(chars[s - 1])) {
+        bonus += 1.0;
+      }
+    }
+    if (e < chars.length) {
+      if (COMPACT_REF_DELIMITERS.has(chars[e - 1])) {
+        bonus += 1.3;
+      } else if (COMPACT_REF_DELIMITERS.has(chars[e])) {
+        bonus += 0.9;
+      }
+    }
+    return bonus;
+  }
+
+  /**
+   * Rank all valid single-ellipsis cut windows `[s, s + elideLen)` for `label`.
+   * Primary objective: maximize shared characters elided (minimize unique characters lost).
+   * Secondary: maximize normalized commonality + delimiter boundary cleanliness.
+   * Tie-breakers: closest to middle elision biased slightly toward keeping the tail.
+   *
+   * @param {string} label
+   * @param {string[]} chars
+   * @param {RefCorpusIndex} corpus
+   * @param {NormalizedCompactRefOptions} config
+   * @param {boolean} [relaxSuffix]
+   * @returns {CompactRefCandidate[]}
+   */
+  function rankCompactRefCandidates(label, chars, corpus, config, relaxSuffix = false) {
+    const len = chars.length;
+    const keepChars = config.maxChars - 1;
+    const elideLen = len - keepChars;
+    const effectiveMinPrefix = Math.min(config.minPrefix, keepChars);
+    const effectiveMinSuffix = relaxSuffix
+      ? Math.min(1, keepChars - effectiveMinPrefix)
+      : Math.min(config.minSuffix, keepChars - effectiveMinPrefix);
+    const sMin = effectiveMinPrefix;
+    const sMax = Math.max(sMin, keepChars - effectiveMinSuffix);
+    const targetPrefix = Math.max(sMin, Math.min(sMax, Math.floor(keepChars * 0.45)));
+    const { sharedPrefix, weightPrefix } = scoreRefPositions(label, chars, corpus);
+    /** @type {CompactRefCandidate[]} */
+    const candidates = [];
+    for (let s = sMin; s <= sMax; s += 1) {
+      const e = s + elideLen;
+      const sharedChars = sharedPrefix[e] - sharedPrefix[s];
+      const score = weightPrefix[e] - weightPrefix[s] + compactBoundaryScore(chars, s, e);
+      const distance = Math.abs(s - targetPrefix);
+      const result = `${chars.slice(0, s).join("")}…${chars.slice(e).join("")}`;
+      candidates.push({ s, sharedChars, score, distance, result });
+    }
+    candidates.sort((a, b) => {
+      if (b.sharedChars !== a.sharedChars) {
+        return b.sharedChars - a.sharedChars;
+      }
+      if (Math.abs(b.score - a.score) > 1e-9) {
+        return b.score - a.score;
+      }
+      if (a.distance !== b.distance) {
+        return a.distance - b.distance;
+      }
+      return a.s - b.s;
+    });
+    return candidates;
+  }
+
+  /**
+   * Compact one ref label to at most `maxChars` Unicode code points (including `…`),
+   * never cutting before the first `minPrefix` code points and preferring to elide the
+   * most shared subsequences across `options.allLabels`.
+   *
+   * When compacting a whole set of refs, prefer `compactRefLabels`, which builds the
+   * corpus index once in O(N * L) and avoids collisions across distinct refs.
+   *
+   * @param {string} label
+   * @param {CompactRefOptions} [options]
+   * @returns {string}
+   */
+  function compactRefLabel(label, options = {}) {
+    const text = String(label ?? "");
+    const config = normalizeCompactRefOptions(options);
+    if (config.maxChars <= 0) {
+      return "";
+    }
+    const chars = Array.from(text);
+    if (chars.length <= config.maxChars) {
+      return text;
+    }
+    if (config.maxChars === 1) {
+      return "…";
+    }
+    const corpus = buildRefCorpusIndex(options.allLabels ?? [text]);
+    return rankCompactRefCandidates(text, chars, corpus, config)[0].result;
+  }
+
+  /**
+   * Try to assign every item in `group` a distinct candidate not in `used` and not in
+   * `forbidden`. Uses exact backtracking for small colliding groups and greedy matching
+   * for large ones.
+   *
+   * @param {Array<{label: string, choices: string[]}>} group
+   * @param {Set<string>} used
+   * @param {ReadonlySet<string>} forbidden
+   * @returns {Map<string, string> | null}
+   */
+  function assignDistinctAlternatives(group, used, forbidden) {
+    /** @type {Set<string>} */
+    const taken = new Set();
+    /** @type {Map<string, string>} */
+    const picked = new Map();
+    if (group.length > COMPACT_REF_EXACT_COLLISION_LIMIT) {
+      for (const item of group) {
+        const match = item.choices.find(
+          (value) => !forbidden.has(value) && !used.has(value) && !taken.has(value),
+        );
+        if (match === undefined) {
+          return null;
+        }
+        taken.add(match);
+        picked.set(item.label, match);
+      }
+      return picked;
+    }
+    /** @param {number} index @returns {boolean} */
+    function search(index) {
+      if (index === group.length) {
+        return true;
+      }
+      const item = group[index];
+      for (const value of item.choices) {
+        if (forbidden.has(value) || used.has(value) || taken.has(value)) {
+          continue;
+        }
+        taken.add(value);
+        picked.set(item.label, value);
+        if (search(index + 1)) {
+          return true;
+        }
+        taken.delete(value);
+        picked.delete(item.label);
+      }
+      return false;
+    }
+    return search(0) ? picked : null;
+  }
+
+  /**
+   * Compact a collection of ref labels together against their shared corpus, returning a
+   * deterministic Map from each distinct input label to its compacted display label
+   * (order-independent and collision-avoiding).
+   *
+   * @param {Iterable<string>} labels
+   * @param {CompactRefOptions} [options]
+   * @returns {Map<string, string>}
+   */
+  function compactRefLabels(labels, options = {}) {
+    const config = normalizeCompactRefOptions(options);
+    /** @type {Set<string>} */
+    const requested = new Set();
+    for (const raw of labels) {
+      requested.add(String(raw ?? ""));
+    }
+    /** @type {Map<string, string>} */
+    const out = new Map();
+    if (requested.size === 0) {
+      return out;
+    }
+    if (config.maxChars <= 0) {
+      for (const label of requested) {
+        out.set(label, "");
+      }
+      return out;
+    }
+    /** @type {Set<string>} */
+    const corpusSource = new Set(requested);
+    if (options.allLabels) {
+      for (const raw of options.allLabels) {
+        corpusSource.add(String(raw ?? ""));
+      }
+    }
+    const corpus = buildRefCorpusIndex(corpusSource);
+    /** @type {Set<string>} */
+    const used = new Set();
+    /** @type {Array<{label: string, chars: string[], candidates: CompactRefCandidate[]}>} */
+    const longItems = [];
+    for (const label of requested) {
+      const chars = Array.from(label);
+      if (chars.length <= config.maxChars) {
+        out.set(label, label);
+        used.add(label);
+      } else if (config.maxChars === 1) {
+        out.set(label, "…");
+      } else {
+        longItems.push({
+          label,
+          chars,
+          candidates: rankCompactRefCandidates(label, chars, corpus, config),
+        });
+      }
+    }
+    longItems.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+    /** @type {Map<string, Array<{label: string, chars: string[], candidates: CompactRefCandidate[]}>>} */
+    const byPrimary = new Map();
+    for (const item of longItems) {
+      const primary = item.candidates[0].result;
+      const bucket = byPrimary.get(primary);
+      if (bucket) {
+        bucket.push(item);
+      } else {
+        byPrimary.set(primary, [item]);
+      }
+    }
+    /** @type {Array<[string, Array<{label: string, chars: string[], candidates: CompactRefCandidate[]}>]>} */
+    const conflicts = [];
+    for (const [primary, group] of byPrimary) {
+      if (group.length === 1 && !used.has(primary)) {
+        out.set(group[0].label, primary);
+        used.add(primary);
+      } else {
+        conflicts.push([primary, group]);
+      }
+    }
+    conflicts.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    /** @param {{label: string, chars: string[], candidates: CompactRefCandidate[]}} item @param {boolean} relaxed */
+    const uniqueChoices = (item, relaxed) => {
+      const list = relaxed
+        ? [
+            ...item.candidates,
+            ...rankCompactRefCandidates(item.label, item.chars, corpus, config, true),
+          ]
+        : item.candidates;
+      /** @type {string[]} */
+      const values = [];
+      /** @type {Set<string>} */
+      const seen = new Set();
+      for (const candidate of list) {
+        if (!seen.has(candidate.result)) {
+          seen.add(candidate.result);
+          values.push(candidate.result);
+        }
+      }
+      return values;
+    };
+    for (const [primary, group] of conflicts) {
+      if (group.length > 1) {
+        // Prefer moving every colliding peer onto a distinct candidate that no other
+        // peer in the colliding group can also produce, so every peer exposes what
+        // distinguishes it instead of hiding behind an ambiguous cut.
+        const primaryItems = group.map((item) => ({
+          label: item.label,
+          choices: uniqueChoices(item, false),
+        }));
+        const relaxedItems = group.map((item) => ({
+          label: item.label,
+          choices: uniqueChoices(item, true),
+        }));
+        /** @param {Array<{label: string, choices: string[]}>} items */
+        const sharedAcrossPeers = (items) => {
+          /** @type {Map<string, number>} */
+          const counts = new Map();
+          for (const item of items) {
+            for (const value of item.choices) {
+              counts.set(value, (counts.get(value) ?? 0) + 1);
+            }
+          }
+          /** @type {Set<string>} */
+          const shared = new Set([primary]);
+          for (const [value, count] of counts) {
+            if (count > 1) {
+              shared.add(value);
+            }
+          }
+          return shared;
+        };
+        const onlyPrimary = new Set([primary]);
+        const resolved =
+          assignDistinctAlternatives(primaryItems, used, sharedAcrossPeers(primaryItems)) ??
+          assignDistinctAlternatives(primaryItems, used, onlyPrimary) ??
+          assignDistinctAlternatives(relaxedItems, used, sharedAcrossPeers(relaxedItems)) ??
+          assignDistinctAlternatives(relaxedItems, used, onlyPrimary);
+        if (resolved) {
+          for (const [label, chosen] of resolved) {
+            out.set(label, chosen);
+            used.add(chosen);
+          }
+          continue;
+        }
+      }
+      // Otherwise let the best-scoring member keep `primary` if available, and give the
+      // remaining members their best unused alternative (falling back gracefully if none).
+      const ordered = [...group].sort((a, b) => {
+        const ca = a.candidates[0];
+        const cb = b.candidates[0];
+        if (cb.sharedChars !== ca.sharedChars) {
+          return cb.sharedChars - ca.sharedChars;
+        }
+        if (Math.abs(cb.score - ca.score) > 1e-9) {
+          return cb.score - ca.score;
+        }
+        return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
+      });
+      for (const item of ordered) {
+        const choices = uniqueChoices(item, true);
+        const chosen = choices.find((value) => !used.has(value)) ?? item.candidates[0].result;
+        out.set(item.label, chosen);
+        used.add(chosen);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * @typedef {{
+   *   label?: string, displayLabel?: string, kind?: string, head?: boolean,
    *   menu?: "inline" | "sibling" | false, copy?: "inline" | "sibling" | false,
    *   ref?: string, repository?: string | null, snapshot?: string, current?: boolean,
    *   size?: "compact" | "standard",
@@ -839,6 +1354,7 @@
     const kind = options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local";
     const menu = options.menu ?? options.copy ?? "inline";
     const label = options.label ?? name;
+    const displayLabel = options.displayLabel ?? label;
     const classes = ["git-ref", `git-ref-${kind}`];
     if (options.size === "standard") {
       classes.push("git-ref-standard");
@@ -853,6 +1369,7 @@
       tag: menu === "inline" ? "button" : "span",
       className: classes.join(" "),
       label,
+      displayLabel,
       action: menu
         ? JSON.stringify({
             name,
@@ -872,7 +1389,7 @@
 
   /** @param {string} name @param {RefChipOptions} [options] */
   function refChipHtml(name, options = {}) {
-    const { tag, className, label, action } = refChipParts(name, options);
+    const { tag, className, label, displayLabel, action } = refChipParts(name, options);
     const button = tag === "button";
     return (
       `<${tag} class="${className}" data-tip-text="${escapeHtml(label)}"` +
@@ -880,7 +1397,7 @@
       (button
         ? ` type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escapeHtml(label)}"${delegateOwnerAttribute()}`
         : "") +
-      `><span class="git-ref-label">${escapeHtml(label)}</span>` +
+      `><span class="git-ref-label">${escapeHtml(displayLabel)}</span>` +
       (button ? refCaret() : "") +
       `</${tag}>`
     );
@@ -897,13 +1414,13 @@
 
   /** @param {string} name @param {RefChipOptions} [options] @returns {HTMLElement} */
   function refChip(name, options = {}) {
-    const { tag, className, label, action } = refChipParts(name, options);
+    const { tag, className, label, displayLabel, action } = refChipParts(name, options);
     const chip = document.createElement(tag);
     chip.className = className;
     chip.dataset.tipText = label;
     const text = document.createElement("span");
     text.className = "git-ref-label";
-    text.textContent = label;
+    text.textContent = displayLabel;
     chip.append(text);
     if (action) {
       chip.setAttribute("data-ref-menu", action);
@@ -964,6 +1481,45 @@
   /** @type {WeakMap<HTMLButtonElement, Element>} */
   const refMenuSourceChips = new WeakMap();
 
+  /**
+   * Expose the full ref name as `data-tip-text` on a sibling overlay `.git-ref-menu-hit`
+   * trigger only when the underlying chip does not already show the whole name (compacted
+   * via `displayLabel`, CSS-ellipsized inside `.git-ref-label`, or horizontally clipped by
+   * a containing row). Leaving it off unclipped full-length chips preserves
+   * "Tooltips Add Information" (docs/design-system.md).
+   *
+   * @param {HTMLButtonElement} button
+   * @param {Element} chip
+   * @param {string} label
+   * @param {boolean} clippedByContainer
+   */
+  function syncRefOverlayTip(button, chip, label, clippedByContainer) {
+    if (!label) {
+      button.removeAttribute("data-tip-text");
+      if (button.dataset) {
+        delete button.dataset.tipText;
+      }
+      return;
+    }
+    const labelEl = chip.querySelector(".git-ref-label");
+    const shown = labelEl ? (labelEl.textContent ?? "") : (chip.textContent ?? "");
+    const compacted = shown !== label;
+    const overflowed = Boolean(
+      labelEl &&
+        typeof labelEl.scrollWidth === "number" &&
+        typeof labelEl.clientWidth === "number" &&
+        labelEl.scrollWidth > labelEl.clientWidth,
+    );
+    if (compacted || overflowed || clippedByContainer) {
+      button.setAttribute("data-tip-text", label);
+    } else {
+      button.removeAttribute("data-tip-text");
+      if (button.dataset) {
+        delete button.dataset.tipText;
+      }
+    }
+  }
+
   /** Overlay full-chip menu buttons as siblings of clickable rows and picker buttons.
    * Read geometry on entry and remove its listeners when the controls are hidden or recycled.
    * @param {HTMLElement} primary
@@ -983,6 +1539,7 @@
       button.className = "git-ref-menu-hit disclosure-toggle";
       const label = chip.getAttribute("data-tip-text") ?? "";
       configureRefTrigger(button, label);
+      syncRefOverlayTip(button, chip, label, false);
       button.setAttribute("data-ref-menu", chip.getAttribute("data-ref-menu") ?? "");
       refMenuSourceChips.set(button, chip);
       button.innerHTML = refCaret();
@@ -1058,12 +1615,19 @@
         const button = buttons[index];
         const visibleLeft = Math.max(rect.left, left);
         const visibleRight = Math.min(rect.right, right);
+        const visibleWidth = Math.max(0, visibleRight - visibleLeft);
         button.hidden = visibleRight <= visibleLeft;
         button.style.left = `${visibleLeft - box.left}px`;
         button.style.top = `${rect.top - box.top}px`;
-        button.style.width = `${Math.max(0, visibleRight - visibleLeft)}px`;
+        button.style.width = `${visibleWidth}px`;
         button.style.height = `${rect.height}px`;
         button.tabIndex = button.hidden ? -1 : 0;
+        syncRefOverlayTip(
+          button,
+          chips[index],
+          chips[index].getAttribute("data-tip-text") ?? "",
+          visibleWidth + 0.5 < rect.width,
+        );
       }
       global.addEventListener("resize", hide);
       document.addEventListener("scroll", hideOnScroll, true);
@@ -12188,6 +12752,11 @@
     mountCounterpart,
     prefetchCounterpart,
     previewLink,
+    DEFAULT_COMPACT_REF_MAX_CHARS,
+    DEFAULT_COMPACT_REF_MIN_PREFIX,
+    DEFAULT_COMPACT_REF_MIN_SUFFIX,
+    compactRefLabel,
+    compactRefLabels,
     refChipHtml,
     refChip,
     mergeRefs,

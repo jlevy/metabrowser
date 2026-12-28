@@ -7294,6 +7294,143 @@ async function run() {
     }
   }
 
+  // ── Tight-space nav row compaction vs full-length summary & hover ──
+  {
+    const SHA_C1 = "1".repeat(40);
+    const SHA_C2 = "2".repeat(40);
+    const SHA_C3 = "3".repeat(40);
+    const refCleanup = {
+      id: "refs/remotes/origin/consolidation/phase1-storage-cleanup",
+      name: "origin/consolidation/phase1-storage-cleanup",
+      kind: "remote",
+      revision: SHA_C1,
+    };
+    const refCache = {
+      id: "refs/remotes/origin/consolidation/phase1-query-cache",
+      name: "origin/consolidation/phase1-query-cache",
+      kind: "remote",
+      revision: SHA_C2,
+    };
+    const refMigrations = {
+      id: "refs/remotes/origin/consolidation/phase2-migrations",
+      name: "origin/consolidation/phase2-migrations",
+      kind: "remote",
+      revision: SHA_C3,
+    };
+    const refMain = {
+      id: "refs/heads/main",
+      name: "main",
+      kind: "branch",
+      revision: SHA_C1,
+      is_head: true,
+    };
+    const commits = [
+      {
+        id: SHA_C1,
+        parent_ids: [SHA_C2],
+        subject: "Clean up phase1 storage",
+        author: { name: "Ada" },
+        committed_at: 1700000300,
+        refs: [refMain, refCleanup],
+      },
+      {
+        id: SHA_C2,
+        parent_ids: [SHA_C3],
+        subject: "Add phase1 query cache",
+        author: { name: "Ada" },
+        committed_at: 1700000200,
+        refs: [refCache],
+      },
+      {
+        id: SHA_C3,
+        parent_ids: [],
+        subject: "Prepare phase2 migrations",
+        author: { name: "Ada" },
+        committed_at: 1700000100,
+        refs: [refMigrations],
+      },
+    ];
+    const nextState = internals.emptyState();
+    nextState.headRevision = SHA_C1;
+    internals.setStateForTests(nextState);
+    internals.appendPage(commits, null, {
+      is_repo: true,
+      page: 0,
+      scope_fingerprint: "compact-ref-fp",
+      graph_checkpoint: {
+        version: 1,
+        prior_swimlanes: [],
+        color_index: 0,
+        head_revision: SHA_C1,
+        scope_fingerprint: "compact-ref-fp",
+      },
+    });
+    const firstMap = internals.compactNavRefLabels();
+    const secondMap = internals.compactNavRefLabels();
+    assertTrue(
+      "compact nav refs: memoized map reused when corpus is unchanged",
+      firstMap !== null && firstMap === secondMap,
+    );
+    const panel = document.getElementById("tab-git") ?? document.createElement("div");
+    if (!panel.id) {
+      panel.id = "tab-git";
+      document.register("tab-git", panel);
+    }
+    internals.renderPanel();
+    const navHtml = panel.innerHTML;
+    // Commits nav rows render compacted <=18-char labels while preserving full names in
+    // data-tip-text and data-ref-menu.
+    for (const ref of [refCleanup, refCache, refMigrations]) {
+      const compacted = firstMap.get(ref.name);
+      assertTrue(
+        `compact nav row: ${ref.name} compacted to <=18 chars`,
+        typeof compacted === "string" &&
+          Array.from(compacted).length <= sandbox.metabrowser.DEFAULT_COMPACT_REF_MAX_CHARS &&
+          compacted.includes("…"),
+      );
+      assertContains(
+        `compact nav row: visible label is compacted for ${ref.name}`,
+        navHtml,
+        `<span class="git-ref-label">${compacted}</span>`,
+      );
+      assertContains(
+        `compact nav row: data-tip-text keeps full name for ${ref.name}`,
+        navHtml,
+        `data-tip-text="${ref.name}"`,
+      );
+      assertContains(
+        `compact nav row: data-ref-menu keeps full name for ${ref.name}`,
+        navHtml,
+        `&quot;label&quot;:&quot;${ref.name}&quot;`,
+      );
+    }
+    assertContains(
+      "compact nav row: short ref main stays untouched",
+      navHtml,
+      '<span class="git-ref-label">main</span>',
+    );
+    // Commit summary header and commit hover tooltip MUST keep full untruncated labels.
+    const detail = {
+      is_repo: true,
+      commit: commits[0],
+      body: "",
+      stats: { files_changed: 1, insertions: 2, deletions: 1 },
+    };
+    const fullSummaryHtml = internals.renderCommitSummary(detail);
+    assertContains(
+      "commit summary page: keeps full untruncated ref label",
+      fullSummaryHtml,
+      `<span class="git-ref-label">${refCleanup.name}</span>`,
+    );
+    const hoverTooltipHtml = internals.renderCommitTooltip(detail);
+    assertContains(
+      "commit hover tooltip: keeps full untruncated ref label",
+      hoverTooltipHtml,
+      `<span class="git-ref-label">${refCleanup.name}</span>`,
+    );
+    internals.teardown();
+  }
+
   if (failures.length > 0) {
     console.error(`FAILURES (${failures.length}):`);
     for (const failure of failures) {

@@ -501,8 +501,22 @@ type MetabrowserRemoteImagesRuntime = Readonly<{
   ): boolean;
 }>;
 
+type MetabrowserCompactRefOptions = {
+  /** Known sibling ref names used to identify and preferentially elide shared subsequences. */
+  allLabels?: Iterable<string>;
+  /** Visible character budget in Unicode code points, including the single `…` (U+2026). */
+  maxChars?: number;
+  /** Minimum leading Unicode code points preserved before any elision. */
+  minPrefix?: number;
+  /** Minimum trailing Unicode code points preserved after an elision when the budget allows. */
+  minSuffix?: number;
+};
+
 type MetabrowserRefChipOptions = {
   label?: string;
+  /** Compact visible text inside `.git-ref-label` for space-tight contexts; `label` remains the
+   *  full ref name for `data-tip-text`, `aria-label`, and the action menu payload. */
+  displayLabel?: string;
   kind?: string;
   head?: boolean;
   menu?: "inline" | "sibling" | false;
@@ -2293,6 +2307,14 @@ type MetabrowserSdk = {
   fileTypes: MetabrowserFileTypeTaxonomyRuntime;
   fileTypeClass(path: string): string;
   fileTypeIcon(path: string): MetabrowserFileTypeIcon;
+  readonly DEFAULT_COMPACT_REF_MAX_CHARS: number;
+  readonly DEFAULT_COMPACT_REF_MIN_PREFIX: number;
+  readonly DEFAULT_COMPACT_REF_MIN_SUFFIX: number;
+  compactRefLabel(label: string, options?: MetabrowserCompactRefOptions): string;
+  compactRefLabels(
+    labels: Iterable<string>,
+    options?: MetabrowserCompactRefOptions,
+  ): Map<string, string>;
   refChipHtml(name: string, options?: MetabrowserRefChipOptions): string;
   refChip(name: string, options?: MetabrowserRefChipOptions): HTMLElement;
   /** A standard (20px) or compact (16px) static status badge. */

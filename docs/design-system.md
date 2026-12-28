@@ -1811,7 +1811,16 @@ Keep the line height equal to the space inside the border for engines without te
 support.
 
 The tag notch has extra leading room.
-A ref chip shows its full name in a tooltip when its label is cut off horizontally.
+A ref chip shows its full name in a tooltip whenever its label is compacted or cut off
+horizontally.
+In space-tight contexts—currently only Commits tab navigation rows—long ref
+labels use the corpus-aware compactor `mb.compactRefLabels`
+(`DEFAULT_COMPACT_REF_MAX_CHARS`, `DEFAULT_COMPACT_REF_MIN_PREFIX`, and
+`DEFAULT_COMPACT_REF_MIN_SUFFIX` in `static/plugin-sdk-views.js`), passing the compacted
+text as `displayLabel` while keeping the full name in `data-tip-text`, `aria-label`, and
+the action menu
+([Compact Labels in Tight Spaces](project/architecture/arch-interface-git-history.md#compact-labels-in-tight-spaces));
+every other surface displays full-length ref names.
 
 A status chip beside running text shares the text’s alphabetic baseline
 ([Row Text Shares a Baseline](#row-text-shares-a-baseline)). Its own size and the
@@ -4675,6 +4684,11 @@ ellipsizing element its full text as a tip and the reader sees it only when the 
 hides some of it (`tipAddsInformation` in `static/app.js`). A tip that is the text of a
 box inside the element, as a changed file’s row holds its name beside its status letter
 and counts, shows only while that box is cut short.
+When a ref chip displays a compacted `displayLabel`, its `data-tip-text` stays the full
+ref name, which differs from the visible label and therefore always appears on hover—and
+`mb.mountRefMenus` in `static/plugin-sdk-views.js` mirrors that `data-tip-text` onto the
+sibling `.git-ref-menu-hit` overlay only when its underlying chip is compacted,
+ellipsized, or clipped by its row.
 `devtools/check_tooltips.py` fails a literal tip that is its element’s literal text.
 `tests/dom/github-pulls-stacks-chrome.mjs` checks the shell’s rule in Chrome, through
 the document’s own listener and the tooltip it shows, on a changed file’s row among
@@ -6564,6 +6578,10 @@ These references describe how specific features use the shared design rules abov
 ##### Action Menu
 
 [Action Menu interface reference](project/architecture/arch-interface-git-history.md#action-menu).
+
+##### Compact Labels in Tight Spaces
+
+[Compact Labels in Tight Spaces interface reference](project/architecture/arch-interface-git-history.md#compact-labels-in-tight-spaces).
 
 #### Merge Direction
 
