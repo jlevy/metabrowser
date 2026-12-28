@@ -95,7 +95,7 @@ const HTML = `<!doctype html>
     <span class="git-ref git-ref-local" id="ref-compact-desc"><span class="git-ref-label">fix/buggy_pipe</span></span>
     <span class="git-ref git-ref-local git-ref-standard" id="ref-standard-desc"><span class="git-ref-label">fix/buggy_pipe</span></span>
     <details class="github-pull-stack-disclosure"><summary class="btn github-pull-stack-trigger disclosure-toggle" id="stack-trigger"><span class="github-pull-stack-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></span><span class="github-pull-stack-position">12/12</span></summary></details>
-    <span class="chip-group counterpart-group" id="cp-group"><a class="chip counterpart-open"><span class="counterpart-label">View on GitHub</span></a></span>
+    <span class="chip-group counterpart-group" id="cp-group"><a class="chip counterpart-open"><span class="counterpart-label">View on GitHub</span></a><button type="button" class="chip counterpart-more" aria-label="More"><span class="chip-menu-caret"></span></button></span>
     <button type="button" class="btn table-live-pill" id="live-pill">Live</button>
     <a href="#checks" id="clickable-checks-link"><span class="file-header-badge github-pull-badge github-pull-tone" id="clickable-checks-badge" data-tone="danger">Checks failing</span></a>
   </div>
@@ -110,6 +110,83 @@ const HTML = `<!doctype html>
     <span class="github-pull-age age-min" id="rel-age"><span data-age-value>45m</span> ago</span>
     <span id="rel-age-color-probe" style="color: var(--file-age-min);"></span>
     <span id="rel-age-affix-probe" style="color: var(--muted);"></span>
+  </div>
+  <div class="row" id="segmented-controls">
+    <span class="chip-group" id="seg-joined-first" data-select="one" data-layout="joined" role="radiogroup" aria-label="Pull state first">
+      <button type="button" class="chip" role="radio" aria-checked="true">Open</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">Closed</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">All</button>
+    </span>
+    <span class="chip-group" id="seg-joined-mid" data-select="one" data-layout="joined" role="radiogroup" aria-label="Pull state mid">
+      <button type="button" class="chip" role="radio" aria-checked="false">Open</button>
+      <button type="button" class="chip" role="radio" aria-checked="true">Closed</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">All</button>
+    </span>
+    <span class="chip-group" id="seg-joined-last" data-select="one" data-layout="joined" role="radiogroup" aria-label="Pull state last">
+      <button type="button" class="chip" role="radio" aria-checked="false">Open</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">Closed</button>
+      <button type="button" class="chip" role="radio" aria-checked="true">All</button>
+    </span>
+    <span class="chip-group" id="seg-two-first" data-select="one" data-layout="joined" role="radiogroup" aria-label="Diff layout split">
+      <button type="button" class="chip" role="radio" aria-checked="true">Split</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">Unified</button>
+    </span>
+    <span class="chip-group" id="seg-two-second" data-select="one" data-layout="joined" role="radiogroup" aria-label="Diff layout unified">
+      <button type="button" class="chip" role="radio" aria-checked="false">Split</button>
+      <button type="button" class="chip" role="radio" aria-checked="true">Unified</button>
+    </span>
+    <span class="chip-group" id="seg-joined-implicit" data-select="one" role="radiogroup" aria-label="Implicit joined">
+      <button type="button" class="chip" role="radio" aria-checked="true">Files</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">Bytes</button>
+    </span>
+    <span class="chip-group" id="seg-wrap-layout" data-select="one" data-layout="wrap" role="radiogroup" aria-label="Wrapped layout">
+      <button type="button" class="chip" role="radio" aria-checked="true">Open</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">Closed</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">All</button>
+    </span>
+    <span class="chip-group" id="seg-wrap-fit" data-select="one" data-layout="joined" data-fit="wrap" role="radiogroup" aria-label="Wrapped fit">
+      <button type="button" class="chip" role="radio" aria-checked="false">Open</button>
+      <button type="button" class="chip" role="radio" aria-checked="true">Closed</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">All</button>
+    </span>
+    <span class="chip-group" id="seg-disabled-left" data-select="one" data-layout="joined" role="radiogroup" aria-label="Rendered unavailable">
+      <button type="button" class="chip" role="radio" aria-checked="false" aria-disabled="true">Rendered</button>
+      <button type="button" class="chip" role="radio" aria-checked="true">Source</button>
+    </span>
+    <span class="chip-group" id="seg-disabled-both" data-select="one" data-layout="joined" role="radiogroup" aria-label="Layout disabled">
+      <button type="button" class="chip" role="radio" aria-checked="true" aria-disabled="true">Split</button>
+      <button type="button" class="chip" role="radio" aria-checked="false" aria-disabled="true">Unified</button>
+    </span>
+    <span class="chip-group" id="seg-disabled-right" data-select="one" data-layout="joined" role="radiogroup" aria-label="Right disabled">
+      <button type="button" class="chip" role="radio" aria-checked="true">Rendered</button>
+      <button type="button" class="chip" role="radio" aria-checked="false" aria-disabled="true">Source</button>
+    </span>
+    <span class="chip-group" id="seg-many" data-select="many" data-layout="wrap" role="group" aria-label="Event kinds">
+      <button type="button" class="chip" aria-pressed="true">Tool call</button>
+      <button type="button" class="chip" aria-pressed="false">Thinking</button>
+      <button type="button" class="chip" aria-pressed="false">Result</button>
+    </span>
+    <button type="button" class="chip chip-toggle" id="seg-toggle-off" aria-pressed="false">Work offline</button>
+    <button type="button" class="chip chip-toggle" id="seg-toggle-on" aria-pressed="true">Work offline</button>
+    <span class="chip-group" id="seg-check-off" data-select="one" data-layout="joined" data-check="off" role="radiogroup" aria-label="Check disabled group">
+      <button type="button" class="chip" role="radio" aria-checked="true">API</button>
+      <button type="button" class="chip" role="radio" aria-checked="false">Local</button>
+    </span>
+    <button type="button" class="chip chip-toggle" id="seg-toggle-check-off" data-check="off" aria-pressed="true">Custom</button>
+    <span class="chip-menu" aria-expanded="false">
+      <button type="button" class="chip chip-menu-trigger disclosure-toggle" id="seg-menu-trigger" data-active="true">Past week<span class="chip-menu-caret"></span></button>
+    </span>
+    <button type="button" class="chip-clear" id="seg-chip-clear">Clear all</button>
+  </div>
+  <div class="row" id="menu-selection-probes">
+    <div class="menu chip-menu-panel" id="seg-menu-panel" style="display: flex; position: static;">
+      <button type="button" class="menu-item chip-menu-item" id="seg-menu-item-on" role="menuitemradio" aria-checked="true"><span class="chip-menu-check" aria-hidden="true">✓</span><span class="menu-item-label">Past week</span></button>
+      <button type="button" class="menu-item chip-menu-item" id="seg-menu-item-off" role="menuitemradio" aria-checked="false"><span class="chip-menu-check" aria-hidden="true"></span><span class="menu-item-label">Documentation</span></button>
+    </div>
+    <div class="menu-chooser" id="seg-menu-chooser" style="width: 120px;">
+      <button type="button" class="menu-seg" id="seg-menu-seg-on" role="menuitemradio" aria-checked="true">${CIRCLE_CHECK}</button>
+      <button type="button" class="menu-seg" id="seg-menu-seg-off" role="menuitemradio" aria-checked="false">${CIRCLE_X}</button>
+    </div>
   </div>
 </body>
 </html>`;
@@ -372,6 +449,87 @@ const PROBE = `(() => {
         expectedValueColor: expected,
       };
     })(),
+    segmented: (() => {
+      const resolveBorder = (token) => {
+        const el = document.createElement("span");
+        el.style.cssText = "border: 1px solid " + token + "; background: " + token + ";";
+        document.body.append(el);
+        const cs = getComputedStyle(el);
+        const color = cs.borderLeftColor;
+        el.remove();
+        return color;
+      };
+      const bordersOf = (el) => {
+        const cs = getComputedStyle(el);
+        const before = getComputedStyle(el, "::before");
+        const rect = el.getBoundingClientRect();
+        return {
+          topW: cs.borderTopWidth,
+          rightW: cs.borderRightWidth,
+          bottomW: cs.borderBottomWidth,
+          leftW: cs.borderLeftWidth,
+          leftStyle: cs.borderLeftStyle,
+          top: cs.borderTopColor,
+          right: cs.borderRightColor,
+          bottom: cs.borderBottomColor,
+          left: cs.borderLeftColor,
+          bg: cs.backgroundColor,
+          color: cs.color,
+          opacity: Number(cs.opacity),
+          fontWeight: cs.fontWeight,
+          paddingLeft: cs.paddingLeft,
+          paddingRight: cs.paddingRight,
+          height: +rect.height.toFixed(2),
+          width: +rect.width.toFixed(3),
+          before: {
+            content: before.content,
+            width: before.width,
+            height: before.height,
+            opacity: before.opacity,
+            maskImage: before.maskImage || before.webkitMaskImage || "none",
+          },
+        };
+      };
+      const readGroup = (id) => {
+        const group = document.getElementById(id);
+        return {
+          group: bordersOf(group),
+          chips: [...group.querySelectorAll(":scope > .chip")].map((chip) => bordersOf(chip)),
+        };
+      };
+      return {
+        tokens: {
+          link: resolveBorder("var(--link)"),
+          outer: resolveBorder("var(--viz-border)"),
+          subtle: resolveBorder("var(--viz-border-subtle)"),
+          hoverBg: resolveBorder("var(--hover-bg)"),
+          highlightBg: resolveBorder("var(--highlight-bg)"),
+        },
+        joinedFirst: readGroup("seg-joined-first"),
+        joinedMid: readGroup("seg-joined-mid"),
+        joinedLast: readGroup("seg-joined-last"),
+        twoFirst: readGroup("seg-two-first"),
+        twoSecond: readGroup("seg-two-second"),
+        joinedImplicit: readGroup("seg-joined-implicit"),
+        wrapLayout: readGroup("seg-wrap-layout"),
+        wrapFit: readGroup("seg-wrap-fit"),
+        disabledLeft: readGroup("seg-disabled-left"),
+        disabledBoth: readGroup("seg-disabled-both"),
+        disabledRight: readGroup("seg-disabled-right"),
+        many: readGroup("seg-many"),
+        checkOffGroup: readGroup("seg-check-off"),
+        toggleOff: bordersOf(document.getElementById("seg-toggle-off")),
+        toggleOn: bordersOf(document.getElementById("seg-toggle-on")),
+        toggleCheckOff: bordersOf(document.getElementById("seg-toggle-check-off")),
+        menuTrigger: bordersOf(document.getElementById("seg-menu-trigger")),
+        chipClear: bordersOf(document.getElementById("seg-chip-clear")),
+        tableChip: bordersOf(document.getElementById("table-chip")),
+        counterpartOpen: bordersOf(document.querySelector("#cp-group .counterpart-open")),
+        counterpartMore: bordersOf(document.querySelector("#cp-group .counterpart-more")),
+        menuItemOn: bordersOf(document.getElementById("seg-menu-item-on")),
+        menuItemOff: bordersOf(document.getElementById("seg-menu-item-off")),
+      };
+    })(),
     cleanFontLoaded: [...document.fonts].some(
       (f) => f.family.includes("Source Sans 3") && f.status === "loaded",
     ),
@@ -393,10 +551,56 @@ try {
     width: 1000,
     height: 900,
   });
+  await chrome.send("DOM.enable");
+  await chrome.send("CSS.enable");
   await chrome.send("Page.navigate", {
     url: `http://127.0.0.1:${server.address().port}/`,
   });
   await chrome.waitFor('document.readyState === "complete"');
+
+  const nodeOf = async (selector) => {
+    const { root: docNode } = await chrome.send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await chrome.send("DOM.querySelector", {
+      nodeId: docNode.nodeId,
+      selector,
+    });
+    assert(nodeId > 0, `selector matched no node: ${selector}`);
+    return nodeId;
+  };
+  const finishTransitions = () =>
+    chrome.evaluate(`new Promise((resolve, reject) => {
+      void getComputedStyle(document.body).color;
+      requestAnimationFrame(() => {
+        try {
+          for (const anim of document.getAnimations()) {
+            if (anim instanceof CSSTransition) anim.finish();
+          }
+          resolve(true);
+        } catch (err) {
+          reject(err);
+        }
+      });
+    })`);
+  const assertAllFourBorders = (chip, width, color, ctx) => {
+    assert.equal(chip.topW, width, `${ctx} border-top-width`);
+    assert.equal(chip.rightW, width, `${ctx} border-right-width`);
+    assert.equal(chip.bottomW, width, `${ctx} border-bottom-width`);
+    assert.equal(chip.leftW, width, `${ctx} border-left-width`);
+    if (width !== "0px") {
+      assert.equal(chip.top, color, `${ctx} border-top-color`);
+      assert.equal(chip.right, color, `${ctx} border-right-color`);
+      assert.equal(chip.bottom, color, `${ctx} border-bottom-color`);
+      assert.equal(chip.left, color, `${ctx} border-left-color`);
+    }
+  };
+  const assertJoinedDivider = (chip, color, ctx) => {
+    assert.equal(chip.topW, "0px", `${ctx} border-top-width`);
+    assert.equal(chip.rightW, "0px", `${ctx} border-right-width`);
+    assert.equal(chip.bottomW, "0px", `${ctx} border-bottom-width`);
+    assert.equal(chip.leftW, "1px", `${ctx} border-left-width`);
+    assert.equal(chip.leftStyle, "solid", `${ctx} border-left-style`);
+    assert.equal(chip.left, color, `${ctx} border-left-color`);
+  };
 
   for (const theme of ["light", "dark"]) {
     for (const appFont of ["clean", "system"]) {
@@ -405,6 +609,7 @@ try {
         document.documentElement.dataset.appFont = ${JSON.stringify(appFont)};
         return document.fonts.ready.then(() => true);
       })()`);
+      await finishTransitions();
       const m = await chrome.evaluate(PROBE);
       const label = `${theme}/${appFont}`;
       assert.deepEqual(missingAssets, [], `${label} missing static assets`);
@@ -607,9 +812,319 @@ try {
         m.relAge.valueWeight >= 600,
         `${label} relative age duration carries recent bold weight (got ${m.relAge.valueWeight})`,
       );
+
+      // Selection widgets (mb-6rvv): neutral borders and interior dividers across all
+      // states, constant 500 (--weight-medium) font weight on chips (0.00px toggle shift),
+      // and budgeted-space 10px ::before check mask on selection chips (opt-out via
+      // data-check="off", never on non-selection chips).
+      const seg = m.segmented;
+      const { link, outer, subtle, hoverBg, highlightBg } = seg.tokens;
+      assert.notEqual(link, subtle, `${label} --link must differ from --viz-border-subtle`);
+      assert.notEqual(link, outer, `${label} --link must differ from --viz-border`);
+
+      const assertCheckSlot = (chip, selected, ctx) => {
+        assert.equal(chip.fontWeight, "500", `${ctx} fontWeight`);
+        assert.equal(chip.paddingLeft, "5px", `${ctx} paddingLeft`);
+        assert.equal(chip.paddingRight, "8px", `${ctx} paddingRight`);
+        assert.notEqual(chip.before.content, "none", `${ctx} ::before present`);
+        assert.equal(chip.before.width, "10px", `${ctx} ::before width`);
+        assert.equal(chip.before.height, "10px", `${ctx} ::before height`);
+        assert.notEqual(chip.before.maskImage, "none", `${ctx} ::before mask`);
+        assert.equal(chip.before.opacity, selected ? "1" : "0", `${ctx} ::before opacity`);
+        if (selected) {
+          assert.equal(chip.bg, highlightBg, `${ctx} selected background`);
+          assert.equal(chip.color, link, `${ctx} selected ink`);
+        }
+      };
+
+      // Joined groups: outer pill stays --viz-border (height 24px), first chip has no own
+      // border, and EVERY interior divider stays neutral --viz-border-subtle regardless
+      // of which segment is checked.
+      for (const [name, g, checkedIdx] of [
+        ["joinedFirst", seg.joinedFirst, 0],
+        ["joinedMid", seg.joinedMid, 1],
+        ["joinedLast", seg.joinedLast, 2],
+        ["twoFirst", seg.twoFirst, 0],
+        ["twoSecond", seg.twoSecond, 1],
+        ["joinedImplicit", seg.joinedImplicit, 0],
+      ]) {
+        assert.equal(g.group.height, 24, `${label} ${name} outer height`);
+        assertAllFourBorders(g.group, "1px", outer, `${label} ${name} outer pill`);
+        assertAllFourBorders(g.chips[0], "0px", outer, `${label} ${name} first chip`);
+        for (let i = 1; i < g.chips.length; i += 1) {
+          assertJoinedDivider(g.chips[i], subtle, `${label} ${name} divider ${i}`);
+        }
+        g.chips.forEach((chip, i) => {
+          assertCheckSlot(chip, i === checkedIdx, `${label} ${name} chip ${i}`);
+        });
+      }
+
+      // Wrapped clusters (`data-layout="wrap"` and `data-fit="wrap"`), multi-select chips,
+      // and standalone toggles: every pill keeps neutral --viz-border on all 4 sides.
+      for (const [name, g, selectedIndices] of [
+        ["wrapLayout", seg.wrapLayout, new Set([0])],
+        ["wrapFit", seg.wrapFit, new Set([1])],
+        ["many", seg.many, new Set([0])],
+      ]) {
+        assert.equal(g.group.topW, "0px", `${label} ${name} group has no outer border`);
+        g.chips.forEach((chip, i) => {
+          assertAllFourBorders(chip, "1px", outer, `${label} ${name} chip ${i}`);
+          assertCheckSlot(chip, selectedIndices.has(i), `${label} ${name} chip ${i}`);
+        });
+      }
+
+      assert.equal(seg.toggleOff.height, 24, `${label} toggleOff height`);
+      assert.equal(seg.toggleOn.height, 24, `${label} toggleOn height`);
+      assertAllFourBorders(seg.toggleOff, "1px", outer, `${label} toggleOff`);
+      assertAllFourBorders(seg.toggleOn, "1px", outer, `${label} toggleOn`);
+      assertCheckSlot(seg.toggleOff, false, `${label} toggleOff`);
+      assertCheckSlot(seg.toggleOn, true, `${label} toggleOn`);
+
+      // Opt-out via data-check="off": symmetric 9px inline padding, no ::before slot,
+      // neutral borders, and constant 500 fontWeight.
+      assertAllFourBorders(seg.checkOffGroup.group, "1px", outer, `${label} checkOffGroup outer`);
+      assertJoinedDivider(seg.checkOffGroup.chips[1], subtle, `${label} checkOffGroup divider`);
+      for (const [name, chip] of [
+        ["checkOffGroup[0]", seg.checkOffGroup.chips[0]],
+        ["checkOffGroup[1]", seg.checkOffGroup.chips[1]],
+        ["toggleCheckOff", seg.toggleCheckOff],
+      ]) {
+        assert.equal(chip.fontWeight, "500", `${label} ${name} fontWeight`);
+        assert.equal(chip.before.content, "none", `${label} ${name} has no ::before check`);
+        assert.equal(chip.paddingLeft, "9px", `${label} ${name} paddingLeft`);
+        assert.equal(chip.paddingRight, "9px", `${label} ${name} paddingRight`);
+      }
+      assertAllFourBorders(seg.toggleCheckOff, "1px", outer, `${label} toggleCheckOff`);
+
+      // Non-selection chips never carry the ::before check slot; active menu trigger keeps
+      // neutral --viz-border and constant 500 weight.
+      assertAllFourBorders(seg.menuTrigger, "1px", outer, `${label} menuTrigger active`);
+      assert.equal(seg.menuTrigger.bg, highlightBg, `${label} menuTrigger active bg`);
+      assert.equal(seg.menuTrigger.color, link, `${label} menuTrigger active color`);
+      assert.equal(seg.menuTrigger.fontWeight, "500", `${label} menuTrigger fontWeight`);
+      for (const [name, el] of [
+        ["menuTrigger", seg.menuTrigger],
+        ["chipClear", seg.chipClear],
+        ["tableChip", seg.tableChip],
+        ["counterpartOpen", seg.counterpartOpen],
+        ["counterpartMore", seg.counterpartMore],
+      ]) {
+        assert.equal(el.before.content, "none", `${label} ${name} must not have ::before check`);
+      }
+
+      // Dropdown rows stay constant 400 weight across unselected and selected states.
+      assert.equal(seg.menuItemOn.fontWeight, "400", `${label} menuItemOn fontWeight`);
+      assert.equal(seg.menuItemOff.fontWeight, "400", `${label} menuItemOff fontWeight`);
+
+      // aria-disabled siblings keep neutral --viz-border-subtle dividers without breaking dimming.
+      assertJoinedDivider(
+        seg.disabledLeft.chips[1],
+        subtle,
+        `${label} disabledLeft center divider`,
+      );
+      assert.equal(seg.disabledLeft.chips[1].opacity, 1, `${label} disabledLeft checked opacity`);
+      assert(seg.disabledLeft.chips[0].opacity < 0.6, `${label} disabledLeft dimmed opacity`);
+      assertJoinedDivider(
+        seg.disabledBoth.chips[1],
+        subtle,
+        `${label} disabledBoth center divider`,
+      );
+      assert.equal(
+        seg.disabledBoth.chips[0].opacity,
+        seg.disabledBoth.chips[1].opacity,
+        `${label} disabledBoth shares dimmed opacity across both chips`,
+      );
+      assertJoinedDivider(
+        seg.disabledRight.chips[1],
+        subtle,
+        `${label} disabledRight center divider`,
+      );
+
+      // Live toggle width-shift check: toggling selection causes <= 0.01px (0.00px) shift on
+      // every segment, sibling left position, multi-select chip, standalone toggle, dropdown
+      // row, and menu segment.
+      const shiftReport = await chrome.evaluate(`(() => {
+        const diffs = [];
+        const record = (name, before, after) => {
+          const delta = Math.abs(after - before);
+          if (delta > 0.01) diffs.push({ name, before, after, delta: +delta.toFixed(4) });
+        };
+        const snapGroup = (group) => ({
+          w: group.getBoundingClientRect().width,
+          chips: [...group.querySelectorAll(":scope > .chip")].map((c) => {
+            const r = c.getBoundingClientRect();
+            return { w: r.width, l: r.left };
+          }),
+        });
+        const joined = document.getElementById("seg-joined-first");
+        const joinedChips = [...joined.querySelectorAll(":scope > .chip")];
+        const baseJoined = snapGroup(joined);
+        for (const nextIdx of [1, 2, 0]) {
+          joinedChips.forEach((c, i) => c.setAttribute("aria-checked", String(i === nextIdx)));
+          const now = snapGroup(joined);
+          record("joined->idx" + nextIdx + ".groupW", baseJoined.w, now.w);
+          now.chips.forEach((c, i) => {
+            record("joined->idx" + nextIdx + ".chip" + i + ".w", baseJoined.chips[i].w, c.w);
+            record("joined->idx" + nextIdx + ".chip" + i + ".l", baseJoined.chips[i].l, c.l);
+          });
+        }
+        const many = document.getElementById("seg-many");
+        const manyChips = [...many.querySelectorAll(":scope > .chip")];
+        const baseMany = snapGroup(many);
+        manyChips[0].setAttribute("aria-pressed", "false");
+        manyChips[1].setAttribute("aria-pressed", "true");
+        manyChips[2].setAttribute("aria-pressed", "true");
+        const afterMany = snapGroup(many);
+        afterMany.chips.forEach((c, i) => {
+          record("many.chip" + i + ".w", baseMany.chips[i].w, c.w);
+          record("many.chip" + i + ".l", baseMany.chips[i].l, c.l);
+        });
+        manyChips[0].setAttribute("aria-pressed", "true");
+        manyChips[1].setAttribute("aria-pressed", "false");
+        manyChips[2].setAttribute("aria-pressed", "false");
+
+        const tog = document.getElementById("seg-toggle-off");
+        const togW0 = tog.getBoundingClientRect().width;
+        tog.setAttribute("aria-pressed", "true");
+        const togW1 = tog.getBoundingClientRect().width;
+        tog.setAttribute("aria-pressed", "false");
+        record("toggle.w", togW0, togW1);
+
+        const panel = document.getElementById("seg-menu-panel");
+        const itemOn = document.getElementById("seg-menu-item-on");
+        const itemOff = document.getElementById("seg-menu-item-off");
+        const panelW0 = panel.getBoundingClientRect().width;
+        const itemOnW0 = itemOn.getBoundingClientRect().width;
+        const itemOffW0 = itemOff.getBoundingClientRect().width;
+        itemOn.setAttribute("aria-checked", "false");
+        itemOff.setAttribute("aria-checked", "true");
+        record("menuPanel.w", panelW0, panel.getBoundingClientRect().width);
+        record("menuItemOn.w", itemOnW0, itemOn.getBoundingClientRect().width);
+        record("menuItemOff.w", itemOffW0, itemOff.getBoundingClientRect().width);
+        itemOn.setAttribute("aria-checked", "true");
+        itemOff.setAttribute("aria-checked", "false");
+
+        const segOn = document.getElementById("seg-menu-seg-on");
+        const segOff = document.getElementById("seg-menu-seg-off");
+        const segOnW0 = segOn.getBoundingClientRect().width;
+        const segOffW0 = segOff.getBoundingClientRect().width;
+        segOn.setAttribute("aria-checked", "false");
+        segOff.setAttribute("aria-checked", "true");
+        record("menuSegOn.w", segOnW0, segOn.getBoundingClientRect().width);
+        record("menuSegOff.w", segOffW0, segOff.getBoundingClientRect().width);
+        segOn.setAttribute("aria-checked", "true");
+        segOff.setAttribute("aria-checked", "false");
+
+        return diffs;
+      })()`);
+      assert.deepEqual(shiftReport, [], `${label} selection toggle caused horizontal shift`);
+
+      // Hovering chips adjacent to the checked segment keeps neutral --viz-border-subtle dividers.
+      if (appFont === "clean") {
+        for (const [sel, expectBg, desc] of [
+          ["#seg-joined-mid > .chip:nth-child(1)", hoverBg, "hover chip before middle checked"],
+          ["#seg-joined-mid > .chip:nth-child(3)", hoverBg, "hover chip after middle checked"],
+          ["#seg-joined-first > .chip:nth-child(2)", hoverBg, "hover chip after first checked"],
+          [
+            "#seg-disabled-right > .chip:nth-child(2)",
+            "rgba(0, 0, 0, 0)",
+            "hover disabled chip after checked",
+          ],
+        ]) {
+          const nodeId = await nodeOf(sel);
+          await chrome.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
+          await finishTransitions();
+          const hovered = await chrome.evaluate(`(() => {
+            const el = document.querySelector(${JSON.stringify(sel)});
+            const group = el.parentElement;
+            const chips = [...group.querySelectorAll(":scope > .chip")];
+            return {
+              bg: getComputedStyle(el).backgroundColor,
+              leftColors: chips.map((c) => getComputedStyle(c).borderLeftColor),
+            };
+          })()`);
+          await chrome.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+          await finishTransitions();
+          assert.equal(hovered.bg, expectBg, `${label} ${desc} background`);
+          if (sel.includes("#seg-joined-mid")) {
+            assert.equal(hovered.leftColors[1], subtle, `${label} ${desc} left divider`);
+            assert.equal(hovered.leftColors[2], subtle, `${label} ${desc} right divider`);
+          } else {
+            assert.equal(hovered.leftColors[1], subtle, `${label} ${desc} flanking divider`);
+          }
+        }
+      }
       passes += 1;
     }
   }
+
+  // Forced colors mode: flanking interior dividers stay neutral and equal, wrapped clusters
+  // keep 1px borders on all four sides, and the ::before check mask draws in CanvasText
+  // (opacity 1 when selected, 0 when unselected).
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "active" }],
+  });
+  await finishTransitions();
+  const forced = await chrome.evaluate(`(() => {
+    const read = (sel) => {
+      const el = document.querySelector(sel);
+      const cs = getComputedStyle(el);
+      const before = getComputedStyle(el, "::before");
+      return {
+        leftW: cs.borderLeftWidth,
+        left: cs.borderLeftColor,
+        topW: cs.borderTopWidth,
+        beforeBg: before.backgroundColor,
+        beforeOpacity: before.opacity,
+      };
+    };
+    const bodyCs = getComputedStyle(document.body);
+    return {
+      matches: window.matchMedia("(forced-colors: active)").matches,
+      canvasText: bodyCs.color,
+      canvasBg: bodyCs.backgroundColor,
+      midUnselected: read("#seg-joined-mid > .chip:nth-child(1)"),
+      midLeft: read("#seg-joined-mid > .chip:nth-child(2)"),
+      midRight: read("#seg-joined-mid > .chip:nth-child(3)"),
+      wrapChecked: read("#seg-wrap-fit > .chip:nth-child(2)"),
+      wrapNext: read("#seg-wrap-fit > .chip:nth-child(3)"),
+      toggleOn: read("#seg-toggle-on"),
+      toggleOff: read("#seg-toggle-off"),
+    };
+  })()`);
+  await chrome.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "forced-colors", value: "none" }],
+  });
+  assert(forced.matches, "forced-colors: active emulated");
+  assert.notEqual(forced.canvasText, forced.canvasBg, "forced-colors CanvasText != Canvas");
+  assert.equal(forced.midLeft.leftW, "1px", "forced-colors joined mid left divider width");
+  assert.equal(forced.midRight.leftW, "1px", "forced-colors joined mid right divider width");
+  assert.equal(
+    forced.midLeft.left,
+    forced.midRight.left,
+    "forced-colors joined mid flanking dividers match",
+  );
+  assert.equal(forced.wrapChecked.topW, "1px", "forced-colors wrapFit checked border width");
+  assert.equal(forced.wrapNext.topW, "1px", "forced-colors wrapFit next sibling border width");
+  assert.equal(forced.midLeft.beforeOpacity, "1", "forced-colors selected chip check visible");
+  assert.equal(
+    forced.midLeft.beforeBg,
+    forced.canvasText,
+    "forced-colors selected chip check uses CanvasText",
+  );
+  assert.equal(
+    forced.midUnselected.beforeOpacity,
+    "0",
+    "forced-colors unselected chip check hidden",
+  );
+  assert.equal(forced.toggleOn.beforeOpacity, "1", "forced-colors pressed toggle check visible");
+  assert.equal(
+    forced.toggleOn.beforeBg,
+    forced.canvasText,
+    "forced-colors pressed toggle check uses CanvasText",
+  );
+  assert.equal(forced.toggleOff.beforeOpacity, "0", "forced-colors unpressed toggle check hidden");
+
   console.log(`badge alignment in Chrome: ${passes} passes passed`);
 } finally {
   await chrome?.close();

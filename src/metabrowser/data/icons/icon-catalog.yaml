@@ -2023,6 +2023,30 @@ icon_catalog:
       width: 18.0
       height: 18.0
     view_box: 0 0 24 24
+  - id: .chip-group[data-select]:not([data-check="off"]) > .chip::before
+    table: ui-chrome-and-actions
+    source: CSS mask
+    loading_tier: eager
+    meaning: 'Selected-state check mark inside `.chip-group[data-select]` and `.chip-toggle`
+      selection chips, in a budgeted leading slot (`opacity: 0` when unselected, `1`
+      when selected; disabled by `showCheck: false` / `data-check="off"`)'
+    defined_in:
+    - static/styles.css
+    ink: '`--link` via `currentcolor` (`CanvasText` in forced colors)'
+    size: '`--chip-check-size`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: check
+    render_mode: stroke
+    stroke_width: 2.5
+    view_box: 0 0 24 24
+    ink_bounds:
+      x: 4.0
+      y: 6.0
+      width: 16.0
+      height: 11.0
   - id: copy
     table: ui-chrome-and-actions
     source: Registry

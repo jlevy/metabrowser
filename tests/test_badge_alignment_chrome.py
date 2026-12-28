@@ -3,8 +3,9 @@
 Loads production stylesheets and KPress's vendored Source Sans 3 faces, then measures
 rendered bounding boxes, baselines, cap-height/x-height metrics, SVG box centers, and
 computed styles across both font sets (`clean` and `system`) and both themes (`light`
-and `dark`). Covers badges, inline badge icons, bordered card/bar headers, and the
-immediate badge/chip bug fixes (`mb-n4hn`, `mb-c1nj`, `mb-06g7`).
+and `dark`). Covers badges, inline badge icons, bordered card/bar headers, selection
+widget neutral borders/constant weight/budgeted check marks/zero toggle shift, and the
+immediate badge/chip bug fixes (`mb-n4hn`, `mb-c1nj`, `mb-06g7`, `mb-6rvv`).
 """
 
 from __future__ import annotations

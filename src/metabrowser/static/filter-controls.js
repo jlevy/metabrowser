@@ -10,10 +10,8 @@
 //                                   chips
 //   .chip-toggle                 a standalone boolean chip
 //
-// Single-select segments carry role="radio"/aria-checked and fill with
-// the accent tint; multi-select chips carry aria-pressed and fill
-// neutral. That split is the only way a user can tell the two apart
-// before clicking, so the ARIA and the styling must stay in step.
+// Single-select segments carry role="radio"/aria-checked; multi-select
+// chips carry aria-pressed. ARIA and styling stay in step.
 //
 // This module owns markup and interaction, never state: it reports
 // what the user asked for and lets the caller decide what to store.
@@ -78,6 +76,11 @@
     return /^[a-z]$/.test(letter) ? ` data-menu-key="${letter}"` : "";
   }
 
+  /** @param {{showCheck?: boolean}} spec */
+  function checkAttr(spec) {
+    return spec.showCheck === false ? ' data-check="off"' : "";
+  }
+
   /**
    * `key`, on a dropdown's option, is the letter that chooses its row while the menu is
    * open and has focus; the shell's keymap gives it to the shortcut registry.
@@ -86,7 +89,7 @@
    *            ageClass?: string, key?: string}} ChipOption
    * @typedef {{key: string, select?: string, layout?: string, label: string,
    *            options: ChipOption[], value: string | string[] | null,
-   *            className?: string}} ChipGroupSpec
+   *            className?: string, showCheck?: boolean}} ChipGroupSpec
    */
 
   /**
@@ -123,7 +126,7 @@
     const cls = spec.className ? ` ${esc(spec.className)}` : "";
     return (
       `<span class="chip-group${cls}" data-select="${select}" data-layout="${layout}"` +
-      ` data-chip-group="${esc(spec.key)}"` +
+      `${checkAttr(spec)} data-chip-group="${esc(spec.key)}"` +
       ` role="${role}" aria-label="${esc(spec.label)}">${segments}</span>`
     );
   }
@@ -142,7 +145,7 @@
    *
    * @param {{key: string, label?: string, pressed?: boolean, badge?: number,
    *          tip?: string, className?: string, controls?: string,
-   *          icon?: string, ariaLabel?: string}} spec
+   *          icon?: string, ariaLabel?: string, showCheck?: boolean}} spec
    */
   function toggleHtml(spec) {
     const count = typeof spec.badge === "number" && spec.badge > 0 ? spec.badge : 0;
@@ -164,7 +167,7 @@
       );
     }
     return (
-      `<button type="button" class="chip chip-toggle${cls}"` +
+      `<button type="button" class="chip chip-toggle${cls}"${checkAttr(spec)}` +
       ` data-chip-key="${esc(spec.key)}" aria-pressed="${spec.pressed === true}"` +
       `${controls}${ariaLabel}${tip}>${esc(spec.label || "")}${badge}</button>`
     );

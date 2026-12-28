@@ -974,6 +974,8 @@ def _nominal_icon_px(entry: dict[str, Any]) -> float:
     size = entry["size"]
     if "--menu-seg-icon-size" in size:
         return 16.0
+    if "--chip-check-size" in size:
+        return 10.0
     if (
         "--toggle-chevron-size" in size
         or "--section-disclosure-chevron-size" in size

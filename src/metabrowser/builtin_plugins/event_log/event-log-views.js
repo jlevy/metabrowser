@@ -2193,6 +2193,7 @@ export function createLiveMinibrowser(container, options, mb) {
       layout: "wrap",
       label: "Traffic categories",
       className: "event-log-traffic-chips",
+      showCheck: false,
       options: TRAFFIC_CHIP_SPECS.map((spec) => ({
         value: spec.value,
         label: spec.label,
