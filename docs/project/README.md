@@ -101,6 +101,12 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Optical vertical alignment and View on GitHub button polish](specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md):
+  draft plan under `mb-fs7w` establishing one Chrome-measured optical centerline
+  contract (`icon ink == text x-height == container midpoint`) across headers, buttons,
+  chips, tabs, badges, menus, and outside-button inline icons, raising
+  `.counterpart-open` to full primary ink (`--text`), centering eight off-center SVG
+  `viewBox` origins, and fixing `issue-page.js` header placement
 - [Pulls and Issues overview page navigation and parity](specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md):
   draft plan (`mb-g06n`) for symmetric `/pulls` and `/issues` overview landing,
   active-tab return from detail pages, shared `.view-header-eyebrow` breadcrumbs and `U`
