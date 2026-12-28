@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light" data-reading-font="serif" data-pg-ligatures="off" data-pg-guides="off" data-pg-checks="on">
+<html lang="en" data-theme="light" data-prose-font="serif" data-pg-ligatures="off" data-pg-guides="off" data-pg-checks="on">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -48,6 +48,7 @@
           <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-pg-tab="overview">Repo Overview</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="docs">Large Docs</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="diffs">Large Diffs</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="mono">Mono Compare</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="widgets">Widgets &amp; Controls</button>
         </nav>
         <div class="pg-quick-actions">
@@ -62,7 +63,10 @@
 
       <section class="pg-drawer" id="pg-drawer" aria-label="Font and token tuning controls">
         <div class="pg-drawer-bar">
-          <div class="pg-presets" id="pg-presets" aria-label="Quick font presets"></div>
+          <div class="pg-presets" aria-label="Font preset">
+            <span class="pg-font-role">Preset</span>
+            <div class="pg-menu-slot pg-preset-slot" id="pg-presets"></div>
+          </div>
           <div class="pg-drawer-utils">
             <div id="pg-ligatures-control"></div>
             <div id="pg-checks-control"></div>
@@ -77,7 +81,7 @@
 
         <div class="pg-grid">
           <div class="pg-group">
-            <h2 class="pg-group-title">Typefaces (on-demand Google Fonts)</h2>
+            <h2 class="pg-group-title">Typefaces (on-demand woff2 &amp; Google Fonts)</h2>
             <div class="pg-font-rows" id="pg-font-rows"></div>
           </div>
           <div class="pg-group">
@@ -98,6 +102,7 @@
       <section class="pg-panel" id="pg-panel-overview" role="tabpanel" data-pg-panel="overview"></section>
       <section class="pg-panel" id="pg-panel-docs" role="tabpanel" data-pg-panel="docs" hidden></section>
       <section class="pg-panel" id="pg-panel-diffs" role="tabpanel" data-pg-panel="diffs" hidden></section>
+      <section class="pg-panel" id="pg-panel-mono" role="tabpanel" data-pg-panel="mono" hidden></section>
       <section class="pg-panel" id="pg-panel-widgets" role="tabpanel" data-pg-panel="widgets" hidden></section>
     </main>
 

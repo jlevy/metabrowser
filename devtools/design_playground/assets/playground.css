@@ -4,10 +4,10 @@
 
 :root {
   --pg-prose-body-weight: 400;
-  --pg-prose-heading-weight: 600;
+  --pg-prose-heading-weight: 400;
   --pg-mono-body-weight: 400;
   --pg-mono-bold-weight: 600;
-  --pg-inline-code-scale: 0.9em;
+  --pg-inline-code-scale: 0.92em;
   --pg-code-block-scale: 0.86em;
   --pg-doc-body-size: 15px;
   --pg-guide-color: color-mix(in srgb, var(--status-error) 70%, transparent);
@@ -20,43 +20,70 @@
   flex-direction: column;
   background: var(--bg);
   color: var(--text);
-  font-family: var(--app-sans);
+  font-family: var(--font-sans);
   font-weight: var(--weight-normal);
   overflow: auto;
 }
 
-/* Live typography bridges onto KPress and production surfaces. */
+/* Live typography bridges onto KPress and production surfaces.
+   At default weights KPress's own rules stay untouched (matching the real app);
+   moving any weight slider enables its explicit override cleanly. */
 html .kpress {
+  --kpress-host-font-size-base: var(--pg-doc-body-size);
   font-size: var(--pg-doc-body-size);
+}
+
+html[data-pg-override-prose-body="on"] .kpress,
+html[data-pg-override-prose-body="on"] .kpress :is(p, li, td, blockquote) {
   font-weight: var(--pg-prose-body-weight);
 }
 
-html .kpress :is(p, li, td, blockquote) {
-  font-weight: var(--pg-prose-body-weight);
-}
-
-html .kpress :is(h1, h2, h3, h4, h5, h6) {
+html[data-pg-override-prose-heading="on"] .kpress :is(h1, h2, h3, h4, h5, h6) {
   font-weight: var(--pg-prose-heading-weight);
 }
 
 html .kpress :not(pre) > code,
 html .notice code {
-  font-family: var(--app-mono);
+  font-family: var(--font-mono);
   font-size: var(--pg-inline-code-scale);
-  font-weight: var(--pg-mono-body-weight);
 }
 
 html .kpress pre code {
-  font-family: var(--app-mono);
+  font-family: var(--font-mono);
   font-size: var(--pg-code-block-scale);
+}
+
+html[data-pg-override-mono-body="on"] :is(
+  code,
+  pre,
+  pre code,
+  .kpress code,
+  .kpress pre,
+  .kpress pre code,
+  .code-block,
+  .code-block code,
+  .diff-line,
+  .diff-split-side,
+  .diff-code,
+  .diff-line-num,
+  .git-commit-sha,
+  .data-literal,
+  .git-ref,
+  .pg-proof-sample,
+  .pg-mono-editor
+) {
   font-weight: var(--pg-mono-body-weight);
 }
 
-html :is(code, pre, .diff-code, .diff-line-num, .git-commit-sha, .data-literal, .git-ref) {
-  font-weight: var(--pg-mono-body-weight);
-}
-
-html :is(.kpress strong code, pre strong, .hljs-keyword, .hljs-title, .hljs-section, .diff-hunk-header) {
+html[data-pg-override-mono-bold="on"] :is(
+  .kpress strong code,
+  code strong,
+  pre strong,
+  .hljs-keyword,
+  .hljs-title,
+  .hljs-section,
+  .diff-hunk-header
+) {
   font-weight: var(--pg-mono-bold-weight);
 }
 
@@ -65,9 +92,9 @@ html[data-pg-ligatures="off"] :is(code, pre, .diff-code, .data-literal) {
   font-feature-settings: "liga" 0, "calt" 0;
 }
 
-html[data-pg-ligatures="on"] :is(code, pre, .diff-code, .data-literal) {
-  font-variant-ligatures: contextual common-ligatures;
-  font-feature-settings: "liga" 1, "calt" 1;
+html[data-pg-ligatures="on"] :is(code, pre, .diff-code, .data-literal, .pg-proof-sample) {
+  font-variant-ligatures: contextual common-ligatures discretionary-ligatures;
+  font-feature-settings: "liga" 1, "clig" 1, "calt" 1, "dlig" 1;
 }
 
 /* Global check-mark preview override without clobbering explicit opt-out demos. */
@@ -234,9 +261,21 @@ html[data-pg-guides="on"] .pg-topbar :is(
 
 .pg-font-row {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr) auto;
+  grid-template-columns: 72px minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.pg-step-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pg-step-btn {
+  padding: 0;
+  font-size: var(--ui-small-font-size);
+  line-height: 1;
 }
 
 .pg-font-role {
@@ -258,6 +297,10 @@ html[data-pg-guides="on"] .pg-topbar :is(
 .pg-menu-slot .chip-menu {
   min-width: 240px;
   max-width: min(460px, 90vw);
+}
+
+.pg-preset-slot {
+  min-width: 220px;
 }
 
 .pg-slider-grid {
@@ -336,6 +379,20 @@ html[data-pg-guides="on"] .pg-topbar :is(
   background: var(--bg);
   padding: 14px 16px;
   margin-bottom: 16px;
+}
+
+.pg-card-header {
+  padding: 0;
+}
+
+.pg-card-header .view-header-frame--ruled {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 12px;
+}
+
+.pg-card-header .view-header-heading {
+  padding-top: 10px;
 }
 
 .pg-card-title {
@@ -424,11 +481,6 @@ html[data-pg-guides="on"] .pg-topbar :is(
   margin-top: 3px;
 }
 
-.pg-commit-age {
-  font-size: var(--ui-small-font-size);
-  color: var(--muted);
-}
-
 .pg-widget-row {
   display: flex;
   flex-wrap: wrap;
@@ -501,4 +553,121 @@ html[data-pg-guides="on"] .pg-topbar :is(
   font-family: var(--app-mono);
   font-size: var(--ui-small-font-size);
   color: var(--muted);
+}
+
+/* Mono Compare tab (side-by-side proofs + metric normalization + drag-to-pan) */
+.pg-mono-editor {
+  width: 100%;
+  min-height: 82px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--app-mono);
+  font-size: var(--mono-block-font-size);
+  line-height: 1.5;
+  resize: vertical;
+  white-space: pre;
+}
+
+.pg-proof-grid {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+
+.pg-proof-grid[data-card-size="large"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pg-proof-grid[data-card-size="medium"] {
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+}
+
+.pg-proof-grid[data-card-size="small"] {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.pg-proof-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pg-proof-card[data-active-mono="true"] {
+  border-color: var(--link);
+}
+
+.pg-proof-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 7px 10px;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.pg-proof-title {
+  font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+.pg-proof-meta {
+  font-size: var(--ui-small-font-size);
+  font-family: var(--app-mono);
+  color: var(--muted);
+}
+
+.pg-proof-sample {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
+  font-family: var(--pg-proof-font, var(--app-mono));
+  font-size: var(--pg-proof-size, var(--mono-block-font-size));
+  font-weight: var(--pg-mono-body-weight);
+  line-height: var(--pg-proof-line-height, 1.5);
+  color: var(--text);
+  background: var(--code-bg);
+  white-space: pre;
+  tab-size: 4;
+  cursor: grab;
+}
+
+.pg-proof-grid.is-panning .pg-proof-sample {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.pg-proof-grid[data-normalize="advance"] .pg-proof-sample {
+  font-size: calc(var(--pg-proof-base-size, 13px) * var(--pg-proof-advance-scale, 1));
+  line-height: calc(var(--pg-proof-base-size, 13px) * 1.5);
+}
+
+.pg-proof-grid[data-normalize="xheight"] .pg-proof-sample {
+  font-size: calc(var(--pg-proof-base-size, 13px) * var(--pg-proof-xheight-scale, 1));
+  line-height: calc(var(--pg-proof-base-size, 13px) * 1.5);
+}
+
+.pg-proof-prose-inline {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--pg-doc-body-size);
+  font-family: var(--kpress-host-font-prose, var(--app-sans));
+  background: var(--bg);
+}
+
+.pg-proof-prose-inline code {
+  font-family: var(--pg-proof-font, var(--app-mono));
+  font-size: var(--pg-inline-code-scale);
+  font-weight: var(--pg-mono-body-weight);
 }

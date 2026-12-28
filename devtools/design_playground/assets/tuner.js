@@ -96,9 +96,48 @@
 
   const state = readHashState();
   const loadedLinks = new Map();
+  const installedFaceIds = new Set();
   const statusEls = {};
   const fontMenuPainters = {};
   let paintPresets = () => {};
+
+  function cssStr(value) {
+    return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  }
+
+  function installFontFaces(option) {
+    if (!Array.isArray(option.faces) || option.faces.length === 0) {
+      return;
+    }
+    const rules = [];
+    for (const face of option.faces) {
+      const key = `${option.id}|${face.style || "normal"}|${face.weight}|${face.url}`;
+      if (installedFaceIds.has(key)) {
+        continue;
+      }
+      installedFaceIds.add(key);
+      const fmt = face.format || "woff2";
+      rules.push(
+        `@font-face {\n` +
+          `  font-family: "${cssStr(option.probe)}";\n` +
+          `  font-style: ${face.style || "normal"};\n` +
+          `  font-display: swap;\n` +
+          `  font-weight: ${face.weight};\n` +
+          `  src: url("${cssStr(face.url)}") format("${cssStr(fmt)}");\n` +
+          `}`,
+      );
+    }
+    if (rules.length === 0) {
+      return;
+    }
+    let style = document.getElementById("pg-font-faces");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "pg-font-faces";
+      document.head.append(style);
+    }
+    style.append(document.createTextNode(`\n${rules.join("\n")}\n`));
+  }
 
   function setStatus(role, text, tone) {
     const el = statusEls[role];
@@ -113,20 +152,107 @@
     }
   }
 
-  async function ensureFontLoaded(role, option) {
+  function describeFontWeights(option) {
+    if (option.source === "system") {
+      return option.variable_weight ? "system · var" : "system · fixed";
+    }
+    const probeLower = option.probe.toLowerCase();
+    const matched = [];
+    if (document.fonts) {
+      for (const face of document.fonts) {
+        const fam = String(face.family || "")
+          .replace(/^["']|["']$/g, "")
+          .toLowerCase();
+        if (fam === probeLower) {
+          matched.push(face);
+        }
+      }
+    }
+    const loaded = matched.filter((f) => f.status === "loaded");
+    const sourceFaces = matched.length > 0 ? matched : loaded;
+    const rangeFace = sourceFaces.find((f) => /^\d+\s+\d+$/.test(String(f.weight).trim()));
+    if (rangeFace) {
+      const [lo, hi] = String(rangeFace.weight).trim().split(/\s+/);
+      const prefix = option.source === "bundled" ? "bundled · " : "";
+      return `${prefix}var ${lo}–${hi}`;
+    }
+    const fixedSet = new Set();
+    for (const f of sourceFaces) {
+      const w = String(f.weight || "").trim();
+      if (/^\d+$/.test(w)) {
+        fixedSet.add(Number(w));
+      } else if (w === "normal") {
+        fixedSet.add(400);
+      } else if (w === "bold") {
+        fixedSet.add(700);
+      }
+    }
+    if (fixedSet.size === 0 && Array.isArray(option.faces)) {
+      for (const f of option.faces) {
+        const w = String(f.weight).trim();
+        if (/^\d+\s+\d+$/.test(w)) {
+          const [lo, hi] = w.split(/\s+/);
+          return `var ${lo}–${hi}`;
+        }
+        const n = Number(w);
+        if (Number.isFinite(n)) {
+          fixedSet.add(n);
+        }
+      }
+    }
+    if (fixedSet.size > 0) {
+      const sorted = [...fixedSet].sort((a, b) => a - b);
+      const prefix = option.source === "bundled" ? "bundled · " : "";
+      return `${prefix}fixed ${sorted.join(",")}`;
+    }
     if (option.source === "bundled") {
-      setStatus(role, "bundled", "info");
-      return;
+      return option.variable_weight ? "bundled · var" : "bundled · fixed";
+    }
+    return option.variable_weight ? "var" : "fixed";
+  }
+
+  async function loadOptionFont(option) {
+    if (option.source === "bundled") {
+      try {
+        await document.fonts.ready;
+      } catch (_err) {
+        // ignore
+      }
+      return true;
     }
     if (option.source === "system") {
-      setStatus(role, "system", "");
-      return;
+      return true;
+    }
+    if (option.source === "cdn" && Array.isArray(option.faces) && option.faces.length > 0) {
+      installFontFaces(option);
+      const weights = [
+        ...new Set(
+          option.faces.map((f) => {
+            const w = String(f.weight).trim();
+            return /^\d+$/.test(w) ? w : "400";
+          }),
+        ),
+      ];
+      const primary = weights.includes("400") ? "400" : weights[0];
+      try {
+        await Promise.race([
+          document.fonts.load(`${primary} 16px "${option.probe}"`),
+          new Promise((resolve) => setTimeout(resolve, 4500)),
+        ]);
+        // Warm remaining static weights in the background without blocking first paint.
+        for (const w of weights) {
+          if (w !== primary) {
+            void document.fonts.load(`${w} 16px "${option.probe}"`).catch(() => {});
+          }
+        }
+        return document.fonts.check(`16px "${option.probe}"`);
+      } catch (_err) {
+        return false;
+      }
     }
     if (!option.google_css) {
-      setStatus(role, "local", "");
-      return;
+      return true;
     }
-    setStatus(role, "loading…", "warning");
     let promise = loadedLinks.get(option.google_css);
     if (!promise) {
       promise = new Promise((resolve) => {
@@ -141,25 +267,77 @@
     }
     const ok = await promise;
     if (!ok) {
-      setStatus(role, "fallback", "danger");
-      return;
+      return false;
     }
     try {
       await Promise.race([
-        document.fonts.load(`400 16px "${option.probe}"`),
+        Promise.all([
+          document.fonts.load(`400 16px "${option.probe}"`),
+          document.fonts.load(`600 16px "${option.probe}"`),
+        ]),
         new Promise((resolve) => setTimeout(resolve, 4000)),
       ]);
-      const ready = document.fonts.check(`16px "${option.probe}"`);
-      setStatus(role, ready ? "loaded" : "fallback", ready ? "info" : "danger");
+      return document.fonts.check(`16px "${option.probe}"`);
     } catch (_err) {
+      return false;
+    }
+  }
+
+  async function ensureFontLoaded(role, option) {
+    if (option.source === "system") {
+      setStatus(role, describeFontWeights(option), "");
+      return;
+    }
+    if (option.source === "bundled") {
+      await loadOptionFont(option);
+      setStatus(role, describeFontWeights(option), "info");
+      return;
+    }
+    setStatus(role, "loading…", "warning");
+    const ready = await loadOptionFont(option);
+    if (ready) {
+      setStatus(role, describeFontWeights(option), "info");
+    } else {
       setStatus(role, "fallback", "danger");
     }
     measureMetrics();
   }
 
+  function stepFont(role, delta) {
+    const list = catalog[role];
+    if (!Array.isArray(list) || list.length === 0) {
+      return;
+    }
+    const idx = Math.max(
+      0,
+      list.findIndex((item) => item.id === state[role]),
+    );
+    const next = list[(idx + delta + list.length) % list.length];
+    state[role] = next.id;
+    fontMenuPainters[role]?.();
+    applyState();
+  }
+
+  function scheduleIdleMonoPreload() {
+    const popular = catalog.mono.filter((o) => o.popular && o.source === "cdn");
+    let i = 0;
+    const idle = (fn) =>
+      "requestIdleCallback" in window ? window.requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 900);
+    const next = () => {
+      const opt = popular[i++];
+      if (!opt) {
+        return;
+      }
+      void loadOptionFont(opt).then(() => idle(next));
+    };
+    idle(next);
+  }
+
   function applyState() {
     root.dataset.theme = state.theme;
-    root.dataset.readingFont = state.readingFont;
+    // Match production Metabrowser `html[data-prose-font="sans"]` so toggling
+    // Serif | Sans exercises the exact real app reading-font rules (upright h2, measure, prose).
+    root.dataset.proseFont = state.readingFont;
     root.dataset.pgLigatures = state.ligatures;
     root.dataset.pgChecks = state.checks;
     root.dataset.pgGuides = state.guides;
@@ -167,23 +345,39 @@
     const sans = findFont("sans", state.sans);
     const serif = findFont("serif", state.serif);
     const mono = findFont("mono", state.mono);
+    const proseStack = state.readingFont === "sans" ? sans.stack : serif.stack;
 
+    // Update every production chrome + KPress host font token so changing UI Sans,
+    // Doc Serif, or Monospace reaches chrome, headings, tables, metadata, and prose alike.
     root.style.setProperty("--app-sans", sans.stack);
+    root.style.setProperty("--app-sans-clean", sans.stack);
+    root.style.setProperty("--app-sans-system", sans.stack);
+    root.style.setProperty("--font-sans", sans.stack);
+    root.style.setProperty("--prose-sans-font", sans.stack);
     root.style.setProperty("--kpress-host-font-sans", sans.stack);
-    root.style.setProperty("--kpress-font-sans", sans.stack);
+    root.style.setProperty("--kpress-host-font-body", sans.stack);
     root.style.setProperty("--kpress-host-font-serif", serif.stack);
-    root.style.setProperty("--kpress-font-serif", serif.stack);
+    root.style.setProperty("--kpress-host-font-prose", proseStack);
     root.style.setProperty("--app-mono", mono.stack);
+    root.style.setProperty("--font-mono", mono.stack);
     root.style.setProperty("--kpress-host-font-mono", mono.stack);
-    root.style.setProperty("--kpress-font-mono", mono.stack);
 
+    const defaults = defaultState();
     for (const w of catalog.weights) {
       root.style.setProperty(w.css_var, String(state[w.id]));
     }
+    root.dataset.pgOverrideProseBody = state.proseBody !== defaults.proseBody ? "on" : "off";
+    root.dataset.pgOverrideProseHeading =
+      state.proseHeading !== defaults.proseHeading ? "on" : "off";
+    root.dataset.pgOverrideMonoBody = state.monoBody !== defaults.monoBody ? "on" : "off";
+    root.dataset.pgOverrideMonoBold = state.monoBold !== defaults.monoBold ? "on" : "off";
+
     for (const s of catalog.scales) {
       const val = s.unit === "em" ? Number(state[s.id]).toFixed(2) : String(state[s.id]);
       root.style.setProperty(s.css_var, `${val}${s.unit}`);
     }
+    root.style.setProperty("--document-body-font-size", `${state.docBodyPx}px`);
+    root.style.setProperty("--kpress-host-font-size-base", `${state.docBodyPx}px`);
 
     paintPresets();
     void ensureFontLoaded("sans", sans);
@@ -261,19 +455,24 @@
 
   function mountSingleMenu(host, spec, getValue, onPick) {
     let open = false;
+    const anyLabel = spec.anyLabel ?? spec.options[0]?.label ?? "";
+    const anyValue = spec.anyValue ?? spec.options[0]?.value ?? "";
+    const menuOptions =
+      spec.anyLabel !== undefined
+        ? spec.options
+        : spec.options.slice(1);
     const paint = () => {
       const current = getValue();
-      const first = spec.options[0];
       host.innerHTML = controls.menuGroupHtml({
         key: spec.key,
         label: spec.label,
         select: "one",
         menuId: spec.menuId,
-        anyLabel: first.label,
-        anyValue: first.value,
+        anyLabel,
+        anyValue,
         value: current,
         open,
-        options: spec.options.slice(1).map((o) => ({
+        options: menuOptions.map((o) => ({
           value: o.value,
           label: o.label,
           tip: o.tip,
@@ -285,9 +484,9 @@
     };
     paint();
     controls.bind(host, {
-      onChange(_key, value) {
+      onMenuPick(_key, value) {
         open = false;
-        const picked = typeof value === "string" ? value : spec.options[0].value;
+        const picked = value === null ? anyValue : value;
         onPick(picked);
         paint();
       },
@@ -349,11 +548,11 @@
       "pg-reading-control",
       {
         key: "pg-reading",
-        label: "Reading font",
+        label: "Prose reading font",
         value: state.readingFont,
         options: [
-          { value: "serif", label: "Serif" },
-          { value: "sans", label: "Sans" },
+          { value: "serif", label: "Prose: Serif" },
+          { value: "sans", label: "Prose: Sans" },
         ],
       },
       (v) => {
@@ -421,20 +620,19 @@
     }
 
     const presetsEl = document.getElementById("pg-presets");
-    if (presetsEl) {
-      paintPresets = () => {
-        presetsEl.innerHTML = controls.groupHtml({
+    if (presetsEl instanceof HTMLElement) {
+      paintPresets = mountSingleMenu(
+        presetsEl,
+        {
           key: "pg-preset",
-          label: "Font presets",
-          layout: "wrap",
-          select: "one",
-          value: activePresetId(state),
+          label: "Preset",
+          menuId: "pg-menu-preset",
+          anyLabel: "Custom (ad-hoc)",
+          anyValue: "__custom__",
           options: catalog.presets.map((p) => ({ value: p.id, label: p.label })),
-        });
-      };
-      paintPresets();
-      controls.bind(presetsEl, {
-        onChange(_key, value) {
+        },
+        () => activePresetId(state) ?? "__custom__",
+        (value) => {
           const preset = catalog.presets.find((p) => p.id === value);
           if (!preset) {
             return;
@@ -445,7 +643,7 @@
           syncDrawerInputs();
           applyState();
         },
-      });
+      );
     }
 
     const fontsEl = document.getElementById("pg-font-rows");
@@ -461,10 +659,41 @@
             `<div class="pg-font-row">` +
             `<span class="pg-font-role">${label}</span>` +
             `<div class="pg-menu-slot" data-pg-font-menu="${role}"></div>` +
+            `<span class="pg-step-pair">` +
+            `<button type="button" class="icon-btn pg-step-btn" data-pg-step-role="${role}" data-pg-step="-1" title="Previous ${label} (←)" aria-label="Previous ${label}">‹</button>` +
+            `<button type="button" class="icon-btn pg-step-btn" data-pg-step-role="${role}" data-pg-step="1" title="Next ${label} (→)" aria-label="Next ${label}">›</button>` +
+            `</span>` +
             `<span class="file-header-badge file-header-badge-compact" data-pg-status="${role}">bundled</span>` +
             `</div>`,
         )
         .join("");
+
+      fontsEl.addEventListener("click", (event) => {
+        const btn =
+          event.target instanceof Element ? event.target.closest("[data-pg-step-role]") : null;
+        if (!btn) {
+          return;
+        }
+        const role = btn.getAttribute("data-pg-step-role");
+        const delta = Number(btn.getAttribute("data-pg-step") || 0);
+        if (role && delta) {
+          stepFont(role, delta);
+        }
+      });
+
+      fontsEl.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+          return;
+        }
+        const slot =
+          event.target instanceof Element ? event.target.closest("[data-pg-font-menu]") : null;
+        const role = slot?.getAttribute("data-pg-font-menu");
+        if (!role || slot?.querySelector('.chip-menu[aria-expanded="true"]')) {
+          return;
+        }
+        event.preventDefault();
+        stepFont(role, event.key === "ArrowRight" ? 1 : -1);
+      });
 
       for (const [role, label] of roles) {
         statusEls[role] = fontsEl.querySelector(`[data-pg-status="${role}"]`);
@@ -592,8 +821,19 @@
     }
   }
 
-  window.PlaygroundTuner = { state, applyState, measureMetrics, buildCssExport, mountSingleMenu };
+  window.PlaygroundTuner = {
+    state,
+    applyState,
+    measureMetrics,
+    buildCssExport,
+    mountSingleMenu,
+    loadOptionFont,
+    describeFontWeights,
+    syncDrawerInputs,
+    stepFont,
+  };
   renderTopControls();
   renderDrawerBody();
   applyState();
+  scheduleIdleMonoPreload();
 })();

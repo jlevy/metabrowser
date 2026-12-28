@@ -22,6 +22,7 @@ from starlette.staticfiles import StaticFiles
 
 from devtools.design_playground.fonts import PlaygroundCatalog, build_catalog
 from metabrowser import kpress_adapter, server
+from metabrowser.commit_ids import short_commit
 from metabrowser.settings import client_settings_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -100,7 +101,7 @@ def _recent_commits(root: Path, limit: int = 12) -> list[CommitChoice]:
 
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), "log", f"-n{limit}", "--format=%H%x1f%h%x1f%s"],
+            ["git", "-C", str(root), "log", f"-n{limit}", "--format=%H%x1f%s"],
             check=False,
             capture_output=True,
             text=True,
@@ -112,9 +113,11 @@ def _recent_commits(root: Path, limit: int = 12) -> list[CommitChoice]:
         return []
     commits: list[CommitChoice] = []
     for line in result.stdout.splitlines():
-        parts = line.split("\x1f", 2)
-        if len(parts) == 3 and len(parts[0]) == 40:
-            commits.append({"sha": parts[0], "short_sha": parts[1], "subject": parts[2]})
+        parts = line.split("\x1f", 1)
+        if len(parts) == 2 and len(parts[0]) == 40:
+            commits.append(
+                {"sha": parts[0], "short_sha": short_commit(parts[0]), "subject": parts[1]}
+            )
     return commits
 
 

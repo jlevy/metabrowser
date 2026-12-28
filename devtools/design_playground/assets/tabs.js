@@ -19,6 +19,7 @@ const tuner = window.PlaygroundTuner;
 const loadedTabs = new Set();
 let activeDiffHandle = null;
 let activeOverviewHandle = null;
+let activeHeaderHandle = null;
 
 function esc(value) {
   return mb.escapeHtml(String(value ?? ""));
@@ -37,32 +38,24 @@ function githubButtonHtml() {
     '<svg viewBox="-1.5 -1.5 19 19" fill="currentColor" aria-hidden="true">' +
     '<path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>';
   return (
-    `<span class="counterpart-button">` +
-    `<a class="chip counterpart-open" href="#overview" title="View on GitHub">` +
-    `<span class="counterpart-mark">${mark}</span></a>` +
-    `<button type="button" class="chip chip-menu-trigger counterpart-more disclosure-toggle" aria-label="More GitHub links">` +
-    `${icons.toggle}</button></span>`
+    `<span class="counterpart" data-view-on-github="">` +
+    `<span class="chip-group counterpart-group" data-layout="joined">` +
+    `<a class="chip counterpart-open" href="#overview" aria-label="View on GitHub" title="View on GitHub">` +
+    `<span class="counterpart-mark" aria-hidden="true">${mark}</span></a>` +
+    `<button type="button" class="chip chip-menu-trigger counterpart-more disclosure-toggle" aria-haspopup="menu" aria-expanded="false" aria-label="View on GitHub: Copy Link or Open in Browser">` +
+    `<span class="chip-menu-caret" aria-hidden="true">${icons.toggle}</span></button>` +
+    `</span></span>`
   );
 }
 
 async function renderOverviewTab(panel) {
   activeOverviewHandle?.dispose?.();
   activeOverviewHandle = null;
-
-  const headerHtml = viewHeader?.viewHeaderHtml
-    ? viewHeader.viewHeaderHtml({
-        title: config.repo_name,
-        icon: icons.folder,
-        iconClass: "view-header-icon",
-        endHtml: githubButtonHtml(),
-        metaHtml:
-          `<span class="file-header-badge">Repository</span>` +
-          `<span class="file-header-badge" data-tone="info">Live Checkout</span>`,
-      })
-    : `<div class="view-header"><div class="view-header-title-row"><span class="view-header-icon">${icons.folder}</span><h1>${esc(config.repo_name)}</h1><span class="view-header-end">${githubButtonHtml()}</span></div></div>`;
+  activeHeaderHandle?.dispose?.();
+  activeHeaderHandle = null;
 
   panel.innerHTML =
-    `<div class="pg-card">${headerHtml}</div>` +
+    `<div class="pg-card pg-card-header" id="pg-repo-header-host"></div>` +
     `<div class="pg-card folder-overview-host" id="pg-file-overview-card">` +
     `  <h3 class="pg-card-title">File Overview (production folder plugin)</h3>` +
     `  <div id="pg-file-overview-host"></div>` +
@@ -84,6 +77,21 @@ async function renderOverviewTab(panel) {
     `    </article>` +
     `  </div>` +
     `</div>`;
+
+  const headerHost = panel.querySelector("#pg-repo-header-host");
+  if (headerHost instanceof HTMLElement && viewHeader?.mountFrame) {
+    activeHeaderHandle = viewHeader.mountFrame(headerHost, {
+      className: "folder-header",
+      path: "",
+      title: config.repo_name,
+      iconHtml: icons.folder,
+      endHtml: githubButtonHtml(),
+      lineHtml:
+        `<span class="file-header-badge">Repository</span>` +
+        `<span class="file-header-badge" data-tone="info">Live Checkout</span>`,
+      counterpart: true,
+    });
+  }
 
   // Mount Metabrowser's real File Overview panel (totals, legend, breakdown, compact treemap).
   const overviewHost = panel.querySelector("#pg-file-overview-host");
@@ -146,7 +154,7 @@ async function renderOverviewTab(panel) {
         `    <span class="pg-commit-subject">${esc(c.subject || "")}</span>` +
         `  </div>` +
         `  <div class="git-graph-meta pg-commit-meta">${actor}` +
-        `    <span class="git-graph-age pg-commit-age">${esc(c.author_date?.slice(0, 10) || "")}</span>` +
+        `    <span class="git-graph-age">${esc(c.author_date?.slice(0, 10) || "")}</span>` +
         `  </div>` +
         `</div>`
       );
@@ -401,8 +409,8 @@ function renderWidgetsTab(panel) {
     };
     paintToggle();
     fc.bind(toggleHost, {
-      onChange() {
-        pressed = !pressed;
+      onToggle(_key, nextPressed) {
+        pressed = Boolean(nextPressed);
         paintToggle();
       },
     });
@@ -435,8 +443,14 @@ function renderWidgetsTab(panel) {
     };
     paintMenu();
     fc.bind(menuHost, {
-      onChange(_key, val) {
-        chosen = Array.isArray(val) ? val : [];
+      onMenuPick(_key, val) {
+        if (val === null) {
+          chosen = [];
+        } else if (chosen.includes(val)) {
+          chosen = chosen.filter((item) => item !== val);
+        } else {
+          chosen = [...chosen, val];
+        }
         paintMenu();
       },
       onMenuToggle(_key, nextOpen) {
@@ -445,6 +459,361 @@ function renderWidgetsTab(panel) {
       },
     });
   }
+}
+
+const MONO_SAMPLES = {
+  confusables: {
+    label: "Confusables & Punctuation",
+    text:
+      `Il1|  IIl1||  I_l_1_|  file://localhost:8080\n` +
+      `O0o   OO00oo   FL350 FL850   10.0.0.1\n` +
+      `rn m  rnm  minimum  modern  memory\n` +
+      `5S 8B 2Z 6G 9g q9 db pq\n` +
+      `{}[]()<>  => -> <= >= != == === !==\n` +
+      `.,;:'"\`  -- -_ ~= @#$%^&*+`,
+  },
+  code: {
+    label: "Python Code (Micro-kernel)",
+    text:
+      `def rmsnorm(xs: list[float], eps: float = 1e-5) -> list[float]:\n` +
+      `    ms = sum(x * x for x in xs) / len(xs)\n` +
+      `    scale = (ms + eps) ** -0.5  # O0 vs 0, Il1|\n` +
+      `    return [x * scale for x in xs]\n\n` +
+      `for step in range(1_000):\n` +
+      `    lr_t = 0.01 * (1 - step / 1_000)\n` +
+      `    print(f"step {step + 1:4d} | loss {0.1428:.4f}")`,
+  },
+  diff: {
+    label: "Git Diff & Terminal",
+    text:
+      `@@ -412,6 +412,8 @@ :root {\n` +
+      `-  --mono-block-font-size: 13px;\n` +
+      `+  --mono-block-font-size: var(--ui-small-font-size);\n` +
+      `+  --mono-block-scale: 0.92;\n` +
+      ` }\n\n` +
+      `$ git log --oneline -3\n` +
+      `768e82b feat(ui): neutral borders & budgeted checks\n` +
+      `0d4b3e1 feat(git): icon-only author & compact ref chips`,
+  },
+  ligatures: {
+    label: "Programming Ligatures",
+    text:
+      `Arrows      -> <- => <= >= <=> ==> <== --> <-- <->\n` +
+      `Equality    == === != !== =/= <= >=\n` +
+      `Logic       && || ?? ?. ?: ::\n` +
+      `Pipes       |> <| |] [| ||| <|| ||>\n` +
+      `Comments    // /* */ <!-- --> </> /> <tag/>`,
+  },
+};
+
+function renderMonoCompareTab(panel) {
+  const fc = mb.filterControls;
+  const monoList = config.catalog.mono || [];
+  const popularIds = monoList.filter((m) => m.popular).map((m) => m.id);
+  let selectedIds = [...popularIds];
+  let sampleKey = "confusables";
+  let sampleText = MONO_SAMPLES[sampleKey].text;
+  let cardSize = "medium";
+  let normalizeMode = "advance";
+  let showInlineProse = true;
+
+  panel.innerHTML =
+    `<div class="pg-card">` +
+    `  <div class="pg-toolbar-strip">` +
+    `    <span class="pg-font-role">Sample</span>` +
+    `    <div class="pg-menu-slot" id="pg-mono-sample"></div>` +
+    `    <div id="pg-mono-card-size"></div>` +
+    `    <div id="pg-mono-normalize"></div>` +
+    `    <div id="pg-mono-inline-toggle"></div>` +
+    `    <button type="button" class="btn" id="pg-mono-popular">Popular (${popularIds.length})</button>` +
+    `    <button type="button" class="btn" id="pg-mono-all">All (${monoList.length})</button>` +
+    `    <button type="button" class="btn" id="pg-mono-clear">Clear</button>` +
+    `  </div>` +
+    `  <div class="pg-widget-row" id="pg-mono-picker"></div>` +
+    `  <textarea class="pg-mono-editor" id="pg-mono-editor" spellcheck="false" aria-label="Comparison proof text"></textarea>` +
+    `</div>` +
+    `<div class="pg-proof-grid" id="pg-proof-grid" data-card-size="${cardSize}" data-normalize="${normalizeMode}"></div>`;
+
+  const pickerHost = panel.querySelector("#pg-mono-picker");
+  const sampleHost = panel.querySelector("#pg-mono-sample");
+  const sizeHost = panel.querySelector("#pg-mono-card-size");
+  const normHost = panel.querySelector("#pg-mono-normalize");
+  const inlineHost = panel.querySelector("#pg-mono-inline-toggle");
+  const editor = panel.querySelector("#pg-mono-editor");
+  const grid = panel.querySelector("#pg-proof-grid");
+  if (editor instanceof HTMLTextAreaElement) {
+    editor.value = sampleText;
+  }
+
+  // Synchronized drag-to-pan across all cards so columns line up identically.
+  let panX = 0;
+  let panY = 0;
+  let drag = null;
+  const applyPan = () => {
+    if (!grid) {
+      return;
+    }
+    for (const el of grid.querySelectorAll(".pg-proof-sample")) {
+      el.scrollLeft = panX;
+      el.scrollTop = panY;
+    }
+  };
+  grid?.addEventListener("pointerdown", (event) => {
+    const sampleEl =
+      event.target instanceof Element ? event.target.closest(".pg-proof-sample") : null;
+    if (!(sampleEl instanceof HTMLElement) || event.button !== 0) {
+      return;
+    }
+    drag = {
+      id: event.pointerId,
+      el: sampleEl,
+      sx: event.clientX,
+      sy: event.clientY,
+      ox: panX,
+      oy: panY,
+    };
+    sampleEl.setPointerCapture(event.pointerId);
+    grid.classList.add("is-panning");
+  });
+  grid?.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.id) {
+      return;
+    }
+    panX = Math.max(0, drag.ox - (event.clientX - drag.sx));
+    panY = Math.max(0, drag.oy - (event.clientY - drag.sy));
+    applyPan();
+  });
+  const endPan = () => {
+    if (!drag) {
+      return;
+    }
+    if (drag.el.hasPointerCapture?.(drag.id)) {
+      drag.el.releasePointerCapture(drag.id);
+    }
+    grid?.classList.remove("is-panning");
+    drag = null;
+  };
+  grid?.addEventListener("pointerup", endPan);
+  grid?.addEventListener("pointercancel", endPan);
+
+  const paintPicker = () => {
+    if (!pickerHost) {
+      return;
+    }
+    pickerHost.innerHTML = fc.groupHtml({
+      key: "pg-mono-faces",
+      label: "Monospace faces to compare",
+      layout: "wrap",
+      select: "many",
+      value: selectedIds,
+      options: monoList.map((m) => ({
+        value: m.id,
+        label: m.label.replace(/\s*\([^)]*\)\s*$/, ""),
+        tip: m.note,
+      })),
+    });
+  };
+
+  const paintGrid = () => {
+    if (!grid) {
+      return;
+    }
+    grid.setAttribute("data-card-size", cardSize);
+    grid.setAttribute("data-normalize", normalizeMode);
+    const chosen = monoList.filter((m) => selectedIds.includes(m.id));
+    if (chosen.length === 0) {
+      grid.innerHTML = `<div class="notice">Select one or more monospace fonts above to compare side by side.</div>`;
+      return;
+    }
+    for (const opt of chosen) {
+      void tuner.loadOptionFont(opt);
+    }
+    const escapedText = esc(sampleText);
+    grid.innerHTML = chosen
+      .map((opt) => {
+        const adv = opt.metrics?.advance;
+        const xh = opt.metrics?.xHeight;
+        const advScale = adv ? (0.6 / adv).toFixed(4) : "1";
+        const xhScale = xh ? (0.52 / xh).toFixed(4) : "1";
+        const metricsText = opt.metrics
+          ? `adv ${opt.metrics.advance.toFixed(2)} · cap ${opt.metrics.cap.toFixed(2)} · xH ${opt.metrics.xHeight.toFixed(2)}`
+          : "system metrics";
+        const weightBadge = tuner.describeFontWeights ? tuner.describeFontWeights(opt) : "";
+        const isCurrent = tuner.state.mono === opt.id;
+        const inlineHtml = showInlineProse
+          ? `<div class="pg-proof-prose-inline">In prose: inspect <code>filter-controls.js</code>, <code>--app-mono</code>, and <code>0O Il1| =&gt; !=</code> beside running text.</div>`
+          : "";
+        return (
+          `<section class="pg-proof-card" data-active-mono="${isCurrent}" style="--pg-proof-font:${esc(opt.stack)};--pg-proof-advance-scale:${advScale};--pg-proof-xheight-scale:${xhScale}">` +
+          `  <div class="pg-proof-head">` +
+          `    <div>` +
+          `      <span class="pg-proof-title">${esc(opt.label)}</span> ` +
+          `      <span class="file-header-badge file-header-badge-compact" data-pg-card-weight="${esc(opt.id)}">${esc(weightBadge)}</span> ` +
+          `      <span class="pg-proof-meta">${esc(metricsText)}</span>` +
+          `    </div>` +
+          `    <button type="button" class="btn" data-pg-apply-mono="${esc(opt.id)}">${isCurrent ? "Active Mono" : "Use in Playground"}</button>` +
+          `  </div>` +
+          `  <pre class="pg-proof-sample">${escapedText}</pre>` +
+          `  ${inlineHtml}` +
+          `</section>`
+        );
+      })
+      .join("");
+    applyPan();
+  };
+
+  paintPicker();
+  if (pickerHost) {
+    fc.bind(pickerHost, {
+      onChange(_key, val) {
+        if (typeof val !== "string") {
+          return;
+        }
+        selectedIds = selectedIds.includes(val)
+          ? selectedIds.filter((id) => id !== val)
+          : [...selectedIds, val];
+        paintPicker();
+        paintGrid();
+      },
+    });
+  }
+
+  if (sampleHost instanceof HTMLElement) {
+    tuner.mountSingleMenu(
+      sampleHost,
+      {
+        key: "pg-mono-sample",
+        label: "Sample",
+        menuId: "pg-menu-mono-sample",
+        options: Object.entries(MONO_SAMPLES).map(([id, spec]) => ({
+          value: id,
+          label: spec.label,
+        })),
+      },
+      () => sampleKey,
+      (picked) => {
+        sampleKey = picked;
+        sampleText = MONO_SAMPLES[picked]?.text || "";
+        if (editor instanceof HTMLTextAreaElement) {
+          editor.value = sampleText;
+        }
+        paintGrid();
+      },
+    );
+  }
+
+  if (sizeHost) {
+    const paintSize = () => {
+      sizeHost.innerHTML = fc.groupHtml({
+        key: "pg-card-size",
+        label: "Card size",
+        layout: "joined",
+        select: "one",
+        value: cardSize,
+        options: [
+          { value: "large", label: "Large" },
+          { value: "medium", label: "Medium" },
+          { value: "small", label: "Small" },
+        ],
+      });
+    };
+    paintSize();
+    fc.bind(sizeHost, {
+      onChange(_key, val) {
+        if (typeof val === "string") {
+          cardSize = val;
+          paintSize();
+          paintGrid();
+        }
+      },
+    });
+  }
+
+  if (normHost) {
+    const paintNorm = () => {
+      normHost.innerHTML = fc.groupHtml({
+        key: "pg-norm",
+        label: "Metric normalization",
+        layout: "joined",
+        select: "one",
+        value: normalizeMode,
+        options: [
+          { value: "advance", label: "Norm Width (0.60)" },
+          { value: "xheight", label: "Norm x-Height" },
+          { value: "off", label: "Raw px" },
+        ],
+      });
+    };
+    paintNorm();
+    fc.bind(normHost, {
+      onChange(_key, val) {
+        if (typeof val === "string") {
+          normalizeMode = val;
+          paintNorm();
+          paintGrid();
+        }
+      },
+    });
+  }
+
+  if (inlineHost) {
+    const paintInline = () => {
+      inlineHost.innerHTML = fc.toggleHtml({
+        key: "pg-inline-prose",
+        label: "Inline prose strip",
+        pressed: showInlineProse,
+      });
+    };
+    paintInline();
+    fc.bind(inlineHost, {
+      onToggle(_key, pressed) {
+        showInlineProse = Boolean(pressed);
+        paintInline();
+        paintGrid();
+      },
+    });
+  }
+
+  panel.querySelector("#pg-mono-popular")?.addEventListener("click", () => {
+    selectedIds = [...popularIds];
+    paintPicker();
+    paintGrid();
+  });
+  panel.querySelector("#pg-mono-all")?.addEventListener("click", () => {
+    selectedIds = monoList.map((m) => m.id);
+    paintPicker();
+    paintGrid();
+  });
+  panel.querySelector("#pg-mono-clear")?.addEventListener("click", () => {
+    selectedIds = [];
+    paintPicker();
+    paintGrid();
+  });
+  editor?.addEventListener("input", () => {
+    if (editor instanceof HTMLTextAreaElement) {
+      sampleText = editor.value;
+      paintGrid();
+    }
+  });
+  grid?.addEventListener("click", (event) => {
+    const btn =
+      event.target instanceof Element ? event.target.closest("[data-pg-apply-mono]") : null;
+    const monoId = btn?.getAttribute("data-pg-apply-mono");
+    if (!monoId) {
+      return;
+    }
+    tuner.state.mono = monoId;
+    tuner.syncDrawerInputs();
+    tuner.applyState();
+    paintGrid();
+  });
+  window.addEventListener("playground:state", () => {
+    if (tuner.state.tab === "mono") {
+      paintGrid();
+    }
+  });
+
+  paintGrid();
 }
 
 async function activateTab(tabId) {
@@ -476,6 +845,8 @@ async function activateTab(tabId) {
     await renderDocsTab(panel);
   } else if (tabId === "diffs") {
     await renderDiffsTab(panel);
+  } else if (tabId === "mono") {
+    renderMonoCompareTab(panel);
   } else if (tabId === "widgets") {
     renderWidgetsTab(panel);
   }
