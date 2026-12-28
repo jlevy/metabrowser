@@ -298,6 +298,87 @@ import WebKit
         await harness.closeAll()
     }
 
+    /// mb-3v6v: `NavigationTitleBar` previously stretched `TitleBarTitleView` across the
+    /// entire reserved chooser slot (`mouseDownCanMoveWindow == false`), making empty space
+    /// between a short repository name and the Back arrow non-draggable. Sizing the chooser
+    /// tightly to its visible title + chevron keeps that gap natively draggable while Back
+    /// and Forward remain stationary across repository name lengths and long names truncate
+    /// with a tail ellipsis.
+    @Test func titleBarSpaceRightOfChooserIsDraggableAndArrowsStayStationaryAcrossRepoLengths() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("fdu"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        var frame = window.frame
+        frame.size.width = 1_000
+        window.setFrame(frame, display: false)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+
+        let titleAccessory = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first)
+        let navigation = titleAccessory.navigation
+
+        func nonDraggableSubviewsCovering(_ localPoint: NSPoint) -> [NSView] {
+            navigation.subviews.filter { view in
+                !view.isHidden && !view.mouseDownCanMoveWindow && view.frame.contains(localPoint)
+            }
+        }
+
+        func showRepo(_ name: String) {
+            let identity = FolderIdentity(
+                shortName: name, fullName: "~/wrk/\(name)", kind: .git, kindLabel: "Local Git checkout",
+                title: "\(name) • Metabrowser")
+            titleAccessory.show(WindowTitle(identity), representing: nil)
+            navigation.layoutSubtreeIfNeeded()
+        }
+
+        showRepo("fdu")
+        let shortBack = navigation.back.frame
+        let shortForward = navigation.forward.frame
+        let shortChooser = navigation.chooser.frame
+        #expect(shortChooser.maxX < shortBack.minX - 20, "short chooser must leave draggable title-bar gap before Back")
+        let gapPoint = NSPoint(x: (shortChooser.maxX + shortBack.minX) / 2, y: navigation.bounds.midY)
+        #expect(nonDraggableSubviewsCovering(gapPoint).isEmpty, "space right of chooser must not lie inside a non-draggable view")
+        #expect(navigation.hitTest(navigation.convert(gapPoint, to: navigation.superview)) == nil)
+
+        showRepo("metabrowser")
+        #expect(navigation.back.frame == shortBack, "Back arrow must stay stationary as repo name length changes")
+        #expect(navigation.forward.frame == shortForward, "Forward arrow must stay stationary as repo name length changes")
+        #expect(navigation.chooser.frame.width > shortChooser.width)
+        #expect(navigation.chooser.frame.maxX < shortBack.minX - 10)
+        let mediumGapPoint = NSPoint(x: (navigation.chooser.frame.maxX + shortBack.minX) / 2, y: navigation.bounds.midY)
+        #expect(nonDraggableSubviewsCovering(mediumGapPoint).isEmpty)
+        #expect(navigation.hitTest(navigation.convert(mediumGapPoint, to: navigation.superview)) == nil)
+
+        let extraLong = "extraordinarily-long-repository-name-that-must-truncate-with-ellipsis"
+        showRepo(extraLong)
+        #expect(navigation.back.frame == shortBack, "Back arrow must stay stationary for extra-long repo names")
+        #expect(navigation.forward.frame == shortForward, "Forward arrow must stay stationary for extra-long repo names")
+        #expect(navigation.chooser.frame.width <= NavigationTitleBar.maxChooserSlotWidth)
+        #expect(navigation.chooser.frame.maxX < navigation.back.frame.minX)
+        let label = try #require(navigation.chooser.subviews.compactMap { $0 as? NSTextField }.first)
+        #expect(label.lineBreakMode == .byTruncatingTail)
+        #expect(label.frame.width < label.intrinsicContentSize.width, "extra-long repo name must truncate with an ellipsis")
+
+        // Also check at minimum window width (where the linear chooser slot formula is non-cap).
+        frame.size.width = window.minSize.width
+        window.setFrame(frame, display: false)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        navigation.refit()
+        navigation.layoutSubtreeIfNeeded()
+        let narrowBack = navigation.back.frame
+        #expect(navigation.chooser.frame.maxX < narrowBack.minX)
+        showRepo("fdu")
+        #expect(navigation.back.frame == narrowBack)
+        #expect(navigation.chooser.frame.maxX < narrowBack.minX - 20)
+        let narrowGap = NSPoint(x: (navigation.chooser.frame.maxX + narrowBack.minX) / 2, y: navigation.bounds.midY)
+        #expect(nonDraggableSubviewsCovering(narrowGap).isEmpty)
+
+        await harness.closeAll()
+    }
+
     @Test func nativeTitleBarTracksTheCommittedPagesFontPreference() async throws {
         await runAppKitEventLoop()
         ignoreSIGPIPELikeTheApp()

@@ -9,6 +9,11 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     /// Compact maximum width for the unified right-aligned URL + arrow button so long URLs
     /// abbreviate cleanly while leaving generous draggable title-bar space in the center.
     static let maxURLButtonWidth: CGFloat = 260
+    /// Fixed maximum slot width reserved for the repository chooser before Back/Forward.
+    /// Keeping the slot width independent of the repository name's character count keeps
+    /// Back and Forward stationary across folders while long names truncate with an
+    /// ellipsis inside the slot and short names leave draggable title-bar space before Back.
+    static let maxChooserSlotWidth: CGFloat = 160
     /// Minimum text width required to keep the local origin visible with middle truncation
     /// before falling back to the path-only form at very narrow window widths.
     private static let originVisibleMinimumTextWidth: CGFloat = 150
@@ -122,8 +127,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
     override func layout() {
         super.layout()
-        let controlHeight: CGFloat = 22
-        let chooserHeight: CGFloat = 28
+        let controlHeight = TitleBarTitleView.hoverHeight
         // AppKit gives both title-bar accessories the full title-bar height.
         let controlY = bounds.midY - controlHeight / 2
         let metrics = horizontalMetrics(forWidth: bounds.width)
@@ -131,8 +135,13 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
         }
-        position(chooser, at: 0, y: bounds.midY - chooserHeight / 2, width: metrics.chooserWidth, height: chooserHeight)
-        let backX = metrics.chooserWidth + Self.controlGap
+        // Size the chooser view tightly to its visible title + chevron (clamped to the
+        // reserved slot) so empty space before Back stays outside `TitleBarTitleView`
+        // (`mouseDownCanMoveWindow == false`) and acts as draggable title bar.
+        let chooserWidth = chooser.preferredWidth(maxWidth: metrics.chooserSlotWidth)
+        position(chooser, at: 0, y: controlY, width: chooserWidth, height: controlHeight)
+        chooser.layoutSubtreeIfNeeded()
+        let backX = metrics.chooserSlotWidth + Self.controlGap
         let forwardX = backX + Self.arrowWidth + Self.controlGap
         position(back, at: backX, y: controlY, width: Self.arrowWidth, height: controlHeight)
         position(forward, at: forwardX, y: controlY, width: Self.arrowWidth, height: controlHeight)
@@ -270,7 +279,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     }
 
     private struct HorizontalMetrics {
-        let chooserWidth: CGFloat
+        let chooserSlotWidth: CGFloat
         let trailingFloor: CGFloat
         let availableForURL: CGFloat
     }
@@ -278,13 +287,13 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     private func horizontalMetrics(forWidth totalWidth: CGFloat) -> HorizontalMetrics {
         let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
         let trailingMinimumWidth = Self.copyWidth + Self.pairGap + urlMinimumWidth
-        let chooserWidth = max(0, min(
-            174, 126 + (totalWidth - 310) * 0.21,
-            totalWidth - 2 * Self.arrowWidth - 3 * Self.controlGap - trailingMinimumWidth))
-        let trailingFloor = chooserWidth + 2 * Self.arrowWidth + 3 * Self.controlGap
+        let chooserSlotWidth = floor(max(0, min(
+            Self.maxChooserSlotWidth, 126 + (totalWidth - 310) * 0.21,
+            totalWidth - 2 * Self.arrowWidth - 3 * Self.controlGap - trailingMinimumWidth)))
+        let trailingFloor = chooserSlotWidth + 2 * Self.arrowWidth + 3 * Self.controlGap
         let availableForURL = max(0, totalWidth - trailingFloor - Self.copyWidth - Self.pairGap)
         return HorizontalMetrics(
-            chooserWidth: chooserWidth, trailingFloor: trailingFloor, availableForURL: availableForURL)
+            chooserSlotWidth: chooserSlotWidth, trailingFloor: trailingFloor, availableForURL: availableForURL)
     }
 
     private func availableURLWidthForCurrentBounds() -> CGFloat {

@@ -19,6 +19,7 @@ struct SetupGuideView: View {
             Text("Watching for metab in:").font(SettingsTypography.small).foregroundStyle(.secondary)
             PathText(path: guide.binDirectory, font: SettingsTypography.bodyNSFont)
         }
+        .textSelection(.enabled)
     }
 }
 

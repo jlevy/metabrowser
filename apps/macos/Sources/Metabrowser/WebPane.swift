@@ -58,14 +58,14 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     private let page = NSView()
     private let back = WebPane.button(symbol: "chevron.backward", label: "Back")
     private let forward = WebPane.button(symbol: "chevron.forward", label: "Forward")
-    private let location = NSTextField(labelWithString: "")
+    private let location = NSTextField.selectableLabel()
     private let copyLink = WebPane.button(title: "Copy Link")
     private let openInBrowser = WebPane.button(title: "Open in Browser")
     private let errorOverlay = ErrorOverlayBackdropView()
     private let errorIcon = NSImageView()
-    private let errorTitle = NSTextField(wrappingLabelWithString: "")
-    private let errorSummary = NSTextField(wrappingLabelWithString: "")
-    private let errorLocation = NSTextField(labelWithString: "")
+    private let errorTitle = NSTextField.selectableWrappingLabel()
+    private let errorSummary = NSTextField.selectableWrappingLabel()
+    private let errorLocation = NSTextField.selectableLabel()
     private let reloadButton = NSButton(title: "Reload", target: nil, action: nil)
 
     init(isInspectable: Bool) {

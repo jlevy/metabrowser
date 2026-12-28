@@ -17,8 +17,9 @@ instructions.
    contents or a folder’s Overview receives most of the viewport.
 2. **Color has one meaning.** Status, file type, chart threshold, and selection colors
    come from tokens instead of local literals.
-3. **Text remains selectable.** Use real text and DOM structure for labels and data;
-   reserve canvas for charts.
+3. **Text remains selectable.** Use real text and DOM structure for labels and data in
+   the browser shell, and opt every informational view into selection in the native
+   macOS app; reserve canvas for charts.
 4. **Large content degrades gracefully.** Truncation, lazy mounting, virtualization, and
    background indexing must remain visible to the user.
    Size limits are claims about cost and must be measured, not assumed; see
@@ -6208,16 +6209,30 @@ has the WebKit and Chrome frame counts behind each part of this rule.
 ## Text Selection
 
 Text selection is content behavior.
-Informational text, including errors, logs, file contents, status explanations, and
-labels, must remain selectable for search and debugging.
+Informational text—including versions, paths, errors, logs, file contents, status
+explanations, and labels—must remain selectable for search, copying, and debugging.
 Disable selection only on controls whose primary behavior is clicking, dragging,
 toggling, or navigation.
-Never put `user-select: none` on a container whose descendants include content.
-Do not set `user-select: none` on a broad container because its children are mostly
-interactive. A control that shows or hides content is a disclosure toggle and takes the
-shared rule in
-[Disclosure Toggles Never Select Text](#disclosure-toggles-never-select-text).
-Pair every `user-select` with `-webkit-user-select`, which is the only one WebKit reads.
+
+- **Browser shell:** HTML text is selectable by default.
+  Never put `user-select: none` on a container whose descendants include content.
+  Do not set `user-select: none` on a broad container because its children are mostly
+  interactive. A control that shows or hides content is a disclosure toggle and takes the
+  shared rule in
+  [Disclosure Toggles Never Select Text](#disclosure-toggles-never-select-text).
+  Pair every `user-select` with `-webkit-user-select`, which is the only one WebKit
+  reads.
+- **Native macOS app:** SwiftUI `Text` and AppKit `NSTextField` labels default to
+  non-selectable, so every informational surface must opt in at the surface level rather
+  than relying on ad hoc per-label modifiers.
+  Apply `.textSelection(.enabled)` at the root of each SwiftUI informational pane or
+  status view, use `NSTextField.selectableLabel` or
+  `NSTextField.selectableWrappingLabel` for AppKit informational labels, and use
+  `PathText` for single-line middle-truncated paths
+  (`apps/macos/Sources/Metabrowser/PathText.swift`). Leave selection disabled only on
+  interactive controls whose primary behavior is clicking, dragging, toggling, or list
+  selection (buttons, toggles, disclosure toggles, title-bar controls, and list-row
+  pickers).
 
 ## Interface Copy
 
@@ -6312,6 +6327,46 @@ without freezing incidental wording throughout the codebase.
 - Modal dialogs label themselves, keep background content inert, contain focus, and
   restore focus on every close path.
 - Print views hide host chrome and retain the rendered document or source content.
+
+## Native macOS App
+
+The native AppKit and SwiftUI shell in `apps/macos/` shares the principles above and
+adds rules specific to macOS chrome and native views:
+
+- **Selectable informational text:** Every native surface that displays information to
+  the user—Settings panes, About, status and error views, Open URL prompts and examples,
+  and web-pane headers and error overlays—keeps its text selectable and copyable
+  ([Text Selection](#text-selection)).
+- **Anchored loading chrome and consistent status typography:** Full-window loading
+  states (`StartingView` in `apps/macos/Sources/Metabrowser/StatusView.swift`) anchor
+  the spinner, primary status line, and target path at a stable vertical position so
+  variable details (queue notices and clone progress) appear and wrap below without
+  shifting the header ([Regions Keep Their Boxes](#regions-keep-their-boxes)). Every
+  secondary status line beneath the headline uses one shared body font
+  (`SettingsTypography.body`) and one muted secondary ink rather than mixing `.callout`
+  sizes or alternating primary and secondary text colors.
+- **Title-bar drag space and fixed navigation slots:** `NavigationTitleBar` reserves a
+  fixed chooser slot bounded by `NavigationTitleBar.maxChooserSlotWidth` so the Back and
+  Forward arrows keep the same horizontal position regardless of repository name length.
+  Long repository names truncate with a tail ellipsis before the chooser chevron, while
+  `TitleBarTitleView` sizes its frame to its visible text and chevron
+  (`preferredWidth(maxWidth:)`) so empty space between a short name and Back stays
+  outside the non-draggable control and drags or zooms the window like the rest of the
+  title bar.
+- **External links:** Native SwiftUI links that open a URL in the default browser use
+  `ExternalLink` (`apps/macos/Sources/Metabrowser/ExternalLink.swift`, backed by
+  AppKit’s `ExternalLinkButton`) rather than a bare SwiftUI `Link`: system link color,
+  trailing `arrow.up.right` icon, hover underline, native pointing-hand cursor,
+  destination URL tooltip, and link accessibility so every click activates navigation
+  cleanly inside selectable panes.
+- **About and Settings:** About reports both the native macOS app version and, when a
+  verified CLI backend is connected, the `metab` CLI version
+  (`AppIdentity.aboutCLIVersionLine`), leaving exact executable paths to Settings.
+  About’s connected CLI line and credit lines match AppKit’s standard About version-line
+  font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
+  lines share one type size and color.
+  Settings panes use the two plain-text sizes in `SettingsTypography`, keep one vertical
+  scroller per pane, and leave window sizing to AppKit.
 
 ## Review Checklist
 

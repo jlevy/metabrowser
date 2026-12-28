@@ -76,7 +76,7 @@ Both are named Metabrowser:
 | Bundle | `build/dev/Metabrowser.app` | `build/release/Metabrowser.app` |
 | Bundle identifier | `io.github.jlevy.metabrowser.dev` | `io.github.jlevy.metabrowser` |
 | Icon | `Resources/AppIcon-Dev.icns`, the canary icon with a gold rim | `Resources/AppIcon.icns`, the published icon |
-| About box | “Version VERSION-dev (BUILD · COMMIT)” | “Version VERSION (BUILD · COMMIT)” |
+| About box | “Version VERSION-dev (BUILD · COMMIT)” (plus `metab CLI v…` when connected) | “Version VERSION (BUILD · COMMIT)” (plus `metab CLI v…` when connected) |
 | Server logs | `~/Library/Logs/Metabrowser/` | the same folder |
 | App data (the saved session) | `~/Library/Application Support/Metabrowser/` | the same folder |
 | Settings | user defaults `io.github.jlevy.metabrowser.dev` | the same, for `io.github.jlevy.metabrowser` |
@@ -696,6 +696,9 @@ it strictly (`webkit-gate/tsconfig.json`, and `probe.js` under the root
 The app follows tbd’s language-neutral guidelines (tbd has no Swift guideline): general
 coding and comment rules, error handling, testing and TDD, filesystem rules, release
 engineering, supply-chain hardening, and backward compatibility.
+For native UI rules (selectable informational text, anchored loading chrome, title-bar
+drag space, and Settings typography), follow
+[Native macOS App](../../docs/design-system.md#native-macos-app).
 Decision logic lives in `ShellCore` with tests, and the app target only connects it to
 AppKit and WebKit. What is left as it is, on purpose:
 
