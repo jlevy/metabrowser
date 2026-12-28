@@ -5,7 +5,7 @@ title: "Design system: icon catalog, shared view header, and visual consistency"
 kind: epic
 status: in_progress
 priority: 2
-version: 84
+version: 85
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/489
@@ -188,10 +188,11 @@ child_order_hints:
   - is-01maynjcjwnqjspmv6fqe0p9yp
   - is-01maypdcn1f6zqcabpsa2raft8
   - is-01mayphkqet5trrq755z1vke4f
+  - is-01mayq82k07zzs2h374hwpxs8e
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:43.967Z
-updated_at: 2026-12-28T16:08:12.269Z
+updated_at: 2026-12-28T16:20:28.352Z
 started_at: 2026-12-02T22:43:23.219Z
 extensions:
   linear:
