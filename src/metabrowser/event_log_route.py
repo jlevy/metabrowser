@@ -43,7 +43,6 @@ the page saw of a failure the server's records name, so they are listed apart, u
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import math
 import os
@@ -59,7 +58,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from metabrowser import event_log, network_cause
+from metabrowser import event_log, http_caching, network_cause
 from metabrowser.event_log_reports import api_event_log_client
 
 DEFAULT_LIMIT: Final = 100
@@ -949,11 +948,9 @@ def _live_view_idle_etag(
         except OSError:
             return None
         stat_sig = f"{chosen}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}"
-    digest = hashlib.blake2b(
-        f"{view}|{stat_sig}|{urlencode(sorted(params.items()))}".encode(),
-        digest_size=16,
-    ).hexdigest()
-    return f'W/"{digest}"'
+    return http_caching.build_scoped_etag(
+        f"event-log-view:{view}|{stat_sig}|{urlencode(sorted(params.items()))}"
+    )
 
 
 async def _api_event_log_view(request: Request, view: LiveViewName) -> Response:
@@ -970,11 +967,8 @@ async def _api_event_log_view(request: Request, view: LiveViewName) -> Response:
         )
     params = dict(request.query_params)
     etag = await asyncio.to_thread(_live_view_idle_etag, view, params, directory=directory)
-    if etag is not None and request.headers.get("if-none-match") == etag:
-        return Response(
-            status_code=304,
-            headers={"ETag": etag, "Cache-Control": "no-cache"},
-        )
+    if etag is not None and http_caching.matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=http_caching.etag_headers(etag))
     status, answer = await asyncio.to_thread(
         read_live_view,
         view,
@@ -982,7 +976,7 @@ async def _api_event_log_view(request: Request, view: LiveViewName) -> Response:
         state=state,
         directory=directory,
     )
-    headers = {"ETag": etag, "Cache-Control": "no-cache"} if status == 200 and etag else None
+    headers = http_caching.etag_headers(etag) if status == 200 and etag else None
     return JSONResponse(answer, status_code=status, headers=headers)
 
 

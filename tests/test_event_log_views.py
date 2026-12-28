@@ -1175,7 +1175,7 @@ def test_graphql_batch_rows_avoid_triple_payload_amplification_and_live_view_sup
             first = client.get(f"/api/event-log/view/timeline?file={seg}")
             assert first.status_code == 200
             etag = first.headers.get("etag")
-            assert etag and etag.startswith('W/"')
+            assert etag and etag.startswith('"') and etag.endswith('"')
             second = client.get(
                 f"/api/event-log/view/timeline?file={seg}",
                 headers={"If-None-Match": etag},
