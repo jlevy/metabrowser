@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import subprocess
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
+import yaml
+from click.testing import CliRunner
 
 from devtools.release_plan import (
     MANIFEST_NAME,
@@ -20,6 +24,7 @@ from devtools.release_plan import (
     write_evidence,
     write_manifest,
 )
+from metabrowser.cli.app import create_cli
 from tests.required_tools import require_git
 
 
@@ -192,3 +197,62 @@ def test_pypi_state_classifies_absent_matches_and_conflict(tmp_path: Path) -> No
     }
     state_conflict, _ = classify_pypi_state(manifest, fetch_release=lambda _p, _v: conflict_remote)
     assert state_conflict == "conflict"
+
+
+def _extract_workflow_cli_invocations(workflow_path: Path) -> list[list[str]]:
+    """Extract argv lists passed to ``metab`` / ``metabrowser@...`` in release smoke steps."""
+
+    data = cast("dict[str, Any]", yaml.safe_load(workflow_path.read_text(encoding="utf-8")))
+    invocations: list[list[str]] = []
+    # Match both actual `uv ... tool run ... metab <args>` / `"metabrowser@$RELEASE_VERSION" <args>`
+    # shell invocations (joined across `\` continuations) and `--probe "..."` arguments.
+    probe_re = re.compile(r'--probe\s+"([^"]+)"')
+    cli_token_re = re.compile(r"^(?:metab|metabrowser@.*)$")
+    for job in cast("dict[str, dict[str, Any]]", data.get("jobs", {})).values():
+        for step in cast("list[dict[str, Any]]", job.get("steps", [])):
+            run_script = step.get("run")
+            if not isinstance(run_script, str):
+                continue
+            joined = re.sub(r"\\\n\s*", " ", run_script)
+            candidates: list[str] = []
+            for probe in probe_re.findall(joined):
+                candidates.append(probe)
+            for line in joined.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("#") or "tool run" not in stripped:
+                    continue
+                for segment in stripped.split("&&"):
+                    candidates.append(segment.strip().removesuffix("; then"))
+            for cmd in candidates:
+                tokens = shlex.split(cmd)
+                for idx, token in enumerate(tokens):
+                    if cli_token_re.match(token) and idx > 0 and "tool" in tokens[:idx]:
+                        argv = tokens[idx + 1 :]
+                        if argv:
+                            invocations.append(argv)
+                        break
+    return invocations
+
+
+def test_release_workflow_smoke_probes_parse_against_current_cli() -> None:
+    """Every CLI probe in ``publish.yml`` and ``release-rehearsal.yml`` must parse against
+    the current Click CLI so a CLI redesign cannot silently break post-publish verification.
+    """
+
+    repo_root = Path(__file__).resolve().parents[1]
+    cli: Any = create_cli()
+    runner = CliRunner()
+    for relative in (
+        ".github/workflows/publish.yml",
+        ".github/workflows/release-rehearsal.yml",
+    ):
+        invocations = _extract_workflow_cli_invocations(repo_root / relative)
+        assert len(invocations) >= 4, f"expected smoke + evidence probes in {relative}"
+        for argv in invocations:
+            probe_argv = argv if "--help" in argv else [*argv, "--help"]
+            result = runner.invoke(cli, probe_argv)
+            assert result.exit_code == 0, f"{relative} probe {argv!r} failed: {result.output}"
+
+    # Confirm the parser check catches removed pre-redesign root flags such as `--doctor`.
+    bad = runner.invoke(cli, ["--doctor", "--help"])
+    assert bad.exit_code != 0 and "--doctor" in bad.output

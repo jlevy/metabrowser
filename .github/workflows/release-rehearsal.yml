@@ -83,7 +83,7 @@ jobs:
         run: |
           wheel="$(ls dist/*.whl)"
           uv --config-file uv.toml tool run --isolated --from "$wheel" metab --help
-          uv --config-file uv.toml tool run --isolated --from "$wheel" metab --doctor
+          uv --config-file uv.toml tool run --isolated --from "$wheel" metab doctor
 
       - name: Write separate release evidence record
         run: |
@@ -93,7 +93,7 @@ jobs:
             --mode rehearsal \
             --pypi-state not-applicable \
             --probe "uv tool run --isolated --from dist/*.whl metab --help" \
-            --probe "uv tool run --isolated --from dist/*.whl metab --doctor"
+            --probe "uv tool run --isolated --from dist/*.whl metab doctor"
 
       - name: Upload rehearsal evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
