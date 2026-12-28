@@ -69,17 +69,17 @@
 /* Anchor the split button to the title's last line's x-height centerline via a title-font
    zero-width strut and `vertical-align: middle`, matching `.view-header-title-group` across
    Clean and System fonts with no hardcoded line-height pixel arithmetic. */
-:where(.github-pull-title-row) > .view-header-end {
+.github-pull-title-row > .view-header-end {
   display: inline-block;
   block-size: auto;
   font-size: var(--page-title-font-size);
   line-height: var(--page-title-line-height);
   white-space: nowrap;
 }
-:where(.github-pull-title-row) > .view-header-end::before {
+.github-pull-title-row > .view-header-end::before {
   content: "\200b";
 }
-:where(.github-pull-title-row) > .view-header-end > .counterpart {
+.github-pull-title-row > .view-header-end > .counterpart {
   vertical-align: middle;
   font-size: var(--body-font-size);
   line-height: normal;

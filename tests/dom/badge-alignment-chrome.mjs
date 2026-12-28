@@ -111,7 +111,7 @@ const HTML = `<!doctype html>
     <button type="button" class="menu-item" id="ctrl-menu-item" style="width: auto;"><span class="menu-item-icon">${DOC_MARK}</span><span class="menu-item-label">Copy Link</span></button>
     <button type="button" class="summary-toggle" id="ctrl-sum-toggle" style="display: inline-flex; align-items: center; gap: 6px;"><span>8 files changed</span><span class="summary-toggle-chevron">${CHEVRON}</span></button>
     <button type="button" class="section-disclosure-trigger" id="ctrl-sec-disc">Details</button>
-    <button type="button" class="fold-expander" id="ctrl-fold" style="width: 240px;">Show 12 lines</button>
+    <button type="button" class="fold-expander" id="ctrl-fold" style="width: 240px;"><span>Show 12 lines</span></button>
     <kbd class="kbd" id="ctrl-kbd">Enter</kbd>
   </div>
   <div class="menu git-ref-menu" id="ref-menu-sample" style="position: static;">
@@ -343,7 +343,7 @@ const PROBE = `(() => {
       menuItem: boxMetrics("ctrl-menu-item", ".menu-item-label"),
       sumToggle: boxMetrics("ctrl-sum-toggle", "span"),
       secDisc: boxMetrics("ctrl-sec-disc"),
-      fold: boxMetrics("ctrl-fold"),
+      fold: boxMetrics("ctrl-fold", "span"),
       kbd: boxMetrics("ctrl-kbd"),
       tableRef: boxMetrics("ctrl-table-ref"),
       livePill: boxMetrics("live-pill"),

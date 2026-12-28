@@ -2437,7 +2437,9 @@ summary {
    chevron's size and weight, muted at rest and in the text's ink under the pointer or
    the focus ring, and it swaps at once: only the group a fold opens travels. */
 .fold-expander {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   box-sizing: border-box;
   width: 100%;
   min-height: var(--ui-row-height);
@@ -2449,18 +2451,17 @@ summary {
   color: var(--muted);
   font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
-  line-height: calc(var(--ui-row-height) - 2px);
-  align-content: center;
-  text-box: var(--text-box-trim);
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
 }
+.fold-expander > span {
+  text-box: var(--text-box-trim);
+}
 .fold-expander::before {
-  display: inline-block;
+  flex: none;
   width: var(--toggle-chevron-size);
   height: var(--toggle-chevron-size);
-  margin-inline-end: 6px;
-  vertical-align: middle;
   background-color: currentcolor;
   content: "";
   mask:
@@ -4680,14 +4681,14 @@ a.tab-btn {
   font: inherit;
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-medium);
-  line-height: calc(var(--chip-height) - 2 * var(--chip-border));
+  line-height: 1.5;
   align-content: center;
   text-box: var(--text-box-trim);
   color: var(--muted);
   background: var(--viz-surface);
   border: var(--chip-border) solid var(--viz-border);
   border-radius: var(--radius-pill);
-  padding: 0 9px;
+  padding: var(--chip-padding-y) 9px;
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
   user-select: var(--toggle-user-select);
@@ -5449,8 +5450,6 @@ a.tab-btn {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-block: 3px;
-  text-box: var(--text-box-trim);
 }
 /* By age, a section's name takes its band's age ink
    (docs/project/architecture/arch-interface-files.md, "Grouping the Files Tree"):
@@ -5607,6 +5606,14 @@ a.tab-btn {
 }
 .view-header-icon.file-identity-icon svg {
   display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
+}
+.view-header-icon.file-identity-icon > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 1em;
   height: 1em;
   vertical-align: middle;
