@@ -39,3 +39,21 @@ struct PathText: NSViewRepresentable {
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 }
+
+extension NSTextField {
+    /// Single-line informational AppKit label that stays mouse-selectable for copying
+    /// (`docs/design-system.md`, "Text Selection").
+    static func selectableLabel(_ string: String = "") -> NSTextField {
+        let field = NSTextField(labelWithString: string)
+        field.isSelectable = true
+        return field
+    }
+
+    /// Wrapping informational AppKit label that stays mouse-selectable for copying
+    /// (`docs/design-system.md`, "Text Selection").
+    static func selectableWrappingLabel(_ string: String = "") -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: string)
+        field.isSelectable = true
+        return field
+    }
+}

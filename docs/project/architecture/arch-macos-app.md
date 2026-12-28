@@ -585,13 +585,14 @@ Applications.
   `PathText` keeps path values on one line with middle truncation while retaining the
   full displayed value for native selection, copying, help tags, and accessibility.
   It uses `DoctorRun.display` for invisible characters.
-  Settings… shows the tab it showed last; Help > Check Setup… and a status view’s Setup…
-  open their corresponding tabs.
-  The Plugins pane runs `metab plugins list --json` (`PluginInventory`) when it first
-  shows a runtime and on Refresh, and keeps the answer while other tabs show
-  (`PluginListModel`). `SettingsWindowTests` opens the window, presses its tabs through
-  accessibility, checks actual frame and scroll behavior, and copies full paths and part
-  of the setup report.
+  All informational text across Settings, status views, and dialogs remains selectable
+  ([Native macOS App](../../design-system.md#native-macos-app)). Settings… shows the tab
+  it showed last; Help > Check Setup… and a status view’s Setup… open their
+  corresponding tabs. The Plugins pane runs `metab plugins list --json`
+  (`PluginInventory`) when it first shows a runtime and on Refresh, and keeps the answer
+  while other tabs show (`PluginListModel`). `SettingsWindowTests` opens the window,
+  presses its tabs through accessibility, checks actual frame and scroll behavior, and
+  copies full paths and part of the setup report.
 - **Navigation.** `NavigationPolicy` keeps the server’s origin in the window.
   A clicked link to another `http`, `https`, or `mailto` URL opens in the default
   browser; the same URL reached by script, redirect, or history is cancelled, and so are
@@ -942,10 +943,15 @@ mark in a trailing one (`TitleBarMarkController`).
 - **The folder chooser.** The title is a pop-up control (`TitleBarTitleView`): an
   always-shown `chevron.down` after it, and on hover the system’s fill for a control
   under the pointer, resolved as the mark’s is.
-  Only that surface is the control: the title bar above and below it keeps its own drag
-  and double-click. Like the mark, the control takes the press that makes its window key,
-  since neither is a window-drag region, and that press opens or drags as in a key
-  window. A click opens `FolderChooserMenu` under it, and a press that moves
+  Only that surface is the control: `NavigationTitleBar` reserves a fixed chooser slot
+  bounded by `NavigationTitleBar.maxChooserSlotWidth` so Back and Forward stay at one
+  horizontal position while long titles truncate with a tail ellipsis, and sizes
+  `TitleBarTitleView` to its visible text and chevron (`preferredWidth(maxWidth:)`) so
+  the space between a short title and Back—as well as the strips above and below the
+  control—keeps the title bar’s own drag and double-click.
+  Like the mark, the control takes the press that makes its window key, since neither is
+  a window-drag region, and that press opens or drags as in a key window.
+  A click opens `FolderChooserMenu` under it, and a press that moves
   `TitleBarPressInteraction.dragDistance` drags the window instead; VoiceOver reads a
   pop-up button whose Press and Show Menu open the chooser.
   `FolderChooser` decides the rows (the open folders in the order they opened, then the

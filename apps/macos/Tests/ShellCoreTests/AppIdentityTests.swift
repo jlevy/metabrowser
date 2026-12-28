@@ -130,4 +130,17 @@ import Testing
         #expect(fallback.path(percentEncoded: false) == URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
             .appending(path: ".cache/metabrowser", directoryHint: .isDirectory).path(percentEncoded: false))
     }
+
+    @Test func aboutCLIVersionLineFormatsConnectedVersionsAndOmitsEmptyOnes() {
+        #expect(AppIdentity.aboutCLIVersionLine(metabVersion: "0.19.0") == "metab CLI v0.19.0")
+        #expect(
+            AppIdentity.aboutCLIVersionLine(metabVersion: "0.19.0.dev171+8b86f7e")
+                == "metab CLI v0.19.0.dev171+8b86f7e")
+        #expect(AppIdentity.aboutCLIVersionLine(metabVersion: " v0.19.1 ") == "metab CLI v0.19.1")
+        #expect(AppIdentity.aboutCLIVersionLine(metabVersion: "V0.19.1") == "metab CLI v0.19.1")
+        #expect(AppIdentity.aboutCLIVersionLine(metabVersion: nil) == nil)
+        #expect(AppIdentity.aboutCLIVersionLine(metabVersion: "") == nil)
+        #expect(AppIdentity.aboutCLIVersionLine(metabVersion: "   ") == nil)
+        #expect(AppIdentity.aboutCLIVersionLine(metabVersion: "v") == nil)
+    }
 }

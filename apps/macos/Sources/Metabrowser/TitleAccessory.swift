@@ -68,7 +68,7 @@ final class TitleBarTitleView: NSView {
     private static let chevronTrailing: CGFloat = textInset
     /// The hover surface's height and corners, a toolbar button's on macOS 26.5 in a
     /// title bar of `frame.height` 28.
-    private static let hoverHeight: CGFloat = 22
+    static let hoverHeight: CGFloat = 22
     private static let hoverCornerRadius: CGFloat = 6
 
     private static let systemTitleFont = NSFont.titleBarFont(ofSize: 0)
@@ -79,6 +79,7 @@ final class TitleBarTitleView: NSView {
         didSet {
             guard usesSystemFont != oldValue else { return }
             updateWidth()
+            if !sizesToTitle { superview?.needsLayout = true }
             needsLayout = true
         }
     }
@@ -121,6 +122,7 @@ final class TitleBarTitleView: NSView {
             chevron.isHidden = chooser == nil
             setAccessibilityRole(chooser == nil ? .staticText : .popUpButton)
             updateWidth()
+            if !sizesToTitle { superview?.needsLayout = true }
             needsLayout = true
         }
     }
@@ -174,6 +176,7 @@ final class TitleBarTitleView: NSView {
                     return true
                 }])
         updateWidth()
+        if !sizesToTitle { superview?.needsLayout = true }
         needsLayout = true
     }
 
@@ -263,6 +266,17 @@ final class TitleBarTitleView: NSView {
         var rect = NSRect(x: 0, y: ((bounds.height - Self.hoverHeight) / 2).rounded(), width: width, height: Self.hoverHeight)
         if isRightToLeft { rect.origin.x = bounds.width - rect.maxX }
         return rect
+    }
+
+    /// The width of the visible interactive surface (title + chevron), capped at `maxWidth`.
+    /// `NavigationTitleBar` sizes `chooser` to this width rather than the full reserved slot
+    /// so empty space between a short repository name and the Back arrow stays outside this
+    /// non-draggable control (`mouseDownCanMoveWindow == false`) and drags the window.
+    func preferredWidth(maxWidth: CGFloat) -> CGFloat {
+        guard maxWidth > 0 else { return 0 }
+        let ideal = Self.textInset + ceil(measure(title?.text ?? "").width) + chevronRoom
+        let minimum = min(maxWidth, Self.textInset + chevronRoom)
+        return min(maxWidth, ceil(max(minimum, min(ideal, maxWidth))))
     }
 
     /// As wide as the title and its chevron, but never into the trailing accessories or
@@ -365,6 +379,7 @@ final class TitleBarTitleView: NSView {
         }
         center.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
         updateWidth()
+        if !sizesToTitle { superview?.needsLayout = true }
         needsLayout = true
     }
 
