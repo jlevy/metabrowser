@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
+const { refHelpers } = require("./sdk-ref-fixture.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const healthStatusFile = path.join(repoRoot, "src/metabrowser/static/health-status.js");
@@ -544,8 +545,8 @@ function stepScaleActivityBars(api) {
   const headerTickCfg = {
     maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.headerMaxDiscreteTicks,
     trackHeightPx: api.ACTIVITY_METER_CONFIG.headerTrackHeightPx,
-    brickHeightPx: api.ACTIVITY_METER_CONFIG.brickHeightPx,
-    gapPx: api.ACTIVITY_METER_CONFIG.tickGapPx,
+    brickHeightPx: api.ACTIVITY_METER_CONFIG.headerBrickHeightPx,
+    gapPx: api.ACTIVITY_METER_CONFIG.headerTickGapPx,
   };
   const popoverTickCfg = {
     maxDiscreteTicks: api.ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks,
@@ -587,8 +588,43 @@ function stepScaleActivityBars(api) {
       },
     ]),
   );
+  // Chronological arrival stacking in the live bar (bottom -> top) with exact count
+  // preservation across arrival steps and saturation compression, plus monotonic
+  // high-water-mark popover capacity stepping.
+  const arrivalSeq = [];
+  let liveOrder = [];
+  for (const bucket of [
+    [1, 0, 0, 0, 0, 0], // +1 api
+    [1, 0, 0, 2, 0, 0], // +2 local on top
+    [1, 1, 0, 2, 0, 0], // +1 git_sync on top
+    [2, 1, 0, 2, 0, 0], // +1 api on top
+    [2, 1, 1, 2, 0, 0], // +1 error on top
+    [8, 4, 2, 6, 0, 0], // saturated burst -> 12 bricks preserving earliest arrivals
+    [0, 0, 0, 0, 0, 0], // idle reset
+  ]) {
+    const bar = api.scaleActivityBars([bucket], 1)[0];
+    const plan = api.planActivityBarTicks(bar, popoverTickCfg);
+    liveOrder = api.reconcileLiveBrickOrder(liveOrder, plan);
+    arrivalSeq.push([...liveOrder]);
+  }
+  const capacitySteps = [];
+  let capNow = api.ACTIVITY_METER_CONFIG.popoverMaxDiscreteTicks;
+  for (const peak of [4, 12, 13, 8, 17, 22, 5, 60]) {
+    capNow = api.computePopoverStackCapacity(capNow, peak);
+    capacitySteps.push({ peak, cap: capNow });
+  }
+  // C1: Filtering a pure-remote bucket carrying bytes to ["local"] must stay idle (never
+  // synthesize a phantom local brick), while a genuine byte-only bucket stays local.
+  const remoteOnlyWithBytes = api.scaleActivityBars([[5, 0, 0, 0, 10240, 256]], 1)[0];
+  const byteOnlyLocal = api.scaleActivityBars([[0, 0, 0, 0, 4096, 0]], 1)[0];
+  const filterRegression = {
+    remoteFilteredToLocal: api.filterActivityBar(remoteOnlyWithBytes, ["local"]).kind,
+    byteOnlyFilteredToLocal: api.filterActivityBar(byteOnlyLocal, ["local"]).kind,
+    byteOnlyFilteredToRemote: api.filterActivityBar(byteOnlyLocal, ["api", "git_sync"]).kind,
+  };
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
+    filterRegression,
     barSliceMode: api.ACTIVITY_METER_CONFIG.barSliceMode,
     resolvedSliceModes: {
       defaultMode: api.resolveActivityBarSliceMode(null),
@@ -606,6 +642,8 @@ function stepScaleActivityBars(api) {
       shares: { ...bar.shares },
     })),
     tickPlans,
+    liveArrivalSequence: arrivalSeq,
+    popoverCapacitySteps: capacitySteps,
     onlineSummary: api.formatActivitySummary(sample, { offline: false }),
     offlineSummary: api.formatActivitySummary([[0, 0, 0, 4, 0, 12288]], { offline: true }),
     liveTip: api.formatActivityBarTooltip(headerBars.at(-3), { isLive: true }),
@@ -1095,11 +1133,15 @@ async function stepMountedControl() {
   const menuEvents = [];
   const minibrowserEvents = [];
   let pluginLoads = 0;
-  let boundFilterHandlers = null;
 
+  const sdkHelpers = refHelpers(doc);
+  const drawnFilterSpecs = new Map();
+  let offlineFilterHandlers = null;
+  let legendFilterHandlers = null;
   const mockWindow = {
     innerWidth: 1024,
     innerHeight: 768,
+    devicePixelRatio: 2,
     addEventListener() {},
     removeEventListener() {},
     METABROWSER_REPOSITORY_CONTEXT: {
@@ -1124,6 +1166,7 @@ async function stepMountedControl() {
       },
     },
     metabrowser: {
+      latencyClass: sdkHelpers.latencyClass,
       ownDelegate(el) {
         el.dataset.mbOwner = "";
       },
@@ -1151,12 +1194,27 @@ async function stepMountedControl() {
       filterControls: {
         keepFocus: () => () => {},
         toggleHtml(spec) {
+          drawnFilterSpecs.set(spec.key, spec);
           return `<button class="chip chip-toggle" data-chip-key="${spec.key}" data-pressed="${spec.pressed}">${spec.label}</button>`;
         },
+        groupHtml(spec) {
+          drawnFilterSpecs.set(spec.key, spec);
+          return `<span class="chip-group" data-chip-group="${spec.key}">${spec.options.map((o) => o.label).join(",")}</span>`;
+        },
         bind(_root, handlers) {
-          boundFilterHandlers = handlers;
+          if (handlers.onToggle) {
+            offlineFilterHandlers = handlers;
+          }
+          if (handlers.onChange) {
+            legendFilterHandlers = handlers;
+          }
           return () => {
-            boundFilterHandlers = null;
+            if (offlineFilterHandlers === handlers) {
+              offlineFilterHandlers = null;
+            }
+            if (legendFilterHandlers === handlers) {
+              legendFilterHandlers = null;
+            }
           };
         },
       },
@@ -1341,6 +1399,8 @@ async function stepMountedControl() {
     headerHistoryCount: button.querySelectorAll(".nav-network-tape .nav-network-bar").length,
     headerLiveCount: button.querySelectorAll(".nav-network-bar-live").length,
     headerDividerCount: button.querySelectorAll(".nav-network-meter-divider").length,
+    headerConveyorActiveOnLocalOnly: controller.conveyor.sample().active,
+    headerConveyorPhaseOnLocalOnly: controller.conveyor.sample().phase,
     headerTrailingBarKinds: button
       .querySelectorAll(".nav-network-tape .nav-network-bar")
       .slice(-2)
@@ -1373,19 +1433,36 @@ async function stepMountedControl() {
 
   // Capture online popover header grouping + legend + wide bar tip before toggling offline.
   const statusGroup = panel.querySelector(".network-status-status-group");
+  const headerEl = panel.querySelector(".network-status-header");
   const headerTopChildren = panel
     .querySelector(".network-status-header-top")
     .children.map((el) => el.className);
   const statusGroupChildren = statusGroup ? statusGroup.children.map((el) => el.className) : [];
+  const meterTrafficSpecOnline = drawnFilterSpecs.get("meter-traffic");
+  const errorLegendEl = panel.querySelector('[data-legend="error"]');
   const legendOnline = {
     offlineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
-    legendKeys: panel
-      .querySelectorAll(".network-status-legend-item")
-      .map((el) => el.dataset.legend),
-    legendLabels: panel.querySelectorAll(".network-status-legend-item").map((el) => el.textContent),
-    legendTips: panel
-      .querySelectorAll(".network-status-legend-item")
-      .map((el) => el.dataset.tipText),
+    legendKeys: [
+      ...(meterTrafficSpecOnline?.options ?? []).map((o) => o.value),
+      errorLegendEl?.dataset.legend,
+    ],
+    legendLabels: [
+      ...(meterTrafficSpecOnline?.options ?? []).map((o) => o.label),
+      errorLegendEl?.textContent,
+    ],
+    legendTips: [
+      ...(meterTrafficSpecOnline?.options ?? []).map((o) => o.tip),
+      errorLegendEl?.dataset.tipText,
+    ],
+    legendToggleStates: (meterTrafficSpecOnline?.options ?? []).map((o) => [
+      o.value,
+      String((meterTrafficSpecOnline?.value ?? []).includes(o.value)),
+    ]),
+    legendAboveMeter:
+      headerEl.children.indexOf(panel.querySelector(".network-status-meter-legend")) <
+      headerEl.children.indexOf(panel.querySelector(".network-status-meter-row")),
+    inflightInHeaderTop:
+      panel.querySelector(".network-status-header-top .network-status-inflight") !== null,
     inflightInLegend:
       panel.querySelector(".network-status-meter-legend .network-status-inflight") !== null,
     inflightInMeterRow:
@@ -1413,20 +1490,8 @@ async function stepMountedControl() {
     ).length,
     wideLiveTip: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")?.dataset
       .tipText,
-    wideLiveSegments: {
-      local: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local",
-      )?.dataset.active,
-      gitSync: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-git-sync",
-      )?.dataset.active,
-      api: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-api",
-      )?.dataset.active,
-      error: panel.querySelector(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error",
-      )?.dataset.active,
-    },
+    wideLiveOrderMode: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
+      ?.dataset.order,
     wideLiveTickMode: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
       ?.dataset.ticks,
     wideLiveOverflow: panel.querySelector(".network-status-meter-wide .nav-network-bar-live")
@@ -1436,18 +1501,21 @@ async function stepMountedControl() {
       ?.style.getPropertyValue("--meter-bar-width"),
     wideLiveTickCounts: {
       local: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-local .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-local",
       ).length,
       gitSync: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-git-sync .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-git-sync",
       ).length,
       api: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-api .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-api",
       ).length,
       error: panel.querySelectorAll(
-        ".network-status-meter-wide .nav-network-bar-live .nav-network-seg-error .nav-network-tick",
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-error",
       ).length,
     },
+    wideLiveOrder: panel
+      .querySelectorAll(".network-status-meter-wide .nav-network-bar-live .nav-network-tick")
+      .map((el) => el.dataset.cat ?? null),
     badgeHasClonedCloud:
       panel.querySelector(".network-status-badge .nav-network-icon svg") !== null,
     badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
@@ -1456,11 +1524,52 @@ async function stepMountedControl() {
       .map((el) => el.textContent),
   };
 
-  // Switch to GitHub API tab and verify summary rendered.
+  // Enabling Local in the unified top chooser immediately reveals Local bricks on the chart
+  // and updates rolling summary counts + Event Log categories together.
+  legendFilterHandlers?.onChange("meter-traffic", "local");
+  await settle();
+  const meterTrafficSpecLocalOn = drawnFilterSpecs.get("meter-traffic");
+  const legendAfterEnableLocal = {
+    localPressed: String((meterTrafficSpecLocalOn?.value ?? []).includes("local")),
+    summary: panel.querySelector(".network-status-legend-summary")?.textContent,
+    wideLiveTickCounts: {
+      local: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-local",
+      ).length,
+      gitSync: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-git-sync",
+      ).length,
+      api: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-api",
+      ).length,
+      error: panel.querySelectorAll(
+        ".network-status-meter-wide .nav-network-bar-live .nav-network-tick-error",
+      ).length,
+    },
+    wideLiveOrder: panel
+      .querySelectorAll(".network-status-meter-wide .nav-network-bar-live .nav-network-tick")
+      .map((el) => el.dataset.cat ?? null),
+  };
+  legendFilterHandlers?.onChange("meter-traffic", "local");
+  await settle();
+
+  // Switch to GitHub API tab and verify summary rendered with latency color classes.
   const ghTab = panel.querySelectorAll(".tab-btn").find((b) => b.dataset.healthTab === "github");
   ghTab.click();
   await settle();
   const githubSummaryText = panel.querySelector(".network-status-github").textContent;
+  const githubLatencyClasses = {
+    statValues: panel
+      .querySelectorAll(".network-status-github .network-status-gh-value")
+      .map((el) => [...el.classes].find((c) => c.startsWith("latency-")) ?? null)
+      .filter(Boolean),
+    laneMedians: panel
+      .querySelectorAll(".network-status-github tbody tr")
+      .map(
+        (tr) =>
+          [...(tr.children.at(-1)?.classes ?? [])].find((c) => c.startsWith("latency-")) ?? null,
+      ),
+  };
 
   // Switch to Timeline tab.
   const timelineTab = panel
@@ -1472,7 +1581,7 @@ async function stepMountedControl() {
   // Toggle Work offline via filterControls handler and inspect offline visual shift.
   liveNowMs += 2000;
   const refreshesBeforeOffline = minibrowserEvents.filter((e) => e.action === "refresh").length;
-  boundFilterHandlers.onToggle("work-offline", true);
+  offlineFilterHandlers.onToggle("work-offline", true);
   await settle();
   const refreshesAfterOffline = minibrowserEvents.filter((e) => e.action === "refresh").length;
 
@@ -1495,16 +1604,21 @@ async function stepMountedControl() {
   await settle();
   const refreshesAfterReopen = minibrowserEvents.filter((e) => e.action === "refresh").length;
 
+  const meterTrafficSpecOffline = drawnFilterSpecs.get("meter-traffic");
+  const apiOptOffline = (meterTrafficSpecOffline?.options ?? []).find((o) => o.value === "api");
+  const gitSyncOptOffline = (meterTrafficSpecOffline?.options ?? []).find(
+    (o) => o.value === "git_sync",
+  );
   const legendOffline = {
     headerMeterOffline: button.querySelector(".nav-network-meter")?.dataset.offline,
     buttonManualOffline: button.dataset.manualOffline,
     badgeManualOffline: panel.querySelector(".network-status-badge")?.dataset.manualOffline,
     badgeLabel: panel.querySelector(".network-status-badge-text")?.textContent,
     legendOfflineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
-    apiPaused: panel.querySelector('[data-legend="api"]')?.dataset.paused,
-    gitSyncPaused: panel.querySelector('[data-legend="git_sync"]')?.dataset.paused,
-    apiTip: panel.querySelector('[data-legend="api"]')?.dataset.tipText,
-    gitSyncTip: panel.querySelector('[data-legend="git_sync"]')?.dataset.tipText,
+    apiPaused: String(Boolean(apiOptOffline?.tip?.includes("paused while offline"))),
+    gitSyncPaused: String(Boolean(gitSyncOptOffline?.tip?.includes("paused while offline"))),
+    apiTip: apiOptOffline?.tip,
+    gitSyncTip: gitSyncOptOffline?.tip,
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
@@ -1545,11 +1659,13 @@ async function stepMountedControl() {
       statusGroupChildren,
     },
     legendOnline,
+    legendAfterEnableLocal,
     legendOffline,
     githubHasTotals:
       githubSummaryText.includes("Requests12") &&
       githubSummaryText.includes("REST calls8") &&
       githubSummaryText.includes("Unchanged (304)33%"),
+    githubLatencyClasses,
     minibrowserEvents,
     liveStreaming: {
       refreshedOnActivityChange: refreshesAfterOffline > refreshesBeforeOffline,
@@ -1639,6 +1755,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     const drawnFilterSpecs = new Map();
     const sdk = {
       formatInteger: (n) => String(n),
+      latencyClass: refHelpers(eventDoc).latencyClass,
       icons: { toggle: "<svg></svg>" },
       createLoadingProgress: (_mode, label) => {
         const el = eventDoc.createElement("div");
@@ -1834,7 +1951,12 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       key: row.getAttribute("data-key"),
       badge: row.querySelector(".event-log-kind")?.textContent,
       traffic: row.querySelector(".event-log-kind")?.dataset.traffic,
+      latencyClass:
+        [...(row.querySelector(".event-log-dur")?.classes ?? [])].find((c) =>
+          c.startsWith("latency-"),
+        ) ?? null,
       outcome: row.querySelector(".event-log-outcome")?.textContent,
+      runningSpinner: row.querySelector(".event-log-outcome-spinner") !== null,
     }));
     compactHandle.refresh();
     await settle();
@@ -1996,6 +2118,8 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     const stableNodeBefore = host.querySelector('[data-key="1:9"]');
     const runningNodeBefore = host.querySelector('[data-key="1:10"]');
     const runningToneBefore = runningNodeBefore?.getAttribute("data-tone");
+    const runningSpinnerBefore =
+      runningNodeBefore?.querySelector(".event-log-outcome-spinner") !== null;
     // In-place silent refresh must prepend the new row (1:11), update unfinished 1:10 -> ok,
     // and reuse the exact DOM node of unchanged ended row 1:9 with zero loading flash.
     handle.refresh();
@@ -2009,6 +2133,8 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       unchangedRowDomReused: stableNodeBefore !== null && stableNodeBefore === stableNodeAfter,
       runningToneBefore,
       runningToneAfter: runningNodeAfter?.getAttribute("data-tone"),
+      runningSpinnerBefore,
+      runningSpinnerAfter: runningNodeAfter?.querySelector(".event-log-outcome-spinner") !== null,
     };
     handle.dispose();
   } finally {

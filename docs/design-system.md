@@ -212,6 +212,32 @@ edge. The Pulls sidebar uses the same age spacing after the diff toggle on pull 
 and after the pull count on stack headings.
 The readiness icon and PR number anchor the right edge of a pull request’s summary line.
 
+## Latency
+
+Operation latencies share one OKLCH spectrum across Event Log rows, detail facts, By
+kind latency summaries, and Cloud Status GitHub API latency metrics, mirroring
+[File Age](#file-age) and file sizes.
+One helper owns the tier mapping — `latencyClass()` and `LATENCY_TIERS` in
+`static/plugin-sdk-views.js` (exposed on `window.metabrowser.latencyClass` with zero
+eager startup bytes) — and four shared classes in `static/styles.css` (`.latency-fast`,
+`.latency-normal`, `.latency-moderate`, `.latency-slow`) bind the themed `--latency-*`
+tokens and tabular numerals:
+
+- Faster durations read lighter and greener (`--latency-fast`, `--latency-normal`) at
+  normal weight.
+- Mid-range durations shift into warm yellow (`--latency-moderate`).
+- Slow durations take a darker golden yellow (`--latency-slow`) at bold weight
+  (`--weight-bold`), never red (red is reserved for errors).
+
+Active in-progress rows (`running` / `unfinished` / `still waiting`) pair the standard
+inline progress spinner (`.spinner.spinner-sm`, stopped under
+`prefers-reduced-motion: reduce`) with calm muted gray non-bold outcome text
+(`--event-log-unfinished: var(--muted)`, `--weight-normal`) so active status matches the
+neutral spinner and never competes with bold slow-latency readouts beside it; the
+waterfall timeline bar uses warm orange-ish yellow (`--status-running`, well separated
+from `--status-error`). `tests/test_design_vocabulary.py` holds WCAG AA contrast and
+sRGB gamut bounds for every `--latency-*` and `--status-running` token in both themes.
+
 ## Typography
 
 The shell uses a compact UI face for chrome, a monospaced face for rendered content, and
@@ -2384,22 +2410,41 @@ online, solid amber (`--status-warning-text`) when degraded, hollow red
 (`--status-error-text`) when passively offline, hollow red with a diagonal slash when
 **Work offline** is active, and dashed hollow red when the local server is disconnected,
 with `forced-colors: active` rules.
-Activity bars stack bottom-to-top in four provider-agnostic traffic and outcome
-channels: calm teal Local (`--meter-local`, shifting to warm amber-ochre
-`--meter-offline-local` while offline), blue Git Sync (`--meter-git-sync`), purple API
-(`--meter-api`), and top-stacked red Errors (`--meter-error`), with connectivity probes
-(`link`) contributing only to Errors when failed rather than adding a fifth bar color.
-Within each bucket, individual requests stack additively as fixed-height bricks
+Activity bars stack bottom-to-top in canonical `Git Sync -> API -> Errors -> Local`
+order across three distinct cool traffic channels plus vivid red errors, anchoring
+heavier remote and error slices at the bottom with lighter gray Local slices on top so
+no non-error bar ever reads as an error in the compact header icon: rich royal purple
+Git Sync (`--meter-git-sync`), vivid cobalt blue API (`--meter-api`), vivid red Errors
+(`--meter-error`), and lighter cool gray Local (`--meter-local`, well separated in hue
+and chroma from the green Cloud glyph `--status-success-text`, shifting to warm
+amber-ochre `--meter-offline-local` while offline), with connectivity probes (`link`)
+contributing only to Errors when failed rather than adding a fifth bar color.
+Within each bucket, individual requests stack additively as uniform fixed-height bricks
 (`--meter-brick-height`, configurable via `ACTIVITY_METER_CONFIG.barSliceMode`
-defaulting to `"fixed"`, separated by transparent surface gaps `--meter-tick-gap`) up to
-each meter’s track capacity (`HEADER_MAX_DISCRETE_TICKS` in the header thumbnail and
-`POPOVER_MAX_DISCRETE_TICKS` in the popover chart, `planActivityBarTicks` in
-`static/health-status.js`), so earlier bricks never shrink or squeeze as more requests
-accumulate. Saturated bursts never collapse into unsubdivided solid slabs: they fill all
-capacity bricks proportionally across every present category via largest-remainder with
-a guaranteed minimum of one brick per present category
-(`error -> api -> gitSync -> local` tie-break priority) and mark `data-overflow="true"`
-with a crisp top hairline cue while hover tooltips retain exact full counts.
+defaulting to `"fixed"`) with no partial `1 px` top overflow slivers, so earlier bricks
+never shrink or squeeze as more requests accumulate.
+The taller popover chart starts at a consistent default stack capacity
+(`POPOVER_MAX_DISCRETE_TICKS`, `ACTIVITY_METER_CONFIG.popoverTrackHeightPx`), uses
+integer vertical header rhythm, integer-pixel-snapped horizontal glide, uniform fixed
+bricks (`ACTIVITY_METER_CONFIG.brickHeightPx`), and generous transparent surface gaps
+(`--meter-tick-gap` / `ACTIVITY_METER_CONFIG.tickGapPx`) so bricks and white-space gaps
+never alias on scaled displays.
+Whenever a larger burst arrives, `computePopoverStackCapacity` in
+`static/health-status.js` monotonically raises the popover’s max stack size in clean
+whole-brick increments (`ACTIVITY_METER_CONFIG.popoverMaxStackStep`, up to the viewport
+safety ceiling `ACTIVITY_METER_CONFIG.popoverHardMaxDiscreteTicks`) and holds that
+higher scale going forward so stacks are not cut off and the meter never bounces back
+and forth. The compact header thumbnail drops vertical slice gaps
+(`ACTIVITY_METER_CONFIG.headerTickGapPx` / `.nav-network-meter .nav-network-bar`) so its
+narrow micro-bars paint as pure contiguous stacked bars up to
+`HEADER_MAX_DISCRETE_TICKS`, focuses solely on remote traffic (`API`, `Git Sync`, and
+`Errors`, skipping `Local` via `filterActivityBar`), and snaps horizontal glide to
+physical device pixels (`window.devicePixelRatio`). If a bucket exceeds the compact
+header’s fixed height or the popover’s hard safety ceiling, `planActivityBarTicks` fills
+all capacity bricks proportionally across every present category via largest-remainder
+with a guaranteed minimum of one full-size brick per present category
+(`error -> api -> gitSync -> local` tie-break priority) and marks `data-overflow="true"`
+for hover tooltips and semantics without painting a thin top sliver.
 Every wide popover column shares an exact integer pixel width (`--meter-bar-width`) so
 the conveyor glides with zero horizontal width wobble.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
@@ -2407,32 +2452,41 @@ opens the body-portaled, dismissible, scrollable `#network-status-panel` popover
 nearly full viewport height consistently across all tabs, pairing a square, fixed-width
 status badge (`.network-status-badge` inside `.file-header-badge-slot` sized with
 `.file-header-badge-sizer` across every compact label in `NETWORK_STATUS_BADGE_LABELS`:
-`Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`, using `--radius-chrome`)
-and the interactive **Work offline** toggle at the top so clicking **Work offline**
-never shifts adjacent controls, a full-width 24-bar activity meter (`POPOVER_BAR_COUNT`,
-configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history bars plus 1 unboxed
-regular live bar separated by a clean gap that glides whole into the history belt on
-rollover), a 4-swatch legend ([Color Swatches](#color-swatches): `API`, `Git Sync`,
-`Local`, `Errors`, with `API` and `Git Sync` showing paused state while offline) paired
-with a fixed-width square active/idle status badge (`.network-status-inflight`,
-`--radius-chrome`) below the bars, a rolling telemetry row ordered from slower rolling
-`ACTIVITY_WINDOW_S` muted totals on the left to colored live received (`↓`,
-`--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer speeds over
-`ACTIVITY_RATE_WINDOW_S` on the right with hover details, active subsystem summaries, an
-embedded live event-log minibrowser (`mountLiveMinibrowser` in
-`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*` and streaming
-new events silently in place on activity updates while pausing automatically when
-scrolled down), a GitHub API summary tab, and a minimal footer showing the subtle log
-folder location beside **Open full logs** (no CLI command or raw JSON dump link, and
-writer status only when paused or unavailable).
-Inside the compact popover minibrowser, a single row of color-coded multi-select filter
-chips (`API`, `Git Sync`, `Local`, rendered through `metabrowser.filterControls`,
-defaulting to `API` + `Git Sync` active and never allowing zero active categories)
-replaces the full engineering `Kind` / `Status` / `At least` / `Order` filter bar, rows
-carry semantic traffic badges (`api`, `git sync`, `link`, `local`) and omit noisy `"ok"`
-outcomes on healthy rows, and the summary strip locks onto a fixed 4-column tabular grid
-(`Records`, `Spans`, always-present `Unfinished`, and `Covers` carrying the full `From`
-UTC timestamp in a pointer tooltip) so live ticks and tab switches never shift widths or
+`Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`, using `--radius-chrome`),
+the interactive **Work offline** toggle beside it on the left, and the fixed-width
+square active/idle status badge (`.network-status-inflight`, `--radius-chrome`) in the
+upper right on the same top line so clicking **Work offline** or changing task counts
+never shifts adjacent controls (hiding the redundant `.network-status-summary` line
+while healthy `"online"` and surfacing it only for non-online diagnostics), a unified
+interactive top category chooser directly above the bars
+([Color Swatches](#color-swatches): toggleable `API`, `Git Sync`, and `Local` buttons —
+defaulting to `API` + `Git Sync` active with `Local` off, never allowing zero active
+categories, and immediately updating the popover chart, rolling counts, and every Event
+Log tab together — beside the passive `Errors` indicator, with `API` and `Git Sync`
+showing paused state while offline), a full-width 24-bar activity meter
+(`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history
+bars sorted in canonical bottom-to-top category order (`Git Sync`, `API`, `Errors`,
+`Local`, anchoring heavier/darker remote and error slices at the bottom with lighter
+gray `Local` slices on top and same-type slices adjacent) plus 1 unboxed regular live
+bar separated by a clean gap that stacks slices chronologically in arrival order as
+operations happen (`reconcileLiveBrickOrder` in `static/health-status.js`) and
+canonicalizes into the standard order as it glides whole into the history belt on
+rollover), a rolling telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted
+totals on the left to colored live sent (`↑`, `--meter-bw-up-text`) and received (`↓`,
+`--meter-bw-down-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right
+(consistently upload `↑` before download `↓` across rolling totals, live speeds, and bar
+tooltips) with hover details, active subsystem summaries, an embedded live event-log
+minibrowser (`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
+`GET /api/event-log/view/*` and streaming new events silently in place on activity
+updates while pausing automatically when scrolled down), a GitHub API summary tab, and a
+minimal footer showing the subtle log folder location beside **Open full logs** (no CLI
+command or raw JSON dump link, and writer status only when paused or unavailable).
+Inside the compact popover minibrowser, category filtering is owned by the popover
+header’s unified top chooser (`showFilterToggle: false`), rows carry semantic traffic
+badges (`api`, `git sync`, `link`, `local`) and omit noisy `"ok"` outcomes on healthy
+rows, and the summary strip locks onto a fixed 4-column tabular grid (`Records`,
+`Spans`, always-present `Unfinished`, and `Covers` carrying the full `From` UTC
+timestamp in a pointer tooltip) so live ticks and tab switches never shift widths or
 wrap columns. The full-page event-log views (`Open full logs` and saved `events-*.jsonl`
 files) retain the full engineering filter bar with human-readable `Status` labels
 (`Succeeded`, `Failed`, `Timed out`, `Cancelled`, `Abandoned`, `Never completed`,
@@ -3072,12 +3126,13 @@ shipped fonts, including ordinary navigation beside KPress prose, enlarged text,
 and PR titles, and PR rows.
 The test checks inline position against the text baseline and the effect of moving
 centered glyphs without repositioning slots or labels.
-In the sidebar heading, `--heading-icon-offset-y` places the source mark on the name’s
-capital-height band.
-Info uses the source mark’s ink center as its reference.
-The folder variants have slightly different ink bounds inside their shared 24-unit SVG
-box, so `--source-mark-ink-offset-y` carries that difference to Info at the current icon
-size.
+In the sidebar header (`.app-header`), the source mark’s ink, the Info button, the
+Settings gear (grouped on the left beside Info), Refresh, and Cloud Status (grouped on
+the right) all share the header’s single flex centerline.
+The folder and Git source-kind glyphs carry small SVG-only ink offsets inside their
+shared 24-unit boxes (`.header-root-kind[data-root-kind="folder"] > svg` and
+`[data-root-kind="git"] > svg`) so their ink aligns with Info, the Settings gear, and
+the right-hand utility icons without displacing any button or its hit target.
 
 A tree row’s leading slot is the glyph’s own width, `--tree-icon-slot`, which is
 `--icon-glyph`: a folder’s or a container’s chevron, a file’s type icon, a change
@@ -5598,9 +5653,9 @@ stacked commit legend (`.pulse-commit-swatch` for `Added`, `Removed`, and `Merge
 Overview and Pulse), the file-type distribution legend
 (`.file-type-summary-legend-swatch` on File Overview and Treemap, sized to
 `--mb-distribution-track-height` so each swatch matches the bar it keys), the Cloud
-Status activity-meter legend (`.network-status-swatch` for `Local`, `Remote API`, and
-`Error`), and Chart.js canvas legends in `static/charts.js` (equal `boxWidth` and
-`boxHeight`, never circular point styles).
+Status activity-meter legend (`.chip.event-log-traffic-chip` for `API`, `Git Sync`, and
+`Local` and `.network-status-swatch` for `Errors`), and Chart.js canvas legends in
+`static/charts.js` (equal `boxWidth` and `boxHeight`, never circular point styles).
 Hover shimmers on swatches inherit `border-radius` so the highlight follows the square
 edge cleanly.
 

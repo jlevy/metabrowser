@@ -72,8 +72,10 @@ function createSdk(behavior = {}) {
   const watchers = new Map();
   const shown = new Set();
   const shell = new Map();
+  const helpers = refHelpers(document);
   const sdk = {
-    createLoadingProgress: refHelpers(document).createLoadingProgress,
+    createLoadingProgress: helpers.createLoadingProgress,
+    latencyClass: helpers.latencyClass,
     formatInteger: (value) => String(value),
     icons: { toggle: "<svg data-icon='toggle'></svg>" },
     viewState: {

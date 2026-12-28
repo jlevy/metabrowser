@@ -24,6 +24,7 @@ import {
   formatDuration,
   formatOffset,
   holds,
+  isRowRunning,
   lengthShare,
   minimumChoices,
   normalizeTrafficCategories,
@@ -508,13 +509,15 @@ export function chosen(filters, key, value) {
  *
  * @param {EventRow} row
  * @param {boolean} [compact]
+ * @param {MetabrowserPublicSdk | null} [mb]
  */
-function detail(row, compact = false) {
+function detail(row, compact = false, mb = null) {
   const facts = make("dl", "event-log-facts");
-  /** @param {string} label @param {string} value */
-  const fact = (label, value) => {
+  /** @param {string} label @param {string} value @param {string} [extraClass] */
+  const fact = (label, value, extraClass = "") => {
     if (value) {
-      facts.append(make("dt", "", [label]), make("dd", "event-log-fact-value", [value]));
+      const ddClass = extraClass ? `event-log-fact-value ${extraClass}` : "event-log-fact-value";
+      facts.append(make("dt", "", [label]), make("dd", ddClass, [value]));
     }
   };
   if (compact) {
@@ -527,7 +530,7 @@ function detail(row, compact = false) {
   fact(row.span === null ? "Record" : "Span", row.key);
   fact("Client", row.client ?? "");
   fact("Began", formatOffset(row.start_ms));
-  fact("Took", formatDuration(row.dur_ms));
+  fact("Took", formatDuration(row.dur_ms), mb?.latencyClass?.(row.dur_ms) ?? "");
   if (row.state === "unfinished") {
     fact("Open records", String(row.opens ?? 0));
   }
@@ -553,8 +556,9 @@ const departingDetails = new WeakMap();
  * @param {boolean} open
  * @param {boolean} [animate]
  * @param {boolean} [compact]
+ * @param {MetabrowserPublicSdk | null} [mb]
  */
-function setRowDetail(shown, row, open, animate = false, compact = false) {
+function setRowDetail(shown, row, open, animate = false, compact = false, mb = null) {
   const head = shown.firstElementChild;
   head?.setAttribute("aria-expanded", String(open));
   const last = /** @type {HTMLElement | null} */ (shown.lastChild);
@@ -567,7 +571,7 @@ function setRowDetail(shown, row, open, animate = false, compact = false) {
       const arriving = make(
         "div",
         `event-log-detail-disclosure disclosure-slide${animate ? " disclosure-slide-enter" : ""}`,
-        [make("div", "disclosure-slide-content", [detail(row, compact)])],
+        [make("div", "disclosure-slide-content", [detail(row, compact, mb)])],
       );
       shown.append(arriving);
       if (animate) {
@@ -693,8 +697,21 @@ function rowElement(mb, row, options) {
   fill.style.setProperty("--event-log-bar-width", `${(options.bar.width * 100).toFixed(2)}%`);
   track.append(fill);
   const when = make("span", "event-log-when", [formatOffset(row.start_ms)]);
-  const elapsed = make("span", "event-log-dur", [formatDuration(row.elapsed_ms)]);
-  const outcome = make("span", "event-log-outcome", outcomeText ? [outcomeText] : []);
+  const durClass = mb.latencyClass?.(row.elapsed_ms) ?? "";
+  const elapsed = make("span", durClass ? `event-log-dur ${durClass}` : "event-log-dur", [
+    formatDuration(row.elapsed_ms),
+  ]);
+  /** @type {Array<Node | string>} */
+  const outcomeChildren = [];
+  if (outcomeText) {
+    if (isRowRunning(row)) {
+      const spinner = make("span", "spinner spinner-sm event-log-outcome-spinner");
+      spinner.setAttribute("aria-hidden", "true");
+      outcomeChildren.push(spinner);
+    }
+    outcomeChildren.push(outcomeText);
+  }
+  const outcome = make("span", "event-log-outcome", outcomeChildren);
   head.append(chevron, kind, name, track, when, elapsed, outcome);
   // The parts are columns, which a screen reader reads as one run of words: say which is which.
   head.setAttribute(
@@ -726,7 +743,7 @@ function rowElement(mb, row, options) {
     }
   }
   if (options.open) {
-    setRowDetail(shown, row, true, false, compact);
+    setRowDetail(shown, row, true, false, compact, mb);
   }
   return shown;
 }
@@ -1026,7 +1043,7 @@ export function mountEventLogView(container, ctx, mb, view) {
       const reused = held?.signature === signature;
       const node = reused ? held.node : buildLine(line, extent);
       if (reused && line.kind === "row" && line.open !== held.open) {
-        setRowDetail(node, line.row, line.open, line.row.key === toggledKey, compact);
+        setRowDetail(node, line.row, line.open, line.row.key === toggledKey, compact, mb);
       }
       now.set(identity, { signature, node, open: line.kind === "row" && line.open });
     }
@@ -1300,7 +1317,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     const node = rowNodes.get(picked.key);
     if (node) {
-      setRowDetail(node, picked, open, true, compact);
+      setRowDetail(node, picked, open, true, compact, mb);
     }
   };
 
@@ -1355,7 +1372,7 @@ export function mountEventLogView(container, ctx, mb, view) {
 
   /**
    * @param {Array<[string, string]>} columns
-   * @param {Array<Array<string>>} rows
+   * @param {Array<Array<string | {text: string, className?: string}>>} rows
    */
   const table = (columns, rows) => {
     const headRow = make(
@@ -1372,11 +1389,12 @@ export function mountEventLogView(container, ctx, mb, view) {
         "tr",
         "",
         cells.map((cell, index) => {
-          const td = make("td", `event-log-cell event-log-cell-${columns[index]?.[1] ?? "start"}`, [
-            cell,
-          ]);
-          if (index === 0 && cell) {
-            td.dataset.tipText = cell;
+          const cellText = typeof cell === "string" ? cell : cell.text;
+          const extraClass = typeof cell === "string" ? "" : (cell.className ?? "");
+          const baseClass = `event-log-cell event-log-cell-${columns[index]?.[1] ?? "start"}`;
+          const td = make("td", extraClass ? `${baseClass} ${extraClass}` : baseClass, [cellText]);
+          if (index === 0 && cellText) {
+            td.dataset.tipText = cellText;
           }
           return td;
         }),
@@ -1386,6 +1404,18 @@ export function mountEventLogView(container, ctx, mb, view) {
       make("thead", "", [headRow]),
       make("tbody", "", body),
     ]);
+  };
+
+  /**
+   * Render one duration value with its design-system latency tier class when present.
+   *
+   * @param {number | null} ms
+   * @returns {Node | string}
+   */
+  const latencySpan = (ms) => {
+    const formatted = formatDuration(ms);
+    const cls = mb.latencyClass?.(ms) ?? "";
+    return formatted && cls ? make("span", cls, [formatted]) : formatted;
   };
 
   /** @param {Record<string, unknown>} answer */
@@ -1408,14 +1438,21 @@ export function mountEventLogView(container, ctx, mb, view) {
         .map(([word, n]) => `${word.replace(/_/g, " ")} ${mb.formatInteger(count(n))}`)
         .join(" · ");
       const names = list(group.names).map(record);
+      /** @type {Array<Node | string>} */
+      const lineParts = [outcomes];
+      if (group.p50_ms !== null) {
+        lineParts.push(
+          " — median ",
+          latencySpan(figure(group.p50_ms)),
+          ", 95th ",
+          latencySpan(figure(group.p95_ms)),
+          ", longest ",
+          latencySpan(figure(group.max_ms)),
+        );
+      }
       const section = make("section", "event-log-kind-section", [
         heading(text(group.kind), mb.formatInteger(count(group.count))),
-        make("p", "event-log-kind-line", [
-          outcomes,
-          group.p50_ms === null
-            ? ""
-            : ` — median ${formatDuration(figure(group.p50_ms))}, 95th ${formatDuration(figure(group.p95_ms))}, longest ${formatDuration(figure(group.max_ms))}`,
-        ]),
+        make("p", "event-log-kind-line", lineParts),
         table(
           [
             ["Name", "start"],
@@ -1426,15 +1463,20 @@ export function mountEventLogView(container, ctx, mb, view) {
             ["Longest", "end"],
             ["Total", "end"],
           ],
-          names.map((row) => [
-            text(row.name),
-            mb.formatInteger(count(row.count)),
-            mb.formatInteger(count(row.failed)),
-            formatDuration(figure(row.p50_ms)),
-            formatDuration(figure(row.p95_ms)),
-            formatDuration(figure(row.max_ms)),
-            formatDuration(figure(row.total_ms)),
-          ]),
+          names.map((row) => {
+            const p50 = figure(row.p50_ms);
+            const p95 = figure(row.p95_ms);
+            const max = figure(row.max_ms);
+            return [
+              text(row.name),
+              mb.formatInteger(count(row.count)),
+              mb.formatInteger(count(row.failed)),
+              { text: formatDuration(p50), className: mb.latencyClass?.(p50) ?? "" },
+              { text: formatDuration(p95), className: mb.latencyClass?.(p95) ?? "" },
+              { text: formatDuration(max), className: mb.latencyClass?.(max) ?? "" },
+              formatDuration(figure(row.total_ms)),
+            ];
+          }),
         ),
       ]);
       const more = count(group.names_more);

@@ -3,11 +3,11 @@
 :root {
   --event-log-ok: var(--status-success-text);
   --event-log-failed: var(--status-error-text);
-  --event-log-unfinished: var(--status-warning-text);
+  --event-log-unfinished: var(--muted);
   --event-log-quiet: var(--muted);
   --event-log-bar: var(--status-info);
   --event-log-bar-failed: var(--status-error);
-  --event-log-bar-unfinished: var(--status-warning);
+  --event-log-bar-unfinished: var(--status-running);
   --event-log-bar-quiet: var(--muted);
   --event-log-indent: 20px;
   --event-log-bar-height: 8px;
@@ -71,48 +71,12 @@
 }
 
 .event-log-stat-value[data-zero="false"] {
-  color: var(--event-log-unfinished);
+  color: var(--text);
 }
 
-/* Compact multi-select traffic category chips whose dots match the MenuMeters bar colors. */
-.chip.event-log-traffic-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.chip.event-log-traffic-chip::before {
-  content: "";
-  display: inline-block;
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-pill);
-  background: var(--muted);
-}
-
-.chip.event-log-traffic-chip-api::before {
-  background: var(--meter-api);
-}
-
-.chip.event-log-traffic-chip-git-sync::before {
-  background: var(--meter-git-sync);
-}
-
-.chip.event-log-traffic-chip-local::before {
-  background: var(--meter-local);
-}
-
-.network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
-  background: var(--meter-offline-local);
-}
-
-@media (forced-colors: active) {
-  .chip.event-log-traffic-chip::before,
-  .network-status-panel[data-offline="true"] .chip.event-log-traffic-chip-local::before {
-    background: CanvasText;
-  }
-}
+/* Traffic category chips (`.chip.event-log-traffic-chip*`) are styled once in the shell
+   stylesheet (`src/metabrowser/static/styles.css`) so the popover top chooser and the
+   Full Logs overlay share identical square swatches before this plugin lazy-loads. */
 
 .event-log-filters {
   display: flex;
@@ -162,6 +126,14 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
+}
+
+/* Give compact Cloud Status popover rows clean vertical breathing room so row divider
+   lines never touch colored `.event-log-kind` chips, while wide full-page Event Log
+   rows remain pinned to `--ui-row-height`. Zero-specificity `:where(...)` keeps the
+   narrow `@container (max-width: 560px)` `6px 4px` padding active inside the popover. */
+:where(.network-status-event-log) .event-log-row-head {
+  padding: 4px 4px;
 }
 
 .event-log-row-head:hover {
@@ -252,19 +224,31 @@
 
 .event-log-when,
 .event-log-dur {
-  color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   text-align: end;
   white-space: nowrap;
 }
 
-.event-log-dur {
-  color: var(--text);
+.event-log-when {
+  color: var(--muted);
 }
 
 .event-log-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: var(--weight-bold);
   white-space: nowrap;
+}
+
+.event-log-outcome-spinner {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-log-outcome-spinner {
+    animation: none;
+  }
 }
 
 .event-log-row[data-tone="ok"] .event-log-outcome {
@@ -277,6 +261,7 @@
 
 .event-log-row[data-tone="unfinished"] .event-log-outcome {
   color: var(--event-log-unfinished);
+  font-weight: var(--weight-normal);
 }
 
 .event-log-row[data-tone="quiet"] .event-log-outcome,
@@ -493,7 +478,8 @@ th.event-log-cell:nth-child(7) {
     grid-template-areas:
       "chevron name took"
       ". kind outcome";
-    row-gap: 2px;
+    padding: 6px 4px;
+    row-gap: 4px;
   }
 
   .event-log-chevron {
@@ -517,6 +503,7 @@ th.event-log-cell:nth-child(7) {
 
   .event-log-outcome {
     grid-area: outcome;
+    justify-content: flex-end;
     text-align: end;
     overflow: hidden;
     text-overflow: ellipsis;

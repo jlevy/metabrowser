@@ -4969,6 +4969,7 @@ _STATUS_FILL_TOKENS = (
     "--status-success",
     "--status-warning",
     "--status-warning-strong",
+    "--status-running",
     "--status-error",
     "--status-error-strong",
     "--status-info",
@@ -6621,3 +6622,183 @@ def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> 
     assert emitted_labels <= sizer_labels, (emitted_labels, sizer_labels)
     assert "Working offline" not in emitted_labels
     assert "Server disconnected" not in emitted_labels
+
+
+def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
+    """Activity meter colors, latency scale, running status, and header icon alignment (`mb-d924`).
+
+    - Local cool gray stays >= 50 deg away from the green Cloud glyph (`--status-success-text`),
+      all three cool non-error meter categories (Local cool gray, API cobalt blue, Git Sync
+      royal purple) stay >= 75 deg away from Error red and pairwise >= 45 deg separated, every
+      meter/latency/running token stays strictly inside linear sRGB gamut in both themes, meter
+      bars clear >= 3.0:1 graphic contrast on every host surface, and meter chips clear >= 4.5:1.
+    - Every `--latency-*` token clears >= 4.5:1 on `--bg`, `--sidebar-bg`, `--hover-bg`, and
+      `--viz-surface-raised` in both themes; `.latency-slow` takes bold weight while faster
+      tiers stay normal weight (including on `.network-status-gh-value` summary stats).
+    - `--status-running` sits in warm orange-ish yellow (>= 45 deg away from `--status-error`)
+      for unfinished timeline bars, while running outcome text renders in muted gray non-bold
+      beside the neutral progress spinner.
+    - CSS meter brick geometry (`styles.css`) single-sources with `ACTIVITY_METER_CONFIG` in
+      `static/health-status.js`, and no `1 px` `box-shadow` overflow sliver is painted on top
+      of activity bars.
+    - `.root-details-trigger svg` carries no vertical `translate`, sharing the `.app-header`
+      flex centerline with `.settings-btn svg`.
+    """
+    styles_path = STATIC / "styles.css"
+    health_js_path = STATIC / "health-status.js"
+    event_log_css_path = REPO_ROOT / BUILTIN_PLUGINS / "event_log" / "styles.css"
+    shell_rules = dict(_rules_of(styles_path))
+    event_log_root = _root_rule(event_log_css_path)
+
+    surfaces = ("--bg", "--sidebar-bg", "--hover-bg", "--viz-surface-raised")
+    meter_bars = ("--meter-local", "--meter-git-sync", "--meter-api", "--meter-error")
+    meter_chips = (
+        ("--meter-local-text", "--meter-local-bg"),
+        ("--meter-git-sync-text", "--meter-git-sync-bg"),
+        ("--meter-api-text", "--meter-api-bg"),
+    )
+    latency_tokens = (
+        "--latency-fast",
+        "--latency-normal",
+        "--latency-moderate",
+        "--latency-slow",
+    )
+    gamut_tokens = (
+        *meter_bars,
+        "--meter-local-bg",
+        "--meter-local-text",
+        "--meter-git-sync-bg",
+        "--meter-git-sync-text",
+        "--meter-api-bg",
+        "--meter-api-text",
+        "--meter-bw-down-text",
+        "--meter-bw-up-text",
+        "--meter-offline-local",
+        "--meter-offline-text",
+        "--status-running",
+        *latency_tokens,
+    )
+
+    def _linear_srgb(oklch_value: str) -> tuple[float, float, float]:
+        lightness, chroma, hue = _oklch_channels(oklch_value)
+        hr = math.radians(hue)
+        a = chroma * math.cos(hr)
+        b = chroma * math.sin(hr)
+        l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
+        m_ = lightness - 0.1055613458 * a - 0.0638541728 * b
+        s_ = lightness - 0.0894841775 * a - 1.2914855480 * b
+        l_lin, m_lin, s_lin = l_**3, m_**3, s_**3
+        return (
+            4.0767416621 * l_lin - 3.3077115913 * m_lin + 0.2309699292 * s_lin,
+            -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin,
+            -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin,
+        )
+
+    for theme, tokens in _theme_tokens().items():
+        for name in gamut_tokens:
+            rgb = _linear_srgb(_resolved(tokens, name))
+            assert all(0.0 <= channel <= 1.0 for channel in rgb), (
+                f"{name} ({theme}) falls outside linear sRGB gamut: {rgb}"
+            )
+
+        # Meter bar graphic contrast and pairwise hue separation (incl. Local vs Cloud green).
+        cloud_hue = _oklch_channels(_resolved(tokens, "--status-success-text"))[2]
+        local_hue = _oklch_channels(_resolved(tokens, "--meter-local"))[2]
+        assert _hue_gap(local_hue, cloud_hue) >= 50.0, (theme, local_hue, cloud_hue)
+
+        hues = {name: _oklch_channels(_resolved(tokens, name))[2] for name in meter_bars}
+        for i, first in enumerate(meter_bars):
+            for second in meter_bars[i + 1 :]:
+                assert _hue_gap(hues[first], hues[second]) >= 45.0, (
+                    theme,
+                    first,
+                    second,
+                    hues[first],
+                    hues[second],
+                )
+            if first != "--meter-error":
+                # Every non-error meter color stays cool and far from error red (>= 75 deg).
+                assert _hue_gap(hues[first], hues["--meter-error"]) >= 75.0, (
+                    theme,
+                    first,
+                    hues[first],
+                    hues["--meter-error"],
+                )
+            bar_color = _resolved(tokens, first)
+            for surface in surfaces:
+                ratio = _contrast(bar_color, _resolved(tokens, surface))
+                assert ratio >= _AA_GRAPHIC, f"{first} on {surface} ({theme}): {ratio:.2f}:1"
+
+        for fg_tok, bg_tok in meter_chips:
+            ratio = _contrast(_resolved(tokens, fg_tok), _resolved(tokens, bg_tok))
+            assert ratio >= _AA_TEXT, f"{fg_tok} on {bg_tok} ({theme}): {ratio:.2f}:1"
+
+        # Running status sits in warm amber-yellow, clear of error red.
+        error_hue = _oklch_channels(_resolved(tokens, "--status-error"))[2]
+        running_hue = _oklch_channels(_resolved(tokens, "--status-running"))[2]
+        assert _hue_gap(running_hue, error_hue) >= 45.0, (theme, running_hue, error_hue)
+        for surface in surfaces:
+            ratio = _contrast(_resolved(tokens, "--status-running"), _resolved(tokens, surface))
+            assert ratio >= _AA_GRAPHIC, f"--status-running on {surface} ({theme}): {ratio:.2f}:1"
+
+        # Latency spectrum clears WCAG AA text contrast on every surface in both themes.
+        for tok in latency_tokens:
+            ink = _resolved(tokens, tok)
+            for surface in surfaces:
+                ratio = _contrast(ink, _resolved(tokens, surface))
+                assert ratio >= _AA_TEXT, f"{tok} on {surface} ({theme}): {ratio:.2f}:1"
+
+    assert shell_rules[".latency-fast"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-normal"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-moderate"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-slow"]["font-weight"] == "var(--weight-bold)"
+    assert (
+        shell_rules[
+            ".network-status-gh-value:is(.latency-fast, .latency-normal, .latency-moderate)"
+        ]["font-weight"]
+        == "var(--weight-normal)"
+    )
+
+    # Event log renders running/unfinished outcome text in calm muted gray non-bold beside the
+    # neutral spinner and points the waterfall timeline bar at warm --status-running.
+    assert event_log_root["--event-log-unfinished"] == "var(--muted)"
+    assert event_log_root["--event-log-bar-unfinished"] == "var(--status-running)"
+    event_log_text = event_log_css_path.read_text(encoding="utf-8")
+    unfinished_outcome = dict(
+        _declarations(
+            _rule(event_log_text, '.event-log-row[data-tone="unfinished"] .event-log-outcome')
+        )
+    )
+    assert unfinished_outcome["color"] == "var(--event-log-unfinished)"
+    assert unfinished_outcome["font-weight"] == "var(--weight-normal)"
+
+    # CSS meter geometry stays single-sourced with ACTIVITY_METER_CONFIG in health-status.js,
+    # and no 1 px box-shadow overflow sliver is painted above activity bars.
+    styles_text = styles_path.read_text(encoding="utf-8")
+    health_js = health_js_path.read_text(encoding="utf-8")
+    cfg_match = re.search(
+        r"const ACTIVITY_METER_CONFIG = Object\.freeze\(\{(.*?)\n  \}\);",
+        health_js,
+        flags=re.S,
+    )
+    assert cfg_match is not None
+    cfg_ints = {key: int(val) for key, val in re.findall(r"(\w+):\s*(\d+)\b", cfg_match.group(1))}
+    base_bar = dict(_declarations(_rule(styles_text, ".nav-network-bar")))
+    header_bar = dict(_declarations(_rule(styles_text, ".nav-network-meter .nav-network-bar")))
+    wide_meter = shell_rules[".network-status-meter-wide"]
+    assert base_bar["--meter-brick-height"] == f"{cfg_ints['brickHeightPx']}px"
+    assert base_bar["--meter-tick-gap"] == f"{cfg_ints['tickGapPx']}px"
+    assert header_bar["--meter-brick-height"] == f"{cfg_ints['headerBrickHeightPx']}px"
+    assert header_bar["--meter-tick-gap"] == f"{cfg_ints['headerTickGapPx']}px"
+    assert wide_meter["--meter-track-height"] == f"{cfg_ints['popoverTrackHeightPx']}px"
+    expected_init_track = (
+        cfg_ints["popoverMaxDiscreteTicks"] * cfg_ints["brickHeightPx"]
+        + (cfg_ints["popoverMaxDiscreteTicks"] - 1) * cfg_ints["tickGapPx"]
+    )
+    assert cfg_ints["popoverTrackHeightPx"] == expected_init_track
+    assert 'data-overflow="true"' not in styles_text
+    summary_rule = dict(_declarations(_rule(styles_text, ".network-status-summary")))
+    assert summary_rule["line-height"].endswith("px")
+
+    # Info button glyph carries no vertical translate offset, aligning with the Settings gear.
+    assert "translate" not in dict(_declarations(_rule(styles_text, ".root-details-trigger svg")))
