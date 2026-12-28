@@ -101,6 +101,11 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Pulls and Issues overview page navigation and parity](specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md):
+  draft plan (`mb-g06n`) for symmetric `/pulls` and `/issues` overview landing,
+  active-tab return from detail pages, shared `.view-header-eyebrow` breadcrumbs and `U`
+  parent navigation, sidebar and overview filter synchronization, Issues sidebar reveal
+  parity, and macOS history label alignment
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
   active plan under epic `mb-x0ay` (implementation `mb-9oao`; spec `mb-3wyd` and loading
   audit `mb-bpx2` closed) giving each GitHub provider format its own directory named by
