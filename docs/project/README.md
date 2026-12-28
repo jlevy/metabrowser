@@ -101,6 +101,11 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Design system playground](specs/active/plan-2026-12-28-design-system-playground.md):
+  active plan under epic `mb-moo3` (`mb-hnnf`) for a dev-only Starlette workbench under
+  `devtools/design_playground/` reusing Metabrowser’s live server routes, KPress
+  renderer, diff plugin, and widget helpers to tune UI Sans, Document Serif, Monospace
+  shortlists, numeric variable-font weights, and design tokens across four real tabs
 - [Monospace font face and scale consistency](specs/active/plan-2026-12-28-monospace-font-scale-consistency.md):
   draft plan (`mb-2t4w`) from a live Chrome monospace audit fixing oversized commit and
   chrome monospace surfaces (`.github-commit-body-pre`, trusted KPress 4-space indented

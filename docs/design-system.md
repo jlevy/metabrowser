@@ -9,7 +9,9 @@ Use the [token layers](#token-layers) for colors and spacing and the
 The [Icon Catalog](design-system-icons.md) identifies the glyph for each action or
 object.
 [Reader Messages](design-system-messages.md) covers errors, notices, and recovery
-instructions.
+instructions. To tune typefaces, numeric variable-font weights, monospace scales,
+scrollbars, and widgets live against real repository docs, diffs, and overviews, run
+`make playground` (`python -m devtools.design_playground`).
 
 ## Principles
 

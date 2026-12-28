@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-reading-font="serif" data-pg-ligatures="off" data-pg-guides="off" data-pg-checks="on">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Design System Playground — Metabrowser</title>
+    <link rel="icon" href="data:,">
+<!--__KPRESS_LINKS__-->
+    <link rel="stylesheet" href="/static/styles.css">
+    <link rel="stylesheet" href="/plugin-static/folder/styles.css">
+    <link rel="stylesheet" href="/plugin-static/folder/overview.css">
+    <link rel="stylesheet" href="/plugin-static/folder/file_type_summary.css">
+    <link rel="stylesheet" href="/plugin-static/folder/pulse.css">
+    <link rel="stylesheet" href="/plugin-static/diff/styles.css">
+    <link rel="stylesheet" href="/plugin-static/github/styles.css">
+    <link rel="stylesheet" href="/playground/assets/playground.css">
+    <script>
+      window.METABROWSER_SETTINGS = __METABROWSER_SETTINGS_JSON__;
+      window.PLAYGROUND_CONFIG = __PLAYGROUND_CONFIG_JSON__;
+    </script>
+    <script src="/static/asset-loader.js"></script>
+    <script src="/static/theme-state.js"></script>
+    <script src="/static/request-error.js"></script>
+    <script src="/static/formatters.js"></script>
+    <script src="/static/inventory-scope.js"></script>
+    <script src="/static/directory-totals-store.js"></script>
+    <script src="/static/contribution-registry.js"></script>
+    <script src="/static/resource-context.js"></script>
+    <script src="/static/view-state.js"></script>
+    <script src="/static/navigation.js"></script>
+    <script src="/static/file-type-taxonomy.js"></script>
+    <script src="/static/icons.js"></script>
+    <script src="/static/menus.js"></script>
+    <script src="/static/plugin-sdk.js"></script>
+    <script src="/static/filter-state.js"></script>
+    <script src="/static/filter-controls.js"></script>
+    <script src="/static/plugin-sdk-views.js"></script>
+    <script src="/static/view-header.js"></script>
+  </head>
+  <body class="pg-body">
+    <header class="pg-topbar" id="pg-topbar">
+      <div class="pg-topbar-row">
+        <div class="pg-brand">
+          <span class="pg-brand-title">Design System Playground</span>
+          <span class="file-header-badge file-header-badge-compact" id="pg-repo-name"></span>
+        </div>
+        <nav class="pg-tabs tab-bar" id="pg-tab-bar" role="tablist" aria-label="Playground surfaces">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-pg-tab="overview">Repo Overview</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="docs">Large Docs</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="diffs">Large Diffs</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-pg-tab="widgets">Widgets &amp; Controls</button>
+        </nav>
+        <div class="pg-quick-actions">
+          <div id="pg-theme-control"></div>
+          <div id="pg-reading-control"></div>
+          <button type="button" class="summary-toggle disclosure-toggle expanded" id="pg-drawer-toggle" aria-expanded="true" aria-controls="pg-drawer">
+            <span>Fonts &amp; Tokens</span>
+            <span class="pg-drawer-chevron" id="pg-drawer-chevron"></span>
+          </button>
+        </div>
+      </div>
+
+      <section class="pg-drawer" id="pg-drawer" aria-label="Font and token tuning controls">
+        <div class="pg-drawer-bar">
+          <div class="pg-presets" id="pg-presets" aria-label="Quick font presets"></div>
+          <div class="pg-drawer-utils">
+            <div id="pg-ligatures-control"></div>
+            <div id="pg-checks-control"></div>
+            <div id="pg-guides-control"></div>
+            <button type="button" class="btn pg-btn-with-icon" id="pg-copy-css">
+              <span class="pg-btn-icon" id="pg-copy-icon" aria-hidden="true"></span>
+              <span>Copy CSS</span>
+            </button>
+            <button type="button" class="btn" id="pg-reset-all">Reset</button>
+          </div>
+        </div>
+
+        <div class="pg-grid">
+          <div class="pg-group">
+            <h2 class="pg-group-title">Typefaces (on-demand Google Fonts)</h2>
+            <div class="pg-font-rows" id="pg-font-rows"></div>
+          </div>
+          <div class="pg-group">
+            <h2 class="pg-group-title">Numeric Weights (variable step 10)</h2>
+            <div class="pg-slider-grid" id="pg-weight-sliders"></div>
+          </div>
+          <div class="pg-group">
+            <h2 class="pg-group-title">Scales, Sizes &amp; Scrollbar</h2>
+            <div class="pg-slider-grid" id="pg-scale-sliders"></div>
+          </div>
+        </div>
+
+        <div class="pg-metrics-bar" id="pg-metrics-bar" aria-live="polite"></div>
+      </section>
+    </header>
+
+    <main class="pg-stage preview-pane" id="pg-stage">
+      <section class="pg-panel" id="pg-panel-overview" role="tabpanel" data-pg-panel="overview"></section>
+      <section class="pg-panel" id="pg-panel-docs" role="tabpanel" data-pg-panel="docs" hidden></section>
+      <section class="pg-panel" id="pg-panel-diffs" role="tabpanel" data-pg-panel="diffs" hidden></section>
+      <section class="pg-panel" id="pg-panel-widgets" role="tabpanel" data-pg-panel="widgets" hidden></section>
+    </main>
+
+    <div class="pg-probe-host" id="pg-probe-host" aria-hidden="true"></div>
+    <script src="/playground/assets/tuner.js"></script>
+    <script type="module" src="/playground/assets/tabs.js"></script>
+  </body>
+</html>
