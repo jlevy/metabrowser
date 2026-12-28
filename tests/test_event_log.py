@@ -369,33 +369,181 @@ def test_redaction_drops_the_values_of_compound_secret_names(text: str) -> None:
     assert cleaned.endswith("[redacted] set")
 
 
-def test_gh_command_lines_keep_names_and_drop_values() -> None:
+def test_gh_command_lines_keep_non_secret_values_without_ellipses() -> None:
+    from metabrowser.builtin_plugins.github import pull_cores
+
+    long_cursor = "Y3Vyc29yOnYyOpK5MjAyNi0xMi0yN1QyMzowMDowMFo=" + ("A" * 240)
     args = [
         "api",
         "graphql",
+        "--hostname",
+        "github.com",
+        "--method",
+        "POST",
+        "--include",
         "-f",
-        "query=query { viewer { login } }",
+        "query=query PullCore($owner:String!,$name:String!,$number:Int!) { viewer { login } }",
+        "-f",
+        "owner=octocat",
+        "-f",
+        "name=metabrowser",
         "-F",
         "number=7",
+        "-f",
+        f"cursor={long_cursor}",
+        "-H",
+        "X-GitHub-Api-Version: 2022-11-28",
         "-H",
         'If-None-Match: W/"abc"',
         "--jq",
-        ".data",
+        ".data.repository",
         "repos/o/r/pulls/7/files?per_page=100",
     ]
-    assert gh_module.loggable_args(args) == [
+    logged = gh_module.loggable_args(args)
+    assert logged == args
+    assert all("…" not in word for word in logged)
+
+    # Even a 25-PR batch (63 words + 32 KB GraphQL query) keeps every argument without `…`.
+    batch_args = [
         "api",
         "graphql",
+        "--hostname",
+        "github.com",
+        "--method",
+        "POST",
+        "--include",
         "-f",
-        "query=…",
-        "-F",
-        "number=…",
-        "-H",
-        "If-None-Match: …",
-        "--jq",
-        "…",
-        "repos/o/r/pulls/7/files?per_page=100",
+        f"query={pull_cores._batch_query(25)}",  # pyright: ignore[reportPrivateUsage]
+        "-f",
+        "owner=octocat",
+        "-f",
+        "name=metabrowser",
+        *[item for i in range(25) for item in ("-F", f"p{i}={1000 + i}")],
     ]
+    logged_batch = gh_module.loggable_args(batch_args)
+    assert logged_batch == batch_args
+    assert "p24=1024" in logged_batch
+    assert all("…" not in word for word in logged_batch)
+
+
+def test_gh_command_lines_redact_sensitive_headers_fields_and_embedded_secrets() -> None:
+    token = "ghp_" + "a" * 36
+    args = [
+        "api",
+        "-H",
+        f"Authorization: Bearer {token}",
+        "-H",
+        "Proxy-Authorization: Basic dXNlcjpwYXNz",
+        "-H",
+        "Cookie: session=topsecret; other=alsosecret",
+        "-H",
+        "Set-Cookie: sid=xyz123",
+        "-H",
+        "X-Api-Key: sk-secret-key",
+        "-H",
+        "X-Auth-Token: raw-auth-token",
+        "--header=Authorization: Bearer inline-secret",
+        "-f",
+        "token=my-secret-token",
+        "-f",
+        "access_token=my-access-token",
+        "-f",
+        "password=hunter2",
+        "-f",
+        "client_secret=very-secret",
+        "--field=api_key=sk-field-secret",
+        "-f",
+        "author=octocat",
+        "-f",
+        f"note=https://user:pass@github.com/o/r {token}",
+    ]
+    logged = gh_module.loggable_args(args)
+    joined = "\n".join(logged)
+    for leaked in (
+        token,
+        "dXNlcjpwYXNz",
+        "topsecret",
+        "alsosecret",
+        "xyz123",
+        "sk-secret-key",
+        "raw-auth-token",
+        "inline-secret",
+        "my-secret-token",
+        "my-access-token",
+        "hunter2",
+        "very-secret",
+        "sk-field-secret",
+        "user:pass",
+    ):
+        assert leaked not in joined
+    assert "Authorization: [redacted]" in logged
+    assert "Proxy-Authorization: [redacted]" in logged
+    assert "Cookie: [redacted]" in logged
+    assert "Set-Cookie: [redacted]" in logged
+    assert "X-Api-Key: [redacted]" in logged
+    assert "X-Auth-Token: [redacted]" in logged
+    assert "--header=Authorization: [redacted]" in logged
+    assert "token=[redacted]" in logged
+    assert "access_token=[redacted]" in logged
+    assert "password=[redacted]" in logged
+    assert "client_secret=[redacted]" in logged
+    assert "--field=api_key=[redacted]" in logged
+    # Non-secret field whose name merely starts with `auth` (`author`) is preserved.
+    assert "author=octocat" in logged
+    assert "note=https://[credentials]@github.com/o/r [token]" in logged
+
+
+def test_git_loggable_args_preserve_full_command_and_redact_secrets() -> None:
+    from metabrowser.git.process import _loggable  # pyright: ignore[reportPrivateUsage]
+
+    refspecs = [f"+refs/pull/{i}/head:refs/remotes/origin/pr/{i}" for i in range(1, 35)]
+    long_format = "--format=" + ("x" * 240)
+    args = [
+        "-c",
+        "core.fsmonitor=false",
+        "fetch",
+        "--prune",
+        long_format,
+        "https://x-access-token:ghp_" + ("b" * 36) + "@github.com/octo/demo.git",
+        *refspecs,
+    ]
+    logged = _loggable(args, None)["args"]
+    assert isinstance(logged, list)
+    assert logged[0] == "fetch"
+    assert long_format in logged
+    assert "https://[credentials]@github.com/octo/demo.git" in logged
+    assert refspecs[-1] in logged
+    assert all("…" not in word for word in logged)
+
+
+def test_pull_cores_25_batch_fits_within_max_line_bytes_untruncated(
+    sink: event_log.EventLog,
+) -> None:
+    from metabrowser.builtin_plugins.github import pull_cores
+
+    batch_args = gh_module.loggable_args(
+        [
+            "api",
+            "graphql",
+            "--hostname",
+            "github.com",
+            "--method",
+            "POST",
+            "--include",
+            "-f",
+            f"query={pull_cores._batch_query(25)}",  # pyright: ignore[reportPrivateUsage]
+            "-f",
+            "owner=octocat",
+            "-f",
+            "name=metabrowser",
+            *[item for i in range(25) for item in ("-F", f"p{i}={1000 + i}")],
+        ]
+    )
+    with event_log.span("subprocess", "gh api", attrs={"args": batch_args}):
+        pass
+    (record,) = _records(sink)
+    assert "dropped_bytes" not in record["attrs"]
+    assert record["attrs"]["args"] == batch_args
 
 
 def test_segments_roll_and_the_directory_stays_within_its_total(tmp_path: Path) -> None:
@@ -426,7 +574,7 @@ def test_an_oversized_record_keeps_its_core_fields(sink: event_log.EventLog) -> 
 def test_an_oversized_name_is_cut_so_the_line_stays_within_its_bound(
     sink: event_log.EventLog,
 ) -> None:
-    with event_log.span("request", "GET /" + "n" * (12 * 1024)):
+    with event_log.span("request", "GET /" + "n" * (event_log.MAX_LINE_BYTES + 1024)):
         pass
     assert sink.path is not None
     (line,) = sink.path.read_bytes().splitlines()

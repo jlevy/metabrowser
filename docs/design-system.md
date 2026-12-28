@@ -238,6 +238,29 @@ waterfall timeline bar uses warm orange-ish yellow (`--status-running`, well sep
 from `--status-error`). `tests/test_design_vocabulary.py` holds WCAG AA contrast and
 sRGB gamut bounds for every `--latency-*` and `--status-running` token in both themes.
 
+### CLI-First Event Log Rows
+
+Remote-focused Event Log and Cloud Status views (`filter=network` and remote-only
+`traffic=` filters in `event_log_views.py`) promote real `gh …` and upstream `git …` CLI
+invocations directly to top-level rows rather than nesting them under internal Python
+background job wrappers such as `pull_cores._prepare`:
+
+- **Lead with the actual command.** Subprocess rows show the scannable CLI invocation
+  (`cli`, rendered in `--font-mono`) as the row headline and pair it with plain
+  domain-language semantics (`summary`, rendered in muted `--font-sans` via
+  `.event-log-semantic` in compact/narrow rows and inside the expanded detail drawer).
+- **Never hide non-secret arguments behind ellipses.** `gh.loggable_args()` and
+  `git/process.py:_loggable()` record non-secret field values, headers, `--jq` filters,
+  and GraphQL queries in full (within `MAX_LINE_BYTES` in `event_log.py`) while strictly
+  redacting credentials, tokens, URL userinfo, and sensitive headers or field names
+  through `event_log.redact_secrets()`.
+- **Reveal internal provenance at a deeper level.** Expanding any row displays its
+  complete, shell-quoted, untruncated command, structured parameters (and full GraphQL
+  query when present), response metrics, and internal caller context (`caller`: parent
+  job label, Python job name, enclosing HTTP request, and network-slot queue wait),
+  while full file logs and `filter=all` retain the complete
+  `request -> job -> subprocess` waterfall.
+
 ## Typography
 
 The shell uses a compact UI face for chrome, a monospaced face for rendered content, and

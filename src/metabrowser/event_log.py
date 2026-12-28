@@ -47,10 +47,13 @@ pauses the log, which tries a fresh segment after :data:`RETRY_FIRST_S`, doublin
 :data:`RETRY_MAX_S`. A segment deleted while open is replaced within a watch interval.
 
 **Privacy.** The log is the user's own, owner-only (``0700`` directory, ``0600`` files,
-through :mod:`metabrowser.home`), and holds request paths and the folders they name.
-It never holds a token: command lines keep only the subcommand and its operands, the
-values of ``gh`` fields and headers are dropped, and every text from a process is passed
-through :func:`redact`.
+through :mod:`metabrowser.home`), and holds request paths, command arguments, and the
+folders they name. It never holds a token or credential: sensitive ``gh`` headers and
+fields (``Authorization``, ``Cookie``, ``X-Api-Key``, ``token``, ``password``, ``secret``)
+are redacted, and every command argument and process text is passed through
+:func:`redact_secrets` / :func:`redact`. Non-secret arguments (such as repository names,
+pull request numbers, conditional ETags, and GraphQL queries) are recorded in full so
+users can see the exact commands that ran.
 """
 
 from __future__ import annotations
@@ -142,8 +145,12 @@ MAX_FILE_BYTES: Final[int] = 2 * 1024 * 1024
 # segments, about 460 pull request visits at the size above.
 MAX_TOTAL_BYTES: Final[int] = 32 * 1024 * 1024
 # The longest line written. A record past it keeps its core fields and drops ``attrs``,
-# saying how long they were.
-MAX_LINE_BYTES: Final[int] = 8 * 1024
+# saying how long they were. Measured 2026-12-27: the largest ``gh api graphql`` command
+# Metabrowser runs (``pull_cores._batch_query(25)`` with its complete 732-line query
+# document and 25 ``-F`` PR variables, 63 args) encodes to 33,732 bytes; 64 KiB leaves
+# ~2x headroom so real ``gh`` and ``git`` invocations record every argument untruncated
+# while still bounding pathological lines to 1/32 of ``MAX_FILE_BYTES``.
+MAX_LINE_BYTES: Final[int] = 64 * 1024
 # The longest text kept from a process's stderr or an error message: enough for gh's or
 # Git's last error lines.
 MAX_TEXT_CHARS: Final[int] = 600
@@ -152,8 +159,6 @@ MAX_TEXT_CHARS: Final[int] = 600
 # measured worst (one refresh every few seconds) is well under the kept count.
 RECENT_WINDOW_S: Final[float] = 3600.0
 RECENT_FAILURES_KEPT: Final[int] = 2048
-# The most words of a ``git`` or ``gh`` command line a record keeps.
-MAX_LOGGED_ARGS: Final = 24
 # A record's name past this many characters is cut when the record is too long to keep
 # whole (:data:`MAX_LINE_BYTES`), so the line that says so fits.
 _FALLBACK_NAME_CHARS: Final = 200
@@ -188,7 +193,7 @@ _TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16
 # in ``https://me@example.com:token@host/`` the token is the userinfo's.
 _URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s]+@", re.IGNORECASE)
 # A header's whole value; a scheme's credential; a named secret's value after : or =.
-_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization)(\s*[:=]\s*)[^\r\n,;]*")
+_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n,;]*")
 _SCHEME_CREDENTIAL = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}")
 # The name may be compound (``access_token``, ``client_secret``, ``GITHUB_TOKEN``,
 # ``x-api-key``): any word around the secret's own.
@@ -206,10 +211,11 @@ def client_id(raw: str | bytes | None) -> str | None:
     return text if _CLIENT_ID.fullmatch(text) else None
 
 
-def redact(text: str, *, limit: int = MAX_TEXT_CHARS) -> str:
-    """*text* without tokens, URL credentials, escape codes, or control characters.
+def redact_secrets(text: str) -> str:
+    """*text* without tokens, URL credentials, auth headers, escape codes, or control chars.
 
-    Keeps the end of a long text, where a process writes the error that explains it.
+    Never truncates *text* or inserts ellipses, so command arguments and queries stay
+    complete while secrets are always stripped.
     """
 
     cleaned = _ANSI.sub("", text)
@@ -219,8 +225,18 @@ def redact(text: str, *, limit: int = MAX_TEXT_CHARS) -> str:
     cleaned = _AUTH_HEADER.sub(r"\1\2[redacted]", cleaned)
     cleaned = _SCHEME_CREDENTIAL.sub(r"\1 [redacted]", cleaned)
     cleaned = _SECRET_FIELD.sub(r"\1\2[redacted]", cleaned)
-    cleaned = cleaned.strip()
-    if len(cleaned) > limit:
+    return cleaned
+
+
+def redact(text: str, *, limit: int | None = MAX_TEXT_CHARS) -> str:
+    """*text* without tokens, URL credentials, escape codes, or control characters.
+
+    When *limit* is given, keeps the end of a long text, where a process writes the error
+    that explains it.
+    """
+
+    cleaned = redact_secrets(text).strip()
+    if limit is not None and len(cleaned) > limit:
         cleaned = "…" + cleaned[-(limit - 1) :]
     return cleaned
 
@@ -2034,7 +2050,6 @@ __all__ = [
     "KINDS",
     "MAX_FILE_BYTES",
     "MAX_LINE_BYTES",
-    "MAX_LOGGED_ARGS",
     "MAX_TEXT_CHARS",
     "RECENT_FAILURES_KEPT",
     "RECENT_WINDOW_S",
@@ -2096,6 +2111,7 @@ __all__ = [
     "parse_lines_with_stats",
     "prune",
     "redact",
+    "redact_secrets",
     "span",
     "stderr_tail",
     "watch_loop",

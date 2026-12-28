@@ -123,7 +123,7 @@ $ node tests/dom/event-log-view-session.js
     "around": [
       "v request POST /api/plugin/github/pull-refresh +29.9 s 3.6 ms ok",
       "  v job mirror_refresh.MirrorSession._pull_job +29.9 s 32.0 s failed",
-      "    > subprocess gh api +29.9 s 30.0 s failed",
+      "    > subprocess gh api graphql +29.9 s 30.0 s failed",
       "    > probe probe api.github.com:443 +59.9 s 2.03 s failed",
       "> request POST /api/plugin/github/pull-refresh +2 min 0 s 2.9 ms ok"
     ]
@@ -141,7 +141,7 @@ $ node tests/dom/event-log-view-session.js
     "around": [
       "v request POST /api/plugin/github/pull-refresh +29.9 s 3.6 ms ok",
       "  v job mirror_refresh.MirrorSession._pull_job +29.9 s 32.0 s failed",
-      "    > subprocess gh api +29.9 s 30.0 s failed",
+      "    > subprocess gh api graphql +29.9 s 30.0 s failed",
       "    > probe probe api.github.com:443 +59.9 s 2.03 s failed",
       "> request POST /api/plugin/github/pull-refresh +2 min 0 s 2.9 ms ok"
     ]
@@ -269,10 +269,10 @@ $ node tests/dom/event-log-view-session.js
       "> request GET /api/plugin/github/pull +56.4 s 1.3 ms ok",
       "> request GET /api/plugin/github/pull +58.9 s 1.4 ms ok",
       "> request POST /api/plugin/github/pull-refresh +2 min 0 s 2.9 ms ok",
-      "> subprocess git fetch +2 min 5 s 1.81 s ok",
+      "> subprocess git fetch --prune -- https://github.com/octo/demo.git +2 min 5 s 1.81 s ok",
       "v request GET /api/plugin/github/pull-comparison +3 min 20 s 30.0 s cancelled",
       "  v job comparison_cache.manifest +3 min 20 s 30.0 s unfinished",
-      "    > subprocess git diff-tree +3 min 20 s 30.0 s unfinished"
+      "    > subprocess git diff-tree --raw -z 4922384 519dabc +3 min 20 s 30.0 s unfinished"
     ],
     "the Timeline is the view shown": true
   },
@@ -344,17 +344,20 @@ $ node tests/dom/event-log-view-session.js
       "2  ≥ 10.0 s"
     ],
     "rows": [
-      "> subprocess gh api +29.9 s 30.0 s failed",
-      "> subprocess git diff-tree +3 min 20 s 30.0 s unfinished",
-      "> subprocess git fetch +2 min 5 s 1.81 s ok",
-      "> subprocess gh api +2 min 1 s 689 ms failed",
-      "> subprocess gh auth +2 min 0 s 623 ms ok"
+      "> subprocess gh api graphql +29.9 s 30.0 s failed",
+      "> subprocess git diff-tree --raw -z 4922384 519dabc +3 min 20 s 30.0 s unfinished",
+      "> subprocess git fetch --prune -- https://github.com/octo/demo.git +2 min 5 s 1.81 s ok",
+      "> subprocess gh api repos/octo/demo/pulls/615/files +2 min 1 s 689 ms failed",
+      "> subprocess gh auth status --active --hostname github.com --json hosts +2 min 0 s 623 ms ok"
     ]
   },
   "a slow row opens to where it ran": {
     "requests": [],
     "path": "in GET /api/plugin/github/pull-comparison > comparison_cache.manifestShow in timeline",
-    "facts": "Span7007:46Clientk3v9q2zx-90Began+3 min 20 sOpen records2"
+    "summary": "Compare Git trees",
+    "command": "git diff-tree --raw -z 4922384 519dabc",
+    "params": "Subcommanddiff-treeFlags--raw -zArguments4922384 519dabc",
+    "facts": "Triggered byBuild diff file list (comparison_cache.manifest)RequestGET /api/plugin/github/pull-comparison?number=615&left=4922384&right=519dabc&base_policy=merge_baseJob keystore 4922384 519dabc merge_baseSpan7007:46Clientk3v9q2zx-90Began+3 min 20 sOpen records2"
   },
   "Latency, filtered to processes": {
     "requests": [
@@ -363,19 +366,19 @@ $ node tests/dom/event-log-view-session.js
     "rows": [
       "> browser wait githubPull:diffSummary +29.9 s 32.1 s ok",
       "> job mirror_refresh.MirrorSession._pull_job +29.9 s 32.0 s failed",
-      "> subprocess gh api +29.9 s 30.0 s failed",
+      "> subprocess gh api graphql +29.9 s 30.0 s failed",
       "> request GET /api/plugin/github/pull-comparison +3 min 20 s 30.0 s cancelled",
       "> browser fetch GET /api/plugin/github/pull-comparison +3 min 20 s 30.0 s never completed",
       "> job comparison_cache.manifest +3 min 20 s 30.0 s unfinished",
-      "v subprocess git diff-tree +3 min 20 s 30.0 s unfinished",
+      "v subprocess git diff-tree --raw -z 4922384 519dabc +3 min 20 s 30.0 s unfinished",
       "> browser fetch GET /api/tree +2 min 6 s 4.10 s ok",
       "> request GET /api/plugin/github/pulls +4.90 s 2.41 s ok",
       "> loop event_loop.turn +2 min 28 s 2.41 s ok",
       "> probe probe api.github.com:443 +59.9 s 2.03 s failed",
-      "> subprocess git fetch +2 min 5 s 1.81 s ok",
+      "> subprocess git fetch --prune -- https://github.com/octo/demo.git +2 min 5 s 1.81 s ok",
       "> job pull_files_refresh.refresh_files +2 min 0 s 1.33 s failed",
-      "> subprocess gh api +2 min 1 s 689 ms failed",
-      "> subprocess gh auth +2 min 0 s 623 ms ok",
+      "> subprocess gh api repos/octo/demo/pulls/615/files +2 min 1 s 689 ms failed",
+      "> subprocess gh auth status --active --hostname github.com --json hosts +2 min 0 s 623 ms ok",
       "> request GET /api/tree +20.8 s 58 ms ok",
       "> request GET /api/tree +19.1 s 45 ms ok",
       "> request GET /api/tree +1000 ms 41 ms ok",
@@ -497,7 +500,7 @@ $ node tests/dom/event-log-view-session.js
         [
           "probe api.github.com:443 — failed after 2.03 s (in POST /api/plugin/github/pull-refresh > mirror_refresh.MirrorSession._pull_job) Show in timeline",
           "job mirror_refresh.MirrorSession._pull_job — failed after 32.0 s (in POST /api/plugin/github/pull-refresh) Show in timeline",
-          "subprocess gh api — failed after 30.0 s (in POST /api/plugin/github/pull-refresh > mirror_refresh.MirrorSession._pull_job) Show in timeline"
+          "gh api graphql — failed after 30.0 s (in POST /api/plugin/github/pull-refresh > mirror_refresh.MirrorSession._pull_job) Show in timeline"
         ]
       ],
       [
@@ -507,13 +510,13 @@ $ node tests/dom/event-log-view-session.js
         "First 22:02:01.328 · last 22:02:01.331 UTC",
         [
           "job pull_files_refresh.refresh_files — failed after 1.33 s (in POST /api/plugin/github/pull-refresh) Show in timeline",
-          "subprocess gh api — failed after 689 ms (in POST /api/plugin/github/pull-refresh > pull_files_refresh.refresh_files) Show in timeline"
+          "gh api repos/octo/demo/pulls/615/files — failed after 689 ms (in POST /api/plugin/github/pull-refresh > pull_files_refresh.refresh_files) Show in timeline"
         ]
       ]
     ],
     "unfinished": [
       "> job comparison_cache.manifest +3 min 20 s 30.0 s unfinished",
-      "> subprocess git diff-tree +3 min 20 s 30.0 s unfinished"
+      "> subprocess git diff-tree --raw -z 4922384 519dabc +3 min 20 s 30.0 s unfinished"
     ]
   },
   "Errors, when a later segment follows, does not say the work is stuck": {

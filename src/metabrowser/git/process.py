@@ -1470,12 +1470,10 @@ async def run_git(
 
 
 def _loggable(args: Sequence[str], policy: GitProcessPolicy | None) -> dict[str, object]:
-    """A Git command line as the event log records it: from the command on, redacted."""
+    """A Git command line as the event log records it: from the command on, secret-redacted."""
 
     index = _command_index(args)
-    words = [event_log.redact(arg, limit=200) for arg in args[(index or 0) :]]
-    if len(words) > event_log.MAX_LOGGED_ARGS:
-        words = [*words[: event_log.MAX_LOGGED_ARGS], "…"]
+    words = [event_log.redact_secrets(arg) for arg in args[(index or 0) :]]
     attrs: dict[str, object] = {"args": words}
     if policy is not None:
         attrs["timeout_s"] = policy.timeout_s

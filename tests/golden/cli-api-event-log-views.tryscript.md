@@ -390,6 +390,20 @@ status: 200
       "traffic": "api",
       "provider": "github",
       "name": "gh api",
+      "cli": "gh api graphql",
+      "summary": "Refresh pull request #615 (GraphQL)",
+      "command": "gh api graphql -f 'query=…'",
+      "params": {
+        "endpoint": "graphql"
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
       "outcome": "failed",
@@ -424,6 +438,15 @@ status: 200
       "kind": "probe",
       "traffic": "link",
       "name": "probe api.github.com:443",
+      "summary": "Connectivity check to api.github.com:443 · connect timeout",
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 59919.8,
       "dur_ms": 2031.2,
       "outcome": "failed",
@@ -715,6 +738,11 @@ status: 200
       "kind": "job",
       "traffic": "api",
       "name": "mirror_refresh.MirrorSession._pull_job",
+      "summary": "Refresh pull request #615",
+      "caller": {
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29901.0,
       "dur_ms": 32050.0,
       "outcome": "failed",
@@ -747,6 +775,20 @@ status: 200
       "traffic": "api",
       "provider": "github",
       "name": "gh api",
+      "cli": "gh api graphql",
+      "summary": "Refresh pull request #615 (GraphQL)",
+      "command": "gh api graphql -f 'query=…'",
+      "params": {
+        "endpoint": "graphql"
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
       "outcome": "failed",
@@ -881,6 +923,20 @@ status: 200
       "traffic": "api",
       "provider": "github",
       "name": "gh api",
+      "cli": "gh api graphql",
+      "summary": "Refresh pull request #615 (GraphQL)",
+      "command": "gh api graphql -f 'query=…'",
+      "params": {
+        "endpoint": "graphql"
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
       "outcome": "failed",
@@ -925,6 +981,27 @@ status: 200
       "traffic": "local",
       "provider": "git",
       "name": "git diff-tree",
+      "cli": "git diff-tree --raw -z 4922384 519dabc",
+      "summary": "Compare Git trees",
+      "command": "git diff-tree --raw -z 4922384 519dabc",
+      "params": {
+        "subcommand": "diff-tree",
+        "flags": [
+          "--raw",
+          "-z"
+        ],
+        "operands": [
+          "4922384",
+          "519dabc"
+        ]
+      },
+      "caller": {
+        "job": "comparison_cache.manifest",
+        "job_label": "Build diff file list",
+        "job_key": "store 4922384 519dabc merge_base",
+        "request": "GET /api/plugin/github/pull-comparison",
+        "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+      },
       "start_ms": 199930.0,
       "dur_ms": null,
       "outcome": null,
@@ -1272,7 +1349,16 @@ status: 200
               "kind": "job",
               "name": "mirror_refresh.MirrorSession._pull_job"
             }
-          ]
+          ],
+          "summary": "Connectivity check to api.github.com:443 · connect timeout",
+          "caller": {
+            "job": "mirror_refresh.MirrorSession._pull_job",
+            "job_label": "Refresh pull request #615",
+            "job_key": "demo:pull/615",
+            "queued_ms": 0.2,
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         },
         {
           "ts": "2026-11-19T22:01:02.051Z",
@@ -1290,7 +1376,12 @@ status: 200
               "kind": "request",
               "name": "POST /api/plugin/github/pull-refresh"
             }
-          ]
+          ],
+          "summary": "Refresh pull request #615",
+          "caller": {
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         },
         {
           "ts": "2026-11-19T22:01:00.016Z",
@@ -1313,7 +1404,17 @@ status: 200
               "kind": "job",
               "name": "mirror_refresh.MirrorSession._pull_job"
             }
-          ]
+          ],
+          "cli": "gh api graphql",
+          "summary": "Refresh pull request #615 (GraphQL)",
+          "caller": {
+            "job": "mirror_refresh.MirrorSession._pull_job",
+            "job_label": "Refresh pull request #615",
+            "job_key": "demo:pull/615",
+            "queued_ms": 0.2,
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         }
       ]
     },
@@ -1350,7 +1451,12 @@ status: 200
               "kind": "request",
               "name": "POST /api/plugin/github/pull-refresh"
             }
-          ]
+          ],
+          "summary": "Refresh pull request #615 files",
+          "caller": {
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         },
         {
           "ts": "2026-11-19T22:02:01.328Z",
@@ -1373,7 +1479,17 @@ status: 200
               "kind": "job",
               "name": "pull_files_refresh.refresh_files"
             }
-          ]
+          ],
+          "cli": "gh api repos/octo/demo/pulls/615/files",
+          "summary": "Fetch pull request #615 files",
+          "caller": {
+            "job": "pull_files_refresh.refresh_files",
+            "job_label": "Refresh pull request #615 files",
+            "job_key": "demo:files/615",
+            "queued_ms": 0.1,
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         }
       ]
     }
@@ -1433,6 +1549,11 @@ status: 200
         "kind": "job",
         "traffic": "local",
         "name": "comparison_cache.manifest",
+        "summary": "Build diff file list",
+        "caller": {
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
         "start_ms": 199910.0,
         "dur_ms": null,
         "outcome": null,
@@ -1461,6 +1582,27 @@ status: 200
         "traffic": "local",
         "provider": "git",
         "name": "git diff-tree",
+        "cli": "git diff-tree --raw -z 4922384 519dabc",
+        "summary": "Compare Git trees",
+        "command": "git diff-tree --raw -z 4922384 519dabc",
+        "params": {
+          "subcommand": "diff-tree",
+          "flags": [
+            "--raw",
+            "-z"
+          ],
+          "operands": [
+            "4922384",
+            "519dabc"
+          ]
+        },
+        "caller": {
+          "job": "comparison_cache.manifest",
+          "job_label": "Build diff file list",
+          "job_key": "store 4922384 519dabc merge_base",
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
         "start_ms": 199930.0,
         "dur_ms": null,
         "outcome": null,
@@ -1711,102 +1853,12 @@ status: 200
 ```
 
 ```console
-$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request' -C root
-api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request
-status: 200
-{
-  "view": "timeline",
-  "log": {
-    "schema_version": 1,
-    "kinds": [
-      "request",
-      "job",
-      "subprocess",
-      "browser",
-      "lifecycle",
-      "loop",
-      "probe",
-      "connectivity"
-    ],
-    "outcomes": [
-      "ok",
-      "failed",
-      "timeout",
-      "cancelled",
-      "abandoned",
-      "never_completed",
-      "in_progress"
-    ],
-    "traffic": [
-      "api",
-      "git_sync",
-      "local",
-      "link"
-    ],
-    "edges_ms": [
-      1.0,
-      10.0,
-      100.0,
-      500.0,
-      2000.0,
-      10000.0
-    ],
-    "bytes": 14917,
-    "records": 58,
-    "skipped": 2,
-    "spans": 46,
-    "unfinished": 2,
-    "started": "2026-11-19T22:00:00.100Z",
-    "ended": "2026-11-19T22:03:50.003Z",
-    "extent_ms": 229903.0,
-    "pids": [
-      7007
-    ],
-    "continues": false
-  },
-  "query": {
-    "kind": [
-      "request"
-    ],
-    "outcome": [],
-    "name": null,
-    "client": null,
-    "cause": null,
-    "min_ms": null
-  },
-  "order": "oldest",
-  "parent": null,
-  "total": 36,
-  "offset": 0,
-  "limit": 1,
-  "max_limit": 1000,
-  "has_more": true,
-  "rows": [
-    {
-      "type": "span",
-      "key": "7007:1",
-      "kind": "request",
-      "traffic": "local",
-      "name": "GET /view/",
-      "start_ms": 899.2,
-      "dur_ms": 11.8,
-      "outcome": "ok",
-      "state": "ended",
-      "client": "k3v9q2zx-1",
-      "pid": 7007,
-      "span": 1,
-      "parent": null,
-      "attrs": {
-        "status": 200,
-        "bytes": 4300,
-        "start_ms": 11.5
-      },
-      "elapsed_ms": 11.8,
-      "children": 0,
-      "below": 0,
-      "matched": true
-    }
-  ],
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request' -C root > focus-filtered.txt
+? 0
+```
+
+```console
+$ sed -n '/^  "focus":/,$p' focus-filtered.txt
   "focus": {
     "key": "7007:25",
     "found": false,

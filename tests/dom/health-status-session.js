@@ -1789,7 +1789,8 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
                 key: "1:10",
                 kind: "job",
                 traffic: "api",
-                name: "mirror.refresh",
+                name: "mirror_refresh.StoreSession._refresh_job",
+                summary: "Sync repository mirror",
                 start_ms: 100,
                 dur_ms: null,
                 elapsed_ms: 200,
@@ -1811,6 +1812,25 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
                 traffic: "api",
                 provider: "github",
                 name: "gh api",
+                cli: "gh api graphql -f owner=octo -f name=demo -F p0=12 -F p1=13",
+                summary: "Fetch 2 pull request summaries (VisiblePullCores)",
+                command:
+                  "gh api graphql --hostname github.com --method POST --include -f 'query=query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }' -f owner=octo -f name=demo -F p0=12 -F p1=13",
+                params: {
+                  endpoint: "graphql",
+                  method: "POST",
+                  hostname: "github.com",
+                  operation: "VisiblePullCores",
+                  variables: { owner: "octo", name: "demo", p0: "12", p1: "13" },
+                  query:
+                    "query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }",
+                },
+                caller: {
+                  job: "pull_cores._prepare",
+                  job_label: "Prepare pull request summaries",
+                  job_key: "octo/demo:cores",
+                  request: "POST /api/plugin/github/pull-cores-prepare",
+                },
                 start_ms: 10,
                 dur_ms: 45,
                 elapsed_ms: 45,
@@ -1820,7 +1840,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
                 pid: 1,
                 span: 9,
                 parent: null,
-                attrs: {},
+                attrs: { http_status: 200, cost: 1 },
                 children: 0,
                 below: 0,
                 matched: true,
@@ -1834,6 +1854,14 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
                 traffic: "git_sync",
                 provider: "git",
                 name: "git fetch",
+                cli: "git fetch --prune origin",
+                summary: "Fetch refs from origin",
+                command: "git fetch --prune origin",
+                params: { subcommand: "fetch", flags: ["--prune"], operands: ["origin"] },
+                caller: {
+                  job: "mirror_refresh.StoreSession._refresh_job",
+                  job_label: "Sync repository mirror",
+                },
                 start_ms: 350,
                 dur_ms: 80,
                 elapsed_ms: 80,
@@ -1853,7 +1881,8 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
                 key: "1:10",
                 kind: "job",
                 traffic: "api",
-                name: "mirror.refresh",
+                name: "mirror_refresh.StoreSession._refresh_job",
+                summary: "Sync repository mirror",
                 start_ms: 100,
                 dur_ms: 310,
                 elapsed_ms: 310,
@@ -1875,6 +1904,25 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
                 traffic: "api",
                 provider: "github",
                 name: "gh api",
+                cli: "gh api graphql -f owner=octo -f name=demo -F p0=12 -F p1=13",
+                summary: "Fetch 2 pull request summaries (VisiblePullCores)",
+                command:
+                  "gh api graphql --hostname github.com --method POST --include -f 'query=query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }' -f owner=octo -f name=demo -F p0=12 -F p1=13",
+                params: {
+                  endpoint: "graphql",
+                  method: "POST",
+                  hostname: "github.com",
+                  operation: "VisiblePullCores",
+                  variables: { owner: "octo", name: "demo", p0: "12", p1: "13" },
+                  query:
+                    "query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }",
+                },
+                caller: {
+                  job: "pull_cores._prepare",
+                  job_label: "Prepare pull request summaries",
+                  job_key: "octo/demo:cores",
+                  request: "POST /api/plugin/github/pull-cores-prepare",
+                },
                 start_ms: 10,
                 dur_ms: 45,
                 elapsed_ms: 45,
@@ -1884,7 +1932,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
                 pid: 1,
                 span: 9,
                 parent: null,
-                attrs: {},
+                attrs: { http_status: 200, cost: 1 },
                 children: 0,
                 below: 0,
                 matched: true,
@@ -1949,6 +1997,9 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     const coversCellBefore = compactHost.querySelectorAll(".event-log-stat")[3] ?? null;
     const compactRowsBefore = compactHost.querySelectorAll(".event-log-row").map((row) => ({
       key: row.getAttribute("data-key"),
+      headline: row.querySelector(".event-log-name")?.textContent,
+      headlineProse: row.querySelector(".event-log-name")?.dataset.prose === "true",
+      subtitle: row.querySelector(".event-log-semantic")?.textContent,
       badge: row.querySelector(".event-log-kind")?.textContent,
       traffic: row.querySelector(".event-log-kind")?.dataset.traffic,
       latencyClass:
@@ -1958,6 +2009,19 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       outcome: row.querySelector(".event-log-outcome")?.textContent,
       runningSpinner: row.querySelector(".event-log-outcome-spinner") !== null,
     }));
+    // Expand the CLI row (`1:9`) and verify full untruncated parameters, query, command, and caller.
+    compactHost.querySelector('[data-key="1:9"] .event-log-row-head')?.click();
+    const expandedCliDetail = compactHost.querySelector('[data-key="1:9"] .event-log-detail');
+    const cliDetailCheck = {
+      summary: expandedCliDetail?.querySelector(".event-log-detail-summary")?.textContent ?? null,
+      params: expandedCliDetail?.querySelector(".event-log-params")?.textContent ?? null,
+      query: expandedCliDetail?.querySelector(".event-log-query-block")?.textContent ?? null,
+      command: expandedCliDetail?.querySelector(".event-log-command-block")?.textContent ?? null,
+      hasCallerJob: Boolean(expandedCliDetail?.textContent?.includes("pull_cores._prepare")),
+      hasEllipsisValue: Boolean(expandedCliDetail?.textContent?.includes("…")),
+    };
+    // Close it again before continuing the toggle checks.
+    compactHost.querySelector('[data-key="1:9"] .event-log-row-head')?.click();
     compactHandle.refresh();
     await settle();
     const coversCellAfter = compactHost.querySelectorAll(".event-log-stat")[3] ?? null;
@@ -1999,6 +2063,7 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
       summaryStatsAfterInPlaceRefresh,
       summaryStatsZeroUnfinished,
       compactRowsBefore,
+      cliDetailCheck,
       categoriesAfterFinalToggle: compactHandle.getCategories(),
       compactRequests,
     };

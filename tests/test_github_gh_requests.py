@@ -270,8 +270,11 @@ def test_a_fingerprint_names_what_is_asked_and_not_the_etag_a_read_carries(
     fingerprints = [r["attrs"]["fingerprint"] for r in (seven, again, other_tag, eight, one, two)]
     assert fingerprints[0] == fingerprints[1] == fingerprints[2]
     assert len(set(fingerprints[2:])) == 4
-    # The reason it exists: the log drops a query's variables, which tell the reads apart.
-    assert one["attrs"]["args"] == two["attrs"]["args"]
+    # Non-secret GraphQL variables are preserved verbatim in logged args, while
+    # fingerprints remain stable across different ETags and distinct across variables.
+    assert "number=1" in one["attrs"]["args"]
+    assert "number=2" in two["attrs"]["args"]
+    assert one["attrs"]["args"] != two["attrs"]["args"]
 
 
 def test_a_wait_for_a_network_slot_is_on_the_record_of_the_span_that_waited(

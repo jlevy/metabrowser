@@ -1193,6 +1193,9 @@ $ node tests/dom/health-status-session.js extras
         "compactRowsBefore": [
           {
             "key": "1:10",
+            "headline": "Sync repository mirror",
+            "headlineProse": true,
+            "subtitle": "",
             "badge": "api",
             "traffic": "api",
             "latencyClass": "latency-normal",
@@ -1201,6 +1204,9 @@ $ node tests/dom/health-status-session.js extras
           },
           {
             "key": "1:9",
+            "headline": "gh api graphql -f owner=octo -f name=demo -F p0=12 -F p1=13",
+            "headlineProse": false,
+            "subtitle": "Fetch 2 pull request summaries (VisiblePullCores)",
             "badge": "api",
             "traffic": "api",
             "latencyClass": "latency-fast",
@@ -1208,6 +1214,14 @@ $ node tests/dom/health-status-session.js extras
             "runningSpinner": false
           }
         ],
+        "cliDetailCheck": {
+          "summary": "Fetch 2 pull request summaries (VisiblePullCores)",
+          "params": "OperationVisiblePullCoresEndpointgraphqlMethodPOSTHostnamegithub.comowneroctonamedemop012p113",
+          "query": "query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }",
+          "command": "gh api graphql --hostname github.com --method POST --include -f 'query=query VisiblePullCores($owner:String!,$name:String!,$p0:Int!,$p1:Int!) { rateLimit { cost } }' -f owner=octo -f name=demo -F p0=12 -F p1=13",
+          "hasCallerJob": true,
+          "hasEllipsisValue": false
+        },
         "categoriesAfterFinalToggle": [
           "api",
           "git_sync",

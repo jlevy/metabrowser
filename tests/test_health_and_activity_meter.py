@@ -531,18 +531,28 @@ def test_filter_network_excludes_local_git_jobs_and_freezes_while_keeping_upstre
                 "comparison_cache.manifest",
                 "render blocked",
                 "fetch /api/tree",
+                # Delegating wrapper jobs whose remote CLI children are promoted directly.
+                "mirror_refresh.MirrorSession._pull_job",
+                "gh_status.check",
             ):
                 assert excluded not in net_names, f"{excluded} leaked into filter=network"
             for kept in (
-                "mirror_refresh.MirrorSession._pull_job",
                 "git fetch",
-                "gh_status.check",
                 "gh auth",
                 "git remote",
                 "fetch /api/plugin/github/pulls",
                 "wait diff_summary",
             ):
                 assert kept in net_names, f"{kept} missing from filter=network"
+            # Promoted CLI calls still carry their parent wrapper job in `caller`.
+            net_rows = client.get("/api/event-log/view/timeline?filter=network").json()["rows"]
+            fetch_row = next(r for r in net_rows if r["name"] == "git fetch")
+            assert fetch_row["parent"] is None
+            assert fetch_row["cli"] == "git fetch origin"
+            assert fetch_row["caller"]["job"] == "mirror_refresh.MirrorSession._pull_job"
+            auth_row = next(r for r in net_rows if r["name"] == "gh auth")
+            assert auth_row["parent"] is None
+            assert auth_row["caller"]["job"] == "gh_status.check"
             # Only git remote prune (count=1) survived, not git remote get-url.
             sub_group = next(g for g in net_kinds["kinds"] if g["kind"] == "subprocess")
             remote_row = next(n for n in sub_group["names"] if n["name"] == "git remote")

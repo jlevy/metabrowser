@@ -31,6 +31,8 @@ import {
   outcomeLabel,
   outcomeTone,
   pageParams,
+  rowHeadline,
+  rowSubtitle,
   statusFilterLabel,
   takePage,
   toggleChoice,
@@ -505,42 +507,248 @@ export function chosen(filters, key, value) {
 // ── Rows ────────────────────────────────────────────────────────────────────────────
 
 /**
- * The detail a row opens to: what the log says of it, then its attributes as written.
+ * Append a label/value row to a `<dl>` facts list when *value* is non-empty.
+ *
+ * @param {HTMLElement} listNode
+ * @param {string} label
+ * @param {string} value
+ * @param {{ extraClass?: string, prose?: boolean }} [options]
+ */
+function appendFact(listNode, label, value, options = {}) {
+  if (!value) {
+    return;
+  }
+  const base = options.prose === true ? "event-log-fact-prose" : "event-log-fact-value";
+  const ddClass = options.extraClass ? `${base} ${options.extraClass}` : base;
+  listNode.append(make("dt", "", [label]), make("dd", ddClass, [value]));
+}
+
+/**
+ * Render structured CLI parameters (endpoint, method, headers, GraphQL variables, flags,
+ * operands) without ever hiding long values behind ellipses.
+ *
+ * @param {import("./event-log-model.js").EventRowParams | undefined} params
+ * @returns {HTMLElement | null}
+ */
+function buildParamsList(params) {
+  if (!params || typeof params !== "object") {
+    return null;
+  }
+  const dl = make("dl", "event-log-facts event-log-params");
+  if (typeof params.operation === "string" && params.operation) {
+    appendFact(dl, "Operation", params.operation);
+  }
+  if (typeof params.endpoint === "string" && params.endpoint) {
+    appendFact(dl, "Endpoint", params.endpoint);
+  }
+  if (typeof params.method === "string" && params.method) {
+    appendFact(dl, "Method", params.method);
+  }
+  if (typeof params.hostname === "string" && params.hostname) {
+    appendFact(dl, "Hostname", params.hostname);
+  }
+  if (typeof params.subcommand === "string" && params.subcommand) {
+    appendFact(dl, "Subcommand", params.subcommand);
+  }
+  if (typeof params.jq === "string" && params.jq) {
+    appendFact(dl, "jq", params.jq);
+  }
+  if (typeof params.template === "string" && params.template) {
+    appendFact(dl, "Template", params.template);
+  }
+  if (typeof params.input === "string" && params.input) {
+    appendFact(dl, "Input", params.input);
+  }
+  if (params.variables && typeof params.variables === "object") {
+    for (const [key, val] of Object.entries(params.variables)) {
+      if (typeof val === "string") {
+        appendFact(dl, key, val);
+      }
+    }
+  }
+  if (params.fields && typeof params.fields === "object") {
+    for (const [key, val] of Object.entries(params.fields)) {
+      if (typeof val === "string") {
+        appendFact(dl, key, val);
+      }
+    }
+  }
+  if (params.headers && typeof params.headers === "object") {
+    for (const [key, val] of Object.entries(params.headers)) {
+      if (typeof val === "string") {
+        appendFact(dl, `Header ${key}`, val);
+      }
+    }
+  }
+  if (Array.isArray(params.flags) && params.flags.length > 0) {
+    appendFact(dl, "Flags", params.flags.join(" "));
+  }
+  if (Array.isArray(params.operands) && params.operands.length > 0) {
+    appendFact(dl, "Arguments", params.operands.join(" "));
+  }
+  if (Array.isArray(params.args) && params.args.length > 0) {
+    appendFact(dl, "Arguments", params.args.join(" "));
+  }
+  return dl.childNodes.length > 0 ? dl : null;
+}
+
+/**
+ * Append internal caller provenance (`caller.job`, `caller.request`, `caller.queued_ms`)
+ * to a `<dl>` facts list at the deeper detail level.
+ *
+ * @param {HTMLElement} facts
+ * @param {import("./event-log-model.js").EventRowCaller | undefined} caller
+ */
+function appendCallerFacts(facts, caller) {
+  if (!caller || typeof caller !== "object") {
+    return;
+  }
+  if (typeof caller.job === "string" && caller.job) {
+    const label =
+      typeof caller.job_label === "string" && caller.job_label
+        ? `${caller.job_label} (${caller.job})`
+        : caller.job;
+    appendFact(facts, "Triggered by", label, { prose: Boolean(caller.job_label) });
+  }
+  if (typeof caller.request === "string" && caller.request) {
+    const req =
+      typeof caller.request_query === "string" && caller.request_query
+        ? `${caller.request}?${caller.request_query}`
+        : caller.request;
+    appendFact(facts, "Request", req);
+  }
+  if (typeof caller.job_key === "string" && caller.job_key) {
+    appendFact(facts, "Job key", caller.job_key);
+  }
+  if (typeof caller.queued_ms === "number" && Number.isFinite(caller.queued_ms)) {
+    appendFact(facts, "Queued", formatDuration(caller.queued_ms));
+  }
+}
+
+/**
+ * The detail a row opens to: for CLI subprocesses, leads with the semantics, full
+ * untruncated command, and parsed parameters before deeper internal caller context and
+ * raw attributes; for other rows, shows semantics, structured facts, and attributes.
  *
  * @param {EventRow} row
  * @param {boolean} [compact]
  * @param {MetabrowserPublicSdk | null} [mb]
  */
 function detail(row, compact = false, mb = null) {
+  const attrsObj = record(row.attrs);
+  const hasCommand = typeof row.command === "string" && row.command.length > 0;
   const facts = make("dl", "event-log-facts");
-  /** @param {string} label @param {string} value @param {string} [extraClass] */
-  const fact = (label, value, extraClass = "") => {
-    if (value) {
-      const ddClass = extraClass ? `event-log-fact-value ${extraClass}` : "event-log-fact-value";
-      facts.append(make("dt", "", [label]), make("dd", ddClass, [value]));
+
+  if (hasCommand) {
+    const httpStatus = figure(attrsObj.http_status);
+    if (httpStatus !== null) {
+      appendFact(facts, "HTTP status", String(httpStatus));
     }
-  };
+    const cost = figure(attrsObj.cost);
+    if (cost !== null) {
+      appendFact(facts, "API cost", String(cost));
+    }
+    const exitCode = figure(attrsObj.exit);
+    if (exitCode !== null) {
+      appendFact(facts, "Exit", String(exitCode));
+    }
+    const cause = text(attrsObj.cause);
+    if (cause) {
+      appendFact(facts, "Cause", cause);
+    }
+    const errText =
+      text(attrsObj.failure_message) ||
+      text(attrsObj.error) ||
+      text(attrsObj.stderr_tail) ||
+      (text(attrsObj.stalled) ? `timed out ${text(attrsObj.stalled)}` : "");
+    if (errText) {
+      appendFact(facts, "Error", errText);
+    }
+    appendCallerFacts(facts, row.caller);
+  } else {
+    if (compact && row.kind === "job") {
+      appendFact(facts, "Function", row.name);
+    }
+    appendCallerFacts(facts, row.caller);
+  }
+
   if (compact) {
-    fact("Category", trafficLabel(classifyRowTraffic(row)));
-    fact("Kind", row.kind);
+    appendFact(facts, "Category", trafficLabel(classifyRowTraffic(row)));
+    appendFact(facts, "Kind", row.kind);
     if (row.provider) {
-      fact("Provider", row.provider);
+      appendFact(facts, "Provider", row.provider);
     }
   }
-  fact(row.span === null ? "Record" : "Span", row.key);
-  fact("Client", row.client ?? "");
-  fact("Began", formatOffset(row.start_ms));
-  fact("Took", formatDuration(row.dur_ms), mb?.latencyClass?.(row.dur_ms) ?? "");
+  appendFact(facts, row.span === null ? "Record" : "Span", row.key);
+  appendFact(facts, "Client", row.client ?? "");
+  appendFact(facts, "Began", formatOffset(row.start_ms));
+  appendFact(facts, "Took", formatDuration(row.dur_ms), {
+    extraClass: mb?.latencyClass?.(row.dur_ms) ?? "",
+  });
+  if (hasCommand) {
+    const budget = text(attrsObj.budget);
+    if (budget) {
+      appendFact(facts, "Budget", budget);
+    }
+    const lane = text(attrsObj.lane);
+    if (lane) {
+      appendFact(facts, "Lane", lane);
+    }
+  }
   if (row.state === "unfinished") {
-    fact("Open records", String(row.opens ?? 0));
+    appendFact(facts, "Open records", String(row.opens ?? 0));
   }
   if (row.orphan === true) {
-    fact("Started", "before this file: the span above it is in an earlier file");
+    appendFact(facts, "Started", "before this file: the span above it is in an earlier file");
   }
-  const body = make("div", "event-log-detail", [facts]);
+
+  const body = make("div", "event-log-detail");
   const attrs = JSON.stringify(row.attrs, null, 2);
+
+  if (!hasCommand) {
+    if (typeof row.summary === "string" && row.summary) {
+      body.append(make("p", "event-log-detail-summary", [row.summary]));
+    }
+    body.append(facts);
+    if (attrs !== "{}") {
+      body.append(make("pre", "event-log-attrs", [attrs]));
+    }
+    return body;
+  }
+
+  if (typeof row.summary === "string" && row.summary) {
+    body.append(make("p", "event-log-detail-summary", [row.summary]));
+  }
+  const paramsList = buildParamsList(row.params);
+  const queryDoc = typeof row.params?.query === "string" ? row.params.query : "";
+  const commandBlock = make("pre", "event-log-attrs event-log-command-block", [row.command ?? ""]);
+
+  if (queryDoc) {
+    // For GraphQL invocations, show key parameters up front so variables are visible
+    // immediately without scrolling past a multi-line query document, then show the
+    // complete query and complete command with zero ellipsis truncation.
+    if (paramsList) {
+      body.append(make("div", "event-log-detail-label", ["Parameters"]), paramsList);
+    }
+    body.append(
+      make("div", "event-log-detail-label", ["GraphQL query"]),
+      make("pre", "event-log-attrs event-log-query-block", [queryDoc]),
+      make("div", "event-log-detail-label", ["Command"]),
+      commandBlock,
+    );
+  } else {
+    body.append(make("div", "event-log-detail-label", ["Command"]), commandBlock);
+    if (paramsList) {
+      body.append(make("div", "event-log-detail-label", ["Parameters"]), paramsList);
+    }
+  }
+
+  body.append(make("div", "event-log-detail-label", ["Details"]), facts);
   if (attrs !== "{}") {
-    body.append(make("pre", "event-log-attrs", [attrs]));
+    body.append(
+      make("div", "event-log-detail-label", ["Raw attributes"]),
+      make("pre", "event-log-attrs", [attrs]),
+    );
   }
   return body;
 }
@@ -690,7 +898,15 @@ function rowElement(mb, row, options) {
   if (compact) {
     kind.dataset.traffic = traffic;
   }
-  const name = make("span", "event-log-name", [row.name]);
+  const headline = rowHeadline(row, compact);
+  const subtitle = rowSubtitle(row, compact);
+  const name = make("span", "event-log-name", [headline.text]);
+  if (headline.prose) {
+    name.dataset.prose = "true";
+  }
+  if (headline.text) {
+    name.dataset.tipText = headline.text;
+  }
   const track = make("span", "event-log-bar");
   const fill = make("span", "event-log-bar-fill");
   fill.style.setProperty("--event-log-bar-left", `${(options.bar.left * 100).toFixed(2)}%`);
@@ -712,12 +928,17 @@ function rowElement(mb, row, options) {
     outcomeChildren.push(outcomeText);
   }
   const outcome = make("span", "event-log-outcome", outcomeChildren);
-  head.append(chevron, kind, name, track, when, elapsed, outcome);
+  const semantic = make("span", "event-log-semantic", subtitle ? [subtitle] : []);
+  if (subtitle) {
+    semantic.dataset.tipText = subtitle;
+  }
+  head.append(chevron, kind, name, track, when, elapsed, outcome, semantic);
   // The parts are columns, which a screen reader reads as one run of words: say which is which.
   head.setAttribute(
     "aria-label",
     [
-      `${badgeText} ${row.name}`,
+      `${badgeText} ${headline.text}`,
+      subtitle,
       `began ${formatOffset(row.start_ms)}`,
       row.elapsed_ms === null ? "" : `took ${formatDuration(row.elapsed_ms)}`,
       outcomeText,
@@ -972,9 +1193,10 @@ export function mountEventLogView(container, ctx, mb, view) {
     if (line.kind === "row") {
       const row = line.row;
       const liveElapsed = row.state === "unfinished" ? Math.round(row.elapsed_ms ?? 0) : "";
+      const httpStatus = record(row.attrs).http_status ?? "";
       return [
         `row:${row.key}`,
-        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}`,
+        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}|${row.cli ?? row.name}|${row.summary ?? ""}|${httpStatus}`,
       ];
     }
     if (line.kind === "more") {
@@ -1547,15 +1769,25 @@ export function mountEventLogView(container, ctx, mb, view) {
         const items = make("ul", "event-log-examples");
         for (const example of examples) {
           const above = list(example.path).map((span) => text(record(span).name));
+          const caller = record(example.caller);
+          const callerJob = text(caller.job);
+          const callerLabel = text(caller.job_label);
+          const context =
+            above.length > 0
+              ? above
+              : callerJob
+                ? [callerLabel ? `${callerLabel} (${callerJob})` : callerJob]
+                : [];
+          const cli = text(example.cli);
           // A probe's name already begins with its kind; saying both is "probe probe ...".
           const kind = text(example.kind);
           const name = text(example.name);
-          const called = name.startsWith(`${kind} `) ? name : `${kind} ${name}`;
+          const called = cli || (name.startsWith(`${kind} `) ? name : `${kind} ${name}`);
           items.append(
             exampleLine(
               example,
               `${called} — ${text(example.outcome)} after ${formatDuration(figure(example.dur_ms))}` +
-                (above.length > 0 ? ` (in ${above.join(" > ")})` : ""),
+                (context.length > 0 ? ` (in ${context.join(" > ")})` : ""),
             ),
           );
         }

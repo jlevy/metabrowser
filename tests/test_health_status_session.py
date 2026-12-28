@@ -655,6 +655,9 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
     assert compact["compactRowsBefore"] == [
         {
             "key": "1:10",
+            "headline": "Sync repository mirror",
+            "headlineProse": True,
+            "subtitle": "",
             "badge": "api",
             "traffic": "api",
             "latencyClass": "latency-normal",
@@ -663,6 +666,9 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         },
         {
             "key": "1:9",
+            "headline": "gh api graphql -f owner=octo -f name=demo -F p0=12 -F p1=13",
+            "headlineProse": False,
+            "subtitle": "Fetch 2 pull request summaries (VisiblePullCores)",
             "badge": "api",
             "traffic": "api",
             "latencyClass": "latency-fast",
@@ -670,6 +676,15 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
             "runningSpinner": False,
         },
     ]
+    cli_detail = compact["cliDetailCheck"]
+    assert cli_detail["summary"] == "Fetch 2 pull request summaries (VisiblePullCores)"
+    assert "VisiblePullCores" in cli_detail["params"]
+    assert "octo" in cli_detail["params"]
+    assert "12" in cli_detail["params"]
+    assert "query VisiblePullCores" in cli_detail["query"]
+    assert "gh api graphql --hostname github.com" in cli_detail["command"]
+    assert cli_detail["hasCallerJob"] is True
+    assert cli_detail["hasEllipsisValue"] is False
     assert compact["categoriesAfterFinalToggle"] == ["api", "git_sync", "local"]
     assert compact["compactRequests"] == [
         {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},

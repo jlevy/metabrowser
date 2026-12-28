@@ -12,6 +12,35 @@
  */
 
 /**
+ * @typedef {Object} EventRowCaller Nearest enclosing job/request provenance for a span.
+ * @property {string} [job]
+ * @property {string} [job_label]
+ * @property {string} [job_key]
+ * @property {string} [request]
+ * @property {string} [request_query]
+ * @property {number} [queued_ms]
+ */
+
+/**
+ * @typedef {Object} EventRowParams Structured parameters parsed from a CLI subprocess span.
+ * @property {string} [endpoint]
+ * @property {string} [method]
+ * @property {string} [hostname]
+ * @property {Record<string, string>} [headers]
+ * @property {string} [operation]
+ * @property {Record<string, string>} [variables]
+ * @property {Record<string, string>} [fields]
+ * @property {string} [query]
+ * @property {string} [jq]
+ * @property {string} [template]
+ * @property {string} [input]
+ * @property {string} [subcommand]
+ * @property {string[]} [flags]
+ * @property {string[]} [operands]
+ * @property {string[]} [args]
+ */
+
+/**
  * @typedef {Object} EventRow One item of the log as the server answers it.
  * @property {"span" | "mark" | "report"} type
  * @property {string} key `<pid>:<span>` for a span, else `<pid>@<record>`.
@@ -19,6 +48,11 @@
  * @property {TrafficCategory} [traffic] Provider-agnostic traffic category (`api`, `git_sync`, `local`, `link`).
  * @property {string} [provider] Optional service/tool provider (`github`, `gitlab`, `git`).
  * @property {string} name
+ * @property {string} [cli] Concise single-line CLI command for subprocess rows (`gh ...`, `git ...`).
+ * @property {string} [summary] Plain domain-language semantics for the row.
+ * @property {string} [command] Complete shell-quoted untruncated CLI command.
+ * @property {EventRowParams} [params] Structured CLI parameters, headers, variables, and query.
+ * @property {EventRowCaller} [caller] Internal job/request provenance preserved across unwrapping.
  * @property {number} start_ms Milliseconds after the log's first record.
  * @property {number | null} dur_ms How long it took, once it ended.
  * @property {number | null} elapsed_ms `dur_ms`, or an unfinished span's age at the log's end.
@@ -662,4 +696,44 @@ export function compactOutcomeLabel(row) {
     return "";
   }
   return row.outcome.replace(/_/g, " ");
+}
+
+/**
+ * Primary row headline: real CLI command (`gh ...` / `git ...`) for subprocess rows,
+ * plain domain semantics for unwrapped jobs in compact mode, else the raw span name.
+ *
+ * @param {EventRow} row
+ * @param {boolean} [compact]
+ * @returns {{ text: string, prose: boolean }}
+ */
+export function rowHeadline(row, compact = false) {
+  if (typeof row.cli === "string" && row.cli) {
+    return { text: row.cli, prose: false };
+  }
+  if (compact && row.kind === "job" && typeof row.summary === "string" && row.summary) {
+    return { text: row.summary, prose: true };
+  }
+  return { text: row.name, prose: false };
+}
+
+/**
+ * Secondary human-readable semantic line shown beside the badge in compact/narrow rows.
+ *
+ * @param {EventRow} row
+ * @param {boolean} [compact]
+ * @returns {string}
+ */
+export function rowSubtitle(row, compact = false) {
+  if (compact && row.kind === "job" && typeof row.summary === "string" && row.summary) {
+    return "";
+  }
+  const base = typeof row.summary === "string" ? row.summary : "";
+  const status = row.attrs && typeof row.attrs === "object" ? row.attrs.http_status : null;
+  if (typeof status === "number" && Number.isFinite(status)) {
+    const cue = status === 304 ? "304 unchanged" : status >= 400 ? `HTTP ${status}` : "";
+    if (cue) {
+      return base ? `${base} · ${cue}` : cue;
+    }
+  }
+  return base;
 }

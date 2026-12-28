@@ -110,8 +110,13 @@ Read the job’s outcome and its child spans to diagnose the failure.
 
 At shutdown each span still open ends `abandoned`, and a turn of the event loop that
 took longer than `OPEN_AFTER_MS` is a `loop` record, so a blocked loop is on record too.
-The log holds request paths and folder names but never a token: command lines drop field
-and header values, and process text is redacted.
+The log holds request paths, non-secret CLI arguments, and folder names, but never a
+token or credential: sensitive `gh` headers and fields (`Authorization`, `Cookie`,
+`X-Api-Key`, `token`, `password`, `secret`) are redacted, and every command argument and
+process text passes through `event_log.redact_secrets` / `event_log.redact`. Non-secret
+parameters (repository names, pull request numbers, conditional ETags, `--jq`
+expressions, and full GraphQL queries) are preserved untruncated up to `MAX_LINE_BYTES`
+in `event_log.py` so users can inspect the exact commands that ran.
 
 ### Browsing the Log
 
@@ -175,7 +180,14 @@ combined with in-memory open spans, with optional `filter=network` or multi-cate
 sharing `classify_traffic`, `is_network_subprocess`, and `is_network_job` from
 `event_log.py` so provider-agnostic `api`, `git_sync`, `local`, and `link` categories
 match MenuMeters bars and local `git` CLI reads, healthy local background jobs, and
-local browser UI freezes stay out of remote-scoped views):
+local browser UI freezes stay out of remote-scoped views).
+In remote-scoped views (`filter=network` and remote-only `traffic=` queries), delegating
+Python `job` wrappers (such as `pull_cores._prepare` or
+`mirror_refresh.StoreSession._refresh_job`) are unwrapped so the actual `gh …` and
+upstream `git …` invocations appear directly at the top level with route-owned `cli`,
+`summary`, `command`, `params`, and `caller` fields (`event_log_semantics.py`); queued
+or independently failing jobs remain visible, and expanding any promoted row reveals its
+full untruncated command, structured parameters, and internal caller provenance:
 
 ```shell
 metab api '/api/event-log/view/errors?filter=network'

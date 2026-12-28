@@ -112,6 +112,11 @@
             "kind": "job",
             "traffic": "api",
             "name": "mirror_refresh.MirrorSession._pull_job",
+            "summary": "Refresh pull request #615",
+            "caller": {
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 29901.0,
             "dur_ms": 32050.0,
             "outcome": "failed",
@@ -144,6 +149,20 @@
             "traffic": "api",
             "provider": "github",
             "name": "gh api",
+            "cli": "gh api graphql",
+            "summary": "Refresh pull request #615 (GraphQL)",
+            "command": "gh api graphql -f 'query=…'",
+            "params": {
+              "endpoint": "graphql"
+            },
+            "caller": {
+              "job": "mirror_refresh.MirrorSession._pull_job",
+              "job_label": "Refresh pull request #615",
+              "job_key": "demo:pull/615",
+              "queued_ms": 0.2,
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 29909.6,
             "dur_ms": 30006.4,
             "outcome": "failed",
@@ -231,6 +250,11 @@
             "kind": "job",
             "traffic": "local",
             "name": "comparison_cache.manifest",
+            "summary": "Build diff file list",
+            "caller": {
+              "request": "GET /api/plugin/github/pull-comparison",
+              "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+            },
             "start_ms": 199910.0,
             "dur_ms": null,
             "outcome": null,
@@ -259,6 +283,27 @@
             "traffic": "local",
             "provider": "git",
             "name": "git diff-tree",
+            "cli": "git diff-tree --raw -z 4922384 519dabc",
+            "summary": "Compare Git trees",
+            "command": "git diff-tree --raw -z 4922384 519dabc",
+            "params": {
+              "subcommand": "diff-tree",
+              "flags": [
+                "--raw",
+                "-z"
+              ],
+              "operands": [
+                "4922384",
+                "519dabc"
+              ]
+            },
+            "caller": {
+              "job": "comparison_cache.manifest",
+              "job_label": "Build diff file list",
+              "job_key": "store 4922384 519dabc merge_base",
+              "request": "GET /api/plugin/github/pull-comparison",
+              "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+            },
             "start_ms": 199930.0,
             "dur_ms": null,
             "outcome": null,
@@ -365,6 +410,15 @@
             "kind": "probe",
             "traffic": "link",
             "name": "probe api.github.com:443",
+            "summary": "Connectivity check to api.github.com:443 · connect timeout",
+            "caller": {
+              "job": "mirror_refresh.MirrorSession._pull_job",
+              "job_label": "Refresh pull request #615",
+              "job_key": "demo:pull/615",
+              "queued_ms": 0.2,
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 59919.8,
             "dur_ms": 2031.2,
             "outcome": "failed",
@@ -414,6 +468,18 @@
             "traffic": "git_sync",
             "provider": "git",
             "name": "git fetch",
+            "cli": "git fetch --prune -- https://github.com/octo/demo.git",
+            "summary": "Fetch refs from github.com/octo/demo",
+            "command": "git fetch --prune -- https://github.com/octo/demo.git",
+            "params": {
+              "subcommand": "fetch",
+              "flags": [
+                "--prune"
+              ],
+              "operands": [
+                "https://github.com/octo/demo.git"
+              ]
+            },
             "start_ms": 124899.8,
             "dur_ms": 1810.2,
             "outcome": "ok",
@@ -440,6 +506,11 @@
             "kind": "job",
             "traffic": "api",
             "name": "pull_files_refresh.refresh_files",
+            "summary": "Refresh pull request #615 files",
+            "caller": {
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 119901.0,
             "dur_ms": 1330.6,
             "outcome": "failed",
@@ -473,6 +544,22 @@
             "traffic": "api",
             "provider": "github",
             "name": "gh api",
+            "cli": "gh api repos/octo/demo/pulls/615/files",
+            "summary": "Fetch pull request #615 files",
+            "command": "gh api --hostname github.com --method GET --include repos/octo/demo/pulls/615/files",
+            "params": {
+              "endpoint": "repos/octo/demo/pulls/615/files",
+              "method": "GET",
+              "hostname": "github.com"
+            },
+            "caller": {
+              "job": "pull_files_refresh.refresh_files",
+              "job_label": "Refresh pull request #615 files",
+              "job_key": "demo:files/615",
+              "queued_ms": 0.1,
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 120539.1,
             "dur_ms": 688.9,
             "outcome": "failed",
@@ -521,6 +608,26 @@
             "traffic": "api",
             "provider": "github",
             "name": "gh auth",
+            "cli": "gh auth status --active --hostname github.com --json hosts",
+            "summary": "Check active GitHub CLI account",
+            "command": "gh auth status --active --hostname github.com --json hosts",
+            "params": {
+              "subcommand": "auth status",
+              "hostname": "github.com",
+              "flags": [
+                "--active",
+                "--json",
+                "hosts"
+              ]
+            },
+            "caller": {
+              "job": "pull_files_refresh.refresh_files",
+              "job_label": "Refresh pull request #615 files",
+              "job_key": "demo:files/615",
+              "queued_ms": 0.1,
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 119909.6,
             "dur_ms": 623.4,
             "outcome": "ok",
@@ -1405,6 +1512,20 @@
             "traffic": "api",
             "provider": "github",
             "name": "gh api",
+            "cli": "gh api graphql",
+            "summary": "Refresh pull request #615 (GraphQL)",
+            "command": "gh api graphql -f 'query=…'",
+            "params": {
+              "endpoint": "graphql"
+            },
+            "caller": {
+              "job": "mirror_refresh.MirrorSession._pull_job",
+              "job_label": "Refresh pull request #615",
+              "job_key": "demo:pull/615",
+              "queued_ms": 0.2,
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 29909.6,
             "dur_ms": 30006.4,
             "outcome": "failed",
@@ -1449,6 +1570,27 @@
             "traffic": "local",
             "provider": "git",
             "name": "git diff-tree",
+            "cli": "git diff-tree --raw -z 4922384 519dabc",
+            "summary": "Compare Git trees",
+            "command": "git diff-tree --raw -z 4922384 519dabc",
+            "params": {
+              "subcommand": "diff-tree",
+              "flags": [
+                "--raw",
+                "-z"
+              ],
+              "operands": [
+                "4922384",
+                "519dabc"
+              ]
+            },
+            "caller": {
+              "job": "comparison_cache.manifest",
+              "job_label": "Build diff file list",
+              "job_key": "store 4922384 519dabc merge_base",
+              "request": "GET /api/plugin/github/pull-comparison",
+              "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+            },
             "start_ms": 199930.0,
             "dur_ms": null,
             "outcome": null,
@@ -1489,6 +1631,18 @@
             "traffic": "git_sync",
             "provider": "git",
             "name": "git fetch",
+            "cli": "git fetch --prune -- https://github.com/octo/demo.git",
+            "summary": "Fetch refs from github.com/octo/demo",
+            "command": "git fetch --prune -- https://github.com/octo/demo.git",
+            "params": {
+              "subcommand": "fetch",
+              "flags": [
+                "--prune"
+              ],
+              "operands": [
+                "https://github.com/octo/demo.git"
+              ]
+            },
             "start_ms": 124899.8,
             "dur_ms": 1810.2,
             "outcome": "ok",
@@ -1516,6 +1670,22 @@
             "traffic": "api",
             "provider": "github",
             "name": "gh api",
+            "cli": "gh api repos/octo/demo/pulls/615/files",
+            "summary": "Fetch pull request #615 files",
+            "command": "gh api --hostname github.com --method GET --include repos/octo/demo/pulls/615/files",
+            "params": {
+              "endpoint": "repos/octo/demo/pulls/615/files",
+              "method": "GET",
+              "hostname": "github.com"
+            },
+            "caller": {
+              "job": "pull_files_refresh.refresh_files",
+              "job_label": "Refresh pull request #615 files",
+              "job_key": "demo:files/615",
+              "queued_ms": 0.1,
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 120539.1,
             "dur_ms": 688.9,
             "outcome": "failed",
@@ -1564,6 +1734,26 @@
             "traffic": "api",
             "provider": "github",
             "name": "gh auth",
+            "cli": "gh auth status --active --hostname github.com --json hosts",
+            "summary": "Check active GitHub CLI account",
+            "command": "gh auth status --active --hostname github.com --json hosts",
+            "params": {
+              "subcommand": "auth status",
+              "hostname": "github.com",
+              "flags": [
+                "--active",
+                "--json",
+                "hosts"
+              ]
+            },
+            "caller": {
+              "job": "pull_files_refresh.refresh_files",
+              "job_label": "Refresh pull request #615 files",
+              "job_key": "demo:files/615",
+              "queued_ms": 0.1,
+              "request": "POST /api/plugin/github/pull-refresh",
+              "request_query": "number=615"
+            },
             "start_ms": 119909.6,
             "dur_ms": 623.4,
             "outcome": "ok",

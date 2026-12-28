@@ -562,10 +562,18 @@ async function main() {
       rows: latency.slice(0, 7),
     };
     click(rowFor(container, "7007:46"));
+    const slowDetail = detailOf(rowFor(container, "7007:46"));
     story["a slow row opens to where it ran"] = {
       requests: taken(),
       path: rowFor(container, "7007:46").childNodes[1].textContent,
-      facts: detailOf(rowFor(container, "7007:46"))?.childNodes[0].textContent,
+      summary: slowDetail?.childNodes.find((n) => n.classes?.has("event-log-detail-summary"))
+        ?.textContent,
+      command: slowDetail?.childNodes.find((n) => n.classes?.has("event-log-command-block"))
+        ?.textContent,
+      params: slowDetail?.childNodes.find((n) => n.classes?.has("event-log-params"))?.textContent,
+      facts: slowDetail?.childNodes.find(
+        (n) => n.classes?.has("event-log-facts") && !n.classes?.has("event-log-params"),
+      )?.textContent,
     };
     bound.get(container.childNodes[1]).onChange("event-log-kind", "subprocess", "many");
     await settle();

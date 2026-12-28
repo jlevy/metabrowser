@@ -776,12 +776,123 @@ def test_rows_emit_semantic_traffic_and_provider_and_jobs_inherit_remote_childre
         ("gh api", "api", "github"),
         ("probe api.github.com:443", "link", None),
     ]
+    assert inner[0]["cli"] == "gh api graphql"
+    assert inner[0]["caller"]["job"] == "mirror_refresh.MirrorSession._pull_job"
+    assert inner[0]["caller"]["job_label"] == "Refresh pull request #615"
+    assert inner[0]["caller"]["request"] == "POST /api/plugin/github/pull-refresh"
 
+    # Remote-only traffic filtering promotes `gh` and `probe` calls directly to top-level
+    # rows (eliding wrapper jobs `7007:23` and `7007:39`) while preserving caller context.
     api_table = event_log_views.filter_traffic(story, ("api",))
     api_roots = _roots(api_table)["rows"]
-    assert any(r["key"] == "7007:23" for r in api_roots)
-    assert not any(r["key"] == "7007:22" for r in api_roots)
+    api_root_keys = {r["key"] for r in api_roots}
+    assert {"7007:24", "7007:25", "7007:40", "7007:41"} <= api_root_keys
+    assert "7007:23" not in api_root_keys
+    assert "7007:39" not in api_root_keys
+    assert "7007:22" not in api_root_keys
+    rest_row = next(r for r in api_roots if r["key"] == "7007:41")
+    assert rest_row["cli"] == "gh api repos/octo/demo/pulls/615/files"
+    assert rest_row["summary"] == "Fetch pull request #615 files"
+    assert rest_row["caller"]["job"] == "pull_files_refresh.refresh_files"
 
     with pytest.raises(ViewError) as raised:
         event_log_views.parse_traffic("unknown")
     assert raised.value.code == "invalid_query"
+
+
+def test_wrapper_job_elision_keeps_queued_and_post_subprocess_failed_jobs() -> None:
+    """Remote-only views elide wrapper jobs only when kept CLI children represent their
+    active/failed state; pre-spawn queued jobs, between-call active jobs, and post-gh
+    Python failures stay visible so nothing is hidden."""
+
+    table = _table(
+        # 1. Normal completed job wrapping a gh call -> elided, gh promoted.
+        _line(1, "start", "job", "pull_cores._prepare", span=1, attrs={"network": True}),
+        _line(
+            2,
+            "end",
+            "subprocess",
+            "gh api",
+            span=2,
+            parent=1,
+            dur_ms=50.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        _line(3, "end", "job", "pull_cores._prepare", span=1, dur_ms=60.0, outcome="ok"),
+        # 2. Job that succeeded on gh then failed in Python -> kept so Python crash surfaces.
+        _line(4, "start", "job", "activity.refresh_repo_activity", span=3, attrs={"network": True}),
+        _line(
+            5,
+            "end",
+            "subprocess",
+            "gh api",
+            span=4,
+            parent=3,
+            dur_ms=40.0,
+            outcome="ok",
+            attrs={"args": ["api", "repos/o/r/activity"], "host": "api.github.com"},
+        ),
+        _line(
+            6,
+            "end",
+            "job",
+            "activity.refresh_repo_activity",
+            span=3,
+            dur_ms=55.0,
+            outcome="failed",
+            attrs={"error": "ValueError: malformed payload"},
+        ),
+        # 3. Unfinished job whose child gh call already ended ok -> kept while between calls.
+        _line(7, "start", "job", "repo_metadata.refresh", span=5, attrs={"network": True}),
+        _line(
+            8,
+            "end",
+            "subprocess",
+            "gh api",
+            span=6,
+            parent=5,
+            dur_ms=20.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"], "host": "api.github.com"},
+        ),
+        # 4. Unfinished job whose child gh call is ALSO unfinished -> elided, gh shows running.
+        _line(9, "start", "job", "pull_cores._prepare", span=7, attrs={"network": True}),
+        _line(
+            10,
+            "open",
+            "subprocess",
+            "gh api",
+            span=8,
+            parent=7,
+            dur_ms=2100.0,
+            attrs={
+                "args": ["api", "graphql", "-f", "owner=o", "-f", "name=r"],
+                "host": "api.github.com",
+            },
+        ),
+    )
+
+    net = event_log_views.filter_network(table)
+    root_keys = {r["key"] for r in _roots(net)["rows"]}
+    assert "1:1" not in root_keys  # completed wrapper elided
+    assert "1:2" in root_keys  # promoted gh api user
+    assert "1:3" in root_keys  # failed post-gh job kept
+    assert "1:5" in root_keys  # unfinished between-calls job kept
+    assert "1:7" not in root_keys  # unfinished wrapper with active gh child elided
+    assert "1:8" in root_keys  # active gh child promoted to root
+
+    # Searching by CLI endpoint or human summary matches rows (keeping kept parent as context).
+    matched_roots = _roots(net, name="repos/o/r/activity")["rows"]
+    assert [(r["key"], r["matched"]) for r in matched_roots] == [("1:3", False)]
+    matched_children = event_log_views.timeline(
+        net,
+        event_log_views.parse_filter({"name": "repos/o/r/activity"}),
+        parent="1:3",
+        offset=0,
+        limit=10,
+    )["rows"]
+    assert [(r["key"], r["matched"]) for r in matched_children] == [("1:4", True)]
+    # And searching a promoted root CLI row matches it directly at root.
+    matched_promoted = _roots(net, name="Verify GitHub account")["rows"]
+    assert any(r["key"] == "1:2" and r["matched"] is True for r in matched_promoted)
