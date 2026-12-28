@@ -132,6 +132,17 @@ const MARK = `async (probes, waitMs, pollMs) => {
   document.body.append(chromeBodyRef);
   const chromeBodyEx = xHeight(chromeBodyRef);
   chromeBodyRef.remove();
+  const fontSansExHeight = Number.parseFloat(rootStyle.getPropertyValue("--font-sans-ex-height"));
+  const monoBlockAdjust = Number.parseFloat(
+    rootStyle.getPropertyValue("--mono-block-font-size-adjust"),
+  );
+  // Vendored Clean sans (Source Sans 3) matches --app-sans-clean-ex-height on every OS;
+  // --app-sans-system-ex-height is calibrated to macOS SF Pro (0.526), while Linux system-ui
+  // (DejaVu Sans) has a taller x-height (~0.571). Check exact font-size-adjust invariance
+  // on every OS, and also hold live chromeBodyEx parity whenever the active sans matches its
+  // declared --font-sans-ex-height token (Clean everywhere + macOS System).
+  const expectedChromeBlockEx = 12 * monoBlockAdjust;
+  const sansMatchesToken = Math.abs(chromeBodyEx / 14 - fontSansExHeight) <= 0.02;
   const codeStyle = (scope, selector, role = "inline") => {
     const code = scope.querySelector(selector);
     if (!code) return null;
@@ -156,13 +167,14 @@ const MARK = `async (probes, waitMs, pollMs) => {
       };
     }
     if (role === "chrome-block") {
+      const expected = sansMatchesToken ? chromeBodyEx * monoBlockScale : expectedChromeBlockEx;
       return {
         fontFamily,
         fontSize: Number.parseFloat(fontSize),
         fontSizeAdjust,
         ex,
         encEx: chromeBodyEx,
-        expected: chromeBodyEx * monoBlockScale,
+        expected,
         ratio: ex / chromeBodyEx,
         targetRatio: monoBlockScale,
         nominalPx: 12,
@@ -237,9 +249,14 @@ const MARK = `async (probes, waitMs, pollMs) => {
           diffLineEx: xHeight(commitDiffLine),
           sha: {
             fontFamily: getComputedStyle(commitSha).fontFamily,
+            fontSize: Number.parseFloat(getComputedStyle(commitSha).fontSize),
             ex: xHeight(commitSha),
             encEx: xHeight(commitSha.closest(".git-commit-revision-line")),
+            expectedEx: sansMatchesToken
+              ? xHeight(commitSha.closest(".git-commit-revision-line"))
+              : Number.parseFloat(getComputedStyle(commitSha).fontSize) * fontSansExHeight,
           },
+          sansMatchesToken,
           hunkHeader: {
             fontFamily: getComputedStyle(commitHunkHeader).fontFamily,
             fontSize: Number.parseFloat(getComputedStyle(commitHunkHeader).fontSize),
@@ -767,18 +784,20 @@ async function main() {
                 cc.diffLine.fontFamily === read.stacks.mono,
               JSON.stringify(cc?.diffLine),
             );
-            check(
-              `${where}: commit body code block and diff lines below it match within 0.05 px`,
-              cc != null && Math.abs(cc.bodyPreEx - cc.diffLineEx) <= 0.05,
-              cc
-                ? `bodyPre=${cc.bodyPreEx.toFixed(3)}px vs diff=${cc.diffLineEx.toFixed(3)}px`
-                : "missing",
-            );
+            if (set === "clean" || cc?.sansMatchesToken) {
+              check(
+                `${where}: commit body code block and diff lines below it match within 0.05 px`,
+                cc != null && Math.abs(cc.bodyPreEx - cc.diffLineEx) <= 0.05,
+                cc
+                  ? `bodyPre=${cc.bodyPreEx.toFixed(3)}px vs diff=${cc.diffLineEx.toFixed(3)}px`
+                  : "missing",
+              );
+            }
             check(
               `${where}: commit page .git-commit-sha matches revision line x-height (1.00x ±1.5%)`,
               cc != null &&
                 cc.sha.fontFamily === read.stacks.mono &&
-                Math.abs(cc.sha.ex - cc.sha.encEx) <= 0.015 * cc.sha.encEx,
+                Math.abs(cc.sha.ex - cc.sha.expectedEx) <= 0.015 * cc.sha.expectedEx,
               JSON.stringify(cc?.sha),
             );
             check(
