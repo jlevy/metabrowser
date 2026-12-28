@@ -537,41 +537,28 @@ function buildParamsList(params) {
     return null;
   }
   const dl = make("dl", "event-log-facts event-log-params");
-  if (typeof params.operation === "string" && params.operation) {
-    appendFact(dl, "Operation", params.operation);
-  }
-  if (typeof params.endpoint === "string" && params.endpoint) {
-    appendFact(dl, "Endpoint", params.endpoint);
-  }
-  if (typeof params.method === "string" && params.method) {
-    appendFact(dl, "Method", params.method);
-  }
-  if (typeof params.hostname === "string" && params.hostname) {
-    appendFact(dl, "Hostname", params.hostname);
-  }
-  if (typeof params.subcommand === "string" && params.subcommand) {
-    appendFact(dl, "Subcommand", params.subcommand);
-  }
-  if (typeof params.jq === "string" && params.jq) {
-    appendFact(dl, "jq", params.jq);
-  }
-  if (typeof params.template === "string" && params.template) {
-    appendFact(dl, "Template", params.template);
-  }
-  if (typeof params.input === "string" && params.input) {
-    appendFact(dl, "Input", params.input);
-  }
-  if (params.variables && typeof params.variables === "object") {
-    for (const [key, val] of Object.entries(params.variables)) {
-      if (typeof val === "string") {
-        appendFact(dl, key, val);
-      }
+  /** @type {Array<[string, unknown]>} */
+  const scalarFacts = [
+    ["Operation", params.operation],
+    ["Endpoint", params.endpoint],
+    ["Method", params.method],
+    ["Hostname", params.hostname],
+    ["Subcommand", params.subcommand],
+    ["jq", params.jq],
+    ["Template", params.template],
+    ["Input", params.input],
+  ];
+  for (const [label, val] of scalarFacts) {
+    if (typeof val === "string" && val) {
+      appendFact(dl, label, val);
     }
   }
-  if (params.fields && typeof params.fields === "object") {
-    for (const [key, val] of Object.entries(params.fields)) {
-      if (typeof val === "string") {
-        appendFact(dl, key, val);
+  for (const map of [params.variables, params.fields]) {
+    if (map && typeof map === "object") {
+      for (const [key, val] of Object.entries(map)) {
+        if (typeof val === "string") {
+          appendFact(dl, key, val);
+        }
       }
     }
   }
@@ -582,14 +569,16 @@ function buildParamsList(params) {
       }
     }
   }
-  if (Array.isArray(params.flags) && params.flags.length > 0) {
-    appendFact(dl, "Flags", params.flags.join(" "));
-  }
-  if (Array.isArray(params.operands) && params.operands.length > 0) {
-    appendFact(dl, "Arguments", params.operands.join(" "));
-  }
-  if (Array.isArray(params.args) && params.args.length > 0) {
-    appendFact(dl, "Arguments", params.args.join(" "));
+  /** @type {Array<[string, unknown]>} */
+  const listFacts = [
+    ["Flags", params.flags],
+    ["Arguments", params.operands],
+    ["Arguments", params.args],
+  ];
+  for (const [label, items] of listFacts) {
+    if (Array.isArray(items) && items.length > 0) {
+      appendFact(dl, label, items.join(" "));
+    }
   }
   return dl.childNodes.length > 0 ? dl : null;
 }

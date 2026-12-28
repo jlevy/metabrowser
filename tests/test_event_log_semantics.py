@@ -294,3 +294,18 @@ def test_git_dash_n_is_subcommand_aware(
     assert sem.params.get("flags", []) == expected_flags
     assert sem.params.get("operands", []) == expected_operands
     assert sem.summary == expected_summary
+
+
+def test_gh_api_short_preview_flag_pairs_its_value() -> None:
+    """C3: `-p <preview>` consumes its preview name instead of treating it as the endpoint."""
+
+    sem = describe_item(
+        "subprocess",
+        "gh api",
+        {"args": ["api", "-p", "scarlet-witch", "repos/octo/demo/pulls/7"]},
+    )
+    assert sem.summary == "Fetch pull request #7"
+    assert sem.params == {
+        "endpoint": "repos/octo/demo/pulls/7",
+        "flags": ["-p", "scarlet-witch"],
+    }

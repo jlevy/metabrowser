@@ -658,13 +658,25 @@ def test_git_loggable_args_preserve_full_command_and_redact_secrets() -> None:
     )["args"]
     assert config_logged == ["config", "http.extraheader", "[redacted]"]
 
-    # B3: `git config` valued options (`-f`/`--file`, `--type`) and Git 2.46+ `git config set`.
+    # B3 & C1: `git config` boolean/valued flags (`--expiry-date`, `-f`/`--file`, `-t`/`--type`,
+    # `--value`, `--url`) and Git 2.46+ `git config set`.
     for cfg_args in (
         ["config", "--file", "/tmp/gitcfg", "http.extraheader", "X-Custom: SECRET_B3_FILE"],
         ["config", "-f", "/tmp/gitcfg", "http.extraheader", "X-Custom: SECRET_B3_F"],
+        ["config", "-t", "string", "http.extraheader", "X-Custom: SECRET_C1_T"],
         ["config", "--type", "string", "http.extraheader", "X-Custom: SECRET_B3_TYPE"],
         ["config", "--type=string", "http.extraheader", "X-Custom: SECRET_B3_TYPEEQ"],
+        ["config", "--expiry-date", "http.extraheader", "X-Custom: SECRET_C1_EXPIRY"],
+        ["config", "--url", "https://github.com/", "http.extraheader", "X-Custom: SECRET_C1_URL"],
         ["config", "set", "http.extraheader", "X-Custom: SECRET_B3_SET"],
+        [
+            "config",
+            "set",
+            "--value",
+            "token",
+            "http.extraheader",
+            "X-Custom: SECRET_C1_VALUE",
+        ],
         [
             "config",
             "set",
@@ -677,6 +689,7 @@ def test_git_loggable_args_preserve_full_command_and_redact_secrets() -> None:
         cfg_logged = _loggable(cfg_args, None)["args"]
         assert isinstance(cfg_logged, list)
         assert "SECRET_B3_" not in "\n".join(cfg_logged)
+        assert "SECRET_C1_" not in "\n".join(cfg_logged)
         assert cfg_logged[-1] == "[redacted]"
     # Non-secret `git config --get` stays intact.
     assert _loggable(["config", "--get", "user.name"], None)["args"] == [

@@ -47,7 +47,6 @@ import json
 import math
 import os
 import re
-import stat as stat_mod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -56,10 +55,10 @@ from typing import Any, Final, Literal
 from urllib.parse import urlencode
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from metabrowser import event_log, http_caching, network_cause
+from metabrowser import event_log, network_cause
 from metabrowser.event_log_reports import api_event_log_client
 
 DEFAULT_LIMIT: Final = 100
@@ -748,68 +747,16 @@ def _open_span_lines() -> bytes:
     return b"".join(encoded)
 
 
-def _private_file_fingerprint(state: Path, directory: Path, chosen: str) -> str | None:
-    """Stat fingerprint for *chosen* including permissions and ownership, or ``None``.
-
-    Returns ``None`` whenever ``state``, ``directory``, or ``chosen`` is missing, not a
-    private directory/regular file, or has group/other permission bits set so callers
-    always fall through to ``home.read_private_file_bounded(..., shared="refuse")``.
-    """
-
-    try:
-        state_st = state.lstat()
-        dir_st = directory.lstat()
-        file_st = (directory / chosen).lstat()
-    except OSError:
-        return None
-    if (
-        not stat_mod.S_ISDIR(state_st.st_mode)
-        or not stat_mod.S_ISDIR(dir_st.st_mode)
-        or not stat_mod.S_ISREG(file_st.st_mode)
-    ):
-        return None
-    if file_st.st_size > event_log.MAX_FILE_BYTES + event_log.MAX_LINE_BYTES:
-        return None
-    if os.name == "posix":
-        euid = os.geteuid()
-        if (
-            (state_st.st_mode & 0o077) != 0
-            or (dir_st.st_mode & 0o077) != 0
-            or (file_st.st_mode & 0o077) != 0
-            or state_st.st_uid != euid
-            or dir_st.st_uid != euid
-            or file_st.st_uid != euid
-        ):
-            return None
-    return (
-        f"{state_st.st_ino}:{state_st.st_mode}:{state_st.st_uid}|"
-        f"{dir_st.st_ino}:{dir_st.st_mode}:{dir_st.st_uid}|"
-        f"{file_st.st_ino}:{file_st.st_mtime_ns}:{file_st.st_size}:{file_st.st_mode}:{file_st.st_uid}"
-    )
-
-
-def _read_live_view_snapshot(
+def read_live_view(
     view: LiveViewName,
     params: dict[str, str],
     *,
     state: Path,
     directory: Path,
-    request: Request | None = None,
-) -> tuple[int, dict[str, Any] | None, str | None]:
-    """Build one live event-log view from a single consistent snapshot.
+) -> tuple[int, dict[str, Any]]:
+    """Build one live event-log view from the active segment plus live in-memory open spans.
 
-    Captures ``(health, files, chosen, stat, open_spans)`` once in a single thread hop so
-    an ``ETag`` is computed and matched against the exact snapshot that produces the body:
-    - Query parameters are validated before any conditional check, so invalid queries
-      always answer ``400`` even when ``If-None-Match: *`` is sent.
-    - Private-file mode/ownership bits are folded into both the ``Table`` cache key and
-      the strong scoped ETag (``http_caching.build_scoped_etag``); ``0600 -> 0644``
-      changes miss the cache and fall through to ``shared="refuse"`` (``409``).
-    - ``If-None-Match`` short-circuits before reading the file only on an exact
-      non-wildcard tag match (``wildcard=False``), while ``If-None-Match: *`` is honored
-      only after full validation and view construction succeed with ``200``.
-    - No ``ETag`` is emitted when in-flight open spans are present (``extra`` non-empty),
-      so spinning ``unfinished`` rows are never pinned under an idle tag.
+    Blocking and bounded to one segment (``MAX_FILE_BYTES + MAX_LINE_BYTES``).
     """
 
     from metabrowser import event_log_views as views
@@ -818,34 +765,22 @@ def _read_live_view_snapshot(
     allowed = _LIVE_VIEW_TIMELINE_PARAMS if view == "timeline" else _LIVE_VIEW_COMMON_PARAMS
     unknown = sorted(set(params) - allowed)
     if unknown:
-        return (
-            400,
-            {
-                "error": f"unknown parameter {', '.join(unknown)}",
-                "code": "invalid_query",
-            },
-            None,
-        )
+        return 400, {
+            "error": f"unknown parameter {', '.join(unknown)}",
+            "code": "invalid_query",
+        }
     filter_mode = params.get("filter") or "all"
     if filter_mode not in LIVE_VIEW_FILTERS:
-        return (
-            400,
-            {
-                "error": f"filter must be among {', '.join(LIVE_VIEW_FILTERS)}; not {filter_mode}",
-                "code": "invalid_query",
-            },
-            None,
-        )
+        return 400, {
+            "error": f"filter must be among {', '.join(LIVE_VIEW_FILTERS)}; not {filter_mode}",
+            "code": "invalid_query",
+        }
     requested_file = params.get("file") or None
     if requested_file is not None and event_log.parse_file_name(requested_file) is None:
-        return (
-            400,
-            {
-                "error": "This file name is not an event log file.",
-                "code": "invalid_query",
-            },
-            None,
-        )
+        return 400, {
+            "error": "This file name is not an event log file.",
+            "code": "invalid_query",
+        }
 
     filter_params = dict(params)
     if filter_params.get("q") and not filter_params.get("name"):
@@ -857,15 +792,11 @@ def _read_live_view_snapshot(
         offset, limit = views.parse_page(params, default_limit=LIVE_VIEW_DEFAULT_LIMIT)
         order = views.parse_order(params.get("order")) if view == "timeline" else "oldest"
     except views.ViewError as exc:
-        return (
-            exc.status,
-            {
-                "error": str(exc),
-                "code": exc.code,
-                **({"detail": exc.detail} if exc.detail else {}),
-            },
-            None,
-        )
+        return exc.status, {
+            "error": str(exc),
+            "code": exc.code,
+            **({"detail": exc.detail} if exc.detail else {}),
+        }
 
     health = event_log.health()
     writing = event_log.current_file()
@@ -883,54 +814,13 @@ def _read_live_view_snapshot(
     fallback = files[0].name if files and health.role == "one_shot" else None
     chosen = requested_file or current or fallback
 
-    if chosen is not None and chosen not in listed:
-        return (
-            404,
-            {
+    data = b""
+    if chosen is not None:
+        if chosen not in listed:
+            return 404, {
                 "error": "This log file was not found.",
                 "code": "event_log_file_missing",
-            },
-            None,
-        )
-
-    include_open = requested_file is None or requested_file == writing_name
-    extra = _open_span_lines() if include_open else b""
-
-    cache_identity: str | None = None
-    cache_fingerprint: str | None = None
-    idle_etag: str | None = None
-    if not extra:
-        if chosen is None:
-            stat_sig = "empty"
-            idle_etag = http_caching.build_scoped_etag(
-                f"event-log-view:{view}|{stat_sig}|{urlencode(sorted(params.items()))}"
-            )
-        else:
-            cache_fingerprint = _private_file_fingerprint(state, directory, chosen)
-            if cache_fingerprint is not None:
-                cache_identity = f"live:{directory}:{chosen}"
-                stat_sig = f"{chosen}:{cache_fingerprint}"
-                idle_etag = http_caching.build_scoped_etag(
-                    f"event-log-view:{view}|{stat_sig}|{urlencode(sorted(params.items()))}"
-                )
-
-    # Exact non-wildcard ETag hit: a prior 200 response for this exact view, parameters,
-    # and unchanged private file produced this tag, so skip reading/parsing/serializing.
-    if (
-        request is not None
-        and idle_etag is not None
-        and http_caching.matches_if_none_match(request, idle_etag, wildcard=False)
-    ):
-        return 304, None, idle_etag
-
-    cached_table: views.Table | None = (
-        views.remembered(cache_identity, cache_fingerprint)
-        if cache_identity is not None and cache_fingerprint is not None
-        else None
-    )
-
-    data = b""
-    if chosen is not None and cached_table is None:
+            }
         try:
             data = home.read_private_file_bounded(
                 state,
@@ -939,37 +829,26 @@ def _read_live_view_snapshot(
                 shared="refuse",
             )
         except FileNotFoundError:
-            return (
-                404,
-                {
-                    "error": "This log file was not found.",
-                    "code": "event_log_file_missing",
-                },
-                None,
-            )
+            return 404, {
+                "error": "This log file was not found.",
+                "code": "event_log_file_missing",
+            }
         except (home.PrivateStorageError, home.PrivateFileTooLargeError, OSError) as exc:
-            return (
-                409,
-                {
-                    "error": "This log could not be read.",
-                    "code": "event_log_unreadable",
-                    "detail": str(exc),
-                },
-                None,
-            )
+            return 409, {
+                "error": "This log could not be read.",
+                "code": "event_log_unreadable",
+                "detail": str(exc),
+            }
 
+    include_open = requested_file is None or requested_file == writing_name
+    extra = _open_span_lines() if include_open else b""
     if extra:
         combined = data + (b"\n" if data and not data.endswith(b"\n") else b"") + extra
     else:
         combined = data
 
     try:
-        if cached_table is not None:
-            table = cached_table
-        else:
-            table = views.build_table(combined)
-            if cache_identity is not None and cache_fingerprint is not None:
-                views.remember(cache_identity, cache_fingerprint, table)
+        table = views.build_table(combined)
         if filter_mode == "network":
             table = views.filter_network(table)
         if traffic_filter:
@@ -991,61 +870,27 @@ def _read_live_view_snapshot(
         else:
             answer = views.errors(table, query.kinds)
     except views.ViewError as exc:
-        return (
-            exc.status,
-            {
-                "error": str(exc),
-                "code": exc.code,
-                **({"detail": exc.detail} if exc.detail else {}),
-            },
-            None,
-        )
+        return exc.status, {
+            "error": str(exc),
+            "code": exc.code,
+            **({"detail": exc.detail} if exc.detail else {}),
+        }
     except _LIVE_VIEW_UNREADABLE as exc:
-        return (
-            422,
-            {
-                "error": "This log could not be read.",
-                "code": "unreadable_event_log",
-                "detail": f"{type(exc).__name__}: {exc}",
-            },
-            None,
-        )
-
-    # Wildcard ``If-None-Match: *`` is checked only after full validation and view
-    # construction succeed with 200, so error responses (400/404/409/422) never turn into 304.
-    if (
-        request is not None
-        and idle_etag is not None
-        and http_caching.matches_if_none_match(request, idle_etag, wildcard=True)
-    ):
-        return 304, None, idle_etag
+        return 422, {
+            "error": "This log could not be read.",
+            "code": "unreadable_event_log",
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
 
     answer["log"]["continues"] = False
     answer["file"] = chosen
     answer["filter"] = filter_mode
     if traffic_filter:
         answer["traffic"] = list(traffic_filter)
-    return 200, answer, idle_etag
+    return 200, answer
 
 
-def read_live_view(
-    view: LiveViewName,
-    params: dict[str, str],
-    *,
-    state: Path,
-    directory: Path,
-) -> tuple[int, dict[str, Any]]:
-    """Build one live event-log view from the active segment plus live in-memory open spans.
-
-    Blocking and bounded to one segment (``MAX_FILE_BYTES + MAX_LINE_BYTES``).
-    """
-
-    status, answer, _etag = _read_live_view_snapshot(view, params, state=state, directory=directory)
-    assert answer is not None
-    return status, answer
-
-
-async def _api_event_log_view(request: Request, view: LiveViewName) -> Response:
+async def _api_event_log_view(request: Request, view: LiveViewName) -> JSONResponse:
     try:
         state, directory = event_log.log_directory()
     except ValueError as exc:
@@ -1057,40 +902,35 @@ async def _api_event_log_view(request: Request, view: LiveViewName) -> Response:
             },
             status_code=409,
         )
-    params = dict(request.query_params)
-    status, answer, etag = await asyncio.to_thread(
-        _read_live_view_snapshot,
+    status, answer = await asyncio.to_thread(
+        read_live_view,
         view,
-        params,
+        dict(request.query_params),
         state=state,
         directory=directory,
-        request=request,
     )
-    if status == 304 and etag is not None:
-        return Response(status_code=304, headers=http_caching.etag_headers(etag))
-    headers = http_caching.etag_headers(etag) if status == 200 and etag is not None else None
-    return JSONResponse(answer, status_code=status, headers=headers)
+    return JSONResponse(answer, status_code=status)
 
 
-async def api_event_log_view_timeline(request: Request) -> Response:
+async def api_event_log_view_timeline(request: Request) -> JSONResponse:
     """Live Timeline view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "timeline")
 
 
-async def api_event_log_view_slowest(request: Request) -> Response:
+async def api_event_log_view_slowest(request: Request) -> JSONResponse:
     """Live Latency view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "slowest")
 
 
-async def api_event_log_view_kinds(request: Request) -> Response:
+async def api_event_log_view_kinds(request: Request) -> JSONResponse:
     """Live By kind view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "kinds")
 
 
-async def api_event_log_view_errors(request: Request) -> Response:
+async def api_event_log_view_errors(request: Request) -> JSONResponse:
     """Live Errors view of the running server's event log and in-memory open spans."""
 
     return await _api_event_log_view(request, "errors")

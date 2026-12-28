@@ -41,7 +41,7 @@ _GH_FIELD_OPTIONS: Final = frozenset({"-f", "-F", "--field", "--raw-field"})
 _GH_HEADER_OPTIONS: Final = frozenset({"-H", "--header"})
 _GH_JQ_OPTIONS: Final = frozenset({"-q", "--jq"})
 _GH_OTHER_VALUED_OPTIONS: Final = frozenset(
-    {"--hostname", "-X", "--method", "-t", "--template", "--input", "--cache", "--preview"}
+    {"--hostname", "-X", "--method", "-t", "--template", "--input", "--cache", "-p", "--preview"}
 )
 
 _GIT_VALUED_OPTIONS: Final = frozenset(
@@ -159,6 +159,60 @@ _JOB_PREFIX_LABELS: Final[tuple[tuple[str, str], ...]] = (
 )
 
 
+_JOB_PULL_SUFFIXES: Final[dict[str, str]] = {
+    "Refresh pull request": "",
+    "Refresh pull request files": " files",
+    "Refresh pull request commits": " commits",
+    "Refresh pull request timeline": " timeline",
+    "Refresh pull request summary": " summary",
+    "Refresh pull request checks": " checks",
+}
+_JOB_ISSUE_SUFFIXES: Final[dict[str, str]] = {
+    "Refresh issue details": "",
+    "Refresh issue timeline": " timeline",
+}
+_REST_PULL_SUBLABELS: Final[dict[str, str]] = {
+    "files": "files",
+    "commits": "commits",
+    "reviews": "reviews",
+    "comments": "review comments",
+}
+_REST_COMMIT_SUBLABELS: Final[dict[str, str]] = {
+    "status": "status",
+    "check-runs": "check runs",
+}
+_REST_RESOURCE_LABELS: Final[dict[str, str]] = {
+    "activity": "Fetch repository activity",
+    "events": "Fetch repository events",
+    "releases": "Fetch repository releases",
+    "labels": "Fetch repository labels",
+    "stacks": "Fetch pull request stacks",
+    "branches": "Fetch repository branches",
+    "tags": "Fetch repository tags",
+}
+_GIT_REMOTE_SUMMARIES: Final[dict[str, tuple[str, str]]] = {
+    "fetch": ("Fetch refs from {}", "Fetch remote refs"),
+    "ls-remote": ("List remote refs on {}", "List remote refs"),
+    "clone": ("Clone repository {}", "Clone Git repository"),
+    "pull": ("Pull from {}", "Pull from remote"),
+    "push": ("Push to {}", "Push to remote"),
+}
+_GIT_LOCAL_SUMMARIES: Final[dict[str, str]] = {
+    "diff-tree": "Compare Git trees",
+    "diff": "Compute Git diff",
+    "log": "Read Git commit history",
+    "rev-list": "Walk Git revision graph",
+    "rev-parse": "Resolve Git reference",
+    "for-each-ref": "List Git references",
+    "cat-file": "Read Git object",
+    "ls-tree": "List Git tree",
+    "merge-base": "Find Git merge base",
+    "status": "Check working tree status",
+    "last-modified": "Compute file modification dates",
+    "update-ref": "Update Git reference",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class RowSemantics:
     """Route-owned presentation fields attached to an event-log row."""
@@ -217,27 +271,11 @@ def describe_job(name: str, attrs: Mapping[str, Any] | None = None) -> str | Non
         return None
 
     pull_match = _PULL_KEY_RE.search(key)
-    if pull_match is not None:
-        number = pull_match.group(1)
-        if base == "Refresh pull request":
-            return f"Refresh pull request #{number}"
-        if base == "Refresh pull request files":
-            return f"Refresh pull request #{number} files"
-        if base == "Refresh pull request commits":
-            return f"Refresh pull request #{number} commits"
-        if base == "Refresh pull request timeline":
-            return f"Refresh pull request #{number} timeline"
-        if base == "Refresh pull request summary":
-            return f"Refresh pull request #{number} summary"
-        if base == "Refresh pull request checks":
-            return f"Refresh pull request #{number} checks"
+    if pull_match is not None and base in _JOB_PULL_SUFFIXES:
+        return f"Refresh pull request #{pull_match.group(1)}{_JOB_PULL_SUFFIXES[base]}"
     issue_match = _ISSUE_KEY_RE.search(key)
-    if issue_match is not None:
-        number = issue_match.group(1)
-        if base == "Refresh issue details":
-            return f"Refresh issue #{number}"
-        if base == "Refresh issue timeline":
-            return f"Refresh issue #{number} timeline"
+    if issue_match is not None and base in _JOB_ISSUE_SUFFIXES:
+        return f"Refresh issue #{issue_match.group(1)}{_JOB_ISSUE_SUFFIXES[base]}"
     return base
 
 
@@ -287,6 +325,16 @@ def _split_gh_option(arg: str) -> tuple[str, str | None]:
     return arg, None
 
 
+def _take_option_value(args: Sequence[str], idx: int, inline_val: str | None) -> tuple[str, int]:
+    """Read an option's value from *inline_val* or the next token in *args*."""
+
+    if inline_val is not None:
+        return inline_val, idx + 1
+    if idx + 1 < len(args):
+        return args[idx + 1], idx + 2
+    return "", idx + 1
+
+
 def _parse_gh_api(
     args: Sequence[str], caller: Mapping[str, Any] | None
 ) -> tuple[str, str, dict[str, Any]]:
@@ -315,91 +363,48 @@ def _parse_gh_api(
             idx += 1
             continue
         if opt == "--hostname":
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
-            hostname = val
+            hostname, idx = _take_option_value(args, idx, inline_val)
             continue
         if opt in {"-X", "--method"}:
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(args, idx, inline_val)
             method = val.upper() if val else None
             continue
         if opt in _GH_HEADER_OPTIONS:
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(args, idx, inline_val)
             hname, colon, hval = val.partition(":")
             if colon:
-                clean_name = hname.strip()
                 clean_val = hval.strip()
                 # Skip legacy placeholder-only values from pre-change logs without echoing `…`.
                 if clean_val != "…":
-                    headers[clean_name] = clean_val
+                    headers[hname.strip()] = clean_val
             continue
         if opt in _GH_FIELD_OPTIONS:
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(args, idx, inline_val)
             fname, eq, fval = val.partition("=")
-            if eq:
+            if eq and fval != "…":
                 if fname == "query":
-                    if fval != "…":
-                        query_doc = fval
-                elif fval != "…":
+                    query_doc = fval
+                else:
                     fields[fname] = fval
                     field_tokens.append((opt, val))
             continue
         if opt in _GH_JQ_OPTIONS:
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(args, idx, inline_val)
             if val != "…":
                 jq_expr = val
             continue
         if opt in {"-t", "--template"}:
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(args, idx, inline_val)
             if val != "…":
                 template_expr = val
             continue
         if opt == "--input":
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(args, idx, inline_val)
             if val != "…":
                 input_path = val
             continue
         if opt in _GH_OTHER_VALUED_OPTIONS:
-            val = (
-                inline_val
-                if inline_val is not None
-                else (args[idx + 1] if idx + 1 < len(args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(args, idx, inline_val)
             extra_flags.extend([opt, val])
             continue
         if raw.startswith("-"):
@@ -559,15 +564,7 @@ def _summarize_rest(endpoint: str, *, jq_expr: str | None) -> str:
             number = rest[1]
             if len(rest) == 2:
                 return f"Fetch pull request #{number}"
-            sub = rest[2]
-            if sub == "files":
-                return f"Fetch pull request #{number} files{page_suffix}"
-            if sub == "commits":
-                return f"Fetch pull request #{number} commits{page_suffix}"
-            if sub == "reviews":
-                return f"Fetch pull request #{number} reviews{page_suffix}"
-            if sub == "comments":
-                return f"Fetch pull request #{number} review comments{page_suffix}"
+            sub = _REST_PULL_SUBLABELS.get(rest[2], rest[2])
             return f"Fetch pull request #{number} {sub}{page_suffix}"
         if rest[0] == "issues":
             if len(rest) == 1:
@@ -577,29 +574,15 @@ def _summarize_rest(endpoint: str, *, jq_expr: str | None) -> str:
             number = rest[1]
             if len(rest) == 2:
                 return f"Check issue or pull request #{number}"
-            if rest[2] == "comments":
-                return f"Fetch issue #{number} comments{page_suffix}"
             return f"Fetch issue #{number} {rest[2]}{page_suffix}"
         if rest[0] == "commits" and len(rest) >= 2:
             sha = rest[1][:7]
             if len(rest) == 2:
                 return f"Fetch commit {sha}"
-            if rest[2] == "status":
-                return f"Fetch commit {sha} status"
-            if rest[2] == "check-runs":
-                return f"Fetch commit {sha} check runs"
-            return f"Fetch commit {sha} {rest[2]}"
-        resource_labels = {
-            "activity": "Fetch repository activity",
-            "events": "Fetch repository events",
-            "releases": "Fetch repository releases",
-            "labels": "Fetch repository labels",
-            "stacks": "Fetch pull request stacks",
-            "branches": "Fetch repository branches",
-            "tags": "Fetch repository tags",
-        }
-        if rest[0] in resource_labels:
-            return f"{resource_labels[rest[0]]}{page_suffix}"
+            sub = _REST_COMMIT_SUBLABELS.get(rest[2], rest[2])
+            return f"Fetch commit {sha} {sub}"
+        if rest[0] in _REST_RESOURCE_LABELS:
+            return f"{_REST_RESOURCE_LABELS[rest[0]]}{page_suffix}"
         return f"GitHub API: {'/'.join(rest)}{page_suffix}"
     return f"GitHub API: {path_only}{page_suffix}"
 
@@ -623,12 +606,7 @@ def _parse_gh_other(args: Sequence[str]) -> tuple[str, str, dict[str, Any]]:
         raw = clean_args[idx]
         opt, inline_val = _split_gh_option(raw)
         if opt == "--hostname":
-            val = (
-                inline_val
-                if inline_val is not None
-                else (clean_args[idx + 1] if idx + 1 < len(clean_args) else "")
-            )
-            idx += 1 if inline_val is not None else 2
+            val, idx = _take_option_value(clean_args, idx, inline_val)
             if val:
                 hostname = val
             continue
@@ -750,16 +728,9 @@ def _parse_git(args: Sequence[str]) -> tuple[str, str, dict[str, Any]]:
         params["operands"] = operands
 
     target = _describe_remote_target(operands[0]) if operands else ""
-    if subcommand == "fetch":
-        summary = f"Fetch refs from {target}" if target else "Fetch remote refs"
-    elif subcommand == "ls-remote":
-        summary = f"List remote refs on {target}" if target else "List remote refs"
-    elif subcommand == "clone":
-        summary = f"Clone repository {target}" if target else "Clone Git repository"
-    elif subcommand == "pull":
-        summary = f"Pull from {target}" if target else "Pull from remote"
-    elif subcommand == "push":
-        summary = f"Push to {target}" if target else "Push to remote"
+    if subcommand in _GIT_REMOTE_SUMMARIES:
+        with_target, without_target = _GIT_REMOTE_SUMMARIES[subcommand]
+        summary = with_target.format(target) if target else without_target
     elif subcommand == "remote":
         sub = operands[0] if operands else ""
         remote_target = operands[1] if len(operands) > 1 else ""
@@ -773,30 +744,8 @@ def _parse_git(args: Sequence[str]) -> tuple[str, str, dict[str, Any]]:
             summary = f"Inspect remote {remote_target}" if remote_target else "Inspect remote"
         else:
             summary = f"Inspect Git remote ({sub})" if sub else "Inspect Git remotes"
-    elif subcommand == "diff-tree":
-        summary = "Compare Git trees"
-    elif subcommand == "diff":
-        summary = "Compute Git diff"
-    elif subcommand == "log":
-        summary = "Read Git commit history"
-    elif subcommand == "rev-list":
-        summary = "Walk Git revision graph"
-    elif subcommand == "rev-parse":
-        summary = "Resolve Git reference"
-    elif subcommand == "for-each-ref":
-        summary = "List Git references"
-    elif subcommand == "cat-file":
-        summary = "Read Git object"
-    elif subcommand == "ls-tree":
-        summary = "List Git tree"
-    elif subcommand == "merge-base":
-        summary = "Find Git merge base"
-    elif subcommand == "status":
-        summary = "Check working tree status"
-    elif subcommand == "last-modified":
-        summary = "Compute file modification dates"
-    elif subcommand == "update-ref":
-        summary = "Update Git reference"
+    elif subcommand in _GIT_LOCAL_SUMMARIES:
+        summary = _GIT_LOCAL_SUMMARIES[subcommand]
     elif subcommand:
         summary = f"Run Git (git {subcommand})"
     else:

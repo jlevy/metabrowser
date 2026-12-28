@@ -799,6 +799,7 @@ const GH_API_NON_FIELD_VALUED_FLAGS = new Set([
   "--template",
   "--input",
   "--cache",
+  "-p",
   "--preview",
 ]);
 

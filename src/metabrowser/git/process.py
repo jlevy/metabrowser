@@ -1479,7 +1479,7 @@ _SENSITIVE_GIT_CONFIG_KEY: Final = re.compile(
 # a config key (so e.g. ``git config -f /tmp/cfg http.extraheader <val>`` still finds the
 # key).
 _GIT_CONFIG_VALUED_OPTIONS: Final = frozenset(
-    {"-f", "--file", "--blob", "--type", "--default", "--comment", "--expiry-date"}
+    {"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"}
 )
 # Git 2.46+ subcommands of ``git config`` that appear before the config key.
 _GIT_CONFIG_SUBCOMMANDS: Final = frozenset(

@@ -762,6 +762,8 @@ async function main() {
             "graphql",
             "-H",
             "-fquery=fake",
+            "-p",
+            "-fquery=fake-preview",
             "-f",
             "query=query Real { viewer { login } }",
           ],
