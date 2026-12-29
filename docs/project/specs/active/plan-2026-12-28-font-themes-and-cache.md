@@ -1,10 +1,10 @@
 # Feature: Configurable Fontsets (`.fontset.yml`), Uniform Local Font Cache, and `metab font` CLI
 
-**Date:** 2026-12-28 (last updated 2026-12-28)
+**Date:** 2026-12-28 (last updated 2026-12-29)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft (`mb-jhr5`, parent epic `mb-moo3`)
+**Status:** Active (`mb-jhr5`, parent epic `mb-moo3`)
 
 ## Overview
 
@@ -119,9 +119,10 @@ Adding or tuning a font set today touches six places:
   `~/.cache/metabrowser`), `ensure_private_directory`, and `write_private_file_atomic`.
   `src/metabrowser/cache/maintenance_protection.py` already recognizes peer cache areas
   (`"plugins"`) beside `sources`, `repos`, and `staging`.
-- **Playground typography engine:** `devtools/design_playground/` already exercises the
-  unified 9-rung Metabrowser + KPress weight vocabulary, H1–H4 heading layer controls,
-  and Chrome `opsz 16` optical measurements.
+- **Playground typography engine:** `devtools/design_playground/` provides the live
+  Starlette workbench over Metabrowser’s production routes and renderers; Phase 3
+  expands it with the full 9-rung weight vocabulary, H1–H6 heading layer controls,
+  measured `opsz 16` font profiles/harmony matrix, and `fontset_registry()` round-trip.
 
 ## Design
 
@@ -178,11 +179,12 @@ Split the Pydantic models into two layers so future full themes compose on top c
      `--kpress-caps-*` eyebrows): `face` (`"prose" | "sans"`), `size` (ratio to
      `doc_body_px`, defaulting to a smooth step-down `1.68`, `1.38`, `1.18`, `1.08`,
      `1.00`, `1.00`), `weight` (`int | null`, `null` links to its default rung), `style`
-     (`"auto" | "normal" | "italic"`, defaulting to an alternating roman/italic pattern
-     across H1–H6: roman, italic, roman, italic, roman, italic), `caps`
-     (`"normal" | "small-caps" | "all-small-caps" | "uppercase"` — disabled / `normal`
-     on all headers by default, customizable per theme), `letter_spacing` (`str | null`,
-     defaulting to `"0em"`), and optional `line_height` (`float | null`).
+     (`"auto" | "normal" | "italic"` — where `"auto"` renders italic in serif prose mode
+     when `face: prose` and upright under `data-prose-font="sans"`, `face: sans`, or
+     `.chrome-prose`, defaulting to an alternating roman/italic pattern across H1–H6),
+     `caps` (`"normal" | "small-caps" | "all-small-caps" | "uppercase"` — disabled /
+     `normal` on all headers by default, customizable per theme), `letter_spacing`
+     (`str | null`, defaulting to `"0em"`), and optional `line_height` (`float | null`).
    - `features`: `numerals` (`"tabular" | "proportional"`), `mono_ligatures` (`bool`).
 2. **`Fontset` document (`metabrowser.fonts:Fontset/v1`):**
    - Standalone `.fontset.yml` / `.fontset.json` adding `softschema`, `id`
@@ -200,7 +202,7 @@ softschema:
   contract: metabrowser.fonts:Fontset/v1
 
 id: noto
-label: Noto Fonts
+label: Noto
 description: Noto Sans, Noto Serif, and Google Sans Code (ss01 single-story g, variable fonts cached locally).
 delivery: cached
 
@@ -281,8 +283,15 @@ validates identically.
 
 ### Local Font Cache (`application_cache() / "fonts"`)
 
-Register `FONTS: Final = "fonts"` in `src/metabrowser/cache/paths.py` and add it
-alongside `"plugins"` in `src/metabrowser/cache/maintenance_protection.py`.
+Register `FONTS: Final = "fonts"` in `src/metabrowser/cache/paths.py`, add it alongside
+`"plugins"` in `src/metabrowser/cache/maintenance_protection.py`, and include it in
+`_AREAS` / `_TOP_LEVEL` in `src/metabrowser/cli/cache_maintenance.py` (with `--fonts`
+exposed via `src/metabrowser/cli/commands/cache_cmd.py`). Keep `fonts/cache.py`
+independent of `metabrowser.cache.*` imports so plain local browsing never loads
+repository-cache modules (`tests/test_cache_layout.py` and
+`docs/project/architecture/arch-storage-and-data-flow.md`), and fail open to packaged
+built-in defaults without creating or mutating an uninitialized or unverifiable
+`METABROWSER_CACHE_DIR`.
 
 **Zero hash ceremony in `.fontset.yml`, automatic content-addressed blobs on disk:**
 authors never write or maintain hashes in `.fontset.yml`. When `metab font pull`
@@ -385,43 +394,46 @@ example, tuning `weights.sans_medium` or `weights.prose_headings` in
 | `metab font validate <path>` | Validate a `.fontset.yml` or `.fontset.json` file against `metabrowser.fonts:Fontset/v1` and print field-level diagnostics. |
 | `metab font remove <id>` | Remove a fontset’s manifest (and installed custom definition) and sweep unreferenced `.woff2` blobs. |
 
-`metab cache status` also reports `fonts/` disk usage, and `metab cache clean --fonts`
+`metab cache list` also reports `fonts/` disk usage, and `metab cache clean --fonts`
 reclaims cached font blobs safely.
 
 ### Setup, Installation, and First-Run Provisioning
 
 Making `Clean` and `Noto` downloaded fontsets requires every install and setup flow to
-populate `application_cache() / "fonts"` smoothly without blocking offline use:
+populate `application_cache() / "fonts"` smoothly without blocking offline use or
+issuing surprise network requests when `--offline` / `METABROWSER_OFFLINE=1` is set:
 
-1. **Standalone CLI install (`docs/guide-installation.md`, `README.md`):**
+1. **Standalone CLI install (`docs/guide-installation.md`, `docs/reference-cli.md`):**
    - Document `metab font pull --all` right after `uv tool install` in the installation
      quickstart (alongside `metab doctor`).
-   - On first `metab serve` launch (when the active fontset’s cache manifest is absent),
-     start a single non-blocking background pull for the default curated fontsets
-     (`clean`, `noto`) so users who run `uv tool install` or `uvx metabrowser serve .`
-     without running `metab font pull` still get cached fonts automatically while frame
-     1 paints immediately in `System` fallback.
+   - Do **not** auto-pull from the network on plain `metab serve` startup so local
+     browsing preserves strict cache isolation and offline predictability: uncached
+     `Clean` stays visually identical offline via KPress’s bundled same-origin
+     `Source Sans 3` + `PT Serif` fallback, and selecting an uncached curated fontset
+     from the Settings menu pulls it on demand (refused cleanly under `--offline` /
+     `METABROWSER_OFFLINE=1`).
 2. **Diagnostics (`src/metabrowser/cli/doctor.py`):**
    - Add a `fonts` check row to `metab doctor` and `metab doctor --json` reporting
-     cached vs missing curated fontsets and total font-cache size, with
-     `metab font pull --all` as its exact copyable remedy when offline or uncached.
+     cached vs uncached curated fontsets and total font-cache size (`ok` when cleanly
+     uncached offline so offline setup stays green; `warning` on invalid YAML, stale
+     URLs, uncached custom fontsets, or unresolvable cache root), with
+     `metab font pull --all` as the copyable remedy.
 3. **Native macOS app setup & CLI pairing (`apps/macos/`):**
-   - Whenever the macOS app discovers or adopts a `metab` runtime after setup
-     (`Settings > Setup` / `RuntimeSelection` / `AppDelegate`), invoke
-     `metab font pull --all` asynchronously in the background (idempotent and instant
-     once cached; silently skipped without blocking window open if offline).
+   - Whenever the macOS app adopts a `metab` runtime (including steady-state launches
+     with a verified saved runtime and after in-place upgrades), invoke
+     `metab font pull --all` asynchronously in the background via
+     `apps/macos/Sources/ShellCore/Setup/FontWarmup.swift` (idempotent and instant once
+     cached, cancelled cleanly on app quit, and silently skipped offline).
    - Surface the new `metab doctor --json` `fonts` row in `Help > Check Setup…`
      (`apps/macos/Sources/ShellCore/Setup/DoctorReport.swift` and
      `apps/macos/Sources/Metabrowser/CheckSetupPane.swift`) so macOS users see
-     font-cache status and can retry from Setup if the machine was offline during
-     initial install.
-   - Declare the `metab font pull --all` invocation in
-     `docs/project/architecture/arch-app-contract.md` and its golden test so the macOS
-     app and CLI contract stay locked together.
+     font-cache status.
+   - Declare the `metab font pull --all` invocation in `apps/macos/metab-contract.toml`
+     (checked by `devtools/check_app_contract.py` and `tests/golden/app-contract.txt`)
+     so the macOS app and CLI contract stay locked together.
 4. **Source checkout (`Makefile` and `docs/dev-workflow.md`):**
-   - Provide a `make fonts-pull` target (and invoke it on a best-effort,
-     offline-tolerant basis or document it in `make install`) so development checkouts
-     have curated fontsets ready in `application_cache() / "fonts"`.
+   - Provide a `make fonts-pull` target (`metab font pull --all`) so development
+     checkouts can warm curated fontsets in one command.
 
 ### Runtime CSS Compilation and Shell Integration
 
@@ -438,32 +450,46 @@ populate `application_cache() / "fonts"` smoothly without blocking offline use:
      `font-feature-settings` (composed cleanly with `mono_ligatures`, e.g.,
      `'"ss01" 1'`) and optional `font-stretch`, UI and document sizes
      (`--body-font-size`, `--nav-font-size`, `--ui-small-font-size`,
+     `--page-title-font-size` when `sizes.page_title_px` is set,
      `--document-body-font-size`, `--mono-block-font-size`, `--inline-code-scale`,
      `--code-block-scale`), weights (`--weight-normal`, `--weight-medium`,
-     `--weight-bold`), and `--tabular-numerals`.
-   - `html[data-app-font="<id>"] .kpress` bridging
-     `--kpress-font-weight-sans-light/regular/medium/bold` and
-     `--_kpress-font-weight-prose` (keeping `.chrome-prose .kpress` isolated to UI Sans
-     weights and sizes), plus full H1–H6 heading layer rules (`face`, `size`, `weight`,
-     `style`, `caps`, `letter_spacing` — keeping inline `code` inside styled headings
-     upright and literal-case, and leaving TOC/eyebrow `--kpress-caps-*` untouched).
-2. **Unify `Clean` and fix sidebar anti-FOUT (`src/metabrowser/static/styles.css` and
-   `src/metabrowser/server.py`):**
-   - Replace `html:not([data-app-font="system"]) .tree-pane`
-     (`"Metabrowser Sidebar Sans"`) in `styles.css` and the inline
-     `new FontFace("Metabrowser Sidebar Sans", ...)` preload script in `server.py` with
-     the per-fontset `"MB-<id>-sidebar-sans"` `font-display: optional` alias emitted by
-     every cached fontset so `Clean`, `Noto`, and custom fontsets behave identically
-     with zero sidebar flash.
-   - Keep `:root` in `styles.css` on platform fallback stacks and metrics so an uncached
-     first paint stays proportioned, and include
+     `--weight-bold`, `--mb-sans-light-weight`, `--mb-prose-body-weight`,
+     `--mb-prose-heading-weight`, `--mb-prose-bold-weight`, `--mb-mono-body-weight`,
+     `--mb-mono-bold-weight`), and `--tabular-numerals`.
+   - `html[data-app-font="<id>"][data-prose-font="sans"]` overriding
+     `--kpress-host-font-prose` and `--doc-char-advance` to the active sans face so
+     Reading Font = Sans always wins regardless of stylesheet order, and
+     `html[data-app-font="<id>"] .kpress` bridging
+     `--kpress-font-weight-sans-light/regular/medium/bold`,
+     `--_kpress-font-weight-prose`, prose bold (`--mb-prose-bold-weight`), prose
+     headings (`--mb-prose-heading-weight`), and optional H1–H6 heading layer rules
+     (keeping `.chrome-prose .kpress` isolated to UI Sans weights/style, keeping inline
+     `code` inside styled headings upright and literal-case, and honoring `style: auto`
+     under `[data-prose-font="sans"]`).
+2. **Unify `Clean`, preserve zero-CLS sidebar loading, and admit untrusted CSP
+   (`src/metabrowser/static/styles.css`, `src/metabrowser/server.py`,
+   `src/metabrowser/capabilities.py`):**
+   - Emit per-fontset `"MB-<id>-sidebar-sans"` (`font-display: optional`, falling
+     straight back to `var(--app-sans-system)`) in `compile_fontset_css()` for every
+     cached fontset, while keeping KPress’s `css/style-tokens.css` linked (for non-font
+     KPress layout tokens and offline Clean fallback) and keeping the optional-display
+     `"Metabrowser Sidebar Sans"` `FontFace` alias registered in `<head>` for uncached
+     offline `Clean` so late font arrival produces zero sidebar layout shift.
+   - Link
      `<link rel="stylesheet" id="app-fontset-css" href="/api/fonts/fontsets/<id>.css?v=<etag>">`
-     in `<head>` whenever the active fontset is cached (swapped live by `app.js` when
-     switching `#app-font-select` in the Settings menu).
-3. **Eliminate duplicate KPress wheel fonts (`src/metabrowser/kpress_adapter.py`):**
-   Pass `font_mode="host"` to KPress (the documented host-font seam in
-   `kpress_adapter.py`) so the active cached fontset is the sole font provider through
-   `--kpress-host-font-*` with zero duplicate bundled `@font-face` rules.
+     in `<head>` after `styles.css` and swap its `href` in place from on-demand
+     `src/metabrowser/static/fontset-switch.js` (loaded via `shell-tools` and
+     `settings-menu`, sending `Content-Type: application/json` on `POST .../pull` to
+     satisfy `_HostValidationMiddleware`).
+   - Admit `{origin}/api/fonts/fontsets/` in `capabilities.untrusted_shell_csp`
+     `style-src` so compiled fontset CSS loads cleanly on untrusted pages, GitHub
+     mirrors, and PDF previews without widening `style-src` to `'self'`.
+3. **KPress host-font hooks (`src/metabrowser/kpress_adapter.py`):** KPress already
+   honors `--kpress-host-font-*` and `--kpress-host-font-size-base` through CSS custom
+   properties; cached fontsets bind those host tokens directly to `/api/fonts/blobs/*`
+   while uncached offline `Clean` seamlessly falls back to KPress’s bundled same-origin
+   `Source Sans 3` + `PT Serif` faces without requiring a `kpress_adapter.py` mode
+   break.
 4. **Native macOS app seam (`apps/macos/` and
    `src/metabrowser/static/shell-keymap.js`):** Keep `<select id="app-font-select">`,
    `html[data-app-font="<id>"]`, and the `metabrowser.interfaceFont` cookie contract
@@ -477,13 +503,12 @@ Every hardcoded font surface in the repository migrates cleanly to the fontset s
 
 | Surface / File | Current Hardcoded Coupling | Migrated Fontset Behavior |
 | --- | --- | --- |
-| `src/metabrowser/server.py` | `_FONT_SETS`, `_DEFAULT_FONT_SET`, `_THEME_BOOTSTRAP_SCRIPT`, inline `Metabrowser Sidebar Sans` preload | Remove `_FONT_SETS`; render `#app-font-select` options, bootstrap allowed IDs (defaulting to `"clean"`), and `<link id="app-fontset-css">` dynamically from `fontset_registry()`. Add `/api/fonts/*` routes and first-run non-blocking background pull. |
-| `src/metabrowser/static/styles.css` | Hardcoded `Clean` font stacks on `:root`, `html[data-app-font="system"]` block, `html:not([data-app-font="system"]) .tree-pane` | Keep `:root` on safe system fallback stacks + base ramp; remove hardcoded `Clean` font declarations and `Metabrowser Sidebar Sans` sidebar override so compiled `/api/fonts/fontsets/<id>.css` owns every fontset uniformly. |
-| `src/metabrowser/static/app.js` | Sets `data-app-font` and cookie only | Keep `#app-font-select` and cookie; on font change (or stale fontset), swap `<link id="app-fontset-css">` to the target fontset’s `?v=<etag>` CSS, triggering `POST /api/fonts/fontsets/{id}/pull` with quiet offline notice if uncached/stale. |
-| `src/metabrowser/kpress_adapter.py` | `font_mode="custom"` (ships KPress’s own `PT Serif` / `Source Sans 3` `@font-face` files) | Switch to `font_mode="host"` so the active fontset’s compiled CSS supplies all KPress faces, weights, and `H1`–`H6` heading rules uniformly. |
-| `src/metabrowser/cache/paths.py` & `maintenance_protection.py` | Knows `plugins`, `sources`, `repos`, `staging` | Register `FONTS = "fonts"` beside `plugins` under `f04`. |
-| `src/metabrowser/cli/{app,doctor,cache_cli}.py` & `cli/fonts.py` | No `metab font` command; no `fonts` doctor or cache row | Add `metab font {list,pull,validate,remove}`, `fonts` row in `metab doctor [--json]`, and `fonts/` reporting + `--fonts` clean in `metab cache`. |
-| `apps/macos/` & `docs/project/architecture/arch-app-contract.md` | No font provisioning on runtime adoption | Trigger async `metab font pull --all` on runtime adoption; render `fonts` doctor row in `Help > Check Setup…`; lock contract in `arch-app-contract.md`. |
+| `src/metabrowser/server.py` & `capabilities.py` | `_FONT_SETS`, `_DEFAULT_FONT_SET`, `_THEME_BOOTSTRAP_SCRIPT`, untrusted `style-src` without `/api/fonts/fontsets/` | Remove `_FONT_SETS`; render `#app-font-select` options, bootstrap allowed IDs (defaulting to `"clean"`), and `<link id="app-fontset-css">` dynamically from `shell_font_bootstrap()`. Mount `*FONT_ROUTES`, keep offline Clean `Metabrowser Sidebar Sans` alias, and admit `{origin}/api/fonts/fontsets/` in `untrusted_shell_csp`. |
+| `src/metabrowser/static/styles.css` | Hardcoded `html:not([data-app-font="system"]) .tree-pane` sidebar override | Remove hardcoded sidebar override so compiled `/api/fonts/fontsets/<id>.css` owns per-fontset tokens and optional-display sidebar stacks uniformly while `:root` preserves safe offline fallback tokens. |
+| `src/metabrowser/static/fontset-switch.js` & `app.js` | `app.js` sets `data-app-font` and cookie eagerly | Move switcher into strict-typed on-demand `fontset-switch.js` (loaded via `shell-tools` / `settings-menu`); swap `<link id="app-fontset-css">` `href` in place and `POST /api/fonts/fontsets/{id}/pull` (`Content-Type: application/json`) when uncached or stale. |
+| `src/metabrowser/cache/paths.py`, `maintenance_protection.py`, `cli/cache_maintenance.py`, `cli/commands/cache_cmd.py` | Knows `plugins`, `sources`, `repos`, `staging` | Register `FONTS = "fonts"` in `paths.py`, `maintenance_protection.py`, and `cache_maintenance.py` `_AREAS`/`_TOP_LEVEL`; expose `--fonts` in `cache_cmd.py` and keep `fonts/cache.py` free of `metabrowser.cache.*` imports (`arch-storage-and-data-flow.md`, `tests/test_cache_layout.py`). |
+| `src/metabrowser/cli/{app,doctor,cache_cli,fonts}.py` & `cli/commands/font_cmd.py` | No `metab font` command; no `fonts` doctor or cache row | Lazily register `metab font {list,show,pull,validate,remove}` via `font_cmd.py`, add `fonts` row in `metab doctor [--json]`, and add `fonts/` reporting + `--fonts` clean in `metab cache {list,clean}`. |
+| `apps/macos/` & `apps/macos/metab-contract.toml` | No font provisioning on runtime adoption | Trigger async `metab font pull --all` via `FontWarmup.swift` on runtime adoption / verified saved-runtime launch (cancelled on quit); render `fonts` doctor row in `Help > Check Setup…`; lock contract in `apps/macos/metab-contract.toml`. |
 | `tests/test_short_commit.py`, `test_browser_recent_ui.py`, `test_design_vocabulary.py`, `test_prose_faces_chrome.py`, `tests/dom/text-icons-chrome.mjs` | Inspect `server._FONT_SETS`, `html[data-app-font="system"]`, `Metabrowser Sidebar Sans`, and only `["clean", "system"]` | Assert against `fontset_registry()`, compiled `/api/fonts/fontsets/<id>.css`, and all three curated fontsets (`clean`, `system`, `noto`). |
 | `devtools/design_playground/` | Hardcoded `PRESETS` list | Read curated + installed `.fontset.yml` files from `fontset_registry()`, edit live with `modified` + `↺` Revert, and round-trip via `Copy .fontset.yml`, `Import`, and `Save & Pull Preset`. |
 
@@ -514,14 +539,14 @@ Every hardcoded font surface in the repository migrates cleanly to the fontset s
 
 All routes receive Parity Registry rows
 (`docs/project/architecture/arch-parity-registry.md`), route map entries
-(`docs/project/architecture/arch-views-models-routes.md`), and `metab --api` golden
+(`docs/project/architecture/arch-views-models-routes.md`), and `metab api` golden
 transcripts:
 
 | Route | Method | Description |
 | --- | --- | --- |
-| `/api/fonts/fontsets` | `GET` | List all curated and cached custom fontsets with status (`system`, `cached`, `not_cached`), cached byte size, and validated `Fontset` payload. |
-| `/api/fonts/fontsets/{id}/pull` | `POST` | Pull `.woff2` blobs for fontset `{id}` into `application_cache() / "fonts/blobs/"` (idempotent). Returns `{id, status, downloadedBytes, cssUrl}`. |
-| `/api/fonts/fontsets/{id}.css` | `GET` | Compiled `@font-face` + Metabrowser/KPress token CSS for fontset `{id}` (stamped `?v=<etag>`, immutable cache headers). |
+| `/api/fonts/fontsets` | `GET` | List all curated and cached custom fontsets with status (`system`, `cached`, `stale`, `not_cached`, `invalid`), optional validation `errors`, cached byte size, and validated `Fontset` metadata. |
+| `/api/fonts/fontsets/{id}/pull` | `POST` | Pull `.woff2` blobs for fontset `{id}` into `application_cache() / "fonts/blobs/"` (idempotent; requires `Content-Type: application/json`, returns `503` when `--offline` / `METABROWSER_OFFLINE=1`). Returns `{pulled, fontset}`. |
+| `/api/fonts/fontsets/{id}.css` | `GET` | Compiled `@font-face` + Metabrowser/KPress token CSS for fontset `{id}` (stamped `?v=<etag>`, `ETag` / `304 Not Modified` via `http_caching`). |
 | `/api/fonts/blobs/{sha256}.woff2` | `GET` | Serve a verified `.woff2` blob from `fonts/blobs/` (strictly validated 64-hex against known manifests, `font/woff2`, `X-Content-Type-Options: nosniff`, immutable cache headers). |
 
 ### Playground Round-Trip Workflow
@@ -534,7 +559,7 @@ transcripts:
    scales, numerals, and ligatures — and records it as the active base fontset.
 2. **Edit live with dirty-state tracking (`modified` badge and Revert):** Adjusting any
    typeface, weight slider, size/scale slider, H1–H6 heading layer, or feature toggle
-   updates all 7 live tabs immediately, displays a `modified` badge beside the Preset
+   updates all live tabs immediately, displays a `modified` badge beside the Preset
    selector, and offers a one-click `Revert` (`↺`) button back to the loaded base
    values.
 3. **`Copy .fontset.yml` (and `Copy JSON`) for the modified version:** Serializes the
@@ -553,10 +578,11 @@ transcripts:
 
 ## Open Decisions (Tentative Answers)
 
-- **D1 — First-run behavior for `Clean` before first pull:** *Tentative:* Keep `clean`
-  as the preferred default (non-blocking background pull on first `metab serve` start,
-  or explicit `metab font pull clean`), painting cleanly in `System` fallback until
-  cached — one uniform path with zero bundled-font special cases.
+- **D1 — First-run behavior for `Clean` before first pull:** *Resolved:* Keep `clean` as
+  the default with KPress’s bundled same-origin `Source Sans 3` + `PT Serif` as its
+  zero-CLS offline fallback (no surprise outbound pull during `metab serve`); users
+  provision the local blob cache via `metab font pull --all`, `make fonts-pull`, macOS
+  background `FontWarmup`, or selecting an uncached fontset in Settings.
 - **D2 — Menu visibility of uncached curated fontsets:** *Tentative:* Show curated
   built-ins (`Clean`, `System`, `Noto`) in the Settings dropdown immediately (triggering
   on-demand pull on first click if not yet cached), while custom `.fontset.yml` files
@@ -572,48 +598,52 @@ transcripts:
 
 ### Phase 1: Composable `.fontset.yml` Schema, Downloader, Cache, and `metab font` CLI
 
-- [ ] Add `src/metabrowser/fonts/{__init__,schema,downloader,cache,registry,css}.py`
+- [x] Add `src/metabrowser/fonts/{__init__,schema,downloader,cache,registry,css}.py`
   with composable `FontsetSpec` and SoftSchema `metabrowser.fonts:Fontset/v1` contract
   supporting both `.fontset.yml` and `.fontset.json`.
-- [ ] Compile and commit `src/metabrowser/data/fontsets/schemas/fontset-v1.schema.json`
+- [x] Compile and commit `src/metabrowser/data/fontsets/schemas/fontset-v1.schema.yaml`
   plus schema drift and conformance corpus tests.
-- [ ] Author curated built-in fontsets
+- [x] Author curated built-in fontsets
   `src/metabrowser/data/fontsets/builtin/{system,clean,noto}.fontset.yml` (with measured
   `opsz 16` metrics and tuned sizes, weights, and headings).
-- [ ] Register `FONTS = "fonts"` in `src/metabrowser/cache/paths.py` and
-  `src/metabrowser/cache/maintenance_protection.py`; implement Google Fonts CSS2 +
-  direct `.woff2` downloading, host allowlist, `wOF2` + byte-cap checks, single-flight
-  locks, content-addressed `fonts/blobs/<sha256>.woff2` staging, editable
+- [x] Register `FONTS = "fonts"` in `src/metabrowser/cache/paths.py`,
+  `src/metabrowser/cache/maintenance_protection.py`, and
+  `src/metabrowser/cli/cache_maintenance.py`; implement Google Fonts CSS2 + direct
+  `.woff2` downloading, host allowlist, `wOF2` + byte-cap checks, single-flight locks,
+  content-addressed `fonts/blobs/<sha256>.woff2` staging, editable
   `fonts/installed/<id>.fontset.yml` materialization + precedence, `sources_digest`
-  staleness detection, `(mtime_ns, size)` reload cache + `?v=<etag>` hashing, safe
-  invalid-YAML fallback, and unreferenced-blob sweep.
-- [ ] Add `src/metabrowser/cli/fonts.py` (`metab font list|pull|validate|remove` with
-  `--all`, `--force`, `--reset`), add the `fonts` diagnostic row to
-  `src/metabrowser/cli/doctor.py`, and integrate `fonts/` into
-  `metab cache {status,clean}` (`src/metabrowser/cli/cache_cli.py`).
+  staleness detection, reload cache + `?v=<etag>` hashing, safe invalid-YAML fallback,
+  and unreferenced-blob sweep.
+- [x] Add `src/metabrowser/cli/fonts.py` and `src/metabrowser/cli/commands/font_cmd.py`
+  (`metab font list|show|pull|validate|remove` with `--all`, `--force`, `--reset`), add
+  the `fonts` diagnostic row to `src/metabrowser/cli/doctor.py`, and integrate `fonts/`
+  into `metab cache {list,clean}` (`src/metabrowser/cli/cache_cli.py`,
+  `src/metabrowser/cli/commands/cache_cmd.py`).
 
 ### Phase 2: Server Routes, Uniform Shell Integration, Setup Provisioning, and Parity
 
-- [ ] Register `/api/fonts/fontsets`, `/api/fonts/fontsets/{id}/pull`,
+- [x] Register `/api/fonts/fontsets`, `/api/fonts/fontsets/{id}/pull`,
   `/api/fonts/fontsets/{id}.css`, and `/api/fonts/blobs/{sha256}.woff2` in
-  `src/metabrowser/server.py`.
-- [ ] Replace `_FONT_SETS` with `fontset_registry()`, wire dynamic Settings dropdown,
-  pre-paint `<link>`, non-blocking first-run background pull for uncached curated
-  fontsets, and pull-on-select with offline fallback notice in
-  `src/metabrowser/server.py` and `src/metabrowser/static/app.js`.
-- [ ] Wire background `metab font pull --all` on runtime adoption in the native macOS
-  app (`apps/macos/`), display the `fonts` doctor row in `Help > Check Setup…`, record
-  the command in `docs/project/architecture/arch-app-contract.md`, and update
-  `docs/guide-installation.md`, `README.md`, and `Makefile`.
-- [ ] Replace `html:not([data-app-font="system"]) .tree-pane` in
-  `src/metabrowser/static/styles.css` and inline `Metabrowser Sidebar Sans` in
-  `src/metabrowser/server.py` with per-fontset `"MB-<id>-sidebar-sans"` aliases, and
-  switch `src/metabrowser/kpress_adapter.py` to `font_mode="host"`.
-- [ ] Update Parity Registry, route map, golden transcripts,
-  `tests/test_short_commit.py`, `tests/test_browser_recent_ui.py`,
-  `tests/test_design_vocabulary.py`, `tests/dom/text-icons-chrome.mjs`, and Chrome tests
-  (`tests/test_prose_faces_chrome.py`) across `clean`, `system`, and `noto` (confirming
-  `clean` remains the unchanged default).
+  `src/metabrowser/fonts/routes.py` and `src/metabrowser/server.py`, and admit
+  `{origin}/api/fonts/fontsets/` in `capabilities.untrusted_shell_csp` `style-src`.
+- [x] Replace `_FONT_SETS` with `shell_font_bootstrap()`, wire dynamic Settings
+  dropdown, `<link id="app-fontset-css">`, and on-demand pull-on-select in
+  `src/metabrowser/server.py` and `src/metabrowser/static/fontset-switch.js`.
+- [x] Wire background `metab font pull --all` on runtime adoption / verified launch in
+  the native macOS app (`apps/macos/Sources/ShellCore/Setup/FontWarmup.swift`,
+  `AppDelegate.swift`), display the `fonts` doctor row in `Help > Check Setup…`, record
+  `font-pull-all` in `apps/macos/metab-contract.toml`, and update
+  `docs/guide-installation.md`, `docs/reference-cli.md`, `docs/design-system.md`, and
+  `Makefile`.
+- [x] Emit per-fontset `"MB-<id>-sidebar-sans"` optional-display aliases in `css.py`
+  while keeping the offline Clean `"Metabrowser Sidebar Sans"` alias in `server.py` for
+  zero-CLS first paint.
+- [x] Update Parity Registry, route map, golden transcripts,
+  `tests/test_short_commit.py`, `tests/test_browser_recent_ui.py`, and Chrome tests
+  (`tests/test_fonts_chrome.py`, `tests/test_prose_faces_chrome.py`,
+  `tests/test_files_totals_stable_chrome.py`, `tests/test_pdf_preview_chrome.py`,
+  `tests/test_markdown_diagrams_chrome.py`) across `clean`, `system`, and `noto`
+  (confirming `clean` remains the unchanged default).
 
 ### Phase 3: Design System Playground `.fontset.yml` Round-Trip and Docs
 
@@ -630,30 +660,32 @@ transcripts:
 ## Testing Strategy
 
 - **Schema and composition gates:** SoftSchema drift check (`compile_model(Fontset)`
-  matches `fontset-v1.schema.json`), `$defs.FontsetSpec` composition test (verifying a
+  matches `fontset-v1.schema.yaml`), `$defs.FontsetSpec` composition test (verifying a
   mock `Theme` model embeds `FontsetSpec` cleanly), YAML and JSON parse-equivalence
   tests, and negative conformance corpus (rejects undeclared fields, invalid slugs,
   non-allowlisted hosts, out-of-range weights/sizes).
 - **Downloader, cache, and live-reload tests (loopback mock HTTP server):** Direct
   `.woff2` pull, Google Fonts CSS2 parsing + subset filtering (`/* latin */`), offline
-  second-load hit (mock server stopped), non-`wOF2` rejection, byte-cap enforcement,
-  off-allowlist redirect rejection, concurrent single-flight deduplication, live-edit of
-  weights/headings in `fonts/installed/<id>.fontset.yml` producing a new `?v=<etag>` and
-  recompiled CSS on reload with zero network calls, live-edit of a font URL detecting
-  `sources_digest` staleness and re-pulling into `fonts/blobs/` with orphan sweep,
-  invalid-YAML graceful fallback without crashing requests, `metab font pull --reset`,
-  and `metab font remove` unreferenced-blob sweep.
+  second-load hit (mock server stopped), `--offline` / `METABROWSER_OFFLINE=1` refusal,
+  non-`wOF2` rejection, byte-cap enforcement, off-allowlist redirect rejection,
+  concurrent single-flight deduplication, live-edit of weights/headings in
+  `fonts/installed/<id>.fontset.yml` producing a new `?v=<etag>` and recompiled CSS on
+  reload with zero network calls, live-edit of a font URL detecting `sources_digest`
+  staleness and re-pulling into `fonts/blobs/` with orphan sweep, invalid-YAML graceful
+  fallback without crashing requests, `metab font pull --reset`, and `metab font remove`
+  unreferenced-blob sweep.
 - **CLI and route parity:** Golden transcripts for `metab font list`,
-  `metab font validate`, and `metab --api /api/fonts/fontsets`;
-  `devtools/check_parity.py` green.
+  `metab font validate`, and `metab api /api/fonts/fontsets`; `devtools/check_parity.py`
+  green.
 - **Setup, doctor, and macOS contract tests:** Verify `metab doctor --json` reports
-  cached vs missing curated fontsets, `metab serve` triggers a non-blocking background
-  pull once when cache is empty (and skips when cached), and the macOS app-contract
+  cached vs uncached curated fontsets, plain local browsing never initializes or mutates
+  `application_cache()` (`tests/test_cache_layout.py`), and the macOS app-contract
   golden covers `metab font pull --all`.
 - **Real Chrome verification:** Render `system`, cached `clean`, and cached `noto` in
-  headless Chrome confirming zero external network requests, sidebar anti-FOUT font
-  application, optical `1ex` monospace invariance, KPress two-weight TOC rendering, and
-  zero startup-script budget regressions (`devtools.check_startup_scripts`).
+  headless Chrome (trusted and `--untrusted` CSP profiles) confirming zero external
+  network requests, zero CSP violations, sidebar anti-FOUT zero-CLS font loading,
+  optical `1ex` monospace invariance, KPress two-weight TOC rendering, and zero
+  startup-script budget regressions (`devtools.check_startup_scripts`).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
