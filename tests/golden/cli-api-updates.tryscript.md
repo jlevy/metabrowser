@@ -53,10 +53,12 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "8e6f7d3e0869edb0",
+  "generation": "f416ca65f7af9303",
   "is_repo": false,
   "window": "30d",
   "scope": "default",
+  "grouped": true,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -72,6 +74,7 @@ status: 200
     }
   ],
   "counts_by_kind": {},
+  "raw_counts_by_kind": {},
   "bucket": null
 }
 ? 0
@@ -88,10 +91,12 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "0883a772440b63ac",
+  "generation": "25ba91b2e709f8bb",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
+  "grouped": true,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -107,6 +112,7 @@ status: 200
     }
   ],
   "counts_by_kind": {},
+  "raw_counts_by_kind": {},
   "bucket": null
 }
 ? 0
@@ -124,7 +130,7 @@ status: 200
       "type": "event",
       "id": "ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z",
       "href": "/commit/0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
-      "title": "Tag v1.0.0",
+      "title": "v1.0.0",
       "updated_at": "2024-12-28T09:30:00Z",
       "actor": {
         "name": "Alice",
@@ -139,12 +145,16 @@ status: 200
         "id": "refs/tags/v1.0.0",
         "parent": null
       },
+      "tier": 2,
+      "verb": "tagged",
       "detail": {
         "ref": "refs/tags/v1.0.0",
         "tag_name": "v1.0.0",
         "oid": "0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
         "short_id": "0b9d9a0"
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -165,17 +175,21 @@ status: 200
         "id": "0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
         "parent": null
       },
+      "tier": 2,
+      "verb": "committed",
       "detail": {
         "short_id": "0b9d9a0",
         "authored_at": "2024-12-28T09:00:00Z",
         "is_merge": false
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
       "id": "ref/refs/heads/feature/ref-moved@2024-12-20T15:00:00Z",
       "href": "/commit/9c7d7117befc9bb9960dd0723019d6965d1db39c",
-      "title": "Branch feature updated",
+      "title": "feature",
       "updated_at": "2024-12-20T15:00:00Z",
       "actor": {
         "name": "Alice",
@@ -190,12 +204,16 @@ status: 200
         "id": "refs/heads/feature",
         "parent": null
       },
+      "tier": 3,
+      "verb": "updated branch",
       "detail": {
         "ref": "refs/heads/feature",
         "branch": "feature",
         "oid": "9c7d7117befc9bb9960dd0723019d6965d1db39c",
         "short_id": "9c7d711"
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -216,20 +234,26 @@ status: 200
         "id": "a512bbc7c045afea6ad6aea00efdff6c1faeeb12",
         "parent": null
       },
+      "tier": 2,
+      "verb": "committed",
       "detail": {
         "short_id": "a512bbc",
         "authored_at": "2024-12-10T11:00:00Z",
         "is_merge": false
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     }
   ],
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "9e1a63c15f55ed6a",
+  "generation": "fd8fddd23aac49f2",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
+  "grouped": true,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -245,6 +269,11 @@ status: 200
     }
   ],
   "counts_by_kind": {
+    "commit": 2,
+    "ref-moved": 1,
+    "tag-created": 1
+  },
+  "raw_counts_by_kind": {
     "commit": 2,
     "ref-moved": 1,
     "tag-created": 1
@@ -266,7 +295,7 @@ status: 200
       "type": "event",
       "id": "ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z",
       "href": "/commit/0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
-      "title": "Tag v1.0.0",
+      "title": "v1.0.0",
       "updated_at": "2024-12-28T09:30:00Z",
       "actor": {
         "name": "Alice",
@@ -281,21 +310,27 @@ status: 200
         "id": "refs/tags/v1.0.0",
         "parent": null
       },
+      "tier": 2,
+      "verb": "tagged",
       "detail": {
         "ref": "refs/tags/v1.0.0",
         "tag_name": "v1.0.0",
         "oid": "0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
         "short_id": "0b9d9a0"
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     }
   ],
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "e5d706bd3a6ae39c",
+  "generation": "e47c4e9d3746dda9",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
+  "grouped": false,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -311,6 +346,11 @@ status: 200
     }
   ],
   "counts_by_kind": {
+    "commit": 2,
+    "ref-moved": 1,
+    "tag-created": 1
+  },
+  "raw_counts_by_kind": {
     "commit": 2,
     "ref-moved": 1,
     "tag-created": 1
@@ -347,20 +387,26 @@ status: 200
         "id": "a512bbc7c045afea6ad6aea00efdff6c1faeeb12",
         "parent": null
       },
+      "tier": 2,
+      "verb": "committed",
       "detail": {
         "short_id": "a512bbc",
         "authored_at": "2024-12-10T11:00:00Z",
         "is_merge": false
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     }
   ],
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "c0de251e2692d8c5",
+  "generation": "51467799fcfed364",
   "is_repo": true,
   "window": "all",
   "scope": "all",
+  "grouped": true,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -376,6 +422,9 @@ status: 200
     }
   ],
   "counts_by_kind": {
+    "commit": 1
+  },
+  "raw_counts_by_kind": {
     "commit": 1
   },
   "bucket": null
@@ -410,20 +459,26 @@ status: 200
         "id": "a512bbc7c045afea6ad6aea00efdff6c1faeeb12",
         "parent": null
       },
+      "tier": 2,
+      "verb": "committed",
       "detail": {
         "short_id": "a512bbc",
         "authored_at": "2024-12-10T11:00:00Z",
         "is_merge": false
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     }
   ],
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "25acf3330d82b300",
+  "generation": "c3365837460f5d8e",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
+  "grouped": true,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -439,6 +494,9 @@ status: 200
     }
   ],
   "counts_by_kind": {
+    "commit": 1
+  },
+  "raw_counts_by_kind": {
     "commit": 1
   },
   "bucket": {
@@ -461,7 +519,7 @@ status: 200
       "type": "event",
       "id": "ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z",
       "href": "/commit/0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
-      "title": "Tag v1.0.0",
+      "title": "v1.0.0",
       "updated_at": "2024-12-28T09:30:00Z",
       "actor": {
         "name": "Alice",
@@ -476,12 +534,16 @@ status: 200
         "id": "refs/tags/v1.0.0",
         "parent": null
       },
+      "tier": 2,
+      "verb": "tagged",
       "detail": {
         "ref": "refs/tags/v1.0.0",
         "tag_name": "v1.0.0",
         "oid": "0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
         "short_id": "0b9d9a0"
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -502,20 +564,26 @@ status: 200
         "id": "0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
         "parent": null
       },
+      "tier": 2,
+      "verb": "committed",
       "detail": {
         "short_id": "0b9d9a0",
         "authored_at": "2024-12-28T09:00:00Z",
         "is_merge": false
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     }
   ],
-  "next_after": "v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ",
+  "next_after": "v2:fd8fddd23aac49f2:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiLG51bGxd",
   "complete": true,
   "truncated": false,
-  "generation": "9e1a63c15f55ed6a",
+  "generation": "fd8fddd23aac49f2",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
+  "grouped": true,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -535,14 +603,19 @@ status: 200
     "ref-moved": 1,
     "tag-created": 1
   },
+  "raw_counts_by_kind": {
+    "commit": 2,
+    "ref-moved": 1,
+    "tag-created": 1
+  },
   "bucket": null
 }
 ? 0
 ```
 
 ```console
-$ metab api '/api/updates?window=30d&scope=default&limit=2&after=v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&sync=1&now=1735689600' -C gitroot
-api: /api/updates?window=30d&scope=default&limit=2&after=v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&sync=1&now=1735689600
+$ metab api '/api/updates?window=30d&scope=default&limit=2&after=v2:fd8fddd23aac49f2:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiLG51bGxd&sync=1&now=1735689600' -C gitroot
+api: /api/updates?window=30d&scope=default&limit=2&after=v2:fd8fddd23aac49f2:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiLG51bGxd&sync=1&now=1735689600
 status: 200
 {
   "rows": [
@@ -550,7 +623,7 @@ status: 200
       "type": "event",
       "id": "ref/refs/heads/feature/ref-moved@2024-12-20T15:00:00Z",
       "href": "/commit/9c7d7117befc9bb9960dd0723019d6965d1db39c",
-      "title": "Branch feature updated",
+      "title": "feature",
       "updated_at": "2024-12-20T15:00:00Z",
       "actor": {
         "name": "Alice",
@@ -565,12 +638,16 @@ status: 200
         "id": "refs/heads/feature",
         "parent": null
       },
+      "tier": 3,
+      "verb": "updated branch",
       "detail": {
         "ref": "refs/heads/feature",
         "branch": "feature",
         "oid": "9c7d7117befc9bb9960dd0723019d6965d1db39c",
         "short_id": "9c7d711"
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     },
     {
       "type": "event",
@@ -591,20 +668,26 @@ status: 200
         "id": "a512bbc7c045afea6ad6aea00efdff6c1faeeb12",
         "parent": null
       },
+      "tier": 2,
+      "verb": "committed",
       "detail": {
         "short_id": "a512bbc",
         "authored_at": "2024-12-10T11:00:00Z",
         "is_merge": false
-      }
+      },
+      "associated_count": 0,
+      "associated_truncated": false
     }
   ],
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "9e1a63c15f55ed6a",
+  "generation": "fd8fddd23aac49f2",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
+  "grouped": true,
+  "anchored_now": 1735689600,
   "sources": [
     {
       "id": "commits",
@@ -624,6 +707,11 @@ status: 200
     "ref-moved": 1,
     "tag-created": 1
   },
+  "raw_counts_by_kind": {
+    "commit": 2,
+    "ref-moved": 1,
+    "tag-created": 1
+  },
   "bucket": null
 }
 ? 0
@@ -637,12 +725,12 @@ api: /api/updates/item?type=event&id=ref/refs/tags/v1.0.0/tag-created@2024-12-28
 status: 200
 {
   "is_repo": true,
-  "generation": "a6b2267926da3adf",
+  "generation": "a4fd94af9ea231b4",
   "item": {
     "type": "event",
     "id": "ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z",
     "href": "/commit/0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
-    "title": "Tag v1.0.0",
+    "title": "v1.0.0",
     "updated_at": "2024-12-28T09:30:00Z",
     "actor": {
       "name": "Alice",
@@ -657,14 +745,19 @@ status: 200
       "id": "refs/tags/v1.0.0",
       "parent": null
     },
+    "tier": 2,
+    "verb": "tagged",
     "detail": {
       "ref": "refs/tags/v1.0.0",
       "tag_name": "v1.0.0",
       "oid": "0b9d9a0ad262d019c13f2fe86bbd59a9bc8f5787",
       "short_id": "0b9d9a0"
-    }
+    },
+    "associated_count": 0,
+    "associated_truncated": false
   },
-  "member_summaries": []
+  "member_summaries": [],
+  "associated_events": []
 }
 ? 0
 ```
@@ -699,13 +792,13 @@ Error: /api/updates?after=not-a-valid-cursor&now=1735689600 returned HTTP 400
 ## Test: stale generation cursor returns 409 updates_stale
 
 ```console
-$ metab api '/api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600' -C gitroot
-api: /api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600
+$ metab api '/api/updates?window=30d&scope=default&after=v2:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiLG51bGxd&now=1735689600' -C gitroot
+api: /api/updates?window=30d&scope=default&after=v2:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiLG51bGxd&now=1735689600
 status: 409
 {
   "error": "updates changed; refresh required",
   "code": "updates_stale"
 }
-Error: /api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600 returned HTTP 409
+Error: /api/updates?window=30d&scope=default&after=v2:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiLG51bGxd&now=1735689600 returned HTTP 409
 ? 1
 ```

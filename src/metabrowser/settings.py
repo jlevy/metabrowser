@@ -757,6 +757,12 @@ UPDATES_MAX_LIMIT: Final[int] = 200
 # ``GET /api/updates/item``.
 UPDATES_MAX_MEMBERS: Final[int] = 20
 
+# Maximum inline subsumed ``EventRow`` entries retained on one ``EventRow.associated`` in
+# ``GET /api/updates``. Larger parent events (such as a 5-PR landed stack carrying 15
+# transitive member PR, merge commit, and branch-deletion events) set
+# ``associated_truncated = True`` and resolve in full via ``GET /api/updates/item?type=event``.
+UPDATES_INLINE_ASSOCIATED_MAX: Final[int] = 12
+
 # Maximum commits read per ``GET /api/updates`` request via streaming ``git log -z``.
 # Measured 2026-12-21 on ``jlevy/metabrowser`` (7,281 default-branch commits, 13,995
 # all-branch commits, 1,451 public refs): at cap=1,000, windowed ``default`` walks take
@@ -1035,6 +1041,7 @@ __all__ = [
     "UPDATES_COMMITS_CAP",
     "UPDATES_DEFAULT_LIMIT",
     "UPDATES_GAP_S",
+    "UPDATES_INLINE_ASSOCIATED_MAX",
     "UPDATES_MAX_LIMIT",
     "UPDATES_MAX_MEMBERS",
     "UPDATES_REFS_CAP",

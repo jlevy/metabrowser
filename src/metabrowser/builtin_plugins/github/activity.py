@@ -192,6 +192,7 @@ from metabrowser.updates.models import (
     UpdatesWindow,
 )
 from metabrowser.updates.registry import (
+    PullContext,
     UpdateChange,
     UpdateSource,
     UpdateSourceRequest,
@@ -266,10 +267,15 @@ type NormalizedEventType = Literal[
     "IssueCommentEvent",
     "PullRequestEvent",
     "PullRequestReviewEvent",
+    "PullRequestReviewCommentEvent",
     "ReleaseEvent",
 ]
 
 type SafeHttpUrl = Annotated[str | None, BeforeValidator(safe_http_url)]
+
+
+def _is_none(value: object) -> bool:
+    return value is None
 
 
 class ActivityRequestError(ValueError):
@@ -324,6 +330,7 @@ class EventItem(_Model):
     is_pull_request: StrictBool = False
     is_prerelease: StrictBool = False
     comment_id: int | None = Field(default=None, ge=1)
+    path: str | None = Field(default=None, max_length=512, exclude_if=_is_none)
     timestamp: UtcTimestamp
     actor: Actor | None = None
 
@@ -867,7 +874,9 @@ def _parse_single_event(raw: object) -> EventItem | None:
     if event_type == "PullRequestEvent":
         action = payload.get("action")
         pr = payload.get("pull_request")
-        if action not in ("opened", "closed", "reopened") or not isinstance(pr, Mapping):
+        if action not in ("opened", "closed", "reopened", "ready_for_review") or not isinstance(
+            pr, Mapping
+        ):
             return None
         number = _positive_int(pr.get("number")) or _positive_int(payload.get("number"))
         if number is None:
@@ -884,6 +893,36 @@ def _parse_single_event(raw: object) -> EventItem | None:
             url=safe_http_url(pr.get("html_url")),
             merge_commit_sha=merge_oid,
             is_pull_request=True,
+            timestamp=timestamp,
+            actor=actor,
+        )
+
+    if event_type == "PullRequestReviewCommentEvent":
+        action = payload.get("action")
+        comment = payload.get("comment")
+        pr = payload.get("pull_request")
+        if action != "created" or not isinstance(pr, Mapping):
+            return None
+        number = _positive_int(pr.get("number"))
+        if number is None:
+            return None
+        comment_url = (
+            safe_http_url(comment.get("html_url")) if isinstance(comment, Mapping) else None
+        )
+        comment_id = _positive_int(comment.get("id")) if isinstance(comment, Mapping) else None
+        comment_path = (
+            _optional_short_text(comment.get("path"), 512) if isinstance(comment, Mapping) else None
+        )
+        return EventItem(
+            id=event_id,
+            event_type="PullRequestReviewCommentEvent",
+            action="created",
+            number=number,
+            title=_optional_short_text(pr.get("title"), _MAX_TITLE_BYTES),
+            url=comment_url or safe_http_url(pr.get("html_url")),
+            is_pull_request=True,
+            comment_id=comment_id,
+            path=comment_path,
             timestamp=timestamp,
             actor=actor,
         )
@@ -3519,7 +3558,7 @@ class _SharedUpdatesSnapshot:
                     self._repository,
                     include_open_health=False,
                     include_contributors=True,
-                    include_stacks=False,
+                    include_stacks=True,
                 )
             )
             self._token_task = task
@@ -3540,6 +3579,7 @@ class _SharedUpdatesSnapshot:
                 since_s=query.since_s,
                 include_open_health=False,
                 include_contributors=True,
+                include_stacks=True,
             )
             self._key = key
             self._snapshot = snap
@@ -3585,6 +3625,71 @@ def _event_merge_oids(payload: RepoActivityPayload | None) -> dict[int, str]:
     return mapping
 
 
+def _enrich_event_actor(
+    actor: Actor | None, profiles_by_cf: Mapping[str, ContributorProfile]
+) -> Actor | None:
+    clean = _sanitize_actor(actor)
+    if clean is None or not clean.login:
+        return clean
+    profile = profiles_by_cf.get(clean.login.casefold())
+    if profile is None:
+        return clean
+    return Actor(
+        name=profile.name or profile.login,
+        login=profile.login,
+        avatar_url=avatar_url(profile.avatar_url) or clean.avatar_url,
+        is_bot=profile.is_bot,
+        contributor_id=f"gh:{profile.login}",
+    )
+
+
+def _event_issue_closers(
+    payload: RepoActivityPayload | None,
+    profiles_by_cf: Mapping[str, ContributorProfile],
+) -> dict[int, list[tuple[int, Actor]]]:
+    """Index ``IssuesEvent(action="closed")`` actors by issue number for closer enrichment."""
+    if payload is None:
+        return {}
+    closers: dict[int, list[tuple[int, Actor]]] = {}
+    for item in payload.event_items:
+        if (
+            item.event_type != "IssuesEvent"
+            or item.action != "closed"
+            or item.number is None
+            or item.actor is None
+        ):
+            continue
+        try:
+            ev_ts = _epoch_of(item.timestamp)
+        except ValueError:
+            continue
+        enriched = _enrich_event_actor(item.actor, profiles_by_cf)
+        if enriched is not None:
+            closers.setdefault(item.number, []).append((ev_ts, enriched))
+    return closers
+
+
+def _match_issue_closer(
+    closers: Mapping[int, Sequence[tuple[int, Actor]]],
+    issue_number: int,
+    closed_at_s: int,
+    *,
+    window_s: int = SQUASH_PAIR_WINDOW_S,
+) -> Actor | None:
+    candidates = closers.get(issue_number)
+    if not candidates:
+        return None
+    within = [
+        (abs(ev_ts - closed_at_s), ev_ts, actor.login or "", actor)
+        for ev_ts, actor in candidates
+        if abs(ev_ts - closed_at_s) <= window_s
+    ]
+    if not within:
+        return None
+    within.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+    return within[0][3]
+
+
 def _short_token(prefix: str, payload: object) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return f"{prefix}:{hashlib.sha256(encoded).hexdigest()[:16]}"
@@ -3612,7 +3717,7 @@ class PullRequestsUpdateSource:
 
     @property
     def kinds(self) -> frozenset[str]:
-        return frozenset({"opened", "merged", "closed"})
+        return frozenset({"opened", "merged", "closed", "stack-opened", "stack-merged"})
 
     async def cache_token(self, query: UpdateSourceRequest) -> str | None:
         del query
@@ -3648,16 +3753,61 @@ class PullRequestsUpdateSource:
         activity_payload = snap.activity_row.payload if snap.activity_row is not None else None
         merge_oids = _event_merge_oids(activity_payload)
 
+        stack_by_pr: dict[int, NativeStack] = {}
+        for stack in snap.stacks:
+            for pr_num in stack.pulls:
+                stack_by_pr.setdefault(pr_num, stack)
+
+        repo_full_name = (
+            f"{self._shared.repository.owner}/{self._shared.repository.repo}".casefold()
+        )
         changes: list[UpdateChange] = []
+        pull_contexts: list[PullContext] = []
         for row in snap.pull_rows:
             actor = _pr_actor(row, snap.profiles_by_cf)
             subject = Reference(type="pull-request", id=str(row.number))
             href = f"/pull/{row.number}"
+            is_fork = (
+                row.head_repository is not None and row.head_repository.casefold() != repo_full_name
+            )
+            stack = stack_by_pr.get(row.number)
+            stack_num = stack.number if stack is not None else None
+            stack_pulls = stack.pulls if stack is not None else ()
+            stack_open = stack.open if stack is not None else None
+            stack_base = stack.base_ref if stack is not None else None
 
             try:
                 created_at_s = _epoch_of(row.created_at)
             except ValueError:
                 created_at_s = None
+
+            merged_at_s: int | None = None
+            if row.merged_at is not None:
+                try:
+                    merged_at_s = _epoch_of(row.merged_at)
+                except ValueError:
+                    merged_at_s = None
+
+            closed_at_s: int | None = None
+            if row.state == "closed" and row.closed_at is not None:
+                try:
+                    closed_at_s = _epoch_of(row.closed_at)
+                except ValueError:
+                    closed_at_s = None
+
+            ended_at_s = merged_at_s if merged_at_s is not None else closed_at_s
+            if not is_fork and row.head_ref and created_at_s is not None:
+                pull_contexts.append(
+                    PullContext(
+                        number=row.number,
+                        title=row.title,
+                        head_ref=row.head_ref,
+                        created_at=created_at_s,
+                        ended_at=ended_at_s,
+                        head_oid=row.head_oid,
+                    )
+                )
+
             if created_at_s is not None and _in_query_bounds(created_at_s, query):
                 changes.append(
                     UpdateChange(
@@ -3674,69 +3824,95 @@ class PullRequestsUpdateSource:
                             "base_ref": row.base_ref,
                             "head_ref": row.head_ref,
                             "draft": row.draft,
+                            "comments_count": row.comments_count,
                         },
                         tie_key=f"pr:{row.number}:opened",
                         pull_number=row.number,
                         pull_head_oid=row.head_oid,
                         pull_base_ref=row.base_ref,
+                        head_ref=row.head_ref,
+                        is_draft=row.draft,
+                        is_fork_head=is_fork,
+                        pull_created_at=created_at_s,
+                        pull_closed_at=ended_at_s,
+                        stack_number=stack_num,
+                        stack_pulls=stack_pulls,
+                        stack_open=stack_open,
+                        stack_base_ref=stack_base,
+                        comments_count=row.comments_count,
                     )
                 )
 
-            if row.merged_at is not None:
-                try:
-                    merged_at_s = _epoch_of(row.merged_at)
-                except ValueError:
-                    merged_at_s = None
-                if merged_at_s is not None and _in_query_bounds(merged_at_s, query):
-                    changes.append(
-                        UpdateChange(
-                            source_id=self.id,
-                            subject=subject,
-                            at=merged_at_s,
-                            kind="merged",
-                            title=row.title,
-                            href=href,
-                            actor=actor,
-                            clumping=False,
-                            detail={
-                                "number": row.number,
-                                "base_ref": row.base_ref,
-                                "head_ref": row.head_ref,
-                            },
-                            tie_key=f"pr:{row.number}:merged",
-                            merge_commit_oid=merge_oids.get(row.number),
-                            pull_number=row.number,
-                            pull_head_oid=row.head_oid,
-                            pull_base_ref=row.base_ref,
-                        )
+            if merged_at_s is not None and _in_query_bounds(merged_at_s, query):
+                changes.append(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=subject,
+                        at=merged_at_s,
+                        kind="merged",
+                        title=row.title,
+                        href=href,
+                        actor=actor,
+                        clumping=False,
+                        detail={
+                            "number": row.number,
+                            "base_ref": row.base_ref,
+                            "head_ref": row.head_ref,
+                            "comments_count": row.comments_count,
+                        },
+                        tie_key=f"pr:{row.number}:merged",
+                        merge_commit_oid=merge_oids.get(row.number),
+                        pull_number=row.number,
+                        pull_head_oid=row.head_oid,
+                        pull_base_ref=row.base_ref,
+                        head_ref=row.head_ref,
+                        is_fork_head=is_fork,
+                        pull_created_at=created_at_s,
+                        pull_closed_at=merged_at_s,
+                        stack_number=stack_num,
+                        stack_pulls=stack_pulls,
+                        stack_open=stack_open,
+                        stack_base_ref=stack_base,
+                        comments_count=row.comments_count,
                     )
-            elif row.state == "closed" and row.closed_at is not None:
-                try:
-                    closed_at_s = _epoch_of(row.closed_at)
-                except ValueError:
-                    closed_at_s = None
-                if closed_at_s is not None and _in_query_bounds(closed_at_s, query):
-                    changes.append(
-                        UpdateChange(
-                            source_id=self.id,
-                            subject=subject,
-                            at=closed_at_s,
-                            kind="closed",
-                            title=row.title,
-                            href=href,
-                            actor=actor,
-                            clumping=False,
-                            detail={
-                                "number": row.number,
-                                "base_ref": row.base_ref,
-                                "head_ref": row.head_ref,
-                            },
-                            tie_key=f"pr:{row.number}:closed",
-                            pull_number=row.number,
-                            pull_head_oid=row.head_oid,
-                            pull_base_ref=row.base_ref,
-                        )
+                )
+            elif (
+                row.merged_at is None
+                and row.state == "closed"
+                and closed_at_s is not None
+                and _in_query_bounds(closed_at_s, query)
+            ):
+                changes.append(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=subject,
+                        at=closed_at_s,
+                        kind="closed",
+                        title=row.title,
+                        href=href,
+                        actor=actor,
+                        clumping=False,
+                        detail={
+                            "number": row.number,
+                            "base_ref": row.base_ref,
+                            "head_ref": row.head_ref,
+                            "comments_count": row.comments_count,
+                        },
+                        tie_key=f"pr:{row.number}:closed",
+                        pull_number=row.number,
+                        pull_head_oid=row.head_oid,
+                        pull_base_ref=row.base_ref,
+                        head_ref=row.head_ref,
+                        is_fork_head=is_fork,
+                        pull_created_at=created_at_s,
+                        pull_closed_at=closed_at_s,
+                        stack_number=stack_num,
+                        stack_pulls=stack_pulls,
+                        stack_open=stack_open,
+                        stack_base_ref=stack_base,
+                        comments_count=row.comments_count,
                     )
+                )
 
         catalog_incomplete = not snap.checkpoint.done["all"]
         covers_since: str | None = None
@@ -3774,8 +3950,13 @@ class PullRequestsUpdateSource:
                         row.head_oid,
                         row.base_ref,
                         row.head_ref,
+                        row.comments_count,
                     ]
                     for row in snap.pull_rows
+                ],
+                "stacks": [
+                    [stack.number, stack.base_ref, stack.open, list(stack.pulls)]
+                    for stack in snap.stacks
                 ],
                 "merge_oids": sorted(merge_oids.items()),
                 "actors": actor_token,
@@ -3793,6 +3974,7 @@ class PullRequestsUpdateSource:
             token=token,
             actor_map=snap.actor_map,
             actor_aliases=snap.actor_aliases,
+            pull_contexts=tuple(pull_contexts),
         )
 
 
@@ -3817,6 +3999,7 @@ class GithubActivityUpdateSource:
                 "branch-deleted",
                 "merged",
                 "opened",
+                "ready-for-review",
                 "closed",
                 "tag-created",
                 "release",
@@ -3874,6 +4057,8 @@ class GithubActivityUpdateSource:
                         **({"url": clean_url} if clean_url is not None else {}),
                     },
                     tie_key=f"release:{rel.id}",
+                    tag_name=rel.tag_name,
+                    is_draft=rel.is_draft,
                 )
             )
 
@@ -3901,7 +4086,7 @@ class GithubActivityUpdateSource:
                             type="commit",
                             id=item.after,
                             href=commit_href,
-                            title=f"Push to {branch} ({short_commit(item.after)})",
+                            title=f"{branch} ({short_commit(item.after)})",
                             updated_at=item.timestamp,
                             actor=item.actor,
                         )
@@ -3914,8 +4099,8 @@ class GithubActivityUpdateSource:
                             subject=Reference(type="ref", id=ref_id),
                             at=at_s,
                             kind="push",
-                            title=f"Push to {branch}",
-                            update_title=f"Pushes to {branch}",
+                            title=branch,
+                            update_title=branch,
                             href=commit_href,
                             update_href=commit_href,
                             actor=item.actor,
@@ -3932,6 +4117,9 @@ class GithubActivityUpdateSource:
                                 "activity_id": item.id,
                             },
                             tie_key=f"activity:{item.id}",
+                            head_ref=branch,
+                            before_oid=item.before,
+                            after_oid=item.after,
                         )
                     )
                 elif item.activity_type == "force_push":
@@ -3941,7 +4129,7 @@ class GithubActivityUpdateSource:
                             subject=Reference(type="ref", id=ref_id),
                             at=at_s,
                             kind="force-push",
-                            title=f"Force-pushed {branch}",
+                            title=branch,
                             href=commit_href,
                             actor=item.actor,
                             clumping=False,
@@ -3953,6 +4141,9 @@ class GithubActivityUpdateSource:
                                 "activity_id": item.id,
                             },
                             tie_key=f"activity:{item.id}",
+                            head_ref=branch,
+                            before_oid=item.before,
+                            after_oid=item.after,
                         )
                     )
                 elif item.activity_type == "branch_creation":
@@ -3962,7 +4153,7 @@ class GithubActivityUpdateSource:
                             subject=Reference(type="ref", id=ref_id),
                             at=at_s,
                             kind="branch-created",
-                            title=f"Created branch {branch}",
+                            title=branch,
                             href=commit_href,
                             actor=item.actor,
                             clumping=False,
@@ -3973,6 +4164,8 @@ class GithubActivityUpdateSource:
                                 "activity_id": item.id,
                             },
                             tie_key=f"activity:{item.id}",
+                            head_ref=branch,
+                            after_oid=item.after,
                         )
                     )
                 elif item.activity_type == "branch_deletion":
@@ -3983,7 +4176,7 @@ class GithubActivityUpdateSource:
                             subject=Reference(type="ref", id=ref_id),
                             at=at_s,
                             kind="branch-deleted",
-                            title=f"Deleted branch {branch}",
+                            title=branch,
                             href=del_href,
                             actor=item.actor,
                             clumping=False,
@@ -3994,6 +4187,8 @@ class GithubActivityUpdateSource:
                                 "activity_id": item.id,
                             },
                             tie_key=f"activity:{item.id}",
+                            head_ref=branch,
+                            before_oid=item.before,
                         )
                     )
                 elif item.activity_type in ("pr_merge", "merge_queue_merge"):
@@ -4003,7 +4198,7 @@ class GithubActivityUpdateSource:
                             subject=Reference(type="ref", id=ref_id),
                             at=at_s,
                             kind="merged",
-                            title=f"Merged pull request into {branch}",
+                            title=branch,
                             href=commit_href,
                             actor=item.actor,
                             clumping=False,
@@ -4019,6 +4214,8 @@ class GithubActivityUpdateSource:
                             merge_commit_oid=item.after,
                             pull_base_ref=branch,
                             is_activity_merge=True,
+                            before_oid=item.before,
+                            after_oid=item.after,
                         )
                     )
 
@@ -4037,7 +4234,7 @@ class GithubActivityUpdateSource:
                             subject=Reference(type="ref", id=tag_ref),
                             at=at_s,
                             kind="tag-created",
-                            title=f"Tag {ev.ref}",
+                            title=ev.ref,
                             href=ev.url or "/view/",
                             actor=ev.actor,
                             clumping=False,
@@ -4047,6 +4244,7 @@ class GithubActivityUpdateSource:
                                 "event_id": ev.id,
                             },
                             tie_key=f"event:{ev.id}",
+                            tag_name=ev.ref,
                         )
                     )
                 elif (
@@ -4099,11 +4297,6 @@ class GithubActivityUpdateSource:
                             else c_href
                         )
                         c_title = ev.title or f"Pull request #{ev.number}"
-                        u_title = (
-                            f"Comments on #{ev.number}: {ev.title}"
-                            if ev.title
-                            else f"Comments on pull request #{ev.number}"
-                        )
                     else:
                         subj = Reference(type="issue", id=str(ev.number))
                         c_kind = "issue-comment"
@@ -4114,11 +4307,6 @@ class GithubActivityUpdateSource:
                             else c_href
                         )
                         c_title = ev.title or f"Issue #{ev.number}"
-                        u_title = (
-                            f"Comments on issue #{ev.number}: {ev.title}"
-                            if ev.title
-                            else f"Comments on issue #{ev.number}"
-                        )
                     changes.append(
                         UpdateChange(
                             source_id=self.id,
@@ -4126,7 +4314,7 @@ class GithubActivityUpdateSource:
                             at=at_s,
                             kind=c_kind,
                             title=c_title,
-                            update_title=u_title,
+                            update_title=c_title,
                             href=c_href,
                             update_href=c_href,
                             actor=ev.actor,
@@ -4147,6 +4335,62 @@ class GithubActivityUpdateSource:
                                 **({"url": ev.url} if ev.url is not None else {}),
                             },
                             tie_key=f"event:{ev.id}",
+                        )
+                    )
+                elif (
+                    ev.event_type == "PullRequestReviewCommentEvent"
+                    and ev.action == "created"
+                    and ev.number is not None
+                ):
+                    rc_ref_id = f"review-comment/{ev.comment_id or ev.id}"
+                    actor_label = (
+                        ev.actor.login
+                        if (ev.actor is not None and ev.actor.login)
+                        else "contributor"
+                    )
+                    pr_subj = Reference(type="pull-request", id=str(ev.number))
+                    pr_href = f"/pull/{ev.number}"
+                    m_href = (
+                        f"/pull/{ev.number}#discussion_r{ev.comment_id}"
+                        if ev.comment_id
+                        else (ev.url or pr_href)
+                    )
+                    pr_title = ev.title or f"Pull request #{ev.number}"
+                    summary_title = (
+                        f"Review comment by {actor_label} on {ev.path}"
+                        if ev.path
+                        else f"Review comment by {actor_label}"
+                    )
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=pr_subj,
+                            at=at_s,
+                            kind="comment",
+                            title=pr_title,
+                            update_title=pr_title,
+                            href=pr_href,
+                            update_href=pr_href,
+                            actor=ev.actor,
+                            clumping=True,
+                            gap_s=UPDATES_COMMENT_GAP_S,
+                            count_key="comments",
+                            member=Reference(type="event", id=rc_ref_id),
+                            member_summary=ObjectHeader(
+                                type="event",
+                                id=rc_ref_id,
+                                href=m_href,
+                                title=summary_title,
+                                updated_at=ev.timestamp,
+                                actor=ev.actor,
+                            ),
+                            detail={
+                                "number": ev.number,
+                                **({"path": ev.path} if ev.path is not None else {}),
+                                **({"url": ev.url} if ev.url is not None else {}),
+                            },
+                            tie_key=f"event:{ev.id}",
+                            pull_number=ev.number,
                         )
                     )
                 elif (
@@ -4174,6 +4418,7 @@ class GithubActivityUpdateSource:
                                 clumping=False,
                                 detail={"number": ev.number, "review_state": ev.review_state},
                                 tie_key=f"event:{ev.id}",
+                                pull_number=ev.number,
                             )
                         )
                     else:
@@ -4184,7 +4429,7 @@ class GithubActivityUpdateSource:
                                 at=at_s,
                                 kind="comment",
                                 title=pr_title,
-                                update_title=f"Comments on #{ev.number}: {pr_title}",
+                                update_title=pr_title,
                                 href=pr_href,
                                 update_href=pr_href,
                                 actor=ev.actor,
@@ -4202,8 +4447,32 @@ class GithubActivityUpdateSource:
                                 ),
                                 detail={"number": ev.number, "review_state": "commented"},
                                 tie_key=f"event:{ev.id}",
+                                pull_number=ev.number,
                             )
                         )
+                elif (
+                    ev.event_type == "PullRequestEvent"
+                    and ev.action == "ready_for_review"
+                    and ev.number is not None
+                ):
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="pull-request", id=str(ev.number)),
+                            at=at_s,
+                            kind="ready-for-review",
+                            title=ev.title or f"Pull request #{ev.number}",
+                            href=f"/pull/{ev.number}",
+                            actor=ev.actor,
+                            clumping=False,
+                            detail={
+                                "number": ev.number,
+                                **({"url": ev.url} if ev.url is not None else {}),
+                            },
+                            tie_key=f"event:{ev.id}",
+                            pull_number=ev.number,
+                        )
+                    )
                 elif (
                     ev.event_type == "PullRequestEvent"
                     and not snap.pulls_available
@@ -4221,7 +4490,10 @@ class GithubActivityUpdateSource:
                             href=f"/pull/{ev.number}",
                             actor=ev.actor,
                             clumping=False,
-                            detail={"number": ev.number},
+                            detail={
+                                "number": ev.number,
+                                **({"action": "reopened"} if ev.action == "reopened" else {}),
+                            },
                             tie_key=f"event:{ev.id}",
                             merge_commit_oid=ev.merge_commit_sha,
                             pull_number=ev.number,
@@ -4251,6 +4523,8 @@ class GithubActivityUpdateSource:
                                 **({"url": ev.url} if ev.url is not None else {}),
                             },
                             tie_key=f"event:{ev.id}",
+                            tag_name=ev.ref,
+                            is_draft=False,
                         )
                     )
 
@@ -4397,6 +4671,10 @@ class IssuesUpdateSource:
                 actor_aliases=snap.actor_aliases,
             )
 
+        activity_payload = snap.activity_row.payload if snap.activity_row is not None else None
+        issue_closers = _event_issue_closers(activity_payload, snap.profiles_by_cf)
+        matched_closers_sig: list[tuple[int, str | None]] = []
+
         changes: list[UpdateChange] = []
         for row in snap.issue_rows:
             actor = _issue_actor(row, snap.profiles_by_cf)
@@ -4418,8 +4696,9 @@ class IssuesUpdateSource:
                         href=href,
                         actor=actor,
                         clumping=False,
-                        detail={"number": row.number},
+                        detail={"number": row.number, "comments_count": row.comments_count},
                         tie_key=f"issue:{row.number}:opened",
+                        comments_count=row.comments_count,
                     )
                 )
 
@@ -4429,6 +4708,9 @@ class IssuesUpdateSource:
                 except ValueError:
                     closed_at_s = None
                 if closed_at_s is not None and _in_query_bounds(closed_at_s, query):
+                    closer = _match_issue_closer(issue_closers, row.number, closed_at_s)
+                    if closer is not None:
+                        matched_closers_sig.append((row.number, closer.contributor_id))
                     changes.append(
                         UpdateChange(
                             source_id=self.id,
@@ -4437,11 +4719,13 @@ class IssuesUpdateSource:
                             kind="issue-closed",
                             title=row.title,
                             href=href,
-                            # Catalog rows carry the issue opener, not the closer.
-                            actor=None,
+                            # Enriched from cached IssuesEvent(action="closed") when within
+                            # window; falls back to None for older historical closes.
+                            actor=closer,
                             clumping=False,
                             detail={
                                 "number": row.number,
+                                "comments_count": row.comments_count,
                                 **(
                                     {"state_reason": row.state_reason}
                                     if row.state_reason is not None
@@ -4449,6 +4733,7 @@ class IssuesUpdateSource:
                                 ),
                             },
                             tie_key=f"issue:{row.number}:closed",
+                            comments_count=row.comments_count,
                         )
                     )
 
@@ -4463,6 +4748,7 @@ class IssuesUpdateSource:
                 "epoch": checkpoint.epoch,
                 "rev": checkpoint.revision,
                 "count": len(changes),
+                "closers": sorted(matched_closers_sig),
                 "actors": actor_token,
             },
         )

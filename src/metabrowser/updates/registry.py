@@ -26,6 +26,22 @@ _TOKEN_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 
 
 @dataclass(frozen=True, slots=True)
+class PullContext:
+    """Lightweight pull-request interval metadata for Rule R5 open-PR push annotation.
+
+    Emitted by pull-request sources for cached PRs whose lifecycle spans the query window,
+    even when ``created_at`` predates ``since_s``.
+    """
+
+    number: int
+    title: str
+    head_ref: str
+    created_at: int
+    ended_at: int | None = None
+    head_oid: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class UpdateChange:
     """One atomic activity change yielded by an :class:`UpdateSource`.
 
@@ -33,8 +49,12 @@ class UpdateChange:
     Clumping changes (``clumping=True``) group by ``subject`` inside fixed UTC-aligned
     spans and per-source gaps into :class:`UpdateRow` entries. Pairing metadata fields
     (``commit_oid``, ``parent_ids``, ``on_default_branch``, ``merge_commit_oid``,
-    ``pull_number``, ``pull_head_oid``, ``pull_base_ref``, ``is_activity_merge``) are
-    consumed strictly by :mod:`metabrowser.updates.clump` and are never emitted raw.
+    ``pull_number``, ``pull_head_oid``, ``pull_base_ref``, ``is_activity_merge``,
+    ``head_ref``, ``tag_name``, ``before_oid``, ``after_oid``, ``is_draft``,
+    ``is_fork_head``, ``pull_created_at``, ``pull_closed_at``, ``stack_number``,
+    ``stack_pulls``, ``stack_open``, ``stack_base_ref``, ``comments_count``) are consumed
+    strictly by :mod:`metabrowser.updates.subsumption` and :mod:`metabrowser.updates.clump`
+    and are never emitted raw.
     """
 
     source_id: str
@@ -54,7 +74,7 @@ class UpdateChange:
     tie_key: str = ""
     update_title: str | None = None
     update_href: str | None = None
-    # Pairing metadata consumed by clump.py (never serialized directly on wire).
+    # Pairing and subsumption metadata consumed by subsumption.py / clump.py.
     commit_oid: str | None = None
     parent_ids: tuple[str, ...] = ()
     on_default_branch: bool = False
@@ -63,6 +83,19 @@ class UpdateChange:
     pull_head_oid: str | None = None
     pull_base_ref: str | None = None
     is_activity_merge: bool = False
+    head_ref: str | None = None
+    tag_name: str | None = None
+    before_oid: str | None = None
+    after_oid: str | None = None
+    is_draft: bool = False
+    is_fork_head: bool = False
+    pull_created_at: int | None = None
+    pull_closed_at: int | None = None
+    stack_number: int | None = None
+    stack_pulls: tuple[int, ...] = ()
+    stack_open: bool | None = None
+    stack_base_ref: str | None = None
+    comments_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +114,9 @@ class UpdateSourceRequest:
     sync: bool = False
     ref_state: str | None = None
     default_branch_tip: str | None = None
+    # Half-open upper bound (``committed_at < commits_until_s``) set during multi-span
+    # Git continuation past ``UPDATES_COMMITS_CAP``.
+    commits_until_s: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +131,8 @@ class UpdateSourceResult:
     actor_aliases: Mapping[str, frozenset[str]] = field(default_factory=dict)
     supersedes_kinds: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     memoizable: bool | None = None
+    oldest_kept_ts: int | None = None
+    pull_contexts: tuple[PullContext, ...] = ()
 
     def __post_init__(self) -> None:
         if self.memoizable is None:
@@ -202,6 +240,7 @@ def clear_registered_update_sources() -> None:
 
 __all__ = [
     "CacheableUpdateSource",
+    "PullContext",
     "UpdateChange",
     "UpdateSource",
     "UpdateSourceProvider",
