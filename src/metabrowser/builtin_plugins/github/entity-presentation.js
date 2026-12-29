@@ -95,10 +95,7 @@ const GLYPHS = Object.freeze({
   // edge-to-edge 24x24, with stroke-width 2.5 preserving the exact 1.17px visual stroke at
   // `--icon-glyph` 14px so it does not loom over adjacent numerals).
   messageSquare: // Lucide `message-square`
-    '<svg viewBox="-3 -2.5 30 30" fill="none" stroke="currentColor" stroke-width="2.5" ' +
-    'stroke-linecap="round" stroke-linejoin="round">' +
-    '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>' +
-    "</svg>",
+    '<svg viewBox="-3 -2.5 30 30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>',
 });
 
 export const MESSAGE_SQUARE_GLYPH = GLYPHS.messageSquare;

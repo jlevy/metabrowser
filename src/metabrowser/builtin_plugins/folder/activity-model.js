@@ -3,6 +3,9 @@
 // Owns ONLY the dedicated chronological Activity Feed (immediately visible at the top of the
 // tab with zero telemetry, releases, or branch/tag bands above it), projecting the shared
 // `"updates"` snapshot (plus `"github-activity"` and `"github-contributors"` on GitHub roots).
+//
+// Mirrors `src/metabrowser/updates/verbs.py` as the single-source verb/badge/tone/tier table
+// (parity-pinned in `tests/test_activity_session.py`).
 
 import { normalizeActorWithLookup, parseGitHubIdentityLookup } from "./pulse-digest-rows.js";
 import {
@@ -11,7 +14,6 @@ import {
   fallbackShortCommit,
   formatUtcDay,
   isPulseWindow,
-  PULSE_DEFAULT_WINDOW,
   PULSE_WINDOWS,
   parseUtcEpochSeconds,
   safeHttpsUrl,
@@ -23,7 +25,6 @@ import {
 export {
   formatUtcDay,
   isPulseWindow as isActivityWindow,
-  PULSE_DEFAULT_WINDOW as ACTIVITY_DEFAULT_WINDOW,
   PULSE_WINDOWS as ACTIVITY_WINDOWS,
   parseUtcEpochSeconds,
   safeHttpsUrl,
@@ -31,8 +32,25 @@ export {
   safeRelativeHref,
 };
 
+// Decision D10: Activity defaults to `All` (page 1 is bounded by `UPDATES_COMMITS_CAP` and
+// virtualized infinite scrolling fetches 50 rows per page).
+export const ACTIVITY_DEFAULT_WINDOW = "all";
+
 // Matches `UPDATES_DEFAULT_LIMIT` in `src/metabrowser/settings.py`.
 export const ACTIVITY_FEED_PAGE_LIMIT = 50;
+
+export const ACTIVITY_SOURCE_HORIZON_LABEL =
+  "GitHub comment and branch events end here; showing commits, pull requests, issues, and releases";
+
+/** @type {Readonly<Record<import("./pulse-model.js").PulseWindow, import("./pulse-model.js").PulseWindow | null>>} */
+export const ACTIVITY_NEXT_WINDOW = Object.freeze({
+  "24h": "7d",
+  "7d": "30d",
+  "30d": "90d",
+  "90d": "1y",
+  "1y": "all",
+  all: null,
+});
 
 export const ACTIVITY_KIND_GROUPS = Object.freeze([
   Object.freeze({
@@ -40,25 +58,65 @@ export const ACTIVITY_KIND_GROUPS = Object.freeze([
     label: "All",
     kinds: Object.freeze([]),
     githubOnly: false,
+    autoUngroup: false,
+    conditionalOnCount: false,
+  }),
+  Object.freeze({
+    id: "pulls",
+    label: "Pull Requests",
+    kinds: Object.freeze([
+      "stack-merged",
+      "stack-opened",
+      "opened",
+      "ready-for-review",
+      "merged",
+      "closed",
+      "approved",
+      "changes-requested",
+    ]),
+    githubOnly: true,
+    autoUngroup: false,
+    conditionalOnCount: false,
+  }),
+  Object.freeze({
+    id: "stacks",
+    label: "Stacks",
+    kinds: Object.freeze(["stack-merged", "stack-opened"]),
+    githubOnly: true,
+    autoUngroup: false,
+    conditionalOnCount: true,
+  }),
+  Object.freeze({
+    id: "comments",
+    label: "Comments",
+    kinds: Object.freeze(["comment", "issue-comment"]),
+    githubOnly: true,
+    autoUngroup: false,
+    conditionalOnCount: false,
+  }),
+  Object.freeze({
+    id: "issues",
+    label: "Issues",
+    kinds: Object.freeze(["issue-opened", "issue-closed", "issue-comment"]),
+    githubOnly: true,
+    autoUngroup: false,
+    conditionalOnCount: false,
+  }),
+  Object.freeze({
+    id: "releases",
+    label: "Releases",
+    kinds: Object.freeze(["release"]),
+    githubOnly: true,
+    autoUngroup: false,
+    conditionalOnCount: false,
   }),
   Object.freeze({
     id: "commits",
     label: "Commits",
     kinds: Object.freeze(["commit", "push"]),
     githubOnly: false,
-  }),
-  Object.freeze({
-    id: "pulls",
-    label: "Pull Requests",
-    kinds: Object.freeze([
-      "opened",
-      "merged",
-      "closed",
-      "approved",
-      "changes-requested",
-      "comment",
-    ]),
-    githubOnly: true,
+    autoUngroup: true,
+    conditionalOnCount: false,
   }),
   Object.freeze({
     id: "refs",
@@ -71,28 +129,29 @@ export const ACTIVITY_KIND_GROUPS = Object.freeze([
       "tag-created",
     ]),
     githubOnly: false,
-  }),
-  Object.freeze({
-    id: "releases",
-    label: "Releases",
-    kinds: Object.freeze(["release"]),
-    githubOnly: true,
-  }),
-  Object.freeze({
-    id: "issues",
-    label: "Issues",
-    kinds: Object.freeze(["issue-opened", "issue-closed", "issue-comment"]),
-    githubOnly: true,
+    autoUngroup: true,
+    conditionalOnCount: false,
   }),
 ]);
 
 const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
+const ZERO_OID_RE = /^0{40}(?:0{24})?$/;
+const FULL_HEX_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
 /**
  * @typedef {import("./pulse-model.js").PulseWindow} ActivityWindow
  * @typedef {import("./pulse-model.js").PulseScope} ActivityScope
- * @typedef {"all" | "commits" | "pulls" | "refs" | "releases" | "issues"} ActivityKindGroupId
+ * @typedef {"all" | "pulls" | "stacks" | "comments" | "issues" | "releases" | "commits" | "refs"} ActivityKindGroupId
  * @typedef {"neutral" | "success" | "warning" | "danger" | "info" | "merged"} ActivityTone
+ * @typedef {1 | 2 | 3} ActivityTier
+ *
+ * @typedef {Readonly<{
+ *   icon: string,
+ *   verb: string,
+ *   badge: string,
+ *   tone: ActivityTone,
+ *   tier: ActivityTier,
+ * }>} EventVerbDescriptor
  *
  * @typedef {Readonly<{
  *   matched: boolean,
@@ -107,11 +166,20 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  * }>} ActivityRefPill
  *
  * @typedef {Readonly<{
+ *   label: string,
+ *   href: string,
+ *   external: boolean,
+ *   kind: string | null,
+ *   title: string | null,
+ * }>} ActivityProvenanceLink
+ *
+ * @typedef {Readonly<{
  *   id: ActivityKindGroupId,
  *   label: string,
  *   kinds: readonly string[],
  *   count: number,
  *   active: boolean,
+ *   autoUngroup: boolean,
  * }>} ActivityKindChip
  *
  * @typedef {Readonly<{
@@ -124,17 +192,44 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  * }>} ActivitySourceItem
  *
  * @typedef {Readonly<{
+ *   beforeRowKey: string,
+ *   coversSince: string,
+ *   coversSinceLabel: string | null,
+ *   label: string,
+ * }>} ActivitySourceHorizon
+ *
+ * @typedef {Readonly<{
+ *   isAll: boolean,
+ *   label: string,
+ *   nextWindow: ActivityWindow | null,
+ *   nextWindowLabel: string | null,
+ *   showAllAction: boolean,
+ * }>} ActivityEndOfWindow
+ *
+ * @typedef {Readonly<{
  *   type: "event" | "update",
  *   id: string,
  *   kind: string,
+ *   tier: ActivityTier,
  *   icon: string,
+ *   verb: string,
+ *   verbLabel: string,
+ *   verbTone: ActivityTone,
  *   badge: string,
  *   tone: ActivityTone,
+ *   entityRef: string | null,
  *   title: string,
+ *   hideTitleBesideRef: boolean,
  *   pill: string | null,
+ *   stackBadge: string | null,
  *   refPill: ActivityRefPill | null,
+ *   refPlacement: "title" | "meta" | null,
  *   baseRef: ActivityRefPill | null,
  *   commitSha: string | null,
+ *   pullContextRef: Readonly<{label: string, href: string}> | null,
+ *   commentCount: number,
+ *   conversationHref: string | null,
+ *   provenance: ActivityProvenanceLink | null,
  *   detailText: string | null,
  *   actorName: string | null,
  *   actorLogin: string | null,
@@ -144,6 +239,9 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  *   href: string,
  *   external: boolean,
  *   expandable: boolean,
+ *   associatedCount: number,
+ *   associated: readonly MetabrowserObjectRecord[],
+ *   associatedTruncated: boolean,
  *   memberCount: number,
  *   membersTruncated: boolean,
  * }>} ActivityFeedRowDescription
@@ -153,6 +251,7 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  *   scope: ActivityScope,
  *   kindGroup: ActivityKindGroupId,
  *   actorFilter: string | null,
+ *   rawMode?: boolean,
  * }>} ActivityUiState
  *
  * @typedef {Readonly<{
@@ -164,8 +263,13 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  *   scope: ActivityScope,
  *   defaultBranch: string | null,
  *   kindGroup: ActivityKindGroupId,
+ *   rawMode: boolean,
+ *   grouped: boolean,
+ *   showRawToggle: boolean,
  *   actorFilter: string | null,
  *   actorLabel: string | null,
+ *   anchoredNow: number | null,
+ *   staleUpdateAvailable: boolean,
  *   truncated: boolean,
  *   freshness: Readonly<{
  *     updatedAt: string | null,
@@ -178,6 +282,8 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  *     kindChips: readonly ActivityKindChip[],
  *     coverage: readonly ActivitySourceItem[],
  *     coverageSummary: string | null,
+ *     sourceHorizon: ActivitySourceHorizon | null,
+ *     endOfWindow: ActivityEndOfWindow,
  *     rows: readonly MetabrowserObjectRecord[],
  *     hasMore: boolean,
  *     nextAfter: string | null,
@@ -187,6 +293,164 @@ const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
  *   }>,
  * }>} ActivityViewDescription
  */
+
+/**
+ * Base descriptors mirroring `CANONICAL_EVENT_VERBS` in `src/metabrowser/updates/verbs.py`.
+ *
+ * @type {Readonly<Record<string, EventVerbDescriptor>>}
+ */
+export const CANONICAL_EVENT_VERBS = Object.freeze({
+  // Tier 1: High-level workflow milestones
+  "stack-merged": Object.freeze({
+    icon: "layers",
+    verb: "landed stack",
+    badge: "Stack landed",
+    tone: "merged",
+    tier: 1,
+  }),
+  "stack-opened": Object.freeze({
+    icon: "layers",
+    verb: "opened stack",
+    badge: "Stack opened",
+    tone: "info",
+    tier: 1,
+  }),
+  release: Object.freeze({
+    icon: "tag",
+    verb: "published release",
+    badge: "Released",
+    tone: "success",
+    tier: 1,
+  }),
+  merged: Object.freeze({
+    icon: "gitMerge",
+    verb: "merged",
+    badge: "Merged",
+    tone: "merged",
+    tier: 1,
+  }),
+  opened: Object.freeze({
+    icon: "pull",
+    verb: "opened",
+    badge: "Opened",
+    tone: "info",
+    tier: 1,
+  }),
+  "ready-for-review": Object.freeze({
+    icon: "pull",
+    verb: "marked ready for review",
+    badge: "Ready",
+    tone: "info",
+    tier: 1,
+  }),
+  closed: Object.freeze({
+    icon: "gitPullRequestClosed",
+    verb: "closed",
+    badge: "Closed",
+    tone: "danger",
+    tier: 1,
+  }),
+  approved: Object.freeze({
+    icon: "circleCheck",
+    verb: "approved",
+    badge: "Approved",
+    tone: "success",
+    tier: 1,
+  }),
+  "changes-requested": Object.freeze({
+    icon: "circleX",
+    verb: "requested changes on",
+    badge: "Changes requested",
+    tone: "warning",
+    tier: 1,
+  }),
+  comment: Object.freeze({
+    icon: "messageSquare",
+    verb: "commented on",
+    badge: "Commented",
+    tone: "neutral",
+    tier: 1,
+  }),
+  "issue-opened": Object.freeze({
+    icon: "issue",
+    verb: "opened issue",
+    badge: "Issue opened",
+    tone: "info",
+    tier: 1,
+  }),
+  "issue-closed": Object.freeze({
+    icon: "circleCheck",
+    verb: "closed issue",
+    badge: "Issue closed",
+    tone: "merged",
+    tier: 1,
+  }),
+  "issue-comment": Object.freeze({
+    icon: "messageSquare",
+    verb: "commented on issue",
+    badge: "Commented",
+    tone: "neutral",
+    tier: 1,
+  }),
+  // Tier 2: Standalone Git changes
+  commit: Object.freeze({
+    icon: "gitCommitHorizontal",
+    verb: "committed",
+    badge: "Committed",
+    tone: "neutral",
+    tier: 2,
+  }),
+  push: Object.freeze({
+    icon: "gitCommitHorizontal",
+    verb: "pushed to",
+    badge: "Pushed",
+    tone: "info",
+    tier: 2,
+  }),
+  "tag-created": Object.freeze({
+    icon: "tag",
+    verb: "tagged",
+    badge: "Tagged",
+    tone: "info",
+    tier: 2,
+  }),
+  // Tier 3: Low-level ref and file lifecycle events
+  "branch-created": Object.freeze({
+    icon: "gitBranch",
+    verb: "created branch",
+    badge: "Branch created",
+    tone: "info",
+    tier: 3,
+  }),
+  "branch-deleted": Object.freeze({
+    icon: "gitBranch",
+    verb: "deleted branch",
+    badge: "Branch deleted",
+    tone: "warning",
+    tier: 3,
+  }),
+  "force-push": Object.freeze({
+    icon: "gitBranch",
+    verb: "force-pushed",
+    badge: "Force-pushed",
+    tone: "warning",
+    tier: 3,
+  }),
+  "ref-moved": Object.freeze({
+    icon: "gitBranch",
+    verb: "updated branch",
+    badge: "Branch updated",
+    tone: "neutral",
+    tier: 3,
+  }),
+  "file-modified": Object.freeze({
+    icon: "clock",
+    verb: "modified",
+    badge: "Modified",
+    tone: "neutral",
+    tier: 3,
+  }),
+});
 
 /**
  * Parse `#activity`, `#activity&actor=...`, or `#activity?actor=...`.
@@ -310,51 +574,148 @@ export function findActivityKindGroup(id) {
 }
 
 /**
- * Map a canonical event kind (or clumped update) to its `mb.pulseGlyph` icon, concise badge
- * label, and semantic tone token.
+ * True when selecting *id* auto-ungroups subsumption (`grouped=0`) per decision D8.
+ *
+ * @param {unknown} id
+ * @returns {boolean}
+ */
+export function isAutoUngroupKindGroup(id) {
+  return findActivityKindGroup(id).autoUngroup === true;
+}
+
+/**
+ * Effective `grouped` boolean sent to `/api/updates` for a given filter chip and `Raw` toggle.
+ *
+ * @param {unknown} kindGroupId
+ * @param {boolean} [rawMode]
+ * @returns {boolean}
+ */
+export function effectiveActivityGrouped(kindGroupId, rawMode = false) {
+  return rawMode !== true && !isAutoUngroupKindGroup(kindGroupId);
+}
+
+/**
+ * Single-source verb, compact badge, semantic tone, icon, and elevation tier for *kind*
+ * refined by structured *detail* attributes. Mirrors `describe_event_verb` in
+ * `src/metabrowser/updates/verbs.py` 1-to-1.
  *
  * @param {string} kind
- * @returns {Readonly<{icon: string, badge: string, tone: ActivityTone}>}
+ * @param {Record<string, unknown> | null | undefined} [detail]
+ * @returns {EventVerbDescriptor}
  */
-export function describeActivityKind(kind) {
-  switch (kind) {
-    case "commit":
-      return Object.freeze({ icon: "gitCommitHorizontal", badge: "Commit", tone: "neutral" });
-    case "push":
-      return Object.freeze({ icon: "gitCommitHorizontal", badge: "Push", tone: "info" });
-    case "opened":
-      return Object.freeze({ icon: "pull", badge: "PR opened", tone: "info" });
-    case "merged":
-      return Object.freeze({ icon: "pull", badge: "Merged", tone: "merged" });
-    case "closed":
-      return Object.freeze({ icon: "pull", badge: "PR closed", tone: "danger" });
-    case "approved":
-      return Object.freeze({ icon: "circleCheck", badge: "Approved", tone: "success" });
-    case "changes-requested":
-      return Object.freeze({ icon: "circleX", badge: "Changes requested", tone: "warning" });
-    case "comment":
-      return Object.freeze({ icon: "pull", badge: "Comment", tone: "neutral" });
-    case "branch-created":
-      return Object.freeze({ icon: "gitBranch", badge: "Branch created", tone: "info" });
-    case "branch-deleted":
-      return Object.freeze({ icon: "gitBranch", badge: "Branch deleted", tone: "warning" });
-    case "force-push":
-      return Object.freeze({ icon: "gitBranch", badge: "History rewrite", tone: "warning" });
-    case "ref-moved":
-      return Object.freeze({ icon: "gitBranch", badge: "Branch moved", tone: "neutral" });
-    case "tag-created":
-      return Object.freeze({ icon: "tag", badge: "Tag", tone: "info" });
-    case "release":
-      return Object.freeze({ icon: "tag", badge: "Release", tone: "success" });
-    case "issue-opened":
-      return Object.freeze({ icon: "issue", badge: "Issue opened", tone: "info" });
-    case "issue-closed":
-      return Object.freeze({ icon: "circleCheck", badge: "Issue closed", tone: "success" });
-    case "issue-comment":
-      return Object.freeze({ icon: "issue", badge: "Issue comment", tone: "neutral" });
-    default:
-      return Object.freeze({ icon: "clock", badge: "Activity", tone: "neutral" });
+export function describeEventVerb(kind, detail = null) {
+  const info = detail && typeof detail === "object" ? detail : {};
+
+  if (kind === "release") {
+    if (info.is_prerelease === true) {
+      return Object.freeze({
+        icon: "tag",
+        verb: "published pre-release",
+        badge: "Pre-release",
+        tone: "success",
+        tier: 1,
+      });
+    }
+    return CANONICAL_EVENT_VERBS.release;
   }
+
+  if (kind === "opened") {
+    if (info.action === "reopened") {
+      return Object.freeze({
+        icon: "pull",
+        verb: "reopened",
+        badge: "Reopened",
+        tone: "info",
+        tier: 1,
+      });
+    }
+    if (info.draft === true) {
+      return Object.freeze({
+        icon: "gitPullRequestDraft",
+        verb: "opened draft",
+        badge: "Draft",
+        tone: "info",
+        tier: 1,
+      });
+    }
+    return CANONICAL_EVENT_VERBS.opened;
+  }
+
+  if (kind === "issue-opened") {
+    if (info.action === "reopened") {
+      return Object.freeze({
+        icon: "issue",
+        verb: "reopened issue",
+        badge: "Reopened",
+        tone: "info",
+        tier: 1,
+      });
+    }
+    return CANONICAL_EVENT_VERBS["issue-opened"];
+  }
+
+  if (kind === "issue-closed") {
+    const rawReason = info.state_reason;
+    if (typeof rawReason === "string") {
+      const normalized = rawReason.trim().toLowerCase();
+      if (normalized === "completed") {
+        return Object.freeze({
+          icon: "circleCheck",
+          verb: "completed issue",
+          badge: "Completed",
+          tone: "merged",
+          tier: 1,
+        });
+      }
+      if (normalized === "not_planned" || normalized === "duplicate") {
+        return Object.freeze({
+          icon: "circleSlash",
+          verb: "closed issue (not planned)",
+          badge: "Not planned",
+          tone: "neutral",
+          tier: 1,
+        });
+      }
+    }
+    return CANONICAL_EVENT_VERBS["issue-closed"];
+  }
+
+  if (kind === "commit") {
+    if (info.is_merge === true) {
+      return Object.freeze({
+        icon: "gitCommitHorizontal",
+        verb: "merged commit",
+        badge: "Committed",
+        tone: "neutral",
+        tier: 2,
+      });
+    }
+    return CANONICAL_EVENT_VERBS.commit;
+  }
+
+  if (Object.hasOwn(CANONICAL_EVENT_VERBS, kind)) {
+    return CANONICAL_EVENT_VERBS[/** @type {keyof typeof CANONICAL_EVENT_VERBS} */ (kind)];
+  }
+
+  const words = kind.replaceAll("-", " ").trim() || "updated";
+  return Object.freeze({
+    icon: "clock",
+    verb: words,
+    badge: words[0].toUpperCase() + words.slice(1),
+    tone: "neutral",
+    tier: 2,
+  });
+}
+
+/**
+ * Alias for `describeEventVerb` kept for concise call sites and test compatibility.
+ *
+ * @param {string} kind
+ * @param {Record<string, unknown> | null | undefined} [detail]
+ * @returns {EventVerbDescriptor}
+ */
+export function describeActivityKind(kind, detail = null) {
+  return describeEventVerb(kind, detail);
 }
 
 /**
@@ -388,6 +749,72 @@ export function formatUpdateCounts(counts, fmt = fallbackFormatInteger) {
     parts.push(`${fmt(n)} ${noun}`);
   }
   return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/**
+ * Summarize transitive non-PR associated events under a `stack-merged` or `stack-opened` row
+ * into a concise factual disclosure label (e.g. `"5 merge commits, 5 deleted branches"`).
+ *
+ * @param {readonly unknown[]} plumbingRows
+ * @param {{stackKind?: string, formatInteger?: (n: number) => string}} [options]
+ * @returns {string}
+ */
+export function summarizeStackPlumbing(plumbingRows, options = {}) {
+  const fmt = options.formatInteger ?? fallbackFormatInteger;
+  const isMergedStack = options.stackKind === "stack-merged";
+  /** @type {Record<string, number>} */
+  const counts = {
+    commit: 0,
+    "branch-created": 0,
+    push: 0,
+    "branch-deleted": 0,
+    "force-push": 0,
+    other: 0,
+  };
+  for (const raw of plumbingRows) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const kind = /** @type {Record<string, unknown>} */ (raw).kind;
+    if (typeof kind === "string" && Object.hasOwn(counts, kind)) {
+      counts[kind] += 1;
+    } else {
+      counts.other += 1;
+    }
+  }
+  /** @type {string[]} */
+  const parts = [];
+  if (counts.commit > 0) {
+    const noun = isMergedStack
+      ? counts.commit === 1
+        ? "merge commit"
+        : "merge commits"
+      : counts.commit === 1
+        ? "commit"
+        : "commits";
+    parts.push(`${fmt(counts.commit)} ${noun}`);
+  }
+  if (counts["branch-created"] > 0) {
+    const n = counts["branch-created"];
+    parts.push(`${fmt(n)} created ${n === 1 ? "branch" : "branches"}`);
+  }
+  if (counts.push > 0) {
+    const n = counts.push;
+    parts.push(`${fmt(n)} ${n === 1 ? "push" : "pushes"}`);
+  }
+  if (counts["branch-deleted"] > 0) {
+    const n = counts["branch-deleted"];
+    parts.push(`${fmt(n)} deleted ${n === 1 ? "branch" : "branches"}`);
+  }
+  if (counts["force-push"] > 0) {
+    const n = counts["force-push"];
+    parts.push(`${fmt(n)} ${n === 1 ? "force-push" : "force-pushes"}`);
+  }
+  if (counts.other > 0) {
+    const n = counts.other;
+    parts.push(`${fmt(n)} other ${n === 1 ? "event" : "events"}`);
+  }
+  return parts.join(", ");
 }
 
 /**
@@ -451,8 +878,87 @@ function normalizeRepoSlug(value) {
   return null;
 }
 
+/** @param {unknown} value @returns {number | null} */
+function positiveInt(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 1) {
+    return Math.trunc(value);
+  }
+  if (typeof value === "string" && /^[1-9][0-9]{0,9}$/.test(value.trim())) {
+    return Number.parseInt(value.trim(), 10);
+  }
+  return null;
+}
+
+/** @param {unknown} value @returns {number} */
+function nonNegativeInt(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.trunc(value);
+  }
+  return 0;
+}
+
 /**
- * Pure row description for `mb.objects.mountList` views of `"event"` and `"update"` objects.
+ * Parse a subsumed event's provenance reference (`detail.parent_event` or `subsumed_by`)
+ * into a safe `"via #42"` / `"via Release vX"` / `"via Stack #N"` descriptor.
+ *
+ * @param {unknown} raw
+ * @param {(n: number) => string} [fmt]
+ * @returns {ActivityProvenanceLink | null}
+ */
+export function describeProvenance(raw, fmt = fallbackFormatInteger) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const rec = /** @type {Record<string, unknown>} */ (raw);
+  const kind = typeof rec.kind === "string" && rec.kind.trim() ? rec.kind.trim() : null;
+  const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : null;
+  const rawHref = typeof rec.href === "string" ? rec.href : "";
+  let relHref = safeRelativeHref(rawHref);
+  if (kind === "release" && relHref === "/view/") {
+    relHref = "/view/#pulse-releases";
+  }
+  const extHref = relHref ? null : safeHttpUrl(rawHref);
+  const href = relHref ?? extHref ?? "#";
+  const external = extHref !== null;
+
+  let label = "";
+  const pullMatch = relHref ? /^\/pull\/([1-9][0-9]*)(?:$|[/?#])/.exec(relHref) : null;
+  const issueMatch = relHref ? /^\/issue\/([1-9][0-9]*)(?:$|[/?#])/.exec(relHref) : null;
+  const stackMatch = relHref ? /^\/stack\/([1-9][0-9]*)(?:$|[/?#])/.exec(relHref) : null;
+  const idStr = typeof rec.id === "string" ? rec.id : "";
+
+  if (kind === "release") {
+    const clean = title ? title.replace(/^release\s+/i, "").trim() : "";
+    label = clean ? `via Release ${clean}` : "via Release";
+  } else if (stackMatch || kind === "stack-merged" || kind === "stack-opened") {
+    const snum = stackMatch
+      ? positiveInt(stackMatch[1])
+      : positiveInt(/^pull-stack\/([1-9][0-9]*)\//.exec(idStr)?.[1]);
+    label = snum !== null ? `via Stack #${fmt(snum)}` : title ? `via ${title}` : "via Stack";
+  } else if (pullMatch) {
+    const pnum = positiveInt(pullMatch[1]);
+    label = pnum !== null ? `via #${fmt(pnum)}` : "via Pull Request";
+  } else if (issueMatch) {
+    const inum = positiveInt(issueMatch[1]);
+    label = inum !== null ? `via #${fmt(inum)}` : "via Issue";
+  } else if (title) {
+    label = `via ${title}`;
+  } else {
+    return null;
+  }
+
+  return Object.freeze({
+    label,
+    href,
+    external,
+    kind,
+    title,
+  });
+}
+
+/**
+ * Pure row description for `mb.objects.mountList` views of `"event"` and `"update"` objects,
+ * as well as associated child `EventRow` items inside expanded disclosures.
  *
  * @param {MetabrowserObjectRecord} object
  * @param {{
@@ -478,11 +984,11 @@ export function describeFeedRow(object, options = {}) {
       : null;
 
   let kind = typeof rec.kind === "string" && rec.kind ? rec.kind : "";
+  const countsObj =
+    rec.counts && typeof rec.counts === "object"
+      ? /** @type {Record<string, unknown>} */ (rec.counts)
+      : {};
   if (!kind && rowType === "update") {
-    const countsObj =
-      rec.counts && typeof rec.counts === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.counts)
-        : {};
     if (typeof countsObj.pushes === "number") {
       kind = "push";
     } else if (typeof countsObj.comments === "number") {
@@ -499,17 +1005,47 @@ export function describeFeedRow(object, options = {}) {
       kind = "commit";
     }
   }
-  const kindMeta = describeActivityKind(kind);
+  const kindMeta = describeEventVerb(kind, detail);
+  const verb = typeof rec.verb === "string" && rec.verb.trim() ? rec.verb.trim() : kindMeta.verb;
+  const verbLabel =
+    typeof rec.verb_label === "string" && rec.verb_label.trim()
+      ? rec.verb_label.trim()
+      : kindMeta.badge;
+  const rawVerbTone = typeof rec.verb_tone === "string" ? rec.verb_tone : "";
+  /** @type {ActivityTone} */
+  const verbTone =
+    rawVerbTone === "neutral" ||
+    rawVerbTone === "success" ||
+    rawVerbTone === "warning" ||
+    rawVerbTone === "danger" ||
+    rawVerbTone === "info" ||
+    rawVerbTone === "merged"
+      ? rawVerbTone
+      : kindMeta.tone;
+  /** @type {ActivityTier} */
+  const tier = rec.tier === 1 || rec.tier === 2 || rec.tier === 3 ? rec.tier : kindMeta.tier;
 
   const ghLookup = parseGitHubIdentityLookup(options.githubContributorsSnapshot);
+  const mergeCommitObj =
+    detail.merge_commit && typeof detail.merge_commit === "object"
+      ? /** @type {Record<string, unknown>} */ (detail.merge_commit)
+      : null;
   const rawCommitOid =
     subject?.type === "commit" && typeof subject.id === "string"
       ? subject.id
-      : typeof detail.sha === "string"
-        ? detail.sha
-        : typeof detail.commit === "string"
-          ? detail.commit
-          : null;
+      : typeof mergeCommitObj?.id === "string"
+        ? mergeCommitObj.id
+        : typeof detail.oid === "string"
+          ? detail.oid
+          : typeof detail.sha === "string"
+            ? detail.sha
+            : typeof detail.commit === "string"
+              ? detail.commit
+              : typeof detail.after === "string" &&
+                  FULL_HEX_OID_RE.test(detail.after) &&
+                  !ZERO_OID_RE.test(detail.after)
+                ? detail.after
+                : null;
   const normalizedActor = normalizeActorWithLookup(rec.actor, ghLookup, {
     commitOid: rawCommitOid,
   });
@@ -546,15 +1082,27 @@ export function describeFeedRow(object, options = {}) {
   const external = extHref !== null;
 
   /** @type {string | null} */
+  let entityRef = null;
+  /** @type {string | null} */
   let pill = null;
+  /** @type {string | null} */
+  let stackBadge = null;
   /** @type {ActivityRefPill | null} */
   let refPill = null;
+  /** @type {"title" | "meta" | null} */
+  let refPlacement = null;
   /** @type {ActivityRefPill | null} */
   let baseRef = null;
   /** @type {string | null} */
   let commitSha = null;
+  /** @type {Readonly<{label: string, href: string}> | null} */
+  let pullContextRef = null;
   /** @type {string | null} */
   let detailText = null;
+  let hideTitleBesideRef = false;
+
+  const rawTitle = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : verbLabel;
+  let cleanTitle = rawTitle;
 
   if (rowType === "update") {
     const countsLabel = formatUpdateCounts(rec.counts, fmt);
@@ -563,41 +1111,163 @@ export function describeFeedRow(object, options = {}) {
     }
     if (subject?.type === "ref" && typeof subject.id === "string") {
       refPill = buildRefPill(subject.id, "local");
+      refPlacement = refPill ? "meta" : null;
       detailText =
         refPill?.label ?? subject.id.replace(/^refs\/heads\//, "").replace(/^refs\/tags\//, "");
+      if (refPill && (cleanTitle === refPill.label || cleanTitle === subject.id)) {
+        hideTitleBesideRef = true;
+        refPlacement = "title";
+      }
     } else if (subject?.type === "pull-request" && typeof subject.id === "string") {
-      detailText = `#${subject.id}`;
+      const pnum = positiveInt(subject.id);
+      entityRef = pnum !== null ? `#${fmt(pnum)}` : `#${subject.id}`;
+      detailText = entityRef;
     } else if (subject?.type === "issue" && typeof subject.id === "string") {
-      detailText = `Issue #${subject.id}`;
+      const inum = positiveInt(subject.id);
+      entityRef = inum !== null ? `#${fmt(inum)}` : `#${subject.id}`;
+      detailText = `Issue ${entityRef}`;
+    }
+    const ctxPr = positiveInt(detail.pull_number);
+    if (ctxPr !== null && subject?.type === "ref") {
+      pullContextRef = Object.freeze({ label: `#${fmt(ctxPr)}`, href: `/pull/${ctxPr}` });
     }
   } else {
-    if (typeof detail.number === "number" && Number.isFinite(detail.number)) {
-      pill = `#${fmt(detail.number)}`;
-    } else if (typeof detail.tag_name === "string" && detail.tag_name.trim()) {
-      refPill = buildRefPill(detail.tag_name.trim(), "tag");
-      pill = refPill?.label ?? detail.tag_name.trim();
-    } else if (typeof detail.branch === "string" && detail.branch.trim()) {
-      refPill = buildRefPill(detail.branch.trim(), "local");
-      pill = refPill?.label ?? detail.branch.trim();
-    } else if (subject?.type === "commit" && typeof subject.id === "string" && subject.id) {
-      commitSha = fmtCommit(subject.id);
-      pill = commitSha;
+    // EventRow
+    if (kind === "stack-merged" || kind === "stack-opened") {
+      const snum = positiveInt(detail.stack_number ?? subject?.id);
+      if (snum !== null) {
+        entityRef = `Stack #${fmt(snum)}`;
+        const prefixRe = new RegExp(`^Stack\\s+#${snum}(?:\\s*[:·-]\\s*)?`, "i");
+        const stripped = cleanTitle.replace(prefixRe, "").trim();
+        cleanTitle = stripped;
+      }
+      const prCount = positiveInt(detail.pr_count);
+      if (prCount !== null) {
+        stackBadge = `${fmt(prCount)} ${prCount === 1 ? "PR" : "PRs"}`;
+        pill = stackBadge;
+      }
+    } else if (kind === "release") {
+      if (typeof detail.tag_name === "string" && detail.tag_name.trim()) {
+        refPill = buildRefPill(detail.tag_name.trim(), "tag");
+        refPlacement = refPill ? "meta" : null;
+        pill = refPill?.label ?? detail.tag_name.trim();
+      }
+    } else {
+      const num = positiveInt(
+        detail.number ??
+          (subject?.type === "pull-request" || subject?.type === "issue" ? subject.id : null),
+      );
+      if (num !== null) {
+        entityRef = `#${fmt(num)}`;
+        pill = entityRef;
+      } else if (typeof detail.tag_name === "string" && detail.tag_name.trim()) {
+        refPill = buildRefPill(detail.tag_name.trim(), "tag");
+        refPlacement = refPill ? "title" : null;
+        pill = refPill?.label ?? detail.tag_name.trim();
+      } else if (typeof detail.branch === "string" && detail.branch.trim()) {
+        refPill = buildRefPill(detail.branch.trim(), "local");
+        refPlacement = refPill ? "title" : null;
+        pill = refPill?.label ?? detail.branch.trim();
+      } else if (subject?.type === "ref" && typeof subject.id === "string") {
+        refPill = buildRefPill(subject.id, subject.id.startsWith("refs/tags/") ? "tag" : "local");
+        refPlacement = refPill ? "title" : null;
+        pill = refPill?.label ?? null;
+      } else if (subject?.type === "commit" && typeof subject.id === "string" && subject.id) {
+        commitSha = fmtCommit(subject.id);
+        pill = commitSha;
+      }
+
+      if (
+        refPill &&
+        refPlacement === "title" &&
+        (cleanTitle === refPill.label || cleanTitle === refPill.ref || cleanTitle === refPill.name)
+      ) {
+        hideTitleBesideRef = true;
+      }
+
+      // Single-PR stack context chip (`Stack #12 (2/5)`).
+      const singleStackNum = positiveInt(detail.stack_number);
+      if (singleStackNum !== null) {
+        const pos = positiveInt(detail.stack_position);
+        const size = positiveInt(detail.stack_size);
+        stackBadge =
+          pos !== null && size !== null
+            ? `Stack #${fmt(singleStackNum)} (${fmt(pos)}/${fmt(size)})`
+            : `Stack #${fmt(singleStackNum)}`;
+      }
+
+      // Open-PR contextualized push / force-push (Rule R5).
+      const ctxPr = positiveInt(detail.pull_number);
+      if (ctxPr !== null && subject?.type !== "pull-request") {
+        pullContextRef = Object.freeze({ label: `#${fmt(ctxPr)}`, href: `/pull/${ctxPr}` });
+      }
     }
-    if (!commitSha && typeof detail.sha === "string" && detail.sha.trim()) {
-      commitSha = fmtCommit(detail.sha.trim());
-    } else if (!commitSha && typeof detail.commit === "string" && detail.commit.trim()) {
-      commitSha = fmtCommit(detail.commit.trim());
+
+    if (!commitSha) {
+      if (typeof detail.merge_commit_short === "string" && detail.merge_commit_short.trim()) {
+        commitSha = detail.merge_commit_short.trim();
+      } else if (typeof mergeCommitObj?.id === "string" && mergeCommitObj.id.trim()) {
+        commitSha = fmtCommit(mergeCommitObj.id.trim());
+      } else if (typeof detail.short_id === "string" && detail.short_id.trim()) {
+        commitSha = detail.short_id.trim();
+      } else if (typeof detail.oid === "string" && detail.oid.trim()) {
+        commitSha = fmtCommit(detail.oid.trim());
+      } else if (typeof detail.sha === "string" && detail.sha.trim()) {
+        commitSha = fmtCommit(detail.sha.trim());
+      } else if (typeof detail.commit === "string" && detail.commit.trim()) {
+        commitSha = fmtCommit(detail.commit.trim());
+      } else if (
+        typeof detail.after === "string" &&
+        FULL_HEX_OID_RE.test(detail.after) &&
+        !ZERO_OID_RE.test(detail.after)
+      ) {
+        commitSha = fmtCommit(detail.after);
+      } else if (
+        kind === "branch-deleted" &&
+        typeof detail.before === "string" &&
+        FULL_HEX_OID_RE.test(detail.before) &&
+        !ZERO_OID_RE.test(detail.before)
+      ) {
+        commitSha = fmtCommit(detail.before);
+      }
     }
 
     if (typeof detail.base_ref === "string" && detail.base_ref.trim()) {
       baseRef = buildRefPill(detail.base_ref.trim(), "local");
       detailText = `into ${baseRef?.label ?? detail.base_ref.trim()}`;
-    } else if (detail.is_prerelease === true) {
-      detailText = "Pre-release";
-    } else if (detail.is_merge === true) {
+    } else if (detail.is_merge === true && kind === "commit") {
       detailText = "Merge commit";
     }
   }
+
+  const commentCount = nonNegativeInt(
+    detail.comments_count ??
+      rec.comment_count ??
+      (rowType === "update" ? countsObj.comments : null),
+  );
+  /** @type {string | null} */
+  let conversationHref = null;
+  if (
+    commentCount > 0 &&
+    resolvedRelHref &&
+    (subject?.type === "pull-request" || subject?.type === "issue")
+  ) {
+    const baseHref = resolvedRelHref.split("#")[0];
+    if (baseHref.startsWith("/pull/") || baseHref.startsWith("/issue/")) {
+      conversationHref = `${baseHref}#conversation`;
+    }
+  }
+
+  const provenance = describeProvenance(detail.parent_event ?? rec.subsumed_by, fmt);
+
+  const rawAssociated = Array.isArray(rec.associated)
+    ? /** @type {MetabrowserObjectRecord[]} */ (
+        rec.associated.filter((item) => Boolean(item && typeof item === "object"))
+      )
+    : [];
+  const associatedCount = Math.max(rawAssociated.length, nonNegativeInt(rec.associated_count));
+  const associatedTruncated =
+    rec.associated_truncated === true || associatedCount > rawAssociated.length;
 
   const members = Array.isArray(rec.members) ? rec.members : [];
   const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
@@ -606,14 +1276,26 @@ export function describeFeedRow(object, options = {}) {
     type: rowType,
     id: typeof rec.id === "string" ? rec.id : "",
     kind,
+    tier,
     icon: kindMeta.icon,
-    badge: kindMeta.badge,
-    tone: kindMeta.tone,
-    title: typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : kindMeta.badge,
+    verb,
+    verbLabel,
+    verbTone,
+    badge: verbLabel,
+    tone: verbTone,
+    entityRef,
+    title: cleanTitle,
+    hideTitleBesideRef,
     pill,
+    stackBadge,
     refPill,
+    refPlacement,
     baseRef,
     commitSha,
+    pullContextRef,
+    commentCount,
+    conversationHref,
+    provenance,
     detailText,
     actorName,
     actorLogin,
@@ -622,7 +1304,11 @@ export function describeFeedRow(object, options = {}) {
     updatedEpoch: parseUtcEpochSeconds(updatedAt),
     href,
     external,
-    expandable: rowType === "update" && members.length > 0,
+    expandable:
+      (rowType === "event" && associatedCount > 0) || (rowType === "update" && members.length > 0),
+    associatedCount,
+    associated: Object.freeze(rawAssociated),
+    associatedTruncated,
     memberCount: members.length,
     membersTruncated: rec.members_truncated === true,
   });
@@ -647,6 +1333,28 @@ function sourceDisplayLabel(id) {
 }
 
 /**
+ * Pure end-of-window completion descriptor for the Activity feed footer.
+ *
+ * @param {ActivityWindow} win
+ * @returns {ActivityEndOfWindow}
+ */
+export function describeEndOfWindow(win) {
+  const isAll = win === "all";
+  const nextWindow = ACTIVITY_NEXT_WINDOW[win] ?? null;
+  const winLabel = PULSE_WINDOWS.find((w) => w.id === win)?.label ?? win;
+  const nextWindowLabel = nextWindow
+    ? (PULSE_WINDOWS.find((w) => w.id === nextWindow)?.label ?? nextWindow)
+    : null;
+  return Object.freeze({
+    isAll,
+    label: isAll ? "End of repository history" : `End of ${winLabel} window`,
+    nextWindow,
+    nextWindowLabel,
+    showAllAction: !isAll && nextWindow !== "all",
+  });
+}
+
+/**
  * Pure model describing the streamlined `Activity` (`Y`) chronological Activity Feed.
  *
  * @param {unknown} updatesSnapshot
@@ -661,16 +1369,19 @@ function sourceDisplayLabel(id) {
  *   updatesLoading?: boolean,
  *   githubInFlight?: boolean,
  *   pinStale?: boolean,
+ *   staleUpdateAvailable?: boolean,
  *   actorNameHint?: string | null,
  *   nowMs?: number,
- * }} [options] `githubInFlight` is the GitHub activity handle's `mb.refreshWork` verdict
- *   (`in_flight`), the only reason to say GitHub activity is on its way; `nowMs` is the
- *   clock a held attempt's time is said on
+ * }} [options]
  * @returns {ActivityViewDescription}
  */
 export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiState, options = {}) {
   const isGithub = options.isGithub === true;
   const pinStale = options.pinStale === true;
+  const rawMode = uiState.rawMode === true;
+  const grouped = effectiveActivityGrouped(uiState.kindGroup, rawMode);
+  const showRawToggle = uiState.kindGroup === "all";
+  const endOfWindow = describeEndOfWindow(uiState.window);
 
   const updates =
     updatesSnapshot && typeof updatesSnapshot === "object"
@@ -702,6 +1413,15 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
     updatedEpoch: parseUtcEpochSeconds(updatedAt),
     refreshing: ghAct?.refreshing === true,
   });
+
+  const anchoredNow =
+    typeof updates?.anchored_now === "number" &&
+    Number.isFinite(updates.anchored_now) &&
+    updates.anchored_now >= 0
+      ? Math.trunc(updates.anchored_now)
+      : null;
+  const staleUpdateAvailable =
+    options.staleUpdateAvailable === true || updates?.stale_update_available === true;
 
   const hasLocalData = Boolean(updates && updates.is_repo !== false && rawFeedRows.length > 0);
   const ghState = describeGitHubActivityState(ghAct, {
@@ -784,6 +1504,8 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
     kindChips: Object.freeze([]),
     coverage: Object.freeze([]),
     coverageSummary: null,
+    sourceHorizon: null,
+    endOfWindow,
     rows: Object.freeze([]),
     hasMore: false,
     nextAfter: null,
@@ -802,8 +1524,13 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       scope: uiState.scope,
       defaultBranch: null,
       kindGroup: uiState.kindGroup,
+      rawMode,
+      grouped,
+      showRawToggle,
       actorFilter: uiState.actorFilter,
       actorLabel,
+      anchoredNow,
+      staleUpdateAvailable: false,
       truncated: false,
       freshness,
       githubNotice,
@@ -822,8 +1549,13 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       scope: uiState.scope,
       defaultBranch,
       kindGroup: uiState.kindGroup,
+      rawMode,
+      grouped,
+      showRawToggle,
       actorFilter: uiState.actorFilter,
       actorLabel,
+      anchoredNow,
+      staleUpdateAvailable: false,
       truncated,
       freshness,
       githubNotice,
@@ -842,8 +1574,13 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       scope: uiState.scope,
       defaultBranch,
       kindGroup: uiState.kindGroup,
+      rawMode,
+      grouped,
+      showRawToggle,
       actorFilter: uiState.actorFilter,
       actorLabel,
+      anchoredNow,
+      staleUpdateAvailable: false,
       truncated,
       freshness,
       githubNotice,
@@ -862,8 +1599,13 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       scope: uiState.scope,
       defaultBranch,
       kindGroup: uiState.kindGroup,
+      rawMode,
+      grouped,
+      showRawToggle,
       actorFilter: uiState.actorFilter,
       actorLabel,
+      anchoredNow,
+      staleUpdateAvailable: false,
       truncated,
       freshness,
       githubNotice,
@@ -876,22 +1618,42 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
     updates.counts_by_kind && typeof updates.counts_by_kind === "object"
       ? /** @type {Record<string, unknown>} */ (updates.counts_by_kind)
       : {};
-  let allKindsCount = 0;
-  for (const val of Object.values(countsByKind)) {
-    const n = Math.max(0, Math.trunc(Number(val) || 0));
-    allKindsCount += n;
-  }
+  const rawCountsByKind =
+    updates.raw_counts_by_kind &&
+    typeof updates.raw_counts_by_kind === "object" &&
+    Object.keys(/** @type {Record<string, unknown>} */ (updates.raw_counts_by_kind)).length > 0
+      ? /** @type {Record<string, unknown>} */ (updates.raw_counts_by_kind)
+      : countsByKind;
+
+  /** @param {Record<string, unknown>} table @returns {number} */
+  const sumTable = (table) => {
+    let total = 0;
+    for (const val of Object.values(table)) {
+      total += nonNegativeInt(val);
+    }
+    return total;
+  };
+
+  const activeAllTable = rawMode ? rawCountsByKind : countsByKind;
+  const allKindsCount = sumTable(activeAllTable);
 
   /** @type {ActivityKindChip[]} */
   const kindChips = [];
   for (const group of ACTIVITY_KIND_GROUPS) {
+    // Honest chip counts (D8, D9): auto-ungrouping lower-level chips (`Commits`,
+    // `Branches and Tags`) and `Raw` mode sum from `raw_counts_by_kind` so clicking a
+    // chip whose badge says N always displays N matching rows.
+    const countTable = rawMode || group.autoUngroup ? rawCountsByKind : countsByKind;
     let count = 0;
     if (group.id === "all") {
       count = allKindsCount;
     } else {
       for (const k of group.kinds) {
-        count += Math.max(0, Math.trunc(Number(countsByKind[k]) || 0));
+        count += nonNegativeInt(countTable[k]);
       }
+    }
+    if (group.conditionalOnCount && count === 0 && uiState.kindGroup !== group.id) {
+      continue;
     }
     if (!group.githubOnly || isGithub || count > 0 || uiState.kindGroup === group.id) {
       kindChips.push(
@@ -901,6 +1663,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
           kinds: group.kinds,
           count,
           active: uiState.kindGroup === group.id,
+          autoUngroup: group.autoUngroup,
         }),
       );
     }
@@ -952,9 +1715,6 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
           SIGNED_OUT_OUTCOMES.has(s.reason),
       ));
 
-  // A source without an answer leaves the feed empty of its rows, which is not to say that
-  // there are none: the bar names it. It speaks of this feed, for a list that has arrived
-  // since is in no feed read before it.
   /** @param {(source: ActivitySourceItem) => boolean} chosen */
   const labelsOf = (chosen) =>
     coverage
@@ -991,6 +1751,39 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       rawFeedRows.filter((row) => Boolean(row && typeof row === "object"))
     ),
   );
+
+  // Inline source-horizon divider where GitHub `/events` and `/activity` stop while commits,
+  // PRs, issues, and releases continue deeper into history.
+  const sourceHorizonsMap =
+    updates.source_horizons && typeof updates.source_horizons === "object"
+      ? /** @type {Record<string, unknown>} */ (updates.source_horizons)
+      : null;
+  const ghCoverageItem = coverage.find(
+    (s) => s.id === "github-activity" && (s.state === "ready" || s.state === "stale"),
+  );
+  const ghHorizonIso =
+    typeof sourceHorizonsMap?.["github-activity"] === "string" &&
+    sourceHorizonsMap["github-activity"]
+      ? sourceHorizonsMap["github-activity"]
+      : (ghCoverageItem?.coversSince ?? null);
+  const ghHorizonEpoch = parseUtcEpochSeconds(ghHorizonIso);
+  /** @type {ActivitySourceHorizon | null} */
+  let sourceHorizon = null;
+  if (isGithub && !ghSignedOut && ghHorizonIso && ghHorizonEpoch !== null && feedRows.length > 0) {
+    for (const row of feedRows) {
+      const ep = parseUtcEpochSeconds(row.updated_at);
+      if (ep !== null && ep < ghHorizonEpoch) {
+        sourceHorizon = Object.freeze({
+          beforeRowKey: `${row.type}\0${row.id}`,
+          coversSince: ghHorizonIso,
+          coversSinceLabel: formatUtcDay(ghHorizonEpoch),
+          label: ACTIVITY_SOURCE_HORIZON_LABEL,
+        });
+        break;
+      }
+    }
+  }
+
   const nextAfter =
     typeof updates.next_after === "string" && updates.next_after.length > 0
       ? updates.next_after
@@ -998,9 +1791,6 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
   const hasMore = nextAfter !== null;
 
   const hasFilters = Boolean(uiState.kindGroup !== "all" || uiState.actorFilter);
-  // That nothing matches is said only of a feed every source has answered. Until then the
-  // feed says, in the bar's words, which have not: those signed out among them, which the
-  // bar tells by sign-in.
   const unread = labelsOf((s) => s.state === "failed");
   const lacking = [
     ...(awaited ? [`${awaited} not loaded yet.`] : []),
@@ -1030,8 +1820,13 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
     scope: uiState.scope,
     defaultBranch,
     kindGroup: uiState.kindGroup,
+    rawMode,
+    grouped,
+    showRawToggle,
     actorFilter: uiState.actorFilter,
     actorLabel,
+    anchoredNow,
+    staleUpdateAvailable,
     truncated,
     freshness,
     githubNotice,
@@ -1040,6 +1835,8 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       kindChips: Object.freeze(kindChips),
       coverage: Object.freeze(coverage),
       coverageSummary,
+      sourceHorizon,
+      endOfWindow,
       rows: feedRows,
       hasMore,
       nextAfter,

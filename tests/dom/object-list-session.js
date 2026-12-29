@@ -1154,6 +1154,143 @@ async function main() {
     });
   }
 
+  // 10. Windowed labeled disclosures: sync/async remeasure(), scroll & focus stability, and inline dividers.
+  {
+    const doc = createFakeDocument();
+    const scroller = doc.createElement("div");
+    scroller.clientHeight = 200;
+    const container = doc.createElement("div");
+    scroller.appendChild(container);
+    doc.body.appendChild(scroller);
+    const store = createMockStore();
+    store.registerView("pull-request", "wide-row", {
+      describe: (obj) => ({ title: obj.title }),
+      paint(frame, desc) {
+        const span = frame.element.ownerDocument.createElement("span");
+        span.textContent = desc.title;
+        frame.slots.title.replaceChildren(span);
+        return {
+          update(next) {
+            span.textContent = next.title;
+          },
+          dispose() {},
+        };
+      },
+    });
+
+    const rows = Array.from({ length: 12 }, (_, i) => ({
+      ...makePR(i + 1, `PR ${i + 1}`),
+      associated_count: i === 2 || i === 5 ? 3 : 0,
+    }));
+    const col = createMockCollection(rows);
+    /** @type {(() => void) | null} */
+    let triggerAsyncGrow = null;
+    const handle = mod.mountList(container, {
+      collection: col,
+      store,
+      shape: "wide-row",
+      windowed: true,
+      rowEstimate: 50,
+      overscan: 2,
+      scrollRoot: scroller,
+      dividerBefore: (obj) =>
+        obj.id === "4" ? { id: "horizon", label: "Older history begins here" } : null,
+      canExpand: (obj) => Number(obj.associated_count || 0) > 0,
+      disclosureLabel: (obj) =>
+        Number(obj.associated_count || 0) > 0
+          ? `Associated events (${obj.associated_count})`
+          : null,
+      renderChildren(host, obj, ctx) {
+        const itemEl = host.parentNode;
+        const placeholder = doc.createElement("div");
+        placeholder.textContent = `Details for ${obj.id}`;
+        host.replaceChildren(placeholder);
+        // Simulate initial expanded height growth (50 -> 90), then async fill (90 -> 190).
+        itemEl._rectHeight = 90;
+        triggerAsyncGrow = () => {
+          itemEl._rectHeight = 190;
+          ctx?.remeasure();
+        };
+        return () => {
+          itemEl._rectHeight = 50;
+        };
+      },
+    });
+
+    const dividerEl = handle.element.childNodes.find((n) =>
+      n.classList?.contains("mb-object-divider"),
+    );
+    const dividerRendered =
+      Boolean(dividerEl) &&
+      dividerEl.getAttribute("role") === "separator" &&
+      dividerEl.textContent === "Older history begins here";
+
+    // Keyboard navigation skips the divider cleanly (row 3 -> row 4).
+    const row3Item = handle.element.childNodes.find((n) => n.dataset?.objectId === "3");
+    const row3Toggle = row3Item.childNodes.find((n) =>
+      n.classList?.contains("mb-object-disclosure-row"),
+    )?.childNodes[0];
+    const labeledToggleOk =
+      Boolean(row3Toggle) &&
+      row3Toggle.classList.contains("mb-object-disclosure--labeled") &&
+      row3Toggle.getAttribute("tabindex") === "0" &&
+      row3Toggle.textContent === "Associated events (3)";
+
+    const heightBeforeExpand = scroller.scrollHeight;
+    row3Toggle.focus();
+    row3Toggle.dispatchEvent({
+      type: "click",
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    const heightAfterSyncExpand = scroller.scrollHeight;
+    const focusKeptOnToggleAfterSync = doc.activeElement === row3Toggle;
+
+    // Async child payload grows row 3 from 90 -> 190 and calls ctx.remeasure()!
+    triggerAsyncGrow?.();
+    const heightAfterAsyncExpand = scroller.scrollHeight;
+    const focusKeptOnToggleAfterAsync = doc.activeElement === row3Toggle;
+
+    // Appending page 2 while scrolled down preserves scrollTop cleanly.
+    scroller.scrollTop = 260;
+    scroller.dispatchEvent({ type: "scroll" });
+    const scrollBeforeAppend = scroller.scrollTop;
+    const page2 = Array.from({ length: 10 }, (_, i) => makePR(100 + i, `Older ${i + 1}`));
+    col.emit([...rows, ...page2]);
+    const scrollAfterAppend = scroller.scrollTop;
+    const heightAfterAppend = scroller.scrollHeight;
+
+    // Collapsing row 3 via click shrinks scrollHeight cleanly.
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent({ type: "scroll" });
+    const row3Remounted = handle.element.childNodes.find((n) => n.dataset?.objectId === "3");
+    const row3ToggleAgain = row3Remounted.childNodes.find((n) =>
+      n.classList?.contains("mb-object-disclosure-row"),
+    )?.childNodes[0];
+    row3ToggleAgain.dispatchEvent({
+      type: "click",
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    const heightAfterCollapse = scroller.scrollHeight;
+    handle.dispose();
+
+    steps.push({
+      step: "windowed labeled disclosures remeasure dynamically, preserve focus/scroll, and virtualize inline dividers",
+      dividerRendered,
+      labeledToggleOk,
+      heightBeforeExpand,
+      heightAfterSyncExpand,
+      heightAfterAsyncExpand,
+      heightAfterCollapse,
+      focusKeptOnToggleAfterSync,
+      focusKeptOnToggleAfterAsync,
+      scrollBeforeAppend,
+      scrollAfterAppend,
+      heightAfterAppend,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

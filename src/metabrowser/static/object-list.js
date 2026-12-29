@@ -185,6 +185,10 @@ export function createVariableWindow(options) {
       return index === undefined ? null : positions()[index];
     },
     /** @param {string} key */
+    heightOf(key) {
+      return indices.has(key) ? (measured.get(key) ?? estimate) : estimate;
+    },
+    /** @param {string} key */
     indexOf(key) {
       const index = indices.get(key);
       return index === undefined ? -1 : index;
@@ -276,13 +280,34 @@ function normalizeSection(value) {
 }
 
 /**
- * Pure list interaction model: sections, disclosure state, roving focus, and keyboard
- * transitions for both `activation: "enter"` (pane lists) and `activation: "move"`
- * (navigation panels). Runs identically in Node and browsers.
+ * Normalize a `dividerBefore` return value into `{id, label}` or `null`.
+ *
+ * @param {{id: string, label: string} | null | undefined} value
+ * @returns {{id: string, label: string} | null}
+ */
+function normalizeDivider(value) {
+  if (
+    value &&
+    typeof value === "object" &&
+    typeof value.id === "string" &&
+    value.id.length > 0 &&
+    typeof value.label === "string" &&
+    value.label.length > 0
+  ) {
+    return { id: value.id, label: value.label };
+  }
+  return null;
+}
+
+/**
+ * Pure list interaction model: sections, inline dividers, disclosure state, roving focus,
+ * and keyboard transitions for both `activation: "enter"` (pane lists) and
+ * `activation: "move"` (navigation panels). Runs identically in Node and browsers.
  *
  * @param {{
  *   activation?: "enter" | "move",
  *   sectionOf?: ((object: MetabrowserObjectRecord, index: number) => string | {id: string, label: string, collapsible?: boolean} | null | undefined) | null,
+ *   dividerBefore?: ((object: MetabrowserObjectRecord, index: number) => {id: string, label: string} | null | undefined) | null,
  *   canExpand?: ((object: MetabrowserObjectRecord) => boolean) | null,
  *   limit?: number | null,
  * }} [options]
@@ -290,6 +315,7 @@ function normalizeSection(value) {
 export function createListModel(options = {}) {
   const activation = options.activation === "move" ? "move" : "enter";
   const sectionOf = typeof options.sectionOf === "function" ? options.sectionOf : null;
+  const dividerBefore = typeof options.dividerBefore === "function" ? options.dividerBefore : null;
   const canExpand = typeof options.canExpand === "function" ? options.canExpand : null;
   const limit =
     typeof options.limit === "number" && Number.isFinite(options.limit) && options.limit >= 0
@@ -314,6 +340,7 @@ export function createListModel(options = {}) {
   /**
    * @typedef {
    *   | {kind: "section", key: string, sectionId: string, label: string, collapsible: boolean, collapsed: boolean, count: number}
+   *   | {kind: "divider", key: string, dividerId: string, label: string}
    *   | {kind: "row", key: string, object: MetabrowserObjectRecord, index: number, sectionId: string | null}
    * } ListEntry
    */
@@ -326,7 +353,7 @@ export function createListModel(options = {}) {
   /** @type {Set<string>} */
   let visibleRowKeySet = new Set();
 
-  /** Build contiguous section groups and visible entries, keying sections by `(id, occurrence)`. */
+  /** Build contiguous section groups, inline dividers, and visible entries. */
   function rebuildEntries() {
     /** @type {ListEntry[]} */
     const out = [];
@@ -336,6 +363,8 @@ export function createListModel(options = {}) {
     const visibleKeys = new Set();
     /** @type {Map<string, number>} */
     const sectionOccurrences = new Map();
+    /** @type {Map<string, number>} */
+    const dividerOccurrences = new Map();
     /** @type {string | null} */
     let activeSectionId = null;
     /** @type {{kind: "section", key: string, sectionId: string, label: string, collapsible: boolean, collapsed: boolean, count: number} | null} */
@@ -345,7 +374,21 @@ export function createListModel(options = {}) {
       const object = objects[index];
       const section = sectionOf ? normalizeSection(sectionOf(object, index)) : null;
       const sectionId = section ? section.id : null;
-      if (section && sectionId !== activeSectionId) {
+      const divider = dividerBefore ? normalizeDivider(dividerBefore(object, index)) : null;
+      const startsNewSection = Boolean(section && sectionId !== activeSectionId);
+
+      if (divider && startsNewSection) {
+        const divOcc = dividerOccurrences.get(divider.id) ?? 0;
+        dividerOccurrences.set(divider.id, divOcc + 1);
+        out.push({
+          kind: "divider",
+          key: `divider\0${divider.id}\0${divOcc}`,
+          dividerId: divider.id,
+          label: divider.label,
+        });
+      }
+
+      if (startsNewSection && section) {
         activeSectionId = sectionId;
         const occurrence = sectionOccurrences.get(section.id) ?? 0;
         sectionOccurrences.set(section.id, occurrence + 1);
@@ -368,6 +411,16 @@ export function createListModel(options = {}) {
         if (activeHeader.collapsed) {
           continue;
         }
+      }
+      if (divider && !startsNewSection) {
+        const divOcc = dividerOccurrences.get(divider.id) ?? 0;
+        dividerOccurrences.set(divider.id, divOcc + 1);
+        out.push({
+          kind: "divider",
+          key: `divider\0${divider.id}\0${divOcc}`,
+          dividerId: divider.id,
+          label: divider.label,
+        });
       }
       const key = objectRefKey(object);
       /** @type {ListRowEntry} */
@@ -769,6 +822,8 @@ export function mountList(container, options) {
   const store =
     options.store ?? (typeof window !== "undefined" ? window.metabrowser?.objects : undefined);
   const canExpand = typeof options.canExpand === "function" ? options.canExpand : null;
+  const disclosureLabel =
+    typeof options.disclosureLabel === "function" ? options.disclosureLabel : null;
   const renderChildren =
     typeof options.renderChildren === "function" ? options.renderChildren : null;
   const onActivate = typeof options.onActivate === "function" ? options.onActivate : null;
@@ -777,6 +832,7 @@ export function mountList(container, options) {
   const model = createListModel({
     activation,
     sectionOf: options.sectionOf ?? null,
+    dividerBefore: options.dividerBefore ?? null,
     canExpand,
     limit,
   });
@@ -811,6 +867,8 @@ export function mountList(container, options) {
    *   link: HTMLAnchorElement,
    *   slots: Readonly<{lead: HTMLElement, title: HTMLElement, meta: HTMLElement, trail: HTMLElement}>,
    *   toggle: HTMLButtonElement | null,
+   *   disclosureRow: HTMLElement | null,
+   *   disclosureLabelEl: HTMLElement | null,
    *   childrenHost: HTMLElement | null,
    *   childrenDispose: (() => void) | null,
    *   childrenMounted: boolean,
@@ -829,6 +887,10 @@ export function mountList(container, options) {
   const mountedRows = new Map();
   /** @type {Map<string, HTMLElement>} */
   const mountedSections = new Map();
+  /** @type {Map<string, HTMLElement>} */
+  const mountedDividers = new Map();
+  /** @type {WeakMap<Element, string>} */
+  const rowKeyByElement = new WeakMap();
   /** Reusable spacer elements for virtualized gaps so scroll ticks allocate zero DOM nodes. */
   /** @type {HTMLElement[]} */
   const spacerPool = [];
@@ -846,6 +908,32 @@ export function mountList(container, options) {
   if (currentRefKey !== null) {
     model.setCurrent(currentRefKey);
   }
+
+  // Observe mounted virtualized row items so dynamically expanding/collapsing inline
+  // disclosures (including lazy `/api/updates/item` fills and nested sub-groups) immediately
+  // re-measure into `virtualWindow` and reconcile spacers without scroll jumps.
+  const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
+  const ResizeObserverCtor =
+    windowed && win && typeof win.ResizeObserver === "function" ? win.ResizeObserver : null;
+  /** @type {ResizeObserver | null} */
+  const rowResizeObserver = ResizeObserverCtor
+    ? new ResizeObserverCtor((entries) => {
+        if (disposed || !virtualWindow || isEmptyState) {
+          return;
+        }
+        /** @type {string[]} */
+        const resizedKeys = [];
+        for (const entry of entries) {
+          const key = rowKeyByElement.get(entry.target);
+          if (key) {
+            resizedKeys.push(key);
+          }
+        }
+        if (resizedKeys.length > 0) {
+          remeasureRows(resizedKeys);
+        }
+      })
+    : null;
 
   /** @param {string} type @param {unknown} error */
   function reportViewFailure(type, error) {
@@ -883,7 +971,22 @@ export function mountList(container, options) {
     const expandable = Boolean(canExpand(obj));
     const isOpen = expandable && model.isExpanded(record.key);
     record.toggle.hidden = !expandable;
-    record.toggle.setAttribute("aria-label", `Toggle details for ${obj.title || obj.id}`);
+    if (record.disclosureRow) {
+      record.disclosureRow.hidden = !expandable;
+    }
+    const labelText =
+      expandable && disclosureLabel ? (disclosureLabel(obj, isOpen) ?? "").trim() : "";
+    if (record.disclosureLabelEl) {
+      record.disclosureLabelEl.textContent = labelText;
+      record.toggle.setAttribute(
+        "aria-label",
+        labelText
+          ? `${labelText} for ${obj.title || obj.id}`
+          : `Toggle details for ${obj.title || obj.id}`,
+      );
+    } else {
+      record.toggle.setAttribute("aria-label", `Toggle details for ${obj.title || obj.id}`);
+    }
     record.toggle.setAttribute("aria-expanded", String(isOpen));
     if (expandable) {
       record.item.setAttribute("aria-expanded", String(isOpen));
@@ -893,7 +996,9 @@ export function mountList(container, options) {
     record.childrenHost.hidden = !isOpen;
     if (isOpen && !record.childrenMounted && renderChildren) {
       record.childrenMounted = true;
-      const maybeDispose = renderChildren(record.childrenHost, obj);
+      const maybeDispose = renderChildren(record.childrenHost, obj, {
+        remeasure: () => remeasureRows([record.key]),
+      });
       record.childrenDispose = typeof maybeDispose === "function" ? maybeDispose : null;
     } else if (!isOpen && record.childrenMounted) {
       record.childrenDispose?.();
@@ -924,18 +1029,46 @@ export function mountList(container, options) {
     item.dataset.objectType = object.type;
     item.dataset.objectId = object.id;
     item.setAttribute("role", canExpand ? "treeitem" : "listitem");
+    rowKeyByElement.set(item, key);
 
     const rowLine = doc.createElement("div");
     rowLine.className = "mb-object-row-line";
 
     /** @type {HTMLButtonElement | null} */
     let toggle = null;
+    /** @type {HTMLElement | null} */
+    let disclosureRow = null;
+    /** @type {HTMLElement | null} */
+    let disclosureLabelEl = null;
     if (canExpand) {
       toggle = doc.createElement("button");
       toggle.type = "button";
       toggle.className = "mb-object-disclosure disclosure-toggle";
-      toggle.setAttribute("tabindex", "-1");
-      rowLine.appendChild(toggle);
+      const chevronMarkup =
+        typeof window !== "undefined"
+          ? (window.MetabrowserIcons?.toggle ?? window.metabrowser?.icons?.toggle ?? "")
+          : "";
+      if (chevronMarkup) {
+        const chevronEl = doc.createElement("span");
+        chevronEl.className = "mb-object-disclosure-chevron";
+        chevronEl.setAttribute("aria-hidden", "true");
+        chevronEl.innerHTML = chevronMarkup;
+        toggle.appendChild(chevronEl);
+      }
+      if (disclosureLabel) {
+        toggle.classList.add("mb-object-disclosure--labeled");
+        toggle.setAttribute("tabindex", "0");
+        disclosureLabelEl = doc.createElement("span");
+        disclosureLabelEl.className = "mb-object-disclosure-label";
+        toggle.appendChild(disclosureLabelEl);
+        disclosureRow = doc.createElement("div");
+        disclosureRow.className = "mb-object-disclosure-row";
+        disclosureRow.hidden = true;
+        disclosureRow.appendChild(toggle);
+      } else {
+        toggle.setAttribute("tabindex", "-1");
+        rowLine.appendChild(toggle);
+      }
     }
 
     const link = doc.createElement("a");
@@ -961,6 +1094,9 @@ export function mountList(container, options) {
     link.append(lead, title, meta, trail);
     rowLine.appendChild(link);
     item.appendChild(rowLine);
+    if (disclosureRow) {
+      item.appendChild(disclosureRow);
+    }
 
     /** @type {HTMLElement | null} */
     let childrenHost = null;
@@ -1013,6 +1149,8 @@ export function mountList(container, options) {
       link,
       slots: frame.slots,
       toggle,
+      disclosureRow,
+      disclosureLabelEl,
       childrenHost,
       childrenDispose: null,
       childrenMounted: false,
@@ -1028,7 +1166,7 @@ export function mountList(container, options) {
         if (canExpand(record.object)) {
           model.setExpanded(key);
           patchRowRecord(record, record.object, record.position);
-          measureMountedInWindow([key], []);
+          remeasureRows([key]);
         }
       });
     }
@@ -1088,6 +1226,7 @@ export function mountList(container, options) {
       : null;
 
     syncRowDisclosure(record);
+    rowResizeObserver?.observe(item);
     return record;
   }
 
@@ -1133,6 +1272,7 @@ export function mountList(container, options) {
 
   /** @param {MountedRowRecord} record */
   function disposeRowRecord(record) {
+    rowResizeObserver?.unobserve(record.item);
     record.unsubscribeObject?.();
     record.childrenDispose?.();
     try {
@@ -1202,6 +1342,35 @@ export function mountList(container, options) {
     return { heading, created };
   }
 
+  /**
+   * @param {string} key
+   * @param {string} dividerId
+   * @param {string} label
+   * @returns {{divider: HTMLElement, created: boolean}}
+   */
+  function getOrCreateDivider(key, dividerId, label) {
+    let divider = mountedDividers.get(key);
+    let created = false;
+    if (!divider) {
+      created = true;
+      divider = doc.createElement("div");
+      divider.className = "mb-object-divider";
+      divider.setAttribute("role", "separator");
+      divider.dataset.dividerId = dividerId;
+      const text = doc.createElement("span");
+      text.className = "mb-object-divider-label";
+      divider.appendChild(text);
+      mountedDividers.set(key, divider);
+    }
+    const textNode = divider.firstElementChild;
+    if (textNode && textNode.textContent !== label) {
+      textNode.textContent = label;
+    } else if (!textNode) {
+      divider.textContent = label;
+    }
+    return { divider, created };
+  }
+
   /** @param {number} index @param {number} height */
   function acquireSpacer(index, height) {
     let spacer = spacerPool[index];
@@ -1266,14 +1435,55 @@ export function mountList(container, options) {
     return null;
   }
 
+  /**
+   * Static vertical offset (px) of `root` inside `scrollRoot` (toolbar/header height above the
+   * list inside `#preview-pane`), independent of `scrollRoot.scrollTop`. Returns `0` in minimal
+   * DOM mocks where `offsetTop` is unavailable.
+   *
+   * @returns {number}
+   */
+  function readListOffsetInScroller() {
+    if (!scrollRoot || scrollRoot === root) {
+      return 0;
+    }
+    if (typeof root.offsetTop === "number" && Number.isFinite(root.offsetTop)) {
+      let total = 0;
+      let node = /** @type {HTMLElement | null} */ (root);
+      let hops = 0;
+      while (node && node !== scrollRoot && hops < 16) {
+        total += node.offsetTop || 0;
+        const next = /** @type {HTMLElement | null} */ (node.offsetParent);
+        if (!next || next === node) {
+          break;
+        }
+        if (next !== scrollRoot && !scrollRoot.contains(next)) {
+          if (next === scrollRoot.offsetParent && typeof scrollRoot.offsetTop === "number") {
+            return Math.max(0, total - scrollRoot.offsetTop);
+          }
+          return 0;
+        }
+        node = next;
+        hops += 1;
+      }
+      if (node === scrollRoot) {
+        return Math.max(0, total);
+      }
+    }
+    return 0;
+  }
+
   /** @param {number} [scrollTopOverride] */
   function readViewportBounds(scrollTopOverride) {
     if (!scrollRoot) {
       return { top: 0, bottom: 800 };
     }
-    const top = Math.max(0, scrollTopOverride ?? (scrollRoot.scrollTop || 0));
+    const listOffset = readListOffsetInScroller();
+    const scrollTop = Math.max(0, scrollTopOverride ?? (scrollRoot.scrollTop || 0));
     const height = scrollRoot.clientHeight > 0 ? scrollRoot.clientHeight : 600;
-    return { top, bottom: top + height };
+    return {
+      top: Math.max(0, scrollTop - listOffset),
+      bottom: Math.max(0, scrollTop + height - listOffset),
+    };
   }
 
   /**
@@ -1305,17 +1515,20 @@ export function mountList(container, options) {
   }
 
   /**
-   * Measure mounted rows and section headings into `virtualWindow`. When explicit key lists
-   * are passed (e.g. on scroll ticks), only newly mounted nodes are measured to avoid forced
-   * layout reads across unchanged rows.
+   * Measure mounted rows, section headings, and inline dividers into `virtualWindow`. When
+   * explicit key lists are passed (e.g. on scroll ticks), only newly mounted nodes are
+   * measured to avoid forced layout reads across unchanged rows.
    *
    * @param {Iterable<string>} [rowKeysToMeasure]
    * @param {Iterable<string>} [sectionKeysToMeasure]
+   * @param {Iterable<string>} [dividerKeysToMeasure]
+   * @returns {boolean} True when at least one height changed.
    */
-  function measureMountedInWindow(rowKeysToMeasure, sectionKeysToMeasure) {
+  function measureMountedInWindow(rowKeysToMeasure, sectionKeysToMeasure, dividerKeysToMeasure) {
     if (!virtualWindow) {
-      return;
+      return false;
     }
+    let changed = false;
     const rowKeys = rowKeysToMeasure ?? mountedRows.keys();
     for (const key of rowKeys) {
       const record = mountedRows.get(key);
@@ -1323,8 +1536,8 @@ export function mountList(container, options) {
         continue;
       }
       const height = record.item.getBoundingClientRect?.().height ?? 0;
-      if (height > 0) {
-        virtualWindow.measure(key, height);
+      if (height > 0 && virtualWindow.measure(key, height)) {
+        changed = true;
       }
     }
     const sectionKeys = sectionKeysToMeasure ?? mountedSections.keys();
@@ -1334,10 +1547,72 @@ export function mountList(container, options) {
         continue;
       }
       const height = heading.getBoundingClientRect?.().height ?? 0;
-      if (height > 0) {
-        virtualWindow.measure(key, height);
+      if (height > 0 && virtualWindow.measure(key, height)) {
+        changed = true;
       }
     }
+    const dividerKeys = dividerKeysToMeasure ?? mountedDividers.keys();
+    for (const key of dividerKeys) {
+      const divider = mountedDividers.get(key);
+      if (!divider) {
+        continue;
+      }
+      const height = divider.getBoundingClientRect?.().height ?? 0;
+      if (height > 0 && virtualWindow.measure(key, height)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Re-measure one or more mounted rows (e.g. after toggling an inline disclosure or after
+   * async child details populate) and immediately reconcile virtual spacers while keeping
+   * scroll anchor and keyboard focus stable.
+   *
+   * @param {Iterable<string>} [keys]
+   */
+  function remeasureRows(keys) {
+    if (disposed || !virtualWindow || isEmptyState) {
+      return;
+    }
+    const listOffset = readListOffsetInScroller();
+    const visibleTop =
+      scrollRoot && scrollRoot.scrollTop > 0 ? Math.max(0, scrollRoot.scrollTop - listOffset) : 0;
+    let scrollDeltaAboveViewport = 0;
+    let changed = false;
+    const targetKeys = keys ?? mountedRows.keys();
+    for (const key of targetKeys) {
+      const record = mountedRows.get(key);
+      if (!record?.item.isConnected) {
+        continue;
+      }
+      const nextHeight = record.item.getBoundingClientRect?.().height ?? 0;
+      if (!(nextHeight > 0)) {
+        continue;
+      }
+      const prevOffset = virtualWindow.offset(key);
+      const prevHeight = virtualWindow.heightOf(key);
+      if (virtualWindow.measure(key, nextHeight)) {
+        changed = true;
+        if (
+          scrollRoot &&
+          scrollRoot.scrollTop > 0 &&
+          prevOffset !== null &&
+          prevOffset + prevHeight <= visibleTop
+        ) {
+          scrollDeltaAboveViewport += nextHeight - prevHeight;
+        }
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    const adjustedScrollTop =
+      scrollRoot && scrollDeltaAboveViewport !== 0
+        ? Math.max(0, scrollRoot.scrollTop + scrollDeltaAboveViewport)
+        : undefined;
+    renderWindow({ patchExisting: false, scrollTop: adjustedScrollTop });
   }
 
   /**
@@ -1356,10 +1631,14 @@ export function mountList(container, options) {
     const wantedRows = new Set();
     /** @type {Set<string>} */
     const wantedSections = new Set();
+    /** @type {Set<string>} */
+    const wantedDividers = new Set();
     /** @type {string[]} */
     const newlyMountedRows = [];
     /** @type {string[]} */
     const newlyMountedSections = [];
+    /** @type {string[]} */
+    const newlyMountedDividers = [];
     /** @type {Node[]} */
     const orderedNodes = [];
 
@@ -1393,6 +1672,15 @@ export function mountList(container, options) {
         orderedNodes.push(heading);
         continue;
       }
+      if (entry.kind === "divider") {
+        wantedDividers.add(entry.key);
+        const { divider, created } = getOrCreateDivider(entry.key, entry.dividerId, entry.label);
+        if (created) {
+          newlyMountedDividers.push(entry.key);
+        }
+        orderedNodes.push(divider);
+        continue;
+      }
       wantedRows.add(entry.key);
       let record = mountedRows.get(entry.key);
       if (!record) {
@@ -1417,6 +1705,12 @@ export function mountList(container, options) {
         mountedSections.delete(key);
       }
     }
+    for (const [key, divider] of mountedDividers.entries()) {
+      if (!wantedDividers.has(key)) {
+        divider.remove();
+        mountedDividers.delete(key);
+      }
+    }
 
     reconcileDomChildren(orderedNodes);
     if (
@@ -1430,8 +1724,12 @@ export function mountList(container, options) {
 
     if (opts.patchExisting) {
       measureMountedInWindow();
-    } else if (newlyMountedRows.length > 0 || newlyMountedSections.length > 0) {
-      measureMountedInWindow(newlyMountedRows, newlyMountedSections);
+    } else if (
+      newlyMountedRows.length > 0 ||
+      newlyMountedSections.length > 0 ||
+      newlyMountedDividers.length > 0
+    ) {
+      measureMountedInWindow(newlyMountedRows, newlyMountedSections, newlyMountedDividers);
     }
   }
 
@@ -1458,15 +1756,17 @@ export function mountList(container, options) {
     // Capture virtual anchor in O(log N) before changing keys when scrolled down.
     let virtualAnchorKey = /** @type {string | null} */ (null);
     let virtualAnchorOffset = 0;
+    const preListOffset = readListOffsetInScroller();
     if (virtualWindow && scrollRoot && scrollRoot.scrollTop > 0 && cachedEntries.length > 0) {
-      const startIndex = virtualWindow.indexAt(scrollRoot.scrollTop);
+      const listScrollTop = Math.max(0, scrollRoot.scrollTop - preListOffset);
+      const startIndex = virtualWindow.indexAt(listScrollTop);
       for (let i = startIndex; i < cachedEntries.length; i += 1) {
         const entry = cachedEntries[i];
         if (entry.kind === "row") {
           const off = virtualWindow.offset(entry.key);
           if (off !== null) {
             virtualAnchorKey = entry.key;
-            virtualAnchorOffset = scrollRoot.scrollTop - off;
+            virtualAnchorOffset = listScrollTop - off;
             break;
           }
         }
@@ -1488,6 +1788,10 @@ export function mountList(container, options) {
           heading.remove();
         }
         mountedSections.clear();
+        for (const divider of mountedDividers.values()) {
+          divider.remove();
+        }
+        mountedDividers.clear();
         if (virtualWindow) {
           virtualWindow.setKeys([]);
         }
@@ -1543,7 +1847,8 @@ export function mountList(container, options) {
         if (virtualAnchorKey !== null && scrollRoot) {
           const nextOff = virtualWindow.offset(virtualAnchorKey);
           if (nextOff !== null) {
-            anchoredScrollTop =
+            const postListOffset = readListOffsetInScroller();
+            const targetInList =
               nextOff > 0 &&
               typeof window !== "undefined" &&
               typeof window.metabrowser?.anchoredScrollTop === "function"
@@ -1551,9 +1856,10 @@ export function mountList(container, options) {
                     anchorIndex: 1,
                     rowHeight: nextOff,
                     offset: virtualAnchorOffset,
-                    fallbackTop: scrollRoot.scrollTop,
+                    fallbackTop: Math.max(0, scrollRoot.scrollTop - postListOffset),
                   })
                 : Math.max(0, nextOff + virtualAnchorOffset);
+            anchoredScrollTop = Math.max(0, postListOffset + targetInList);
           }
         }
 
@@ -1565,6 +1871,8 @@ export function mountList(container, options) {
       const wantedRows = new Set();
       /** @type {Set<string>} */
       const wantedSections = new Set();
+      /** @type {Set<string>} */
+      const wantedDividers = new Set();
       /** @type {Node[]} */
       const orderedNodes = [];
 
@@ -1581,6 +1889,12 @@ export function mountList(container, options) {
           orderedNodes.push(heading);
           continue;
         }
+        if (entry.kind === "divider") {
+          wantedDividers.add(entry.key);
+          const { divider } = getOrCreateDivider(entry.key, entry.dividerId, entry.label);
+          orderedNodes.push(divider);
+          continue;
+        }
         wantedRows.add(entry.key);
         let record = mountedRows.get(entry.key);
         if (!record) {
@@ -1592,7 +1906,7 @@ export function mountList(container, options) {
         orderedNodes.push(record.item);
       }
 
-      // Dispose unmounted rows and stale section headings before patching child order.
+      // Dispose unmounted rows, stale section headings, and stale dividers before patching order.
       for (const [key, record] of mountedRows.entries()) {
         if (!wantedRows.has(key)) {
           disposeRowRecord(record);
@@ -1603,6 +1917,12 @@ export function mountList(container, options) {
         if (!wantedSections.has(key)) {
           heading.remove();
           mountedSections.delete(key);
+        }
+      }
+      for (const [key, divider] of mountedDividers.entries()) {
+        if (!wantedDividers.has(key)) {
+          divider.remove();
+          mountedDividers.delete(key);
         }
       }
 
@@ -1690,7 +2010,7 @@ export function mountList(container, options) {
       const target = result.key ? mountedRows.get(result.key) : null;
       if (target) {
         patchRowRecord(target, target.object, target.position);
-        measureMountedInWindow([target.key], []);
+        remeasureRows([target.key]);
         target.link.focus();
       } else {
         syncData();
@@ -1817,6 +2137,19 @@ export function mountList(container, options) {
     },
     /** Trigger a manual refresh sync (e.g., after container resize). */
     sync: syncData,
+    /**
+     * Re-measure one row (or all mounted rows when *ref* is omitted) in the virtualized
+     * height table and reconcile spacers immediately while preserving scroll and focus.
+     *
+     * @param {MetabrowserObjectRef | null} [ref]
+     */
+    remeasure(ref = null) {
+      if (ref) {
+        remeasureRows([objectRefKey(ref)]);
+      } else {
+        remeasureRows();
+      }
+    },
     state: () => model.state(),
     dispose() {
       if (disposed) {
@@ -1827,11 +2160,13 @@ export function mountList(container, options) {
       unsubscribeCollection();
       root.removeEventListener("keydown", onKeyDown);
       scrollRoot?.removeEventListener("scroll", onScroll);
+      rowResizeObserver?.disconnect();
       for (const record of mountedRows.values()) {
         disposeRowRecord(record);
       }
       mountedRows.clear();
       mountedSections.clear();
+      mountedDividers.clear();
       spacerPool.length = 0;
       root.remove();
     },

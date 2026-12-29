@@ -55,10 +55,12 @@
   white-space: nowrap;
 }
 
-.folder-activity-notice {
+.folder-activity-notice,
+.folder-activity-stale-banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
 }
 
@@ -104,12 +106,26 @@
   color: var(--muted);
 }
 
+.folder-activity-kind-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
 .folder-activity-kind-chips {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.folder-activity-raw-toggle {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 .folder-activity-actor-chip {
@@ -147,7 +163,21 @@
   padding-inline: 8px;
 }
 
-.folder-activity-feed-icon {
+.folder-activity-feed-list-host .mb-object-slot-title {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.folder-activity-feed-list-host .mb-object-disclosure-row {
+  padding: 0 8px 8px calc(8px + var(--icon-glyph) + 10px);
+}
+
+.folder-activity-feed-list-host .mb-object-children {
+  padding-inline-start: calc(8px + var(--icon-glyph) + 10px);
+}
+
+.folder-activity-feed-icon,
+.folder-activity-child-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -157,7 +187,8 @@
   color: var(--muted);
 }
 
-.folder-activity-feed-icon > svg {
+.folder-activity-feed-icon > svg,
+.folder-activity-child-icon > svg {
   width: 100%;
   height: 100%;
 }
@@ -214,7 +245,16 @@
   color: var(--badge-merged-text);
 }
 
+.folder-activity-entity-ref,
+.folder-activity-child-entity-ref {
+  flex: none;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
 .folder-activity-feed-title {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -222,10 +262,19 @@
 }
 
 .folder-activity-feed-ref,
-.folder-activity-feed-sha {
+.folder-activity-feed-meta-ref,
+.folder-activity-feed-sha,
+.folder-activity-feed-target {
   display: inline-flex;
   flex: none;
   align-items: center;
+  gap: 5px;
+}
+
+.folder-activity-feed-target {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+  white-space: nowrap;
 }
 
 .folder-activity-feed-pill {
@@ -252,6 +301,52 @@
   min-width: 0;
 }
 
+.folder-activity-comment-tally {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+
+.folder-activity-comment-tally-link:hover {
+  color: var(--text);
+}
+
+.folder-activity-comment-tally-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.folder-activity-comment-tally-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.folder-activity-provenance,
+.folder-activity-pull-context {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+  transition:
+    color var(--transition-fast),
+    text-decoration-color var(--transition-fast);
+}
+
+.folder-activity-provenance:hover,
+.folder-activity-pull-context:hover {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+
 .folder-activity-feed-detail {
   display: inline-flex;
   align-items: center;
@@ -260,13 +355,11 @@
   white-space: nowrap;
 }
 
-/* Expanded clumped activity member rows (`buildActivityMemberList` in `pulse-digest-rows.js`)
-   show `.git-commit-sha`, ellipsized title, normalized `mb.actorIdentity` (with avatar and
-   muted `@login`), and right-aligned `mb.ageLabel`. */
+/* Expanded associated-events & clumped member rows */
 .folder-activity-children-list {
   list-style: none;
   margin: 0;
-  padding: 4px 0 8px;
+  padding: 2px 0 8px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -278,7 +371,7 @@
   align-items: center;
   gap: 6px 8px;
   min-height: var(--ui-row-height);
-  padding-inline: 6px;
+  padding: 2px 6px;
   color: var(--text);
   text-decoration: none;
   border-radius: var(--radius-chrome);
@@ -294,11 +387,16 @@ a.folder-activity-child-row:focus-visible {
 }
 
 .folder-activity-child-title {
-  flex: 1 1 auto;
+  flex: 1 1 140px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.folder-activity-child-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .folder-activity-child-actor {
@@ -315,18 +413,66 @@ a.folder-activity-child-row:focus-visible {
   text-align: end;
 }
 
+.folder-activity-sub-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline-start: 6px;
+}
+
+.folder-activity-sub-disclosure {
+  align-self: flex-start;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+.folder-activity-sub-disclosure:hover,
+.folder-activity-sub-disclosure:focus-visible {
+  color: var(--text);
+}
+
+.folder-activity-sub-children-list {
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.folder-activity-child-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
 .folder-activity-child-empty,
 .folder-activity-child-note {
   margin: 4px 6px 8px;
   color: var(--muted);
 }
 
+/* ── Infinite-scroll sentinel & end-of-window footer ─────────────────── */
+
 .folder-activity-pagination {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-block-start: 4px;
+  gap: 8px;
+  padding-block: 8px 4px;
+  color: var(--muted);
+}
+
+.folder-activity-pagination-sentinel {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.folder-activity-end-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
   color: var(--muted);
 }
 

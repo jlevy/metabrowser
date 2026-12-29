@@ -10361,6 +10361,63 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   color: var(--muted);
   cursor: pointer;
 }
+.mb-object-disclosure:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.mb-object-disclosure-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+}
+.mb-object-disclosure-chevron > svg {
+  width: 100%;
+  height: 100%;
+}
+.mb-object-disclosure-row {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--content-padding-x) 8px calc(var(--content-padding-x) + var(--icon-glyph) + 10px);
+}
+.mb-object-disclosure-row[hidden] {
+  display: none;
+}
+.mb-object-disclosure--labeled {
+  width: auto;
+  height: auto;
+  min-block-size: var(--ui-row-height);
+  margin: 0;
+  padding: 2px 6px;
+  gap: 5px;
+  font-family: var(--font-sans);
+  font-weight: var(--weight-medium);
+  line-height: 1.25;
+}
+.mb-object-disclosure-label {
+  text-box: var(--text-box-trim);
+}
+.mb-object-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.mb-object-divider::before,
+.mb-object-divider::after {
+  content: "";
+  flex: 1 1 24px;
+  height: 1px;
+  background: var(--border);
+}
+.mb-object-divider-label {
+  flex: 0 1 auto;
+  text-align: center;
+}
 .mb-object-row-line:has(> :is(.mb-object-row--compact, .mb-object-row--nav-row))
   > .mb-object-disclosure {
   margin-block-start: 4px;

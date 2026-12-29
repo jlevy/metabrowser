@@ -4780,9 +4780,22 @@ declare global {
           index: number,
         ) => string | { id: string; label: string; collapsible?: boolean } | null | undefined)
       | null;
+    dividerBefore?:
+      | ((
+          object: MetabrowserObjectRecord,
+          index: number,
+        ) => { id: string; label: string } | null | undefined)
+      | null;
     canExpand?: ((object: MetabrowserObjectRecord) => boolean) | null;
+    disclosureLabel?:
+      | ((object: MetabrowserObjectRecord, expanded: boolean) => string | null | undefined)
+      | null;
     renderChildren?:
-      | ((container: HTMLElement, object: MetabrowserObjectRecord) => (() => void) | undefined)
+      | ((
+          container: HTMLElement,
+          object: MetabrowserObjectRecord,
+          context?: Readonly<{ remeasure: () => void }>,
+        ) => (() => void) | undefined)
       | null;
     renderEmpty?: ((container: HTMLElement, freshness: MetabrowserFreshness) => void) | null;
     emptyText?: string;
@@ -4799,6 +4812,7 @@ declare global {
     setCurrent(ref: MetabrowserObjectRef | null): void;
     setDensity?(density: "default" | "compact"): void;
     sync(): void;
+    remeasure?(ref?: MetabrowserObjectRef | null): void;
     state(): Readonly<{
       focused: string | null;
       current: string | null;

@@ -77,13 +77,13 @@ def test_pure_activity_model_fragments_day_sections_feed_rows_and_notices(
         "yesterday": {"id": "2026-12-19", "label": "Yesterday", "collapsible": False},
         "older": {"id": "2026-12-09", "label": "Dec 9, 2026", "collapsible": False},
     }
-    assert step["forcePushBadge"] == "History rewrite"
+    assert step["forcePushBadge"] == "Force-pushed"
     assert step["mergedTone"] == "merged"
     assert step["updateCountsText"] == "3 pushes, 2 comments"
     assert step["updateCountsSingular"] == "1 push, 1 comment"
     assert step["clumpedRow"] == {
         "kind": "push",
-        "badge": "Push",
+        "badge": "Pushed",
         "pill": "3 pushes",
         "refPill": {"name": "main", "label": "main", "kind": "local", "ref": "refs/heads/main"},
         "detailText": "main",
@@ -216,10 +216,19 @@ def test_shared_updates_projection_preferred_view_and_counterpart_activity(
     }
     upd = step["updatesProjection"]
     assert upd["afterInitialPoll"]["rowCount"] == 3
-    assert upd["afterInitialPoll"]["seededEventTitle"] == "Merge pull request #52: Add Activity tab"
+    assert upd["afterInitialPoll"]["anchoredNow"] == 1766246399
+    assert upd["afterInitialPoll"]["seededEventTitle"] == "Add Activity tab"
     assert upd["afterInitialPoll"]["seededUpdateTitle"] == "Pushes to main"
     assert upd["afterStaleRestart"] == {"generation": "upd-gen-2", "rowCount": 3}
-    assert upd["afterPage2"] == {"rowCount": 4, "nextAfter": None}
+    assert upd["afterPage2"] == {
+        "rowCount": 4,
+        "nextAfter": None,
+        "anchoredNowPinnedOnPage2": True,
+    }
+    assert upd["preserveOnStaleResult"] == {
+        "rowCount": 3,
+        "staleUpdateAvailable": True,
+    }
     assert upd["bareRefreshSupersededLoadMore"] == {
         "issuedFreshPage1WhileLoadMoreInFlight": True,
         "genAfterBareRefresh": "upd-gen-superseded-p1",
@@ -246,7 +255,7 @@ def test_mounted_streamlined_activity_view_lifecycle_disclosures_pagination_and_
     assert step["telemetryBandsAboveFeed"] == 0
     assert step["pulseOrRefRequests"] == 0
     assert step["initialSectionHeadings"] == ["Today", "Yesterday"]
-    assert step["feedPillSummary"]["refChips"] == ["main", "v2.0.0"]
+    assert step["feedPillSummary"]["refChips"] == ["main", "main", "v2.0.0"]
     assert step["releaseClickNav"] == {
         "target": {"path": "", "fragment": "pulse-releases"},
         "opts": {"viewId": "pulse"},
@@ -311,9 +320,9 @@ def test_overview_shared_updates_upgrade_and_contributors_activity_handoff(
     assert overview["railReleaseHref"] == "/view/#pulse-releases"
     assert overview["recentHeadingHasTally"] is False
     assert overview["recentTitles"] == [
-        "Merge pull request #52: Add Activity tab",
+        "Add Activity tab",
         "Pushes to main",
-        "Published release v2.0.0",
+        "Version 2.0",
     ]
     assert overview["recentRefChips"] == ["main", "v2.0.0"]
     assert overview["zeroExtraUpdatesFetchOnSwitch"] is True
@@ -425,6 +434,89 @@ def test_activity_mount_settlement_after_overview_preload_and_stale_load_more_re
     assert step["freshPage2Calls"] == 1
     assert step["rowsAfterStaleLoadMore"] == 4
     assert step["spuriousPage2AfterSupersede"] == 0
+
+
+def test_events_ui_associated_disclosures_chips_raw_provenance_horizon_and_window(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "events UI: verb-first rows, associated events (inline/lazy/stack), chips, Raw toggle, provenance, horizon, and end-of-window"
+    ]
+    assert step["defaultWindowChipChecked"] is True
+    assert "stacks:Stacks 1" in step["chipSummary"]
+    assert "comments:Comments 2" in step["chipSummary"]
+    # Honest raw counts on auto-ungrouping lower-level chips.
+    assert "commits:Commits 4" in step["chipSummary"]
+    assert "refs:Branches and Tags 3" in step["chipSummary"]
+    assert step["horizonDividerText"] == (
+        "GitHub comment and branch events end here; showing commits, pull requests, issues, and releases"
+    )
+    assert step["pr42MergedCheckGlyph"] is True
+    assert step["pr42CommentText"] == "4"
+    assert step["stackDisclosureLabel"] == "Associated events (4)"
+    assert step["itemCallsAfterInlineExpand"] == 0
+    assert step["stackPrTitles"] == [
+        "Fix header 2-line title overlap",
+        "Polish buttons and guide",
+    ]
+    assert step["stackSubLabel"] == "1 merge commit, 1 deleted branch"
+    assert step["stackSubHasAriaControls"] is True
+    assert step["stackSubRevealedCount"] == 2
+    assert step["lazyItemRequestPinnedNow"] is True
+    assert step["pr42ExpandedChildCount"] == 2
+    assert step["pr42CollapsedAfterLeft"] is True
+    assert step["pr42FocusKeptAfterLeft"] is True
+    assert step["rowsPreservedOnScrolledStale"] == 3
+    assert step["commitsAutoUngroupedUrl"] is True
+    assert step["commitsProvenanceLabel"] == "via #42"
+    assert step["rawProvenanceLabels"] == ["via #42", "via Release v2.0.0"]
+    assert step["navigatedRoutes"] == ["/pull/42#conversation", "/pull/42"]
+    assert step["endFooterLabel30d"] == "End of 30d window"
+    assert step["endExpandButtons30d"] == ["Switch to 90d", "Show all history"]
+    assert step["switchedTo90d"] is True
+
+
+def test_single_source_event_verb_table_matches_python_backend() -> None:
+    """Every canonical kind + detail refinement in `updates/verbs.py` matches `activity-model.js`."""
+    from metabrowser.updates.models import CANONICAL_UPDATE_KINDS
+    from metabrowser.updates.verbs import describe_event_verb
+
+    require_node()
+    cases: list[tuple[str, dict[str, Any] | None]] = [
+        *((kind, None) for kind in sorted(CANONICAL_UPDATE_KINDS)),
+        ("release", {"is_prerelease": True}),
+        ("opened", {"action": "reopened"}),
+        ("opened", {"draft": True}),
+        ("issue-opened", {"action": "reopened"}),
+        ("issue-closed", {"state_reason": "completed"}),
+        ("issue-closed", {"state_reason": "not_planned"}),
+        ("issue-closed", {"state_reason": "duplicate"}),
+        ("commit", {"is_merge": True}),
+        ("custom-plugin-event", None),
+    ]
+    model_path = ROOT / "src" / "metabrowser" / "builtin_plugins" / "folder" / "activity-model.js"
+    script = (
+        f"const cases = {json.dumps(cases)};\n"
+        f"import({json.dumps(model_path.as_uri())}).then((m) => {{\n"
+        "  const out = cases.map(([kind, detail]) => {\n"
+        "    const d = m.describeEventVerb(kind, detail);\n"
+        "    return { kind, detail, verb: d.verb, badge: d.badge, tone: d.tone, tier: d.tier, icon: d.icon };\n"
+        "  });\n"
+        "  process.stdout.write(JSON.stringify(out));\n"
+        "});\n"
+    )
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    js_results = json.loads(result.stdout)
+    for (kind, detail), js_desc in zip(cases, js_results, strict=True):
+        py_desc = describe_event_verb(kind, detail)
+        assert (js_desc["verb"], js_desc["badge"], js_desc["tone"], js_desc["tier"]) == (
+            py_desc.verb,
+            py_desc.badge,
+            py_desc.tone,
+            py_desc.tier,
+        ), f"verb mismatch for {(kind, detail)!r}: js={js_desc!r} py={py_desc!r}"
+        assert js_desc["icon"], f"missing icon for {(kind, detail)!r}"
 
 
 def test_activity_model_issue_url_localization_verifies_repo_number_and_anchor() -> None:

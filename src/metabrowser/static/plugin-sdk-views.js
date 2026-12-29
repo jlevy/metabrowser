@@ -3266,6 +3266,16 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>',
     layers: // Lucide `layers`
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>',
+    gitMerge: // Bespoke: Lucide git-merge with upper-right completion check mark (Principle 10)
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/><path d="m15 6.5 2 2 4-4"/></svg>',
+    gitPullRequestDraft: // Lucide `git-pull-request-draft`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M18 6V5"/><path d="M18 11v-1"/><line x1="6" x2="6" y1="9" y2="21"/></svg>',
+    gitPullRequestClosed: // Lucide `git-pull-request-closed`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="m21 3-6 6"/><path d="m21 9-6-6"/><path d="M18 11.5V15"/><circle cx="18" cy="18" r="3"/></svg>',
+    circleSlash: // Lucide `circle-slash`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="9" x2="15" y1="15" y2="9"/></svg>',
+    messageSquare: // Lucide `message-square`
+      '<svg viewBox="-3 -2.5 30 30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>',
   });
 
   /**
@@ -11098,26 +11108,43 @@
         "bucket_end",
         "limit",
         "sync",
+        "grouped",
         "now",
       ];
       for (const key of optionalKeys) {
         const val = params[key];
-        if (
+        if (typeof val === "boolean") {
+          baseQuery.set(key, val ? "1" : "0");
+        } else if (
           (typeof val === "string" && val.trim()) ||
           (typeof val === "number" && Number.isFinite(val))
         ) {
           baseQuery.set(key, String(val).trim());
         }
       }
-
-      /** @param {string | null} [after] */
-      function routeFor(after = null) {
-        if (!after) {
-          return `/api/updates?${baseQuery.toString()}`;
+      if (!baseQuery.has("kinds") && typeof params.kind === "string" && params.kind.trim()) {
+        baseQuery.set("kinds", params.kind.trim());
+      }
+      if (!baseQuery.has("now")) {
+        const rawAnchored = params.anchored_now;
+        if (
+          (typeof rawAnchored === "string" && rawAnchored.trim()) ||
+          (typeof rawAnchored === "number" && Number.isFinite(rawAnchored))
+        ) {
+          baseQuery.set("now", String(rawAnchored).trim());
         }
-        const paged = new URLSearchParams(baseQuery);
-        paged.set("after", after);
-        return `/api/updates?${paged.toString()}`;
+      }
+
+      /** @param {unknown} snapshot @returns {number | null} */
+      function extractAnchoredNow(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return null;
+        }
+        const raw = /** @type {Record<string, unknown>} */ (snapshot).anchored_now;
+        if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+          return Math.trunc(raw);
+        }
+        return null;
       }
 
       /** @type {AbortController | null} */
@@ -11126,10 +11153,25 @@
       let disposed = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
+      /** @type {number | null} */
+      let anchoredNow = null;
 
-      /** @param {number} token @param {string | null} [after] */
-      async function fetchPage(token, after = null) {
-        const route = routeFor(after);
+      /** @param {string | null} [after] @param {number | null} [pinnedNow] */
+      function routeFor(after = null, pinnedNow = anchoredNow) {
+        if (!after) {
+          return `/api/updates?${baseQuery.toString()}`;
+        }
+        const paged = new URLSearchParams(baseQuery);
+        paged.set("after", after);
+        if (!paged.has("now") && pinnedNow !== null) {
+          paged.set("now", String(pinnedNow));
+        }
+        return `/api/updates?${paged.toString()}`;
+      }
+
+      /** @param {number} token @param {string | null} [after] @param {number | null} [pinnedNow] */
+      async function fetchPage(token, after = null, pinnedNow = anchoredNow) {
+        const route = routeFor(after, pinnedNow);
         const controller = new AbortController();
         activeController = controller;
         try {
@@ -11166,12 +11208,14 @@
         isDisposed: () => disposed,
         getToken: () => runToken,
         async onStep(token) {
-          const next = await fetchPage(token, null);
+          const next = await fetchPage(token, null, null);
           if (disposed || token !== runToken) {
             return true;
           }
           if (next && typeof next === "object") {
-            lastSnapshot = /** @type {Record<string, unknown>} */ (next);
+            const nextRec = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = nextRec;
+            anchoredNow = extractAnchoredNow(nextRec);
           }
           const pending = hasCorePendingUpdateSource(next);
           controls?.update(next, { freshness: pending ? "refreshing" : "current" });
@@ -11198,11 +11242,14 @@
 
       async function readOnce() {
         cancelWork();
+        anchoredNow = null;
         const token = runToken;
-        const snapshot = await fetchPage(token, null);
+        const snapshot = await fetchPage(token, null, null);
         if (!disposed && token === runToken) {
           if (snapshot && typeof snapshot === "object") {
-            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+            const snapRec = /** @type {Record<string, unknown>} */ (snapshot);
+            lastSnapshot = snapRec;
+            anchoredNow = extractAnchoredNow(snapRec);
           }
           if (hasCorePendingUpdateSource(snapshot)) {
             poller.schedule(token);
@@ -11215,7 +11262,9 @@
       async function refreshOrPage(options) {
         const opts =
           options && typeof options === "object"
-            ? /** @type {{after?: unknown, more?: unknown}} */ (options)
+            ? /** @type {{after?: unknown, more?: unknown, preserveOnStale?: unknown, anchored_now?: unknown}} */ (
+                options
+              )
             : null;
         const explicitAfter =
           typeof opts?.after === "string" && opts.after.trim() ? opts.after.trim() : null;
@@ -11227,10 +11276,18 @@
         if (!cursor) {
           return readOnce();
         }
+        const explicitAnchored =
+          typeof opts?.anchored_now === "number" &&
+          Number.isFinite(opts.anchored_now) &&
+          opts.anchored_now >= 0
+            ? Math.trunc(opts.anchored_now)
+            : null;
+        const pinnedNow = explicitAnchored ?? anchoredNow ?? extractAnchoredNow(lastSnapshot);
+        const preserveOnStale = opts?.preserveOnStale === true;
         cancelWork();
         const token = runToken;
         try {
-          const nextPage = await fetchPage(token, cursor);
+          const nextPage = await fetchPage(token, cursor, pinnedNow);
           if (disposed || token !== runToken) {
             return lastSnapshot ?? nextPage;
           }
@@ -11260,11 +11317,36 @@
             }
             combined.push(row);
           }
+          const sameGeneration =
+            typeof lastSnapshot?.generation === "string" &&
+            lastSnapshot.generation.length > 0 &&
+            lastSnapshot.generation === pageRec.generation;
+          const keptAnchoredNow =
+            pinnedNow ?? extractAnchoredNow(pageRec) ?? extractAnchoredNow(lastSnapshot);
+          if (keptAnchoredNow !== null) {
+            anchoredNow = keptAnchoredNow;
+          }
+          /** @type {Record<string, unknown>} */
           const merged = {
             ...(lastSnapshot ?? {}),
             ...pageRec,
             rows: combined,
+            stale_update_available: false,
           };
+          if (keptAnchoredNow !== null) {
+            merged.anchored_now = keptAnchoredNow;
+          }
+          if (sameGeneration && lastSnapshot) {
+            if (lastSnapshot.counts_by_kind && typeof lastSnapshot.counts_by_kind === "object") {
+              merged.counts_by_kind = lastSnapshot.counts_by_kind;
+            }
+            if (
+              lastSnapshot.raw_counts_by_kind &&
+              typeof lastSnapshot.raw_counts_by_kind === "object"
+            ) {
+              merged.raw_counts_by_kind = lastSnapshot.raw_counts_by_kind;
+            }
+          }
           lastSnapshot = merged;
           return merged;
         } catch (error) {
@@ -11273,7 +11355,16 @@
               ? /** @type {{code?: unknown}} */ (error).code
               : null;
           if (errCode === "updates_stale") {
-            // Feed generation moved while paginating: restart cleanly from page 1.
+            if (preserveOnStale && lastSnapshot !== null) {
+              // Surface non-disruptive stale-update indication instead of wiping loaded pages
+              // and yanking scroll depth back to row 1 while the reader is scrolled down.
+              lastSnapshot = {
+                ...lastSnapshot,
+                stale_update_available: true,
+              };
+              return lastSnapshot;
+            }
+            // Near the top (or default caller): restart cleanly from page 1.
             return readOnce();
           }
           throw error;
@@ -11316,7 +11407,9 @@
             return;
           }
           if (snapshot && typeof snapshot === "object") {
-            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+            const snapRec = /** @type {Record<string, unknown>} */ (snapshot);
+            lastSnapshot = snapRec;
+            anchoredNow = extractAnchoredNow(snapRec);
           }
           if (hasCorePendingUpdateSource(snapshot)) {
             poller.schedule(runToken);
@@ -11325,11 +11418,13 @@
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           lastSnapshot = null;
+          anchoredNow = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
           lastSnapshot = null;
+          anchoredNow = null;
           cancelWork();
         },
       };
