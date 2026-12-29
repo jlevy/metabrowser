@@ -51,12 +51,16 @@
 }
 /* The title and, on its last line beside the number, View on GitHub (docs/design-system.md,
    "View on GitHub"). The row holds the empty second line, not the title, and packs both at
-   its top, so a held one-line title keeps the button beside it. */
+   its top, so a held one-line title keeps the button beside it. Uses `align-items: end`
+   rather than `last baseline`: WebKit collapses CSS Grid track height to line 1 when
+   sizing `last baseline` over a nested grid containing `-webkit-box` (mb-1x71), while
+   `.view-header-end` shares `--page-title-font-size` and `--page-title-line-height` so
+   `end` puts its strut on line N's exact baseline in both Blink and WebKit. */
 .github-pull-title-row {
   display: grid;
   grid-template-columns: minmax(0, auto) auto;
   place-content: start;
-  align-items: last baseline;
+  align-items: end;
   column-gap: 8px;
 }
 /* A cold header seen with its title "Pull request #7", held at two lines (below) for want
@@ -126,7 +130,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-content: start;
-  align-items: first baseline;
+  align-items: start;
   column-gap: 0.35em;
 }
 .github-pull-title-text {
@@ -159,7 +163,7 @@
   font-weight: var(--pull-number-weight);
 }
 .github-pull-title-with-state > .github-pull-number {
-  align-self: last baseline;
+  align-self: end;
   white-space: nowrap;
 }
 /* One line: the author's sentence is cut short instead of wrapping the row, which made it

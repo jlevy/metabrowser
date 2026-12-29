@@ -7334,3 +7334,32 @@ def test_view_on_github_ink_and_contrast() -> None:
             assert more_ratio >= _AA_GRAPHIC, (
                 f".counterpart-more ({theme}) on {surface}: {more_ratio:.2f}:1"
             )
+
+
+def test_css_grids_never_use_last_baseline_alignment() -> None:
+    """CSS Grids must not use `last baseline` alignment, which collapses multi-line nested
+    grids / `-webkit-box` tracks to line 1 in WebKit (`WKWebView`, `mb-1x71`).
+
+    `.github-pull-title-row` and `.github-pull-title-with-state` align equal-line-height
+    title boxes via `end` / `start` so Blink and WebKit compute identical row heights and
+    optical centerlines.
+    """
+    box_alignment_props = (
+        "align-items",
+        "align-self",
+        "align-content",
+        "justify-items",
+        "justify-self",
+        "place-items",
+        "place-self",
+        "place-content",
+    )
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            for prop in box_alignment_props:
+                val = declarations.get(prop, "")
+                if re.search(r"\blast\s+baseline\b", val, re.IGNORECASE):
+                    offenders.append(f"{name} {selector}: {prop}: {val}")
+    assert not offenders, "\n".join(offenders)
