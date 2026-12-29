@@ -1885,6 +1885,37 @@ async function run() {
     assertEqual("virtual panel: scrolled window remains bounded", rows.length, 3);
     assertEqual("virtual panel: scrolled window advances ordinals", rows[0].dataset.ordinal, "2");
 
+    // WebKit can clamp the outer scroller to 0 during replaceChildren unless height is
+    // held and scrollTop is restored. Verify both the min-height hold and scrollTop restore.
+    const list = container.querySelector(".git-graph-list");
+    const origReplaceChildren = list.replaceChildren.bind(list);
+    let replaceCalls = 0;
+    let minHeightDuringReplace = "";
+    list.replaceChildren = (...nodes) => {
+      replaceCalls += 1;
+      minHeightDuringReplace = list.style.minHeight || "";
+      container.scrollTop = 0;
+      return origReplaceChildren(...nodes);
+    };
+    try {
+      container.scrollTop = 22;
+      internals.renderVirtualRows();
+      assertEqual("virtual panel: scrolling into a new range replaces children", replaceCalls, 1);
+      assertTrue(
+        "virtual panel: holds a non-zero min-height while replacing window children",
+        Number.parseFloat(minHeightDuringReplace) > 0,
+      );
+      assertEqual(
+        "virtual panel: restores scroller scrollTop when replaceChildren clamps it",
+        container.scrollTop,
+        22,
+      );
+    } finally {
+      list.replaceChildren = origReplaceChildren;
+      container.scrollTop = 66;
+      internals.renderVirtualRows();
+    }
+
     rows = container.querySelectorAll(".git-graph-row");
     assertTrue(
       "virtual panel: selection returns when its row remounts",

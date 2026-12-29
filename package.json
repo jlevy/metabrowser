@@ -19,7 +19,6 @@
     "mermaid": "12.3.0",
     "mustache": "4.2.0",
     "tryscript": "0.4.0",
-    "typescript": "6.0.3",
-    "vidtk-cli": "0.2.0"
+    "typescript": "6.0.3"
   }
 }

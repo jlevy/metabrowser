@@ -47,6 +47,8 @@ install:
 	# stale or locally contaminated lock fails here instead of shipping.
 	$(UV) sync --all-groups --locked
 	npm ci
+	# vidtk, when its submodule is checked out (the `vidtk` target below).
+	$(if $(wildcard $(VIDTK_DIR)/package.json),$(MAKE) vidtk)
 	@touch $(ENV_STAMP)
 
 $(NODE_MODULES_STAMP): $(NODE_LOCK_DEPS)
@@ -513,9 +515,17 @@ build:
 
 verify: install lint-check test audit build
 
-# Demo videos use the npm-locked vidtk CLI (docs/dev-workflow.md, "Demo Videos").
+# Demo videos, made by vidtk from explorations/gui-demo's scenarios. vidtk is vendored as
+# a Git submodule at vendor/vidtk for co-development (docs/dev-workflow.md, "Demo Videos").
+# `vidtk` initializes it when absent and builds it from its committed lock with install
+# scripts off; it never moves an existing checkout, so local edits inside vendor/vidtk are
+# built as they stand. `install` builds it only when checked out. `demo-audit` audits the
+# packages vidtk runs, not its development tools (SUPPLY-CHAIN-SECURITY.md, "vidtk
+# Submodule").
 #   make demo-check
+#   make demo-audit
 #   make demo DEMO=quick-macos-frame
+#   make demo-render DEMO=quick-macos-frame
 #   make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
 # `demo-prepare` readies a made demo for publishing: vidtk prepare, the README embed, and
 # the offline README check. vidtk runs no `gh`; it prints the steps that publish the set.
@@ -526,14 +536,19 @@ verify: install lint-check test audit build
 # declaration once vidtk reads every file back over HTTP. `demo-check-release` reads the
 # declared set from the release.
 #   make release-demo
-# An explicit VIDTK_CLI uses a separate build instead of the npm installation.
-DEMO_DEPS := $(if $(VIDTK_CLI),,node_modules/vidtk-cli/package.json)
+# An explicit VIDTK_CLI uses a separate build instead of the submodule.
+VIDTK_DIR := vendor/vidtk
+DEMO_DEPS := $(if $(VIDTK_CLI),,vidtk)
 DEMO ?=
 DEMO_FLAGS ?=
 DEMO_ARGS ?=
-.PHONY: demo demo-check demo-prepare release-demo demo-check-release
-node_modules/vidtk-cli/package.json: package.json package-lock.json .npmrc
-	npm ci
+.PHONY: vidtk demo demo-render demo-review demo-check demo-audit demo-prepare release-demo demo-check-release
+vidtk:
+	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
+	@if [ ! -f "$(VIDTK_DIR)/node_modules/.package-lock.json" ] || [ "$(VIDTK_DIR)/package-lock.json" -nt "$(VIDTK_DIR)/node_modules/.package-lock.json" ]; then \
+		(cd $(VIDTK_DIR) && npm ci --ignore-scripts && touch node_modules/.package-lock.json); \
+	fi
+	cd $(VIDTK_DIR) && npm run build
 
 demo-check: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --check
@@ -542,8 +557,17 @@ demo-check: $(DEMO_DEPS)
 demo-check-ui: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --check-ui $(DEMO) $(DEMO_FLAGS)
 
+demo-audit: vidtk
+	cd $(VIDTK_DIR) && NPM_AUDIT_SCOPE=runtime bash "$(CURDIR)/devtools/npm_audit.sh"
+
 demo: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs $(DEMO) $(DEMO_FLAGS) -- $(DEMO_ARGS)
+
+demo-render: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs --render $(DEMO) -- $(DEMO_ARGS)
+
+demo-review:
+	node explorations/gui-demo/demo.mjs --review --serve
 
 demo-prepare: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)

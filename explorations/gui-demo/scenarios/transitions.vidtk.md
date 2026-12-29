@@ -3,6 +3,7 @@
 # navigation pane's slide, a 180 ms move of the whole main pane (styles.css,
 # `--motion-reveal`), and Quick Search opening, which has no animation. Both keys are in
 # docs/reference-keyboard-shortcuts.md.
+format: vidtk/v1.0
 title: "Transitions, for the camera comparison"
 url: $METABROWSER_DEMO_URL
 # As written, Chrome's screencast with JPEG frames, as experiment 2 filmed it; demo.mjs's

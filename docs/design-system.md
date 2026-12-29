@@ -1532,8 +1532,12 @@ Every button belongs to one role-specific primitive:
 
 | Role | Primitive |
 | --- | --- |
-| Labelled action | `.btn` (uses `min-block-size` and vertical padding—never a fixed `block-size` without `white-space: nowrap`—so wrapped labels such as long Guided Review pager step names always stay enclosed inside the button border) |
+| Labelled action | `.btn` (add `.btn-primary` for one emphasized action beside neutral buttons; uses `min-block-size` and vertical padding, never a fixed `block-size` without `white-space: nowrap`, so wrapped labels such as long Guided Review pager step names stay enclosed inside the button border) |
 | Icon-only action | `.icon-btn` |
+| Bordered text entry | `.field-input` (single-line) and `.field-textarea` (multiline) |
+| Bordered card or panel surface | `.panel-card` with `.panel-card-head` and `.panel-card-body` |
+| Vertical hairline between toolbar groups | `.toolbar-divider` |
+| Scrollable standalone page using `styles.css` | `body.standalone-page` |
 | Filter value or filter menu | `.chip` and its variants, with `.chip-clear` the quiet reset ([Filter Controls](#filter-controls)) |
 | Exclusive choice among labelled values | `.chip-group[data-select="one"]` |
 | Menu row or segmented menu choice | `.menu-item` or `.menu-seg` |

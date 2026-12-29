@@ -1926,6 +1926,16 @@ body {
   overflow: hidden;
 }
 
+/* Standalone pages that load styles.css outside the two-pane app shell (such as
+   offline HTML exports and the GUI demo review gallery) opt out of the locked
+   viewport height so the document scrolls naturally. */
+body.standalone-page {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+  overflow: visible;
+}
+
 /* The base anchor: a link no rule colors is the design's link color, not the user agent's
    blue, or its purple once visited. `:where` makes it zero specificity, so any context's own
    color, hover, or ring wins without a selector fight, and `:any-link` covers a visited link
@@ -2257,6 +2267,84 @@ body {
 .btn:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
+}
+/* Emphasized primary action beside neutral .btn controls (docs/design-system.md,
+   "Control Families"). Uses the shared single-accent tint and ink so one call to
+   action stands out without introducing a second hue. */
+.btn-primary {
+  background: var(--highlight-bg);
+  border-color: var(--link);
+  color: var(--link);
+  font-weight: var(--weight-bold);
+}
+.btn-primary:hover {
+  background: var(--highlight-bg);
+  border-color: var(--link);
+  color: var(--link);
+  filter: var(--viz-hover-filter);
+}
+/* ── Text fields — shared single- and multi-line input primitives ──
+   Bordered square text entry matching the app's body type, chrome radius,
+   and shared focus ring. Use-site classes size or position the field;
+   they do not restyle its border, surface, type, or focus ring. */
+.field-input,
+.field-textarea {
+  border: var(--btn-border-width) solid var(--viz-border-strong);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--body-font-size);
+  line-height: 1.45;
+}
+.field-input {
+  padding: var(--btn-padding-y) 8px;
+}
+.field-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  resize: vertical;
+}
+.field-input::placeholder,
+.field-textarea::placeholder {
+  color: var(--muted);
+}
+.field-input:focus-visible,
+.field-textarea:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+/* ── Panel cards — shared bordered container primitive ───────────
+   Consumes the panel envelope tokens (--panel-border, --panel-header-bg,
+   --radius-document, --shadow-sm) so cards across dashboards, plugins,
+   and standalone tool surfaces share one square container grammar. */
+.panel-card {
+  background: var(--viz-surface);
+  border: var(--panel-border);
+  border-radius: var(--radius-document);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.panel-card-head {
+  background: var(--panel-header-bg);
+  border-bottom: 1px solid var(--border);
+  padding: 10px var(--boxed-prose-padding-inline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.panel-card-body {
+  padding: 10px var(--boxed-prose-padding-inline);
+}
+/* ── Toolbar divider — vertical hairline between control groups ── */
+.toolbar-divider {
+  width: 1px;
+  height: var(--chip-height);
+  background: var(--border);
+  margin-inline: 2px;
+  flex: none;
 }
 /* Parent navigation with a label, the treemap's Zoom out, is a bordered `.btn`
    (docs/design-system.md, "Parent Navigation"). Up alone, in a view header's

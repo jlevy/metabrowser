@@ -124,24 +124,29 @@ jobs:
         run: make build
 
   demo:
+    # Checks demo scenarios offline through the vendor/vidtk submodule and audits vidtk's
+    # runtime packages (docs/dev-workflow.md, "Demo Videos"). Only this job checks out the
+    # submodule.
     needs: plan
     if: needs.plan.outputs.run-demo == 'true'
     runs-on: ubuntu-latest
-    # 16-20 s in pull request #1157.
-    timeout-minutes: 2
+    # ~1.0 min cold for vendor/vidtk npm ci + build + checks + audit; warm runs ~20-30 s.
+    timeout-minutes: 3
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          submodules: true
           persist-credentials: false
 
       - name: Set up environment
         uses: ./.github/actions/setup-env
         with:
           include-uv: "false"
+          npm-cache-dependency-path: vendor/vidtk/package-lock.json
 
-      - name: Check the demo scenarios
-        run: make demo-check
+      - name: Check the demo scenarios and audit vidtk
+        run: make demo-check demo-audit
 
   unit:
     needs: plan

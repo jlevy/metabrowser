@@ -22,6 +22,10 @@ inputs:
       dependency caches completely for release artifact builds.
     required: false
     default: "auto"
+  npm-cache-dependency-path:
+    description: Lockfile path for actions/setup-node npm caching.
+    required: false
+    default: "package-lock.json"
 
 runs:
   using: composite
@@ -58,6 +62,7 @@ runs:
       with:
         node-version: "24.18.0"
         cache: ${{ inputs.cache-mode != 'none' && 'npm' || '' }}
+        cache-dependency-path: ${{ inputs.npm-cache-dependency-path }}
 
     - name: Set up Python
       if: inputs.include-uv == 'true'

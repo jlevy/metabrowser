@@ -370,7 +370,7 @@ defines the four-tier cadence and where each check runs.
 | `plan` | `python3 -m devtools.ci_gate plan`: classifies the change (`docs-only`, `macos-only`, `pull-request`, or `main`), chooses each tier’s interpreters and shard counts, and checks stacked PRs for conflicts with `main` via `git merge-tree` | every run; its summary says what it decided and from what |
 | `lint` | `make lint-check audit` | every run |
 | `distribution` | `make build` | code changes, and `docs-only` changes that touch a wheel-bundled doc in `pyproject.toml` |
-| `demo` | `make demo-check`: every demo scenario and the README declaration checked offline through the locked vidtk CLI ([Demo Videos](dev-workflow.md#demo-videos)) | code changes, and `docs-only` changes touching `README.md` or `docs/demos/` |
+| `demo` | `make demo-check demo-audit`: every demo scenario and the README declaration checked offline through the `vendor/vidtk` submodule, plus vidtk’s runtime audit ([Demo Videos](dev-workflow.md#demo-videos)) | code changes, and `docs-only` changes touching `README.md` or `docs/demos/` |
 | `unit` | `make test-parallel`, in parts by `SHARD` | code changes, on the plan’s interpreters and shards |
 | `goldens` | `make test-goldens`, in parts by `SHARD` | code changes, on the plan’s interpreters and shards |
 | `serial` | `make test-serial` | code changes, on the plan’s interpreters |

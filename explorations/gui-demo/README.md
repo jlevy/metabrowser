@@ -9,9 +9,9 @@ vidtk films a scenario, renders it, and verifies every frame.
 This folder holds what is Metabrowser’s own: the scenarios, the target map that turns
 their names into selectors, the corpus and demo home a take serves, and the list of
 demos the repository makes.
-The demos use the `vidtk-cli` version pinned in the npm lockfile.
-See the [development guide](../../docs/dev-workflow.md#demo-videos) for setup and
-[UI smoothness checks](../../docs/dev-workflow.md#checking-ui-smoothness).
+The demos use the pinned [vidtk](https://github.com/jlevy/vidtk) submodule at
+`vendor/vidtk`. See the [development guide](../../docs/dev-workflow.md#demo-videos) for
+setup and [UI smoothness checks](../../docs/dev-workflow.md#checking-ui-smoothness).
 
 ## Run It
 
@@ -54,12 +54,15 @@ adds:
 
 | Demo | Scenario | Made |
 | --- | --- | --- |
-| `quick-macos-frame` | [quick.md](scenarios/quick.md) as written | The README take: the native window with its title bar, no overlays, with the WebP, GIF, and still |
-| `quick-chrome` | quick.md on Chrome | The same steps in headless Chrome |
-| `transitions-chrome` | [transitions.md](scenarios/transitions.md) as written | The camera comparison on Chrome’s screencast |
-| `transitions-macos` | transitions.md on macOS | The camera comparison on the macOS window camera |
-| `home-macos-frame` | [home.md](scenarios/home.md) as written | The home screenshot, a still |
-| `walkthrough-chrome` | [walkthrough.md](scenarios/walkthrough.md) as written | The longer walk through |
+| `quick-macos-frame` | [quick.vidtk.md](scenarios/quick.vidtk.md) as written | The hero README demo: studio-framed native window with floating keystroke pills, captions, WebP, and still |
+| `files-macos-frame` | [files-explore.vidtk.md](scenarios/files-explore.vidtk.md) as written | Files/Bytes overview, full Treemap (`M`), age grouping, JSON `Values`/`Tree`, and distraction-free Mermaid doc (`\`) |
+| `pulse-macos-frame` | [pulse-history.vidtk.md](scenarios/pulse-history.vidtk.md) as written | Repository Pulse (`L`), Activity (`Y`), Contributors (`C`), and Commits graph & diff (`H`) |
+| `pulls-macos-frame` | [pr-review.vidtk.md](scenarios/pr-review.vidtk.md) as written | Pulls (`P`), `#` Quick Search, multi-step Guided Review (`R`), Docs diff (`D`), and Split/Unified Changes (`G`, `L`) |
+| `quick-chrome` | quick.vidtk.md on Chrome | The hero demo in headless Chrome |
+| `transitions-chrome` | [transitions.vidtk.md](scenarios/transitions.vidtk.md) as written | The camera comparison on Chrome’s screencast |
+| `transitions-macos` | transitions.vidtk.md on macOS | The camera comparison on the macOS window camera |
+| `home-macos-frame` | [home.vidtk.md](scenarios/home.vidtk.md) as written | The home screenshot, a still |
+| `walkthrough-chrome` | [walkthrough.vidtk.md](scenarios/walkthrough.vidtk.md) as written | The longer walk through |
 
 Before publishing a walkthrough capture, compare the tab names, controls, and visible
 states with the [UI Walkthrough](../../docs/guide-ui-walkthrough.md).
@@ -68,12 +71,14 @@ Replace a walkthrough still when its view no longer matches the capture.
 
 ## Scenarios
 
-A scenario is vidtk’s scenario envelope, a Markdown file whose YAML front matter is the
-script and whose body is for the people who edit it.
-The top-level keys are vidtk’s settings (`window`, `video`, `pointer`, `typing`,
-`captions`, `hygiene`, holds) and the scenario’s own fields (`title`, `url`, `targets`,
-`steps`). `vidtk schema` prints the JSON Schema and `vidtk settings FILE` each value
-with its source. The model is strict, so an unknown key is an error that names it.
+A scenario uses vidtk’s `.vidtk.md` envelope: a Markdown file whose YAML front matter
+begins with `format: vidtk/v1.0` and holds the script, and whose body documents the
+scenario for people who edit it.
+The top-level keys are `format`, vidtk’s settings (`window`, `video`, `stage`,
+`pointer`, `typing`, `captions`, `hygiene`, holds), and the scenario’s own fields
+(`title`, `url`, `targets`, `steps`). `vidtk schema` prints the JSON Schema and
+`vidtk settings FILE` each value with its source.
+The model is strict, so an unknown key is an error that names it.
 
 Two things are particular to this repository:
 

@@ -269,6 +269,37 @@ The `yaml-accelerator` extra opts in on CPython.
 Free-threaded CPython 3.14 and Windows ARM64 have no wheel for this pin.
 These three packages are the entire lockfile package delta.
 
+## vidtk Submodule
+
+[vidtk](https://github.com/jlevy/vidtk), the demo video toolkit, is first-party: the
+project owner’s MIT repository, built from this repository’s gui-demo spike and fdu’s
+cli-animate.
+It is vendored as a Git submodule at `vendor/vidtk`, pinned to one commit by
+the gitlink (`git submodule status vendor/vidtk`), so Metabrowser and vidtk can be
+co-developed in linked pull requests without waiting for an npm release
+([Demo Videos](docs/dev-workflow.md#demo-videos)).
+
+- **Source.** `https://github.com/jlevy/vidtk`, over HTTPS with no credentials.
+  The pull request that moves the pointer names the vidtk commit and pull request it
+  moves to, and the change is reviewed as a source change.
+- **Install.** `make vidtk` runs `npm ci --ignore-scripts` in the submodule, so vidtk’s
+  own committed `package-lock.json` is installed exactly and no install script runs.
+  vidtk’s own `.npmrc` keeps npm’s 14-day release age, and its CI holds every
+  third-party release in that lock past the cool-off (`npm run check:package-age`).
+- **What runs.** vidtk’s runtime dependencies, its own compiled code, and the TypeScript
+  compiler, which builds it.
+  The lock also installs vidtk’s other development tools (its linters, formatter, and
+  test runner), which no target here runs.
+- **Audit.** `make demo-audit` audits the runtime dependencies alone
+  (`NPM_AUDIT_SCOPE=runtime`, `npm audit --omit=dev`), which is the gate vidtk’s own CI
+  and release apply, and CI’s `demo` job fails on an advisory there.
+  The development tools are audited by vidtk’s CI, which reports their advisories
+  without failing.
+- **Reach.** Only `make vidtk`, `make demo`, `make demo-render`, `make demo-check`, and
+  `make demo-audit` use the submodule, and only CI’s `demo` job checks it out.
+  The wheel and source distribution exclude `vendor/` (`pyproject.toml`), and nothing in
+  the published package, the other CI jobs, or the publish workflow runs vidtk.
+
 ## Admitted Git in CI
 
 Production refuses repository acquisition below the Git security floor in

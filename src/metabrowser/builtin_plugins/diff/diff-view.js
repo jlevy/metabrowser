@@ -5757,6 +5757,9 @@ export function mountDiffSummary(slot, document_, api, options) {
  * @returns {{scrollToFile: (path: string) => FileJump, fileForPath: (path: string) => FileLookup, sectionForPath: (path: string) => HTMLElement | null, pathForSection: (section: Element) => string | null, currentFile: () => Extract<FileLookup, {kind: "file"}> | null, onCurrentFile: (listener: (file: Extract<FileLookup, {kind: "file"}> | null) => void) => () => void, firstScreen: () => Promise<void>, cancelPending: () => void, show: (mode: Shown) => void, dispose: () => void}}
  */
 export function mountDiffView(container, document_, api, options = {}) {
+  if (typeof container.classList?.add === "function") {
+    container.classList.add("metabrowser-diff-host");
+  }
   const root = el("div", "diff-root");
   const fixedLayout = options.layout === "unified" ? options.layout : null;
   const presentation = options.presentation ?? {};
