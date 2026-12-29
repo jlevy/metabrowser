@@ -625,10 +625,11 @@ sentence, the details it read, and the step that fixes it:
   is a warning, since every first clone that does not borrow from a checkout is then
   refused.
 - **`fonts`:** the local font cache (`application_cache() / "fonts"`): whether curated
-  fontsets (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`) are cached locally or
-  using offline fallbacks, total cached font size, and warnings when an edited
-  `.fontset.yml` fails validation, has stale source URLs, or a custom fontset is not yet
-  cached, with `metab font pull --all` or `metab font validate <id>` as the remedy.
+  fontsets (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`, `plex`) are cached
+  locally or using offline fallbacks, total cached font size, and warnings when an
+  edited `.fontset.yml` fails validation, has stale source URLs, or a custom fontset is
+  not yet cached, with `metab font pull --all` or `metab font validate <id>` as the
+  remedy.
 - **`event_log`:** whether a server writes its event log: where, and from which variable
   the directory comes.
   `METABROWSER_EVENT_LOG` turning it off is a warning, since no latency or failure is
@@ -1175,8 +1176,8 @@ Legacy admission can run offline without cloning.
 
 ### Font Themes and Local Font Cache
 
-Metabrowser ships six curated fontsets (`kpress` as the default, `hyperlegible`, `noto`,
-`public`, `hanken`, and `system`) defined by the `Fontset/v1` schema
+Metabrowser ships seven curated fontsets (`kpress` as the default, `hyperlegible`,
+`noto`, `public`, `hanken`, `plex`, and `system`) defined by the `Fontset/v1` schema
 (`src/metabrowser/fonts/schema.py`), supporting per-role OpenType features and
 `unicode-range` glyph overrides (such as `hyperlegible`’s and `public`’s `Noto Sans`
 `U+0030-0039` numeral overrides).

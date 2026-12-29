@@ -302,28 +302,33 @@ tokens they govern. `tests/test_chrome_typography.py` enforces that list across 
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
 
-The shell’s font preload, Settings `Fontset` chooser, and compiled stylesheet follow the
-active interface fontset (`src/metabrowser/fonts/routes.py`,
-`src/metabrowser/fonts/css.py`, and `src/metabrowser/static/fontset-switch.js`).
-Metabrowser ships six curated fontsets in fixed menu order (`kpress` as the default,
-`hyperlegible`, `noto`, `public`, `hanken`, and `system`), compiled deterministically
-into `/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries
-exclusively from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached
-`@font-face` preserves the typeface’s original family name with an explicit cache tag —
-`"<Family> (mb cache)"` for primary roles, `"<Family> (mb cache, sidebar)"` for
-`font-display: optional` sidebar faces, and `"<Family> (mb cache, <role> override)"` for
-role glyph overrides — with automatic role disambiguation when two roles share a family,
-so DevTools font inspection always identifies both the real typeface and its local cache
-origin. A role may declare `overrides[]` (`unicode_range`, optional `size_adjust`,
-`stretch`, and `feature_settings`) whose prepended `@font-face` rules substitute
-specific glyph ranges cleanly: `hyperlegible` pairs Atkinson Hyperlegible Next, Gelasio,
-and Google Sans Code (`ss01` single-story `g` matching Atkinson) with a `Noto Sans`
-`U+0030-0039` (`size-adjust: 93.6%`) override so its `0` aligns with Google Sans Code
-instead of Atkinson’s reverse-slashed zero; `public` pairs Public Sans, Noto Serif, and
-Google Sans Code (native two-story `g` matching Public Sans) with a `Noto Sans`
-`U+0030-0039` (`size-adjust: 101.3%`) override to tighten Public Sans’s tabular numerals
-without introducing a slashed zero; and `hanken` pairs Hanken Grotesk, Charis SIL, and
-Google Sans Code (native two-story `g` matching Hanken Grotesk).
+The shell’s font preload, Settings `Fontset` chooser (with its muted three-line
+Sans/Serif/Mono role and customization summary directly below, sized to match the menu’s
+`Default diff layout` chooser), and compiled stylesheet follow the active interface
+fontset (`src/metabrowser/fonts/routes.py`, `src/metabrowser/fonts/css.py`, and
+`src/metabrowser/static/fontset-switch.js`). Metabrowser ships seven curated fontsets in
+fixed menu order (`kpress` as the default, `hyperlegible`, `noto`, `public`, `hanken`,
+`plex`, and `system`), compiled deterministically into
+`/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries exclusively
+from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached `@font-face` preserves
+the typeface’s original family name with an explicit cache tag — `"<Family> (mb cache)"`
+for primary roles, `"<Family> (mb cache, sidebar)"` for `font-display: optional` sidebar
+faces, and `"<Family> (mb cache, <role> override)"` for role glyph overrides — with
+automatic role disambiguation when two roles share a family, so DevTools font inspection
+always identifies both the real typeface and its local cache origin.
+A role may declare `overrides[]` (`unicode_range`, optional `size_adjust`, `stretch`,
+and `feature_settings`) whose prepended `@font-face` rules substitute specific glyph
+ranges cleanly: `hyperlegible` pairs Atkinson Hyperlegible Next, Gelasio, and Google
+Sans Code (`ss01` single-story `g` matching Atkinson) with a `Noto Sans` `U+0030-0039`
+(`size-adjust: 93.6%`) override so its `0` aligns with Google Sans Code instead of
+Atkinson’s reverse-slashed zero; `public` pairs Public Sans, Gelasio (`8.3°` italic
+matching Public Sans’s `8.1°` within `Δ0.2°`), and Google Sans Code (native two-story
+`g` matching Public Sans) with a `Noto Sans` `U+0030-0039` (`size-adjust: 101.3%`)
+override to tighten Public Sans’s tabular numerals without introducing a slashed zero;
+`hanken` pairs Hanken Grotesk, Charis SIL, and Google Sans Code (native two-story `g`
+matching Hanken Grotesk); and `plex` pairs the complete IBM Plex superfamily (IBM Plex
+Sans VF, IBM Plex Serif, and IBM Plex Mono, sharing `0.516` x-height, `0.698`
+cap-height, and `2a/2g` anatomy across all three roles).
 `kpress` preloads its cached primary sans face (or KPress’s bundled same-origin Source
 Sans 3 when uncached), `noto` pulls Noto Sans, Noto Serif, and Google Sans Code (with
 OpenType `ss01` single-story `g` matching Noto Sans and an alternating roman/italic
@@ -332,8 +337,8 @@ requests.
 A preload fetches a face even when the selected CSS stack never uses it, so the
 shell reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
 `test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
-head for default, KPress, Hyperlegible, Noto, Public, Hanken, System, and unrecognized
-preferences.
+head for default, KPress, Hyperlegible, Noto, Public, Hanken, Plex, System, and
+unrecognized preferences.
 
 ### Serif Is for Documents
 

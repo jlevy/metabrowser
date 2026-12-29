@@ -2,7 +2,7 @@ import Foundation
 
 /// Warms Metabrowser's local font cache (`metab font pull --all`) in the background once
 /// a compatible runtime is adopted so curated fontsets (`kpress`, `hyperlegible`, `noto`,
-/// `public`, `hanken`) stay offline-ready.
+/// `public`, `hanken`, `plex`) stay offline-ready.
 /// Failures (offline, older `metab`, or timeout) are silent: browsing continues cleanly
 /// on fallback fonts.
 public nonisolated enum FontWarmup {
