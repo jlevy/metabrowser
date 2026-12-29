@@ -323,18 +323,21 @@ future contributors and agents never need to be reminded:
   full detail pages) without data loss.
   *(Enforced by `tests/test_github_entity_presentation.py` and single-source verb parity
   tests.)*
-- **Principle 10: Hold geometry steady and encode essential state on more than one
-  channel.** Never signal a state change by shifting font size, weight, spacing, or
-  border geometry (for example, bolding a selected chooser option so sibling labels jump
-  on selection), and never rely on color alone.
-  Pair at least two quiet, stable visual cues for every essential state difference—such
-  as a surface/ink change paired with a pre-budgeted checkmark in single-choice and
-  multi-choice controls, or a distinct completion mark paired with semantic hue and
-  shape in state icons (for example, the merged PR icon’s purple merge glyph plus an
-  upper-right checkmark, mirroring the closed PR icon’s upper-right `×` and the
-  completed issue icon’s checkmark)—so essential state is unmistakable, accessible on
-  monochrome displays and to readers with color-vision impairments, and free of
-  superfluous variation.
+- **Principle 10: Minimize visual tiers, and make real distinctions unmistakable across
+  more than one dimension.** Keep the visual vocabulary sparse: do not invent
+  near-duplicate font sizes, weights, or borders when fewer tiers are clearer (for
+  example, avoid three subtly different text sizes where two suffice, and keep chooser
+  options at identical font size and weight so selection never causes distracting layout
+  jitter). When two elements *do* carry a real difference in role or state, coordinate at
+  least two quiet, intentional dimensions rather than a timid single-axis tweak or color
+  alone: separate genuine fine print beneath serif prose by size, typeface (sans), and
+  muted ink together; signal chooser selection with both a surface/ink change and a
+  pre-budgeted checkmark; and pair semantic hue with shape and completion marks on state
+  icons (such as the merged PR icon’s purple merge glyph and upper-right checkmark,
+  mirroring the closed PR icon’s `×` and the completed issue icon’s checkmark).
+  Fewer tiers with redundant encoding removes visual noise while making essential
+  differences immediately legible—including on monochrome displays and for readers with
+  color-vision impairments.
   *(Enforced by chooser weight/layout and badge/icon contract checks in
   `tests/test_design_vocabulary.py` and Chrome layout regression tests.)*
 
