@@ -101,11 +101,13 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
-- [Structured events model, event subsumption, infinite-scrolling feed, and overview highlights](specs/active/plan-2026-12-29-events-model-and-activity-feed.md):
-  draft plan (`mb-o1k5`) upgrading `/api/updates`, the root `Activity`/`Events` tab, and
-  Overview’s `Recent Activity` panel with a complete verb-first event taxonomy,
-  deterministic higher-level event subsumption (stacks landed/opened, releases subsuming
-  tags, PRs subsuming branch creation/deletion and merge commits) with pre-collapsed
+- [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](specs/active/plan-2026-12-29-events-model-and-activity-feed.md):
+  draft plan (`mb-o1k5`) starting with Phase 0 prerequisites (eliminating inline status
+  text such as `"Refreshing…"` with an AST-backed `test_loading_states.py` gate, and
+  unifying Issue and Pull Request presentation and comment icon/tally cues across nav,
+  overview, detail headers, and events), followed by upgrading `/api/updates`, the root
+  `Activity`/`Events` tab, and Overview’s `Recent Activity` panel with a verb-first
+  event taxonomy, deterministic higher-level event subsumption with pre-collapsed
   `Associated events` disclosures, virtualized infinite scrolling with snapshot-anchored
   multi-span cursors, and milestone-focused Overview highlights
 - [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
