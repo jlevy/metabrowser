@@ -71,6 +71,8 @@ async function main() {
       });
       const fontRect = sel?.getBoundingClientRect();
       const diffRect = diffSel?.getBoundingClientRect();
+      const detailsEl = document.getElementById("app-font-details");
+      const versionEl = document.querySelector("#settings-menu .menu-version");
       return {
         appFont: root.getAttribute("data-app-font"),
         rowLabel,
@@ -81,6 +83,8 @@ async function main() {
           ? getComputedStyle(kpressHost).getPropertyValue("--kpress-line-height-normal").trim()
           : "",
         details: readDetails(),
+        detailsFontSize: detailsEl ? getComputedStyle(detailsEl).fontSize : "",
+        versionFontSize: versionEl ? getComputedStyle(versionEl).fontSize : "",
         fontSelectWidth: fontRect ? Math.round(fontRect.width) : 0,
         diffSelectWidth: diffRect ? Math.round(diffRect.width) : 0,
         fontSelectHeight: fontRect ? Math.round(fontRect.height) : 0,
@@ -119,6 +123,12 @@ async function main() {
     assert(
       Math.abs(initial.fontSelectHeight - initial.diffSelectHeight) <= 1,
       `Fontset chooser height (${initial.fontSelectHeight}px) must match Default diff layout (${initial.diffSelectHeight}px)`,
+    );
+    assert(initial.versionFontSize.length > 0, "settings menu footer version is visible");
+    assert.equal(
+      initial.detailsFontSize,
+      initial.versionFontSize,
+      `muted fontset details (${initial.detailsFontSize}) must match menu version footer (${initial.versionFontSize})`,
     );
 
     // 2. Switch to Noto via Settings dropdown (#app-font-select) -> updates DOM, cookie, CSS, ss01!

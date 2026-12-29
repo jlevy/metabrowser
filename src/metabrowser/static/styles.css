@@ -3017,13 +3017,13 @@ details[open] > summary.fold-expander::before {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: 6px;
-  row-gap: 1px;
+  row-gap: 2px;
   width: 0;
   min-width: 100%;
   padding: 2px var(--menu-row-inset) 3px;
   color: var(--muted);
   font-family: var(--font-sans);
-  font-size: var(--micro-font-size);
+  font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
   line-height: 1.35;
   letter-spacing: 0;
