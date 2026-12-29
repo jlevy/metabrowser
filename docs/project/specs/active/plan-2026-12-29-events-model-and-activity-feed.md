@@ -1050,66 +1050,66 @@ Phase 0 prerequisites before the Events model changes.
 
 ### Phase 0: Prerequisite Design-System Principles, Loading Gate, Unified Issue/PR Presentation, and Automatic Scroll Pagination
 
-- [ ] **Phase 0A: Loading-state cleanup and AST gate**
-  - [ ] Fix `/pulls` and `/issues` overview headers (`github-list-chrome.js:632`) to
+- [x] **Phase 0A: Loading-state cleanup and AST gate**
+  - [x] Fix `/pulls` and `/issues` overview headers (`github-list-chrome.js:632`) to
     replace inline `"Refreshing…"` text with `mb.createLoadingProgress("updating", ...)`
     in `.view-header-line`.
-  - [ ] Convert all remaining audited inline status-text violations (`issue-page.js`,
+  - [x] Convert all remaining audited inline status-text violations (`issue-page.js`,
     `issues-panel.js`, `pull-page.js`, `pull-files-view.js`, `agents/home.js`,
     `agents/home-model.js`, `agents/session.js`, `static/app.js`,
     `static/revision-ages.js`, `static/plugin-sdk-views.js`, `static/search-palette.js`,
     `static/source-freshness.js`, `static/health-status.js`) per decisions D1 and D2.
-  - [ ] Narrow `renderIndexProgress` to accept a typed factual count descriptor (never a
+  - [x] Narrow `renderIndexProgress` to accept a typed factual count descriptor (never a
     bare `"Scanning…"` string) and drop the visible `message` argument from
     `treeLazyLoadingHtml`.
-  - [ ] Upgrade `tests/test_loading_states.py` and
+  - [x] Upgrade `tests/test_loading_states.py` and
     `tests/dom/reader-message-literals.mjs` to AST-scan all progressive status verbs in
     visible text sinks across JS and HTML templates with an empty debt allowlist (`{}`)
     and negative probes.
-  - [ ] Add a crisp upper-right checkmark stroke (matching the `[14..21, 3..9]`
+  - [x] Add a crisp upper-right checkmark stroke (matching the `[14..21, 3..9]`
     upper-right slot of `gitPullRequestClosed`’s `×` and inheriting
     `--github-pull-merged` purple) to `gitMerge` in
     `src/metabrowser/builtin_plugins/github/pull-state.js` (and any mirrored activity
     glyph) and update `docs/design-system-icons.md`, making merged completion
     unmistakably distinct from unmerged closed PRs per Principle 10.
-  - [ ] Restructure `docs/design-system.md`’s top-level **Principles** section (1–10,
+  - [x] Restructure `docs/design-system.md`’s top-level **Principles** section (1–10,
     adding Principles 7–10) into the uniform **high-level principle and concrete
     examples** format, and clarify “Loading States Are Shapes, Not Sentences” and
     “Refreshing Content” so synthetic `"Refreshing…"` text is explicitly forbidden and
     the AST gate is cited.
-- [ ] **Phase 0B: Canonical Issue and Pull Request presentation model**
-  - [ ] Create `src/metabrowser/builtin_plugins/github/entity-presentation.js` defining
+- [x] **Phase 0B: Canonical Issue and Pull Request presentation model**
+  - [x] Create `src/metabrowser/builtin_plugins/github/entity-presentation.js` defining
     `GitHubEntityDescriptor`, `pullCommentsCount`, and the shared `renderCommentTally`
     primitive (Lucide `message-square` glyph, tabular numeral, optical centerline
     alignment, accessible name, and constituent breakdown tooltip on `/pull/<N>`).
-  - [ ] Update `issues-panel.js` and `pulls-panel.js` compact nav rows so both show
+  - [x] Update `issues-panel.js` and `pulls-panel.js` compact nav rows so both show
     **only the author’s profile icon (avatar)**—not their full name—followed immediately
     by `[💬 N]` (hidden when `0`, using already-indexed `comments_count`), keeping the
     author’s full name in tooltips, accessible names, Overview wide rows, and full
     detail pages.
-  - [ ] Align `issues-page.js` and `pulls-page.js` overview wide rows onto the shared
+  - [x] Align `issues-page.js` and `pulls-page.js` overview wide rows onto the shared
     entity descriptor and `renderCommentTally` (keeping semantic review verdicts and no
     raw `len(reviews)` count).
-  - [ ] Update `issue-page.js` and `pull-page.js` detail headers and sticky scroll bars
+  - [x] Update `issue-page.js` and `pull-page.js` detail headers and sticky scroll bars
     to share one unified header layout carrying `[💬 N comments]` (always shown,
     including `[💬 0 comments]`, with chat icon and smooth conversation anchor) on full
     headers and compact `[💬 N]` (hidden when `0`) on sticky bars.
-  - [ ] Add `tests/test_github_entity_presentation.py`, update browserless DOM sessions
+  - [x] Add `tests/test_github_entity_presentation.py`, update browserless DOM sessions
     and Chrome layout tests, and document the 4-density Issue/PR presentation contract
     in `docs/design-system.md` and `arch-plugin-github-interface.md`.
-- [ ] **Phase 0C: Automatic scroll-driven pagination across lists and dropdowns**
-  - [ ] Add `mb.mountInfiniteScrollSentinel` to `static/plugin-sdk-views.js` (and
+- [x] **Phase 0C: Automatic scroll-driven pagination across lists and dropdowns**
+  - [x] Add `mb.mountInfiniteScrollSentinel` to `static/plugin-sdk-views.js` (and
     `static/types.d.ts`) with `IntersectionObserver` lookahead, short-viewport refill,
     Phase-0A neutral spinner, error `Retry` pause, and `AbortSignal` cleanup.
-  - [ ] Convert Network Events dropdown and Event Log timeline
+  - [x] Convert Network Events dropdown and Event Log timeline
     (`event_log/event-log-views.js`) from `Show more (<N> left)` to automatic
     scroll-driven fetching in both compact popover and full-page modes.
-  - [ ] Convert `/pulls` and `/issues` overview pages (`github/github-list-chrome.js`),
+  - [x] Convert `/pulls` and `/issues` overview pages (`github/github-list-chrome.js`),
     Issues sidebar (`github/issues-panel.js`), Contributors directory
     (`folder/contributors-view.js`), Agent session log (`agents/session.js`), and
     expanded Pulse Releases list (`folder/pulse-view.js`) to
     `mb.mountInfiniteScrollSentinel`.
-  - [ ] Add `### Automatic Scroll-Driven Pagination` right beside
+  - [x] Add `### Automatic Scroll-Driven Pagination` right beside
     `### Automatic Live Updates` in `docs/design-system.md` and enforce it with
     `test_no_manual_pagination_buttons_in_lists` in `tests/test_design_vocabulary.py`
     (allowing only the bounded huge-file raw partial-content exception in
@@ -1118,35 +1118,35 @@ Phase 0 prerequisites before the Events model changes.
 
 ### Phase 1: Structured Events Model, Signal Enrichment, and Subsumption Engine
 
-- [ ] Define the canonical event taxonomy, `EventTier`, and single-source verb table in
+- [x] Define the canonical event taxonomy, `EventTier`, and single-source verb table in
   `src/metabrowser/updates/verbs.py` and extend `EventRow` / `UpdatesResponse` /
   `UpdateItemResponse` in `src/metabrowser/updates/models.py` and `registry.py`.
-- [ ] Enrich `src/metabrowser/builtin_plugins/github/activity.py`: parse
+- [x] Enrich `src/metabrowser/builtin_plugins/github/activity.py`: parse
   `PullRequestReviewCommentEvent` and `PullRequestEvent` `ready_for_review`, attach
   `IssuesEvent` closer actors onto `IssuesUpdateSource` `issue-closed`, enable
   `include_stacks=True` in `_SharedUpdatesSnapshot`, and clean subject titles across
   `sources.py` and `activity.py` so titles never bake in verbs.
-- [ ] Implement pure deterministic subsumption
+- [x] Implement pure deterministic subsumption
   (`src/metabrowser/updates/subsumption.py`) covering rules R1–R6 (Release → Tag, PR
   Merged → Commit and Branch Deleted, PR Opened → Branch Created and Initial Push, PR
   Closed → Branch Deleted, Open-PR push context, Stack Landed / Stack Opened → Member
   PRs), plus `grouped=1|0` and `detail.parent_event` provenance.
-- [ ] Add `anchored_now` and `v2` multi-span Git continuation cursors in `clump.py`,
+- [x] Add `anchored_now` and `v2` multi-span Git continuation cursors in `clump.py`,
   `composer.py`, `sources.py`, and `routes.py`, plus full `associated_events` resolution
   in `GET /api/updates/item`.
-- [ ] Update and expand unit tests (`test_updates_clump.py`, `test_updates_routes.py`,
+- [x] Update and expand unit tests (`test_updates_clump.py`, `test_updates_routes.py`,
   `test_github_activity.py`, new `test_updates_subsumption.py`) and CLI API goldens
   (`cli-api-updates.tryscript.md`, `cli-github-activity.tryscript.md`).
 
 ### Phase 2: Infinite-Scrolling Activity/Events Tab and `"Associated events"` Disclosures
 
-- [ ] Update `"updates"` projection in `src/metabrowser/static/plugin-sdk-views.js` to
+- [x] Update `"updates"` projection in `src/metabrowser/static/plugin-sdk-views.js` to
   pin `anchored_now` across `after` pagination calls and surface non-disruptive stale
   notifications instead of resetting scroll depth mid-feed.
-- [ ] Verify and harden `mb.objects.mountList` (`src/metabrowser/static/object-list.js`)
+- [x] Verify and harden `mb.objects.mountList` (`src/metabrowser/static/object-list.js`)
   for `windowed: true` with dynamically expanding/collapsing inline child disclosures so
   variable-height re-measurement keeps scroll position and focus stable.
-- [ ] Update `activity-model.js`, `activity-view.js`, `activity.css`, and
+- [x] Update `activity-model.js`, `activity-view.js`, `activity.css`, and
   `pulse-digest-rows.js`:
   - Verb-first wide-row layout using the shared verb/badge descriptor and Phase 0B
     comment-tally cue (zero verb duplication in titles).
@@ -1161,22 +1161,22 @@ Phase 0 prerequisites before the Events model changes.
   - Honest filter chip counts (`raw_counts_by_kind`), `"Show raw events"` toggle
     (`grouped=0`), and `"via #42"` / `"via Release vX"` provenance links when viewing
     ungrouped lower-level events.
-- [ ] Update browserless DOM session (`tests/dom/activity-session.js`), golden
+- [x] Update browserless DOM session (`tests/dom/activity-session.js`), golden
   (`tests/golden/cli-ui-activity.tryscript.md`), and headless Chrome tests
   (`tests/test_activity_chrome.py`) including multi-page infinite scroll, virtualized
   disclosure stability, and light/dark theme checks.
 
 ### Phase 3: High-Signal Overview Highlights, Architecture Docs, and Parity Alignment
 
-- [ ] Implement `selectOverviewEvents` in `repo-pulse-panel.js` to prioritize Tier-1
+- [x] Implement `selectOverviewEvents` in `repo-pulse-panel.js` to prioritize Tier-1
   workflow milestones (stacks landed, releases, PRs opened/merged/closed, issues,
   comments) and standalone Tier-2 Git events while filtering out Tier-3 ref noise when
   higher-level events exist, with graceful local-Git fallback.
-- [ ] Upgrade `paintRecentActivityList` (`pulse-digest-rows.js`) and `pulse.css` to
+- [x] Upgrade `paintRecentActivityList` (`pulse-digest-rows.js`) and `pulse.css` to
   render crisp verb badges, entity refs (`Stack #N`, `#N`, `vX.Y.Z`, short SHA), shared
   comment-tally cues, and preserved actor avatars on Overview rows, verified against
   `docs/design-system.md` optical centerline and single-line overflow rules.
-- [ ] Update `docs/design-system.md`, `arch-object-model.md`, `arch-interface-files.md`,
+- [x] Update `docs/design-system.md`, `arch-object-model.md`, `arch-interface-files.md`,
   `arch-plugin-github.md`, `arch-plugin-github-interface.md`, and
   `arch-parity-registry.md` in the same change, plus `tests/dom/repo-pulse-session.js`,
   `tests/golden/cli-ui-repo-pulse.tryscript.md`, and `tests/test_repo_pulse_chrome.py`.

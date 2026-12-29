@@ -7,7 +7,12 @@
 // Mirrors `src/metabrowser/updates/verbs.py` as the single-source verb/badge/tone/tier table
 // (parity-pinned in `tests/test_activity_session.py`).
 
-import { normalizeActorWithLookup, parseGitHubIdentityLookup } from "./pulse-digest-rows.js";
+import {
+  CANONICAL_EVENT_VERBS,
+  describeEventVerb,
+  normalizeActorWithLookup,
+  parseGitHubIdentityLookup,
+} from "./pulse-digest-rows.js";
 import {
   describeGitHubActivityState,
   fallbackFormatInteger,
@@ -23,6 +28,8 @@ import {
 } from "./pulse-model.js";
 
 export {
+  CANONICAL_EVENT_VERBS,
+  describeEventVerb,
   formatUtcDay,
   isPulseWindow as isActivityWindow,
   PULSE_WINDOWS as ACTIVITY_WINDOWS,
@@ -295,164 +302,6 @@ const FULL_HEX_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
  */
 
 /**
- * Base descriptors mirroring `CANONICAL_EVENT_VERBS` in `src/metabrowser/updates/verbs.py`.
- *
- * @type {Readonly<Record<string, EventVerbDescriptor>>}
- */
-export const CANONICAL_EVENT_VERBS = Object.freeze({
-  // Tier 1: High-level workflow milestones
-  "stack-merged": Object.freeze({
-    icon: "layers",
-    verb: "landed stack",
-    badge: "Stack landed",
-    tone: "merged",
-    tier: 1,
-  }),
-  "stack-opened": Object.freeze({
-    icon: "layers",
-    verb: "opened stack",
-    badge: "Stack opened",
-    tone: "info",
-    tier: 1,
-  }),
-  release: Object.freeze({
-    icon: "tag",
-    verb: "published release",
-    badge: "Released",
-    tone: "success",
-    tier: 1,
-  }),
-  merged: Object.freeze({
-    icon: "gitMerge",
-    verb: "merged",
-    badge: "Merged",
-    tone: "merged",
-    tier: 1,
-  }),
-  opened: Object.freeze({
-    icon: "pull",
-    verb: "opened",
-    badge: "Opened",
-    tone: "info",
-    tier: 1,
-  }),
-  "ready-for-review": Object.freeze({
-    icon: "pull",
-    verb: "marked ready for review",
-    badge: "Ready",
-    tone: "info",
-    tier: 1,
-  }),
-  closed: Object.freeze({
-    icon: "gitPullRequestClosed",
-    verb: "closed",
-    badge: "Closed",
-    tone: "danger",
-    tier: 1,
-  }),
-  approved: Object.freeze({
-    icon: "circleCheck",
-    verb: "approved",
-    badge: "Approved",
-    tone: "success",
-    tier: 1,
-  }),
-  "changes-requested": Object.freeze({
-    icon: "circleX",
-    verb: "requested changes on",
-    badge: "Changes requested",
-    tone: "warning",
-    tier: 1,
-  }),
-  comment: Object.freeze({
-    icon: "messageSquare",
-    verb: "commented on",
-    badge: "Commented",
-    tone: "neutral",
-    tier: 1,
-  }),
-  "issue-opened": Object.freeze({
-    icon: "issue",
-    verb: "opened issue",
-    badge: "Issue opened",
-    tone: "info",
-    tier: 1,
-  }),
-  "issue-closed": Object.freeze({
-    icon: "circleCheck",
-    verb: "closed issue",
-    badge: "Issue closed",
-    tone: "merged",
-    tier: 1,
-  }),
-  "issue-comment": Object.freeze({
-    icon: "messageSquare",
-    verb: "commented on issue",
-    badge: "Commented",
-    tone: "neutral",
-    tier: 1,
-  }),
-  // Tier 2: Standalone Git changes
-  commit: Object.freeze({
-    icon: "gitCommitHorizontal",
-    verb: "committed",
-    badge: "Committed",
-    tone: "neutral",
-    tier: 2,
-  }),
-  push: Object.freeze({
-    icon: "gitCommitHorizontal",
-    verb: "pushed to",
-    badge: "Pushed",
-    tone: "info",
-    tier: 2,
-  }),
-  "tag-created": Object.freeze({
-    icon: "tag",
-    verb: "tagged",
-    badge: "Tagged",
-    tone: "info",
-    tier: 2,
-  }),
-  // Tier 3: Low-level ref and file lifecycle events
-  "branch-created": Object.freeze({
-    icon: "gitBranch",
-    verb: "created branch",
-    badge: "Branch created",
-    tone: "info",
-    tier: 3,
-  }),
-  "branch-deleted": Object.freeze({
-    icon: "gitBranch",
-    verb: "deleted branch",
-    badge: "Branch deleted",
-    tone: "warning",
-    tier: 3,
-  }),
-  "force-push": Object.freeze({
-    icon: "gitBranch",
-    verb: "force-pushed",
-    badge: "Force-pushed",
-    tone: "warning",
-    tier: 3,
-  }),
-  "ref-moved": Object.freeze({
-    icon: "gitBranch",
-    verb: "updated branch",
-    badge: "Branch updated",
-    tone: "neutral",
-    tier: 3,
-  }),
-  "file-modified": Object.freeze({
-    icon: "clock",
-    verb: "modified",
-    badge: "Modified",
-    tone: "neutral",
-    tier: 3,
-  }),
-});
-
-/**
  * Parse `#activity`, `#activity&actor=...`, or `#activity?actor=...`.
  *
  * @param {string | null | undefined} fragment
@@ -592,119 +441,6 @@ export function isAutoUngroupKindGroup(id) {
  */
 export function effectiveActivityGrouped(kindGroupId, rawMode = false) {
   return rawMode !== true && !isAutoUngroupKindGroup(kindGroupId);
-}
-
-/**
- * Single-source verb, compact badge, semantic tone, icon, and elevation tier for *kind*
- * refined by structured *detail* attributes. Mirrors `describe_event_verb` in
- * `src/metabrowser/updates/verbs.py` 1-to-1.
- *
- * @param {string} kind
- * @param {Record<string, unknown> | null | undefined} [detail]
- * @returns {EventVerbDescriptor}
- */
-export function describeEventVerb(kind, detail = null) {
-  const info = detail && typeof detail === "object" ? detail : {};
-
-  if (kind === "release") {
-    if (info.is_prerelease === true) {
-      return Object.freeze({
-        icon: "tag",
-        verb: "published pre-release",
-        badge: "Pre-release",
-        tone: "success",
-        tier: 1,
-      });
-    }
-    return CANONICAL_EVENT_VERBS.release;
-  }
-
-  if (kind === "opened") {
-    if (info.action === "reopened") {
-      return Object.freeze({
-        icon: "pull",
-        verb: "reopened",
-        badge: "Reopened",
-        tone: "info",
-        tier: 1,
-      });
-    }
-    if (info.draft === true) {
-      return Object.freeze({
-        icon: "gitPullRequestDraft",
-        verb: "opened draft",
-        badge: "Draft",
-        tone: "info",
-        tier: 1,
-      });
-    }
-    return CANONICAL_EVENT_VERBS.opened;
-  }
-
-  if (kind === "issue-opened") {
-    if (info.action === "reopened") {
-      return Object.freeze({
-        icon: "issue",
-        verb: "reopened issue",
-        badge: "Reopened",
-        tone: "info",
-        tier: 1,
-      });
-    }
-    return CANONICAL_EVENT_VERBS["issue-opened"];
-  }
-
-  if (kind === "issue-closed") {
-    const rawReason = info.state_reason;
-    if (typeof rawReason === "string") {
-      const normalized = rawReason.trim().toLowerCase();
-      if (normalized === "completed") {
-        return Object.freeze({
-          icon: "circleCheck",
-          verb: "completed issue",
-          badge: "Completed",
-          tone: "merged",
-          tier: 1,
-        });
-      }
-      if (normalized === "not_planned" || normalized === "duplicate") {
-        return Object.freeze({
-          icon: "circleSlash",
-          verb: "closed issue (not planned)",
-          badge: "Not planned",
-          tone: "neutral",
-          tier: 1,
-        });
-      }
-    }
-    return CANONICAL_EVENT_VERBS["issue-closed"];
-  }
-
-  if (kind === "commit") {
-    if (info.is_merge === true) {
-      return Object.freeze({
-        icon: "gitCommitHorizontal",
-        verb: "merged commit",
-        badge: "Committed",
-        tone: "neutral",
-        tier: 2,
-      });
-    }
-    return CANONICAL_EVENT_VERBS.commit;
-  }
-
-  if (Object.hasOwn(CANONICAL_EVENT_VERBS, kind)) {
-    return CANONICAL_EVENT_VERBS[/** @type {keyof typeof CANONICAL_EVENT_VERBS} */ (kind)];
-  }
-
-  const words = kind.replaceAll("-", " ").trim() || "updated";
-  return Object.freeze({
-    icon: "clock",
-    verb: words,
-    badge: words[0].toUpperCase() + words.slice(1),
-    tone: "neutral",
-    tier: 2,
-  });
 }
 
 /**

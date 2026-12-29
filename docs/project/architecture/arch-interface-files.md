@@ -417,9 +417,19 @@ regions are installed:
   that starts expanded directly below **Pulse Overview** and above **File Overview** and
   **README**, carrying a right-aligned **All activity** heading action
   (`/view/#activity`) and independent persisted collapsed state.
-  It projects `Activity` (`Y`) with the top `OVERVIEW_RECENT_ITEMS` rows from
-  `/api/updates` using shared `pulse-digest-rows.js` rows and shares `mb.objects`
-  projections with **Pulse Overview** with zero duplicate fetches.
+  It projects `Activity` (`Y`) by selecting up to `OVERVIEW_RECENT_ITEMS`
+  (`OVERVIEW_PREVIEW_LIMIT`) high-signal rows from `/api/updates` through
+  `selectOverviewEvents` (`builtin_plugins/folder/repo-pulse-panel.js`), prioritizing
+  Tier-1 workflow milestones (stacks landed and opened, releases, pull requests, issues,
+  and comments) and standalone Tier-2 Git events (direct commits, unsubsumed tags,
+  pushes) in newest-first order while filtering out Tier-3 ref noise whenever
+  higher-level events exist (with graceful local-Git fallback).
+  Rows paint through `paintRecentActivityList` (`pulse-digest-rows.js`) using the shared
+  `describeEventVerb` table with semantic icons (including `gitMerge` with its
+  upper-right completion checkmark), compact verb badges, entity refs (`Stack #N`, `#N`,
+  tag chips, short SHAs), `[💬 N]` comment tallies (hidden when zero), and
+  avatar-preserving actor identities, sharing `mb.objects` projections with **Pulse
+  Overview** with zero duplicate fetches.
   It hides on plain folders and subfolders without issuing pulse, updates, or metadata
   requests.
 - **File Overview** (`folder.file-overview`) is the required panel for every folder and
@@ -548,8 +558,9 @@ request none of its scripts, styles, or pulse routes.
   while indexing. Band 2 renders the standalone collapsible GitHub-only **Releases**
   section (`data-section="pulse-releases"`) backed by the paginated
   `GET/POST /api/plugin/github/releases{-refresh}` projection (falling back to
-  `repo_metadata`’s cached preview when absent), with inline **Show all** / **Load
-  more** controls, standalone `mb.refChip(..., { kind: "tag", menu: "inline" })`, lazy
+  `repo_metadata`’s cached preview when absent), with an inline **Show all** section
+  toggle and automatic scroll-driven pagination (`mb.mountInfiniteScrollSentinel`) once
+  expanded, standalone `mb.refChip(..., { kind: "tag", menu: "inline" })`, lazy
   KPress-sanitized inert release notes via `github/release-markdown`, and plain-text
   excerpt fallback; on local-only repositories Band 2 stays hidden so plain Git tags
   never impersonate GitHub releases.
@@ -586,13 +597,29 @@ none of its scripts, styles, or activity routes.
 
 - **Dedicated chronological Activity Feed at the top of the tab.** With zero telemetry,
   releases, or branch/tag bands above it, the tab opens directly on the toolbar
-  (timeframe chips, branch scope, clearable contributor filter chip, and quiet freshness
-  age cue), the honest source coverage bar, pre-kind filter chips (`counts_by_kind`),
-  and the unified day-grouped news feed mounted directly on `mb.objects.mountList`
-  (`windowed: false`, single scroll owner `#preview-pane`), with inline disclosure of
-  clumped `Update/v1` members through `/api/updates/item` (subscribing live to
-  `"github-contributors"` so open disclosures repaint when canonical identities arrive),
-  `.git-ref` and `.git-commit-sha` pills, and keyset `Load more` pagination.
+  (timeframe chips defaulting to `All` via `ACTIVITY_DEFAULT_WINDOW`, branch scope,
+  clearable contributor filter chip, and quiet freshness age cue), the honest source
+  coverage bar, filter chips (`All`, `Pull Requests`, conditional `Stacks` when stack
+  events exist, `Comments`, `Issues`, `Releases`, `Commits`, and `Branches and Tags`,
+  with honest counts from `counts_by_kind` and `raw_counts_by_kind`), a subtle `Raw`
+  (`grouped=0`) toggle under `All`, and the virtualized day-grouped stream mounted on
+  `mb.objects.mountList` (`windowed: true`, single scroll owner `#preview-pane`). Rows
+  lead with semantic icons and compact verb badges (`describeEventVerb` in
+  `pulse-digest-rows.js`, re-exported by `activity-model.js`), entity refs, `.git-ref`
+  and `.git-commit-sha` pills, and `[💬 N]` comment tallies (hidden when zero).
+  Subsumed events sit behind pre-collapsed `Associated events (N)` disclosures
+  (rendering inline `associated` rows synchronously when complete, fetching
+  `/api/updates/item` on demand when truncated, and sub-grouping stack member pull
+  requests ahead of transitive commit/ref plumbing), while clumped `Update/v1` rows
+  expand `member_summaries` live with `"github-contributors"` identity normalization.
+  Selecting `Commits` or `Branches and Tags` auto-ungroups (`grouped=0`) and shows
+  clickable provenance links (`via #42`, `via Release vX`, `via Stack #N`), as does
+  toggling `Raw` under `All`. Scrolling triggers automatic `v2` multi-span continuation
+  via `mb.mountInfiniteScrollSentinel` with pinned `anchored_now` (surfacing a
+  non-disruptive stale-activity refresh banner when scrolled down), renders an inline
+  source-horizon divider where `github-activity`’s `covers_since` ends, and offers
+  end-of-window expansion controls (`Switch to 90d` / `Show all history`) when a bounded
+  window finishes.
 - **A feed that lacks a source says so.** The feed is as empty for a source nobody has
   fetched as for one that holds nothing, so the coverage bar names, from the states in
   `/api/updates` (`SourceCoverage`), every source not loaded yet and every one that
@@ -608,15 +635,15 @@ none of its scripts, styles, or activity routes.
   once every source has answered; until then it names, in the bar’s words, each that has
   not.
 - **Shared projections, Overview / Contributors handoffs, and counterpart routing.**
-  Overview’s `Recent Activity` panel (`repo.recent-activity`) and `Activity` share the
-  canonical `"updates"` projection (`window=30d&scope=default`), so opening `Activity`
-  (`Y`) or clicking **All activity** (`/view/#activity`) reuses the warm feed without a
-  duplicate fetch. `Contributors` (`C`) links each contributor profile to
-  `/view/#activity&actor=<id>`, and release feed rows jump cleanly to `Pulse` (`L`) at
-  `/view/#pulse-releases`. While `Activity` is active on a GitHub repository root,
-  **View on GitHub** routes to `/activity` via
-  `/api/counterpart?page=/view/&view=activity` (restored on deactivate and dispose), and
-  incoming GitHub `/activity` URLs reduce to `/view/#activity`.
+  Overview’s `Recent Activity` panel (`repo.recent-activity`) acquires the canonical
+  `"updates"` projection at `window=30d&scope=default` (reused with zero extra fetches
+  when switching `Activity` to `30d`), while `Activity` (`Y`) defaults to `window=all`
+  for immediate infinite-scrolling history.
+  `Contributors` (`C`) links each contributor profile to `/view/#activity&actor=<id>`,
+  and release feed rows jump cleanly to `Pulse` (`L`) at `/view/#pulse-releases`. While
+  `Activity` is active on a GitHub repository root, **View on GitHub** routes to
+  `/activity` via `/api/counterpart?page=/view/&view=activity` (restored on deactivate
+  and dispose), and incoming GitHub `/activity` URLs reduce to `/view/#activity`.
 - **Refresh and avatar identity.** Manual refresh runs through the shell’s navigation
   Refresh (`1`), with no duplicate toolbar Refresh button; when `"github-activity"`
   settles with a newer revision, `"updates"` refreshes once automatically, and feed

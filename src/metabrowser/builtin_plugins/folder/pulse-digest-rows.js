@@ -1,7 +1,12 @@
-// Shared on-demand identity normalization and digest row primitives for Repository Pulse
-// surfaces (`Overview`, `Pulse`, `Activity`, and `Contributors`).
+// Shared on-demand identity normalization, single-source event verb descriptors, and digest
+// row primitives for Repository Pulse surfaces (`Overview`, `Pulse`, `Activity`, and
+// `Contributors`).
 //
 // Owns:
+// - Single-source event taxonomy and verb/badge/tone/tier descriptors (`CANONICAL_EVENT_VERBS`,
+//   `describeEventVerb`), mirroring `src/metabrowser/updates/verbs.py` 1-to-1 and re-exported by
+//   `activity-model.js` so Overview and Activity share one verb table with zero extra module
+//   fetches on plain folders or subfolders.
 // - Pure GitHub identity normalization (`parseGitHubIdentityLookup`, `normalizeActorWithLookup`,
 //   `deduplicateContributorTotals`) honoring backend alias precedence (`attributions_by_git_id`
 //   > `attributions_by_oid` > explicit login > local Git fallback) with zero raw email leakage.
@@ -10,11 +15,295 @@
 //   static `.git-ref` chips (`createStaticRefChip`).
 // - Shared Top Contributors digest list (`paintTopContributorsList`), Recent Activity digest
 //   list (`paintRecentActivityList`), expanded clumped activity member list
-//   (`paintActivityMemberList`), and compact digest link rows (`renderDigestLinkRow`).
+//   (`buildActivityMemberList`), and compact digest link rows (`renderDigestLinkRow`).
 //
 // Strictly on-demand inside `builtin_plugins/folder/` (zero startup script bytes).
 
 const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+
+/**
+ * @typedef {"neutral" | "success" | "warning" | "danger" | "info" | "merged"} EventVerbTone
+ * @typedef {1 | 2 | 3} EventVerbTier
+ *
+ * @typedef {Readonly<{
+ *   icon: string,
+ *   verb: string,
+ *   badge: string,
+ *   tone: EventVerbTone,
+ *   tier: EventVerbTier,
+ * }>} EventVerbDescriptor
+ */
+
+/**
+ * Base descriptors mirroring `CANONICAL_EVENT_VERBS` in `src/metabrowser/updates/verbs.py`.
+ *
+ * @type {Readonly<Record<string, EventVerbDescriptor>>}
+ */
+export const CANONICAL_EVENT_VERBS = Object.freeze({
+  // Tier 1: High-level workflow milestones
+  "stack-merged": Object.freeze({
+    icon: "layers",
+    verb: "landed stack",
+    badge: "Stack landed",
+    tone: "merged",
+    tier: 1,
+  }),
+  "stack-opened": Object.freeze({
+    icon: "layers",
+    verb: "opened stack",
+    badge: "Stack opened",
+    tone: "info",
+    tier: 1,
+  }),
+  release: Object.freeze({
+    icon: "tag",
+    verb: "published release",
+    badge: "Released",
+    tone: "success",
+    tier: 1,
+  }),
+  merged: Object.freeze({
+    icon: "gitMerge",
+    verb: "merged",
+    badge: "Merged",
+    tone: "merged",
+    tier: 1,
+  }),
+  opened: Object.freeze({
+    icon: "pull",
+    verb: "opened",
+    badge: "Opened",
+    tone: "info",
+    tier: 1,
+  }),
+  "ready-for-review": Object.freeze({
+    icon: "pull",
+    verb: "marked ready for review",
+    badge: "Ready",
+    tone: "info",
+    tier: 1,
+  }),
+  closed: Object.freeze({
+    icon: "gitPullRequestClosed",
+    verb: "closed",
+    badge: "Closed",
+    tone: "danger",
+    tier: 1,
+  }),
+  approved: Object.freeze({
+    icon: "circleCheck",
+    verb: "approved",
+    badge: "Approved",
+    tone: "success",
+    tier: 1,
+  }),
+  "changes-requested": Object.freeze({
+    icon: "circleX",
+    verb: "requested changes on",
+    badge: "Changes requested",
+    tone: "warning",
+    tier: 1,
+  }),
+  comment: Object.freeze({
+    icon: "messageSquare",
+    verb: "commented on",
+    badge: "Commented",
+    tone: "neutral",
+    tier: 1,
+  }),
+  "issue-opened": Object.freeze({
+    icon: "issue",
+    verb: "opened issue",
+    badge: "Issue opened",
+    tone: "info",
+    tier: 1,
+  }),
+  "issue-closed": Object.freeze({
+    icon: "circleCheck",
+    verb: "closed issue",
+    badge: "Issue closed",
+    tone: "merged",
+    tier: 1,
+  }),
+  "issue-comment": Object.freeze({
+    icon: "messageSquare",
+    verb: "commented on issue",
+    badge: "Commented",
+    tone: "neutral",
+    tier: 1,
+  }),
+  // Tier 2: Standalone Git changes
+  commit: Object.freeze({
+    icon: "gitCommitHorizontal",
+    verb: "committed",
+    badge: "Committed",
+    tone: "neutral",
+    tier: 2,
+  }),
+  push: Object.freeze({
+    icon: "gitCommitHorizontal",
+    verb: "pushed to",
+    badge: "Pushed",
+    tone: "info",
+    tier: 2,
+  }),
+  "tag-created": Object.freeze({
+    icon: "tag",
+    verb: "tagged",
+    badge: "Tagged",
+    tone: "info",
+    tier: 2,
+  }),
+  // Tier 3: Low-level ref and file lifecycle events
+  "branch-created": Object.freeze({
+    icon: "gitBranch",
+    verb: "created branch",
+    badge: "Branch created",
+    tone: "info",
+    tier: 3,
+  }),
+  "branch-deleted": Object.freeze({
+    icon: "gitBranch",
+    verb: "deleted branch",
+    badge: "Branch deleted",
+    tone: "warning",
+    tier: 3,
+  }),
+  "force-push": Object.freeze({
+    icon: "gitBranch",
+    verb: "force-pushed",
+    badge: "Force-pushed",
+    tone: "warning",
+    tier: 3,
+  }),
+  "ref-moved": Object.freeze({
+    icon: "gitBranch",
+    verb: "updated branch",
+    badge: "Branch updated",
+    tone: "neutral",
+    tier: 3,
+  }),
+  "file-modified": Object.freeze({
+    icon: "clock",
+    verb: "modified",
+    badge: "Modified",
+    tone: "neutral",
+    tier: 3,
+  }),
+});
+
+/**
+ * Single-source verb, compact badge, semantic tone, icon, and elevation tier for *kind*
+ * refined by structured *detail* attributes. Mirrors `describe_event_verb` in
+ * `src/metabrowser/updates/verbs.py` 1-to-1.
+ *
+ * @param {string} kind
+ * @param {Record<string, unknown> | null | undefined} [detail]
+ * @returns {EventVerbDescriptor}
+ */
+export function describeEventVerb(kind, detail = null) {
+  const info = detail && typeof detail === "object" ? detail : {};
+
+  if (kind === "release") {
+    if (info.is_prerelease === true) {
+      return Object.freeze({
+        icon: "tag",
+        verb: "published pre-release",
+        badge: "Pre-release",
+        tone: "success",
+        tier: 1,
+      });
+    }
+    return CANONICAL_EVENT_VERBS.release;
+  }
+
+  if (kind === "opened") {
+    if (info.action === "reopened") {
+      return Object.freeze({
+        icon: "pull",
+        verb: "reopened",
+        badge: "Reopened",
+        tone: "info",
+        tier: 1,
+      });
+    }
+    if (info.draft === true) {
+      return Object.freeze({
+        icon: "gitPullRequestDraft",
+        verb: "opened draft",
+        badge: "Draft",
+        tone: "info",
+        tier: 1,
+      });
+    }
+    return CANONICAL_EVENT_VERBS.opened;
+  }
+
+  if (kind === "issue-opened") {
+    if (info.action === "reopened") {
+      return Object.freeze({
+        icon: "issue",
+        verb: "reopened issue",
+        badge: "Reopened",
+        tone: "info",
+        tier: 1,
+      });
+    }
+    return CANONICAL_EVENT_VERBS["issue-opened"];
+  }
+
+  if (kind === "issue-closed") {
+    const rawReason = info.state_reason;
+    if (typeof rawReason === "string") {
+      const normalized = rawReason.trim().toLowerCase();
+      if (normalized === "completed") {
+        return Object.freeze({
+          icon: "circleCheck",
+          verb: "completed issue",
+          badge: "Completed",
+          tone: "merged",
+          tier: 1,
+        });
+      }
+      if (normalized === "not_planned" || normalized === "duplicate") {
+        return Object.freeze({
+          icon: "circleSlash",
+          verb: "closed issue (not planned)",
+          badge: "Not planned",
+          tone: "neutral",
+          tier: 1,
+        });
+      }
+    }
+    return CANONICAL_EVENT_VERBS["issue-closed"];
+  }
+
+  if (kind === "commit") {
+    if (info.is_merge === true) {
+      return Object.freeze({
+        icon: "gitCommitHorizontal",
+        verb: "merged commit",
+        badge: "Committed",
+        tone: "neutral",
+        tier: 2,
+      });
+    }
+    return CANONICAL_EVENT_VERBS.commit;
+  }
+
+  if (Object.hasOwn(CANONICAL_EVENT_VERBS, kind)) {
+    return CANONICAL_EVENT_VERBS[/** @type {keyof typeof CANONICAL_EVENT_VERBS} */ (kind)];
+  }
+
+  const words = kind.replaceAll("-", " ").trim() || "updated";
+  return Object.freeze({
+    icon: "clock",
+    verb: words,
+    badge: words[0].toUpperCase() + words.slice(1),
+    tone: "neutral",
+    tier: 2,
+  });
+}
 
 /**
  * @typedef {Readonly<{
@@ -61,12 +350,22 @@ const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
  *
  * @typedef {Readonly<{
  *   id: string,
- *   kind: "commit" | "pull" | "branch" | "release" | "issue",
+ *   kind: "commit" | "pull" | "branch" | "release" | "issue" | "stack",
+ *   eventKind?: string,
+ *   tier?: EventVerbTier,
  *   icon: string,
+ *   verb?: string,
+ *   verbLabel?: string,
+ *   verbTone?: EventVerbTone,
+ *   entityRef?: string | null,
  *   title: string,
  *   subtitle: string | null,
  *   refPill: DigestRefPill | null,
+ *   refPlacement?: "lead" | "trail" | null,
  *   commitSha: string | null,
+ *   commentCount?: number,
+ *   conversationHref?: string | null,
+ *   associatedCount?: number,
  *   actorName: string | null,
  *   actorLogin: string | null,
  *   avatarUrl: string | null,
@@ -93,10 +392,17 @@ const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
  *   row: HTMLElement,
  *   href: string | null,
  *   external: boolean,
+ *   conversationHref: string | null,
  *   iconEl: HTMLSpanElement,
- *   titleEl: HTMLSpanElement,
- *   refSlot: HTMLSpanElement,
+ *   lastIcon: string,
+ *   badgeEl: HTMLSpanElement,
+ *   entityRefEl: HTMLSpanElement,
+ *   leadRefSlot: HTMLSpanElement,
  *   shaEl: HTMLElement,
+ *   titleEl: HTMLSpanElement,
+ *   trailRefSlot: HTMLSpanElement,
+ *   commentTallyEl: HTMLSpanElement,
+ *   commentNumEl: HTMLSpanElement,
  *   actorSlot: HTMLSpanElement,
  *   actorState: PreservedActorState,
  *   ageWrap: HTMLSpanElement,
@@ -813,16 +1119,49 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
       iconEl.className = "repo-pulse-inline-icon repo-pulse-activity-icon";
       iconEl.setAttribute("aria-hidden", "true");
 
-      const titleEl = doc.createElement("span");
-      titleEl.className = "repo-pulse-activity-title";
+      const badgeEl =
+        typeof mb.statusBadge === "function"
+          ? mb.statusBadge("", {
+              className: "pulse-digest-verb-badge",
+              compact: true,
+              doc,
+            })
+          : (() => {
+              const el = doc.createElement("span");
+              el.className = "file-header-badge file-header-badge-compact pulse-digest-verb-badge";
+              return el;
+            })();
+      badgeEl.hidden = true;
 
-      const refSlot = doc.createElement("span");
-      refSlot.className = "pulse-digest-ref-slot";
-      refSlot.hidden = true;
+      const entityRefEl = doc.createElement("span");
+      entityRefEl.className = "pulse-digest-entity-ref";
+      entityRefEl.hidden = true;
+
+      const leadRefSlot = doc.createElement("span");
+      leadRefSlot.className = "pulse-digest-ref-slot pulse-digest-lead-ref";
+      leadRefSlot.hidden = true;
 
       const shaEl = doc.createElement("code");
       shaEl.className = "git-commit-sha repo-pulse-activity-sha";
       shaEl.hidden = true;
+
+      const titleEl = doc.createElement("span");
+      titleEl.className = "repo-pulse-activity-title";
+
+      const trailRefSlot = doc.createElement("span");
+      trailRefSlot.className = "pulse-digest-ref-slot pulse-digest-trail-ref";
+      trailRefSlot.hidden = true;
+
+      const commentTallyEl = doc.createElement("span");
+      commentTallyEl.className = "github-comment-count pulse-digest-comment-tally";
+      commentTallyEl.hidden = true;
+      const commentIconEl = doc.createElement("span");
+      commentIconEl.className = "github-inline-meta-icon pulse-digest-comment-tally-icon";
+      commentIconEl.setAttribute("aria-hidden", "true");
+      commentIconEl.innerHTML = mb.pulseGlyph("messageSquare");
+      const commentNumEl = doc.createElement("span");
+      commentNumEl.className = "github-comment-count-num pulse-digest-comment-tally-num";
+      commentTallyEl.append(commentIconEl, commentNumEl);
 
       const actorSlot = doc.createElement("span");
       actorSlot.className = "pulse-digest-activity-actor repo-pulse-activity-actor";
@@ -832,22 +1171,52 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
       ageWrap.className = "pulse-digest-age repo-pulse-activity-age";
       ageWrap.hidden = true;
 
-      row.append(iconEl, shaEl, titleEl, refSlot, actorSlot, ageWrap);
+      row.append(
+        iconEl,
+        badgeEl,
+        entityRefEl,
+        leadRefSlot,
+        shaEl,
+        titleEl,
+        trailRefSlot,
+        commentTallyEl,
+        actorSlot,
+        ageWrap,
+      );
       itemEl.append(row);
-      cached = {
+      const entry = {
         itemEl,
         row,
         href: item.href,
         external: item.external,
+        conversationHref: item.conversationHref ?? null,
         iconEl,
-        titleEl,
-        refSlot,
+        lastIcon: "",
+        badgeEl,
+        entityRefEl,
+        leadRefSlot,
         shaEl,
+        titleEl,
+        trailRefSlot,
+        commentTallyEl,
+        commentNumEl,
         actorSlot,
         actorState: createPreservedActorState(),
         ageWrap,
         lastSig: "",
       };
+      commentTallyEl.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (!entry.conversationHref || !isPlainPrimaryClick(mouse)) {
+          return;
+        }
+        mouse.preventDefault();
+        mouse.stopPropagation();
+        if (typeof mb.navigation?.openRoute === "function") {
+          mb.navigation.openRoute(entry.conversationHref);
+        }
+      });
+      cached = entry;
       cache.set(item.id, cached);
     }
 
@@ -856,11 +1225,32 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
       cached.href = item.href;
     }
 
+    const fallbackVerb =
+      !item.verbLabel || !item.verbTone ? describeEventVerb(item.eventKind ?? item.kind) : null;
+    const verbLabel = item.verbLabel ?? fallbackVerb?.badge ?? "";
+    const verbTone = item.verbTone ?? fallbackVerb?.tone ?? "neutral";
+    const entityRef = item.entityRef ?? null;
+    const refPlacement = item.refPlacement ?? (item.refPill ? "trail" : null);
+    const commentCount =
+      typeof item.commentCount === "number" &&
+      Number.isFinite(item.commentCount) &&
+      item.commentCount > 0
+        ? Math.trunc(item.commentCount)
+        : 0;
+    const conversationHref = commentCount > 0 ? (item.conversationHref ?? null) : null;
+    cached.conversationHref = conversationHref;
+
     const rowSig = JSON.stringify({
       icon: item.icon,
+      verbLabel,
+      verbTone,
+      entityRef,
       title: item.title,
       refPill: item.refPill,
+      refPlacement,
       commitSha: item.commitSha,
+      commentCount,
+      conversationHref,
       actorName: item.actorName,
       actorLogin: item.actorLogin,
       avatarUrl: item.avatarUrl,
@@ -868,19 +1258,35 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
     });
     if (rowSig !== cached.lastSig) {
       cached.lastSig = rowSig;
-      cached.iconEl.innerHTML = mb.pulseGlyph(item.icon);
-      if (typeof mb.titleNodes === "function") {
-        cached.titleEl.replaceChildren(...mb.titleNodes(item.title));
+      if (item.icon !== cached.lastIcon) {
+        cached.lastIcon = item.icon;
+        cached.iconEl.innerHTML = mb.pulseGlyph(item.icon);
+      }
+      cached.iconEl.className = `repo-pulse-inline-icon repo-pulse-activity-icon pulse-digest-tone-${verbTone}`;
+
+      if (verbLabel) {
+        cached.badgeEl.textContent = verbLabel;
+        cached.badgeEl.className = `file-header-badge file-header-badge-compact pulse-digest-verb-badge pulse-digest-badge-${verbTone}`;
+        cached.badgeEl.hidden = false;
       } else {
-        cached.titleEl.textContent = item.title;
+        cached.badgeEl.textContent = "";
+        cached.badgeEl.hidden = true;
       }
 
-      if (item.refPill) {
-        cached.refSlot.replaceChildren(createStaticRefChip(mb, doc, item.refPill));
-        cached.refSlot.hidden = false;
+      if (entityRef) {
+        cached.entityRefEl.textContent = entityRef;
+        cached.entityRefEl.hidden = false;
       } else {
-        cached.refSlot.replaceChildren();
-        cached.refSlot.hidden = true;
+        cached.entityRefEl.textContent = "";
+        cached.entityRefEl.hidden = true;
+      }
+
+      if (item.refPill && refPlacement === "lead") {
+        cached.leadRefSlot.replaceChildren(createStaticRefChip(mb, doc, item.refPill));
+        cached.leadRefSlot.hidden = false;
+      } else {
+        cached.leadRefSlot.replaceChildren();
+        cached.leadRefSlot.hidden = true;
       }
 
       if (item.commitSha) {
@@ -889,6 +1295,48 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
       } else {
         cached.shaEl.textContent = "";
         cached.shaEl.hidden = true;
+      }
+
+      if (item.title) {
+        if (typeof mb.titleNodes === "function") {
+          cached.titleEl.replaceChildren(...mb.titleNodes(item.title));
+        } else {
+          cached.titleEl.textContent = item.title;
+        }
+      } else {
+        cached.titleEl.replaceChildren();
+      }
+
+      if (item.refPill && refPlacement !== "lead") {
+        cached.trailRefSlot.replaceChildren(createStaticRefChip(mb, doc, item.refPill));
+        cached.trailRefSlot.hidden = false;
+      } else {
+        cached.trailRefSlot.replaceChildren();
+        cached.trailRefSlot.hidden = true;
+      }
+
+      if (commentCount > 0) {
+        const formatted = mb.formatInteger(commentCount);
+        const word = commentCount === 1 ? "comment" : "comments";
+        const tip = `${formatted} ${word}`;
+        cached.commentNumEl.textContent = formatted;
+        cached.commentTallyEl.setAttribute("aria-label", tip);
+        cached.commentTallyEl.setAttribute("data-tip-text", tip);
+        if (conversationHref) {
+          cached.commentTallyEl.setAttribute("data-conversation-href", conversationHref);
+          cached.commentTallyEl.classList.add("pulse-digest-comment-tally-link");
+        } else {
+          cached.commentTallyEl.removeAttribute("data-conversation-href");
+          cached.commentTallyEl.classList.remove("pulse-digest-comment-tally-link");
+        }
+        cached.commentTallyEl.hidden = false;
+      } else {
+        cached.commentNumEl.textContent = "";
+        cached.commentTallyEl.removeAttribute("aria-label");
+        cached.commentTallyEl.removeAttribute("data-tip-text");
+        cached.commentTallyEl.removeAttribute("data-conversation-href");
+        cached.commentTallyEl.classList.remove("pulse-digest-comment-tally-link");
+        cached.commentTallyEl.hidden = true;
       }
 
       const hasActor = patchPreservedActorIdentity(

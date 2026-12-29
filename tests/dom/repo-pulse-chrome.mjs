@@ -432,6 +432,9 @@ try {
   const heldPostRequestIds = [];
   let augmentPulseWithAvatar = false;
   let avatarPulseRevision = 0;
+  let mockUpdatesHighlights = false;
+  let mockUpdatesCommentCount = 4;
+  let mockUpdatesRevision = 0;
 
   cdp.on("Fetch.requestPaused", async (params) => {
     const url = params.request.url;
@@ -451,6 +454,127 @@ try {
       }
       if (url.includes("/api/plugin/github/repo-metadata-refresh") && holdMetadataPost) {
         heldPostRequestIds.push(params.requestId);
+        return;
+      }
+      if (url.includes("/api/updates") && mockUpdatesHighlights && !params.responseStatusCode) {
+        mockUpdatesRevision += 1;
+        const nowEpoch = Math.floor(Date.now() / 1000);
+        const isoAgo = (secs) =>
+          new Date((nowEpoch - secs) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+        const payload = {
+          is_repo: true,
+          generation: `p3-chrome-${mockUpdatesRevision}`,
+          window: "30d",
+          scope: "default",
+          grouped: true,
+          anchored_now: nowEpoch,
+          next_after: null,
+          complete: true,
+          truncated: false,
+          sources: [],
+          counts_by_kind: {},
+          raw_counts_by_kind: {},
+          bucket: null,
+          rows: [
+            {
+              type: "event",
+              id: "ref/refs/heads/noise/branch-created@1",
+              kind: "branch-created",
+              tier: 3,
+              verb: "created branch",
+              title: "noise/branch-created",
+              href: "/view/",
+              updated_at: isoAgo(120),
+              subject: { type: "ref", id: "refs/heads/noise/branch-created" },
+              detail: { branch: "noise/branch-created" },
+            },
+            {
+              type: "event",
+              id: "pull-stack/12/stack-merged@2",
+              kind: "stack-merged",
+              tier: 1,
+              verb: "landed stack",
+              title: "Stack #12 · Unified repository events model",
+              href: "/stack/12",
+              updated_at: isoAgo(300),
+              actor: {
+                name: "Alice",
+                login: "octo-alice",
+                avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+              },
+              subject: { type: "pull-stack", id: "12" },
+              associated_count: 15,
+              detail: { stack_number: 12, base_ref: "trunk", pr_count: 5, comments_count: 6 },
+            },
+            {
+              type: "event",
+              id: "pull-request/42/merged@3",
+              kind: "merged",
+              tier: 1,
+              verb: "merged",
+              title:
+                "Enclose wrapped button text and preserve optical centerline across narrow and wide reading columns with single-line ellipsis truncation",
+              href: "/pull/42",
+              updated_at: isoAgo(600),
+              actor: {
+                name: "Alice",
+                login: "octo-alice",
+                avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+              },
+              subject: { type: "pull-request", id: "42" },
+              associated_count: 2,
+              detail: { number: 42, base_ref: "trunk", comments_count: mockUpdatesCommentCount },
+            },
+            {
+              type: "event",
+              id: "ref/refs/heads/noise/branch-deleted@4",
+              kind: "branch-deleted",
+              tier: 3,
+              verb: "deleted branch",
+              title: "noise/branch-deleted",
+              href: "/view/",
+              updated_at: isoAgo(720),
+              subject: { type: "ref", id: "refs/heads/noise/branch-deleted" },
+              detail: { branch: "noise/branch-deleted" },
+            },
+            {
+              type: "event",
+              id: "pull-request/43/opened@5",
+              kind: "opened",
+              tier: 1,
+              verb: "opened",
+              title: "Follow-up polish with zero comments",
+              href: "/pull/43",
+              updated_at: isoAgo(900),
+              actor: { name: "Bob", login: "bob", avatar_url: null },
+              subject: { type: "pull-request", id: "43" },
+              detail: { number: 43, comments_count: 0 },
+            },
+            {
+              type: "event",
+              id: "release/RE_2/release@6",
+              kind: "release",
+              tier: 1,
+              verb: "published release",
+              title: "Demo 1.2.0",
+              href: "/view/#pulse-releases",
+              updated_at: isoAgo(1200),
+              actor: { name: "Alice", login: "octo-alice", avatar_url: null },
+              subject: { type: "release", id: "RE_2" },
+              associated_count: 1,
+              detail: { tag_name: "v1.2.0", is_prerelease: false },
+            },
+          ],
+        };
+        await cdp.send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: [
+            { name: "content-type", value: "application/json" },
+            { name: "cache-control", value: "no-store" },
+          ],
+          body: Buffer.from(JSON.stringify(payload), "utf8").toString("base64"),
+        });
         return;
       }
       if (url.includes("/api/git/pulse?") && augmentPulseWithAvatar && params.responseStatusCode) {
@@ -498,6 +622,7 @@ try {
     patterns: [
       { urlPattern: "https://avatars.githubusercontent.com/*", requestStage: "Request" },
       { urlPattern: "*/api/plugin/github/repo-metadata-refresh*", requestStage: "Request" },
+      { urlPattern: "*/api/updates*", requestStage: "Request" },
       { urlPattern: "*/api/git/pulse*", requestStage: "Response" },
     ],
   });
@@ -1247,6 +1372,191 @@ try {
       "commit count did not update on pulse refresh",
     );
     report.avatarPreserved = avatarCheck;
+  });
+
+  // ── 5a: Verb-first Recent Activity rows in light, dark, and narrow panes ──
+  await within("recent_activity_highlights", budgets.interact, async () => {
+    mockUpdatesHighlights = true;
+    mockUpdatesCommentCount = 4;
+    await d.evaluate(`(() => {
+      const h = window.metabrowser.objects.projection({
+        name: "updates",
+        params: { window: "30d", scope: "default" },
+      });
+      return h.refresh().finally(() => h.release());
+    })()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const rows = [...document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")];
+          if (rows.length !== 4) return false;
+          const badge0 = rows[0].querySelector(".pulse-digest-verb-badge")?.textContent?.trim();
+          const img = rows[1].querySelector(".repo-pulse-activity-actor img");
+          return badge0 === "Stack landed" && Boolean(img && img.complete && img.naturalWidth > 0);
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "Recent Activity verb-first rows did not paint",
+    );
+    await d.frames(2);
+
+    const measureRecentRows = `(() => {
+      const pane = document.querySelector(".preview-pane");
+      const rows = [...document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")];
+      return {
+        theme: document.documentElement.getAttribute("data-theme") || "light",
+        paneOverflowPx: pane ? pane.scrollWidth - pane.clientWidth : 0,
+        bodyBg: getComputedStyle(document.body).backgroundColor,
+        rows: rows.map((row) => {
+          const rect = row.getBoundingClientRect();
+          const icon = row.querySelector(".repo-pulse-activity-icon");
+          const badge = row.querySelector(".pulse-digest-verb-badge");
+          const entityRef = row.querySelector(".pulse-digest-entity-ref");
+          const title = row.querySelector(".repo-pulse-activity-title");
+          const comment = row.querySelector(".pulse-digest-comment-tally");
+          const commentNum = row.querySelector(".pulse-digest-comment-tally-num");
+          const iconRect = icon?.getBoundingClientRect();
+          const badgeRect = badge?.getBoundingClientRect();
+          const commentRect = comment && !comment.hidden ? comment.getBoundingClientRect() : null;
+          const rowMid = (rect.top + rect.bottom) / 2;
+          return {
+            badgeText: badge?.textContent?.trim() ?? "",
+            badgeBg: badge ? getComputedStyle(badge).backgroundColor : null,
+            badgeColor: badge ? getComputedStyle(badge).color : null,
+            iconColor: icon ? getComputedStyle(icon).color : null,
+            iconHasCheckmark: Boolean(
+              icon?.querySelector('svg path[d="m15 6.5 2 2 4-4"]') &&
+                icon?.querySelectorAll("svg circle").length === 2,
+            ),
+            entityRef: entityRef && !entityRef.hidden ? entityRef.textContent?.trim() : null,
+            titleTruncated: Boolean(title && title.scrollWidth > title.clientWidth + 1),
+            commentVisible: Boolean(comment && getComputedStyle(comment).display !== "none"),
+            commentText: commentNum?.textContent?.trim() ?? "",
+            commentHasSvg: Boolean(comment?.querySelector("svg")),
+            height: Number(rect.height.toFixed(2)),
+            overflowPx: Math.max(0, row.scrollWidth - row.clientWidth),
+            iconMidDelta: iconRect ? Math.abs((iconRect.top + iconRect.bottom) / 2 - rowMid) : 0,
+            badgeMidDelta: badgeRect ? Math.abs((badgeRect.top + badgeRect.bottom) / 2 - rowMid) : 0,
+            commentMidDelta: commentRect
+              ? Math.abs((commentRect.top + commentRect.bottom) / 2 - rowMid)
+              : 0,
+          };
+        }),
+      };
+    })()`;
+
+    const recentLight = await d.evaluate(measureRecentRows);
+    assert.equal(recentLight.rows.length, 4);
+    assert.deepEqual(
+      recentLight.rows.map((r) => r.badgeText),
+      ["Stack landed", "Merged", "Opened", "Released"],
+    );
+    assert.equal(recentLight.rows[0].entityRef, "Stack #12");
+    assert.equal(recentLight.rows[1].entityRef, "#42");
+    assert.equal(recentLight.rows[1].iconHasCheckmark, true);
+    assert.equal(recentLight.rows[1].commentVisible, true);
+    assert.equal(recentLight.rows[1].commentText, "4");
+    assert.equal(recentLight.rows[1].commentHasSvg, true);
+    assert.equal(recentLight.rows[1].titleTruncated, true);
+    assert.equal(recentLight.rows[2].commentVisible, false);
+    assert.ok(recentLight.paneOverflowPx <= 1);
+    for (const row of recentLight.rows) {
+      assert.ok(
+        row.height <= 36,
+        `Overview activity row wrapped (${row.height}px): ${JSON.stringify(row)}`,
+      );
+      assert.ok(
+        row.overflowPx <= 1,
+        `Overview activity row overflowed (${row.overflowPx}px): ${JSON.stringify(row)}`,
+      );
+      assert.ok(row.iconMidDelta <= 2.5, `icon centerline drifted (${row.iconMidDelta}px)`);
+      assert.ok(row.badgeMidDelta <= 2.5, `badge centerline drifted (${row.badgeMidDelta}px)`);
+      assert.ok(
+        row.commentMidDelta <= 2.5,
+        `comment tally centerline drifted (${row.commentMidDelta}px)`,
+      );
+      assert.notEqual(row.badgeBg, recentLight.bodyBg, "verb badge background must stand off --bg");
+    }
+
+    // Preserve Recent Activity actor avatar <img> DOM identity across a live /api/updates repaint.
+    await d.evaluate(`(() => {
+      const rows = document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row");
+      window.__recentActivityAvatarBefore = rows[1]?.querySelector(".repo-pulse-activity-actor img") ?? null;
+    })()`);
+    mockUpdatesCommentCount = 5;
+    await d.evaluate(`(() => {
+      const h = window.metabrowser.objects.projection({
+        name: "updates",
+        params: { window: "30d", scope: "default" },
+      });
+      return h.refresh().finally(() => h.release());
+    })()`);
+    assert.ok(
+      await d.waitFor(
+        `document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")[1]?.querySelector(".pulse-digest-comment-tally-num")?.textContent?.trim() === "5"`,
+        budgets.interact * 1000,
+      ),
+      "Recent Activity merged pull request comment count did not repaint to 5",
+    );
+    const recentAvatarCheck = await d.evaluate(`(() => {
+      const img = document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")[1]?.querySelector(".repo-pulse-activity-actor img");
+      return {
+        preserved: Boolean(img && img === window.__recentActivityAvatarBefore),
+        complete: Boolean(img && img.complete && img.naturalWidth > 0),
+      };
+    })()`);
+    assert.equal(
+      recentAvatarCheck.preserved,
+      true,
+      "Recent Activity avatar <img> recreated on repaint",
+    );
+    assert.equal(
+      recentAvatarCheck.complete,
+      true,
+      "Recent Activity avatar <img> lost decoded state",
+    );
+
+    // Dark theme verification for verb badges and semantic icon tones.
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "dark" }],
+    });
+    await d.evaluate(`document.documentElement.setAttribute("data-theme", "dark")`);
+    await d.frames(2);
+    const recentDark = await d.evaluate(measureRecentRows);
+    assert.equal(recentDark.rows.length, 4);
+    assert.notEqual(recentDark.rows[1].badgeBg, recentLight.rows[1].badgeBg);
+    assert.notEqual(recentDark.rows[1].badgeColor, recentLight.rows[1].badgeColor);
+    assert.notEqual(recentDark.rows[1].badgeBg, recentDark.bodyBg);
+
+    // Narrow pane (900px) single-line & zero-overflow check.
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "light" }],
+    });
+    await d.evaluate(`document.documentElement.setAttribute("data-theme", "light")`);
+    await resize(900, 900);
+    await d.frames(2);
+    const recentNarrow = await d.evaluate(measureRecentRows);
+    assert.ok(recentNarrow.paneOverflowPx <= 1);
+    for (const row of recentNarrow.rows) {
+      assert.ok(row.height <= 36, `narrow Overview activity row wrapped (${row.height}px)`);
+      assert.ok(
+        row.overflowPx <= 1,
+        `narrow Overview activity row overflowed (${row.overflowPx}px)`,
+      );
+    }
+
+    await resize(1920, 900);
+    await d.frames(2);
+    mockUpdatesHighlights = false;
+    report.recentActivityHighlights = {
+      badges: recentLight.rows.map((r) => r.badgeText),
+      mergedCheckmark: recentLight.rows[1].iconHasCheckmark,
+      commentShownFor42: recentLight.rows[1].commentVisible,
+      commentHiddenFor43: !recentLight.rows[2].commentVisible,
+      avatarPreserved: recentAvatarCheck.preserved,
+      lightDarkBadgeBgDistinct: recentDark.rows[1].badgeBg !== recentLight.rows[1].badgeBg,
+      narrowMaxOverflowPx: Math.max(...recentNarrow.rows.map((r) => r.overflowPx)),
+    };
   });
 
   // ── 5b. Clicking a release row in Overview's right rail opens Pulse (L) at #pulse-releases ──

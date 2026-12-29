@@ -163,8 +163,7 @@ $ node tests/dom/repo-pulse-session.js
         "contributorCount": 4,
         "contributorsTotal": 7,
         "recentKinds": [
-          "commit:add pulse panel",
-          "branch:Branch feature"
+          "commit:add pulse panel"
         ],
         "metadataNotice": false
       },
@@ -221,8 +220,7 @@ $ node tests/dom/repo-pulse-session.js
         "recentKinds": [
           "pull:/pull/41",
           "commit:/commit/abcdef1234567890abcdef1234567890abcdef12",
-          "release:/view/#pulse-releases",
-          "branch:/commit/1111111234567890abcdef1234567890abcdef12"
+          "release:/view/#pulse-releases"
         ]
       },
       "failureNotice": {
@@ -1484,6 +1482,109 @@ $ node tests/dom/repo-pulse-session.js identities
       ]
     }
   ]
+}
+? 0
+```
+
+## Recent Activity Highlights and Verb-First Rows
+
+`selectOverviewEvents` prioritizes Tier-1 workflow milestones (landed stacks, releases,
+pull request lifecycle, issues, and comments) and standalone Tier-2 Git events (direct
+commits and unsubsumed tags) up to `OVERVIEW_PREVIEW_LIMIT` while suppressing Tier-3 ref
+plumbing whenever higher-level events exist, falling back gracefully on local-only
+repositories. `paintRecentActivityList` renders crisp verb badges via
+`describeEventVerb`, entity refs (`Stack #N`, `#N`, tag chips), `gitMerge` checkmark
+glyphs, `[💬 N]` comment tallies (hidden when zero), and preserved actor avatar `<img>`
+nodes across repaints.
+
+```console
+$ node tests/dom/repo-pulse-session.js highlights
+{
+  "tier1Selection": [
+    "stack-merged:pull-stack/12/stack-merged@2026-12-29T12:08:00Z",
+    "merged:pull-request/42/merged@2026-12-29T12:06:00Z",
+    "opened:pull-request/43/opened@2026-12-29T12:03:00Z",
+    "release:release/RE_2/release@2026-12-29T12:02:00Z"
+  ],
+  "sparseSelection": [
+    "tag-created@2026-12-29T12:09:00Z",
+    "merged@2026-12-29T12:06:00Z",
+    "commit@2026-12-29T12:00:00Z"
+  ],
+  "localGitMixedSelection": [
+    "tag-created:v1.0.0",
+    "commit:Local commit on trunk"
+  ],
+  "branchOnlyFallback": [
+    "branch-created:feat/a",
+    "branch-deleted:feat/old"
+  ],
+  "renderedRows": [
+    {
+      "href": "/stack/12",
+      "iconClass": "repo-pulse-inline-icon repo-pulse-activity-icon pulse-digest-tone-merged",
+      "iconHasCheckmark": false,
+      "badgeText": "Stack landed",
+      "badgeClass": "file-header-badge file-header-badge-compact pulse-digest-verb-badge pulse-digest-badge-merged",
+      "entityRef": "Stack #12",
+      "title": "Unified events model",
+      "leadRef": null,
+      "trailRef": "main",
+      "commentVisible": true,
+      "commentText": "6",
+      "commentTip": "6 comments"
+    },
+    {
+      "href": "/pull/42",
+      "iconClass": "repo-pulse-inline-icon repo-pulse-activity-icon pulse-digest-tone-merged",
+      "iconHasCheckmark": true,
+      "badgeText": "Merged",
+      "badgeClass": "file-header-badge file-header-badge-compact pulse-digest-verb-badge pulse-digest-badge-merged",
+      "entityRef": "#42",
+      "title": "Enclose wrapped button text and align Overview rows",
+      "leadRef": null,
+      "trailRef": null,
+      "commentVisible": true,
+      "commentText": "4",
+      "commentTip": "4 comments"
+    },
+    {
+      "href": "/pull/43",
+      "iconClass": "repo-pulse-inline-icon repo-pulse-activity-icon pulse-digest-tone-info",
+      "iconHasCheckmark": false,
+      "badgeText": "Draft",
+      "badgeClass": "file-header-badge file-header-badge-compact pulse-digest-verb-badge pulse-digest-badge-info",
+      "entityRef": "#43",
+      "title": "Draft follow-up cleanup",
+      "leadRef": null,
+      "trailRef": null,
+      "commentVisible": false,
+      "commentText": null,
+      "commentTip": null
+    },
+    {
+      "href": "/view/#pulse-releases",
+      "iconClass": "repo-pulse-inline-icon repo-pulse-activity-icon pulse-digest-tone-success",
+      "iconHasCheckmark": false,
+      "badgeText": "Released",
+      "badgeClass": "file-header-badge file-header-badge-compact pulse-digest-verb-badge pulse-digest-badge-success",
+      "entityRef": null,
+      "title": "Demo 2.0",
+      "leadRef": "v2.0.0",
+      "trailRef": null,
+      "commentVisible": false,
+      "commentText": null,
+      "commentTip": null
+    }
+  ],
+  "commentClick": {
+    "defaultPrevented": true,
+    "propagationStopped": true,
+    "navCalls": [
+      "/pull/42#conversation"
+    ]
+  },
+  "pr42AvatarPreserved": true
 }
 ? 0
 ```
