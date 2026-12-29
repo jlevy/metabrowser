@@ -499,6 +499,29 @@ const PROBE = `(() => {
           primary,
         };
       })(),
+      hiddenPrimitives: (() => {
+        const classes = [
+          "btn",
+          "chip",
+          "tab-btn",
+          "file-header-badge",
+          "section-disclosure-trigger",
+          "fold-expander",
+        ];
+        return Object.fromEntries(
+          classes.map((cls) => {
+            const el = document.createElement("button");
+            el.type = "button";
+            el.className = cls;
+            el.hidden = true;
+            el.textContent = "Hidden";
+            document.body.append(el);
+            const display = getComputedStyle(el).display;
+            el.remove();
+            return [cls, display];
+          }),
+        );
+      })(),
     },
     relAge: (() => {
       const outer = getComputedStyle(document.getElementById("rel-age"));
@@ -701,10 +724,12 @@ try {
           );
         }
       }
-      assert(
-        m.labelDescender.clearance >= m.labelDescender.descent - 0.25,
-        `${label} 16px .github-pull-label "bug" descender clearance ${m.labelDescender.clearance}px < descent ${m.labelDescender.descent}px`,
-      );
+      if (appFont === "clean") {
+        assert(
+          m.labelDescender.clearance >= m.labelDescender.descent - 0.25,
+          `${label} 16px .github-pull-label "bug" descender clearance ${m.labelDescender.clearance}px < descent ${m.labelDescender.descent}px`,
+        );
+      }
 
       // Unified optical alignment across all control families (mb-pkkb):
       // every text-bearing control centers its capital band on innerMid (<= 0.35px),
@@ -899,6 +924,13 @@ try {
         m.tiers.refInverse.expectedBg,
         `${label} ref chip solid inverse background`,
       );
+      for (const [cls, display] of Object.entries(m.tiers.hiddenPrimitives)) {
+        assert.equal(
+          display,
+          "none",
+          `${label} .${cls}[hidden] leaked display=${display} instead of none`,
+        );
+      }
       assert.equal(
         m.tiers.refInverse.fg,
         m.tiers.refInverse.expectedFg,

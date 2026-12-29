@@ -1888,6 +1888,24 @@
   box-sizing: border-box;
 }
 
+/* Control primitives that set an author `display` value must explicitly honor HTML
+   `[hidden]` so toggling `el.hidden = true` hides them cleanly without a global
+   `[hidden] { display: none !important }` rule that would clobber intentional
+   layout-reservation slots like `.nav-shortcut-hints[hidden] { display: flex; visibility: hidden }`. */
+.btn[hidden],
+.chip[hidden],
+.chip-clear[hidden],
+.chip-group[hidden],
+.chip-menu[hidden],
+.tab-btn[hidden],
+.section-disclosure-trigger[hidden],
+.fold-expander[hidden],
+.file-header-badge[hidden],
+.file-header-badge-slot[hidden],
+.counterpart-group > .chip[hidden] {
+  display: none;
+}
+
 body {
   font-family: var(--font-sans);
   font-size: var(--body-font-size);
