@@ -674,12 +674,12 @@ function hold(measured, image) {
       Math.abs(between - rhythm) < 0.5,
       `${round(between)} against ${rhythm} px`,
     );
-    const space = top(next) - end(item);
-    spaces.push([pair, round(space)]);
+    const space = round(top(next) - end(item));
+    spaces.push([pair, space]);
     check(
       `${where}: ${pair}, "${item.label}" to "${next.label}", show the rhythm between them`,
       space >= rhythm - 1 && space <= rhythm + 1,
-      `${round(space)} against ${rhythm} px`,
+      `${space} against ${rhythm} px`,
     );
   }
   // Anything else keeps the page's gap above it, and its own margin: the rhythm is the
@@ -701,7 +701,7 @@ function hold(measured, image) {
   const shown = spaces.map(([, space]) => space);
   check(
     `${where}: every pair shows the same space, to the face's pixel`,
-    shown.length > 0 && Math.max(...shown) - Math.min(...shown) <= 1,
+    shown.length > 0 && round(Math.max(...shown) - Math.min(...shown)) <= 1,
     JSON.stringify(spaces),
   );
   // Under Review comments the rhythm is between its cards only: its heading sits over the
