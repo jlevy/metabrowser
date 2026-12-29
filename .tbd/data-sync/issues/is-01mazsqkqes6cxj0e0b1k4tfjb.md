@@ -3,14 +3,29 @@ type: is
 id: is-01mazsqkqes6cxj0e0b1k4tfjb
 title: Configurable .fontset.yml fontsets, uniform local font cache (Clean + Noto), metab font CLI, and Playground round-trip
 kind: feature
-status: open
+status: in_progress
 priority: 2
-version: 5
+version: 13
 spec_path: docs/project/specs/active/plan-2026-12-28-font-themes-and-cache.md
+delegate: antigravity-dd271e75@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
+child_order_hints:
+  - is-01mazy7yefmckds6hkx4cw2ns0
+  - is-01mazy7zk3kjcw05mth8hwvy12
+  - is-01mazy80wjg6jqf7gphcvqbfy8
+  - is-01mazy822qx0y6tzz81w1djx19
+  - is-01mazy83q0rbxwvkt20rgtg8d6
+  - is-01mazy84x6z7b41fhxha7v7g52
+hold: null
+hold_until: null
 created_at: 2026-12-29T02:23:09.036Z
-updated_at: 2026-12-29T02:32:01.897Z
+updated_at: 2026-12-29T03:42:05.221Z
+started_at: 2026-12-29T03:41:58.351Z
 ---
 Finalized plan spec at artifact plan-2026-12-28-font-themes-and-cache.md: composable FontsetSpec + SoftSchema .fontset.yml (and .fontset.json) ready for future Theme composition (colors/chrome), uniform local cache for both Clean and Noto (System as sole zero-network fallback), zero SHA-256 ceremony in authored .fontset.yml files with automatic internal content-addressed blobs under application_cache()/fonts/blobs/<sha256>.woff2, Google Fonts CSS2 + direct CDN .woff2 pull, 4-verb metab font CLI (list, pull, validate, remove), /api/fonts/* routes, and Playground Copy/Import/Save .fontset.yml round-trip.
+
+## Notes
+
+Spec finalized in docs/project/specs/active/plan-2026-12-28-font-themes-and-cache.md: three curated themes (clean default unchanged, system, noto with Noto Sans + Noto Serif + Google Sans Code ss01 single-story g), composable FontsetSpec + .fontset.yml/.fontset.json, hash-free YAML with content-addressed fonts/blobs/<sha256>.woff2, live-editable fonts/installed/<id>.fontset.yml with automatic mtime/etag reload & sources_digest re-pull, metab font CLI, standalone + macOS setup provisioning, full legacy migration map, and Playground round-trip.
