@@ -102,7 +102,12 @@ class LoadingFinding:
 
 
 def _shipped_scripts() -> list[Path]:
-    scripts = sorted(STATIC_DIR.glob("*.js"))
+    scripts = sorted(
+        path
+        for pattern in ("*.js", "*.mjs")
+        for path in STATIC_DIR.rglob(pattern)
+        if "vendor" not in path.parts
+    )
     scripts += sorted(
         path
         for pattern in ("*.js", "*.mjs")
@@ -191,13 +196,14 @@ def _visible_html_loading_hits(
     findings: list[LoadingFinding] = []
     cleaned = _HTML_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), html)
     cleaned = _SR_ONLY_ELEMENT.sub(lambda m: "\n" * m.group(0).count("\n"), cleaned)
-    cleaned = _HTML_TAG.sub(lambda m: "\n" * m.group(0).count("\n") + " ", cleaned)
+    cleaned = _HTML_TAG.sub(lambda m: "\n" * m.group(0).count("\n") + "\x00", cleaned)
     for lineno, line in enumerate(cleaned.splitlines(), start=1):
-        part = line.strip()
-        if not part:
-            continue
-        if _ELLIPSIS_LOADING_TEXT.search(part) or _LEADING_LOADING_TEXT.search(part):
-            findings.append(LoadingFinding(path_label, lineno, part))
+        for raw_segment in line.split("\x00"):
+            part = raw_segment.strip()
+            if not part:
+                continue
+            if _ELLIPSIS_LOADING_TEXT.search(part) or _LEADING_LOADING_TEXT.search(part):
+                findings.append(LoadingFinding(path_label, lineno, part))
     return findings
 
 
@@ -269,6 +275,7 @@ def test_accessible_names_and_factual_counts_pass_ast_gate(tmp_path: Path) -> No
         'const op = { state: "working", text: "Fetching origin refs…" };',
         'chip.dataset.tipText = "Refreshing view";',
         'input.placeholder = "Searching…";',
+        'h("input", { placeholder: "Searching…" });',
         'const countA = "~1,200 files scanned";',
         "const countB = `${done} of ${total} checked`;",
         "const countC = `~${n} pull requests fetched`;",
@@ -296,6 +303,9 @@ def test_accessible_names_and_factual_counts_pass_ast_gate(tmp_path: Path) -> No
         'function paint(t) { status.textContent = t; } paint("Checking…");',
         'const op = { state: "paused", text: "Refreshing…" };',
         'el.innerHTML = "<span>Refreshing…</span>";',
+        'const el = document.createElement("span"); el.className = "sr-only"; el.classList.remove("sr-only"); el.textContent = "Refreshing…";',
+        'const el = document.createElement("span"); if (hidden) el.className = "sr-only"; else el.className = "visible"; el.textContent = "Refreshing…";',
+        'const opts = { placeholder: "Loading items…" }; container.textContent = opts.placeholder;',
     ],
 )
 def test_visible_loading_text_fails_ast_gate(tmp_path: Path, code: str) -> None:
@@ -309,6 +319,8 @@ def test_html_template_gate_catches_visible_text_and_allows_accessible_names() -
     assert _visible_html_loading_hits("<span>Refreshing…</span>")
     assert _visible_html_loading_hits('<span class="index-progress-text">Scanning…</span>')
     assert _visible_html_loading_hits('<p class="agents-empty">Checking…</p>')
+    assert _visible_html_loading_hits("<div><span>Status:</span><span>Refreshing</span></div>")
+    assert _visible_html_loading_hits("<h1>Files</h1><span>Loading pull requests</span>")
 
     assert not _visible_html_loading_hits('<span class="sr-only">Refreshing…</span>')
     assert not _visible_html_loading_hits('<div role="status" aria-label="Loading files"></div>')

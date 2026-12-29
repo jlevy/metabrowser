@@ -314,16 +314,16 @@ export function mountHome(container, ctx, mb) {
     );
     const pendingLive = live.length === 0 && liveTotal !== 0 && !liveKnown;
     if (pendingLive) {
-      const heading = document.createElement("h3");
-      heading.className = "section-heading agents-heading";
-      heading.textContent = "Active sessions";
-      const note = document.createElement("p");
-      note.className = "agents-muted agents-live-note";
-      note.textContent = "Claude Code processes and recent Codex activity.";
-      const empty = document.createElement("div");
-      empty.className = "agents-empty";
-      empty.append(livePending);
       if (livePending.parentNode?.parentNode !== element) {
+        const heading = document.createElement("h3");
+        heading.className = "section-heading agents-heading";
+        heading.textContent = "Active sessions";
+        const note = document.createElement("p");
+        note.className = "agents-muted agents-live-note";
+        note.textContent = "Claude Code processes and recent Codex activity.";
+        const empty = document.createElement("div");
+        empty.className = "agents-empty";
+        empty.append(livePending);
         element.replaceChildren(heading, note, empty);
       }
       reorder();

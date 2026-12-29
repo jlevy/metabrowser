@@ -805,7 +805,8 @@ function isRefreshStampExpr(expr, refreshBindings) {
 }
 
 const ACCESSIBLE_ATTRS = new Set(["aria-label", "data-tip-text", "placeholder"]);
-const ACCESSIBLE_PROPS = new Set(["aria-label", "ariaLabel", "data-tip-text", "placeholder"]);
+const ACCESSIBLE_PROPS = new Set(["aria-label", "ariaLabel", "data-tip-text"]);
+const PLACEHOLDER_ELEMENT_TAGS = new Set(["input", "textarea"]);
 const SR_ONLY_RE = /\bsr-only\b/;
 
 /**
@@ -1126,7 +1127,10 @@ function analyzeAccessibleSinks(tree) {
 
   walkScope(tree, { map: new Map(), parent: null });
 
-  // Identify DOM element bindings explicitly marked `sr-only`.
+  // Identify DOM element bindings explicitly marked `sr-only`, excluding any binding
+  // whose class is ever cleared, toggled, or overwritten with a non-sr-only value.
+  /** @type {Set<import("typescript").Node>} */
+  const nonSrOnlyDecls = new Set();
   /** @param {import("typescript").Node} node */
   function findSrOnlyElements(node) {
     if (
@@ -1145,36 +1149,45 @@ function analyzeAccessibleSinks(tree) {
       node.left.name.text === "className" &&
       ts.isIdentifier(node.left.expression)
     ) {
-      const cls = staticString(node.right);
-      if (cls !== null && SR_ONLY_RE.test(cls)) {
-        const decl = declOf.get(node.left.expression);
-        if (decl) {
+      const decl = declOf.get(node.left.expression);
+      if (decl) {
+        const cls = staticString(node.right);
+        if (cls !== null && SR_ONLY_RE.test(cls)) {
           srOnlyDecls.add(decl);
+        } else {
+          nonSrOnlyDecls.add(decl);
         }
       }
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
       if (
-        method === "add" &&
         ts.isPropertyAccessExpression(node.expression.expression) &&
         node.expression.expression.name.text === "classList" &&
-        ts.isIdentifier(node.expression.expression.expression) &&
-        node.arguments.some((arg) => staticString(arg) === "sr-only")
+        ts.isIdentifier(node.expression.expression.expression)
       ) {
         const decl = declOf.get(node.expression.expression.expression);
         if (decl) {
-          srOnlyDecls.add(decl);
+          if (method === "add" && node.arguments.some((arg) => staticString(arg) === "sr-only")) {
+            srOnlyDecls.add(decl);
+          } else if (
+            (method === "remove" || method === "toggle") &&
+            node.arguments.some((arg) => staticString(arg) === "sr-only")
+          ) {
+            nonSrOnlyDecls.add(decl);
+          }
         }
       } else if (
         method === "setAttribute" &&
         ts.isIdentifier(node.expression.expression) &&
         staticString(node.arguments[0]) === "class"
       ) {
-        const cls = staticString(node.arguments[1]);
-        if (cls !== null && SR_ONLY_RE.test(cls)) {
-          const decl = declOf.get(node.expression.expression);
-          if (decl) {
+        const decl = declOf.get(node.expression.expression);
+        if (decl) {
+          const cls = staticString(node.arguments[1]);
+          if (cls !== null && SR_ONLY_RE.test(cls)) {
             srOnlyDecls.add(decl);
+          } else {
+            nonSrOnlyDecls.add(decl);
           }
         }
       }
@@ -1182,6 +1195,9 @@ function analyzeAccessibleSinks(tree) {
     ts.forEachChild(node, findSrOnlyElements);
   }
   findSrOnlyElements(tree);
+  for (const decl of nonSrOnlyDecls) {
+    srOnlyDecls.delete(decl);
+  }
 
   /** @type {Set<import("typescript").Node>} */
   const accessibleDecls = new Set();
@@ -1267,6 +1283,19 @@ function analyzeAccessibleSinks(tree) {
         const propName = staticPropertyName(parent.name);
         if (propName !== null && ACCESSIBLE_PROPS.has(propName)) {
           return true;
+        }
+        // `h("input" | "textarea", { placeholder: <expr> })`
+        if (
+          propName === "placeholder" &&
+          ts.isObjectLiteralExpression(parent.parent) &&
+          ts.isCallExpression(parent.parent.parent) &&
+          callName(parent.parent.parent) === "h" &&
+          parent.parent.parent.arguments[1] === parent.parent
+        ) {
+          const tag = staticString(parent.parent.parent.arguments[0]);
+          if (tag !== null && PLACEHOLDER_ELEMENT_TAGS.has(tag.toLowerCase())) {
+            return true;
+          }
         }
         // `renderIndexProgress(container, { label: <expr>, ... })`
         if (

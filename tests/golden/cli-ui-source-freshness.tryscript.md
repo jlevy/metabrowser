@@ -329,10 +329,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Address pending",
+        "label": "",
         "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "The address this page was opened at opens once it is fetched.",
+        "detail": "Origin refresh in progress; last fetched 6 d ago.",
         "offer": null,
         "error": null
       },
@@ -424,10 +424,10 @@ $ node tests/dom/source-freshness-session.js
       "reloads": 0,
       "repaints": 1,
       "paint": {
-        "label": "Address pending",
+        "label": "",
         "ariaLabel": "Refreshing from origin",
         "tone": "refreshing",
-        "detail": "The address this page was opened at opens once it is fetched.",
+        "detail": "Origin refresh in progress; last fetched 5 min ago.",
         "offer": null,
         "error": null
       },

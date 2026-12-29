@@ -1,6 +1,8 @@
 - Replaced visible inline loading and refreshing status prose with shape-only progress
   indicators across overview, sidebar, and GitHub views, backed by a static AST and HTML
-  gate (`docs/design-system.md#loading-states-are-shapes-not-sentences`).
+  gate (`docs/design-system.md#loading-states-are-shapes-not-sentences`). Bumped
+  `PLUGIN_SDK_VERSION` to `"0.10"` because `window.metabrowser.renderIndexProgress` now
+  accepts a typed `MetabrowserIndexProgress` descriptor instead of a raw message string.
 
 - Harmonized merged pull-request icons with an upper-right completion checkmark,
   regular-weight merge commits in the Commits tab and PR Commits view,

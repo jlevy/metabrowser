@@ -283,7 +283,7 @@
     }
     const selection = status.selection_state ?? null;
     const retrySelection = selection === "fetch_failed" && !refreshing;
-    if (selection === "pending") {
+    if (selection === "pending" && !refreshing) {
       label ||= "Address pending";
       detail = SELECTION_DETAIL.pending;
     } else if (selection === "not_found") {
@@ -520,9 +520,8 @@
 
   // What the commit view says about a commit the mirror lacks. The states are the ones a
   // URL selection passes through, named for a commit instead of the page's address.
-  /** @type {Readonly<Record<"pending" | "not_found" | "fetch_failed" | "no_mirror" | "pull_refused", string>>} */
+  /** @type {Readonly<Record<"not_found" | "fetch_failed" | "no_mirror" | "pull_refused", string>>} */
   const MISSING_COMMIT_DETAIL = Object.freeze({
-    pending: "It opens when it arrives.",
     not_found: "No branch or tag on the origin has this commit.",
     fetch_failed: "This commit could not be fetched.",
     no_mirror: "This commit is not in the repository.",
@@ -1485,7 +1484,29 @@
       failure.textContent = model.error;
       children.push(failure);
     }
-    element.replaceChildren(...children, live);
+    const keepProgress =
+      model.tone === "refreshing" && !model.label
+        ? /** @type {HTMLElement | null} */ (children[0] ?? null)
+        : null;
+    if (keepProgress && keepProgress.parentNode === element) {
+      const wanted = [...children, live];
+      for (const child of Array.from(element.childNodes)) {
+        if (child !== keepProgress && !wanted.includes(/** @type {HTMLElement} */ (child))) {
+          child.remove();
+        }
+      }
+      let cursor = keepProgress.nextSibling;
+      for (let i = 1; i < wanted.length; i += 1) {
+        const node = wanted[i];
+        if (cursor === node) {
+          cursor = cursor.nextSibling;
+        } else {
+          element.insertBefore(node, cursor);
+        }
+      }
+    } else {
+      element.replaceChildren(...children, live);
+    }
     if (refocus) {
       const target = element.querySelector(`.${refocus}`);
       if (target instanceof HTMLElement && !target.hidden) {

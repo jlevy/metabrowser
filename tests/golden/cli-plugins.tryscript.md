@@ -558,7 +558,7 @@ $ metab plugins show markdown
 name:            markdown
 display_name:    Markdown
 version:         0.0.1
-sdk_version:     0.9
+sdk_version:     0.10
 source:          builtin
 static_root:     [BUILTIN]/markdown
 requires:        pdf
@@ -623,7 +623,7 @@ $ metab plugins show markdown --json
     "name": "markdown",
     "display_name": "Markdown",
     "version": "0.0.1",
-    "sdk_version": "0.9",
+    "sdk_version": "0.10",
     "source": "builtin",
     "static_root": "[BUILTIN]/markdown",
     "requires": [

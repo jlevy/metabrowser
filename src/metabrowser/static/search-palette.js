@@ -368,23 +368,38 @@
       announceSearching = false;
     }
 
+    /** @type {HTMLElement | null} */
+    let statusProgress = null;
+
     /** @param {string} label */
     function paintStatusProgress(label) {
-      if (typeof window.metabrowser?.createLoadingProgress === "function") {
-        status.replaceChildren(
-          window.metabrowser.createLoadingProgress("updating", label, hostDocument),
-        );
-        return;
+      if (statusProgress === null) {
+        if (typeof window.metabrowser?.createLoadingProgress === "function") {
+          statusProgress = window.metabrowser.createLoadingProgress(
+            "updating",
+            label,
+            hostDocument,
+          );
+        } else {
+          const progress = hostDocument.createElement("span");
+          progress.className = "mb-delayed-loading";
+          progress.setAttribute("role", "status");
+          progress.setAttribute("aria-label", label);
+          const spinner = hostDocument.createElement("span");
+          spinner.className = "spinner spinner-sm";
+          spinner.setAttribute("aria-hidden", "true");
+          progress.append(spinner);
+          statusProgress = progress;
+        }
+      } else if (statusProgress.getAttribute("aria-label") !== label) {
+        statusProgress.setAttribute("aria-label", label);
       }
-      const progress = hostDocument.createElement("span");
-      progress.className = "mb-delayed-loading";
-      progress.setAttribute("role", "status");
-      progress.setAttribute("aria-label", label);
-      const spinner = hostDocument.createElement("span");
-      spinner.className = "spinner spinner-sm";
-      spinner.setAttribute("aria-hidden", "true");
-      progress.append(spinner);
-      status.replaceChildren(progress);
+      if (
+        statusProgress.parentNode !== status ||
+        (status.childNodes ?? status.children)?.length !== 1
+      ) {
+        status.replaceChildren(statusProgress);
+      }
     }
 
     function renderStatus() {

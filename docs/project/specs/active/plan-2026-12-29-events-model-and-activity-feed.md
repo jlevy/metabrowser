@@ -147,9 +147,11 @@ All design decisions across Phase 0 and Phases 1–3 are resolved and recorded i
   / `/activity` horizon honestly inline.
 - **Replacing the diagnostic Event Log.** `Help > Open Event Log` (`/api/event-log/*`)
   records Metabrowser’s own HTTP, Git, and server telemetry spans and remains distinct.
-- **Changing `CATALOG_SCHEMA` or breaking `PLUGIN_SDK_VERSION`.** Both `pulls` and
-  `issues` SQLite tables already store and index `comments_count`, and all required
-  GitHub event inputs live in existing WAL tables and `ProviderBlobStore`.
+- **Changing `CATALOG_SCHEMA`.** Both `pulls` and `issues` SQLite tables already store
+  and index `comments_count`, and all required GitHub event inputs live in existing WAL
+  tables and `ProviderBlobStore`. (`PLUGIN_SDK_VERSION` bumps to `"0.10"` in Phase 0A
+  because `renderIndexProgress` narrows from a raw string to a typed
+  `MetabrowserIndexProgress` descriptor.)
 - **Preserving speculative backward-compatibility shims.** Per
   [Compatibility and Legacy Code](../../../dev-workflow.md#compatibility-and-legacy-code),
   the server, shell, and built-in plugins ship as one artifact; wire and helper changes
