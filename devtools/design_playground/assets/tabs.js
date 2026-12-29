@@ -10,6 +10,7 @@ import { mountFileOverviewPanel } from "/plugin-static/folder/file-overview-pane
 import { createFolderRollupControls } from "/plugin-static/folder/rollup-controls.js";
 import { createFolderRollupProjectionPool } from "/plugin-static/folder/rollup-projection.js";
 import { mountPullPage } from "/plugin-static/github/pull-page.js";
+import { renderFontMatrixTab } from "./matrix.js";
 
 const config = window.PLAYGROUND_CONFIG;
 const mb = window.metabrowser;
@@ -219,6 +220,8 @@ async function renderDocsTab(panel) {
     `    <h2>Heading 2 — Inline <code>code_scale</code> &amp; Variable Weight</h2>` +
     `    <h3>Heading 3 — Document Reading Rhythm</h3>` +
     `    <h4>Heading 4 — Dense Technical Notes</h4>` +
+    `    <h5>Heading 5 — Bold Prose Subheading</h5>` +
+    `    <h6>Heading 6 — Italic Fine-Print Heading</h6>` +
     `    <p>The quick brown fox inspects <code>--app-mono</code>, <strong>bold emphasis</strong>, and <em>italic prose</em> inside KPress’s real stylesheet. Numbers <code>0123456789</code>, punctuation <code>{} [] () =&gt; !=</code>, and identifiers like <code>kpress_static_url("css/style-tokens.css")</code> test optical balance immediately.</p>` +
     `    <blockquote><p>Blockquote prose paired with inline <code>--kpress-host-font-serif</code> and <code>--kpress-host-font-mono</code>.</p></blockquote>` +
     `    <pre class="kpress-code"><code class="hljs">${highlightCode('// Fenced code block specimen\nconst ratio = measureEx("mono") / measureEx("prose");\nif (ratio >= 0.92 && ratio <= 1.04) return "balanced";', "javascript")}</code></pre>` +
@@ -741,6 +744,18 @@ function renderMonoCompareTab(panel) {
     });
   };
 
+  const proofFeaturesFor = (opt, isCurrent) => {
+    if (isCurrent) {
+      return "var(--font-mono-features, normal)";
+    }
+    const base =
+      tuner.state.ligatures === "on"
+        ? '"liga" 1, "clig" 1, "calt" 1, "dlig" 1'
+        : '"liga" 0, "calt" 0';
+    const extra = String(opt?.feature_settings || "").trim();
+    return extra && extra !== "normal" ? `${base}, ${extra}` : base;
+  };
+
   const paintGrid = () => {
     if (!grid) {
       return;
@@ -772,10 +787,13 @@ function renderMonoCompareTab(panel) {
         const weightBadge = tuner.describeFontWeights ? tuner.describeFontWeights(opt) : "";
         const isCurrent = tuner.state.mono === opt.id;
         const inlineHtml = showInlineProse
-          ? `<div class="pg-proof-prose-inline">In prose: inspect <code>filter-controls.js</code>, <code>--app-mono</code>, and <code>0O Il1| =&gt; !=</code> beside running text.</div>`
+          ? `<div class="pg-proof-prose-inline">In prose: inspect <code>filter-controls.js</code>, <strong><code>--app-mono</code></strong>, and <code>0O Il1| =&gt; !=</code> beside running text.</div>`
           : "";
+        const stretchStyle = opt.stretch ? `;--pg-proof-stretch:${esc(opt.stretch)}` : "";
+        const fvsStyle = opt.variation ? `;--pg-proof-fvs:${esc(opt.variation)}` : "";
+        const featuresStyle = `;--pg-proof-features:${esc(proofFeaturesFor(opt, isCurrent))}`;
         return (
-          `<section class="pg-proof-card" data-active-mono="${isCurrent}" style="--pg-proof-font:${esc(opt.stack)};--pg-proof-advance-scale:${advScale};--pg-proof-xheight-scale:${xhScale}">` +
+          `<section class="pg-proof-card" data-pg-card-id="${esc(opt.id)}" data-active-mono="${isCurrent}" style="--pg-proof-font:${esc(opt.stack)};--pg-proof-advance-scale:${advScale};--pg-proof-xheight-scale:${xhScale}${stretchStyle}${fvsStyle}${featuresStyle}">` +
           `  <div class="pg-proof-head">` +
           `    <div>` +
           `      <span class="pg-proof-title">${esc(opt.label)}</span> ` +
@@ -926,6 +944,35 @@ function renderMonoCompareTab(panel) {
       paintGrid();
     }
   });
+  const syncProofCards = () => {
+    if (!grid) {
+      return;
+    }
+    for (const card of grid.querySelectorAll(".pg-proof-card[data-pg-card-id]")) {
+      if (!(card instanceof HTMLElement)) {
+        continue;
+      }
+      const id = card.getAttribute("data-pg-card-id");
+      if (!id) {
+        continue;
+      }
+      const opt = monoList.find((m) => m.id === id);
+      const isCurrent = tuner.state.mono === id;
+      card.setAttribute("data-active-mono", String(isCurrent));
+      if (opt) {
+        card.style.setProperty("--pg-proof-features", proofFeaturesFor(opt, isCurrent));
+      }
+      const btn = card.querySelector("[data-pg-apply-mono]");
+      if (btn) {
+        btn.textContent = isCurrent ? "Active Mono" : "Use in Playground";
+      }
+      const badgeEl = card.querySelector("[data-pg-card-weight]");
+      if (badgeEl && opt && tuner.describeFontWeights) {
+        badgeEl.textContent = tuner.describeFontWeights(opt);
+      }
+    }
+  };
+
   grid?.addEventListener("click", (event) => {
     const btn =
       event.target instanceof Element ? event.target.closest("[data-pg-apply-mono]") : null;
@@ -936,13 +983,8 @@ function renderMonoCompareTab(panel) {
     tuner.state.mono = monoId;
     tuner.syncDrawerInputs();
     tuner.applyState();
-    paintGrid();
   });
-  window.addEventListener("playground:state", () => {
-    if (tuner.state.tab === "mono") {
-      paintGrid();
-    }
-  });
+  window.addEventListener("playground:state", syncProofCards);
 
   paintGrid();
 }
@@ -980,6 +1022,8 @@ async function activateTab(tabId) {
     await renderPrTab(panel);
   } else if (tabId === "mono") {
     renderMonoCompareTab(panel);
+  } else if (tabId === "matrix") {
+    renderFontMatrixTab(panel, { config, mb, tuner });
   } else if (tabId === "widgets") {
     renderWidgetsTab(panel);
   }
