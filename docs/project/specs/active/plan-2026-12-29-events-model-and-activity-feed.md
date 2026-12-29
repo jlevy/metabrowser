@@ -4,7 +4,7 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft (epic `mb-o1k5`)
+**Status:** Approved (all decisions `D1`–`D10` resolved; epic `mb-o1k5`)
 
 ## Overview
 
@@ -67,9 +67,8 @@ Repository Overview panel:
      `OVERVIEW_RECENT_ITEMS` raw rows verbatim, letting branch creations and deletions
      crowd out PRs, stacks, releases, issues, and comments.
 
-All open design decisions across Phase 0 and Phases 1–3 are tracked together in
-[Open Decisions](#open-decisions) at the end of this specification for consolidated
-review.
+All design decisions across Phase 0 and Phases 1–3 are resolved and recorded in
+[Decisions (Resolved)](#decisions-resolved) at the end of this specification.
 
 ## Goals
 
@@ -201,9 +200,9 @@ Every ellipsis and progressive-status string across `src/metabrowser/static/` an
 | `agents/home.js:303` | `<p class="agents-empty">Checking…</p>` in Active Sessions slot | **Violation** | Render `mb.createLoadingProgress("missing", "Checking active sessions")` while `!liveKnown`. |
 | `agents/home-model.js:120, 128` and `agents/session.js:60` | `"Looking for sessions…"`, `"Indexing session details…"`, `"Reading the session catalog…"` when `total === 0` | **Violation** | Use `createLoadingProgress("missing" \| "updating", label)` when no factual count exists; keep visible count copy strictly for measured counts (`"34 of 120 sessions checked"`). |
 | `static/app.js:3028, 4557, 5605` and `static/revision-ages.js:188` | `"Still scanning this folder…"`, bare `"Scanning…"` (`files == null`), `"Reading file ages…"` | **Violation** | `renderIndexProgress`: show the neutral spinner alone (`aria-label="Scanning files"`) while `files == null`, and show factual `"~1,200 files scanned"` once `files > 0`. `treeLazyLoadingHtml`: spinner and `sr-only` label only. Recent empty state while dating: `createLoadingProgress("missing", "Reading file ages")`. |
-| `static/app.js:1321` and `tree-filter-model.js:729` | `"Grouping by file type…"` / `"Grouping by age…"` in `#index-progress` | **Edge case (D1)** | Dim tree with `--loading-dim-opacity` and show delayed neutral spinner (`aria-label="Grouping by file type"`), with the active `Group by` control already naming the grouping (see [D1](#open-decisions)). |
-| `static/plugin-sdk-views.js:1878`, `static/search-palette.js:408, 731`, `static/source-freshness.js:262, 265, 462, 540` | `"Opening…"`, `"Searching…"`, `"Opening <name>…"`, `"Refreshing…"`, `"Updating to <ref>…"`, `"Fetching this commit…"` | **Violation / Edge case (D1)** | Replace `"Refreshing…"` and `"Opening…"` with delayed `createLoadingProgress("updating", label)`; replace `"Fetching this commit…"` with `createLoadingProgress("missing", label)`. Review target-naming variants under [D1](#open-decisions). |
-| `static/health-status.js:4238` | `inflightChip.textContent = "Refreshing"` inside diagnostic Cloud Status popover | **Edge case (D2)** | Replace with neutral spinner glyph or factual `"Active"` state so zero exceptions remain in the AST gate (see [D2](#open-decisions)). |
+| `static/app.js:1321` and `tree-filter-model.js:729` | `"Grouping by file type…"` / `"Grouping by age…"` in `#index-progress` | **Violation (`D1`)** | Dim tree with `--loading-dim-opacity` and show delayed neutral spinner (`aria-label="Grouping by file type"`), with the active `Group by` control already naming the grouping (see [D1](#decisions-resolved)). |
+| `static/plugin-sdk-views.js:1878`, `static/search-palette.js:408, 731`, `static/source-freshness.js:262, 265, 462, 540` | `"Opening…"`, `"Searching…"`, `"Opening <name>…"`, `"Refreshing…"`, `"Updating to <ref>…"`, `"Fetching this commit…"` | **Violation (`D1`)** | Replace all with delayed `createLoadingProgress("updating", label)` or `createLoadingProgress("missing", label)`, letting the surrounding ref chip, chooser, or search input name the target; zero visible status text (see [D1](#decisions-resolved)). |
+| `static/health-status.js:4238` | `inflightChip.textContent = "Refreshing"` inside diagnostic Cloud Status popover | **Violation (`D2`)** | Replace with neutral spinner glyph or factual `"Active"` state so zero exceptions remain in the AST gate (see [D2](#decisions-resolved)). |
 | `folder/distribution-view.js:208`, `github/pulls-panel.js:254, 721, 788`, `static/source-ref-selector.js:485` | `sr-only` `"Loading file types…"` and `mountOperationalStatus` `{ state: "working", text }` (`aria-label` only) | **Compliant** | Verified non-visual accessible names; AST gate explicitly recognizes `sr-only` and `mountOperationalStatus` working labels. |
 
 ### Audit of Issue and Pull Request Presentation Drift
@@ -240,6 +239,26 @@ Every gap below was verified directly in `src/metabrowser/updates/`,
 
 ## Design
 
+### Guiding Principle: Honest Progressive Disclosure of Git and GitHub Objects
+
+Every surface in this plan follows one modeling rule: **stay faithful to how Git and
+GitHub actually work, never fabricate artificial abstractions or hide underlying
+objects, yet expose each level of detail only where the reader has space and intent to
+inspect it.**
+
+- **At glance densities (nav column, `/issues` and `/pulls` overview rows, Repository
+  Overview, default `Activity` feed):** present the highest-signal summary facts cleanly
+  without dumping low-level plumbing into tight rows—avatar-only profile icons with
+  `[💬 N]` discussion tallies, semantic review verdicts rather than inflated wrapper
+  counts, and Tier-1 workflow milestones leading the feed.
+- **At inspection densities (tooltips, expanded `Associated events`, lower-level filter
+  chips, `"Raw"` mode, and full `/issue/<N>` and `/pull/<N>` detail pages):** expose
+  every real underlying Git and GitHub object type without data loss—exact
+  `IssueComment` vs. formal `Review` vs.
+  inline `ReviewComment` breakdown in PR tooltips and tabs, individual per-reviewer
+  verdicts in the `Reviewers` rail, and every linked merge commit, tag ref, branch
+  creation/deletion, and stack member PR with provenance links.
+
 ### Phase 0A: Loading States Are Shapes, Not Sentences (Structural Gate)
 
 Phase 0A enforces `docs/design-system.md` by construction across three layers so raw
@@ -261,6 +280,9 @@ inline status text cannot return:
        `Checking`, `Preparing`, `Waiting`, `Retrieving`, `Reading`, `Listing`,
        `Searching`, `Opening`, `Indexing`, `Looking for`, `Grouping`, or standalone
        `Still <verb>ing`)—whether terminated by `…`, `...`, or bare.
+   - Extend the scan to shipped HTML templates (`src/metabrowser/templates/*.html` and
+     inline HTML strings in JS) as well as JS string/template literals so no markup path
+     can bypass the gate.
    - Keep `KNOWN_VISIBLE_LOADING_TEXT: dict[str, int] = {}` empty once Phase 0A converts
      every site, with negative-probe unit tests verifying that `"Refreshing…"`,
      `` `Fetching ${name}…` ``, and `"Checking…"` all fail the gate while `aria-label`,
@@ -294,7 +316,7 @@ one shared presentation module,
 normalized descriptor, the shared comment-tally primitive, and the four density
 projections.
 
-#### Single Canonical Descriptor and Comment-Count Contract
+#### Single Canonical Descriptor, Comment Count, and Review-Verdict Contract
 
 - **`GitHubEntityDescriptor`** normalizes any Issue or Pull Request record or catalog
   row into one typed shape:
@@ -304,15 +326,36 @@ projections.
   - Issue-only facets: `subIssues`, `issueType`.
   - Pull-request-only facets: `headRef`, `baseRef`, `headLabel`, `baseLabel`, `changes`,
     `readiness`, `reviewDecision`, `stack`.
-- **Unified `commentsCount` definition:**
+- **Unified `commentsCount` definition (resolved `D5`):**
   - For **Issues**, `commentsCount` is `row.comments_count` (and `record.comments_count`
     or `record.comments.length` on `IssueRecord`).
-  - For **Pull Requests**, `commentsCount` is `row.comments_count` from GitHub GraphQL
-    `totalCommentsCount` (already stored and indexed in `pull_catalog.py`), and on
-    `PullRecord` (`pull-page.js`) is computed by one pure helper `pullCommentsCount`
-    summing `issue_comments`, `review_comments`, and body-bearing `reviews` (falling
-    back to the catalog’s `comments_count` during core preview) so the number never
-    changes between nav, overview, and detail page (see [D5](#open-decisions)).
+  - For **Pull Requests**, GitHub models three distinct discussion objects
+    (`IssueComment`, `Review`, and `ReviewComment` in `pull_record.py`). Because every
+    standalone inline diff comment or reply is also wrapped in an empty-body `COMMENTED`
+    `Review`, a raw `len(reviews)` tally is noisy and overlaps with discussion volume.
+    Instead, `commentsCount` everywhere represents **total discussion comments**:
+    `row.comments_count` from GitHub GraphQL `totalCommentsCount` in the catalog,
+    matched on `PullRecord` (`pull-page.js`) by one pure helper `pullCommentsCount`
+    summing `issue_comments`, `review_comments`, and non-empty `reviews` bodies (falling
+    back to the catalog’s `comments_count` during core preview) so the count stays
+    identical between nav, overview, and detail page.
+    On `/pull/<N>`, the tally’s tooltip breaks down the real underlying GitHub object
+    types whenever multiple kinds exist (for example,
+    `"5 comments (2 conversation, 3 review)"`) without cluttering the header.
+- **Semantic review-verdict indicators (not a raw review count):**
+  - Reviews are surfaced by **verdict**, never by raw `Review` record count:
+    - Compact nav (`pulls-panel.js`): `[Avatar] [💬 N]` alongside the existing
+      `[Readiness]` status glyph.
+    - Overview wide rows (`pulls-page.js`): semantic verdict cue (`Approved`,
+      `Changes requested`, `Review required`) from `reviewDecision` (with GraphQL cost
+      measured before optionally adding `latestOpinionatedReviews(first: 10)` for
+      repositories without branch-protection review rules).
+    - Full detail page (`pull-page.js`): header `[Readiness]`, per-reviewer verdicts
+      (`Approved`, `Changes requested`, `Commented`, `Pending`) in the right-hand
+      `Reviewers` metadata rail (`metadata-rail.js`), formal `Review` cards with commit
+      IDs in Conversation, and actual `ReviewComment` diff threads in Files changed.
+    - Activity feed (Phases 1–3): distinct Tier-1 `Approved` and `Changes requested`
+      verb events separate from `Commented`.
 
 #### Shared `renderCommentTally` Primitive
 
@@ -324,12 +367,17 @@ Every surface renders comments through one shared function in `entity-presentati
   plus a tabular numeral (`font-variant-numeric: tabular-nums`) using the design
   system’s optical vertical-centerline alignment
   (`icon ink == text x-height == container midpoint`).
-- Sets `aria-label` and `data-tip-text` to `"<N> comment"` / `"<N> comments"`.
-- Supports an optional `href` / `onClick` target on full detail pages so clicking
-  `[💬 N]` in the header or sticky bar scrolls smoothly to the conversation section.
-- Zero-comment visibility (`showZero`) and optional word suffix on full headers are
-  explicitly parameterized and tracked in [D3](#open-decisions) and
-  [D4](#open-decisions).
+- Sets `aria-label` and `data-tip-text` to `"<N> comment"` / `"<N> comments"` (or the
+  constituent breakdown tooltip on `/pull/<N>` when a full `PullRecord` is loaded).
+- **Zero-comment and label policy (resolved `D3` and `D4`):**
+  - **List and compact densities (`nav`, `overview`, `sticky`, `event`):**
+    `showZero: false`, `verbose: false`—renders compact **`[💬 N]`** when `N > 0` and
+    hides when `N === 0` so active discussions stand out cleanly when scanning lists.
+  - **Full detail page header (`detail` on `/issue/<N>` and `/pull/<N>`):**
+    `showZero: true`, `verbose: true`—always renders **`[💬 0 comments]`**,
+    **`[💬 1 comment]`**, or **`[💬 5 comments]`** with the `message-square` icon, wired
+    as a smooth-scroll conversation anchor (on `/pull/<N>`, switching to the
+    `Conversation` tab if clicked from `Changes`, `Commits`, or `Checks`).
 
 #### Systematic Four-Density Layout Specification
 
@@ -373,7 +421,7 @@ density:
 
    ```text
    TitleRow:    [StateIcon]  Full issue or pull request title  #42                 [GitHub ↗]
-   OpenedRow:   [StateBadge: Open] [Readiness?]  Opened 2d ago · updated 2h ago · [💬 5]  [Browse code?] [Stack?]
+   OpenedRow:   [StateBadge: Open] [Readiness?]  Opened 2d ago · updated 2h ago · [💬 5 comments]  [Browse code?] [Stack?]
    LabelsRow:   [bug] [ui] [design-system]                            (omitted when empty)
    StateRow:    [Avatar Author] opened this issue / pull request      (breathing age on refresh)
    BranchesRow: [head-branch] → [base-branch]                         (pull requests only)
@@ -381,10 +429,11 @@ density:
    Sticky bar:  [StateIcon]  Full issue or pull request title  #42                 [💬 5]
    ```
 
-   Issues and Pull Requests share the exact same header row order and both display
-   **`[💬 N]`** with the `message-square` icon in `OpenedRow` and the sticky scroll bar
-   (retiring iconless `· 5 comments` prose from `issue-page.js` and adding the missing
-   tally to `pull-page.js`).
+   Issues and Pull Requests share the exact same header row order: both always display
+   **`[💬 N comments]`** (including `[💬 0 comments]`) with the `message-square` icon in
+   `OpenedRow`—retiring iconless `· 5 comments` prose from `issue-page.js` and adding
+   the missing tally to `pull-page.js`—and compact **`[💬 N]`** (hidden when `0`) in the
+   sticky scroll bar.
 
 4. **Events / Activity and Repository Overview Rows (`density: "event"`, Phases 2 and
    3):** Issue and PR event rows and clumped comment rows reuse the same
@@ -746,6 +795,17 @@ Key UI details:
   expansion paints synchronously with **zero network round-trip**; when
   `associated_truncated === true` (or for `UpdateRow` member summaries), expansion
   fetches `GET /api/updates/item` lazily as today.
+- **Default window and toolbar chips (`D6`, `D8`, `D9`, `D10`):** Keep the tab named
+  **`Activity` (`Y`, `#activity`)**, default `ACTIVITY_DEFAULT_WINDOW` to **`All`**
+  (after confirming page-1 latency stays within bounded `UPDATES_COMMITS_CAP` cost),
+  include a dedicated **`Comments`** filter chip (and show a **`Stacks`** chip when
+  cached stacks exist, while keeping stacks grouped under `Pull Requests` otherwise),
+  auto-ungroup when clicking `Branches and Tags` or `Commits` with `"via #42"` /
+  `"via Release v0.20.0"` provenance links, and provide a subtle **`Raw`** (`grouped=0`)
+  toggle under `All`.
+- **Keyboard and anchor parity:** `→` / `←` expand and collapse **`Associated events`**
+  on focused rows, and clicking `[💬 N]` on Issue/PR rows opens directly to the
+  conversation.
 
 #### Repository Overview (`Recent Activity` / `Recent Events`)
 
@@ -1010,166 +1070,23 @@ Phase 0 prerequisites before the Events model changes.
   upgrade; new `EventItem` fields (`PullRequestReviewCommentEvent`, `ready_for_review`)
   populate automatically on the next conditional GitHub activity refresh.
 
-## Open Decisions
+## Decisions (Resolved)
 
-All open design decisions across Phase 0 and Phases 1–3 are collected here with
-tentative recommendations so they can be reviewed together before implementation.
+All ten design decisions across Phase 0 and Phases 1–3 were reviewed and resolved on
+2026-12-29:
 
-### Phase 0A Decisions (Loading States and AST Gate)
-
-1. **D1: User-triggered long waits naming a target (`source-freshness.js`, `app.js`
-   grouping, `search-palette.js`)—strict shape-only everywhere, or spinner plus target
-   noun?**
-   - *Context:* Ambient and header refreshes (`github-list-chrome.js`, `issue-page.js`,
-     `pull-page.js`) clearly must never show `"Refreshing…"` text.
-     Four user-initiated wait paths currently name their target alongside a spinner:
-     `"Updating to <ref>…"` (`source-freshness.js:462`), `"Fetching this commit…"`
-     (`source-freshness.js:540`), `"Grouping by file type…"` (`app.js:1321`), and
-     `"Searching <N> files…"` (`search-palette.js:408`).
-   - *Options:*
-     - **(A) Strict shape-only everywhere:** use only the delayed neutral spinner or
-       breathing placeholder (`createLoadingProgress`), letting the surrounding ref
-       chip, `Group by` selector, or search input name the target; allow visible text
-       next to a spinner strictly for measured numeric progress
-       (`"~1,200 files scanned"`, `"34 of 120 checked"`).
-     - **(B) Spinner-only for ambient/refresh states, allow short target noun only on
-       explicit navigation/search commands** (requires a narrow, documented allowlist in
-       the AST gate).
-   - *Tentative Recommendation:* **Option (A).** Zero exceptions keeps the rule
-     unambiguous, eliminates future boundary drift, and lets the AST gate hold an empty
-     allowlist (`{}`).
-
-2. **D2: Cloud Status diagnostic popover chip (`health-status.js:4238`)—replace
-   `"Refreshing"` with a spinner or factual `"Active"` state?**
-   - *Context:* Inside the optional diagnostic Cloud Status popover (opened by clicking
-     the cloud health badge), `inflightChip` currently switches between `"<N> active"`,
-     `"Refreshing"`, and `"Idle"`.
-   - *Options:*
-     - **(A) Replace `"Refreshing"` with a neutral spinner glyph (or factual `"Active"`
-       / `"1 active"`).**
-     - **(B) Exempt the diagnostic Cloud Status popover chip.**
-   - *Tentative Recommendation:* **Option (A)**—show the neutral spinner glyph or
-     `"Active"` so even diagnostic UI stays consistent with the design system and keeps
-     the AST gate free of special-case exemptions.
-
-### Phase 0B Decisions (Issue and Pull Request Presentation Model)
-
-3. **D3: Zero-comment display policy (`commentsCount === 0`)—always render `[💬 0]` or
-   hide `0` in narrow nav rows?**
-   - *Context:* Currently `issue-page.js` shows `0 comments` in the detail header,
-     whereas `renderCommentCount` hides the badge when `count === 0` in
-     `issues-panel.js`, `issues-page.js`, and `pulls-page.js`.
-   - *Options:*
-     - **(A) Always show `[💬 0]` in muted ink across every surface** (nav, overview,
-       detail header, sticky bar)—maximum visual consistency and makes “no discussion
-       yet” explicit.
-     - **(B) Show `[💬 0]` on Detail headers and Overview wide rows; show `[💬 N]` only
-       when `N > 0` in narrow Nav rows**—preserves horizontal breathing room in compact
-       sidebars while keeping detail and overview uniform.
-     - **(C) Show `[💬 N]` only when `N > 0` in Nav and Overview, and always show `[💬 0]`
-       on Detail headers.**
-   - *Tentative Recommendation:* **Option (A)**—now that compact nav rows show only the
-     profile icon (not the author’s full name), `[Avatar] [💬 0]` fits comfortably even
-     at 220 px width (verified in Chrome layout tests), falling back to **Option (B)**
-     only if narrow-pane measurements show crowding.
-
-4. **D4: Detail-page header comment tally format—compact `[💬 5]` everywhere vs.
-   `[💬 5 comments]` on the full header?**
-   - *Context:* Nav rows, Overview wide rows, and the sticky bar use compact `[💬 5]`
-     with tooltip `"5 comments"`. On the full `/issue/<N>` and `/pull/<N>` header, both
-     compact `[💬 5]` and verbose `[💬 5 comments]` fit comfortably.
-   - *Options:*
-     - **(A) Compact `[💬 5]` everywhere** (identical icon-and-numeral token across all
-       four densities, tooltip `"5 comments"`, clickable to jump to conversation).
-     - **(B) `[💬 5 comments]` on the full page header**, and compact `[💬 5]` on nav,
-       overview, sticky bar, and event rows.
-   - *Tentative Recommendation:* **Option (A)** for exact cross-surface visual identity
-     (or **Option (B)** if you prefer the explicit noun `"comments"` on the spacious
-     detail header).
-
-5. **D5: Pull Request comment tally definition—total discussion comments vs.
-   top-level conversation comments only?**
-   - *Context:* GitHub’s PR catalog (`pull_list_refresh.py`) already fetches GraphQL
-     `totalCommentsCount` (issue comments, inline review comments, and body-bearing
-     reviews), matching GitHub’s own PR list badge.
-   - *Options:*
-     - **(A) Total discussion comments everywhere** (`totalCommentsCount` in catalog,
-       `issue_comments + review_comments + non-empty review bodies` on `PullRecord`) so
-       the count never jumps when opening a PR from nav into the detail page.
-     - **(B) Top-level conversation comments only** (requires changing the catalog
-       GraphQL query and diverges from GitHub’s PR list count).
-   - *Tentative Recommendation:* **Option (A)**—one consistent discussion count that
-     matches GitHub and stays identical across nav, overview, and full PR page.
-
-### Phases 1–3 Decisions (Events Model, Subsumption, Infinite Scroll, and Overview)
-
-6. **D6: Tab naming and shortcut—keep `Activity` (`Y`) or rename to `Events` (`E`)?**
-   - *Context:* The root folder tab is currently `Activity` (`Y`, fragment `#activity`,
-     GitHub counterpart `/activity`), while Metabrowser’s diagnostic span viewer is
-     named **Event Log** (`Help > Open Event Log`). On `folder` views, key `E` is unused
-     (`E` is currently bound only on `agents` and `event_log` file kinds).
-   - *Options:*
-     - **(A) Keep `Activity` (`Y`)** (preserving existing muscle memory and avoiding
-       confusion with diagnostic **Event Log**).
-     - **(B) Rename to `Events` (`E`)** (updating `#activity` → `#events`,
-       `page-labels.js`, and Overview’s `All events` link in one clean commit, keeping
-       **Event Log** distinct for diagnostics).
-   - *Tentative Recommendation:* **Option (A)** (`Activity` (`Y`)) unless you prefer
-     `Events` (`E`) as the primary user-facing noun.
-
-7. **D7: Overview `Recent Activity` row count (`OVERVIEW_RECENT_ITEMS`)—keep `4` or bump
-   to `5`–`6`?**
-   - *Context:* Currently `OVERVIEW_RECENT_ITEMS` shares `OVERVIEW_PREVIEW_LIMIT = 4`
-     with Top Contributors, Active Branches, and Recent Releases so README remains
-     visible on first paint.
-   - *Options:*
-     - **(A) Keep `4` rows** (Tier-1 subsumption turns all 4 slots into high-signal
-       milestones instead of ref noise).
-     - **(B) Bump specifically to `5` or `6` rows** for slightly richer recent history
-       above File Overview and README.
-   - *Tentative Recommendation:* **Option (A)** (`4` rows) to preserve Overview’s
-     above-the-fold balance with README.
-
-8. **D8: Lower-level filter chip ungrouping (`Branches and Tags`, `Commits`) and
-   `"Show raw events"` (`grouped=0`) toggle.**
-   - *Context:* Under `All`, branch creations/deletions, tags with releases, and PR
-     merge commits live inside their parent PR/Stack/Release row’s
-     **`Associated events`**.
-   - *Options:*
-     - **(A) Auto-ungroup when a reader clicks `Branches and Tags` or `Commits` (with
-       `"via #42"` / `"via Release v0.20.0"` provenance links), plus a subtle `"Raw"`
-       toggle under `All`.**
-     - **(B) Auto-ungroup on lower-level chips only, without a `"Raw"` toggle under
-       `All`.**
-   - *Tentative Recommendation:* **Option (A)**—natural drill-down on lower-level chips
-     plus an escape hatch when debugging raw chronological event order.
-
-9. **D9: Filter chip set—add dedicated `Comments` (or `Reviews and Comments`) and/or
-   `Stacks` chips?**
-   - *Context:* Current chips are `All`, `Commits`, `Pull Requests`,
-     `Branches and Tags`, `Releases`, and `Issues`.
-   - *Options:*
-     - **(A) Keep `Stacks` under `Pull Requests` (or show a `Stacks` chip only when
-       stacks exist) and add a `Comments` (or `Reviews and Comments`) chip** so
-       high-level discussion is directly filterable.
-     - **(B) Keep the existing 6 chips unchanged** (folding PR comments under
-       `Pull Requests` and Issue comments under `Issues`).
-   - *Tentative Recommendation:* **Option (A)**—adding `Comments` surfaces high-level
-     review and discussion activity directly without cluttering narrow toolbars.
-
-10. **D10: Default window on the Activity/Events tab—keep `30d` or default to `All`?**
-    - *Context:* Currently the Activity tab defaults to `30d`
-      (`ACTIVITY_DEFAULT_WINDOW`). With virtualized infinite scrolling and multi-span
-      Git continuation, page 1 only fetches 50 rows regardless of window size.
-    - *Options:*
-      - **(A) Keep `30d` default** (matching `Pulse`) with a one-click
-        `"Show older history (All)"` button at the end of a bounded window.
-      - **(B) Default directly to `All`** so readers on quieter repositories scroll
-        seamlessly back in time without hitting a 30-day fence.
-    - *Tentative Recommendation:* **Option (B)** (`All` default) if page-1 latency stays
-      within `30d` bounds (since keyset paging reads only 50 rows and stops at the first
-      bounded `UPDATES_COMMITS_CAP` slice), otherwise **Option (A)** with one-click
-      window expansion.
+| ID | Topic | Decision | Rationale |
+| --- | --- | --- | --- |
+| **D1** | User-triggered target waits (`source-freshness.js`, `app.js` grouping, `search-palette.js`) | **Strict shape-only everywhere** | Delayed neutral spinner or breathing placeholder only; visible text alongside a spinner is strictly for measured numeric counts (`~1,200 files scanned`, `34 of 120 checked`). Keeps the AST gate unambiguous with zero allowlist entries (`{}`). |
+| **D2** | Cloud Status popover `"Refreshing"` chip (`health-status.js:4238`) | **Neutral spinner glyph or factual `"Active"`** | Even diagnostic popovers follow the design system, keeping the AST gate allowlist completely empty (`{}`). |
+| **D3** | Zero-comment display (`commentsCount === 0`) | **Hide `0` in Nav and Overview; always show on Detail headers** | Keeps Nav and Overview lists scannable so active discussions stand out, while full `/issue/<N>` and `/pull/<N>` headers always show explicit comment state (`[💬 0 comments]`). |
+| **D4** | Detail-page header comment format | **`[💬 5 comments]` on full headers; compact `[💬 5]` elsewhere** | Explicit noun and icon on spacious `/issue/<N>` and `/pull/<N>` headers; compact `[💬 5]` across nav, overview, sticky bar, and Activity rows. |
+| **D5** | Pull Request comment count and review modeling | **Total discussion comments (`totalCommentsCount`); semantic review verdicts (no raw review count)** | Matches GitHub’s PR list badge (issue comments, inline review comments, and non-empty review bodies) across every surface, with constituent object breakdown in detail tooltips; avoids noisy raw `len(reviews)` counts inflated by inline wrapper reviews while keeping semantic review verdicts (`Approved`, `Changes requested`, `Review required`, and per-reviewer rail icons) clear and faithful to GitHub’s true model. |
+| **D6** | Tab naming and shortcut | **Keep `Activity` (`Y`, `#activity`)** | Preserves existing muscle memory and URLs while staying distinct from the diagnostic **Event Log**. |
+| **D7** | Overview `Recent Activity` row count | **Keep `4` rows (`OVERVIEW_PREVIEW_LIMIT`)** | Tier-1 subsumption fills all 4 slots with high-signal milestones while keeping README visible above the fold. |
+| **D8** | Lower-level filter ungrouping and flat view | **Auto-ungroup on `Branches and Tags` and `Commits` (with `"via #42"` provenance), plus subtle `"Raw"` (`grouped=0`) toggle** | Natural drill-down on lower-level chips plus a full flat chronological view exposing every real underlying Git and GitHub object type on demand. |
+| **D9** | Filter chip set | **Add dedicated `Comments` chip; keep `Stacks` under `Pull Requests` (or show `Stacks` chip when cached stacks exist)** | Makes high-level review and discussion activity directly filterable without cluttering narrow toolbars. |
+| **D10** | Default time window on `Activity` tab | **Default to `All`** (verified against page-1 latency bounds) | Virtualized infinite scrolling only fetches 50 rows on page 1, so quieter repositories scroll smoothly into older history without hitting an artificial 30-day fence. |
 
 ## References
 
