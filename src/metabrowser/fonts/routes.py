@@ -79,7 +79,7 @@ def _first_sans_normal_blob(entry: FontsetEntry) -> str | None:
     if entry.manifest is None or entry.status != "cached":
         return None
     for face in entry.manifest.faces:
-        if face.role == "sans" and face.style == "normal":
+        if face.role == "sans" and face.style == "normal" and face.override_index is None:
             return f"/api/fonts/blobs/{face.sha256}.woff2"
     return None
 
@@ -87,7 +87,7 @@ def _first_sans_normal_blob(entry: FontsetEntry) -> str | None:
 def shell_font_bootstrap(
     cookie_value: str | None,
     *,
-    kpress_clean_sans_url: str | None = None,
+    kpress_default_sans_url: str | None = None,
 ) -> ShellFontBootstrap:
     """Resolve active fontset, option list, CSS href, and optional font preload for one page."""
 
@@ -101,9 +101,9 @@ def shell_font_bootstrap(
     active = by_id.get(cookie_value or "") or by_id[DEFAULT_FONTSET_ID]
 
     preload_href = _first_sans_normal_blob(active)
-    if preload_href is None and active.id == DEFAULT_FONTSET_ID and kpress_clean_sans_url:
-        # Clean falls back offline to KPress's bundled same-origin Source Sans 3.
-        preload_href = kpress_clean_sans_url
+    if preload_href is None and active.id == DEFAULT_FONTSET_ID and kpress_default_sans_url:
+        # KPress falls back offline to KPress's bundled same-origin Source Sans 3.
+        preload_href = kpress_default_sans_url
 
     client_map: dict[str, dict[str, object]] = {}
     for entry in entries:

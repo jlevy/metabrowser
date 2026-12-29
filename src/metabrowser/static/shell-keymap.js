@@ -115,7 +115,7 @@
     });
     host.MetabrowserNativeNavigation = bridge;
 
-    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean} | {kind: "interface-font", font: "clean" | "system"}} message */
+    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean} | {kind: "interface-font", font: "kpress" | "system"}} message */
     const post = (message) => {
       if (host.MetabrowserNativeNavigation !== bridge) {
         return false;
@@ -134,8 +134,8 @@
       const meta = font ? window.METABROWSER_SETTINGS?.FONTSETS?.[font] : undefined;
       if (font === "system" || meta?.delivery === "system") {
         post({ kind: "interface-font", font: "system" });
-      } else if (font && (font === "clean" || Boolean(meta))) {
-        post({ kind: "interface-font", font: "clean" });
+      } else if (font && (font === "kpress" || Boolean(meta))) {
+        post({ kind: "interface-font", font: "kpress" });
       }
     }
 

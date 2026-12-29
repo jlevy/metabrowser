@@ -138,7 +138,7 @@ try {
   );
   const read = (spec) => browser.evaluate(`(${READ})(${JSON.stringify(spec)})`);
 
-  for (const font of ["clean", "system"]) {
+  for (const font of ["kpress", "system"]) {
     phase(`sweep ${font}`);
     const wide = await read({ width: WIDE, font, reserve: false });
     check(
@@ -210,10 +210,10 @@ try {
   // A font set changed where items are dropped: the default set's widths, read in the wide pane,
   // decide what it shows once it is drawn there.
   phase("font switch");
-  const clean = await read({ width: WIDE, font: "clean", reserve: false });
+  const clean = await read({ width: WIDE, font: "kpress", reserve: false });
   const cleanWidths = new Map(clean.items.map((item) => [item.label, item.width]));
   const system = await read({ width: FONT_SWITCH_PX, font: "system", reserve: false });
-  const switched = await read({ width: FONT_SWITCH_PX, font: "clean", reserve: false });
+  const switched = await read({ width: FONT_SWITCH_PX, font: "kpress", reserve: false });
   const fits = (count) =>
     ORDER.slice(0, count).reduce((sum, label) => sum + cleanWidths.get(label), 0) +
       switched.gap * (count - 1) <=
@@ -235,7 +235,7 @@ try {
   // The narrowest pane, the default font set: hold Shift, and the revealed layer lists
   // what the resting strip dropped, over the panel above it.
   phase("reveal");
-  await read({ width: NARROWEST, font: "clean", reserve: false });
+  await read({ width: NARROWEST, font: "kpress", reserve: false });
   await browser.evaluate(`document.activeElement?.blur?.(), true`);
   const shift = { key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 };
   await browser.send("Input.dispatchKeyEvent", { type: "keyDown", modifiers: 8, ...shift });

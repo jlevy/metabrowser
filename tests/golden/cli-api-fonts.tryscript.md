@@ -34,16 +34,18 @@ $ python3 -c 'import json; lines=open("fontsets.out").read().splitlines(); print
 api: /api/fonts/fontsets
 status: 200
 {
-  "default": "clean",
+  "default": "kpress",
   "ids": [
-    "clean",
-    "system",
-    "noto"
+    "kpress",
+    "hyperlegible",
+    "noto",
+    "system"
   ],
   "statuses": {
-    "clean": "not_cached",
-    "system": "system",
-    "noto": "not_cached"
+    "kpress": "not_cached",
+    "hyperlegible": "not_cached",
+    "noto": "not_cached",
+    "system": "system"
   }
 }
 ? 0

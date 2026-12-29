@@ -2051,7 +2051,7 @@ async def index(
     )
     font_bootstrap = shell_font_bootstrap(
         request.cookies.get("metabrowser.interfaceFont"),
-        kpress_clean_sans_url=sans_url,
+        kpress_default_sans_url=sans_url,
     )
     client_settings = {
         **client_settings_dict(
@@ -2864,7 +2864,7 @@ async def index(
     }}
   }})();
   </script>"""
-    # Offline Clean falls back to KPress's bundled Source Sans faces, so keep the
+    # Offline KPress falls back to KPress's bundled Source Sans faces, so keep the
     # optional-display sidebar alias registered to guarantee zero CLS when a late
     # response arrives after first paint.
     italic_sans_url = kpress_adapter.kpress_static_url(
@@ -2902,7 +2902,7 @@ async def index(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>{page_title}</title>
-  <!-- Preload the active fontset's sans face when cached (or offline Clean fallback). -->
+  <!-- Preload the active fontset's sans face when cached (or offline KPress fallback). -->
   {kpress_font_head}
   {client_settings_block}
   <script>{_DOCUMENT_WIDTH_SCRIPT}</script>
@@ -3042,7 +3042,9 @@ async def index(
       <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" data-tip-text="Sans-serif reading font" aria-label="Sans-serif reading font"></button>
     </div>
     <div class="menu-separator"></div>
-    <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
+    <label class="menu-row" for="app-font-select">Fontset
+      <select class="field menu-select" id="app-font-select" aria-label="Fontset">{app_font_options}</select>
+    </label>
     <div class="menu-separator"></div>
     <label class="menu-row" for="default-diff-layout">Default diff layout
       <select class="field" id="default-diff-layout" disabled

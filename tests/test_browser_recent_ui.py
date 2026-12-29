@@ -124,11 +124,12 @@ def test_settings_menu_ends_with_the_cli_formatted_version() -> None:
 @pytest.mark.parametrize(
     ("font_set", "preload", "expected_css_id"),
     [
-        (None, True, "clean"),
-        ("clean", True, "clean"),
-        ("system", False, "system"),
+        (None, True, "kpress"),
+        ("kpress", True, "kpress"),
+        ("hyperlegible", False, "hyperlegible"),
         ("noto", False, "noto"),
-        ("unknown", True, "clean"),
+        ("system", False, "system"),
+        ("unknown", True, "kpress"),
     ],
 )
 def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(
@@ -155,9 +156,11 @@ def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(
     if preload:
         assert all("/fonts/source-sans-3-latin-wght-normal.woff2" in url for url in fonts)
     assert f'id="app-fontset-css" href="/api/fonts/fontsets/{expected_css_id}.css?v=' in html
-    assert '<option value="clean"' in html
-    assert '<option value="system"' in html
+    assert '<label class="menu-row" for="app-font-select">Fontset' in html
+    assert '<option value="kpress"' in html
+    assert '<option value="hyperlegible"' in html
     assert '<option value="noto"' in html
+    assert '<option value="system"' in html
 
 
 def test_index_template_versions_core_static_assets() -> None:

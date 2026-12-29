@@ -47,7 +47,7 @@ async function main() {
       }
     });
 
-    // 1. Default load -> Clean active, dropdown has Clean/System/Noto, zero external requests.
+    // 1. Default load -> KPress active, dropdown has KPress/Hyperlegible/Noto/System, zero external requests.
     await browser.send("Page.navigate", { url: `${base}/view/doc.md` });
     await browser.waitFor("document.readyState === 'complete'", WAIT_MS);
     await browser.waitFor("typeof window.applyInterfaceFont === 'function'", WAIT_MS);
@@ -55,27 +55,31 @@ async function main() {
     const initial = await browser.evaluate(`(() => {
       const root = document.documentElement;
       const sel = document.getElementById("app-font-select");
+      const rowLabel = sel?.closest("label")?.firstChild?.textContent?.trim() ?? "";
       const link = document.getElementById("app-fontset-css");
       const style = getComputedStyle(root);
       return {
         appFont: root.getAttribute("data-app-font"),
+        rowLabel,
         options: Array.from(sel?.options ?? []).map((o) => [o.value, o.textContent]),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
       };
     })()`);
 
-    assert.equal(initial.appFont, "clean", "default fontset remains clean");
+    assert.equal(initial.appFont, "kpress", "default fontset remains kpress");
+    assert.equal(initial.rowLabel, "Fontset", "Settings chooser is labeled Fontset");
     assert.deepEqual(
-      initial.options.slice(0, 3),
+      initial.options.slice(0, 4),
       [
-        ["clean", "Clean"],
-        ["system", "System"],
+        ["kpress", "KPress"],
+        ["hyperlegible", "Hyperlegible"],
         ["noto", "Noto"],
+        ["system", "System"],
       ],
-      "dropdown exposes Clean, System, and Noto",
+      "dropdown exposes KPress, Hyperlegible, Noto, and System in order",
     );
-    assert(initial.cssHref.startsWith("/api/fonts/fontsets/clean.css?v="), initial.cssHref);
+    assert(initial.cssHref.startsWith("/api/fonts/fontsets/kpress.css?v="), initial.cssHref);
     assert.equal(initial.weightMedium, "500");
 
     // 2. Switch to Noto via Settings dropdown (#app-font-select) -> updates DOM, cookie, CSS, ss01!

@@ -597,7 +597,7 @@ try {
       `[...${SUMMARY}.querySelectorAll(".git-history-summary-count, .git-history-summary-first > span")].map((span) => span.textContent).join(" ")`,
     ),
   };
-  for (const set of ["clean", "system"]) {
+  for (const set of ["kpress", "system"]) {
     await evaluate(
       `document.documentElement.setAttribute("data-app-font", ${JSON.stringify(set)})`,
     );
@@ -642,7 +642,7 @@ try {
     const narrowLines = linesOf(tabs.rows.find((row) => row.width === NARROWEST)).map((l) =>
       l.units.map((u) => u.name),
     );
-    if (set === "clean") {
+    if (set === "kpress") {
       // Clean uses the vendored sidebar font, so its narrowest-pane break is cross-platform.
       check(
         `the tab bar, ${set} fonts: wraps at the narrowest pane, Commits under Files, Pulls, and Issues`,
@@ -662,7 +662,7 @@ try {
     }
     wrapped[`tabs, ${set}`] = verdict.oneLineFrom;
   }
-  await evaluate(`document.documentElement.setAttribute("data-app-font", "clean")`);
+  await evaluate(`document.documentElement.setAttribute("data-app-font", "kpress")`);
   await evaluate("document.fonts.ready.then(() => true)");
   await frames();
   phase(`wrapped ${JSON.stringify(wrapped)}`);

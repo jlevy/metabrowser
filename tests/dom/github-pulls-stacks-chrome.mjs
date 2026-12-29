@@ -1419,7 +1419,7 @@ try {
       requestAnimationFrame(step);
     })`;
     measured.wrap = {};
-    for (const set of ["clean", "system"]) {
+    for (const set of ["kpress", "system"]) {
       await font(set);
       for (const [digits, texts] of [
         ["3-digit", { open: "100", closed: "200", all: "300" }],
@@ -1556,7 +1556,7 @@ try {
     await evaluate(
       `(() => { for (const [value, text] of Object.entries(${JSON.stringify(shown)})) document.querySelector('${ROW} [data-chip-value="' + value + '"] .count').textContent = text; return true; })()`,
     );
-    await font("clean");
+    await font("kpress");
     // Bound, the observers fit a group; disposed, nothing of them fires.
     const disposal = await evaluate(`(async () => {
       const fc = window.metabrowser.filterControls;

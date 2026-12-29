@@ -673,7 +673,7 @@ try {
   const sweep = () =>
     browser.evaluate(`(${SWEEP})(${JSON.stringify({ widths: WIDTHS, ...ROW_WRAP })})`);
   result.wrap = {};
-  for (const set of ["clean", "system"]) {
+  for (const set of ["kpress", "system"]) {
     await font(set);
     for (const [state, patch] of [
       ["no filter", { size: "all", group: "none" }],
@@ -699,7 +699,7 @@ try {
       };
     }
   }
-  await font("clean");
+  await font("kpress");
   // The themes lay the row out alike.
   await setFilters({ size: "1m", group: "none" });
   const light = await sweep();

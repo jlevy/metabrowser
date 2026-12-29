@@ -256,7 +256,7 @@ try {
     );
     await settle(500);
     result[width] = {};
-    for (const font of ["clean", "system"]) {
+    for (const font of ["kpress", "system"]) {
       await chrome.evaluate(
         `document.documentElement.setAttribute("data-app-font", ${JSON.stringify(font)})`,
       );

@@ -4090,8 +4090,8 @@ _KPRESS_CODE_SUBJECT = re.compile(
 # each declares; every face rule outside them is refused.
 _FACE_ROOTS = {
     ":root": {
-        "--font-sans": "var(--app-sans-clean)",
-        "--prose-sans-font": "var(--app-sans-clean)",
+        "--font-sans": "var(--app-sans-kpress)",
+        "--prose-sans-font": "var(--app-sans-kpress)",
         "--kpress-host-font-mono": "var(--app-mono)",
         "--kpress-host-font-size-base": "var(--document-body-font-size)",
     },

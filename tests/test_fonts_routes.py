@@ -74,7 +74,13 @@ def test_fontsets_css_live_reload_and_etag_304(
     listing = client.get("/api/fonts/fontsets")
     assert listing.status_code == 200
     body = listing.json()
-    assert body["default"] == "clean"
+    assert body["default"] == "kpress"
+    assert [item["id"] for item in body["fontsets"]][:4] == [
+        "kpress",
+        "hyperlegible",
+        "noto",
+        "system",
+    ]
     noto_meta = next(item for item in body["fontsets"] if item["id"] == "noto")
     assert noto_meta["status"] == "cached"
     assert noto_meta["etag"]
@@ -113,7 +119,7 @@ def test_blob_route_serves_only_known_manifest_digests_with_strict_headers(
 ) -> None:
     cache_dir = _setup_cache(tmp_path, monkeypatch)
     raw = WOFF2_MAGIC + b"verified-blob-payload"
-    digest = _seed_fontset(cache_dir, "clean", raw)
+    digest = _seed_fontset(cache_dir, "kpress", raw)
 
     # Plant an unreferenced orphan blob on disk; route must refuse to serve it.
     orphan = WOFF2_MAGIC + b"unreferenced-orphan"
@@ -169,7 +175,7 @@ def test_pull_route_handles_system_invalid_and_unknown_fontsets(
 
     # Manual offline mode refuses uncached pulls with 503 without outbound traffic.
     monkeypatch.setenv("METABROWSER_OFFLINE", "1")
-    offline_resp = client.post("/api/fonts/fontsets/clean/pull", json={})
+    offline_resp = client.post("/api/fonts/fontsets/kpress/pull", json={})
     assert offline_resp.status_code == 503
     assert offline_resp.json()["code"] == "offline"
 

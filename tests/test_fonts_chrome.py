@@ -129,7 +129,7 @@ def test_fontset_menu_switching_local_blobs_and_live_yaml_reload_in_chrome(
     cache_dir.mkdir(mode=0o700)
     config_dir.mkdir(mode=0o700)
 
-    _seed_cached_fontset(cache_dir, "clean")
+    _seed_cached_fontset(cache_dir, "kpress")
     noto_yaml = _seed_cached_fontset(cache_dir, "noto")
 
     command = [

@@ -773,7 +773,7 @@ try {
   };
 
   for (const theme of ["light", "dark"]) {
-    for (const appFont of ["clean", "system"]) {
+    for (const appFont of ["kpress", "system"]) {
       await chrome.evaluate(`(() => {
         document.documentElement.dataset.theme = ${JSON.stringify(theme)};
         document.documentElement.dataset.appFont = ${JSON.stringify(appFont)};
@@ -783,7 +783,7 @@ try {
       const m = await chrome.evaluate(PROBE);
       const label = `${theme}/${appFont}`;
       assert.deepEqual(missingAssets, [], `${label} missing static assets`);
-      if (appFont === "clean") {
+      if (appFont === "kpress") {
         assert(m.cleanFontLoaded, `${label} Source Sans 3 Variable did not load`);
       }
 
@@ -826,8 +826,8 @@ try {
       );
       // Host Linux system-ui (DejaVu Sans 12px) has a 3px descent inside the 14px inner
       // height of the 16px compact chip, so descender clearance on the compact box is
-      // pinned on the embedded Clean font.
-      if (appFont === "clean") {
+      // pinned on the embedded KPress font.
+      if (appFont === "kpress") {
         assert(
           m.labelDescender.compact.clearance >= m.labelDescender.compact.descent - 0.25,
           `${label} 16px .github-pull-label-compact "bug" descender clearance ${m.labelDescender.compact.clearance}px < descent ${m.labelDescender.compact.descent}px`,
@@ -1015,7 +1015,7 @@ try {
           ref.descenderClearance >= Math.min(ref.descent, ref.chipBottomClearance) - 0.25,
           `${label} ${name} clips descender ink inside chip (clearance ${ref.descenderClearance}px < min(descent ${ref.descent}px, chip ${ref.chipBottomClearance}px))`,
         );
-        if (appFont === "clean" || name === ".git-ref-standard descender") {
+        if (appFont === "kpress" || name === ".git-ref-standard descender") {
           assert(
             ref.descenderClearance >= ref.descent - 0.25,
             `${label} ${name} clips descender ink (clearance ${ref.descenderClearance}px < descent ${ref.descent}px)`,
@@ -1321,7 +1321,7 @@ try {
       assert.deepEqual(shiftReport, [], `${label} selection toggle caused horizontal shift`);
 
       // Hovering chips adjacent to the checked segment keeps neutral --viz-border-subtle dividers.
-      if (appFont === "clean") {
+      if (appFont === "kpress") {
         for (const [sel, expectBg, desc] of [
           ["#seg-joined-mid > .chip:nth-child(1)", hoverBg, "hover chip before middle checked"],
           ["#seg-joined-mid > .chip:nth-child(3)", hoverBg, "hover chip after middle checked"],
