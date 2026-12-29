@@ -188,14 +188,17 @@ Split the Pydantic models into two layers so future full themes compose on top c
      `opsz 16`, weight `400` — automatically drives `--font-sans-ex-height` and
      `--doc-char-advance`).
    - `sizes`: UI and document type-scale knobs (`body_px`, `nav_px`, `ui_small_px`,
-     `page_title_px`, `doc_body_px`, `mono_block_px`, `inline_code_scale`,
-     `code_block_scale`; optional UI tokens default to Metabrowser’s standard ramp so a
-     taller or shorter typeface can compensate cleanly).
+     `page_title_px`, `doc_body_px`, `prose_line_height`, `mono_block_px`,
+     `inline_code_scale`, `code_block_scale`; `prose_line_height` defaults to `1.5` and
+     binds `--kpress-line-height-normal` across `.kpress` and prose surfaces so taller
+     x-height faces and wrapped inline `<code>` boxes keep clean vertical clearance).
    - `weights`: Unified 9-rung Metabrowser + KPress numeric weight vocabulary
      (`100–900`): `sans_light` (KPress TOC sub-levels), `sans_regular` (UI and
      `.chrome-prose`), `sans_medium` (chips, ages, TOC level 1, H3/H4 default),
      `sans_bold` (titles, badges, `.git-ref`, counts, `th`), `prose_regular`,
-     `prose_headings`, `prose_bold`, `mono_regular`, `mono_bold`.
+     `prose_headings`, `prose_bold`, `mono_regular` (optically matched for variable mono
+     faces to the paired sans/prose vertical stem width at inline-code scale),
+     `mono_bold`.
    - `headings`: Optional per-level KPress document heading layers (`h1`–`h6`, matching
      all six levels in KPress’s `document.css` without altering TOC/section-label
      `--kpress-caps-*` eyebrows): `face` (`"prose" | "sans"`), `size` (ratio to
@@ -261,6 +264,7 @@ sizes:
   nav_px: 13
   ui_small_px: 12
   doc_body_px: 15
+  prose_line_height: 1.60
   mono_block_px: 12
   inline_code_scale: 0.92
   code_block_scale: 0.86
@@ -273,8 +277,8 @@ weights:
   prose_regular: 400
   prose_headings: 410
   prose_bold: 660
-  mono_regular: 400
-  mono_bold: 650
+  mono_regular: 430
+  mono_bold: 660
 
 headings:
   h1: { face: prose, size: 1.68, weight: null, style: normal, caps: normal, letter_spacing: "0em" }
