@@ -8331,6 +8331,23 @@ pre.metabrowser-source-lines.source-excerpt > code {
   animation: tally-pending-pulse 1.6s ease-in-out infinite;
 }
 
+.git-history-skeleton.mb-delayed-loading,
+.git-history-skeleton-more.mb-delayed-loading,
+.git-history-summary .tally-pending.mb-delayed-loading {
+  animation:
+    mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards,
+    tally-pending-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-history-skeleton.mb-delayed-loading,
+  .git-history-skeleton-more.mb-delayed-loading,
+  .git-history-summary .tally-pending.mb-delayed-loading {
+    animation: mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards;
+    opacity: 0.7;
+  }
+}
+
 .git-history-skeleton-first {
   flex: 0 0 auto;
   margin: 0 12px;

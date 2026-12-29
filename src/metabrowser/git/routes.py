@@ -55,9 +55,16 @@ from metabrowser.git.message import read_commit_message, render_commit_body
 from metabrowser.git.process import GitError, GitLocation, GitTimeoutError, failure_detail
 from metabrowser.git.ref_state import ref_state
 from metabrowser.git.repo import RepoContext, repo_info
-from metabrowser.git.route_memo import answer_tag, keep_answer, kept_answer
+from metabrowser.git.route_memo import (
+    GIT_ANSWERS,
+    GitAnswerMemo,
+    answer_tag,
+    keep_answer,
+    kept_answer,
+)
 from metabrowser.git.wire import GitRepoInfo, is_full_revision
-from metabrowser.http_caching import etag_headers, matches_if_none_match
+from metabrowser.http_caching import etag_headers, immutable_headers, matches_if_none_match
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.repository_context import is_checkout_root
 from metabrowser.settings import GIT_LOG_DEFAULT_LIMIT, GIT_LOG_MAX_LIMIT
 from metabrowser.source import (
@@ -68,6 +75,88 @@ from metabrowser.source import (
 )
 
 log = logging.getLogger(__name__)
+
+# Bounded server-side LRU memos for commit detail and commit Markdown responses.
+# Kept apart from GIT_ANSWERS so browsing commits never evicts refs/summary entries.
+COMMIT_DETAIL_ANSWERS = GitAnswerMemo(max_entries=200)
+COMMIT_MARKDOWN_ANSWERS = GitAnswerMemo(max_entries=200)
+register_root_callback(COMMIT_DETAIL_ANSWERS.clear)
+register_root_callback(COMMIT_MARKDOWN_ANSWERS.clear)
+
+
+def _memo_headers(key: tuple[str, ...], *, immutable: bool) -> dict[str, str]:
+    tag = answer_tag(key)
+    return immutable_headers(tag) if immutable else etag_headers(tag)
+
+
+def _served_from_memo(
+    request: Request,
+    memo: GitAnswerMemo,
+    key: tuple[str, ...] | None,
+    *,
+    immutable: bool = False,
+) -> Response | None:
+    if key is None:
+        return None
+    body = memo.get(key)
+    if body is None:
+        return None
+    headers = _memo_headers(key, immutable=immutable)
+    if matches_if_none_match(request, headers["ETag"]):
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+def _keep_in_memo(
+    request: Request,
+    memo: GitAnswerMemo,
+    key: tuple[str, ...] | None,
+    payload: dict[str, object],
+    *,
+    immutable: bool = False,
+) -> Response:
+    if key is None:
+        return JSONResponse(payload)
+    body = bytes(JSONResponse(payload).body)
+    memo.put(key, body)
+    headers = _memo_headers(key, immutable=immutable)
+    if matches_if_none_match(request, headers["ETag"]):
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+async def _warm_refs(location: GitLocation, head_ref: str | None, state: str) -> None:
+    key = ("refs", location.identity, head_ref or "", state)
+    if GIT_ANSWERS.get(key) is not None:
+        return
+    refs = await read_refs(location, head_ref=head_ref)
+    GIT_ANSWERS.put(key, bytes(JSONResponse({"is_repo": True, "refs": refs}).body))
+
+
+async def _warm_summary(location: GitLocation, state: str) -> None:
+    key = ("summary", location.identity, "default", state)
+    if GIT_ANSWERS.get(key) is not None:
+        return
+    scope = await current_history_scope(location, wants_all=False, state=state)
+    commit_count, first_commit_at = await read_history_summary(location, revisions=scope.arguments)
+    GIT_ANSWERS.put(
+        key,
+        bytes(
+            JSONResponse(
+                {
+                    "is_repo": True,
+                    "commit_count": commit_count,
+                    "first_commit_at": first_commit_at,
+                }
+            ).body
+        ),
+    )
+
+
+async def _warm_textconv(location: GitLocation) -> None:
+    from metabrowser.diff.adapters.textconv import textconv_answer
+
+    await textconv_answer(location)
 
 
 def session_git_location() -> GitLocation:
@@ -240,6 +329,13 @@ async def prepare_initial_history() -> None:
             span.note_failure(type(exc).__name__)
         else:
             span.set(prepared=prepared)
+            if prepared:
+                state = await ref_state(location)
+                warm_tasks = [_warm_textconv(location)]
+                if state is not None:
+                    warm_tasks.append(_warm_refs(location, context.head["ref"], state))
+                    warm_tasks.append(_warm_summary(location, state))
+                await asyncio.gather(*warm_tasks, return_exceptions=True)
 
 
 async def api_git_log(request: Request) -> Response:
@@ -335,11 +431,15 @@ async def api_git_log(request: Request) -> Response:
     return JSONResponse(dict(page), headers=headers)
 
 
-async def api_git_commit(request: Request) -> JSONResponse:
+async def api_git_commit(request: Request) -> Response:
     """``GET /api/git/commit/{revision}`` — one commit's message and files.
 
     Backs both the hover card and the detail view, so it is called far
     more often than the other routes; the browser caches its responses.
+
+    Kept under the repository's ref state: ``git show --decorate=full``
+    includes branch and tag decorations, and shallow/graft boundaries can
+    change a commit's stats, so the cached answer moves whenever refs do.
     """
     revision = request.path_params.get("revision", "")
     if not isinstance(revision, str) or not is_full_revision(revision):
@@ -360,6 +460,12 @@ async def api_git_commit(request: Request) -> JSONResponse:
     if context is None:
         return JSONResponse(_negative_payload(info))
 
+    state = await ref_state(location)
+    key = None if state is None else ("commit", location.identity, state, revision)
+    kept = _served_from_memo(request, COMMIT_DETAIL_ANSWERS, key)
+    if kept is not None:
+        return kept
+
     try:
         detail = await read_commit_detail(context, revision)
     except GitError as exc:
@@ -374,14 +480,18 @@ async def api_git_commit(request: Request) -> JSONResponse:
             {"error": "unknown revision", "code": "commit_not_found"}, status_code=404
         )
 
-    return JSONResponse(dict(detail))
+    return _keep_in_memo(request, COMMIT_DETAIL_ANSWERS, key, dict(detail))
 
 
-async def api_git_commit_markdown(request: Request) -> JSONResponse:
+async def api_git_commit_markdown(request: Request) -> Response:
     """``GET /api/git/commit-markdown/{revision}`` -- a commit message's body as Markdown.
 
     The commit page asks for it beside ``/api/git/commit/{revision}``, which keeps the
     message as written; :mod:`metabrowser.git.message` says how a body is rendered.
+
+    A full commit OID's message is immutable in Git, so successful renders are kept in a
+    bounded LRU keyed by repository identity and revision and answered with a build-scoped
+    ETag and ``private, max-age=31536000, immutable``.
     """
     revision = request.path_params.get("revision", "")
     if not isinstance(revision, str) or not is_full_revision(revision):
@@ -399,6 +509,12 @@ async def api_git_commit_markdown(request: Request) -> JSONResponse:
     if context is None:
         return JSONResponse(_negative_payload(info))
 
+    repo_key = str(location.target.git_dir) if location.target is not None else location.identity
+    key = ("commit-markdown", repo_key, revision)
+    kept = _served_from_memo(request, COMMIT_MARKDOWN_ANSWERS, key, immutable=True)
+    if kept is not None:
+        return kept
+
     try:
         message = await read_commit_message(context.command_location(), revision)
     except GitError as exc:
@@ -409,7 +525,9 @@ async def api_git_commit_markdown(request: Request) -> JSONResponse:
             {"error": "unknown revision", "code": "commit_not_found"}, status_code=404
         )
     status, payload = await render_commit_body(message, revision)
-    return JSONResponse(payload, status_code=status)
+    if status != 200:
+        return JSONResponse(payload, status_code=status)
+    return _keep_in_memo(request, COMMIT_MARKDOWN_ANSWERS, key, payload, immutable=True)
 
 
 async def api_git_commit_size(request: Request) -> JSONResponse:
@@ -473,6 +591,8 @@ GIT_ROUTES: list[Route] = [
 
 
 __all__ = [
+    "COMMIT_DETAIL_ANSWERS",
+    "COMMIT_MARKDOWN_ANSWERS",
     "GIT_ROUTES",
     "api_git_commit",
     "api_git_commit_markdown",

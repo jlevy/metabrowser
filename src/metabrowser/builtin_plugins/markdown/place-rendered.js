@@ -161,6 +161,130 @@ function loadHeldOutsideImagesEagerly(root) {
 }
 
 /**
+ * Collect the rendered plain text of a heading element, including image `alt` text,
+ * matching how KPress and `wiki-parser.js` name a heading.
+ *
+ * @param {Node} node
+ * @param {string[]} parts
+ */
+function collectHeadingText(node, parts) {
+  if (node.nodeType === 3) {
+    if (node.nodeValue) {
+      parts.push(node.nodeValue);
+    }
+    return;
+  }
+  if (node.nodeType !== 1) {
+    return;
+  }
+  const element = /** @type {Element} */ (node);
+  if (element.tagName.toUpperCase() === "IMG") {
+    const alt = element.getAttribute("alt");
+    if (alt) {
+      parts.push(alt);
+    }
+    return;
+  }
+  const children = element.childNodes;
+  if (children && children.length > 0) {
+    for (const child of children) {
+      collectHeadingText(child, parts);
+    }
+  } else if (element.textContent) {
+    parts.push(element.textContent);
+  }
+}
+
+/** @param {Element} heading */
+function headingPlainText(heading) {
+  /** @type {string[]} */
+  const parts = [];
+  collectHeadingText(heading, parts);
+  return parts
+    .join("")
+    .replace(/[\t\r\n ]+/g, " ")
+    .trim();
+}
+
+/**
+ * Attach Obsidian heading-anchor spans (`span.metabrowser-wiki-heading` with
+ * `id="obsidian-heading-..."`) onto rendered `h1`–`h6` elements in a trusted document.
+ *
+ * Doing this post-render avoids mutating ordinary Markdown source before KPress renders
+ * it, so files without wiki links or named blocks render via GET `/api/kpress/render`
+ * with zero POST bytes while keeping exact Obsidian heading-hierarchy (`Parent#Child`),
+ * deduplication, and inline-formatting anchor semantics. Any heading anchors already
+ * present (for example from a preprocessed transclusion) are preserved without
+ * duplication. Never runs on inert/untrusted renders, whose allowlist forbids authored
+ * IDs outside `user-content-*`.
+ *
+ * @param {ParentNode} root
+ */
+export function attachObsidianHeadingAnchors(root) {
+  if (!root || typeof root.querySelectorAll !== "function") {
+    return;
+  }
+  const scope =
+    typeof root.querySelector === "function" ? (root.querySelector(".kpress-prose") ?? root) : root;
+  const headings = scope.querySelectorAll("h1, h2, h3, h4, h5, h6");
+  if (!headings.length) {
+    return;
+  }
+  const doc =
+    ("ownerDocument" in scope && scope.ownerDocument) ||
+    headings[0].ownerDocument ||
+    globalThis.document;
+  if (!doc || typeof doc.createElement !== "function") {
+    return;
+  }
+  /** @type {Set<string>} */
+  const anchorIds = new Set();
+  for (const existing of scope.querySelectorAll("span.metabrowser-wiki-heading[id]")) {
+    const id = existing.getAttribute("id");
+    if (id) {
+      anchorIds.add(id);
+    }
+  }
+  /** @type {string[]} */
+  const headingStack = [];
+  for (const heading of headings) {
+    if (
+      typeof heading.closest === "function" &&
+      (heading.closest(".metabrowser-doc-meta") ||
+        heading.closest(".metabrowser-wiki-transclusion"))
+    ) {
+      continue;
+    }
+    const level = Number(heading.tagName[1]);
+    if (!(level >= 1 && level <= 6)) {
+      continue;
+    }
+    const text = headingPlainText(heading);
+    if (!text) {
+      continue;
+    }
+    headingStack.splice(level - 1);
+    headingStack[level - 1] = text;
+    const hierarchy = headingStack.filter(Boolean);
+    /** @type {Element[]} */
+    const inserted = [];
+    for (let index = 0; index < hierarchy.length; index += 1) {
+      const id = `obsidian-heading-${hierarchy.slice(index).join("#")}`;
+      if (!anchorIds.has(id)) {
+        const span = doc.createElement("span");
+        span.setAttribute("class", "metabrowser-wiki-heading");
+        span.setAttribute("id", id);
+        inserted.push(span);
+        anchorIds.add(id);
+      }
+    }
+    if (inserted.length > 0) {
+      heading.prepend(...inserted);
+    }
+  }
+}
+
+/**
  * Put *rendered*'s HTML into *target*, replacing what is there, and resolve its links.
  *
  * A trusted render is parsed in a template, whose document loads nothing, so an image
@@ -184,6 +308,7 @@ export async function placeRendered(target, rendered, mb, enhance = null, prepar
     const template = target.ownerDocument.createElement("template");
     template.innerHTML = rendered.html;
     loadHeldOutsideImagesEagerly(template.content);
+    attachObsidianHeadingAnchors(template.content);
     target.replaceChildren(template.content);
     prepare?.(target);
     return { enhanced: enhance ? enhance(target) : null, inert: null };

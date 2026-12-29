@@ -16,25 +16,31 @@ const MAX_INLINE_DELIMITER_PASSES = 5;
  * copied verbatim. The returned spans have no destination until the completed render is
  * resolved against the current inventory.
  *
- * A heading's anchors, one empty span for each Obsidian name it answers to, open its
- * inline content, so they add no block before it and no text to its title or slug:
- * KPress names a heading from its text, not from inline HTML.
+ * When *includeHeadingAnchors* is true (the default, used by standalone callers and
+ * transclusions), a heading's anchors -- one empty span for each Obsidian name it
+ * answers to -- open its inline content, so they add no block before it and no text to
+ * its title or slug: KPress names a heading from its text, not from inline HTML.
+ * Primary document mounts pass `includeHeadingAnchors: false` and attach heading anchors
+ * post-render (`place-rendered.js`), so ordinary Markdown without wiki links or named
+ * blocks stays unchanged and renders via GET `/api/kpress/render` with zero POST bytes.
  *
  * Leading front matter is copied verbatim and read as nothing (`frontMatterLength`).
  *
  * @param {string} source
+ * @param {{includeHeadingAnchors?: boolean}} [options]
  */
-export function preprocessObsidianWiki(source) {
+export function preprocessObsidianWiki(source, options = {}) {
   if (typeof source !== "string") {
     throw new TypeError("Obsidian preprocessing requires source text");
   }
+  const includeHeadingAnchors = options.includeHeadingAnchors !== false;
   if (source.length > MAX_WIKI_SOURCE_CHARACTERS) {
     return incompletePreprocessingResult(source, createWorkMetrics(), "source-too-large");
   }
 
   const metrics = createWorkMetrics();
   const bodyStart = frontMatterLength(source);
-  if (!hasPreprocessingTrigger(source, metrics, bodyStart)) {
+  if (!hasPreprocessingTrigger(source, metrics, bodyStart, includeHeadingAnchors)) {
     return preprocessingResult(source, false, 0, 0, metrics, source.length);
   }
 
@@ -88,41 +94,44 @@ export function preprocessObsidianWiki(source) {
         }
       }
       const content = block ? line.slice(0, block.start).trimEnd() : line;
-      const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
-      const firstContentOffset = content.search(/\S/);
-      const nextContentOffset = nextLine.search(/\S/);
-      // A masked next line (code, HTML, a comment) cannot be a setext
-      // underline, but it must not suppress an ATX heading on this line.
-      const nextLineMasked =
-        next && nextContentOffset !== -1 && literal.mask[next.start + nextContentOffset];
-      const heading =
-        firstContentOffset !== -1 && literal.mask[current.start + firstContentOffset]
-          ? null
-          : findMarkdownHeading(content, nextLineMasked ? "" : nextLine);
       const inserted = [];
-      if (heading) {
-        headingStack.splice(heading.level - 1);
-        headingStack[heading.level - 1] = heading.text;
-        const hierarchy = headingStack.filter(Boolean);
-        for (let index = 0; index < hierarchy.length; index += 1) {
-          const key = hierarchy.slice(index).join("#");
-          const id = `obsidian-heading-${key}`;
-          if (!anchorIds.has(id)) {
-            // `|` is a character reference: markdown-it splits a table row at every
-            // `|`, inside an attribute too, and the browser decodes it back.
-            const anchor = `<span class="metabrowser-wiki-heading" id="${escapeAttribute(id).replaceAll("|", "&#124;")}"></span>`;
-            if (claimReplacement(outputBudget, "", anchor)) {
-              inserted.push(anchor);
-              anchorIds.add(id);
-            } else {
-              return outputLimitedResult(source, metrics);
+      let contentStart = 0;
+      if (includeHeadingAnchors) {
+        const nextLine = next ? source.slice(next.start, next.contentEnd) : "";
+        const firstContentOffset = content.search(/\S/);
+        const nextContentOffset = nextLine.search(/\S/);
+        // A masked next line (code, HTML, a comment) cannot be a setext
+        // underline, but it must not suppress an ATX heading on this line.
+        const nextLineMasked =
+          next && nextContentOffset !== -1 && literal.mask[next.start + nextContentOffset];
+        const heading =
+          firstContentOffset !== -1 && literal.mask[current.start + firstContentOffset]
+            ? null
+            : findMarkdownHeading(content, nextLineMasked ? "" : nextLine);
+        if (heading) {
+          headingStack.splice(heading.level - 1);
+          headingStack[heading.level - 1] = heading.text;
+          const hierarchy = headingStack.filter(Boolean);
+          for (let index = 0; index < hierarchy.length; index += 1) {
+            const key = hierarchy.slice(index).join("#");
+            const id = `obsidian-heading-${key}`;
+            if (!anchorIds.has(id)) {
+              // `|` is a character reference: markdown-it splits a table row at every
+              // `|`, inside an attribute too, and the browser decodes it back.
+              const anchor = `<span class="metabrowser-wiki-heading" id="${escapeAttribute(id).replaceAll("|", "&#124;")}"></span>`;
+              if (claimReplacement(outputBudget, "", anchor)) {
+                inserted.push(anchor);
+                anchorIds.add(id);
+              } else {
+                return outputLimitedResult(source, metrics);
+              }
             }
           }
+          // A heading's marker and indentation hold no wiki syntax; its anchors go
+          // between them and its inline content.
+          contentStart = heading.contentStart;
         }
       }
-      // A heading's marker and indentation hold no wiki syntax; its anchors go
-      // between them and its inline content.
-      const contentStart = heading ? heading.contentStart : 0;
       const processed = processInline(
         content.slice(contentStart),
         MAX_WIKI_TARGETS - targetCount,
@@ -243,7 +252,7 @@ function processInline(source, budget, metrics, outputBudget, literalMask, sourc
 
 /** Prepare a primary document for KPress without cloning unchanged source through a Worker reply. @param {string} source */
 export function preparePrimaryMarkdownSource(source) {
-  const prepared = preprocessObsidianWiki(source);
+  const prepared = preprocessObsidianWiki(source, { includeHeadingAnchors: false });
   return Object.freeze({
     blockCount: prepared.blockCount,
     changed: prepared.changed,
@@ -467,18 +476,22 @@ export function frontMatterLength(source) {
   return LEADING_FRONT_MATTER.exec(source)?.[0].length ?? 0;
 }
 
-/** @param {string} source @param {ReturnType<typeof createWorkMetrics>} metrics @param {number} start */
-function hasPreprocessingTrigger(source, metrics, start) {
+/** @param {string} source @param {ReturnType<typeof createWorkMetrics>} metrics @param {number} start @param {boolean} includeHeadingAnchors */
+function hasPreprocessingTrigger(source, metrics, start, includeHeadingAnchors) {
   for (let index = start; index < source.length; index += 1) {
     metrics.triggerCodeUnitsVisited += 1;
     const character = source[index];
-    if (
-      character === "[" ||
-      character === "#" ||
-      character === "^" ||
-      character === "=" ||
-      character === "-"
-    ) {
+    if (includeHeadingAnchors) {
+      if (
+        character === "[" ||
+        character === "#" ||
+        character === "^" ||
+        character === "=" ||
+        character === "-"
+      ) {
+        return true;
+      }
+    } else if (character === "^" || (character === "[" && source[index + 1] === "[")) {
       return true;
     }
   }

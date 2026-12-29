@@ -382,7 +382,6 @@
   }
 
   function _renderVirtualWindow(state, toggledPath) {
-    var focused = _focusedPath(state.viewport);
     var rowH = state.rowHeight;
     var scrollTop = state.viewport.scrollTop;
     var clientH = state.viewport.clientHeight || rowH * 20;
@@ -391,6 +390,15 @@
       state.rows.length,
       Math.ceil((scrollTop + clientH) / rowH) + state.overscan,
     );
+    if (
+      !toggledPath &&
+      state.renderedRows === state.rows &&
+      firstIdx === state.renderedFirstIdx &&
+      lastIdx === state.renderedLastIdx
+    ) {
+      return;
+    }
+    var focused = _focusedPath(state.viewport);
     var html = "";
     for (var i = firstIdx; i < lastIdx; i++) {
       var row = state.rows[i];
@@ -405,6 +413,9 @@
         "</div>";
     }
     state.spacer.innerHTML = html;
+    state.renderedFirstIdx = firstIdx;
+    state.renderedLastIdx = lastIdx;
+    state.renderedRows = state.rows;
     startDisclosureMotion(state.spacer, toggledPath);
     _restoreFocus(state.viewport, focused);
   }
@@ -530,9 +541,26 @@
       overscan: DEFAULT_OVERSCAN,
       indentChars: indentChars,
       expandedPaths: expandedPaths,
+      renderedFirstIdx: -1,
+      renderedLastIdx: -1,
+      renderedRows: /** @type {any[] | null} */ (null),
     };
 
+    /** @type {number | null} */
+    var scrollFrame = null;
+    var disposed = false;
+
+    function cancelScrollFrame() {
+      if (scrollFrame !== null) {
+        if (typeof global.cancelAnimationFrame === "function") {
+          global.cancelAnimationFrame(scrollFrame);
+        }
+        scrollFrame = null;
+      }
+    }
+
     function rebuild(toggledPath) {
+      cancelScrollFrame();
       vstate.rows = materializeRows(parsed, vstate.expandedPaths);
       spacer.style.height = `${vstate.rows.length * vstate.rowHeight}px`;
       _renderVirtualWindow(vstate, toggledPath);
@@ -541,6 +569,25 @@
     _renderVirtualWindow(vstate);
 
     var scrollListener = () => {
+      if (disposed) {
+        return;
+      }
+      if (typeof global.requestAnimationFrame === "function") {
+        if (scrollFrame !== null) {
+          return;
+        }
+        scrollFrame = global.requestAnimationFrame(() => {
+          scrollFrame = null;
+          if (disposed || viewport.isConnected === false) {
+            return;
+          }
+          _renderVirtualWindow(vstate);
+        });
+        return;
+      }
+      if (viewport.isConnected === false) {
+        return;
+      }
       _renderVirtualWindow(vstate);
     };
     viewport.addEventListener("scroll", scrollListener, { passive: true });
@@ -550,6 +597,8 @@
 
     return {
       dispose: () => {
+        disposed = true;
+        cancelScrollFrame();
         viewport.removeEventListener("scroll", scrollListener);
       },
     };

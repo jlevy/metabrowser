@@ -351,28 +351,53 @@ def test_a_kept_answer_is_the_bytes_of_a_computed_one(
     asyncio.run(run())
 
 
-def test_a_folder_is_never_kept_because_its_working_tree_is_an_input(tmp_path: Path) -> None:
-    """Commit IDs are not all a folder's answer depends on: an edit to `.gitattributes` moves it."""
+def test_a_folder_is_cached_by_config_and_invalidated_on_attributes_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Commit IDs on a local folder are cached and revalidated, and editing `.gitattributes` moves the key and ETag."""
     root = tmp_path / "repo"
     root.mkdir()
     base, target = build_diff_fixture(root)
     server._set_root_dir(root)
+    monkeypatch.setattr(sidekick, "_COMPARISONS", ComparisonCache())
+    spy = _Spy(monkeypatch)
 
-    def ask() -> tuple[Any, dict[str, Any]]:
+    def ask(if_none_match: str = "") -> tuple[Any, dict[str, Any] | None]:
         request = _plain_request(left=base, right=target, build=BUILD_TAG)
+        if if_none_match:
+            request.headers = {"if-none-match": if_none_match}
         response = asyncio.run(sidekick.comparison_handler(request))
-        return response, json.loads(bytes(response.body))
+        body = json.loads(bytes(response.body)) if response.body else None
+        return response, body
 
     before_response, before = ask()
-    assert "etag" not in before_response.headers
-    assert "cache-control" not in before_response.headers
+    assert before is not None
+    assert before_response.status_code == 200
+    assert before_response.headers["cache-control"] == "private, no-cache"
+    etag = before_response.headers["etag"]
+    assert spy.manifests == 1
     by_path = {c["new"]["path"]: c for c in before["manifest"]["files"] if c.get("new")}
     assert by_path["a.py"]["additions"] == 1
 
+    # Repeated request hits the in-memory cache with zero Git runs.
+    spy.manifests = spy.patches = 0
+    cached_response, cached = ask()
+    assert cached == before
+    assert cached_response.headers["etag"] == etag
+    assert spy.manifests == 0 and spy.patches == 0
+
+    # Conditional reload returns 304 Not Modified with zero Git runs.
+    not_modified, empty = ask(if_none_match=etag)
+    assert not_modified.status_code == 304 and empty is None
+    assert spy.manifests == 0 and spy.patches == 0
+
     (root / ".gitattributes").write_text("a.py -diff\n")
 
-    after_response, after = ask()
-    assert "etag" not in after_response.headers
+    after_response, after = ask(if_none_match=etag)
+    assert after is not None
+    assert after_response.status_code == 200
+    assert after_response.headers["cache-control"] == "private, no-cache"
+    assert after_response.headers["etag"] != etag
     by_path = {c["new"]["path"]: c for c in after["manifest"]["files"] if c.get("new")}
     assert by_path["a.py"]["availability"] == "binary", "the same two commits, another answer"
 

@@ -36,6 +36,7 @@ if __name__ == "__main__":
 import asyncio
 import contextlib
 import datetime as _dt
+import hashlib
 import json as _json
 import logging
 import os
@@ -43,9 +44,10 @@ import re
 import secrets
 import sys
 import time
+from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, MutableMapping
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from html import escape as html_escape
 from pathlib import Path
 from stat import S_ISREG
@@ -74,6 +76,7 @@ from metabrowser import (
     delivery,
     event_log,
     event_log_reports,
+    http_caching,
     kpress_adapter,
     server_timing,
 )
@@ -4202,51 +4205,6 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             }
         )
 
-    try:
-        # Validated compression scans must not run on the event loop.
-        with server_timing.phase("read"):
-            logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
-    except ArtifactCompressionError as exc:
-        if artifact.is_gzip:
-            # Caller-specific readers below can still return a bounded preview
-            # or a limit error before reaching a malformed gzip trailer.
-            logical_size = None
-        else:
-            try:
-                disk_size = target.stat().st_size
-            except OSError:
-                return JSONResponse({"error": "Not found"}, status_code=404)
-            return JSONResponse(
-                {
-                    "type": "error",
-                    "kind": "error",
-                    "views": [],
-                    "path": subpath,
-                    "size": disk_size,
-                    **_mtime_field(file_mtime),
-                    "error": exc.reader_message,
-                    "detail": str(exc),
-                    **_compression_identity_fields(artifact),
-                }
-            )
-    except OSError:
-        return JSONResponse(
-            {
-                "type": "binary",
-                "kind": "binary",
-                "views": _views_for_kind("binary"),
-                "path": subpath,
-                "size": disk_size,
-                **_mtime_field(file_mtime),
-                **_compression_identity_fields(artifact),
-            }
-        )
-    mtime_hash = file_mtime_hash(target)
-    compression_fields = (
-        _compression_envelope_fields(artifact, logical_size)
-        if logical_size is not None
-        else _compression_identity_fields(artifact)
-    )
     requested_text_offset = max(0, _query_int(request, "offset", 0))
     default_text_limit = _TEXT_PREVIEW_CHUNK_BYTES
     if (
@@ -4261,6 +4219,69 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             _query_int(request, "limit", default_text_limit),
             _TEXT_PREVIEW_MAX_CHUNK_BYTES,
         ),
+    )
+    mtime_hash = file_mtime_hash(target)
+
+    # Pre-scan 304 short-circuit for compressed artifacts: when the client
+    # already holds the validator for this file's stat fingerprint and window,
+    # return 304 before performing a full gzip/zlib decompression validation scan.
+    if (
+        artifact.is_compressed
+        and requested_text_offset + text_limit <= _TEXT_PREVIEW_MAX_CHUNK_BYTES
+    ):
+        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}")
+        if matches_if_none_match(request, pre_etag, wildcard=False):
+            return Response(
+                status_code=304,
+                headers={"etag": pre_etag, "cache-control": "no-cache"},
+            )
+
+    if artifact.is_compressed:
+        try:
+            # Validated compression scans must not run on the event loop.
+            with server_timing.phase("read"):
+                logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
+        except ArtifactCompressionError as exc:
+            if artifact.is_gzip:
+                # Caller-specific readers below can still return a bounded preview
+                # or a limit error before reaching a malformed gzip trailer.
+                logical_size = None
+            else:
+                try:
+                    disk_size = target.stat().st_size
+                except OSError:
+                    return JSONResponse({"error": "Not found"}, status_code=404)
+                return JSONResponse(
+                    {
+                        "type": "error",
+                        "kind": "error",
+                        "views": [],
+                        "path": subpath,
+                        "size": disk_size,
+                        **_mtime_field(file_mtime),
+                        "error": exc.reader_message,
+                        "detail": str(exc),
+                        **_compression_identity_fields(artifact),
+                    }
+                )
+        except OSError:
+            return JSONResponse(
+                {
+                    "type": "binary",
+                    "kind": "binary",
+                    "views": _views_for_kind("binary"),
+                    "path": subpath,
+                    "size": disk_size,
+                    **_mtime_field(file_mtime),
+                    **_compression_identity_fields(artifact),
+                }
+            )
+    else:
+        logical_size = disk_size
+    compression_fields = (
+        _compression_envelope_fields(artifact, logical_size)
+        if logical_size is not None
+        else _compression_identity_fields(artifact)
     )
     if (
         artifact.is_compressed
@@ -4565,6 +4586,116 @@ def _frontmatter_detail(reason: str | None) -> dict[str, str]:
     return {} if reason is None else {"frontmatter_error_detail": reason}
 
 
+_KPRESS_RENDER_CACHE_MAX_ENTRIES: Final = 64
+_KPRESS_RENDER_CACHE_MAX_BYTES: Final = 16 * 1024 * 1024
+_KPRESS_RENDER_CACHE_MAX_ENTRY_BYTES: Final = 4 * 1024 * 1024
+
+
+@dataclass(slots=True)
+class _CachedKpressRender:
+    """One completed KPress render held in the parent process.
+
+    ``base_payload`` holds everything except ``raw_versions`` and is never mutated.
+    ``embedded_paths`` keeps the extracted ``/raw`` identities so repeat requests
+    re-stat embedded resources without re-parsing the HTML, and ``body_bytes`` holds
+    the serialized JSON for ``raw_versions`` so unchanged repeats skip encoding too.
+    """
+
+    base_payload: dict[str, Any]
+    embedded_paths: tuple[str, ...]
+    logical_size: int
+    raw_versions: dict[str, str]
+    body_bytes: bytes
+
+
+class _KpressRenderCache:
+    """Bounded parent-side LRU cache for completed ``/api/kpress/render`` payloads."""
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = _KPRESS_RENDER_CACHE_MAX_ENTRIES,
+        max_bytes: int = _KPRESS_RENDER_CACHE_MAX_BYTES,
+        max_entry_bytes: int = _KPRESS_RENDER_CACHE_MAX_ENTRY_BYTES,
+    ) -> None:
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+        self._max_entry_bytes = max_entry_bytes
+        self._entries: OrderedDict[tuple[object, ...], _CachedKpressRender] = OrderedDict()
+        self._bytes = 0
+
+    def get(self, key: tuple[object, ...]) -> _CachedKpressRender | None:
+        entry = self._entries.get(key)
+        if entry is not None:
+            self._entries.move_to_end(key)
+        return entry
+
+    def put(self, key: tuple[object, ...], entry: _CachedKpressRender) -> None:
+        weight = len(entry.body_bytes)
+        if weight > self._max_entry_bytes:
+            return
+        replaced = self._entries.pop(key, None)
+        if replaced is not None:
+            self._bytes -= len(replaced.body_bytes)
+        self._entries[key] = entry
+        self._bytes += weight
+        while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
+            _, dropped = self._entries.popitem(last=False)
+            self._bytes -= len(dropped.body_bytes)
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._bytes = 0
+
+
+_KPRESS_RENDER_CACHE = _KpressRenderCache()
+
+
+def _file_stat_fingerprint(stat: os.stat_result) -> str:
+    return f"{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_ino}:{stat.st_dev}"
+
+
+def _raw_versions_fingerprint(raw_versions: dict[str, str]) -> str:
+    if not raw_versions:
+        return ""
+    joined = "\0".join(f"{identity}={version}" for identity, version in raw_versions.items())
+    return hashlib.sha256(joined.encode("utf-8", errors="surrogatepass")).hexdigest()[:32]
+
+
+def _kpress_render_etag(
+    *,
+    target: Path,
+    subpath: str,
+    content_fingerprint: str,
+    view: str,
+    profile: str | None,
+    include_toc: str,
+    trust_mode: str,
+    asset_prefix: str,
+    raw_versions: dict[str, str],
+) -> str:
+    return build_scoped_etag(
+        "\0".join(
+            (
+                "kpress-render",
+                str(target),
+                subpath,
+                content_fingerprint,
+                view,
+                profile or "",
+                include_toc,
+                trust_mode,
+                asset_prefix,
+                _raw_versions_fingerprint(raw_versions),
+            )
+        )
+    )
+
+
+def _kpress_render_headers(etag: str) -> dict[str, str]:
+    return {"ETag": etag, "Cache-Control": "private, no-cache"}
+
+
 @log_async_calls(if_slower_than=0.1)
 async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
@@ -4661,9 +4792,80 @@ async def api_kpress_render(request: Request) -> Response:
     ext = artifact.logical_ext
     content: str | None = source_override
     try:
-        disk_size = artifact.disk_size
+        target_stat = target.stat()
+        disk_size = target_stat.st_size
+        mtime_hash = file_mtime_hash(target)
     except OSError as exc:
         return _unreadable_file(exc)
+
+    trust_mode = "trusted" if get_capabilities().active_content else "inert"
+    asset_prefix = kpress_adapter.kpress_asset_url_prefix()
+    content_fingerprint = f"{mtime_hash}:{_file_stat_fingerprint(target_stat)}"
+    source_override_hash = (
+        ""
+        if source_override is None
+        else hashlib.sha256(source_override.encode("utf-8")).hexdigest()
+    )
+    renderer_identity: object = (
+        id(kpress_adapter.render_kpress_view) if trust_mode == "trusted" else id(shared_worker())
+    )
+    cache_key: tuple[object, ...] = (
+        str(target),
+        subpath,
+        content_fingerprint,
+        view,
+        profile or "",
+        include_toc,
+        trust_mode,
+        source_override_hash,
+        asset_prefix,
+        http_caching.BUILD_TAG,
+        renderer_identity,
+    )
+
+    cached = _KPRESS_RENDER_CACHE.get(cache_key)
+    if cached is not None and cached.logical_size <= _TEXT_PREVIEW_MAX_CHUNK_BYTES:
+        if cached.embedded_paths:
+            with server_timing.phase("read"):
+                raw_versions = await asyncio.to_thread(
+                    _raw_versions_for_paths, cached.embedded_paths
+                )
+        else:
+            raw_versions = {}
+        if source_override is None:
+            etag = _kpress_render_etag(
+                target=target,
+                subpath=subpath,
+                content_fingerprint=content_fingerprint,
+                view=view,
+                profile=profile,
+                include_toc=include_toc,
+                trust_mode=trust_mode,
+                asset_prefix=asset_prefix,
+                raw_versions=raw_versions,
+            )
+            response_headers = _kpress_render_headers(etag)
+            if matches_if_none_match(request, etag, wildcard=False):
+                return Response(status_code=304, headers=response_headers)
+        else:
+            response_headers = {"cache-control": "no-cache"}
+        if raw_versions == cached.raw_versions:
+            body_bytes = cached.body_bytes
+        else:
+            body_bytes = bytes(
+                JSONResponse({**cached.base_payload, "raw_versions": raw_versions}).body
+            )
+            _KPRESS_RENDER_CACHE.put(
+                cache_key,
+                _CachedKpressRender(
+                    base_payload=cached.base_payload,
+                    embedded_paths=cached.embedded_paths,
+                    logical_size=cached.logical_size,
+                    raw_versions=raw_versions,
+                    body_bytes=body_bytes,
+                ),
+            )
+        return Response(body_bytes, media_type="application/json", headers=response_headers)
 
     try:
         if artifact.is_compressed and source_override is None:
@@ -4673,8 +4875,11 @@ async def api_kpress_render(request: Request) -> Response:
                     artifact,
                     _TEXT_PREVIEW_MAX_CHUNK_BYTES,
                 )
+        elif artifact.is_compressed:
+            with server_timing.phase("read"):
+                logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
         else:
-            logical_size = artifact.logical_size
+            logical_size = disk_size
     except _ArtifactTextLimitError:
         return JSONResponse(
             {
@@ -4752,7 +4957,6 @@ async def api_kpress_render(request: Request) -> Response:
 
     with server_timing.phase("read"):
         kind, frontmatter, frontmatter_error = await asyncio.to_thread(_classify_markdown)
-    mtime_hash = file_mtime_hash(target)
     fence_origin = await read_fence_origin(subpath, mtime_hash, content, ext, view, profile)
 
     try:
@@ -4830,18 +5034,47 @@ async def api_kpress_render(request: Request) -> Response:
         )
     # The version of each file the document embeds, which the page puts in that file's
     # /raw address, so a replaced image is a new address (_raw_versions). Read on every
-    # render, which is never kept: a render names the files as they are when it is asked.
+    # render, including cache hits: a render names the files as they are when it is asked.
     # A new mapping: KPress keeps renders, and this one must not change what it keeps.
+    rendered_html = str(rendered.get("html") or "")
+
+    def _extract_raw_versions() -> tuple[tuple[str, ...], dict[str, str]]:
+        paths = tuple(embedded_raw_paths(rendered_html, subpath, limit=_MAX_RAW_VERSIONS))
+        return paths, _raw_versions_for_paths(paths)
+
     with server_timing.phase("read"):
-        raw_versions = await asyncio.to_thread(
-            _raw_versions, str(rendered.get("html") or ""), subpath
+        embedded_paths, raw_versions = await asyncio.to_thread(_extract_raw_versions)
+    base_payload = {**rendered, **_frontmatter_detail(frontmatter_error)}
+    body_bytes = bytes(JSONResponse({**base_payload, "raw_versions": raw_versions}).body)
+    _KPRESS_RENDER_CACHE.put(
+        cache_key,
+        _CachedKpressRender(
+            base_payload=base_payload,
+            embedded_paths=embedded_paths,
+            logical_size=logical_size,
+            raw_versions=raw_versions,
+            body_bytes=body_bytes,
+        ),
+    )
+    if source_override is None:
+        etag = _kpress_render_etag(
+            target=target,
+            subpath=subpath,
+            content_fingerprint=content_fingerprint,
+            view=view,
+            profile=profile,
+            include_toc=include_toc,
+            trust_mode=trust_mode,
+            asset_prefix=asset_prefix,
+            raw_versions=raw_versions,
         )
-    return JSONResponse(
-        {
-            **rendered,
-            **_frontmatter_detail(frontmatter_error),
-            "raw_versions": raw_versions,
-        },
+        response_headers = _kpress_render_headers(etag)
+        if matches_if_none_match(request, etag, wildcard=False):
+            return Response(status_code=304, headers=response_headers)
+        return Response(body_bytes, media_type="application/json", headers=response_headers)
+    return Response(
+        body_bytes,
+        media_type="application/json",
         headers={"cache-control": "no-cache"},
     )
 
@@ -5256,15 +5489,10 @@ def _raw_version(target: Path, stat: os.stat_result) -> str:
 _MAX_RAW_VERSIONS = 256
 
 
-def _raw_versions(rendered_html: str, source_path: str) -> dict[str, str]:
-    """The version of each served file *rendered_html* embeds, by its ``/raw`` identity.
-
-    Each identity is resolved as ``/raw`` resolves its ``path``, safe-path check included,
-    so a version names the file that address serves; one that resolves to no regular file
-    is left out. Runs in a worker thread: a ``stat`` per resource.
-    """
+def _raw_versions_for_paths(paths: tuple[str, ...]) -> dict[str, str]:
+    """Resolve and version each pre-extracted ``/raw`` identity."""
     versions: dict[str, str] = {}
-    for identity in embedded_raw_paths(rendered_html, source_path, limit=_MAX_RAW_VERSIONS):
+    for identity in paths:
         try:
             target = resolve_session_identity(identity)
             if target is None:
@@ -5275,6 +5503,18 @@ def _raw_versions(rendered_html: str, source_path: str) -> dict[str, str]:
         if S_ISREG(stat.st_mode):
             versions[identity] = _raw_version(target, stat)
     return versions
+
+
+def _raw_versions(rendered_html: str, source_path: str) -> dict[str, str]:
+    """The version of each served file *rendered_html* embeds, by its ``/raw`` identity.
+
+    Each identity is resolved as ``/raw`` resolves its ``path``, safe-path check included,
+    so a version names the file that address serves; one that resolves to no regular file
+    is left out. Runs in a worker thread: a ``stat`` per resource.
+    """
+    return _raw_versions_for_paths(
+        tuple(embedded_raw_paths(rendered_html, source_path, limit=_MAX_RAW_VERSIONS))
+    )
 
 
 def _media_type_from_file(target: Path) -> str | None:

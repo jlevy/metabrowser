@@ -4195,6 +4195,48 @@ export function createPullController(deps, options) {
  */
 
 /**
+ * The place a pane shows, measuring blocks lazily by binary search instead of reading every
+ * block's layout box. Blocks are in document order, so laid-out tops are non-decreasing;
+ * blocks with no layout box (`width === 0 && height === 0`, such as `display: none`) are
+ * stepped past so their zero rect cannot hijack the search.
+ *
+ * @param {number} count
+ * @param {(index: number) => { top: number, width?: number, height?: number }} boxAt
+ * @param {number} viewTop
+ * @param {number} scrollTop
+ * @returns {PanePlace}
+ */
+export function placeAtBlocks(count, boxAt, viewTop, scrollTop) {
+  let block = -1;
+  let blockTop = 0;
+  let low = 0;
+  let high = count - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    let probe = mid;
+    let rect = boxAt(probe);
+    while (rect.width === 0 && rect.height === 0 && probe < high) {
+      probe += 1;
+      rect = boxAt(probe);
+    }
+    if (rect.width === 0 && rect.height === 0) {
+      high = mid - 1;
+    } else {
+      const top = rect.top - viewTop + scrollTop;
+      if (top <= scrollTop) {
+        block = probe;
+        blockTop = top;
+        low = probe + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+  }
+  const offset = block < 0 ? 0 : scrollTop - blockTop;
+  return { block, offset: Math.round(offset), top: Math.round(scrollTop) };
+}
+
+/**
  * The place a pane shows. Pure.
  *
  * @param {number[]} tops Each block's top in the pane's scroll coordinates, in page order.
@@ -4208,6 +4250,29 @@ export function placeAt(tops, scrollTop) {
   }
   const offset = block < 0 ? 0 : scrollTop - tops[block];
   return { block, offset: Math.round(offset), top: Math.round(scrollTop) };
+}
+
+/**
+ * The scroll offset that shows *place*, reading only the single target block's top.
+ *
+ * @param {PanePlace} place
+ * @param {number} count
+ * @param {(index: number) => number} topAt
+ * @param {number} [fileBlock]
+ * @returns {number | null}
+ */
+export function scrollTopOfBlocks(place, count, topAt, fileBlock) {
+  if (count === 0) {
+    return null;
+  }
+  if (place.block < 0) {
+    return Math.min(place.top, topAt(0));
+  }
+  if (fileBlock !== undefined && fileBlock >= 0 && fileBlock < count) {
+    return topAt(fileBlock) + place.offset;
+  }
+  const top = topAt(Math.min(place.block, count - 1));
+  return fileBlock === undefined ? top + place.offset : top;
 }
 
 /**
@@ -4231,17 +4296,7 @@ export function placeAt(tops, scrollTop) {
  * @returns {number | null}
  */
 export function scrollTopOf(place, tops, fileBlock) {
-  if (tops.length === 0) {
-    return null;
-  }
-  if (place.block < 0) {
-    return Math.min(place.top, tops[0]);
-  }
-  if (fileBlock !== undefined && fileBlock >= 0 && fileBlock < tops.length) {
-    return tops[fileBlock] + place.offset;
-  }
-  const top = tops[Math.min(place.block, tops.length - 1)];
-  return fileBlock === undefined ? top + place.offset : top;
+  return scrollTopOfBlocks(place, tops.length, (index) => tops[index], fileBlock);
 }
 
 /**
@@ -10966,16 +11021,43 @@ export function mountPullPage(container, ctx, mb) {
  *   answers null for a file the diff lacks and undefined while no diff can say.
  */
 function keepPlace(pane, body, owns, files) {
-  const blocks = () => Array.from(body.querySelectorAll(PLACE_BLOCKS));
-  /** @param {Element[]} [of] */
-  const tops = (of = blocks()) => {
-    const viewTop = pane.getBoundingClientRect().top;
-    return of.map((block) => block.getBoundingClientRect().top - viewTop + pane.scrollTop);
+  /** @type {Element[] | null} */
+  let cachedBlocks = null;
+  const mutations =
+    typeof MutationObserver === "function"
+      ? new MutationObserver(() => {
+          cachedBlocks = null;
+        })
+      : null;
+  mutations?.observe(body, { childList: true, subtree: true });
+  const blocks = () => {
+    if (mutations === null) {
+      return Array.from(body.querySelectorAll(PLACE_BLOCKS));
+    }
+    // Drain queued records synchronously so a measurement in the same turn as a DOM
+    // replacement never reads the detached block list.
+    if (mutations.takeRecords().length > 0) {
+      cachedBlocks = null;
+    }
+    if (cachedBlocks === null) {
+      cachedBlocks = Array.from(body.querySelectorAll(PLACE_BLOCKS));
+    }
+    return cachedBlocks;
   };
   /** @returns {PanePlace} */
   const measure = () => {
     const of = blocks();
-    const at = placeAt(tops(of), pane.scrollTop);
+    const scrollTop = pane.scrollTop;
+    if (of.length === 0) {
+      return { block: -1, offset: 0, top: Math.round(scrollTop) };
+    }
+    const viewTop = pane.getBoundingClientRect().top;
+    const at = placeAtBlocks(
+      of.length,
+      (index) => of[index].getBoundingClientRect(),
+      viewTop,
+      scrollTop,
+    );
     const file = at.block < 0 ? null : files.pathOf(of[at.block]);
     return file === null ? at : { ...at, file };
   };
@@ -10991,11 +11073,19 @@ function keepPlace(pane, body, owns, files) {
     measure,
     apply(place) {
       const of = blocks();
+      if (of.length === 0) {
+        return false;
+      }
       const section = place.file === undefined ? undefined : files.sectionOf(place.file);
-      const top = scrollTopOf(
+      const fileBlock =
+        section === undefined ? undefined : section === null ? -1 : of.indexOf(section);
+      const viewTop = pane.getBoundingClientRect().top;
+      const scrollTop = pane.scrollTop;
+      const top = scrollTopOfBlocks(
         place,
-        tops(of),
-        section === undefined ? undefined : section === null ? -1 : of.indexOf(section),
+        of.length,
+        (index) => of[index].getBoundingClientRect().top - viewTop + scrollTop,
+        fileBlock,
       );
       if (top === null) {
         return false;
@@ -11043,6 +11133,8 @@ function keepPlace(pane, body, owns, files) {
     dispose() {
       listening.abort();
       heights.disconnect();
+      mutations?.disconnect();
+      cachedBlocks = null;
       keeper.dispose();
     },
   };

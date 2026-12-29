@@ -147,7 +147,7 @@ def served(tmp_path: Path) -> TestClient:
 def _versions(client: TestClient) -> dict[str, str]:
     response = client.get("/api/kpress/render", params={"path": "docs/readme.md"})
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "private, no-cache"
     return response.json()["raw_versions"]
 
 

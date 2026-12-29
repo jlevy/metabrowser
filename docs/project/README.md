@@ -94,6 +94,10 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Instant navigation and smooth large-page scrolling](specs/active/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md):
+  five performance-loop phases eliminating duplicate Markdown uploads, Commits tab
+  waterfalls, preview DOM teardowns, PR polling and breathing boxes, large-page
+  scroll-jank defects, and `WKWebView` reveal and prewarm delays
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
   a draft for leading the README with the scripted demo video of the macOS app’s window,
   a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked

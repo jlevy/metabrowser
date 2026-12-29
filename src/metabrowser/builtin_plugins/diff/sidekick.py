@@ -38,17 +38,21 @@ import asyncio
 import gzip
 import hashlib
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from starlette.responses import JSONResponse, Response
 
+from metabrowser import delivery, http_caching
 from metabrowser.builtin_plugins.diff.comparison_cache import (
     ComparisonCache,
     ResolvedManifest,
     encode_body,
 )
+from metabrowser.diff.adapters import textconv
 from metabrowser.diff.adapters.base import DiffSourceError
 from metabrowser.diff.adapters.git import (
     GitDiffSource,
@@ -87,7 +91,6 @@ from metabrowser.git.process import (
 from metabrowser.git.repo import repo_info
 from metabrowser.git.routes import session_git_location
 from metabrowser.http_caching import (
-    BUILD_TAG,
     build_scoped_etag,
     etag_headers,
     immutable_headers,
@@ -275,25 +278,96 @@ async def document_handler(request: Request) -> JSONResponse:
     return JSONResponse(dump_document(document))
 
 
+def _path_stat_sig(path: Path) -> bytes:
+    """Stat signature for a folder config/attributes input, or ``b'!'`` when absent."""
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return b"!"
+    return f"{st.st_mode}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}:{st.st_ino}".encode()
+
+
+def _folder_comparison_token(location: GitLocation) -> str:
+    """Stat-based fingerprint of the mutable Git config and attributes of a local folder.
+
+    Commit-to-commit diffs on a local checkout read immutable Git objects plus
+    the repository's config, attributes, grafts, shallow boundary, and replace
+    refs. Folding those stats into the folder token invalidates both the
+    in-memory comparison cache and HTTP validators on any config/attribute edit.
+    Returns ``""`` when the folder is not a recognizable Git repository.
+    """
+    if location.target is not None or location.cwd is None:
+        return ""
+    try:
+        common, worktree = textconv._git_dirs(location)
+    except textconv._Unsure:
+        return ""
+    env = textconv._environment(location)
+    paths: set[Path] = {
+        common / "config",
+        worktree / "config.worktree",
+        common / "info" / "attributes",
+        common / "info" / "grafts",
+        common / "shallow",
+        common / "packed-refs",
+        common / "refs" / "replace",
+        location.cwd / ".gitattributes",
+        *textconv._global_files(env),
+    }
+    home = env.get("HOME", "")
+    xdg = env.get("XDG_CONFIG_HOME") or (f"{home}/.config" if home else "")
+    if xdg:
+        paths.add(Path(xdg) / "git" / "attributes")
+    if "GIT_CONFIG" in env:
+        paths.add(Path(env["GIT_CONFIG"]))
+    replace_dir = common / "refs" / "replace"
+    if replace_dir.is_dir():
+        try:
+            for child in sorted(replace_dir.iterdir())[:64]:
+                paths.add(child)
+        except OSError:
+            return ""
+    digest = hashlib.blake2b(digest_size=8)
+    digest.update(os.fsencode(location.cwd))
+    digest.update(b"\0")
+    digest.update(os.fsencode(common))
+    digest.update(b"\0")
+    digest.update(os.fsencode(worktree))
+    digest.update(b"\0")
+    digest.update(location.read_policy.name.encode())
+    for arg in location.config_args:
+        digest.update(b"\0")
+        digest.update(arg.encode("utf-8", errors="surrogatepass"))
+    try:
+        for path in sorted(paths):
+            digest.update(b"\0")
+            digest.update(os.fsencode(path))
+            digest.update(b"=")
+            digest.update(_path_stat_sig(path))
+    except OSError:
+        return ""
+    return f"folder-{digest.hexdigest()}"
+
+
 def comparison_cache_key(
     location: GitLocation, intent: dict[str, Any], store: str
 ) -> tuple[str, ...] | None:
     """The comparison's key in memory, or None for one whose answer can change.
 
-    A store, named by its Git directory and its token *store*, and a request whose every
-    endpoint is a full commit ID. The token is in the key because the store's
-    ``info/attributes`` is in the token (review of #284, D2): an edit to it moves every
-    address and tag, and has to move what this process holds as well, or a request at the
-    new address is answered with the old body. A folder's answer depends on its working
-    tree and its configuration, and a name's on where it points now.
+    A store (named by its Git directory and its token *store*) or a local
+    folder (named by its working directory and its config/attributes token
+    *store*), for a request whose every endpoint is a full commit ID. Any
+    symbolic reference or working-tree diff returns ``None``.
     """
-    if not isinstance(location.target, RepositoryStoreTarget):
-        return None
     endpoints = [intent[name] for name in ("revision", "left", "right") if name in intent]
-    if not all(_FULL_COMMIT_ID.fullmatch(endpoint) for endpoint in endpoints):
+    if not endpoints or not all(_FULL_COMMIT_ID.fullmatch(endpoint) for endpoint in endpoints):
         return None
     policy = str(intent.get("base_policy", ""))
-    return (str(location.target.git_dir), store, *endpoints, policy)
+    if isinstance(location.target, RepositoryStoreTarget):
+        return (str(location.target.git_dir), store, *endpoints, policy)
+    if location.target is None and location.cwd is not None and store:
+        return (str(location.cwd), store, *endpoints, policy)
+    return None
 
 
 def middleware_sends_gzip(accept_encoding: str) -> bool:
@@ -305,10 +379,18 @@ def middleware_sends_gzip(accept_encoding: str) -> bool:
     return "gzip" in accept_encoding
 
 
+def _wants_gzip(request: Request) -> bool:
+    """Whether this request should receive a gzipped body, matching TimedGZipMiddleware."""
+    scope = getattr(request, "scope", None)
+    if scope is not None:
+        return delivery.gzip_wanted(scope)
+    return middleware_sends_gzip(request.headers.get("accept-encoding", ""))
+
+
 async def _encoded_response(request: Request, encoded: bytes, headers: dict[str, str]) -> Response:
-    """An answer kept compressed. It goes as it is, which the server's compression leaves be,
-    and is unpacked off the event loop for a client that does not take gzip."""
-    if middleware_sends_gzip(request.headers.get("accept-encoding", "")):
+    """An answer kept compressed. It goes as it is when the delivery layer wants gzip,
+    and is unpacked off the event loop for loopback local clients or non-gzip clients."""
+    if _wants_gzip(request):
         return Response(
             encoded,
             media_type="application/json",
@@ -466,15 +548,19 @@ async def comparison_at(
             path=revision or f"{left}..{right}",
         )
 
-    # The token names the store in the key, the tag and the address alike; one stat a request.
-    store = (
-        store_tag(location.target.git_dir)
-        if isinstance(location.target, RepositoryStoreTarget)
-        else ""
-    )
+    # The token names the store (or a local folder's config/attributes state) in the key
+    # and the tag alike.
+    is_store = isinstance(location.target, RepositoryStoreTarget)
+    if is_store:
+        assert isinstance(location.target, RepositoryStoreTarget)
+        store = store_tag(location.target.git_dir)
+    elif location.target is None and location.cwd is not None:
+        store = await asyncio.to_thread(_folder_comparison_token, location)
+    else:
+        store = ""
     kept_key = comparison_cache_key(location, intent, store)
     if scope:
-        if manifest_loader is None or kept_key is None:
+        if manifest_loader is None or kept_key is None or not is_store:
             raise ValueError("a scoped comparison needs a store and its own manifest loader")
         kept_key = (*kept_key, *scope)
     body_generation = _COMPARISONS.body_generation()
@@ -506,10 +592,16 @@ async def comparison_at(
         identity = hashlib.sha256("\0".join(answer_key[2:]).encode()).hexdigest()[:32]
         etag = build_scoped_etag(f"comparison-{store}-{identity}")
         immutable = (
-            request.query_params.get("build", "") == BUILD_TAG
+            is_store
+            and request.query_params.get("build", "") == http_caching.BUILD_TAG
             and request.query_params.get("store", "") == store
         )
-        headers = immutable_headers(etag) if immutable else etag_headers(etag)
+        if immutable:
+            headers = immutable_headers(etag)
+        elif is_store:
+            headers = etag_headers(etag)
+        else:
+            headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
         if matches_if_none_match(request, etag):
             if _COMPARISONS.has_manifest(kept_key):
                 return Response(status_code=304, headers=headers)
@@ -666,6 +758,12 @@ async def _send_body(
         return Response(body, media_type="application/json")
     encoded = await asyncio.to_thread(encode_body, body)
     _COMPARISONS.remember_body(answer_key, encoded, generation=generation)
+    if not _wants_gzip(request):
+        return Response(
+            body,
+            media_type="application/json",
+            headers={**headers, "Vary": "Accept-Encoding"},
+        )
     return await _encoded_response(request, encoded, headers)
 
 

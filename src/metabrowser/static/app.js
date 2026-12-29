@@ -3710,12 +3710,13 @@ async function settleHoverPrefetchForSelection(path) {
     abortHoverPrefetch();
     return;
   }
+  // Keep any in-flight hover render warm for this selection to coalesce onto.
+  hoverPrefetchController = null;
   if (hoverPrefetchPromise) {
     await hoverPrefetchPromise;
     return;
   }
   hoverPrefetchPath = "";
-  hoverPrefetchController = null;
 }
 
 function shouldPrefetchFile(item) {
@@ -3745,8 +3746,34 @@ function abortHoverPrefetch() {
   }
 }
 
+function warmMarkdownHoverRender(path, data, signal) {
+  if (data?.kind !== "markdown" || signal?.aborted || !window.metabrowser?.plugins?.load) {
+    return;
+  }
+  void window.metabrowser
+    .ensureKindAssets("markdown")
+    .then(() => (signal?.aborted ? null : window.metabrowser.plugins.load("markdown")))
+    .then((plugin) => {
+      const warm =
+        /** @type {{prefetchRender?: (ctx: {path: string, raw: unknown}, opts?: {signal?: AbortSignal}) => Promise<void>} | null} */ (
+          plugin
+        )?.prefetchRender;
+      return signal?.aborted ? null : warm?.({ path, raw: data }, { signal });
+    })
+    .catch(() => {});
+}
+
 function startHoverPrefetch(path) {
-  if (!path || fileCache.has(path) || activeFiles.has(path)) {
+  if (!path || activeFiles.has(path) || path === currentPath) {
+    return;
+  }
+  var cached = fileCache.get(path);
+  if (cached) {
+    if (cached.kind === "markdown" && !fileNeedsRevalidate.has(path)) {
+      hoverPrefetchController =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      warmMarkdownHoverRender(path, cached, hoverPrefetchController?.signal);
+    }
     return;
   }
   if (hoverPrefetchInFlight >= FILE_PREFETCH_MAX_CONCURRENT) {
@@ -3754,8 +3781,9 @@ function startHoverPrefetch(path) {
   }
 
   hoverPrefetchInFlight += 1;
-  hoverPrefetchController = typeof AbortController !== "undefined" ? new AbortController() : null;
-  var options = hoverPrefetchController ? { signal: hoverPrefetchController.signal } : {};
+  var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  hoverPrefetchController = controller;
+  var options = controller ? { signal: controller.signal } : {};
   const request = fetch(`/api/file?path=${encodeURIComponent(path)}`, options)
     .then((resp) =>
       resp.ok
@@ -3770,14 +3798,14 @@ function startHoverPrefetch(path) {
       if (data && !fileCache.has(path)) {
         cachePut(fileCache, path, data, CACHE_MAX, evictFileCacheMetadata);
       }
+      if (data) {
+        warmMarkdownHoverRender(path, data, controller?.signal);
+      }
     })
-    .catch(() => {
-      /* best-effort prefetch */
-    })
+    .catch(() => {})
     .finally(() => {
       hoverPrefetchInFlight -= 1;
       if (hoverPrefetchPath === path && hoverPrefetchPromise === request) {
-        hoverPrefetchController = null;
         hoverPrefetchPath = "";
         hoverPrefetchPromise = null;
       }
@@ -3785,21 +3813,21 @@ function startHoverPrefetch(path) {
   hoverPrefetchPromise = request;
 }
 
-// Prefetch small, non-log file content only after hover intent is clear. Large
-// files and JSONL logs can be expensive to parse, so they wait for an explicit click.
 treePane.addEventListener(
   "mouseenter",
   (e) => {
     var target = eventTargetElement(e);
     var item = /** @type {HTMLElement | null} */ (target?.closest(".tree-item.tree-file"));
-    if (!item) {
+    var path = item?.dataset.path;
+    if (!item || !path || path === currentPath || activeFiles.has(path)) {
       return;
     }
-    if (!shouldPrefetchFile(item)) {
-      return;
-    }
-    var path = item.dataset.path;
-    if (!path) {
+    var cached = fileCache.get(path);
+    if (cached) {
+      if (cached.kind !== "markdown" || fileNeedsRevalidate.has(path)) {
+        return;
+      }
+    } else if (!shouldPrefetchFile(item)) {
       return;
     }
     abortHoverPrefetch();
@@ -5133,16 +5161,6 @@ window.MetabrowserShell = Object.freeze({
   sourceFreshness,
 });
 
-// Toggle the nav chrome's drop shadow based on whether the
-// tree-content scroll position is at the top. At scrollTop=0 the
-// shadow would fall onto whitespace and read as floating chrome;
-// once content has scrolled under the chrome the shadow becomes
-// useful as a "there's more above" cue. The hairline border-bottom
-// stays in both states.
-//
-// The shadow rides the filter bar, not the tab bar: the filter bar is
-// the bottom-most chrome above the scroll owner, so a shadow on the
-// tab bar would land on the filter bar instead of on the content.
 /** @type {(() => void) | null} */
 var navScrollShadowUpdate = null;
 
@@ -5155,24 +5173,28 @@ function initNavScrollShadow() {
   }
   const scrollContent = content;
   const pane = content.parentElement ?? content;
-  function update() {
-    // Resolved per call rather than once at startup: each tab shows its own
-    // toolbar in the slot, and a shadow on a hidden one is no cue at all.
-    // Whichever chrome is bottom-most *and visible* carries it, and the
-    // others are cleared so a tab switch cannot leave two shadows armed.
-    // The chrome is the pane's own children, so a scroll visits those and not
-    // the document (44 to 510 us a call on 1,871 to 23,232 elements). A metadata
-    // band under the toolbar takes its shadow while it has lines (styles.css).
+  let lastScrolled = false;
+  /** @type {Element | null} */
+  let lastTarget = null;
+  /** @param {boolean} force */
+  function update(force) {
+    const scrolled = scrollContent.scrollTop > 0;
+    if (!force && scrolled === lastScrolled && lastTarget) {
+      return;
+    }
     const target = pane.querySelector(":scope > [data-nav-toolbar]:not([hidden])") ?? tabBar;
+    if (!force && scrolled === lastScrolled && target === lastTarget) {
+      return;
+    }
+    lastScrolled = scrolled;
+    lastTarget = target;
     for (const chrome of pane.querySelectorAll(":scope > :is([data-nav-toolbar], .nav-tab-bar)")) {
-      chrome.classList.toggle("scrolled", chrome === target && scrollContent.scrollTop > 0);
+      chrome.classList.toggle("scrolled", chrome === target && scrolled);
     }
   }
-  navScrollShadowUpdate = update;
-  // Passive listener — we never preventDefault — so the browser
-  // can keep scroll responsive while we just read scrollTop.
-  scrollContent.addEventListener("scroll", update, { passive: true });
-  update();
+  navScrollShadowUpdate = () => update(true);
+  scrollContent.addEventListener("scroll", () => update(false), { passive: true });
+  update(true);
 }
 
 // Window key → seconds-back from "now", injected from the one
@@ -9812,11 +9834,14 @@ function clearBrowserFileCache(path) {
     fileCache.delete(path);
     fileETags.delete(path);
     fileNeedsRevalidate.delete(path);
-    return;
+  } else {
+    fileCache.clear();
+    fileETags.clear();
+    fileNeedsRevalidate.clear();
   }
-  fileCache.clear();
-  fileETags.clear();
-  fileNeedsRevalidate.clear();
+  if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+    window.dispatchEvent(new CustomEvent("metabrowser:file-cache-cleared", { detail: { path } }));
+  }
 }
 
 if (typeof window !== "undefined") {
