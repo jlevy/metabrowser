@@ -123,7 +123,11 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
     assert set(profiles) == all_ids
     for role in ("sans", "serif", "mono"):
         for opt in catalog[role]:
-            assert profiles[opt["id"]]["role"] == role
+            prof = profiles[opt["id"]]
+            assert prof["role"] == role
+            assert 0.0 <= prof["italicAngle"] <= 25.0, opt["id"]
+            if prof["hasItalic"]:
+                assert prof["italicAngle"] > 0.0, opt["id"]
             assert not opt["label"].startswith(("KPress", "Clean")), opt["label"]
             assert opt["fallback"].strip(), opt["id"]
             if opt["source"] == "bundled":

@@ -16,23 +16,43 @@ const DIMENSIONS = [
   { key: "charWidth", label: "Set Width (em/char)", short: "Width", min: 0.38, max: 0.65, fmt: (v) => v.toFixed(3), low: "Compact", high: "Wide" },
   { key: "xHeight", label: "x-Height (ex/em)", short: "x-Height", min: 0.40, max: 0.60, fmt: (v) => v.toFixed(3), low: "Classical", high: "Tall / Screen" },
   { key: "color", label: "Page Color (ink density)", short: "Color", min: 0.18, max: 0.29, fmt: (v) => v.toFixed(3), low: "Light / Airy", high: "Dark / Sturdy" },
+  { key: "italicAngle", label: "Italic Slant Angle (°)", short: "Slant", min: 0, max: 19, fmt: (v) => (v > 0 ? `${v.toFixed(1)}°` : "faux"), low: "Upright / Faux", high: "Steep Cursive" },
   { key: "num21353", label: 'Tabular "21,353" (em)', short: 'tnum "21k"', min: 2.50, max: 4.50, fmt: (v) => `${v.toFixed(2)}em`, low: "Tight Tables", high: "Wide Tables" },
   { key: "clarity", label: "I/l/1 & 0/O Clarity", short: "I/l/1", min: 0, max: 65, fmt: (v) => `${Math.round(v)}`, low: "Similar", high: "Distinct" },
 ];
 
+const SCORING_FACTORS = [
+  { id: "proportions", label: "Proportions", tip: "x-height and x/cap optical size match" },
+  { id: "anatomy", label: "Anatomy", tip: "e-eye, c-aperture, o-bowl, and a/g story structure" },
+  { id: "slant", label: "Italic Slant", tip: "Measured italic stem angle agreement and true italic check" },
+  { id: "colorWidth", label: "Ink & Width", tip: "Page gray (ink density) and horizontal set-width rhythm" },
+  { id: "toneLineage", label: "Tone & Lineage", tip: "Warmth contrast, calm restraint, stress-axis lineage, superfamily" },
+  { id: "vfBias", label: "VF Bias", tip: "Moderate +3 VF / +1.5 opsz bonus (uncheck for pure typographic harmony)" },
+];
+
+const DEFAULT_FACTORS = {
+  proportions: true,
+  anatomy: true,
+  slant: true,
+  colorWidth: true,
+  toneLineage: true,
+  vfBias: true,
+};
+
 const SIM_DIMS = [
-  { key: "cAperture", weight: 1.65 },
-  { key: "oSquareness", weight: 1.35 },
-  { key: "eEyeY", weight: 1.1 },
-  { key: "eEyeRatio", weight: 1.0 },
-  { key: "oAspect", weight: 1.0 },
-  { key: "gStory", weight: 1.05 },
-  { key: "charWidth", weight: 1.1 },
-  { key: "xHeight", weight: 1.05 },
-  { key: "color", weight: 0.85 },
-  { key: "contrast", weight: 0.9 },
-  { key: "warmth", weight: 1.0 },
-  { key: "personality", weight: 0.9 },
+  { key: "xHeight", weight: 1.05, factor: "proportions" },
+  { key: "cAperture", weight: 1.65, factor: "anatomy" },
+  { key: "oSquareness", weight: 1.35, factor: "anatomy" },
+  { key: "eEyeY", weight: 1.1, factor: "anatomy" },
+  { key: "eEyeRatio", weight: 1.0, factor: "anatomy" },
+  { key: "oAspect", weight: 1.0, factor: "anatomy" },
+  { key: "gStory", weight: 1.05, factor: "anatomy" },
+  { key: "italicAngle", weight: 1.0, factor: "slant" },
+  { key: "charWidth", weight: 1.1, factor: "colorWidth" },
+  { key: "color", weight: 0.85, factor: "colorWidth" },
+  { key: "contrast", weight: 0.9, factor: "toneLineage" },
+  { key: "warmth", weight: 1.0, factor: "toneLineage" },
+  { key: "personality", weight: 0.9, factor: "toneLineage" },
 ];
 
 const MAP_PRESETS = [
@@ -40,9 +60,21 @@ const MAP_PRESETS = [
   { id: "anatomy", label: "Glyph Anatomy (c-Aperture × o-Squareness)", x: "cAperture", y: "oSquareness" },
   { id: "density", label: "Optical Density (Width × x-Height)", x: "charWidth", y: "xHeight" },
   { id: "tables", label: "Tables & Ink (tnum × Page Color)", x: "num21353", y: "color" },
+  { id: "italics", label: "Italics & Proportion (Slant × x-Height)", x: "italicAngle", y: "xHeight" },
 ];
 
-function computePairingScore(a, b) {
+function groupSubScore(groupTerms, penalty = 0) {
+  if (groupTerms.length === 0) {
+    return 100;
+  }
+  const wSum = groupTerms.reduce((acc, [, w]) => acc + w, 0);
+  const sqSum = groupTerms.reduce((acc, [v, w]) => acc + w * Math.min(v, 2.2) ** 2, 0);
+  const rms = Math.sqrt(sqSum / wSum);
+  return Math.max(15, Math.min(99, Math.round((1 - rms * 0.5) * 100 - penalty)));
+}
+
+function computePairingScore(a, b, factors = DEFAULT_FACTORS) {
+  const f = { ...DEFAULT_FACTORS, ...factors };
   const isSansSerif =
     (a.role === "sans" && b.role === "serif") ||
     (a.role === "serif" && b.role === "sans");
@@ -90,6 +122,16 @@ function computePairingScore(a, b) {
     : a.role !== "serif" && b.role !== "serif"
       ? 0.55
       : 0.2;
+
+  // Measured italic slant agreement (H2 italic serif vs H4 italic sans, plus inline italics).
+  // Browsers synthesize ~14 deg faux oblique when a face lacks a true italic.
+  const effSlantA = a.hasItalic && a.italicAngle > 0 ? a.italicAngle : 14.0;
+  const effSlantB = b.hasItalic && b.italicAngle > 0 ? b.italicAngle : 14.0;
+  const slantDelta = Math.abs(effSlantA - effSlantB);
+  const dSlant = slantDelta / (isSansSerif ? 4.2 : 5.2);
+  const fauxSerif = b.role === "serif" && !b.hasItalic;
+  const fauxSans = b.role === "sans" && !b.hasItalic;
+  const italicPen = fauxSerif ? 14 : fauxSans ? 5 : 0;
 
   // Ink color (softened when either face is a Variable Font that can nudge weight)
   const rawColorDiff = Math.abs(a.color - b.color);
@@ -147,47 +189,75 @@ function computePairingScore(a, b) {
     dWidth = Math.abs(mono.charWidth - idealMonoAdv) / 0.085;
   }
 
-  const terms = [
-    [dXCap, 1.45],
-    [dXH, 1.25],
-    [dEyeY, 1.05],
-    [dEyeR, 0.85],
-    [dAper, isSansSerif ? 0.75 : 1.6],
-    [dOSq, isSansSerif ? 1.0 : 1.35],
-    [dOAsp, 0.8],
-    [aStoryPen, 0.65],
-    [gStoryPen, 0.75],
-    [dColor, 1.1],
-    [dWarm, 1.2],
-    [dPers, isSansSerif ? 1.55 : 0.9],
-    [dWidth, 0.9],
-  ];
-  if (isSansSerif) {
-    terms.push([dLin, 1.35]);
+  const groupTerms = {
+    proportions: [
+      [dXCap, 1.45],
+      [dXH, 1.25],
+    ],
+    anatomy: [
+      [dEyeY, 1.05],
+      [dEyeR, 0.85],
+      [dAper, isSansSerif ? 0.75 : 1.6],
+      [dOSq, isSansSerif ? 1.0 : 1.35],
+      [dOAsp, 0.8],
+      [aStoryPen, 0.65],
+      [gStoryPen, 0.75],
+    ],
+    slant: [[dSlant, isSansSerif ? 1.35 : 0.8]],
+    colorWidth: [
+      [dColor, 1.15],
+      [dWidth, 0.95],
+    ],
+    toneLineage: [
+      [dWarm, 1.2],
+      [dPers, isSansSerif ? 1.55 : 0.9],
+      ...(isSansSerif ? [[dLin, 1.35]] : []),
+    ],
+  };
+
+  const breakdown = {
+    proportions: groupSubScore(groupTerms.proportions),
+    anatomy: groupSubScore(groupTerms.anatomy),
+    slant: groupSubScore(groupTerms.slant, italicPen),
+    colorWidth: groupSubScore(groupTerms.colorWidth),
+    toneLineage: groupSubScore(groupTerms.toneLineage),
+  };
+
+  let activeTerms = [];
+  for (const key of ["proportions", "anatomy", "slant", "colorWidth", "toneLineage"]) {
+    if (f[key]) {
+      activeTerms = activeTerms.concat(groupTerms[key]);
+    }
   }
-  const wSum = terms.reduce((acc, [, w]) => acc + w, 0);
-  const sqSum = terms.reduce((acc, [v, w]) => acc + w * Math.min(v, 2.2) ** 2, 0);
+  const hasMetricFactors = activeTerms.length > 0;
+  if (!hasMetricFactors) {
+    activeTerms = Object.values(groupTerms).flat();
+  }
+  const wSum = activeTerms.reduce((acc, [, w]) => acc + w, 0);
+  const sqSum = activeTerms.reduce((acc, [v, w]) => acc + w * Math.min(v, 2.2) ** 2, 0);
   const rms = Math.sqrt(sqSum / wSum);
 
   const sameSuper = Boolean(a.superfamily && a.superfamily === b.superfamily);
-  const superBonus = sameSuper ? 11 : 0;
-  // Moderate bias toward variable fonts (+3 VF, +1.5 opsz) without burying top static faces.
-  const vfBonus = (b.vf ? 3 : 0) + (b.hasOpsz ? 1.5 : 0);
-  // Hard quality penalty when a document serif ships no true italic (faux oblique).
-  const italicPen = b.role === "serif" && !b.hasItalic ? 14 : 0;
+  const superBonus = f.toneLineage && sameSuper ? 10 : 0;
+  // Moderate bias toward variable fonts (+3 VF, +1.5 opsz), toggleable via VF Bias checkbox.
+  const vfBonus = f.vfBias ? (b.vf ? 3 : 0) + (b.hasOpsz ? 1.5 : 0) : 0;
+  const appliedItalicPen = f.slant ? italicPen : 0;
   const score = Math.max(
-    20,
-    Math.min(99, Math.round((1 - rms * 0.46) * 100 + superBonus + vfBonus - italicPen)),
+    18,
+    Math.min(99, Math.round((1 - rms * 0.55) * 100 + superBonus + vfBonus - appliedItalicPen)),
   );
 
   const reasons = [];
   if (sameSuper) {
     reasons.push(`same superfamily (${a.superfamily})`);
   }
-  if (b.role === "serif" && !b.hasItalic) {
+  if (fauxSerif) {
     reasons.push("faux italic only");
   }
-  if (b.vf && b.hasOpsz && reasons.length < 3) {
+  if (f.slant && a.hasItalic && b.hasItalic && slantDelta <= 1.5 && reasons.length < 3) {
+    reasons.push(`matched slant (${b.italicAngle.toFixed(1)}°)`);
+  }
+  if (f.vfBias && b.vf && b.hasOpsz && reasons.length < 3) {
     reasons.push("VF + opsz");
   }
   if (isSansSerif && serif && serif.personality <= 2.5 && reasons.length < 3) {
@@ -211,8 +281,10 @@ function computePairingScore(a, b) {
   }
 
   let tip = "";
-  if (b.role === "serif" && !b.hasItalic) {
-    tip = "Ships no true italic — italic H2s and emphasis will use faux oblique slant";
+  if (fauxSerif) {
+    tip = "Ships no true italic — italic H2s and emphasis will use faux oblique (~14°)";
+  } else if (isSansSerif && a.hasItalic && b.hasItalic && slantDelta >= 5.0) {
+    tip = `Slant gap ${slantDelta.toFixed(1)}° (${a.italicAngle.toFixed(1)}° vs ${b.italicAngle.toFixed(1)}°) — italic H2 and H4 lean at noticeably different angles`;
   } else if (rawColorDiff >= 0.026) {
     const mono = a.role === "mono" ? a : b.role === "mono" ? b : null;
     const other = mono === a ? b : a;
@@ -225,7 +297,7 @@ function computePairingScore(a, b) {
     }
   }
 
-  return { score, reasons: reasons.slice(0, 3), tip, sameSuper };
+  return { score, reasons: reasons.slice(0, 3), tip, sameSuper, breakdown, slantDelta };
 }
 
 function getLineagePalette() {
@@ -275,32 +347,37 @@ function buildRows(config) {
   return rows;
 }
 
-function computeSimilarityMap(pool, refRow) {
+function computeSimilarityMap(pool, refRow, factors = DEFAULT_FACTORS) {
   const map = new Map();
   if (!refRow || pool.length === 0) {
     return map;
   }
+  const f = { ...DEFAULT_FACTORS, ...factors };
+  let activeDims = SIM_DIMS.filter((d) => f[d.factor]);
+  if (activeDims.length === 0) {
+    activeDims = SIM_DIMS;
+  }
   const bounds = {};
-  for (const d of SIM_DIMS) {
+  for (const d of activeDims) {
     const vals = pool.map((r) => Number(r[d.key]));
     const lo = Math.min(...vals);
     const hi = Math.max(...vals);
     bounds[d.key] = { lo, span: Math.max(hi - lo, 1e-6) };
   }
-  const totalWeight = SIM_DIMS.reduce((acc, d) => acc + d.weight, 0);
+  const totalWeight = activeDims.reduce((acc, d) => acc + d.weight, 0);
   for (const r of pool) {
     if (r.id === refRow.id) {
       map.set(r.id, 100);
       continue;
     }
     let sumSq = 0;
-    for (const d of SIM_DIMS) {
+    for (const d of activeDims) {
       const b = bounds[d.key];
       const delta = (Number(r[d.key]) - Number(refRow[d.key])) / b.span;
       sumSq += d.weight * delta * delta;
     }
     const rms = Math.sqrt(sumSq / totalWeight);
-    const lineageBonus = r.lineage === refRow.lineage ? 4 : 0;
+    const lineageBonus = f.toneLineage && r.lineage === refRow.lineage ? 4 : 0;
     const score = Math.max(0, Math.min(99, Math.round((1 - rms * 1.15) * 100 + lineageBonus)));
     map.set(r.id, score);
   }
@@ -489,8 +566,12 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
   const fc = mb.filterControls;
   const esc = (v) => mb.escapeHtml(String(v ?? ""));
   const allRows = buildRows(config);
+  const roleTag = { sans: "Sans", serif: "Serif", mono: "Mono" };
+  const fmtSlant = (row) =>
+    row.hasItalic && row.italicAngle > 0 ? `${row.italicAngle.toFixed(1)}°` : "faux ~14°";
 
-  let roleFilter = "sans";
+  let refId = tuner.state.sans || allRows[0]?.id || "";
+  let roleFilter = "all";
   let selectedLineages = [];
   let search = "";
   let onlyVF = false;
@@ -500,33 +581,38 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
   let onlyCalm = false;
   let onlyCleanTnum = false;
   let onlyZeroBold = false;
-  let liveSpecimens = false;
+  let liveSpecimens = true;
   let xAxis = "warmth";
   let yAxis = "personality";
-  let sortKey = "sim";
+  let sortKey = "match";
   let sortDir = "desc";
-  let refByRole = {
-    sans: tuner.state.sans,
-    serif: tuner.state.serif,
-    mono: tuner.state.mono,
-    all: tuner.state.sans,
-  };
+  const scoringFactors = { ...DEFAULT_FACTORS };
 
   panel.innerHTML =
     `<div class="pg-card">` +
     `  <div class="pg-toolbar-strip pg-matrix-bar">` +
-    `    <div id="pg-mx-role"></div>` +
     `    <span class="pg-font-role">Compare to</span>` +
     `    <div class="pg-menu-slot pg-mx-ref-slot" id="pg-mx-ref"></div>` +
+    `    <span class="pg-font-role">Show</span>` +
+    `    <div id="pg-mx-role"></div>` +
     `    <input type="search" class="field pg-mx-search" id="pg-mx-search" placeholder="Filter by font, lineage, or foundry…">` +
     `  </div>` +
     `  <div class="pg-widget-row" id="pg-mx-filters"></div>` +
     `  <div class="pg-widget-row" id="pg-mx-lineages"></div>` +
+    `  <div class="pg-factor-bar" id="pg-mx-factors" role="group" aria-label="Scoring factors"></div>` +
+    `</div>` +
+    `<div class="pg-card" id="pg-mx-trio"></div>` +
+    `<div class="pg-card">` +
+    `  <div class="pg-card-head">` +
+    `    <h3 class="pg-card-title" id="pg-mx-table-title">Matches &amp; Scorecard <span class="file-header-badge file-header-badge-compact" id="pg-mx-count"></span></h3>` +
+    `    <span class="pg-muted-note">Cross-role rows use holistic Harmony · Same-role rows use design Similarity · Click any header to sort</span>` +
+    `  </div>` +
+    `  <div class="pg-matrix-table-wrap" id="pg-mx-table"></div>` +
     `</div>` +
     `<div class="pg-matrix-top">` +
     `  <div class="pg-card pg-matrix-map-card">` +
     `    <div class="pg-card-head">` +
-    `      <h3 class="pg-card-title">Design-Space Similarity Map</h3>` +
+    `      <h3 class="pg-card-title">Design-Space Map</h3>` +
     `      <div class="pg-matrix-axis-controls">` +
     `        <div id="pg-mx-preset"></div>` +
     `        <div class="pg-menu-slot" id="pg-mx-x"></div>` +
@@ -536,17 +622,9 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     `    </div>` +
     `    <div id="pg-mx-legend" class="pg-matrix-legend"></div>` +
     `    <div id="pg-mx-plot" class="pg-matrix-plot"></div>` +
-    `    <p class="pg-muted-note" style="margin:6px 0 0">Click any font dot to compare similarity; dashed lines connect to its 3 closest 12-dimension design neighbors.</p>` +
+    `    <p class="pg-muted-note" style="margin:6px 0 0">Click any font dot to set it as the Compare-to reference; dashed lines connect to its 3 top matches in view.</p>` +
     `  </div>` +
     `  <div class="pg-card pg-matrix-sim-card" id="pg-mx-inspector"></div>` +
-    `</div>` +
-    `<div class="pg-card" id="pg-mx-harmony"></div>` +
-    `<div class="pg-card">` +
-    `  <div class="pg-card-head">` +
-    `    <h3 class="pg-card-title">Measured Font Scorecard <span class="file-header-badge file-header-badge-compact" id="pg-mx-count"></span></h3>` +
-    `    <span class="pg-muted-note">Measured in Chrome at weight 400 &amp; opsz 16 · Click any header to sort</span>` +
-    `  </div>` +
-    `  <div class="pg-matrix-table-wrap" id="pg-mx-table"></div>` +
     `</div>`;
 
   const roleHost = panel.querySelector("#pg-mx-role");
@@ -554,36 +632,25 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
   const searchInput = panel.querySelector("#pg-mx-search");
   const filtersHost = panel.querySelector("#pg-mx-filters");
   const lineagesHost = panel.querySelector("#pg-mx-lineages");
+  const factorsHost = panel.querySelector("#pg-mx-factors");
+  const trioHost = panel.querySelector("#pg-mx-trio");
+  const tableTitleEl = panel.querySelector("#pg-mx-table-title");
   const presetHost = panel.querySelector("#pg-mx-preset");
   const xHost = panel.querySelector("#pg-mx-x");
   const yHost = panel.querySelector("#pg-mx-y");
   const legendHost = panel.querySelector("#pg-mx-legend");
   const plotHost = panel.querySelector("#pg-mx-plot");
   const inspectorHost = panel.querySelector("#pg-mx-inspector");
-  const harmonyHost = panel.querySelector("#pg-mx-harmony");
-  const countBadge = panel.querySelector("#pg-mx-count");
   const tableHost = panel.querySelector("#pg-mx-table");
 
   const getRolePool = () =>
     roleFilter === "all" ? allRows : allRows.filter((r) => r.role === roleFilter);
 
-  const getRefRow = (pool) => {
-    const wanted = refByRole[roleFilter];
-    return pool.find((r) => r.id === wanted) || pool[0] || null;
-  };
+  const getRefRow = () =>
+    allRows.find((r) => r.id === refId) || allRows[0] || null;
 
   let paintRefMenu = () => {};
-  let refMenuMounted = false;
-
-  const mountRefMenu = () => {
-    if (!(refHost instanceof HTMLElement)) {
-      return;
-    }
-    if (refMenuMounted) {
-      paintRefMenu();
-      return;
-    }
-    refMenuMounted = true;
+  if (refHost instanceof HTMLElement) {
     paintRefMenu = tuner.mountSingleMenu(
       refHost,
       {
@@ -591,19 +658,20 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
         label: "Reference font",
         menuId: "pg-mx-ref-menu",
         getOptions: () =>
-          getRolePool().map((r) => ({
+          allRows.map((r) => ({
             value: r.id,
-            label: r.label,
+            label: `${roleTag[r.role]} · ${r.label}`,
             tip: `${r.lineage} · ${r.foundry}`,
           })),
       },
-      () => getRefRow(getRolePool())?.id || "",
+      () => getRefRow()?.id || "",
       (picked) => {
-        refByRole[roleFilter] = picked;
+        refId = picked;
+        paintRefMenu();
         renderBody();
       },
     );
-  };
+  }
 
   const paintRole = () => {
     if (!roleHost) {
@@ -616,15 +684,15 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     };
     roleHost.innerHTML = fc.groupHtml({
       key: "pg-mx-role",
-      label: "Font role",
+      label: "Show role",
       layout: "joined",
       select: "one",
       value: roleFilter,
       options: [
-        { value: "sans", label: `Sans (${counts.sans})` },
-        { value: "serif", label: `Serif (${counts.serif})` },
-        { value: "mono", label: `Mono (${counts.mono})` },
         { value: "all", label: `All (${allRows.length})` },
+        { value: "serif", label: `Serif (${counts.serif})` },
+        { value: "sans", label: `Sans (${counts.sans})` },
+        { value: "mono", label: `Mono (${counts.mono})` },
       ],
     });
   };
@@ -635,11 +703,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
         if (typeof v === "string") {
           roleFilter = v;
           selectedLineages = [];
-          if (v !== "all") {
-            refByRole[v] = refByRole[v] || tuner.state[v];
-          }
           paintRole();
-          mountRefMenu();
           paintLineages();
           renderBody();
         }
@@ -720,6 +784,22 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     });
   }
 
+  const paintFactors = () => {
+    if (!factorsHost) {
+      return;
+    }
+    factorsHost.innerHTML =
+      `<span class="pg-font-role">Scoring factors</span>` +
+      SCORING_FACTORS.map(
+        (fac) =>
+          `<label class="pg-factor-check" title="${esc(fac.tip)}">` +
+          `  <input type="checkbox" data-pg-factor="${esc(fac.id)}"${scoringFactors[fac.id] ? " checked" : ""}>` +
+          `  <span>${esc(fac.label)}</span>` +
+          `</label>`,
+      ).join("");
+  };
+  paintFactors();
+
   const paintPresets = () => {
     if (!presetHost) {
       return;
@@ -738,6 +818,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
         { value: "anatomy", label: "Anatomy" },
         { value: "density", label: "Density" },
         { value: "tables", label: "Tables" },
+        { value: "italics", label: "Italics" },
       ],
     });
   };
@@ -795,8 +876,6 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     );
   }
 
-  mountRefMenu();
-
   searchInput?.addEventListener("input", () => {
     search = searchInput instanceof HTMLInputElement ? searchInput.value.trim().toLowerCase() : "";
     renderBody();
@@ -817,12 +896,6 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     renderBody();
   };
 
-  const setReference = (id) => {
-    refByRole[roleFilter] = id;
-    paintRefMenu();
-    renderBody();
-  };
-
   panel.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) {
@@ -840,15 +913,8 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     if (refBtn) {
       const id = refBtn.getAttribute("data-pg-matrix-ref");
       if (id) {
-        const targetRow = allRows.find((r) => r.id === id);
-        if (targetRow && roleFilter !== "all" && targetRow.role !== roleFilter) {
-          roleFilter = targetRow.role;
-          selectedLineages = [];
-          paintRole();
-          paintLineages();
-        }
-        refByRole[roleFilter] = id;
-        mountRefMenu();
+        refId = id;
+        paintRefMenu();
         renderBody();
       }
       return;
@@ -861,31 +927,84 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
           sortDir = sortDir === "asc" ? "desc" : "asc";
         } else {
           sortKey = key;
-          sortDir = key === "label" || key === "lineage" || key === "charWidth" || key === "num21353" ? "asc" : "desc";
+          sortDir =
+            key === "label" || key === "role" || key === "lineage" || key === "charWidth" || key === "num21353"
+              ? "asc"
+              : "desc";
         }
         renderBody();
       }
     }
   });
 
-  const renderInspector = (pool, refRow, simMap, activeIds) => {
+  panel.addEventListener("change", (event) => {
+    const input = event.target instanceof HTMLInputElement ? event.target : null;
+    if (!input) {
+      return;
+    }
+    const factorId = input.getAttribute("data-pg-factor");
+    if (factorId && Object.hasOwn(scoringFactors, factorId)) {
+      scoringFactors[factorId] = input.checked;
+      renderBody();
+    }
+  });
+
+  const renderTrio = () => {
+    if (!trioHost) {
+      return;
+    }
+    const activeSans = allRows.find((r) => r.id === tuner.state.sans);
+    const activeSerif = allRows.find((r) => r.id === tuner.state.serif);
+    const activeMono = allRows.find((r) => r.id === tuner.state.mono);
+    if (!activeSans || !activeSerif || !activeMono) {
+      trioHost.innerHTML = "";
+      return;
+    }
+    const ss = computePairingScore(activeSans, activeSerif, scoringFactors);
+    const sm = computePairingScore(activeSans, activeMono, scoringFactors);
+    const rm = computePairingScore(activeSerif, activeMono, scoringFactors);
+    const avg = Math.round((ss.score + sm.score + rm.score) / 3);
+    const tone = avg >= 85 ? "info" : avg >= 70 ? "" : "warning";
+    const tips = [rm.tip, sm.tip, ss.tip].filter(Boolean);
+    const monoStyle = `font-family:${esc(activeMono.stack)};font-stretch:${esc(activeMono.option.stretch || "100%")};font-variation-settings:${esc(activeMono.option.variation || "normal")};font-feature-settings:var(--font-mono-features, normal)`;
+    trioHost.innerHTML =
+      `<div class="pg-harmony-trio pg-harmony-trio-inline">` +
+      `  <div class="pg-harmony-trio-meta">` +
+      `    <div class="pg-harmony-trio-head">` +
+      `      <span class="pg-group-title">Active Trio Harmony</span>` +
+      `      <span class="file-header-badge file-header-badge-compact"${tone ? ` data-tone="${tone}"` : ""}>${avg}% overall</span>` +
+      `    </div>` +
+      `    <div class="pg-muted-note">${esc(activeSans.label)} + ${esc(activeSerif.label)} + ${esc(activeMono.label)}</div>` +
+      `    <div class="pg-harmony-pairs">` +
+      `      <span class="file-header-badge file-header-badge-compact">Sans↔Serif ${ss.score}%</span>` +
+      `      <span class="file-header-badge file-header-badge-compact">Sans↔Mono ${sm.score}%</span>` +
+      `      <span class="file-header-badge file-header-badge-compact">Serif↔Mono ${rm.score}%</span>` +
+      `      <span class="file-header-badge file-header-badge-compact">Slant ${fmtSlant(activeSans)} / ${fmtSlant(activeSerif)} (Δ${ss.slantDelta.toFixed(1)}°)</span>` +
+      `    </div>` +
+      (tips.length > 0 ? `<div class="pg-muted-note">${esc(tips[0])}</div>` : "") +
+      `  </div>` +
+      `  <div class="pg-harmony-trio-specimen">` +
+      `    <div class="pg-harmony-spec-h3" style="font-family:${esc(activeSans.stack)}">H3 Sans · <em style="font-family:${esc(activeSerif.stack)};font-weight:400">H2 Italic Serif (${fmtSlant(activeSerif)})</em> · <em>H4 Italic Sans (${fmtSlant(activeSans)})</em></div>` +
+      `    <div class="pg-harmony-spec-prose" style="font-family:${esc(activeSerif.stack)}">Prose sets <em>agceos</em> beside inline <code style="${monoStyle}">resolve_fontset(id)</code> and <code style="${monoStyle}">0O1lI =&gt; 21,353</code>.</div>` +
+      `    <div class="pg-harmony-spec-code" style="${monoStyle}">const harmony = scoreGlyphGeometry("aegco", sans, serif, mono);</div>` +
+      `  </div>` +
+      `</div>`;
+  };
+
+  const renderInspector = (refRow, activeIds) => {
     if (!inspectorHost) {
       return;
     }
     if (!refRow) {
-      inspectorHost.innerHTML = `<div class="notice">No fonts match the current filters.</div>`;
+      inspectorHost.innerHTML = `<div class="notice">Select a reference font to inspect its measured profile.</div>`;
       return;
     }
-    const neighbors = pool
-      .filter((r) => r.id !== refRow.id)
-      .map((r) => ({ row: r, sim: simMap.get(r.id) ?? 0 }))
-      .sort((a, b) => b.sim - a.sim)
-      .slice(0, 6);
-
+    const rolePool = allRows.filter((r) => r.role === refRow.role);
     const barDims = [
       { key: "charWidth", label: "Set Width", fmt: (v) => `${v.toFixed(3)}em` },
       { key: "xHeight", label: "x-Height", fmt: (v) => v.toFixed(3) },
       { key: "color", label: "Page Color", fmt: (v) => v.toFixed(3) },
+      { key: "italicAngle", label: "Italic Slant", fmt: (v) => (v > 0 ? `${v.toFixed(1)}°` : "faux") },
       { key: "num21353", label: 'tnum "21,353"', fmt: (v) => `${v.toFixed(2)}em` },
       { key: "contrast", label: "Contrast", fmt: (v) => `${v.toFixed(1)}/5` },
       { key: "warmth", label: "Warmth", fmt: (v) => `${v.toFixed(1)}/5` },
@@ -894,7 +1013,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     ];
     const barsHtml = barDims
       .map((d) => {
-        const vals = pool.map((r) => Number(r[d.key]));
+        const vals = rolePool.map((r) => Number(r[d.key]));
         const lo = Math.min(...vals);
         const hi = Math.max(...vals);
         const pct = Math.max(6, Math.min(100, Math.round(((Number(refRow[d.key]) - lo) / Math.max(hi - lo, 1e-6)) * 100)));
@@ -914,33 +1033,13 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
         ? `<span class="file-header-badge file-header-badge-compact" data-tone="warning">uneven tnum</span>`
         : `<span class="file-header-badge file-header-badge-compact" data-tone="info">clean tnum</span>`;
 
-    const neighborsHtml = neighbors
-      .map(({ row, sim }) => {
-        const deltas = describeDeltas(row, refRow);
-        const isAct = activeIds.has(row.id);
-        return (
-          `<div class="pg-sim-neighbor">` +
-          `  <div class="pg-sim-neighbor-main">` +
-          `    <button type="button" class="pg-sim-neighbor-name" data-pg-matrix-ref="${esc(row.id)}">${esc(row.label)}</button>` +
-          `    <span class="file-header-badge file-header-badge-compact" data-tone="info">${sim}%</span>` +
-          `    <span class="pg-muted-note">${esc(row.lineage)}</span>` +
-          `  </div>` +
-          `  <div class="pg-sim-neighbor-sub">` +
-          `    <span class="pg-muted-note">${esc(deltas.join(" · ") || "very close across all dimensions")}</span>` +
-          `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-use="${esc(row.id)}">${isAct ? "Active" : "Use"}</button>` +
-          `  </div>` +
-          `</div>`
-        );
-      })
-      .join("");
-
     inspectorHost.innerHTML =
       `<div class="pg-card-head">` +
       `  <div>` +
-      `    <h3 class="pg-card-title">${esc(refRow.label)}</h3>` +
+      `    <h3 class="pg-card-title">${esc(refRow.label)} <span class="file-header-badge file-header-badge-compact">${roleTag[refRow.role]}</span></h3>` +
       `    <div class="pg-muted-note">${esc(refRow.lineage)} · ${esc(refRow.foundry)}</div>` +
       `  </div>` +
-      `  <button type="button" class="btn" data-pg-matrix-use="${esc(refRow.id)}">${activeIds.has(refRow.id) ? "Active" : "Use Font"}</button>` +
+      `  <button type="button" class="btn" data-pg-matrix-use="${esc(refRow.id)}">${activeIds.has(refRow.id) ? "Active" : "Apply"}</button>` +
       `</div>` +
       `<div class="pg-widget-row" style="margin-bottom:8px">` +
       `  <span class="file-header-badge file-header-badge-compact">${refRow.vf ? `VF ${refRow.wMin}–${refRow.wMax}` : `fixed ${refRow.wMin}–${refRow.wMax}`}</span>` +
@@ -953,164 +1052,111 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       `<div class="pg-anatomy-strip">` +
       `  <span class="file-header-badge file-header-badge-compact">a: ${refRow.aStory}-story</span>` +
       `  <span class="file-header-badge file-header-badge-compact">g: ${refRow.gStory}-story</span>` +
+      `  <span class="file-header-badge file-header-badge-compact">slant ${fmtSlant(refRow)}</span>` +
       `  <span class="file-header-badge file-header-badge-compact">e-eye ${(refRow.eEyeY ?? 0.59).toFixed(2)} (${(refRow.eEyeRatio ?? 0.28).toFixed(2)})</span>` +
       `  <span class="file-header-badge file-header-badge-compact">c-open ${(refRow.cAperture ?? 0.42).toFixed(2)}</span>` +
       `  <span class="file-header-badge file-header-badge-compact">o-sq ${(refRow.oSquareness ?? 0.81).toFixed(3)}</span>` +
       `</div>` +
       `<div class="pg-sim-bars">${barsHtml}</div>` +
-      `<h4 class="pg-group-title" style="margin:12px 0 6px">Closest Same-Role Neighbors (glyph geometry + metrics)</h4>` +
-      `<div class="pg-sim-neighbors">${neighborsHtml}</div>`;
+      `<p class="pg-muted-note" style="margin:10px 0 0">${esc(refRow.note)}</p>`;
   };
 
-  const renderHarmony = (refRow, activeIds) => {
-    if (!harmonyHost) {
-      return;
+  const renderPairedSpecimen = (refRow, row) => {
+    const cStretch = row.option.stretch || "100%";
+    const cFvs = row.option.variation || "normal";
+    const cFeats =
+      row.id === tuner.state.mono
+        ? "var(--font-mono-features, normal)"
+        : row.option.feature_settings || "normal";
+    if (!refRow || row.role === refRow.role) {
+      const style =
+        row.role === "mono"
+          ? `font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}`
+          : `font-family:${esc(row.stack)}`;
+      return (
+        `<div class="pg-mx-specimen" style="${style}">Hamburgefonstiv · <em>italic (${fmtSlant(row)})</em> · 21,353 · Il1| O0</div>`
+      );
     }
-    const activeSans = allRows.find((r) => r.id === tuner.state.sans);
-    const activeSerif = allRows.find((r) => r.id === tuner.state.serif);
-    const activeMono = allRows.find((r) => r.id === tuner.state.mono);
-
-    let trioHtml = "";
-    if (activeSans && activeSerif && activeMono) {
-      const ss = computePairingScore(activeSans, activeSerif);
-      const sm = computePairingScore(activeSans, activeMono);
-      const rm = computePairingScore(activeSerif, activeMono);
-      const avg = Math.round((ss.score + sm.score + rm.score) / 3);
-      const tone = avg >= 85 ? "info" : avg >= 72 ? "" : "warning";
-      const tips = [rm.tip, sm.tip, ss.tip].filter(Boolean);
-      const monoStyle = `font-family:${esc(activeMono.stack)};font-stretch:${esc(activeMono.option.stretch || "100%")};font-variation-settings:${esc(activeMono.option.variation || "normal")};font-feature-settings:var(--font-mono-features, normal)`;
-      trioHtml =
-        `<div class="pg-harmony-trio">` +
-        `  <div class="pg-harmony-trio-meta">` +
-        `    <div class="pg-harmony-trio-head">` +
-        `      <span class="pg-group-title">Active Trio Harmony</span>` +
-        `      <span class="file-header-badge file-header-badge-compact"${tone ? ` data-tone="${tone}"` : ""}>${avg}% overall</span>` +
-        `    </div>` +
-        `    <div class="pg-muted-note">${esc(activeSans.label)} + ${esc(activeSerif.label)} + ${esc(activeMono.label)}</div>` +
-        `    <div class="pg-harmony-pairs">` +
-        `      <span class="file-header-badge file-header-badge-compact">Sans↔Serif ${ss.score}%</span>` +
-        `      <span class="file-header-badge file-header-badge-compact">Sans↔Mono ${sm.score}%</span>` +
-        `      <span class="file-header-badge file-header-badge-compact">Serif↔Mono ${rm.score}%</span>` +
-        `    </div>` +
-        (tips.length > 0 ? `<div class="pg-muted-note">${esc(tips[0])}</div>` : "") +
-        `  </div>` +
-        `  <div class="pg-harmony-trio-specimen">` +
-        `    <div class="pg-harmony-spec-h3" style="font-family:${esc(activeSans.stack)}">Heading 3 — Rhythm, Aperture &amp; e-Eye Harmony</div>` +
-        `    <div class="pg-harmony-spec-prose" style="font-family:${esc(activeSerif.stack)}">Prose sets <em>agceos</em> beside inline <code style="${monoStyle}">resolve_fontset(id)</code> and <code style="${monoStyle}">0O1lI =&gt; 21,353</code>.</div>` +
-        `    <div class="pg-harmony-spec-code" style="${monoStyle}">const harmony = scoreGlyphGeometry("aegco", sans, serif, mono);</div>` +
-        `  </div>` +
-        `</div>`;
+    const rStretch = refRow.option.stretch || "100%";
+    const rFvs = refRow.option.variation || "normal";
+    const rFeats =
+      refRow.id === tuner.state.mono
+        ? "var(--font-mono-features, normal)"
+        : refRow.option.feature_settings || "normal";
+    if (refRow.role === "serif" && row.role === "mono") {
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(refRow.stack)}">agceos prose </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code></div>`;
     }
-
-    if (!refRow) {
-      harmonyHost.innerHTML = trioHtml;
-      return;
+    if (refRow.role === "mono" && row.role === "serif") {
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(row.stack)}">agceos <em>italic H2</em> </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code></div>`;
     }
-
-    const roleTitles = { sans: "UI Sans", serif: "Document Serif", mono: "Monospace" };
-    const otherRoles = ["sans", "serif", "mono"].filter((r) => r !== refRow.role);
-
-    const colsHtml = otherRoles
-      .map((targetRole) => {
-        const candidates = allRows
-          .filter((r) => {
-            if (r.role !== targetRole) return false;
-            if (onlyVF && !r.vf) return false;
-            if (onlyOpsz && !r.hasOpsz) return false;
-            if (onlyLight && !r.hasLight) return false;
-            if (onlyItalic && !r.hasItalic) return false;
-            if (onlyCalm && r.personality > 2.6) return false;
-            if (targetRole !== "serif" && onlyCleanTnum && !r.cleanTnum && !(r.option.overrides?.length > 0)) {
-              return false;
-            }
-            if (targetRole !== "serif" && onlyZeroBold && !r.zeroBoldShift) return false;
-            return true;
-          })
-          .map((r) => ({ row: r, ...computePairingScore(refRow, r) }))
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 8);
-
-        for (const c of candidates) {
-          void tuner.loadOptionFont(c.row.option);
-        }
-
-        const itemsHtml =
-          candidates.length === 0
-            ? `<div class="notice">No ${roleTitles[targetRole]} fonts match the active filters.</div>`
-            : candidates
-                .map(({ row, score, reasons, tip }) => {
-                  const isAct = activeIds.has(row.id);
-                  const cStretch = row.option.stretch || "100%";
-                  const cFvs = row.option.variation || "normal";
-                  const cFeats =
-                    row.id === tuner.state.mono
-                      ? "var(--font-mono-features, normal)"
-                      : row.option.feature_settings || "normal";
-                  const rStretch = refRow.option.stretch || "100%";
-                  const rFvs = refRow.option.variation || "normal";
-                  const rFeats =
-                    refRow.id === tuner.state.mono
-                      ? "var(--font-mono-features, normal)"
-                      : refRow.option.feature_settings || "normal";
-                  let specimenHtml = "";
-                  if (refRow.role === "serif" && row.role === "mono") {
-                    specimenHtml = `<span style="font-family:${esc(refRow.stack)}">agceos prose </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code>`;
-                  } else if (refRow.role === "mono" && row.role === "serif") {
-                    specimenHtml = `<span style="font-family:${esc(row.stack)}">agceos <em>italic H2</em> </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code>`;
-                  } else if (refRow.role === "sans" && row.role === "mono") {
-                    specimenHtml = `<span style="font-family:${esc(refRow.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code>`;
-                  } else if (refRow.role === "mono" && row.role === "sans") {
-                    specimenHtml = `<span style="font-family:${esc(row.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code>`;
-                  } else {
-                    const sansR = refRow.role === "sans" ? refRow : row;
-                    const serifR = refRow.role === "serif" ? refRow : row;
-                    specimenHtml = `<span style="font-family:${esc(sansR.stack)};font-weight:var(--weight-medium)">H3 Sans · </span><span style="font-family:${esc(serifR.stack)}">agceos prose · <em>italic H2 slant</em></span>`;
-                  }
-                  const fauxBadge =
-                    row.role === "serif" && !row.hasItalic
-                      ? `<span class="file-header-badge file-header-badge-compact" data-tone="warning">faux italic</span>`
-                      : "";
-                  return (
-                    `<div class="pg-harmony-item" data-active="${isAct}">` +
-                    `  <div class="pg-harmony-item-top">` +
-                    `    <div class="pg-harmony-item-left">` +
-                    `      <button type="button" class="pg-sim-neighbor-name" data-pg-matrix-ref="${esc(row.id)}">${esc(row.label)}</button>` +
-                    `      <span class="file-header-badge file-header-badge-compact" data-tone="info">${score}%</span>` +
-                    `      <span class="file-header-badge file-header-badge-compact">${row.vf ? `VF ${row.wMin}–${row.wMax}` : `fix ${row.wMin}–${row.wMax}`}</span>` +
-                    fauxBadge +
-                    `    </div>` +
-                    `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-use="${esc(row.id)}">${isAct ? "Active" : "Apply"}</button>` +
-                    `  </div>` +
-                    `  <div class="pg-harmony-item-specimen">${specimenHtml}</div>` +
-                    `  <div class="pg-muted-note">${esc(reasons.join(" · ") || "balanced geometry")}${tip ? ` · ${esc(tip)}` : ""}</div>` +
-                    `</div>`
-                  );
-                })
-                .join("");
-
-        return (
-          `<div class="pg-harmony-col">` +
-          `  <h4 class="pg-group-title">Best-Fitting ${roleTitles[targetRole]} for ${esc(refRow.label)}</h4>` +
-          itemsHtml +
-          `</div>`
-        );
-      })
-      .join("");
-
-    harmonyHost.innerHTML =
-      `<div class="pg-card-head">` +
-      `  <h3 class="pg-card-title">Cross-Role Typographic Harmony &amp; Pairing Finder</h3>` +
-      `  <span class="pg-muted-note">Respects Matrix filters (VF, True Italic, Calm, opsz) · Moderate VF bias · Penalizes faux italics &amp; excessive quirkiness</span>` +
-      `</div>` +
-      trioHtml +
-      `<div class="pg-harmony-cols">${colsHtml}</div>`;
+    if (refRow.role === "sans" && row.role === "mono") {
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(refRow.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code></div>`;
+    }
+    if (refRow.role === "mono" && row.role === "sans") {
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(row.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code></div>`;
+    }
+    const sansR = refRow.role === "sans" ? refRow : row;
+    const serifR = refRow.role === "serif" ? refRow : row;
+    return (
+      `<div class="pg-mx-specimen"><span style="font-family:${esc(sansR.stack)};font-weight:var(--weight-medium)">H3 Sans · </span><span style="font-family:${esc(serifR.stack)}">The quick agceos prose</span></div>` +
+      `<div class="pg-harmony-item-slant">` +
+      `  <em style="font-family:${esc(serifR.stack)}">H2 Serif (${fmtSlant(serifR)})</em>` +
+      `  <span class="pg-muted-note">·</span>` +
+      `  <em style="font-family:${esc(sansR.stack)}">H4 Sans (${fmtSlant(sansR)})</em>` +
+      `</div>`
+    );
   };
 
   const renderBody = () => {
     const pool = getRolePool();
-    const refRow = getRefRow(pool);
-    const simMap = computeSimilarityMap(pool, refRow);
+    const refRow = getRefRow();
     const activeIds = new Set([tuner.state.sans, tuner.state.serif, tuner.state.mono]);
+    if (refRow) {
+      void tuner.loadOptionFont(refRow.option);
+    }
+
+    // Unified match map for every font against refRow:
+    // - Same role -> design-space similarity (governed by checked scoringFactors)
+    // - Different role -> holistic cross-role pairing harmony (governed by checked scoringFactors)
+    const sameRolePool = refRow ? allRows.filter((r) => r.role === refRow.role) : [];
+    const sameRoleSimMap = refRow
+      ? computeSimilarityMap(sameRolePool, refRow, scoringFactors)
+      : new Map();
+    const matchInfoMap = new Map();
+    const matchScoreMap = new Map();
+    for (const r of allRows) {
+      if (!refRow) {
+        matchInfoMap.set(r.id, { score: 0, note: "", breakdownHtml: "" });
+        matchScoreMap.set(r.id, 0);
+      } else if (r.id === refRow.id) {
+        matchInfoMap.set(r.id, { score: 100, note: "Reference font", breakdownHtml: "" });
+        matchScoreMap.set(r.id, 100);
+      } else if (r.role === refRow.role) {
+        const sim = sameRoleSimMap.get(r.id) ?? 0;
+        const deltas = describeDeltas(r, refRow);
+        matchInfoMap.set(r.id, {
+          score: sim,
+          note: deltas.join(" · ") || "close same-role neighbor",
+          breakdownHtml: "",
+        });
+        matchScoreMap.set(r.id, sim);
+      } else {
+        const paired = computePairingScore(refRow, r, scoringFactors);
+        const parts = [
+          scoringFactors.proportions ? `Prop ${paired.breakdown.proportions}` : "",
+          scoringFactors.anatomy ? `Anat ${paired.breakdown.anatomy}` : "",
+          scoringFactors.slant ? `Slant ${paired.breakdown.slant} (Δ${paired.slantDelta.toFixed(1)}°)` : "",
+          scoringFactors.colorWidth ? `Ink ${paired.breakdown.colorWidth}` : "",
+          scoringFactors.toneLineage ? `Tone ${paired.breakdown.toneLineage}` : "",
+        ].filter(Boolean);
+        matchInfoMap.set(r.id, {
+          score: paired.score,
+          note: `${paired.reasons.join(" · ") || "balanced geometry"}${paired.tip ? ` · ${paired.tip}` : ""}`,
+          breakdownHtml: parts.join(" · "),
+        });
+        matchScoreMap.set(r.id, paired.score);
+      }
+    }
 
     const filtered = pool.filter((r) => {
       if (selectedLineages.length > 0 && !selectedLineages.includes(r.lineage)) return false;
@@ -1119,10 +1165,12 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       if (onlyLight && !r.hasLight) return false;
       if (onlyItalic && !r.hasItalic) return false;
       if (onlyCalm && r.personality > 2.6) return false;
-      if (onlyCleanTnum && !r.cleanTnum && !(r.option.overrides?.length > 0)) return false;
-      if (onlyZeroBold && !r.zeroBoldShift) return false;
+      if (onlyCleanTnum && r.role !== "serif" && !r.cleanTnum && !(r.option.overrides?.length > 0)) {
+        return false;
+      }
+      if (onlyZeroBold && r.role !== "serif" && !r.zeroBoldShift) return false;
       if (search) {
-        const hay = `${r.label} ${r.lineage} ${r.foundry} ${r.note}`.toLowerCase();
+        const hay = `${r.label} ${r.role} ${r.lineage} ${r.foundry} ${r.note}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
@@ -1134,31 +1182,19 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       lineages.map((l, i) => [l, palette[i % palette.length]]),
     );
 
-    if (legendHost) {
-      legendHost.innerHTML = lineages
-        .map(
-          (l) =>
-            `<span class="pg-legend-item"><span class="pg-legend-dot" style="background:${lineageColors.get(l)}"></span>${esc(l)}</span>`,
-        )
-        .join("");
-    }
-    if (plotHost) {
-      plotHost.innerHTML =
-        filtered.length > 0
-          ? renderScatterSvg(filtered, refRow, activeIds, simMap, xAxis, yAxis, lineageColors, esc)
-          : `<div class="notice">No fonts match the active filters.</div>`;
-    }
+    renderTrio();
 
-    renderInspector(pool, refRow, simMap, activeIds);
-    renderHarmony(refRow, activeIds);
-
-    if (countBadge) {
-      countBadge.textContent = `${filtered.length} / ${pool.length}`;
+    if (tableTitleEl) {
+      const refLabel = refRow ? `${refRow.label} (${roleTag[refRow.role]})` : "All Fonts";
+      const showLabel = roleFilter === "all" ? "All Roles" : roleTag[roleFilter];
+      tableTitleEl.innerHTML =
+        `Matches for ${esc(refLabel)} — ${esc(showLabel)} ` +
+        `<span class="file-header-badge file-header-badge-compact" id="pg-mx-count">${filtered.length} / ${pool.length}</span>`;
     }
 
     const sorted = [...filtered].sort((a, b) => {
-      const av = sortKey === "sim" ? (simMap.get(a.id) ?? 0) : a[sortKey];
-      const bv = sortKey === "sim" ? (simMap.get(b.id) ?? 0) : b[sortKey];
+      const av = sortKey === "match" ? (matchScoreMap.get(a.id) ?? 0) : a[sortKey];
+      const bv = sortKey === "match" ? (matchScoreMap.get(b.id) ?? 0) : b[sortKey];
       let cmp = 0;
       if (typeof av === "string" || typeof bv === "string") {
         cmp = String(av).localeCompare(String(bv));
@@ -1169,21 +1205,23 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     });
 
     if (liveSpecimens) {
-      for (const r of sorted) {
+      for (const r of sorted.slice(0, 24)) {
         void tuner.loadOptionFont(r.option);
       }
     }
 
     const cols = [
-      ["label", "Font"],
-      ["sim", "Match"],
+      ["label", "Font & Preview"],
+      ["role", "Role"],
+      ["match", "Match"],
       ["lineage", "Lineage"],
       ["wMin", "Weights"],
       ["charWidth", "Width"],
       ["xHeight", "x-H"],
       ["color", "Color"],
+      ["italicAngle", "Slant"],
       ["num21353", 'tnum "21k"'],
-      ["cleanTnum", "Numerals & Flags"],
+      ["cleanTnum", "Flags"],
       ["clarity", "I/l/1"],
       ["contrast", "Ctr"],
       ["warmth", "Wrm"],
@@ -1195,7 +1233,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       cols
         .map(([key, label]) => {
           const arrow = sortKey === key ? (sortDir === "asc" ? " ↑" : " ↓") : "";
-          const numCls = ["sim", "charWidth", "xHeight", "color", "num21353", "clarity", "contrast", "warmth", "personality"].includes(key)
+          const numCls = ["match", "charWidth", "xHeight", "color", "italicAngle", "num21353", "clarity", "contrast", "warmth", "personality"].includes(key)
             ? ' class="num"'
             : "";
           return `<th${numCls}><button type="button" class="pg-sort-btn" data-pg-sort="${key}">${esc(label)}${arrow}</button></th>`;
@@ -1207,7 +1245,7 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       `<tbody>` +
       sorted
         .map((r) => {
-          const sim = simMap.get(r.id) ?? 0;
+          const info = matchInfoMap.get(r.id) || { score: 0, note: "", breakdownHtml: "" };
           const isAct = activeIds.has(r.id);
           const isRef = refRow && r.id === refRow.id;
           const flags = [];
@@ -1224,26 +1262,26 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
           if (!r.hasLight) {
             flags.push(`<span class="file-header-badge file-header-badge-compact">≥${r.wMin}</span>`);
           }
-          const specimenFeatures =
-            r.role === "mono"
-              ? `;font-feature-settings:${esc(
-                  r.id === tuner.state.mono
-                    ? "var(--font-mono-features, normal)"
-                    : r.option.feature_settings || "normal",
-                )}`
-              : "";
-          const specimen = liveSpecimens
-            ? `<div class="pg-mx-specimen" style="font-family:${esc(r.stack)}${specimenFeatures}">Hamburgefonstiv · 21,353 · 14.8% · Il1| O0</div>`
+          const specimen = liveSpecimens ? renderPairedSpecimen(refRow, r) : "";
+          const breakdownLine = info.breakdownHtml
+            ? `<div class="pg-harmony-breakdown">${esc(info.breakdownHtml)}</div>`
             : "";
+          const noteLine = info.note
+            ? `<div class="pg-muted-note pg-mx-match-note">${esc(info.note)}</div>`
+            : "";
+          const scoreTone =
+            info.score >= 86 ? ' data-tone="info"' : info.score < 68 ? ' data-tone="warning"' : "";
           return (
             `<tr class="${isRef ? "pg-mx-row-ref" : ""}${isAct ? " pg-mx-row-active" : ""}">` +
-            `  <td><div class="pg-mx-name">${esc(r.label)}</div><div class="pg-muted-note">${esc(r.foundry)}</div>${specimen}</td>` +
-            `  <td class="num"><strong>${sim}%</strong></td>` +
+            `  <td class="pg-mx-font-cell"><div class="pg-mx-name">${esc(r.label)} <span class="pg-muted-note" style="font-weight:400">· ${esc(r.foundry)}</span></div>${specimen}${breakdownLine}${noteLine}</td>` +
+            `  <td><span class="file-header-badge file-header-badge-compact">${roleTag[r.role]}</span></td>` +
+            `  <td class="num"><span class="file-header-badge file-header-badge-compact"${scoreTone}>${info.score}%</span></td>` +
             `  <td><span class="pg-legend-dot" style="background:${lineageColors.get(r.lineage) || "var(--link)"}"></span> ${esc(r.lineage)}</td>` +
             `  <td>${r.vf ? `VF ${r.wMin}–${r.wMax}` : `fix ${r.wMin}–${r.wMax}`}</td>` +
             `  <td class="num">${r.charWidth.toFixed(3)}</td>` +
             `  <td class="num">${r.xHeight.toFixed(3)}</td>` +
             `  <td class="num">${r.color.toFixed(3)}</td>` +
+            `  <td class="num">${r.hasItalic && r.italicAngle > 0 ? `${r.italicAngle.toFixed(1)}°` : "faux"}</td>` +
             `  <td class="num">${r.num21353.toFixed(2)}em</td>` +
             `  <td><div class="pg-mx-flags">${flags.join("")}</div></td>` +
             `  <td class="num">${r.clarity}</td>` +
@@ -1251,8 +1289,8 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
             `  <td class="num">${r.warmth.toFixed(1)}</td>` +
             `  <td class="num">${r.personality.toFixed(1)}</td>` +
             `  <td class="pg-mx-actions">` +
-            `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-use="${esc(r.id)}">${isAct ? "Active" : "Use"}</button>` +
-            `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-ref="${esc(r.id)}">${isRef ? "Ref" : "Sim"}</button>` +
+            `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-use="${esc(r.id)}">${isAct ? "Active" : "Apply"}</button>` +
+            `    <button type="button" class="btn pg-mx-mini-btn" data-pg-matrix-ref="${esc(r.id)}">${isRef ? "Ref" : "Compare"}</button>` +
             `  </td>` +
             `</tr>`
           );
@@ -1261,8 +1299,32 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       `</tbody>`;
 
     if (tableHost) {
-      tableHost.innerHTML = `<table class="data-table pg-matrix-table">${thead}${tbody}</table>`;
+      tableHost.innerHTML =
+        sorted.length > 0
+          ? `<table class="data-table pg-matrix-table">${thead}${tbody}</table>`
+          : `<div class="notice">No fonts match the active filters.</div>`;
     }
+
+    if (legendHost) {
+      legendHost.innerHTML = lineages
+        .map(
+          (l) =>
+            `<span class="pg-legend-item"><span class="pg-legend-dot" style="background:${lineageColors.get(l)}"></span>${esc(l)}</span>`,
+        )
+        .join("");
+    }
+    if (plotHost) {
+      const plotRows =
+        refRow && !filtered.some((r) => r.id === refRow.id)
+          ? [refRow, ...filtered]
+          : filtered;
+      plotHost.innerHTML =
+        plotRows.length > 0
+          ? renderScatterSvg(plotRows, refRow, activeIds, matchScoreMap, xAxis, yAxis, lineageColors, esc)
+          : `<div class="notice">No fonts match the active filters.</div>`;
+    }
+
+    renderInspector(refRow, activeIds);
   };
 
   window.addEventListener("playground:state", () => {
