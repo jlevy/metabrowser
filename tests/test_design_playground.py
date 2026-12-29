@@ -341,7 +341,7 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                 elif builtin_id == "noto":
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
                 elif builtin_id == "public":
-                    assert round_tripped.roles.serif.family == "Charis SIL"
+                    assert round_tripped.roles.serif.family == "Noto Serif"
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
                     assert ov.family == "Noto Sans"
@@ -349,6 +349,7 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert ov.size_adjust == "101.3%"
                     assert round_tripped.roles.mono.feature_settings is None
                 elif builtin_id == "hanken":
+                    assert round_tripped.roles.serif.family == "Charis SIL"
                     assert round_tripped.roles.mono.feature_settings is None
 
             # Invalid fontset schema returns 422 with structured error list.
