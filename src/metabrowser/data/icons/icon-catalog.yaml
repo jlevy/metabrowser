@@ -382,7 +382,7 @@ icon_catalog:
     table: git-and-github-objects
     source: Plugin
     loading_tier: on-demand
-    meaning: A merged pull request
+    meaning: A merged pull request (merge glyph with upper-right completion check)
     defined_in:
     - builtin_plugins/github/pull-state.js
     ink: '`--github-pull-merged`'
@@ -390,8 +390,9 @@ icon_catalog:
     usages:
     - git-and-github-objects
     upstream:
-      family: lucide
-      id: git-merge
+      family: bespoke
+      id: git-merge-check
+      label: Lucide git-merge with upper-right check
     view_box: 0 0 24 24
     render_mode: stroke
     stroke_width: 2.0
@@ -400,6 +401,9 @@ icon_catalog:
       y: 3.0
       width: 18.0
       height: 18.0
+    optical_notes: >-
+      Lucide git-merge plus a 45-degree completion check in [15..21, 4.5..8.5], mirroring
+      gitPullRequestClosed’s upper-right x and circleCheck’s completion mark (Principle 10).
   - id: gitPullRequestClosed
     table: git-and-github-objects
     source: Plugin

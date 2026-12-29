@@ -15,26 +15,96 @@ scrollbars, and widgets live against real repository docs, diffs, and overviews,
 
 ## Principles
 
-1. **The selected item is primary.** Navigation and controls stay compact so a file’s
-   contents or a folder’s Overview receives most of the viewport.
+Each principle states a reusable rule first, followed by concrete examples from the
+interface and the check that holds it where one exists.
+
+1. **The selected item is primary.** Navigation and surrounding chrome stay compact so
+   the active document, diff, pull request, or folder overview receives most of the
+   viewport.
+   - *Examples:* Sidebar rows cap to two lines with compact metadata; view headers keep
+     status, counts, and actions in thin rows so prose and diffs start above the fold.
 2. **Color has one meaning.** Status, file type, chart threshold, and selection colors
-   come from tokens instead of local literals.
-3. **Text remains selectable.** Use real text and DOM structure for labels and data in
-   the browser shell, and opt every informational view into selection in the native
-   macOS app; reserve canvas for charts.
+   come from semantic OKLCH tokens rather than ad-hoc literals.
+   - *Examples:* Pull-request purple (`--github-pull-merged`), freshness amber
+     (`--file-age-live`), and destructive red (`--status-error-text`) never swap roles
+     across plugins; `tests/test_design_vocabulary.py` rejects raw hex, `rgb()`, and
+     `hsl()` literals.
+3. **Text remains selectable.** Render labels and data as real DOM text, and opt every
+   informational view into selection in the native macOS app; reserve canvas for charts.
+   - *Examples:* Commit SHAs, branch names, file paths, metadata chips, and table cells
+     stay copyable DOM nodes rather than painted bitmaps.
 4. **Large content degrades gracefully.** Truncation, lazy mounting, virtualization, and
-   background indexing must remain visible to the user.
-   Size limits are claims about cost and must be measured, not assumed; see
-   [rendering large content](arch-large-content-rendering.md) for the cost model, the
-   strategy ladder, and the current limits.
-5. **Light and dark themes share semantics.** Theme overrides may change contrast and
-   lightness, not the meaning of a token.
+   background indexing remain honest and visible to the reader, and every size bound is
+   backed by a measurement.
+   - *Examples:* Windowed lists (`mb.objects.mountList`) keep mounted DOM rows bounded
+     while scrolling long histories; raw huge-file partial-content notices state the
+     exact loaded range. See [rendering large content](arch-large-content-rendering.md)
+     for the cost model, strategy ladder, and measured limits.
+5. **Light and dark themes share semantics.** Theme overrides adjust lightness and
+   chroma for contrast against the theme’s background, never the meaning or hue of a
+   token.
+   - *Examples:* Every chromatic token defined in both themes keeps the same OKLCH hue
+     while meeting AA contrast (`tests/test_design_vocabulary.py`).
 6. **Everything is effortlessly fast.** Speed is a product requirement, not an
-   optimization to get to later, and a visible loading state is a failure to plan rather
-   than a neutral way to spend time.
-   Prefetch whatever the reader is plausibly about to ask for (the subfolders in view,
-   or the next surface of the selected file) unless the cost is real and known.
-   Where waiting is unavoidable, [Motion](#motion) governs what may appear and when.
+   afterthought, and a visible loading state is a failure to plan rather than a neutral
+   way to spend time.
+   - *Examples:* Prefetch subfolders in view and the next surface of the selected item
+     when cost is bounded; stage asynchronous replacements off-screen and swap
+     atomically while keeping prior useful content visible.
+     Where waiting is unavoidable, [Motion](#motion) governs what may appear and when.
+7. **Never make the user click for the obvious.** When the reader’s intent is already
+   clear, fetch and update automatically in place rather than gating progress behind a
+   manual button; reserve explicit actions for real resource bounds, explicit user pins
+   or pauses, and error recovery.
+   - *Examples:* Live views update in place while preserving scroll position
+     ([Automatic Live Updates](#automatic-live-updates)); scrolling toward the end of a
+     list, feed, table, or dropdown automatically loads the next page instead of showing
+     a `"Show more"` or `"Load more"` button; only huge raw-file partial-content safety
+     caps (`.metabrowser-load-more`), user-pinned comparisons, and failed-fetch `Retry`
+     controls ask for a click.
+   - *Enforced by:* `test_live_updates_follow_automatically_by_construction` in
+     `tests/test_design_vocabulary.py`.
+8. **States are shapes, never status prose.** Communicate transient waiting and
+   background refreshing through silence inside the quiet period, breathing
+   placeholders, breathing existing factual content, or a single delayed neutral
+   spinner—never by writing status sentences onto the page.
+   - *Examples:* Missing panels reserve space with
+     `createLoadingProgress("missing", ...)` placeholders; refreshing `/pulls`,
+     `/issues`, `/pull/<N>`, or `/issue/<N>` breathes the existing `"Updated 3 min ago"`
+     age or mounts a delayed neutral spinner instead of painting `"Refreshing…"`,
+     `"Fetching…"`, `"Checking…"`, or bare `"Scanning…"`; visible words beside a spinner
+     are reserved strictly for measured numeric progress (`"~1,200 files scanned"`,
+     `"34 of 120 checked"`).
+   - *Enforced by:* `tests/test_loading_states.py` and
+     `test_only_the_sdk_constructs_browser_progress_markup` in
+     `tests/test_design_vocabulary.py`.
+9. **Reflect the true underlying model consistently at every density.** Stay faithful to
+   how Git and GitHub actually work without hiding real objects or dumping low-level
+   plumbing into tight spaces: keep one canonical visual vocabulary across densities,
+   lead with high-signal cues at a glance, and expose every underlying object type
+   cleanly on inspection.
+   - *Examples:* Issues and pull requests carry the same comment-tally icon across
+     compact nav rows (avatar-only with no author name), overview wide rows, detail
+     headers (with constituent conversation vs.
+     review breakdown in PR tooltips), and activity rows; PR reviews surface semantic
+     verdicts (`Approved`, `Changes requested`, `Review required`) rather than inflated
+     wrapper-review counts; activity feeds lead with workflow milestones (stacks landed,
+     releases, PR merges) while linking every underlying commit, tag, and branch event
+     for inspection without data loss.
+10. **Minimize visual tiers, and make real distinctions unmistakable across more than
+    one dimension.** Keep the visual vocabulary sparse—never invent near-duplicate font
+    sizes, weights, or borders when fewer tiers are clearer—and when two elements carry
+    an essential difference in role or state, coordinate at least two quiet, intentional
+    dimensions rather than a timid single-axis tweak or color alone.
+    - *Examples:* Avoid three subtly different text sizes where two suffice, and when
+      genuine fine print sits beneath serif prose, separate it across size, typeface
+      (sans), and muted ink together; keep chooser options at identical font size and
+      weight (zero layout jitter) while signaling selection through both a surface/ink
+      change and a pre-budgeted checkmark; distinguish merged PRs from unmerged closed
+      PRs by hue, shape, and completion mark together (purple merge glyph with
+      upper-right checkmark vs.
+      red glyph with `×`, mirroring the completed issue checkmark)—ensuring legibility
+      on monochrome displays and for readers with color-vision impairments.
 
 ## Token Layers
 
@@ -6466,9 +6536,15 @@ its delay. A quick or passive update needs no visual node.
 
 Shell and plugin scripts use the shared helpers to build the loading chrome.
 Views own the status slot and the amount of space it reserves.
+**Never write progressive status sentences (`"Loading…"`, `"Refreshing…"`,
+`"Fetching…"`, `"Checking…"`, `"Reading…"`, `"Listing…"`, `"Searching…"`, `"Opening…"`,
+`"Grouping…"`, or bare `"Scanning…"`) into visible DOM copy.**
 `test_only_the_sdk_constructs_browser_progress_markup` in
 `tests/test_design_vocabulary.py` keeps the shared component’s internal classes out of
-view scripts.
+view scripts, and `tests/test_loading_states.py` AST-scans shipped browser scripts and
+HTML templates to reject visible progressive status text outside non-visual accessible
+names (`aria-label`, `sr-only`, `createLoadingProgress`, `mountOperationalStatus`
+working labels, tooltips, and input placeholders).
 
 `mountOperationalStatus` uses the same mark for a working model in its scoped host.
 Paused and failed operations still show their state and remedy immediately.
@@ -6489,12 +6565,15 @@ Keep rendered content in place and usable while a refresh checks it.
 A passive check can stay quiet.
 A longer incremental load uses case 3 in its status slot, clear of the content.
 
-An age or the label of a record being rechecked can briefly **breathe** as freshness
-feedback.
-Its opacity eases down and back once every `--refreshing-text-period`, starting
-only after `--loading-state-delay`, so a refresh that lands within the quiet period
-shows nothing. A status text that breathes, such as a page’s age line or a retry notice,
-carries `aria-busy="true"` while it does.
+An **existing factual** age or the label of a record being rechecked can briefly
+**breathe** as freshness feedback—never replace it with synthetic `"Refreshing…"` text,
+and never mount a bare `.mb-refreshing-text` node outside a `.mb-refreshing-group`
+container. Its opacity eases down and back once every `--refreshing-text-period`,
+starting only after `--loading-state-delay`, so a refresh that lands within the quiet
+period shows nothing.
+A status text that breathes, such as a page’s factual age line or a retry notice,
+carries `aria-busy="true"` while it does; if no factual age exists yet, mount a delayed
+`createLoadingProgress("updating", ...)` spinner instead.
 The navigation’s Refresh shows its own spinner after a press.
 Names and titles that breathe sit in rows that stay usable links and tree items, so
 their breathing is paint alone and nothing marks them busy.
