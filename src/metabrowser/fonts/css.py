@@ -9,14 +9,31 @@ from __future__ import annotations
 from typing import Final
 
 from metabrowser.fonts.schema import (
+    FontMetricsSpec,
     FontRoleName,
     Fontset,
     FontsetManifest,
+    FontSizesSpec,
+    FontWeightsSpec,
     HeadingCaps,
     HeadingLayerSpec,
     HeadingLevelName,
     ResolvedFontFace,
 )
+
+# Bundled KPress offline faces and their measured baseline tokens, used whenever a
+# `delivery: cached` fontset has not yet been pulled (`manifest is None`) so first-run
+# offline rendering stays zero-CLS and optically matched to the face actually painted.
+_OFFLINE_BUNDLED_SANS: Final[str] = '"Source Sans 3 Variable"'
+_OFFLINE_BUNDLED_SERIF: Final[str] = '"PT Serif"'
+_OFFLINE_BUNDLED_SIDEBAR: Final[str] = '"Metabrowser Sidebar Sans", var(--app-sans-system)'
+_OFFLINE_BUNDLED_METRICS: Final[FontMetricsSpec] = FontMetricsSpec(
+    sans_ex_height=0.486,
+    sans_char_advance=0.430,
+    serif_char_advance=0.459,
+)
+_OFFLINE_BUNDLED_SIZES: Final[FontSizesSpec] = FontSizesSpec()
+_OFFLINE_BUNDLED_WEIGHTS: Final[FontWeightsSpec] = FontWeightsSpec(mono_bold=600)
 
 _CAPS_STYLES: Final[dict[HeadingCaps, tuple[str, str, str, str | None]]] = {
     "normal": ("none", "normal", "normal", None),
@@ -605,6 +622,8 @@ def compile_fontset_css(
                 )
             )
 
+    offline_bundled_fallback = fontset.delivery == "cached" and manifest is None
+
     def quote_family(name: str) -> str:
         # Quote a CSS family identifier without an ETag-shaped quoted interpolation literal.
         return '"' + name + '"'
@@ -619,6 +638,11 @@ def compile_fontset_css(
                 duplicate_families=duplicate_families,
             )
             parts.append(quote_family(primary_family))
+        elif offline_bundled_fallback:
+            if role_name == "sans" and "Source Sans 3 Variable" not in role.fallback:
+                parts.append(_OFFLINE_BUNDLED_SANS)
+            elif role_name == "serif" and "PT Serif" not in role.fallback:
+                parts.append(_OFFLINE_BUNDLED_SERIF)
         parts.append(role.fallback)
         return ", ".join(parts)
 
@@ -638,10 +662,10 @@ def compile_fontset_css(
             sb_parts.append(quote_family(sb_primary))
         sb_parts.append("var(--app-sans-system)")
         sidebar_stack = ", ".join(sb_parts)
-    elif fontset.id == "kpress":
-        # Offline KPress falls back to KPress's bundled Source Sans 3 registered in the
-        # shell with font-display: optional so a late font response causes zero CLS.
-        sidebar_stack = '"Metabrowser Sidebar Sans", var(--app-sans-system)'
+    elif fontset.delivery == "cached":
+        # Uncached webfont fontsets fall back offline to KPress's bundled Source Sans 3
+        # registered in the shell with font-display: optional so late fonts cause zero CLS.
+        sidebar_stack = _OFFLINE_BUNDLED_SIDEBAR
     numerals = (
         "proportional-nums" if fontset.features.numerals == "proportional" else "tabular-nums"
     )
@@ -649,8 +673,21 @@ def compile_fontset_css(
     mono_stretch = fontset.roles.mono.stretch or "100%"
     sel = f'html[data-app-font="{fontset.id}"]'
     s = fontset.sizes
-    w = fontset.weights
-    m = fontset.metrics
+    w = _OFFLINE_BUNDLED_WEIGHTS if offline_bundled_fallback else fontset.weights
+    m = _OFFLINE_BUNDLED_METRICS if offline_bundled_fallback else fontset.metrics
+    eff_label_caps_scale = (
+        _OFFLINE_BUNDLED_SIZES.label_caps_scale if offline_bundled_fallback else s.label_caps_scale
+    )
+    eff_prose_line_height = (
+        _OFFLINE_BUNDLED_SIZES.prose_line_height
+        if offline_bundled_fallback
+        else s.prose_line_height
+    )
+    eff_inline_code_scale = (
+        _OFFLINE_BUNDLED_SIZES.inline_code_scale
+        if offline_bundled_fallback
+        else s.inline_code_scale
+    )
 
     root_decls = [
         f"  --app-sans: {sans_stack};",
@@ -669,12 +706,12 @@ def compile_fontset_css(
         f"  --body-font-size: {_fmt_num(s.body_px)}px;",
         f"  --nav-font-size: {_fmt_num(s.nav_px)}px;",
         f"  --ui-small-font-size: {_fmt_num(s.ui_small_px)}px;",
-        f"  --label-caps-scale: {_fmt_num(s.label_caps_scale)};",
+        f"  --label-caps-scale: {_fmt_num(eff_label_caps_scale)};",
         f"  --document-body-font-size: {_fmt_num(s.doc_body_px)}px;",
         f"  --kpress-host-font-size-base: {_fmt_num(s.doc_body_px)}px;",
-        f"  --kpress-line-height-normal: {_fmt_num(s.prose_line_height)};",
+        f"  --kpress-line-height-normal: {_fmt_num(eff_prose_line_height)};",
         f"  --mono-block-font-size: {_fmt_num(s.mono_block_px)}px;",
-        f"  --inline-code-scale: {_fmt_num(s.inline_code_scale)};",
+        f"  --inline-code-scale: {_fmt_num(eff_inline_code_scale)};",
         f"  --code-block-scale: {_fmt_num(s.code_block_scale)};",
         f"  --weight-normal: {w.sans_regular};",
         f"  --weight-medium: {w.sans_medium};",
@@ -714,7 +751,7 @@ def compile_fontset_css(
         f"{sel} .kpress,\n"
         f"{sel} .kpress-page-main,\n"
         f"{sel} .kpress-tooltip {{\n"
-        f"  --kpress-line-height-normal: {_fmt_num(s.prose_line_height)};\n"
+        f"  --kpress-line-height-normal: {_fmt_num(eff_prose_line_height)};\n"
         f"  --kpress-font-weight-sans-light: var(--mb-sans-light-weight);\n"
         f"  --kpress-font-weight-sans-regular: var(--weight-normal);\n"
         f"  --kpress-font-weight-sans-medium: var(--weight-medium);\n"

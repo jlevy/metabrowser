@@ -62,6 +62,26 @@ def test_kpress_compiled_css_uses_only_local_blobs_and_sidebar_optional_alias() 
     offline_css = compile_fontset_css(kpress, None)
     assert '--font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);' in offline_css
 
+    # Any uncached webfont fontset (such as default Public before `metab font pull`) falls
+    # back cleanly to bundled Source Sans 3 / PT Serif with matching baseline metrics rather
+    # than applying Public's calibrated scales to platform fallback fonts.
+    public = load_builtin_fontset("public")
+    offline_public = compile_fontset_css(public, None)
+    assert '--font-sans: "Source Sans 3 Variable",' in offline_public
+    assert '--kpress-host-font-serif: "PT Serif",' in offline_public
+    assert '--font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);' in offline_public
+    assert "--font-sans-ex-height: 0.486;" in offline_public
+    assert "--label-caps-scale: 1;" in offline_public
+    assert "--kpress-line-height-normal: 1.5;" in offline_public
+    # Once cached, Public emits its calibrated optical metrics, scales, and line-height.
+    cached_public = compile_fontset_css(
+        public, _dummy_manifest("public", ("sans", "serif", "mono"))
+    )
+    assert '--font-sans: "Public Sans (mb cache)",' in cached_public
+    assert "--font-sans-ex-height: 0.517;" in cached_public
+    assert "--label-caps-scale: 0.91;" in cached_public
+    assert "--kpress-line-height-normal: 1.58;" in cached_public
+
 
 def test_system_compiled_css_has_zero_font_faces() -> None:
     system = load_builtin_fontset("system")
