@@ -119,7 +119,7 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     summaries = {item["id"]: item["roleSummary"] for item in payload["fontsets"]}
     assert summaries["hyperlegible"]["sans"] == "Atkinson Hyperlegible Next (0–9: Noto Sans 93.6%)"
     assert summaries["hyperlegible"]["serif"] == "Gelasio (97.6%)"
-    assert summaries["hyperlegible"]["mono"] == "Google Sans Code (93.3%; ss01; w460)"
+    assert summaries["hyperlegible"]["mono"] == "Google Sans Code (93.3%; ss01; w390)"
     assert summaries["plex"] == {
         "sans": "IBM Plex Sans",
         "serif": "IBM Plex Serif",
