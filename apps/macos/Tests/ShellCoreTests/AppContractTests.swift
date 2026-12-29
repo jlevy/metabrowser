@@ -504,6 +504,19 @@ nonisolated enum ContractGolden {
 
     @Test func fontWarmupPullsCuratedFontsetsWithDeclaredArguments() throws {
         let pull = try block("font-pull-all")
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths())
+        let spec = FontWarmup.spec(
+            setup: setup,
+            inherited: [
+                "HOME": "\(ContractGolden.sandbox)/home",
+                "METABROWSER_CACHE_DIR": "\(ContractGolden.sandbox)/ignored-cache",
+            ])
+        #expect(spec.executable == "/opt/metab")
+        #expect(spec.arguments == pull.words)
+        #expect(spec.environment["HOME"] == "\(ContractGolden.sandbox)/home")
+        #expect(spec.environment["METABROWSER_CACHE_DIR"] == nil)
         #expect(pull.words == FontWarmup.arguments)
         #expect(pull.result.succeeded)
     }

@@ -624,6 +624,11 @@ sentence, the details it read, and the step that fixes it:
   free. Less than the reserve a first clone leaves free, `METABROWSER_CACHE_RESERVE_MB`,
   is a warning, since every first clone that does not borrow from a checkout is then
   refused.
+- **`fonts`:** the local font cache (`application_cache() / "fonts"`): whether curated
+  fontsets (`clean`, `noto`) are cached locally or using offline fallbacks, total cached
+  font size, and warnings when an edited `.fontset.yml` fails validation, has stale
+  source URLs, or a custom fontset is not yet cached, with `metab font pull --all` or
+  `metab font validate <id>` as the remedy.
 - **`event_log`:** whether a server writes its event log: where, and from which variable
   the directory comes.
   `METABROWSER_EVENT_LOG` turning it off is a warning, since no latency or failure is
@@ -1148,8 +1153,8 @@ metab cache clean --all
 
 `metab cache clean` previews the selected entries.
 Pass `--apply` to permanently remove them.
-Use exact keys from `metab cache list`, age and size thresholds, or `--all`. With both
-thresholds an entry must satisfy both.
+Use exact keys from `metab cache list`, age and size thresholds, `--fonts`, or `--all`.
+With both thresholds an entry must satisfy both.
 The preview reports safety checks that would block removal.
 Apply checks the current selection again.
 The age is recorded cache activity.
@@ -1157,10 +1162,16 @@ Allocation is an estimate of the bytes held by the entry.
 Use the disk’s free-space reading to confirm how much space you recovered.
 
 Close Metabrowser sessions using the cache before applying.
-Whole-cache cleanup clears repository, provider, staging, and plugin payloads and
+Whole-cache cleanup clears repository, provider, staging, plugin, and font payloads and
 preserves configuration, recent targets, and application state.
 After cleanup, opening a repository fetches its mirror again.
 Cached comparisons and revisions that the origin no longer serves may be lost.
+
+For a recognized older cache you cannot reopen with the upgraded build, stop all older
+app and CLI processes using it, then run
+`metab cache clean --all --apply --admit-legacy`. Use a separate cache root for older
+builds you launch later.
+Legacy admission can run offline without cloning.
 
 ### Font Themes and Local Font Cache
 
@@ -1184,12 +1195,6 @@ heading layers, or OpenType features takes effect on browser reload without rest
 the server; editing a font URL marks the fontset `stale` and re-pulls updated blobs
 while sweeping unreferenced `.woff2` files.
 Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
-
-For a recognized older cache you cannot reopen with the upgraded build, stop all older
-app and CLI processes using it, then run
-`metab cache clean --all --apply --admit-legacy`. Use a separate cache root for older
-builds you launch later.
-Legacy admission can run offline without cloning.
 
 ### Content Trust
 

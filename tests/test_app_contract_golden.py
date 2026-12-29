@@ -571,23 +571,18 @@ def _font_pull_all(sandbox: _Sandbox) -> str:
     import hashlib
 
     from metabrowser.fonts import WOFF2_MAGIC, load_builtin_fontset
-    from metabrowser.fonts.cache import (
-        _atomic_write_private_bytes,
-        _dump_manifest_yaml,
-        blob_path,
-        manifest_path,
-    )
+    from metabrowser.fonts.cache import _dump_manifest_yaml, write_font_cache_file
     from metabrowser.fonts.schema import FontsetManifest, ResolvedFontFace
     from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
 
     font_cache = sandbox.root / "font-cache"
     font_cache.mkdir(mode=0o700)
-    _atomic_write_private_bytes(font_cache / CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    write_font_cache_file(font_cache, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
     for fontset_id in ("clean", "noto"):
         fs = load_builtin_fontset(fontset_id)
         raw = WOFF2_MAGIC + f"contract-{fontset_id}".encode()
         digest = hashlib.sha256(raw).hexdigest()
-        _atomic_write_private_bytes(blob_path(font_cache, digest), raw)
+        write_font_cache_file(font_cache, f"fonts/blobs/{digest}.woff2", raw)
         manifest = FontsetManifest(
             fontset_id=fontset_id,
             sources_digest=fs.sources_digest(),
@@ -603,8 +598,9 @@ def _font_pull_all(sandbox: _Sandbox) -> str:
                 )
             ],
         )
-        _atomic_write_private_bytes(
-            manifest_path(font_cache, fontset_id),
+        write_font_cache_file(
+            font_cache,
+            f"fonts/manifests/{fontset_id}.yml",
             _dump_manifest_yaml(manifest).encode("utf-8"),
         )
     return sandbox.run("font-pull-all", cache=font_cache)

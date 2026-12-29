@@ -159,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLog.app.info("using saved runtime \(setup.runtime.executable, privacy: .public)")
             openPendingFolders()
         }
+        if let launchable = selection.launchableSetup {
+            warmFontsIfNeeded(for: launchable)
+        }
         startWatching()
         startReachability()
     }
@@ -262,13 +265,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reachability?.stop()
         reachability = nil
         enteredLinkCheck.cancelAll()
+        let warmup = fontWarmupTask
+        warmup?.cancel()
+        fontWarmupTask = nil
         folderWindows.cancelRestore()
         folderWindows.saveForQuit()
-        guard !sessions.isEmpty else { return .terminateNow }
+        guard warmup != nil || !sessions.isEmpty else { return .terminateNow }
         AppLog.app.info(
             "quitting: stopping \(self.sessions.openServers.count) server(s), \(self.sessions.stoppingCount) already stopping"
         )
         Task {
+            await warmup?.value
             await sessions.stopAll()
             AppLog.app.info("all servers stopped")
             NSApp.reply(toApplicationShouldTerminate: true)
@@ -1157,8 +1164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Tracks the runtime executable whose curated font cache has been warmed this session.
-    private var warmedFontsForRuntime: String?
+    /// Tracks the runtime identity whose curated font cache has been warmed this session.
+    private var warmedFontsForRuntime: Runtime?
     private var fontWarmupTask: Task<Void, Never>?
 
     private func adopted(_ found: RuntimeSetup, opening waiting: [URL]) {
@@ -1183,15 +1190,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func warmFontsIfNeeded(for setup: RuntimeSetup) {
-        let executable = setup.runtime.executable
-        guard warmedFontsForRuntime != executable else { return }
-        warmedFontsForRuntime = executable
+        guard !isQuitting else { return }
+        guard warmedFontsForRuntime != setup.runtime else { return }
+        warmedFontsForRuntime = setup.runtime
         fontWarmupTask?.cancel()
         let command = FontWarmup.spec(setup: setup, inherited: ProcessInfo.processInfo.environment)
-        fontWarmupTask = Task.detached(priority: .utility) {
+        let targetRuntime = setup.runtime
+        fontWarmupTask = Task.detached(priority: .utility) { [weak self] in
             let result = await CommandRunner.live(command, FontWarmup.timeout)
             if !result.succeeded {
-                AppLog.app.debug("background font cache warmup skipped or incomplete (exit \(result.status ?? -1))")
+                let detail = result.launchError
+                    ?? (result.timedOut
+                        ? "timed out"
+                        : result.status.map { "\(ExitStatus(waitStatus: $0))" } ?? "no exit status")
+                AppLog.app.debug(
+                    "background font cache warmup skipped or incomplete (\(detail, privacy: .public))"
+                )
+            }
+            await MainActor.run {
+                if self?.warmedFontsForRuntime == targetRuntime {
+                    self?.fontWarmupTask = nil
+                }
             }
         }
     }
