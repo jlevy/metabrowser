@@ -565,6 +565,37 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/fonts/blobs/{sha256}.woff2",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/fonts/fontsets",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/fonts/fontsets/{fontset_id}.css",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/fonts/fontsets/{fontset_id}/pull",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/git/commit-markdown/{revision}",
       "methods": [
         "GET",
@@ -1527,7 +1558,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 142
+  "count": 146
 }
 ? 0
 ```

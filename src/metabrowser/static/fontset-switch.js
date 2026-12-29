@@ -1,0 +1,165 @@
+// On-demand fontset switcher and stale/uncached pull controller.
+//
+// Loaded with `shell-tools` (for cross-window preference sync) and `settings-menu`
+// (when the reader opens the gear menu). First-paint font selection, `<option selected>`,
+// and `<link id="app-fontset-css">` are rendered server-side so this adds zero bytes to
+// the startup-script budget.
+(function mountFontsetSwitcher() {
+  const host = /** @type {Window & {
+    __metabrowserFontsetSwitchMounted?: boolean;
+    getStoredInterfaceFont?(): string;
+    applyInterfaceFont?(font: string, persist: boolean): void;
+  }} */ (window);
+  if (host.__metabrowserFontsetSwitchMounted) {
+    return;
+  }
+  host.__metabrowserFontsetSwitchMounted = true;
+
+  /**
+   * @typedef {{
+   *   id: string;
+   *   label: string;
+   *   status: string;
+   *   delivery: string;
+   *   etag: string;
+   *   cssUrl: string;
+   * }} FontsetMeta
+   */
+  const INTERFACE_FONT_KEY = "metabrowser.interfaceFont";
+  /** @type {Record<string, FontsetMeta>} */
+  const fontsets = { ...(window.METABROWSER_SETTINGS?.FONTSETS ?? {}) };
+  /** @type {Map<string, Promise<void>>} */
+  const inflightPulls = new Map();
+
+  /** @param {string} name */
+  function readCookie(name) {
+    try {
+      const parts = document.cookie.split("; ");
+      for (const part of parts) {
+        if (part.startsWith(`${name}=`)) {
+          return decodeURIComponent(part.slice(name.length + 1));
+        }
+      }
+    } catch {
+      // Ignore inaccessible cookie jar.
+    }
+    return "";
+  }
+
+  /** @param {string} name @param {string} value */
+  function writeCookie(name, value) {
+    try {
+      // biome-ignore lint/suspicious/noDocumentCookie: host-only preference cookie shared across loopback server ports (mirrors app.js).
+      document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax`;
+    } catch {
+      // Ignore inaccessible cookie jar.
+    }
+  }
+
+  function getStoredInterfaceFont() {
+    return readCookie(INTERFACE_FONT_KEY);
+  }
+
+  /** @param {string} font */
+  function updateStylesheet(font) {
+    const link = /** @type {HTMLLinkElement | null} */ (document.getElementById("app-fontset-css"));
+    if (!link) {
+      return;
+    }
+    const meta = fontsets[font];
+    const nextHref = meta?.cssUrl || `/api/fonts/fontsets/${encodeURIComponent(font)}.css`;
+    if (link.getAttribute("href") !== nextHref) {
+      link.setAttribute("href", nextHref);
+    }
+  }
+
+  /** @param {string} font */
+  function pullFontset(font) {
+    const existing = inflightPulls.get(font);
+    if (existing) {
+      return existing;
+    }
+    const promise = (async () => {
+      try {
+        const resp = await fetch(`/api/fonts/fontsets/${encodeURIComponent(font)}/pull`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!resp.ok) {
+          return;
+        }
+        const data = /** @type {{ fontset?: FontsetMeta }} */ (await resp.json());
+        if (data.fontset && typeof data.fontset.id === "string") {
+          fontsets[data.fontset.id] = data.fontset;
+          if (document.documentElement.getAttribute("data-app-font") === data.fontset.id) {
+            updateStylesheet(data.fontset.id);
+          }
+        }
+      } catch {
+        // Offline or network error: keep system fallback rendering cleanly.
+      } finally {
+        inflightPulls.delete(font);
+      }
+    })();
+    inflightPulls.set(font, promise);
+    return promise;
+  }
+
+  /**
+   * Apply a fontset choice, swap `#app-fontset-css`, and pull uncached/stale blobs when
+   * selected by the reader (`persist === true`) or when an edited URL marked the active
+   * fontset `stale`.
+   *
+   * @param {string} font
+   * @param {boolean} persist
+   */
+  function applyInterfaceFont(font, persist) {
+    document.documentElement.setAttribute("data-app-font", font);
+    if (persist) {
+      writeCookie(INTERFACE_FONT_KEY, font);
+    }
+    const sel = /** @type {HTMLSelectElement | null} */ (
+      document.getElementById("app-font-select")
+    );
+    if (sel && sel.value !== font) {
+      sel.value = font;
+    }
+    updateStylesheet(font);
+    const meta = fontsets[font];
+    if (meta?.delivery !== "cached") {
+      return;
+    }
+    if (meta.status === "stale" || (persist && meta.status === "not_cached")) {
+      void pullFontset(font);
+    }
+  }
+
+  host.getStoredInterfaceFont = getStoredInterfaceFont;
+  host.applyInterfaceFont = applyInterfaceFont;
+
+  const fontSelect = /** @type {HTMLSelectElement | null} */ (
+    document.getElementById("app-font-select")
+  );
+  if (fontSelect) {
+    const stored = getStoredInterfaceFont();
+    if (stored && Array.from(fontSelect.options).some((opt) => opt.value === stored)) {
+      fontSelect.value = stored;
+    } else if (!fontSelect.value && fontSelect.options.length > 0) {
+      fontSelect.selectedIndex = 0;
+    }
+    fontSelect.addEventListener("change", (event) => {
+      const target = event.currentTarget;
+      if (target instanceof HTMLSelectElement) {
+        applyInterfaceFont(target.value, true);
+      }
+    });
+  }
+
+  // If the active fontset was edited to point at new font URLs (`stale`), refresh blobs
+  // asynchronously after reload and hot-swap `#app-fontset-css` once cached.
+  const active = document.documentElement.getAttribute("data-app-font") || "";
+  if (active && fontsets[active]?.status === "stale") {
+    void pullFontset(active);
+  }
+})();

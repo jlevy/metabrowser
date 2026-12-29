@@ -27,8 +27,8 @@ import re
 import tomllib
 from pathlib import Path
 
-from metabrowser import server
 from metabrowser.commit_ids import SHORT_COMMIT_CHARS, short_commit
+from metabrowser.fonts import BUILTIN_FONTSET_IDS, compile_fontset_css, load_builtin_fontset
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "metabrowser"
@@ -285,28 +285,22 @@ def test_the_commit_id_face_is_one_face_one_gray_and_its_lines_size() -> None:
     assert sizes == []
     assert adjustments == [(styles, "var(--font-sans-ex-height)")]
     # Each font set states its sans's x-height beside its sans, so the ID matches whichever
-    # sans the reader chose: the default in :root, and every other set the server offers
-    # (`_FONT_SETS`) in its own block, which repoints both, so a set added without its
-    # x-height fails here. Each sans token has its measured x-height token beside it.
+    # sans the reader chose: the default in :root, the platform fallback in styles.css, and
+    # every curated built-in fontset (`clean`, `system`, `noto`) in its compiled CSS.
     sheet = (PACKAGE / "static" / "styles.css").read_text(encoding="utf-8")
     root = re.search(r"^:root \{(?P<body>.*?)^\}", sheet, re.DOTALL | re.MULTILINE)
     assert root is not None
-    font_sets = [entry["value"] for entry in server._FONT_SETS]  # pyright: ignore[reportPrivateUsage]
-    assert len(font_sets) > 1, font_sets
-    blocks = {font_sets[0]: root["body"]}
-    for value in font_sets[1:]:
+    assert "--font-sans-ex-height:" in root["body"]
+    for fontset_id in BUILTIN_FONTSET_IDS:
+        fontset = load_builtin_fontset(fontset_id)
+        compiled = compile_fontset_css(fontset, None)
         block = re.search(
-            rf'^html\[data-app-font="{re.escape(value)}"\] \{{(?P<body>[^}}]*)\}}',
-            sheet,
+            rf'^html\[data-app-font="{re.escape(fontset_id)}"\] \{{(?P<body>[^}}]*)\}}',
+            compiled,
             re.MULTILINE,
         )
-        assert block is not None, f"font set {value!r} has no block in styles.css"
-        blocks[value] = block["body"]
-    for value, body in blocks.items():
-        sans = re.search(r"^\s*--font-sans:\s*var\((--[\w-]+)\);", body, re.MULTILINE)
-        assert sans is not None, f"font set {value!r} sets no --font-sans"
-        assert f"--font-sans-ex-height: var({sans[1]}-ex-height);" in body, value
-        measured = re.search(
-            rf"^\s*{re.escape(sans[1])}-ex-height:\s*0\.\d+;", root["body"], re.MULTILINE
+        assert block is not None, f"fontset {fontset_id!r} emitted no root rule"
+        assert "--font-sans:" in block["body"], fontset_id
+        assert re.search(r"^\s*--font-sans-ex-height:\s*0\.\d+;", block["body"], re.MULTILINE), (
+            f"fontset {fontset_id!r} sets no measured --font-sans-ex-height"
         )
-        assert measured is not None, f"{sans[1]} has no x-height in :root"

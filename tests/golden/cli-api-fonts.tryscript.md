@@ -1,0 +1,78 @@
+---
+sandbox: true
+path:
+  - ../../.venv/bin
+env:
+  TERM: "dumb"
+  TZ: "UTC"
+  METABROWSER_PLUGINS_DIRS: ""
+  METABROWSER_LOG_LEVEL: "WARNING"
+  METABROWSER_CONFIG_DIR: "/tmp/metabrowser-api-fonts-golden-never-created/config"
+  METABROWSER_STATE_DIR: "/tmp/metabrowser-api-fonts-golden-never-created/state"
+patterns:
+  ETAG: '[0-9a-f]{16}'
+before: >-
+  mkdir -p served &&
+  mkdir -m 700 cache &&
+  printf '# Sample\n' > served/README.md &&
+  printf '{}\n' > empty.json
+---
+# Golden tests: `/api/fonts/*` routes
+
+Pins the fontset listing envelope, deterministic compiled CSS delivery, and zero-network
+pull semantics for `system` via `metab api`.
+
+## Test: `GET /api/fonts/fontsets` lists curated built-in fontsets
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets -C served | python3 -c 'import json,sys; lines=sys.stdin.read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"default": data["default"], "ids": [f["id"] for f in data["fontsets"]], "statuses": {f["id"]: f["status"] for f in data["fontsets"]}}, indent=2))'
+api: /api/fonts/fontsets
+status: 200
+{
+  "default": "clean",
+  "ids": [
+    "clean",
+    "system",
+    "noto"
+  ],
+  "statuses": {
+    "clean": "not_cached",
+    "system": "system",
+    "noto": "not_cached"
+  }
+}
+? 0
+```
+
+## Test: `GET /api/fonts/fontsets/noto.css` returns compiled CSS with `ss01` and heading ladder
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets/noto.css -C served | grep -E '^(api:|status:|/\* Compiled|  --font-mono-features:|  --weight-medium:)'
+api: /api/fonts/fontsets/noto.css
+status: 200
+/* Compiled fontset: noto (Noto) */
+  --weight-medium: 520;
+  --font-mono-features: "liga" 0, "calt" 0, "ss01" 1;
+? 0
+```
+
+## Test: `POST /api/fonts/fontsets/system/pull` succeeds offline with zero downloads
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets/system/pull --data empty.json -C served | python3 -c 'import json,sys; lines=sys.stdin.read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"pulled": data["pulled"], "id": data["fontset"]["id"], "status": data["fontset"]["status"]}, indent=2))'
+api: /api/fonts/fontsets/system/pull
+status: 200
+{
+  "pulled": {
+    "id": "system",
+    "status": "system",
+    "downloadedBytes": 0,
+    "totalBytes": 0,
+    "faceCount": 0,
+    "sweptBlobs": []
+  },
+  "id": "system",
+  "status": "system"
+}
+? 0
+```

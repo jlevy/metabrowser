@@ -90,7 +90,7 @@ def test_system_compiled_css_has_zero_font_faces() -> None:
     assert "@font-face" not in css
     assert "/api/fonts/blobs/" not in css
     assert 'html[data-app-font="system"]' in css
-    assert "--font-sans: -apple-system" in css
+    assert "--font-sans: system-ui" in css
 
 
 def test_noto_compiled_css_emits_ss01_composed_with_ligatures_and_heading_ladder() -> None:

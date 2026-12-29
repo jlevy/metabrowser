@@ -131,8 +131,13 @@
 
     function reportInterfaceFont() {
       const font = document.documentElement.getAttribute("data-app-font");
-      if (font === "clean" || font === "system") {
-        post({ kind: "interface-font", font });
+      if (font === "system") {
+        post({ kind: "interface-font", font: "system" });
+      } else if (
+        font &&
+        (font === "clean" || Boolean(window.METABROWSER_SETTINGS?.FONTSETS?.[font]))
+      ) {
+        post({ kind: "interface-font", font: "clean" });
       }
     }
 

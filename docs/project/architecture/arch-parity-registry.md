@@ -44,6 +44,8 @@ registered, any other status, and a golden that never runs the route.
 | `/api/cache/sources` | covered | `api` | `cli-api-cache.tryscript.md` |
 | `/api/cache/source` | covered | `api` | `cli-api-cache.tryscript.md` |
 | `/api/cache/stores` | covered | `api` | `cli-api-cache.tryscript.md`, `cli-checkout-overlay.tryscript.md`, `cli-checkout-overlay.txt` |
+| `/api/fonts/fontsets` | covered | `api`, `api --data` | `cli-api-fonts.tryscript.md` |
+| `/api/fonts/blobs` | exempt | — | asset serving; immutable content-addressed `.woff2` font binaries verified against manifest SHA-256 digests (`X-Content-Type-Options: nosniff`), covered by `tests/test_fonts_routes.py` |
 | `/api/identity` | covered | `api` | `cli-api-shell.tryscript.md`, `cli-api-source.tryscript.md`, `cli-github-pull.tryscript.md` |
 | `/api/counterpart` | covered | `api` | `cli-api-counterpart.tryscript.md` |
 | `/api/source/status` | covered | `api` | `cli-api-shell.tryscript.md`, `cli-api-source.tryscript.md`, `cli-checkout-overlay.tryscript.md`, `cli-checkout-overlay.txt` |
