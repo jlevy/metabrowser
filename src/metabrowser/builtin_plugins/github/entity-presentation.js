@@ -88,12 +88,16 @@ export const DENSITY_COMMENT_POLICY = Object.freeze({
   event: Object.freeze({ showZero: false, verbose: false }),
 });
 
-// Lucide v1.17.0 `message-square` (ISC; https://lucide.dev), matching docs/design-system-icons.md.
-export const MESSAGE_SQUARE_GLYPH =
-  '<svg viewBox="0 0.5 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
-  'stroke-linecap="round" stroke-linejoin="round">' +
-  '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>' +
-  "</svg>";
+/** @type {Readonly<{messageSquare: string}>} */
+const GLYPHS = Object.freeze({
+  messageSquare: // Lucide `message-square`
+    '<svg viewBox="0 0.5 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>' +
+    "</svg>",
+});
+
+export const MESSAGE_SQUARE_GLYPH = GLYPHS.messageSquare;
 
 const SAFE_ISSUE_HREF_RE = /^\/issue\/[1-9][0-9]{0,9}(?:$|[?#])/;
 const ISSUE_TYPE_COLOR_RE = /^[a-z][a-z0-9_-]{0,31}$/i;
