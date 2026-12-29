@@ -658,8 +658,9 @@ async function checkRelease() {
 }
 
 /**
- * Re-render and re-verify an existing take in attic/gui-demo/NAME without re-filming.
- * Useful for iterating on studio stage framing, overlays, or delivery settings.
+ * Re-render, deliver, and re-verify an existing take in attic/gui-demo/NAME without
+ * re-filming, via `vidtk make --from`. Useful for iterating on studio stage framing,
+ * overlays, or delivery settings.
  * @param {string} name @param {string[]} args
  */
 async function rerender(name, args) {
@@ -674,61 +675,23 @@ async function rerender(name, args) {
   if (!fs.existsSync(path.join(take, "track.jsonl"))) {
     throw new Error(`no existing take at ${take}: run \`make demo DEMO=${name}\` first`);
   }
-  const master = path.join(out, `${stem}.master.mp4`);
-  const web = path.join(out, `${stem}.mp4`);
-  const still = path.join(out, `${stem}.png`);
   const env = { ...process.env, METABROWSER_DEMO_URL: CHECK_URL };
-  const render = await vidtk(
-    ["render", take, "--profile", "web", "--master", master, "-o", web, ...args],
+  const { status } = await vidtk(
+    [
+      "make",
+      scenario,
+      "--from",
+      take,
+      ...setFlags(demo.set),
+      ...demo.deliver,
+      "--out",
+      out,
+      ...args,
+    ],
     { env },
   );
-  if (render.status !== 0) {
-    process.exitCode = render.status;
-    return;
-  }
-  const deliverExt = { webp: ".webp", gif: ".gif", webm: ".webm" };
-  let hasStill = false;
-  for (const flag of demo.deliver) {
-    if (flag === "--still") {
-      hasStill = true;
-      const madeStill = await vidtk(["render", take, "--profile", "still", "-o", still, ...args], {
-        env,
-      });
-      if (madeStill.status !== 0) {
-        process.exitCode = madeStill.status;
-        return;
-      }
-      continue;
-    }
-    const profile = flag.replace(/^--/, "");
-    const ext = deliverExt[/** @type {keyof typeof deliverExt} */ (profile)];
-    if (ext !== undefined) {
-      const delivered = await vidtk(
-        [
-          "deliver",
-          master,
-          "--profile",
-          profile,
-          "--settings",
-          scenario,
-          ...setFlags(demo.set),
-          "-o",
-          path.join(out, `${stem}${ext}`),
-          ...args,
-        ],
-        { env },
-      );
-      if (delivered.status !== 0) {
-        process.exitCode = delivered.status;
-        return;
-      }
-    }
-  }
-  const verified = await vidtk(["verify", take, master, ...(hasStill ? ["--still", still] : [])], {
-    env,
-  });
   writeReviewPage(DEMOS);
-  process.exitCode = verified.status;
+  process.exitCode = status;
 }
 
 const isMain =

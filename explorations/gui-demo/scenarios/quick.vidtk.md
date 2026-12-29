@@ -21,20 +21,12 @@ video:
   still: { at: 0 }
 stage:
   style: studio
-  backdrop: mist
-  padding: 36
-  badges_position: bottom-left
   badges_size: large
   captions: false
   chapters: false
-  title: false
-  callout_surface: glass
-  callout_position: lower-right
-  callout_size: medium
   callout_fade: 0.75
   accent: "#9C62D5"
   title_bar_mark: ../assets/mb-titlebar-mark.svg
-  title_bar_mark_height: 13
 publish: { name: metabrowser-demo, fallback: still }
 window: { width: 1200, height: 820, theme: light }
 targets: targets.yaml

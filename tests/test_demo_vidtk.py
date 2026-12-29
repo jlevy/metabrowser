@@ -288,3 +288,60 @@ def test_review_page_uses_metabrowser_stylesheet_without_color_literals() -> Non
         assert forbidden not in style_block, f"unexpected color literal {forbidden!r} in review.mjs"
     # No inline font-size pixel literals in review.mjs rules — use type-scale tokens.
     assert "font-size: 1" not in style_block and "font-size: 2" not in style_block
+
+
+def test_demo_render_uses_vidtk_make_from_existing_take(tmp_path: Path) -> None:
+    require_node()
+    adapter = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo"
+    copied = tmp_path / "explorations" / "gui-demo"
+    copied.mkdir(parents=True)
+    for name in ("demo.mjs", "warm-pulls.mjs", "review.mjs"):
+        shutil.copyfile(adapter / name, copied / name)
+    (copied / "corpus.mjs").write_text(
+        """
+        import path from "node:path";
+        export const HERE = path.resolve("explorations/gui-demo");
+        export const REPO = process.cwd();
+        export const OUT = path.join(REPO, "out");
+        export const METAB = path.join(REPO, "metab");
+        export const scenarioStem = (f) => f.replace(/\\.vidtk\\.(?:md|markdown|ya?ml)$/i, "").replace(/\\.[^.]+$/, "");
+        export const buildCorpus = () => ({ commit: "fixture" });
+        export const clearCache = () => {}, keepCache = () => {}, restoreCache = () => true;
+        export const startServer = async () => ({ base: "http://127.0.0.1:9/", version: "0", stop: async () => {} });
+        """
+    )
+    take = tmp_path / "out" / "quick-macos-frame" / "quick.take"
+    take.mkdir(parents=True)
+    (take / "track.jsonl").write_text("")
+    entry = tmp_path / "vidtk.cjs"
+    entry.write_text(
+        "require('node:fs').writeFileSync('call.json', JSON.stringify(process.argv.slice(2)));"
+    )
+    env = {**os.environ, "VIDTK_CLI": str(entry)}
+    result = subprocess.run(
+        [
+            "node",
+            str(copied / "demo.mjs"),
+            "--render",
+            "quick-macos-frame",
+            "--",
+            "--set",
+            "stage.padding=24",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    call = json.loads((tmp_path / "call.json").read_text())
+    assert call[:4] == [
+        "make",
+        str(copied / "scenarios" / "quick.vidtk.md"),
+        "--from",
+        str(take),
+    ]
+    assert "--webp" in call
+    assert "--still" in call
+    assert call[-2:] == ["--set", "stage.padding=24"]
