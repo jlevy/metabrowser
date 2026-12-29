@@ -1176,7 +1176,7 @@ Legacy admission can run offline without cloning.
 
 ### Font Themes and Local Font Cache
 
-Metabrowser ships seven curated fontsets (`kpress` as the default, `public`, `hanken`,
+Metabrowser ships seven curated fontsets (`kpress`, `public` as the default, `hanken`,
 `hyperlegible`, `noto`, `plex`, and `system`) defined by the `Fontset/v1` schema
 (`src/metabrowser/fonts/schema.py`), supporting per-role `size_adjust`, OpenType
 features, and `unicode-range` glyph overrides (such as `public`’s `Arimo` and

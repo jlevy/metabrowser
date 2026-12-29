@@ -5,9 +5,9 @@
 - **Configurable font themes in the browser shell:** Added `/api/fonts/fontsets`,
   `/api/fonts/fontsets/<id>.css`, `/api/fonts/fontsets/<id>/pull`, and same-origin
   `/api/fonts/blobs/<sha256>.woff2`, migrating the Settings `Fontset` chooser to curated
-  `KPress`, `Public`, `Hanken`, `Hyperlegible`, `Noto`, `Plex`, and `System` fontsets
-  (plus custom installed fontsets) with a muted three-line Sans/Serif/Mono role and
-  customization summary beneath the chooser, `"<Family> (mb cache)"` `@font-face`
+  `KPress`, `Public` (default), `Hanken`, `Hyperlegible`, `Noto`, `Plex`, and `System`
+  fontsets (plus custom installed fontsets) with a muted three-line Sans/Serif/Mono role
+  and customization summary beneath the chooser, `"<Family> (mb cache)"` `@font-face`
   naming, per-role `size_adjust` and curated `U+0030-0039` numeral overrides (`Arimo`
   for `Public`, `Radio Canada` for `Hyperlegible`), optical height/weight and heading or
   bold inline-code calibration, KPress Math Text support across all cached fontsets and

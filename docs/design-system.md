@@ -307,7 +307,7 @@ Sans/Serif/Mono role and customization summary directly below, sized to match th
 `Default diff layout` chooser), and compiled stylesheet follow the active interface
 fontset (`src/metabrowser/fonts/routes.py`, `src/metabrowser/fonts/css.py`, and
 `src/metabrowser/static/fontset-switch.js`). Metabrowser ships seven curated fontsets in
-fixed menu order (`kpress` as the default, `public`, `hanken`, `hyperlegible`, `noto`,
+fixed menu order (`kpress`, `public` as the default, `hanken`, `hyperlegible`, `noto`,
 `plex`, and `system`), compiled deterministically into
 `/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries exclusively
 from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached `@font-face` preserves
