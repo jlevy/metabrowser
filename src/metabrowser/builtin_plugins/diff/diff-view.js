@@ -1395,7 +1395,26 @@ export function lineNumberDigits(state) {
   if (state.full.rows !== null && state.full.rows.length > maxLine) {
     maxLine = state.full.rows.length;
   }
+  // Scan materialized gap lines (not `gapLines.lineCount`, which reflects whole-file length
+  // even when only an early upward gap is open) so trailing gap expansion past 9,999 widens
+  // the gutter across incremental fills and later layout reprojections (mb-4y7j).
+  for (const line of state.gapLines?.byNumber?.values() ?? []) {
+    if (line.oldNumber !== null && line.oldNumber > maxLine) {
+      maxLine = line.oldNumber;
+    }
+    if (line.newNumber !== null && line.newNumber > maxLine) {
+      maxLine = line.newNumber;
+    }
+  }
   return Math.max(4, String(maxLine).length);
+}
+
+/**
+ * Sync the file body's `--diff-line-number-digits` CSS variable with its widest rendered line.
+ * @param {FileViewState} state
+ */
+function syncLineNumberDigits(state) {
+  state.body.style?.setProperty?.("--diff-line-number-digits", String(lineNumberDigits(state)));
 }
 
 /**
@@ -1415,7 +1434,7 @@ export function renderFileBody(state, layout) {
     "diffMount:fileProjection",
     () => {
       state.body.replaceChildren();
-      state.body.style?.setProperty?.("--diff-line-number-digits", String(lineNumberDigits(state)));
+      syncLineNumberDigits(state);
       state.textHosts = [];
       state.drawn = layout;
       if (state.gapLines.refused) {
@@ -2360,6 +2379,7 @@ function renderGapFold(state, gap, toward, detail, renderRow, parent) {
     const draw = () => {
       // What it drew before, a loading box among it, goes in the same change.
       cancel();
+      syncLineNumberDigits(state);
       own = records.length;
       if (rest !== null) {
         step = renderGapFold(state, rest, toward, "", renderRow, view);

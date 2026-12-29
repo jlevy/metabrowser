@@ -552,20 +552,17 @@
    (`diff-view.js`, `lineNumberDigits`, default 4, expanding for 5+ digit files) so
    leading digits always keep `--diff-line-number-pad-start` clear of the 3 px add/del
    bar (mb-3fot). */
-.metabrowser-diff-host .diff-line {
-  --diff-line-number-col-first: calc(
-    var(--diff-change-gutter-width) +
-    var(--diff-line-number-pad-start) +
-    var(--diff-line-number-digits, 4) *
-    1ch +
-    var(--diff-line-number-pad-end)
-  );
+.metabrowser-diff-host :is(.diff-line, .diff-split-side) {
   --diff-line-number-col: calc(
     var(--diff-line-number-pad-start) +
     var(--diff-line-number-digits, 4) *
     1ch +
     var(--diff-line-number-pad-end)
   );
+  --diff-line-number-col-first: calc(var(--diff-change-gutter-width) + var(--diff-line-number-col));
+}
+
+.metabrowser-diff-host .diff-line {
   display: grid;
   grid-template-columns: var(--diff-line-number-col-first) var(--diff-line-number-col) 1.25em 1fr;
   font-family: var(--font-mono);
@@ -590,13 +587,6 @@
 }
 
 .metabrowser-diff-host .diff-split-side {
-  --diff-line-number-col-first: calc(
-    var(--diff-change-gutter-width) +
-    var(--diff-line-number-pad-start) +
-    var(--diff-line-number-digits, 4) *
-    1ch +
-    var(--diff-line-number-pad-end)
-  );
   display: grid;
   grid-template-columns: var(--diff-line-number-col-first) 1.25em minmax(0, 1fr);
   min-width: 0;
