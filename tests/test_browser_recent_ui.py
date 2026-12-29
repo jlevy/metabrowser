@@ -124,15 +124,15 @@ def test_settings_menu_ends_with_the_cli_formatted_version() -> None:
 @pytest.mark.parametrize(
     ("font_set", "preload", "expected_css_id"),
     [
-        (None, False, "public"),
+        (None, True, "public"),
         ("kpress", True, "kpress"),
-        ("hyperlegible", False, "hyperlegible"),
-        ("noto", False, "noto"),
-        ("public", False, "public"),
-        ("hanken", False, "hanken"),
-        ("plex", False, "plex"),
+        ("hyperlegible", True, "hyperlegible"),
+        ("noto", True, "noto"),
+        ("public", True, "public"),
+        ("hanken", True, "hanken"),
+        ("plex", True, "plex"),
         ("system", False, "system"),
-        ("unknown", False, "public"),
+        ("unknown", True, "public"),
     ],
 )
 def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(

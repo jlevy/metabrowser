@@ -101,8 +101,13 @@ def shell_font_bootstrap(
     active = by_id.get(cookie_value or "") or by_id[DEFAULT_FONTSET_ID]
 
     preload_href = _first_sans_normal_blob(active)
-    if preload_href is None and active.id == "kpress" and kpress_default_sans_url:
-        # KPress falls back offline to KPress's bundled same-origin Source Sans 3.
+    if (
+        preload_href is None
+        and active.effective_fontset is not None
+        and active.effective_fontset.delivery == "cached"
+        and kpress_default_sans_url
+    ):
+        # Uncached webfont fontsets fall back offline to bundled same-origin Source Sans 3.
         preload_href = kpress_default_sans_url
 
     client_map: dict[str, dict[str, object]] = {}

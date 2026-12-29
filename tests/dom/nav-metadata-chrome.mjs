@@ -37,7 +37,7 @@
 // Each step writes `phase <name> <ms since start>` to stderr, so a slow run says where.
 import fs from "node:fs";
 import path from "node:path";
-import { launchChrome } from "./chrome-session.mjs";
+import { launchChrome, switchFontsetExpr } from "./chrome-session.mjs";
 import { judge, linesOf, NARROWEST, SWEEP, WIDTHS } from "./nav-toolbar-wrap.mjs";
 
 const [base] = process.argv.slice(2);
@@ -597,11 +597,10 @@ try {
       `[...${SUMMARY}.querySelectorAll(".git-history-summary-count, .git-history-summary-first > span")].map((span) => span.textContent).join(" ")`,
     ),
   };
+  const initialFont =
+    (await evaluate('document.documentElement.getAttribute("data-app-font")')) || "public";
   for (const set of ["kpress", "system"]) {
-    await evaluate(
-      `document.documentElement.setAttribute("data-app-font", ${JSON.stringify(set)})`,
-    );
-    await evaluate("document.fonts.ready.then(() => true)");
+    await evaluate(switchFontsetExpr(set));
     await frames();
     for (const [name, before] of [
       ["the tally", TALLY],
@@ -662,8 +661,7 @@ try {
     }
     wrapped[`tabs, ${set}`] = verdict.oneLineFrom;
   }
-  await evaluate(`document.documentElement.setAttribute("data-app-font", "kpress")`);
-  await evaluate("document.fonts.ready.then(() => true)");
+  await evaluate(switchFontsetExpr(initialFont));
   await frames();
   phase(`wrapped ${JSON.stringify(wrapped)}`);
   // The slot as the server ships it, before the count arrives, read from the page it serves.

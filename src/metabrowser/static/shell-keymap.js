@@ -212,10 +212,13 @@
     }
     const controller = new AbortController();
     const options = { signal: controller.signal };
+    const defaultFont =
+      Array.from(select.options).find((option) => option.defaultSelected)?.value ??
+      select.options[0]?.value;
     const sync = () => {
       const stored = getStoredInterfaceFont();
-      const selected = Array.from(select?.options ?? []).find((option) => option.value === stored);
-      const font = selected?.value ?? select?.options[0]?.value;
+      const selected = Array.from(select.options).find((option) => option.value === stored);
+      const font = selected?.value ?? defaultFont;
       if (font && document.documentElement.getAttribute("data-app-font") !== font) {
         applyInterfaceFont(font, false);
       }

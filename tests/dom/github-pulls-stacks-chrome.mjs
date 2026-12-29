@@ -25,7 +25,7 @@
 // Each step writes `phase <name> <ms since start>` to stderr, so a slow run says where.
 import fs from "node:fs";
 import path from "node:path";
-import { launchChrome } from "./chrome-session.mjs";
+import { launchChrome, switchFontsetExpr } from "./chrome-session.mjs";
 import { judge, NARROWEST, SWEEP, WIDEST, WIDTHS } from "./nav-toolbar-wrap.mjs";
 
 const [base, mode] = process.argv.slice(2);
@@ -1367,11 +1367,10 @@ try {
     const shown = await evaluate(
       `Object.fromEntries([...document.querySelectorAll('${ROW} .chip-group .chip')].map((chip) => [chip.dataset.chipValue, chip.querySelector(".count").textContent]))`,
     );
+    const initialFont =
+      (await evaluate('document.documentElement.getAttribute("data-app-font")')) || "public";
     const font = async (name) => {
-      await evaluate(
-        `document.documentElement.setAttribute("data-app-font", ${JSON.stringify(name)}), true`,
-      );
-      await evaluate("document.fonts.ready.then(() => true)");
+      await evaluate(switchFontsetExpr(name));
       await frames();
     };
     const paneWidth = (width) =>
@@ -1556,7 +1555,7 @@ try {
     await evaluate(
       `(() => { for (const [value, text] of Object.entries(${JSON.stringify(shown)})) document.querySelector('${ROW} [data-chip-value="' + value + '"] .count').textContent = text; return true; })()`,
     );
-    await font("kpress");
+    await font(initialFont);
     // Bound, the observers fit a group; disposed, nothing of them fires.
     const disposal = await evaluate(`(async () => {
       const fc = window.metabrowser.filterControls;
