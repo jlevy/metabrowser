@@ -3806,7 +3806,7 @@ def test_no_manual_pagination_buttons_in_lists() -> None:
         capture_output=True,
         check=False,
         text=True,
-        timeout=60,
+        timeout=45,
     )
     assert result.returncode == 0, result.stderr
     records = json.loads(result.stdout)
