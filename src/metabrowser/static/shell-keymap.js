@@ -131,12 +131,10 @@
 
     function reportInterfaceFont() {
       const font = document.documentElement.getAttribute("data-app-font");
-      if (font === "system") {
+      const meta = font ? window.METABROWSER_SETTINGS?.FONTSETS?.[font] : undefined;
+      if (font === "system" || meta?.delivery === "system") {
         post({ kind: "interface-font", font: "system" });
-      } else if (
-        font &&
-        (font === "clean" || Boolean(window.METABROWSER_SETTINGS?.FONTSETS?.[font]))
-      ) {
+      } else if (font && (font === "clean" || Boolean(meta))) {
         post({ kind: "interface-font", font: "clean" });
       }
     }

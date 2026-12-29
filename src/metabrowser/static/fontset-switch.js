@@ -144,16 +144,23 @@
   );
   if (fontSelect) {
     const validIds = new Set(Array.from(fontSelect.options, (opt) => opt.value));
-    // If the reader already changed #app-font-select while this on-demand script was
-    // loading, honor their selection instead of overwriting it with the prior cookie.
-    if (fontSelect.value && fontSelect.value !== active && validIds.has(fontSelect.value)) {
+    const serverSelected =
+      Array.from(fontSelect.options).find((opt) => opt.defaultSelected)?.value ||
+      fontSelect.options[0]?.value ||
+      "";
+    // Honor an early reader interaction before this on-demand script loaded (select value
+    // differs from server-rendered defaultSelected) without letting stale cached HTML
+    // clobber a newer preference cookie.
+    if (fontSelect.value && fontSelect.value !== serverSelected && validIds.has(fontSelect.value)) {
       applyInterfaceFont(fontSelect.value, true);
     } else {
       const stored = getStoredInterfaceFont();
-      if (stored && validIds.has(stored)) {
-        fontSelect.value = stored;
-      } else if (!fontSelect.value && fontSelect.options.length > 0) {
-        fontSelect.selectedIndex = 0;
+      const target =
+        (stored && validIds.has(stored) && stored) ||
+        (active && validIds.has(active) && active) ||
+        serverSelected;
+      if (target) {
+        applyInterfaceFont(target, false);
       }
     }
     fontSelect.addEventListener("change", (event) => {

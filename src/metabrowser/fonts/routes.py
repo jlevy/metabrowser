@@ -5,23 +5,60 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from metabrowser.connectivity import (
+    connectivity_coordinator,
+    current_connectivity,
+    is_manual_offline,
+)
 from metabrowser.fonts.cache import blob_path, pull_fontset
 from metabrowser.fonts.css import compile_fontset_css
-from metabrowser.fonts.downloader import FontDownloadError
+from metabrowser.fonts.downloader import MAX_FONT_FILE_BYTES, FontDownloadError
 from metabrowser.fonts.registry import (
     DEFAULT_FONTSET_ID,
     FontsetEntry,
     fontset_registry,
     load_builtin_fontset_text,
 )
-from metabrowser.fonts.schema import FONTSET_ID_RE, SHA256_HEX_RE
+from metabrowser.fonts.schema import FONTSET_ID_RE, SHA256_HEX_RE, read_bounded_file_bytes
+from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
+
+MAX_PULL_REQUEST_BYTES: Final = 4 * 1024
+
+
+class _PullBodyTooLargeError(ValueError):
+    """Raised when `POST /api/fonts/fontsets/{id}/pull` exceeds `MAX_PULL_REQUEST_BYTES`."""
+
+
+async def _read_bounded_pull_body(request: Request) -> bytes:
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            if int(raw_len) > MAX_PULL_REQUEST_BYTES:
+                raise _PullBodyTooLargeError
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_PULL_REQUEST_BYTES:
+            raise _PullBodyTooLargeError
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _request_is_manual_offline(request: Request) -> bool:
+    coord = connectivity_coordinator(request.app) or current_connectivity()
+    if coord is not None:
+        return coord.manual_offline
+    return is_manual_offline()
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +92,11 @@ def shell_font_bootstrap(
     """Resolve active fontset, option list, CSS href, and optional font preload for one page."""
 
     registry = fontset_registry()
-    entries = registry.list_entries()
+    # Only expose renderable entries in the shell selector; unrenderable invalid custom
+    # files stay visible on `GET /api/fonts/fontsets` and `metab font list` for diagnosis.
+    entries = tuple(
+        entry for entry in registry.list_entries() if entry.effective_fontset is not None
+    )
     by_id = {entry.id: entry for entry in entries}
     active = by_id.get(cookie_value or "") or by_id[DEFAULT_FONTSET_ID]
 
@@ -110,11 +151,12 @@ async def api_fontset_css(request: Request) -> Response:
     if entry is None or entry.effective_fontset is None:
         return JSONResponse({"error": f"unknown fontset {fontset_id!r}"}, status_code=404)
 
-    etag_header = build_scoped_etag(f"fontset-css:{entry.id}:{entry.etag}")
+    manifest = entry.manifest if entry.status in ("cached", "stale") else None
+    mode = "manifest" if manifest is not None else "fallback"
+    etag_header = build_scoped_etag(f"fontset-css:{entry.id}:{entry.etag}:{mode}")
     if matches_if_none_match(request, etag_header):
         return Response(status_code=304, headers=etag_headers(etag_header))
 
-    manifest = entry.manifest if entry.status in ("cached", "stale") else None
     css_body = compile_fontset_css(entry.effective_fontset, manifest)
     headers = etag_headers(etag_header)
     headers["X-Content-Type-Options"] = "nosniff"
@@ -132,8 +174,12 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
     if FONTSET_ID_RE.fullmatch(fontset_id) is None:
         return JSONResponse({"error": "invalid fontset id"}, status_code=404)
 
+    try:
+        raw_body = await _read_bounded_pull_body(request)
+    except _PullBodyTooLargeError:
+        return JSONResponse({"error": "request body is too large"}, status_code=413)
+
     force = False
-    raw_body = await request.body()
     if raw_body.strip():
         try:
             body_data: Any = json.loads(raw_body)
@@ -141,7 +187,10 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
             return JSONResponse({"error": "request body must be valid JSON"}, status_code=400)
         if not isinstance(body_data, dict):
             return JSONResponse({"error": "request body must be a JSON object"}, status_code=400)
-        force = bool(body_data.get("force", False))
+        raw_force = body_data.get("force", False)
+        if not isinstance(raw_force, bool):
+            return JSONResponse({"error": '"force" must be a boolean'}, status_code=400)
+        force = raw_force
 
     registry = fontset_registry()
     entry = registry.get(fontset_id)
@@ -156,6 +205,20 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
                 "fontset": entry.to_api_dict(),
             },
             status_code=422,
+        )
+
+    if (
+        entry.fontset.delivery != "system"
+        and (force or entry.status != "cached")
+        and _request_is_manual_offline(request)
+    ):
+        return JSONResponse(
+            {
+                "error": "Font downloads are disabled while Metabrowser is offline.",
+                "code": "offline",
+                "fontset": entry.to_api_dict(),
+            },
+            status_code=503,
         )
 
     source_text = (
@@ -173,7 +236,7 @@ async def api_fontset_pull(request: Request) -> JSONResponse:
             overwrite_installed=False,
             force=force,
         )
-    except FontDownloadError as error:
+    except (FontDownloadError, PrivateStorageError) as error:
         return JSONResponse(
             {
                 "error": f"Could not download fontset {fontset_id!r}.",
@@ -214,8 +277,10 @@ async def api_font_blob(request: Request) -> Response:
 
     target = blob_path(registry.cache_root, sha256)
     try:
-        data = await asyncio.to_thread(target.read_bytes)
-    except OSError:
+        data = await asyncio.to_thread(
+            read_bounded_file_bytes, target, MAX_FONT_FILE_BYTES, nofollow=True
+        )
+    except (OSError, ValueError):
         return JSONResponse({"error": "font blob not found"}, status_code=404)
 
     return Response(
@@ -237,6 +302,7 @@ FONT_ROUTES: list[Route] = [
 
 __all__ = [
     "FONT_ROUTES",
+    "MAX_PULL_REQUEST_BYTES",
     "ShellFontBootstrap",
     "api_font_blob",
     "api_fontset_css",

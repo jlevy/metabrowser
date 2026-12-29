@@ -18,11 +18,9 @@ import pytest
 
 from metabrowser.fonts import WOFF2_MAGIC, load_builtin_fontset, load_builtin_fontset_text
 from metabrowser.fonts.cache import (
-    _atomic_write_private_bytes,
     _dump_manifest_yaml,
-    blob_path,
     installed_fontset_path,
-    manifest_path,
+    write_font_cache_file,
 )
 from metabrowser.fonts.schema import FontsetManifest, ResolvedFontFace
 from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
@@ -56,8 +54,8 @@ def _seed_cached_fontset(cache_dir: Path, fontset_id: str) -> Path:
     fs = load_builtin_fontset(fontset_id)
     raw = WOFF2_MAGIC + f"chrome-e2e-{fontset_id}".encode()
     digest = hashlib.sha256(raw).hexdigest()
-    _atomic_write_private_bytes(cache_dir / CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
-    _atomic_write_private_bytes(blob_path(cache_dir, digest), raw)
+    write_font_cache_file(cache_dir, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    write_font_cache_file(cache_dir, f"fonts/blobs/{digest}.woff2", raw)
     manifest = FontsetManifest(
         fontset_id=fontset_id,
         sources_digest=fs.sources_digest(),
@@ -74,12 +72,17 @@ def _seed_cached_fontset(cache_dir: Path, fontset_id: str) -> Path:
             )
         ],
     )
-    _atomic_write_private_bytes(
-        manifest_path(cache_dir, fontset_id),
+    write_font_cache_file(
+        cache_dir,
+        f"fonts/manifests/{fontset_id}.yml",
         _dump_manifest_yaml(manifest).encode("utf-8"),
     )
     inst = installed_fontset_path(cache_dir, fontset_id)
-    _atomic_write_private_bytes(inst, load_builtin_fontset_text(fontset_id).encode("utf-8"))
+    write_font_cache_file(
+        cache_dir,
+        f"fonts/installed/{fontset_id}.fontset.yml",
+        load_builtin_fontset_text(fontset_id).encode("utf-8"),
+    )
     return inst
 
 

@@ -13,11 +13,10 @@ from starlette.testclient import TestClient
 from metabrowser import server
 from metabrowser.fonts import WOFF2_MAGIC, load_builtin_fontset, load_builtin_fontset_text
 from metabrowser.fonts.cache import (
-    _atomic_write_private_bytes,
     _dump_manifest_yaml,
     blob_path,
     installed_fontset_path,
-    manifest_path,
+    write_font_cache_file,
 )
 from metabrowser.fonts.schema import FontsetManifest, ResolvedFontFace
 from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
@@ -26,8 +25,8 @@ from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
 def _seed_fontset(cache_dir: Path, fontset_id: str, blob_bytes: bytes) -> str:
     fs = load_builtin_fontset(fontset_id)
     digest = hashlib.sha256(blob_bytes).hexdigest()
-    _atomic_write_private_bytes(cache_dir / CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
-    _atomic_write_private_bytes(blob_path(cache_dir, digest), blob_bytes)
+    write_font_cache_file(cache_dir, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    write_font_cache_file(cache_dir, f"fonts/blobs/{digest}.woff2", blob_bytes)
     manifest = FontsetManifest(
         fontset_id=fontset_id,
         sources_digest=fs.sources_digest(),
@@ -44,12 +43,14 @@ def _seed_fontset(cache_dir: Path, fontset_id: str, blob_bytes: bytes) -> str:
             )
         ],
     )
-    _atomic_write_private_bytes(
-        manifest_path(cache_dir, fontset_id),
+    write_font_cache_file(
+        cache_dir,
+        f"fonts/manifests/{fontset_id}.yml",
         _dump_manifest_yaml(manifest).encode("utf-8"),
     )
-    _atomic_write_private_bytes(
-        installed_fontset_path(cache_dir, fontset_id),
+    write_font_cache_file(
+        cache_dir,
+        f"fonts/installed/{fontset_id}.fontset.yml",
         load_builtin_fontset_text(fontset_id).encode("utf-8"),
     )
     return digest
@@ -117,7 +118,7 @@ def test_blob_route_serves_only_known_manifest_digests_with_strict_headers(
     # Plant an unreferenced orphan blob on disk; route must refuse to serve it.
     orphan = WOFF2_MAGIC + b"unreferenced-orphan"
     orphan_sha = hashlib.sha256(orphan).hexdigest()
-    _atomic_write_private_bytes(blob_path(cache_dir, orphan_sha), orphan)
+    write_font_cache_file(cache_dir, f"fonts/blobs/{orphan_sha}.woff2", orphan)
 
     client = TestClient(server.app)
 
@@ -146,13 +147,31 @@ def test_pull_route_handles_system_invalid_and_unknown_fontsets(
     assert client.post("/api/fonts/fontsets/does-not-exist/pull", json={}).status_code == 404
 
     # Corrupt installed YAML returns 422 with structured validation errors.
-    broken = installed_fontset_path(cache_dir, "noto")
-    broken.parent.mkdir(parents=True, exist_ok=True)
-    broken.write_text("id: noto\nweights:\n  sans_bold: 9999\n", encoding="utf-8")
+    write_font_cache_file(
+        cache_dir,
+        "fonts/installed/noto.fontset.yml",
+        b"id: noto\nweights:\n  sans_bold: 9999\n",
+    )
     bad_resp = client.post("/api/fonts/fontsets/noto/pull", json={})
     assert bad_resp.status_code == 422
     assert bad_resp.json()["code"] == "invalid_fontset"
     assert bad_resp.json()["errors"]
+
+    # Non-boolean force is rejected with 400; oversized body returns 413.
+    bad_force = client.post("/api/fonts/fontsets/system/pull", json={"force": "false"})
+    assert bad_force.status_code == 400
+    huge = client.post(
+        "/api/fonts/fontsets/system/pull",
+        content=b'{"pad":"' + (b"x" * 5000) + b'"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert huge.status_code == 413
+
+    # Manual offline mode refuses uncached pulls with 503 without outbound traffic.
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    offline_resp = client.post("/api/fonts/fontsets/clean/pull", json={})
+    assert offline_resp.status_code == 503
+    assert offline_resp.json()["code"] == "offline"
 
 
 def test_shell_renders_cached_blob_preload_and_custom_installed_fontset(
@@ -161,13 +180,19 @@ def test_shell_renders_cached_blob_preload_and_custom_installed_fontset(
     cache_dir = _setup_cache(tmp_path, monkeypatch)
     digest = _seed_fontset(cache_dir, "noto", WOFF2_MAGIC + b"noto-preload")
 
-    # Add a custom system fontset into fonts/installed/ and confirm it appears in #app-font-select.
+    # Add a custom system fontset (including </script> in label) + an invalid custom file.
     custom = yaml.safe_load(load_builtin_fontset_text("system"))
     custom["id"] = "studio-custom"
-    custom["label"] = "Studio Custom"
-    _atomic_write_private_bytes(
-        installed_fontset_path(cache_dir, "studio-custom"),
+    custom["label"] = "Studio </script><script>alert(1)</script>"
+    write_font_cache_file(
+        cache_dir,
+        "fonts/installed/studio-custom.fontset.yml",
         yaml.safe_dump(custom, sort_keys=False).encode("utf-8"),
+    )
+    write_font_cache_file(
+        cache_dir,
+        "fonts/installed/broken-custom.fontset.yml",
+        b"id: broken-custom\nweights: [broken\n",
     )
 
     import asyncio
@@ -185,6 +210,43 @@ def test_shell_renders_cached_blob_preload_and_custom_installed_fontset(
 
     assert f'href="/api/fonts/blobs/{digest}.woff2"' in html
     assert '<option value="noto" selected>Noto</option>' in html
-    assert '<option value="studio-custom">Studio Custom</option>' in html
+    assert 'value="studio-custom"' in html
+    # Unrenderable invalid custom fontsets are excluded from #app-font-select.
+    assert 'value="broken-custom"' not in html
+    # Label inside window.METABROWSER_SETTINGS must never break out of <script>.
+    assert "</script><script>alert(1)" not in html
+    assert "\\u003c/script>" in html
     assert 'id="app-fontset-css" href="/api/fonts/fontsets/noto.css?v=' in html
     assert json.dumps("studio-custom") in html
+
+
+def test_blob_route_refuses_symlink_and_css_etag_changes_on_invalid_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_dir = _setup_cache(tmp_path, monkeypatch)
+    digest = _seed_fontset(cache_dir, "noto", WOFF2_MAGIC + b"etag-and-symlink")
+    client = TestClient(server.app)
+
+    good = client.get("/api/fonts/fontsets/noto.css")
+    assert good.status_code == 200
+    assert "@font-face" in good.text
+
+    # Corrupt override drops manifest fallback -> distinct ETag, never stale 304.
+    write_font_cache_file(
+        cache_dir,
+        "fonts/installed/noto.fontset.yml",
+        b"id: noto\nweights:\n  sans_bold: 9999\n",
+    )
+    degraded = client.get(
+        "/api/fonts/fontsets/noto.css", headers={"If-None-Match": good.headers["etag"]}
+    )
+    assert degraded.status_code == 200
+    assert degraded.headers["etag"] != good.headers["etag"]
+
+    # Replacing a known blob with a symlink must be refused with 404.
+    outside = tmp_path / "outside.woff2"
+    outside.write_bytes(WOFF2_MAGIC + b"outside")
+    bpath = blob_path(cache_dir, digest)
+    bpath.unlink()
+    bpath.symlink_to(outside)
+    assert client.get(f"/api/fonts/blobs/{digest}.woff2").status_code == 404

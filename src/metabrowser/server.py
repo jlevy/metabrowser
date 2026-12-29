@@ -2066,9 +2066,8 @@ async def index(
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
-    client_settings_block = (
-        f"<script>window.METABROWSER_SETTINGS={_json.dumps(client_settings)};</script>"
-    )
+    client_settings_json = _json.dumps(client_settings).replace("<", "\\u003c")
+    client_settings_block = f"<script>window.METABROWSER_SETTINGS={client_settings_json};</script>"
     settings_block = (
         f"<script>window.METABROWSER_PATH_ENCODING={_json.dumps('utf16' if os.name == 'nt' else 'bytes')};</script>"
         f"<script>window.METABROWSER_CONTAINER_EXTS={_json.dumps(_container_exts())};</script>"
