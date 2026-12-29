@@ -56,8 +56,8 @@ from metabrowser.home import (
 
 log = logging.getLogger(__name__)
 
-# Unchanged default fontset so default Metabrowser rendering stays identical.
-DEFAULT_FONTSET_ID: Final = "kpress"
+# Default active fontset for new sessions without a `metabrowser.interfaceFont` cookie.
+DEFAULT_FONTSET_ID: Final = "public"
 BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = (
     "kpress",
     "public",

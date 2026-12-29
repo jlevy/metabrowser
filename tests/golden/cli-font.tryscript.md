@@ -28,15 +28,15 @@ Verifies the curated built-in fontsets (`kpress`, `public`, `hanken`, `hyperlegi
 $ METABROWSER_CACHE_DIR=$PWD/cache metab font list
 ID            LABEL         SOURCE   DELIVERY  STATUS      SIZE
 ------------  ------------  -------  --------  ----------  ----
-kpress*       KPress        builtin  cached    not_cached     -
-public        Public        builtin  cached    not_cached     -
+kpress        KPress        builtin  cached    not_cached     -
+public*       Public        builtin  cached    not_cached     -
 hanken        Hanken        builtin  cached    not_cached     -
 hyperlegible  Hyperlegible  builtin  cached    not_cached     -
 noto          Noto          builtin  cached    not_cached     -
 plex          Plex          builtin  cached    not_cached     -
 system        System        builtin  system    system         -
 
-Default: kpress (*)
+Default: public (*)
 Cache:   [SANDBOX]/cache/fonts
 ? 0
 ```

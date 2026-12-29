@@ -31,7 +31,7 @@ def test_fontset_softschema_has_no_drift() -> None:
 
 
 def test_builtin_fontsets_validate_and_preserve_curated_defaults() -> None:
-    assert DEFAULT_FONTSET_ID == "kpress"
+    assert DEFAULT_FONTSET_ID == "public"
     assert BUILTIN_FONTSET_IDS == (
         "kpress",
         "public",

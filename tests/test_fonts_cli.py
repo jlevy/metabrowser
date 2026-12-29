@@ -103,7 +103,7 @@ def test_font_list_show_and_validate_cli(tmp_path: Path) -> None:
     listed = _run_metab(["font", "list", "--json"], env=env)
     assert listed.exit_code == 0, listed.stderr
     payload = json.loads(listed.stdout)
-    assert payload["default"] == "kpress"
+    assert payload["default"] == "public"
     ids = [item["id"] for item in payload["fontsets"]]
     assert ids == ["kpress", "public", "hanken", "hyperlegible", "noto", "plex", "system"]
     statuses = {item["id"]: item["status"] for item in payload["fontsets"]}
