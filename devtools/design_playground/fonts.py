@@ -211,7 +211,7 @@ def _fs_static(slug: str, weights: tuple[int, ...] = (400, 700)) -> list[FontFac
 SANS_OPTIONS: list[FontOption] = [
     {
         "id": "source-sans-3",
-        "label": "KPress — Source Sans 3 (bundled VF)",
+        "label": "Source Sans 3 (VF)",
         "stack": f'"Source Sans 3 Variable", {SYSTEM_SANS_STACK}',
         "fallback": KPRESS_SANS_FALLBACK,
         "source": "bundled",
@@ -222,7 +222,7 @@ SANS_OPTIONS: list[FontOption] = [
             "1,200..900&display=swap"
         ),
         "variable_weight": True,
-        "note": "Metabrowser KPress bundled variable UI sans (200–900).",
+        "note": "Adobe humanist variable UI sans (200–900); bundled locally and used in the KPress fontset.",
     },
     {
         "id": "system-sans",
@@ -612,7 +612,7 @@ SANS_OPTIONS: list[FontOption] = [
 SERIF_OPTIONS: list[FontOption] = [
     {
         "id": "pt-serif",
-        "label": "KPress — PT Serif (bundled)",
+        "label": "PT Serif (static 400/700)",
         "stack": f'"PT Serif", {SYSTEM_SERIF_STACK}',
         "fallback": KPRESS_SERIF_FALLBACK,
         "source": "bundled",
@@ -623,7 +623,7 @@ SERIF_OPTIONS: list[FontOption] = [
             "1,400;1,700&display=swap"
         ),
         "variable_weight": False,
-        "note": "Bundled KPress reading serif (400 / 700); crisp transitional-humanist baseline.",
+        "note": "Crisp transitional-humanist serif (400 / 700); bundled locally and used in the KPress fontset.",
     },
     {
         "id": "system-serif",
@@ -1040,7 +1040,7 @@ MONO_OPTIONS: list[FontOption] = [
     },
     {
         "id": "planetaire-mono",
-        "label": "Planetaire Mono Text (KPress bundled)",
+        "label": "Planetaire Mono Text (bundled)",
         "stack": f'"Planetaire Mono Text", {PLATFORM_MONO_STACK}',
         "fallback": PLATFORM_MONO_STACK,
         "source": "bundled",
