@@ -199,6 +199,7 @@ import WebKit
         #expect(abs(m.end.mid - m.num.mid) <= 2.0)
         // Held 1-line title packs at top of its 60 px row with View on GitHub beside #42.
         #expect(m.heldRow.height >= 58)
+        #expect(m.heldNum.bottom <= m.heldRow.top + m.heldRow.height / 2 + 2.0)
         #expect(abs(m.heldEnd.mid - m.heldNum.mid) <= 2.0)
         // Labels sit directly below [ Open ] before author meta; standard = 20 px, compact = 16 px.
         #expect(m.labels.top >= m.opened.bottom + 4)
