@@ -5,11 +5,11 @@ title: Design-system loading gate, unified Issue/PR presentation, Events model, 
 kind: epic
 status: open
 priority: 2
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-29-events-model-and-activity-feed.md
 labels: []
 dependencies: []
 created_at: 2026-12-29T19:42:58.845Z
-updated_at: 2026-12-29T19:55:09.252Z
+updated_at: 2026-12-29T20:16:34.372Z
 ---
-Phase 0A: Eliminate inline status text ('Refreshing...', 'Fetching...', etc.) and upgrade test_loading_states.py to a TypeScript AST gate. Phase 0B: Unify Issue and Pull Request presentation across nav (avatar-only + comment tally right after avatar), overview, detail header/sticky bar, and events via shared entity-presentation.js. Phases 1-3: Upgrade /api/updates, Activity/Events tab, and Overview Recent Activity with verb-first taxonomy, deterministic R1-R6 subsumption with pre-collapsed Associated events disclosures, virtualized infinite scrolling with anchored_now and v2 multi-span cursors, and Tier-1 Overview highlights. Open decisions D1-D10 tracked in the plan spec.
+Approved spec (D1-D10 resolved). Phase 0A: Strict shape-only loading states everywhere (measured numeric counts only; Cloud Status spinner/Active) and TypeScript AST + HTML template gate in test_loading_states.py with zero allowlist. Phase 0B: Unified Issue/PR presentation (entity-presentation.js) grounded in true Git/GitHub objects—compact nav avatar-only + [💬 N] right after avatar, hide 0 in Nav/Overview/Sticky/Events, always show [💬 N comments] with constituent breakdown tooltip on detail headers, totalCommentsCount for PRs, and semantic review verdicts (no raw review count). Phases 1-3: Structured verb-first Events model, R1-R6 subsumption with Associated events disclosures, auto-ungroup + Raw toggle, Comments + conditional Stacks chips, Activity (Y) default All window with virtualized infinite scrolling (anchored_now + v2 multi-span cursors), and 4-row Tier-1 Overview highlights.
