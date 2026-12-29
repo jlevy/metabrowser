@@ -28,6 +28,7 @@ from metabrowser.cli.clone_report import (
     format_size,
 )
 from metabrowser.git.progress import GitProgress
+from tests.full_of_open_files import run_full_of_open_files
 
 URL = "https://github.com/owner/repo"
 WHERE = "~/.cache/metabrowser"
@@ -407,6 +408,66 @@ def test_no_line_is_written_to_a_pipe_that_would_block(clock: Clock, terminal: b
     finally:
         os.close(reader)
         os.close(writer)
+
+
+_REPORTS_TO_A_FULL_PIPE = r"""
+import io, os
+from metabrowser.cli.clone_report import CloneReport
+
+reader, writer = os.pipe()
+os.set_blocking(writer, False)
+try:
+    while True:
+        os.write(writer, b"x" * 65536)
+except BlockingIOError:
+    pass
+
+
+class Counted(io.StringIO):
+    writes = 0
+
+    def fileno(self):
+        return writer
+
+    def write(self, text):
+        self.writes += 1
+        return super().write(text)
+
+
+def writes_of_a_first_line():
+    stream = Counted()
+    CloneReport("https://github.com/owner/repo", "~/.cache/metabrowser", stream=stream).phase(
+        "fetching every object"
+    )
+    return stream.writes
+
+
+to_a_full_pipe = writes_of_a_first_line()
+os.set_blocking(reader, False)
+try:
+    while os.read(reader, 1 << 20):
+        pass
+except BlockingIOError:
+    pass
+print(to_a_full_pipe, writes_of_a_first_line())
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a full pipe is staged with POSIX descriptors")
+def test_a_full_pipe_is_seen_whatever_number_its_descriptor_has() -> None:
+    """The question is asked of a descriptor ``select`` cannot be asked about.
+
+    Stderr has a low number, but the report asks about whatever stream it is given. In
+    a process with more files open than ``select`` takes, the question raised
+    ``ValueError``, which reads as a stream that can be written, so a line went to a
+    pipe that would block.
+    """
+
+    done = run_full_of_open_files(_REPORTS_TO_A_FULL_PIPE)
+    assert done.returncode == 0, done.stderr
+    to_a_full_pipe, once_it_has_room = map(int, done.stdout.split())
+    assert to_a_full_pipe == 0
+    assert once_it_has_room > 0
 
 
 def test_a_status_that_was_dropped_is_due_again_at_once(

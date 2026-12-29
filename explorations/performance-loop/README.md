@@ -2552,6 +2552,69 @@ dependency surface. That keeps the standard run repeatable under
 Manual loading and probe pasting remain a diagnostic fallback for environments where the
 headed driver cannot control Chrome; they are not the release-comparison workflow.
 
+## Pulse, Activity, and Contributors Performance and Flicker Suite
+
+[`pulse_activity_bench.py`](pulse_activity_bench.py) and
+[`pulse-activity-probe.mjs`](pulse-activity-probe.mjs) provide a repeatable end-to-end
+benchmark for Repository Overview, Activity (`Y`), Pulse (`L`), and Contributors (`C`)
+across visual stability, frontend navigation, backend serving, and live GitHub refresh
+concurrency. Every run launches ephemeral `metab serve` servers on free loopback ports
+with isolated `0o700` cache directories, never mutating `--cache-seed`, and writes
+`summary.json`, `summary.md`, and a schema-valid `experiment-snippet.yaml` under `--out`
+(defaulting to the gitignored `.bench/pulse-activity/<timestamp>`).
+
+```shell
+UV="uv --config-file uv.toml run --frozen python"
+
+# Backend-only offline check (cold, post-startup-prewarm, warm, ETag 304; 0 GitHub quota)
+$UV explorations/performance-loop/pulse_activity_bench.py --mode backend --runs 3
+
+# Browser-only visual stability and tab navigation check (Chrome CDP)
+$UV explorations/performance-loop/pulse_activity_bench.py --mode chrome --dwell-ms 3000
+
+# Full diagnostic with a read-only warm disk cache seed and opt-in live GitHub refresh audit
+$UV explorations/performance-loop/pulse_activity_bench.py \
+  --mode all --runs 3 --cache-seed /path/to/repo-cache --live-github
+
+# Interleaved paired A/B round (emits paired results + component_regressions anti-tradeoff check)
+$UV explorations/performance-loop/pulse_activity_bench.py \
+  --mode all --runs 3 --cache-seed /path/to/repo-cache \
+  --baseline-metab /path/to/control/bin/metab \
+  --candidate-metab /path/to/candidate/bin/metab
+```
+
+### Multi-Component Weighted Composite Score
+
+To let optimization rounds iterate on one transparent number without hiding flicker or
+per-tab regressions behind faster averages, `pulse_activity_bench.py` computes a
+versioned `0–100` composite score (`SCORE_RUBRIC_VERSION = 1`, higher is better) from
+five named components:
+
+| Component | Default Weight | What It Measures |
+| --- | ---: | --- |
+| `visual_stability` | 25% | `RECREATED_LOADING` count (steep zero-tolerance penalty), `rAF` `visible → hidden → visible` strobes, breathing-box span (ms), Overview README jump (px), worst per-tab CLS, and CSS late-load height shifts (px) |
+| `overview_landing` | 20% | Cold/stale Overview `git-pulse` ready (ms), `Recent Activity` first rows (ms), and `repo-metadata` standing ready (ms) |
+| `tab_responsiveness` | 25% | `Activity (Y)` first 50 rows and settled latency after dwell (`D1`) and direct open (`D2`/`D3`), `Pulse (L)` 30-day churn and refs/releases latency, and `Contributors (C)` top-1 detail latency |
+| `backend_serving` | 20% | Post-prewarm `git/pulse` (`all` and `30d` churn), warm GitHub `/api/updates` latency and duplicate count, warm `source/refs` and `git/contributor`, and `github/activity` and `releases` warm latency plus `304` wire savings |
+| `provider_refresh` | 10% | Opt-in (`--live-github`): cold `POST activity-refresh` and `releases-refresh` wall time, redundant `gh` `repeats`, `peak_in_flight`, and rate-limit point spend |
+
+- **Smooth monotonic curves:** Every metric maps continuously from `good -> 100` to
+  `poor -> 0` (logarithmic for positive latencies and steep log-zero for counts, CLS,
+  and pixel jumps), leaving zero dead zones.
+- **Automatic weight re-normalization:** When `--live-github` is omitted (the default
+  zero-quota offline mode) or when running `--mode backend` or `--mode chrome`, omitted
+  components are excluded and active weights automatically re-normalize to `1.0`. Pass
+  `--weights <file.toml|file.json>` to override default component weights for a focused
+  campaign.
+- **Anti-tradeoff guard:** Every summary reports `min_component_score`. In paired
+  `--baseline-metab` vs `--candidate-metab` mode, any component dropping by more than
+  `2.0` points is recorded in `component_regressions[]` and marks `anti_tradeoff_ok`
+  false even if the composite score rises.
+
+For the worked baseline/candidate record establishing `H122` and `H123` (`13.6 → 72.1`),
+see [exp-154](experiments/exp-154-pulse-activity-visual-and-cache-perf.md) and its
+[protocol](experiments/exp-154-protocol.txt).
+
 ## Responsiveness, and the one precondition that invalidates it
 
 **The principle.** The UI thread is never blocked by backend work.

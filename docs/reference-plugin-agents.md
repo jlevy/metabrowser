@@ -65,11 +65,11 @@ Session tab with the Log it always had.
 Each of these is a route, so an agent reads the same data without a browser:
 
 ```shell
-metab ~ --api '/api/plugin/agents/catalog' --format json
-metab ~ --api '/api/plugin/agents/sessions?agent=claude&sort=size&limit=10' --format json
-metab ~ --api '/api/plugin/agents/session?path=.claude/projects/PROJECT/ID.jsonl' --format json
-metab ~ --api '/api/plugin/agents/records?path=.claude/projects/PROJECT/ID.jsonl&kind=error' --format json
-metab ~ --api '/api/plugin/agents/live' --format json
+metab api '/api/plugin/agents/catalog' -C ~ --json
+metab api '/api/plugin/agents/sessions?agent=claude&sort=size&limit=10' -C ~ --json
+metab api '/api/plugin/agents/session?path=.claude/projects/PROJECT/ID.jsonl' -C ~ --json
+metab api '/api/plugin/agents/records?path=.claude/projects/PROJECT/ID.jsonl&kind=error' -C ~ --json
+metab api '/api/plugin/agents/live' -C ~ --json
 ```
 
 Add `sync=1` to wait until every session is summarized, which the page does not.
@@ -101,9 +101,9 @@ Coding-agent session logs are JSONL files, and Metabrowser opens them as timelin
 The same parse is available without a browser:
 
 ```shell
-metab ./runs --show .logs/session.jsonl
-metab ./runs --api '/api/file?path=.logs/session.jsonl' --format json
-metab ./runs --api '/api/plugin/agents/charts?path=.logs/session.jsonl' --format json
+metab show .logs/session.jsonl -C ./runs
+metab api '/api/file?path=.logs/session.jsonl' -C ./runs --json
+metab api '/api/plugin/agents/charts?path=.logs/session.jsonl' -C ./runs --json
 ```
 
 The `/api/file` envelope carries the events and a summary: the agent, event, tool-call,

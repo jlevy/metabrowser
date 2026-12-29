@@ -180,7 +180,7 @@ $ node tests/dom/github-pulls-stack-files-session.js
       "comparisons read": [],
       "label": "Changed files of Stack #70",
       "loading": false,
-      "notice": "Could not list the changed files. [retry]",
+      "notice": "GitHub CLI could not complete the request. [retry]",
       "line": null,
       "rows": [],
       "next poll in": [
@@ -215,7 +215,7 @@ $ node tests/dom/github-pulls-stack-files-session.js
       "comparisons read": [],
       "label": "Changed files of Stack #70",
       "loading": false,
-      "notice": "Could not list the changed files. [retry]",
+      "notice": "GitHub CLI could not complete the request. [retry]",
       "line": null,
       "rows": [],
       "next poll in": [
@@ -230,7 +230,7 @@ $ node tests/dom/github-pulls-stack-files-session.js
       "comparisons read": [],
       "label": "Changed files of Stack #70",
       "loading": false,
-      "notice": "Could not list the changed files. [retry]",
+      "notice": "GitHub CLI could not complete the request. [retry]",
       "line": null,
       "rows": [],
       "next poll in": [
@@ -334,7 +334,7 @@ $ node tests/dom/github-pulls-stack-files-session.js
       "comparisons read": [],
       "label": "Changed files of Stack #70",
       "loading": false,
-      "notice": "Could not list the changed files. [retry]",
+      "notice": "GitHub CLI could not complete the request. [retry]",
       "line": null,
       "rows": [],
       "next poll in": [
@@ -592,7 +592,7 @@ $ node tests/dom/github-pulls-stack-files-session.js
       "comparisons read": [],
       "label": "Changed files of Stack #70",
       "loading": false,
-      "notice": "Could not list the changed files. [retry]",
+      "notice": "GitHub CLI could not complete the request. [retry]",
       "line": null,
       "rows": [],
       "next poll in": [

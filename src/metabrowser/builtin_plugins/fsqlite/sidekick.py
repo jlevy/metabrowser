@@ -37,11 +37,10 @@ from starlette.responses import JSONResponse
 
 from metabrowser.builtin_plugins.fsqlite import source, store
 from metabrowser.builtin_plugins.fsqlite.source import StoreFiles
-from metabrowser.builtin_plugins.sqlite.database import segment_name
+from metabrowser.builtin_plugins.sqlite.database import segment_name, subject_key
 from metabrowser.builtin_plugins.sqlite.sidekick import child_rows, schema_objects
 from metabrowser.content_errors import ContentReadError
 from metabrowser.source import (
-    get_source_session,
     resolve_content,
     resolve_content_container,
     resolve_session_identity,
@@ -63,11 +62,6 @@ def _error(
         },
         status_code=status,
     )
-
-
-def _subject_key() -> str:
-    session = get_source_session()
-    return f"{session.subject.kind}:{session.generation}"
 
 
 async def _open(
@@ -170,7 +164,7 @@ async def info_handler(request: Request) -> JSONResponse:
     opened = await _open(path, "fsqlite_error", tables=True)
     if isinstance(opened, JSONResponse):
         return opened
-    subject = _subject_key()
+    subject = subject_key()
     payload = await run_in_threadpool(
         _store_info, opened[0], path, deadline=deadline, subject=subject
     )
@@ -222,7 +216,7 @@ async def schema_handler(request: Request) -> JSONResponse:
             return _error(
                 "fsqlite_error", path, "table_not_found", f"no table {inner!r} in this store", 404
             )
-    subject = _subject_key()
+    subject = subject_key()
     payload = await run_in_threadpool(
         _store_schema, found, path, name, deadline=deadline, subject=subject
     )
@@ -258,7 +252,7 @@ async def children_handler(request: Request) -> JSONResponse:
     opened = await _open(path, "fsqlite_children")
     if isinstance(opened, JSONResponse):
         return opened
-    subject = _subject_key()
+    subject = subject_key()
     payload = await run_in_threadpool(
         _store_children, opened[0], deadline=deadline, subject=subject
     )

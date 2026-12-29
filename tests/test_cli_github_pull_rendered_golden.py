@@ -214,23 +214,30 @@ def test_golden_rendered_markdown_redlines_answer_one_admitted_file(
 ) -> None:
     session = _Session(tmp_path, monkeypatch, pull_origin)
     selected = f"{PULL}/7"
-    acquired = session.run(selected, "--no-serve")
+    acquired = session.run("fetch", selected)
     assert acquired.exit_code == 0, acquired.stderr
     base, head = _markdown_head(pull_origin, tmp_path)
     session.answer(_answering(pull_origin, base, head))
     refreshed = session.run(
-        selected, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=7, retry=True)
+        "api",
+        f"{ROUTE}-refresh",
+        "-C",
+        selected,
+        "--data",
+        _body(tmp_path, number=7, retry=True),
     )
     assert refreshed.exit_code == 0, refreshed.stderr
-    envelope = run_metab((selected, "--api", f"{ROUTE}?number=7")).payload()
+    envelope = run_metab(("api", f"{ROUTE}?number=7", "-C", selected)).payload()
     route = envelope["rendered_route"]
     assert route.startswith("/api/plugin/github/pull-rendered-diff?number=7&")
     assert f"right={head}" in route
-    manifest = run_metab((selected, "--api", envelope["comparison_route"])).payload()["manifest"]
+    manifest = run_metab(("api", envelope["comparison_route"], "-C", selected)).payload()[
+        "manifest"
+    ]
     ids = {(change["new"] or change["old"])["path"]: change["id"] for change in manifest["files"]}
 
     def rendered(query: str, *, ok: bool = True) -> dict[str, object]:
-        result = session.run(selected, "--api", f"{route}{query}")
+        result = session.run("api", f"{route}{query}", "-C", selected)
         assert (result.exit_code == 0) is ok, (query, result.stdout, result.stderr)
         return result.payload()
 
@@ -282,7 +289,7 @@ def test_golden_rendered_markdown_redlines_answer_one_admitted_file(
     # child answers it, started for this one request. Kept out of the transcript for its
     # size (mb-rm40: before, the file was refused, and the page hid its chooser).
     assert MARKDOWN_DIFF_MAX_BYTES < len(_BIG) < len(_HUGE)
-    big = run_metab((selected, "--api", f"{route}&file={ids['docs/big.md']}")).payload()
+    big = run_metab(("api", f"{route}&file={ids['docs/big.md']}", "-C", selected)).payload()
     assert big["status"] == "ready", {key: big[key] for key in big if key != "blocks"}
     assert [block["kind"] for block in big["blocks"]] == ["added", "added"]
     assert sum(len(block["html"]) for block in big["blocks"]) > len(_BIG)
@@ -324,7 +331,7 @@ def test_golden_rendered_markdown_redlines_answer_one_admitted_file(
     assert (comments["status"], comments["source_only"]) == ("ready", True)
     # Inside strict JSON's 128 KiB and past YAML's 48 KiB: read whole for the one, and
     # refused before reading for the other. Kept out of the transcript for its size.
-    sized = run_metab((selected, "--api", f"{route}&file={ids['config/sized.json']}")).payload()
+    sized = run_metab(("api", f"{route}&file={ids['config/sized.json']}", "-C", selected)).payload()
     assert sized["status"] == "ready"
     assert 48 * 1024 < len(_STRUCTURED_HEAD["config/sized.json"]) * 2 < 128 * 1024
     assert len(_STRUCTURED_HEAD["config/huge.json"]) * 2 > 128 * 1024
@@ -343,7 +350,7 @@ def test_golden_rendered_markdown_redlines_answer_one_admitted_file(
         for entry in twice["root"][0]["entries"]  # pyright: ignore[reportIndexIssue, reportUnknownVariableType, reportGeneralTypeIssues]
     ] == [("context", "admin", False), ("removed", "level", 1), ("added", "level", 2)]
     # Kept out of the transcript, which its assets list would take past its line budget.
-    legacy = run_metab((selected, "--api", f"{route}&file={ids['wiki/legacy.md']}")).payload()
+    legacy = run_metab(("api", f"{route}&file={ids['wiki/legacy.md']}", "-C", selected)).payload()
     assert (legacy["status"], legacy["source_only"]) == ("ready", False)
     assert [block["kind"] for block in legacy["blocks"]] == [  # pyright: ignore[reportUnknownVariableType, reportGeneralTypeIssues]
         "context",
@@ -363,7 +370,7 @@ def test_golden_rendered_markdown_redlines_answer_one_admitted_file(
     assert rendered(f"&file={ids['config/sized.yaml']}&blocks=0-1")["status"] == "too_large"
     other = route.replace(f"left={envelope['record']['comparison']['base']}", "left=" + "0" * 40)
     session.blocks.append("")
-    refused = session.run(selected, "--api", f"{other}&file={ids['docs/guide.md']}")
+    refused = session.run("api", f"{other}&file={ids['docs/guide.md']}", "-C", selected)
     assert refused.exit_code != 0
     assert refused.payload()["code"] == "snapshot_expired"
 

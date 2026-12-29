@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -43,17 +44,29 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.checkout import claim_source
+from metabrowser.builtin_plugins.github.gh import (
+    account_cache_key,
+    invalidate_account_cache,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
     UnreadableItemError,
     active_account,
     as_dict,
     cache_unwritable,
+    newer_cache,
     read_list,
     readable_items,
+    refresh_outcome_for_error,
+    unknown_cache,
     utc_stamp,
+)
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    NewerCatalogError,
+    UnknownCatalogError,
 )
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_FILE_PAGES,
@@ -262,7 +275,21 @@ def _assembled(
 async def _write(repository: ListedRepository, listed: PullFileList) -> None:
     try:
         await asyncio.to_thread(write_pull_files, repository.home, repository.slug, listed)
-    except (RecordTooLargeError, PrivateStorageError, OSError) as exc:
+    except NewerCatalogError as exc:
+        raise newer_cache(
+            f"the changed files of pull request #{listed.number}",
+            str(exc),
+            source=repository.source,
+            checkout=repository.checkout,
+        ) from exc
+    except UnknownCatalogError as exc:
+        raise unknown_cache(
+            f"the changed files of pull request #{listed.number}",
+            str(exc),
+            source=repository.source,
+            checkout=repository.checkout,
+        ) from exc
+    except (RecordTooLargeError, PrivateStorageError, OSError, sqlite3.Error) as exc:
         log.debug("could not write the list of changed files: %s", exc)
         raise cache_unwritable(
             f"the changed files of pull request #{listed.number}",
@@ -276,11 +303,28 @@ async def _from_github(
     repository: ListedRepository,
     number: int,
     login: str,
+    account_key: object,
     slot: Slot,
     generation: str,
     known_head: Callable[[], KnownHead] | None,
 ) -> PullFileList:
     reader = f"gh:{login}"
+
+    async def _ensure_same_account() -> None:
+        # R11: Avoid spawning ``gh api user`` on every page when local gh binary/config/
+        # token state has not changed. If ``hosts.yml`` or env token identity changes
+        # mid-refresh, re-verify immediately and abort before writing mixed-account rows.
+        if account_cache_key() == account_key:
+            return
+        async with slot():
+            if await active_account() != login:
+                invalidate_account_cache()
+                raise PullDataError(
+                    "account_changed",
+                    "the active gh account changed during the read, so it is not taken as "
+                    "complete; open the files again",
+                )
+
     # Observed before the first page, so a push during the read can only make the list look
     # older than it is, which costs one more refresh and never passes a stale list as current.
     known: KnownHead = await asyncio.to_thread(known_head) if known_head else (None, None)
@@ -317,14 +361,7 @@ async def _from_github(
         )
         # Never fewer rows than the file holds, so a reread does not shrink what a reader has.
         if len(partial.rows) > held:
-            # A later page can fail before the final account check runs.
-            async with slot():
-                if await active_account() != login:
-                    raise PullDataError(
-                        "account_changed",
-                        "the active gh account changed during the read, so it is not taken as "
-                        "complete; open the files again",
-                    )
+            await _ensure_same_account()
             await _write(repository, partial)
     listed = _assembled(
         repository,
@@ -337,13 +374,7 @@ async def _from_github(
         final=True,
         known=known,
     )
-    async with slot():
-        if await active_account() != login:
-            raise PullDataError(
-                "account_changed",
-                "the active gh account changed during the read, so it is not taken as "
-                "complete; open the files again",
-            )
+    await _ensure_same_account()
     await _write(repository, listed)
     return listed
 
@@ -424,6 +455,7 @@ async def refresh_pull_files(
     slot: Slot,
     known_head: Callable[[], KnownHead] | None = None,
     fallback: Callable[[], Awaitable[bool]] | None = None,
+    retry: bool = False,
 ) -> PullFileList:
     """List pull request *number*'s changed files and cache them; see the module.
 
@@ -438,6 +470,7 @@ async def refresh_pull_files(
 
     reader: str | None = None
     held: PullRefreshStamp | None = None
+    persisted_hold: gh_budget.PersistedRateHold | None = None
     source_claimed = False
     try:
         # Publish and bind a checkout before using its canonical cache paths.
@@ -446,40 +479,70 @@ async def refresh_pull_files(
         # One identity for the whole refresh, including every progressive page or fallback.
         generation = uuid4().hex
         listed = await _from_comparison(repository, number, local, generation) if local else None
+        now_check = pull_list.utc_now()
         stamp = await asyncio.to_thread(
             read_files_refresh, repository.home, repository.slug, number
         )
-        held = stamp if rate_limit_holds(stamp, now=pull_list.utc_now()) else None
+        held = stamp if rate_limit_holds(stamp, now=now_check) else None
+        persisted_hold = await asyncio.to_thread(
+            gh_budget.read_persisted_rate_hold,
+            repository.home,
+            repository.slug,
+            now=now_check,
+        )
         # A named comparison can still fail or be truncated. The saved network hold
         # applies after that local attempt, and is retained unchanged below.
-        if listed is None and held is not None:
-            raise PullDataError(
-                "rate_limited",
-                held.message or "GitHub's rate limit holds; retry after the reset time",
-                reset_at=held.reset_at,
+        if listed is None and (held is not None or persisted_hold is not None):
+            reset_at = (
+                held.reset_at
+                if held is not None
+                else (persisted_hold.reset_at if persisted_hold is not None else None)
             )
+            message = (
+                held.message if held is not None else None
+            ) or "GitHub's rate limit holds; retry after the reset time"
+            raise PullDataError("rate_limited", message, reset_at=reset_at)
         if listed is not None:
             await _write(repository, listed)
-        elif fallback is not None and not await fallback():
+        elif (fallback is not None and not await fallback()) or gh_budget.connectivity_defer(
+            retry=retry
+        ):
             raise FallbackRefused
         else:
-            async with slot():
-                login = await active_account()
-            reader = f"gh:{login}"
-            listed = await _from_github(repository, number, login, slot, generation, known_head)
+            # R11: verify the active account once per refresh under reuse_verified_account
+            # instead of spawning per-page checks across every paginated files read.
+            with reuse_verified_account(now=pull_list.utc_now()):
+                async with slot():
+                    login = await active_account()
+                account_key = account_cache_key()
+                reader = f"gh:{login}"
+                listed = await _from_github(
+                    repository, number, login, account_key, slot, generation, known_head
+                )
     except PullDataError as exc:
+        outcome = refresh_outcome_for_error(exc)
         # The job that runs this records the failure as its own (metabrowser.event_log).
-        event_log.current().note_failure(exc.state, str(exc))
-        if held is not None and exc.state == "rate_limited":
+        event_log.current().note_failure(outcome, str(exc))
+        if (held is not None or persisted_hold is not None) and exc.state == "rate_limited":
             # This attempt stopped at the already saved hold, before any provider request.
             raise
         stamp = PullRefreshStamp(
-            outcome=exc.state,
+            outcome=outcome,
             message=str(exc)[:_MESSAGE_CHARS],
             reset_at=exc.reset_at or (held.reset_at if held is not None else None),
             at=utc_stamp(pull_list.utc_now()),
             reader=reader,
         )
+        if outcome == "rate_limited" and source_claimed:
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=exc.reset_at is None,
+            )
         await asyncio.to_thread(
             write_files_refresh,
             repository.home,

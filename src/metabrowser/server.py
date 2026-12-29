@@ -28,7 +28,7 @@ from __future__ import annotations
 # discovery so both entry points use the same dotenv, path, and readiness
 # bootstrap.
 if __name__ == "__main__":
-    from metabrowser.cli.main import main as _cli_main
+    from metabrowser.cli.app import main as _cli_main
 
     _cli_main()
     raise SystemExit
@@ -96,6 +96,12 @@ from metabrowser.checkout_revisions import checkout_revisions, lifespan_checkout
 from metabrowser.checkout_store import lifespan_checkout_store
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
 from metabrowser.commit_ids import short_commit
+from metabrowser.connectivity import (
+    ConnectivityCoordinator,
+    bind_connectivity,
+    connectivity_coordinator,
+    lifespan_connectivity,
+)
 from metabrowser.content_errors import ContentReadError, SourceChangedError, content_error_wire
 from metabrowser.content_sniff import (
     MEDIA_SIGNATURE_BYTES,
@@ -143,12 +149,14 @@ from metabrowser.frontmatter_yaml import (
 )
 from metabrowser.fs_paths import is_visible_segment
 from metabrowser.git.history import lifespan_history_sessions
-from metabrowser.git.routes import GIT_ROUTES, prepare_initial_history
+from metabrowser.git.pulse import lifespan_pulse_service
+from metabrowser.git.routes import GIT_ROUTES, prepare_initial_history, prepare_initial_pulse
 from metabrowser.gz_io import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
     ArtifactPath,
 )
+from metabrowser.health_routes import HEALTH_ROUTES
 from metabrowser.http_caching import (
     BUILD_TAG,
     address_version,
@@ -261,6 +269,7 @@ from metabrowser.settings import (
     ROLLUP_MAX_NODES,
     ROLLUP_MAX_TOP,
     SLOW_OPERATION_LOG_SECONDS,
+    SSE_HEARTBEAT_INTERVAL_S,
     SYNTAX_HIGHLIGHT_MAX_BYTES,
     TEXT_PREVIEW_CHUNK_BYTES,
     TEXT_PREVIEW_REQUEST_MAX_BYTES,
@@ -268,7 +277,7 @@ from metabrowser.settings import (
     blocks_remote_images,
     client_settings_dict,
 )
-from metabrowser.shell_glyphs import REFRESH_SVG
+from metabrowser.shell_glyphs import CLOUD_SVG, REFRESH_SVG
 from metabrowser.source import (
     ContentRef,
     SourceSession,
@@ -330,12 +339,22 @@ from metabrowser.tree_groups import (
     parse_group,
     parse_group_by,
 )
+from metabrowser.tree_sources import (
+    WORKTREE_RAW_PREFIX,
+    TreeSourceReads,
+    requested_worktree,
+)
+from metabrowser.updates.routes import UPDATES_ROUTES
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
+    TreeRoute,
     decode_safe_commit_route,
+    decode_safe_issue_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
+    decode_tree_route,
+    format_tree_href,
 )
 
 if TYPE_CHECKING:
@@ -1134,14 +1153,16 @@ class _RawTrustHeaderMiddleware:
 
     @staticmethod
     def _is_raw_scope(scope: dict[str, Any]) -> bool:
-        """True for ``/raw`` and ``/raw/...``, false for ``/rawfoo``.
+        """True for either raw namespace, false for other paths.
 
         ``_route_path`` strips any ``root_path`` first, so the check
         still names the route when the app is mounted under a prefix.
         """
 
         path = _route_path(scope)
-        return path == "/raw" or path.startswith("/raw/")
+        return path in ("/raw", WORKTREE_RAW_PREFIX.rstrip("/")) or path.startswith(
+            ("/raw/", WORKTREE_RAW_PREFIX)
+        )
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http" or not self._is_raw_scope(scope):
@@ -1149,11 +1170,16 @@ class _RawTrustHeaderMiddleware:
             return
 
         started = False
-        # The profile of the subject served as the request arrives: a pin is never
-        # trusted. The handler resolves the subject again and marks the scope when it
-        # answers a pin (`_RAW_PINNED_SCOPE`), so a pin attached in between still gets a
-        # pin's headers; a pin replaced in between keeps the stricter ones it began with.
-        process_active = capabilities_for(pinned_revision=_pin_is_served()).active_content
+        # Classify the source before code requests can reach the router. The handler
+        # also marks responses that read a revision, so an unqualified read that sees
+        # a concurrent pin switch keeps the stricter of the two profiles.
+        worktree = (
+            True
+            if _route_path(scope).startswith(WORKTREE_RAW_PREFIX)
+            else requested_worktree(scope)
+        )
+        pinned = _pin_is_served() if worktree is None else not worktree
+        process_active = capabilities_for(pinned_revision=pinned).active_content
 
         # ``MutableMapping``, not ``dict``: this wrapper is handed to
         # ``Response.__call__`` below, whose ``Send`` alias is written
@@ -1240,6 +1266,7 @@ def _end_request_span(
     query: str,
     record: server_timing.Record,
     failure: BaseException | None,
+    req_bytes: int = 0,
 ) -> None:
     """End a request's event-log span with what the request log line says.
 
@@ -1249,6 +1276,8 @@ def _end_request_span(
     """
 
     attrs: dict[str, Any] = {"status": status, "bytes": body_bytes}
+    if req_bytes > 0:
+        attrs["req_bytes"] = req_bytes
     if query:
         attrs["query"] = event_log.redact(query, limit=event_log.MAX_TEXT_CHARS)
     if start_ms is not None:
@@ -1327,22 +1356,34 @@ class _SlowRequestLogMiddleware:
         arrived = time.time()
         status: int | None = None
         body_bytes = 0
+        req_bytes = 0
         start_ms: float | None = None
         record, token = server_timing.begin()
         # The event log's record of the request (metabrowser.event_log): current while
         # the application runs, so a job the request starts names it as its parent, and
         # carries the page's ID for it, which a page's reports name too.
         method = scope.get("method", "")
-        # A request for something inside the events directory is not recorded, when this
-        # server's folder holds the directory (event_log.quiet_request says why).
+        query_str = (scope.get("query_string") or b"").decode("latin-1")
+        is_quiet = event_log.quiet_request(path, query_str)
+        # A request for something inside the events directory, or a health/live-log poll,
+        # is not recorded (event_log.quiet_request says why).
         request_span = (
             event_log.begin("request", f"{method} {path}", client=_request_client(scope))
-            if event_log.enabled()
-            and not event_log.quiet_request(
-                path, (scope.get("query_string") or b"").decode("latin-1")
-            )
+            if event_log.enabled() and not is_quiet
             else event_log.NULL_SPAN
         )
+        meter_token = (
+            event_log.enter_activity("local", f"{method} {path}")
+            if request_span is event_log.NULL_SPAN and not is_quiet
+            else None
+        )
+
+        async def receive_wrapper() -> dict[str, Any]:
+            nonlocal req_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                req_bytes += len(message.get("body") or b"")
+            return message
 
         async def send_wrapper(message: dict[str, Any]) -> None:
             nonlocal body_bytes, start_ms, status
@@ -1374,7 +1415,7 @@ class _SlowRequestLogMiddleware:
         failure: BaseException | None = None
         try:
             with event_log.within(request_span):
-                await self.app(scope, receive, send_wrapper)
+                await self.app(scope, receive_wrapper, send_wrapper)
         except BaseException as exc:
             failure = exc
             raise
@@ -1384,7 +1425,7 @@ class _SlowRequestLogMiddleware:
             duration_ms = (time.perf_counter() - started) * 1000
             first_byte = "-" if start_ms is None else f"{start_ms:.0f}"
             phases = server_timing.log_value(record)
-            query = (scope.get("query_string") or b"").decode("latin-1")
+            query = query_str
             full_path = f"{path}?{query}" if query else path
             if request_span is not event_log.NULL_SPAN:
                 _end_request_span(
@@ -1395,6 +1436,20 @@ class _SlowRequestLogMiddleware:
                     query=query,
                     record=record,
                     failure=failure,
+                    req_bytes=req_bytes,
+                )
+            elif meter_token is not None:
+                if failure is not None:
+                    req_outcome = (
+                        "cancelled" if isinstance(failure, asyncio.CancelledError) else "failed"
+                    )
+                else:
+                    req_outcome = "failed" if status is not None and status >= 500 else "ok"
+                event_log.leave_activity(
+                    meter_token,
+                    outcome=req_outcome,
+                    bytes_in=req_bytes,
+                    bytes_out=body_bytes,
                 )
             if self.verbose:
                 # Verbose mode: every request, with arrival + completion
@@ -1646,6 +1701,7 @@ PREFETCH_IDLE_TIMEOUT_MS = 2000
 # fetches neither. devtools/check_startup_scripts.py reports what each adds to the
 # startup-script budget, so they are named here once.
 PIN_STARTUP_SCRIPTS: tuple[str, ...] = ("git-path.js",)
+SOURCE_ROUTE_STARTUP_SCRIPTS: tuple[str, ...] = ("source-qualified.js",)
 PULL_PAGE_STARTUP_SCRIPTS: tuple[str, ...] = ("pull-route.js",)
 _SHELL_STYLESHEET = "styles.css"
 
@@ -1726,13 +1782,93 @@ def _source_ref_revision_html(pin: GitRevisionSubject, *, checkout: bool) -> str
     )
 
 
+# How long a page's HTML waits to learn from the cache that its repository has no Issues.
+# A page that has not learned it by then draws the tab, and takes it away once it does
+# (static/issues-nav.js). Only a look that something holds up meets this: one takes 1 ms,
+# and the first in a process, which imports the modules that read the cache and finds a
+# checkout's repository, took 319 to 470 ms on a four-core machine with a load of 12.
+ISSUES_TAB_WAIT_S: Final = 2.0
+
+
+def _cached_issues_enabled_for(home: Path, slug: str, source: str) -> bool:
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    catalog_path = home / source_pulls_catalog(slug)
+    if not catalog_path.is_file():
+        return True
+    from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
+    from metabrowser.builtin_plugins.github.issue_catalog import read_issue_catalog
+    from metabrowser.builtin_plugins.github.repo_metadata import cached_has_issues_enabled
+
+    # Only what can be read at once: a catalog in use is not waited for, and one that was
+    # not read says nothing against the tab.
+    try:
+        with one_wait(time.monotonic()):
+            issue_state = read_issue_catalog(home, slug)
+            if issue_state is not None and issue_state.source == source:
+                return issue_state.has_issues_enabled
+            return cached_has_issues_enabled(home, slug, source) is not False
+    except CatalogBusyError:
+        return True
+
+
+def _cached_issues_tab_enabled(target_app: Any, mirror: Any) -> bool:
+    """Return False only when an existing cache recorded Issues disabled for this repo.
+
+    Strictly read-only with zero disk writes or provider calls; when no cache sources
+    directory exists yet, returns True before importing any ``metabrowser.cache`` or
+    ``metabrowser.builtin_plugins.github`` modules so unopened tabs on fresh checkouts
+    stay zero-cost.
+    """
+    from metabrowser.home import application_cache
+
+    if mirror is not None:
+        from metabrowser.cache.served_mirror import StoreMirror
+
+        served = getattr(mirror, "mirror", None)
+        if not isinstance(served, StoreMirror):
+            return True
+        return _cached_issues_enabled_for(served.home, served.slug, served.source.normalized)
+    try:
+        sources_dir = application_cache() / "sources"
+    except Exception:
+        return True
+    if not sources_dir.is_dir():
+        return True
+    from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+    repo = served_repository(target_app)
+    if repo is None:
+        return True
+    return _cached_issues_enabled_for(repo.home, repo.slug, repo.source)
+
+
+async def _issues_tab_drawn(target_app: Any, mirror: Any) -> bool:
+    """Whether a page draws the Issues tab: unless the cache says its repository has none.
+
+    No page's first paint waits for a catalog in use, which the look passes by
+    (:func:`_cached_issues_enabled_for`). Where the look itself is held up, by a writer
+    that is opening the catalog or for want of a worker thread, the page goes on without
+    it after :data:`ISSUES_TAB_WAIT_S`.
+    """
+
+    look = asyncio.to_thread(_cached_issues_tab_enabled, target_app, mirror)
+    try:
+        return await asyncio.wait_for(look, ISSUES_TAB_WAIT_S)
+    except TimeoutError:
+        return True
+
+
 async def index(
     request: Request,
     *,
     pull_page: bool = False,
     pull_list: bool = False,
+    issue_list: bool = False,
+    issue_page: bool = False,
     commit_page: bool = False,
     view_path: str | None = None,
+    tree_route: TreeRoute | None = None,
 ) -> HTMLResponse:
     """Serve the SPA page with linked assets and one pre-paint state machine.
 
@@ -1871,6 +2007,7 @@ async def index(
     plugin_sdk_url = _static_asset_url("plugin-sdk.js")
     plugin_sdk_views_url = _static_asset_url("plugin-sdk-views.js")
     pull_route_url = _static_asset_url("pull-route.js")
+    issue_route_url = _static_asset_url("issue-route.js")
     # The GitPath wire codec, which only a pin's page uses and which it needs before
     # its first paint: a startup script on a pin's shell and absent from a folder's,
     # like the pin guard below. Measured 2026-10-01: 885 compressed bytes of
@@ -1931,6 +2068,7 @@ async def index(
         ),
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
+        "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
@@ -2008,12 +2146,14 @@ async def index(
     # checkout's revisions and subdirectories. It costs a plain folder nothing,
     # and a page with the tab draws it at first paint so the tabs never shift.
     pulls_tab = repository_context is not None
+    issues_tab = pulls_tab and await _issues_tab_drawn(request.app, mirror)
     pulls_in_front = pulls_tab and (pull_page or pull_list)
+    issues_in_front = issues_tab and (issue_list or issue_page)
     # A commit's address lands on Commits, so it is drawn in front, with its toolbar and its
     # panel's container, and the landing never shows Files and then swaps it. The neutral Git
     # landing is /view/ with a history entry's state, which only the page can read.
     commits_in_front = commits_tab and commit_page
-    files_in_front = not (pulls_in_front or commits_in_front)
+    files_in_front = not (pulls_in_front or issues_in_front or commits_in_front)
     files_active = " active" if files_in_front else ""
     files_selected = "true" if files_in_front else "false"
     files_behind = "" if files_in_front else ' style="display: none"'
@@ -2048,22 +2188,32 @@ async def index(
         else ""
     )
     toolbars = (
-        '\n      <div class="nav-toolbar" id="nav-toolbar-git" data-nav-toolbar="git"'
-        f"{'' if commits_in_front else ' hidden'}>"
-        # The pending tally sits in the count's own span, where the count will be, as the
-        # Files totals' does: a lone flex item would sit at the top of the line.
-        '<div class="git-history-summary nav-metadata">'
-        f'<span class="git-history-summary-count">{pending_tally}</span></div></div>'
-        if commits_tab
-        else ""
-    ) + (
-        '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
-        f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
-        # The band under the Pulls filters holds its count, as the Files totals fill theirs
-        # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
-        '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
-        if pulls_tab
-        else ""
+        (
+            '\n      <div class="nav-toolbar" id="nav-toolbar-git" data-nav-toolbar="git"'
+            f"{'' if commits_in_front else ' hidden'}>"
+            # The pending tally sits in the count's own span, where the count will be, as the
+            # Files totals' does: a lone flex item would sit at the top of the line.
+            '<div class="git-history-summary nav-metadata">'
+            f'<span class="git-history-summary-count">{pending_tally}</span></div></div>'
+            if commits_tab
+            else ""
+        )
+        + (
+            '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
+            f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
+            # The band under the Pulls filters holds its count, as the Files totals fill theirs
+            # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
+            '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
+            if pulls_tab
+            else ""
+        )
+        + (
+            '\n      <div class="nav-toolbar" id="nav-toolbar-issues" data-nav-toolbar="issues"'
+            f"{'' if issues_in_front else ' hidden'}>{pending_tally}</div>"
+            '\n      <div class="nav-metadata-band" id="nav-metadata-issues"></div>'
+            if issues_tab
+            else ""
+        )
     )
     pulls_button = (
         f'\n        <button class="tab-btn{" active" if pulls_in_front else ""}" type="button"'
@@ -2072,8 +2222,15 @@ async def index(
         if pulls_tab
         else ""
     )
-    # The navigation's one Refresh, at the top of the navigation pane just before the
-    # Metabrowser menu, an icon button as the menu's gear is, on every page and under every
+    issues_button = (
+        f'\n        <button class="tab-btn{" active" if issues_in_front else ""}" type="button"'
+        f' role="tab" data-tab="issues" aria-selected="{"true" if issues_in_front else "false"}">'
+        "Issues</button>"
+        if issues_tab
+        else ""
+    )
+    # The navigation's one Refresh, at the right side of the navigation header immediately
+    # left of Cloud Status (`nav_network`), an icon button on every page and under every
     # tab. It is here, glyph and all, from the first paint (shell_glyphs.py), so nothing in
     # the header appears or moves after it. A press refreshes what the page shows, the parts
     # on screen first (static/refresh-plan.js, which wires it once `shell-tools` loads).
@@ -2089,6 +2246,16 @@ async def index(
         '<span class="spinner spinner-sm nav-refresh-spinner" aria-hidden="true"></span>'
         "</button>"
     )
+    nav_network_bars = '<span class="nav-network-bar"></span>' * 12
+    nav_network = (
+        '\n        <button type="button" class="icon-btn nav-network-btn" id="nav-network-btn"'
+        ' data-health="online" aria-label="Network and logs (online)" aria-haspopup="true"'
+        ' aria-expanded="false" aria-controls="network-status-panel"'
+        ' data-tip-text="Network and logs">'
+        f'<span class="nav-network-meter" aria-hidden="true">{nav_network_bars}</span>'
+        f'<span class="nav-network-icon" aria-hidden="true">{CLOUD_SVG}</span>'
+        "</button>"
+    )
     pulls_container = ""
     if pulls_tab:
         pulls_container = (
@@ -2100,9 +2267,37 @@ async def index(
             else '\n        <div id="tab-pulls" data-tab-content="pulls"'
             ' style="display: none"></div>'
         )
-    # The Pulls landing has no selection to load. Its spinner belongs in the sidebar.
+    issues_container = ""
+    if issues_tab:
+        issues_container = (
+            '\n        <div id="tab-issues" data-tab-content="issues">'
+            '<div class="loading mb-delayed-loading" role="status">'
+            '<div class="spinner spinner-sm" aria-hidden="true"></div>'
+            '<span class="sr-only">Fetching issues…</span></div></div>'
+            if issues_in_front
+            else '\n        <div id="tab-issues" data-tab-content="issues"'
+            ' style="display: none"></div>'
+        )
+    # The Pulls and Issues pages mount their own wide-row view header and list immediately; keep
+    # a quiet delayed placeholder in the pane while their scripts hydrate (no spinner).
     if pull_list and pulls_in_front:
-        preview_loading = '<div class="preview-empty">Select a pull request.</div>'
+        preview_loading = (
+            '<div class="pull-request-list-placeholder mb-delayed-loading" role="status"'
+            ' aria-label="Loading pull requests" data-preview-empty>'
+            '<div class="recent-loading" aria-hidden="true"></div></div>'
+        )
+    elif issue_list and issues_in_front:
+        preview_loading = (
+            '<div class="issue-list-placeholder mb-delayed-loading" role="status"'
+            ' aria-label="Loading issues" data-preview-empty>'
+            '<div class="recent-loading" aria-hidden="true"></div></div>'
+        )
+    elif issue_page:
+        preview_loading = (
+            '<div class="github-pull-placeholder mb-delayed-loading" role="status"'
+            ' aria-label="Loading issue" data-preview-empty>'
+            '<div class="recent-loading" aria-hidden="true"></div></div>'
+        )
     elif pull_page:
         # Nothing to keep on screen while the page is staged: the page's own loading state,
         # its header rows at their heights and the tab bar over a body skeleton, replaces
@@ -2252,6 +2447,22 @@ async def index(
         f"<script>window.METABROWSER_SOURCE_KIND={source_kind_json};</script>"
         f"<script>window.METABROWSER_REPOSITORY_CONTEXT={repository_context_json};</script>"
     )
+    home_href = (
+        VIEW_ROUTE_PREFIX if tree_route is None else format_tree_href(TreeRoute(tree_route.source))
+    )
+    if checkout is not None or mirror is not None or tree_route is not None:
+        repository_context_block += "<script>window.METABROWSER_SOURCE_ROUTES=true;</script>"
+        if tree_route is not None:
+            tree_source_json = _json.dumps(
+                {
+                    "href": home_href,
+                    "oid": pin.commit_oid if pin is not None else None,
+                }
+            ).replace("<", "\\u003c")
+            repository_context_block += (
+                f"<script>window.METABROWSER_TREE_SOURCE={tree_source_json};</script>"
+            )
+        repository_context_block += _startup_script_tags(SOURCE_ROUTE_STARTUP_SCRIPTS)
     if pin is not None:
         # The commit and ref the page is rendered for: its data requests name the commit,
         # and the freshness row compares both with what the server serves, so a switch
@@ -2264,8 +2475,9 @@ async def index(
         repository_context_block += (
             f"<script>window.METABROWSER_FILE_AGES={has_ages};</script>"
             f"<script>window.METABROWSER_SOURCE_PIN={page_pin};</script>"
-            f"<script>{_SOURCE_PIN_GUARD_SCRIPT}</script>"
         )
+        if tree_route is None:
+            repository_context_block += f"<script>{_SOURCE_PIN_GUARD_SCRIPT}</script>"
         if mirror_attrs:
             repository_context_block += f"<script>{_mirror_heading_script()}</script>"
 
@@ -2356,10 +2568,14 @@ async def index(
             {"src": git_graph_url},
             {"src": git_history_window_url},
             {"src": git_panel_url},
+            {"src": _static_asset_url("page-labels.js")},
+            # Network health status, activity meter, and live event-log popover.
+            {"src": _static_asset_url("health-status.js")},
             # The navigation's Refresh: mounts as it evaluates, on the button the server drew.
             {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
-            # Only a shell that drew the Pulls tab has it, so a folder fetches nothing new.
+            # Only a shell that drew the Pulls or Issues tab loads its deferred host.
             *([{"src": _static_asset_url("pulls-nav.js")}] if pulls_tab else []),
+            *([{"src": _static_asset_url("issues-nav.js")}] if issues_tab else []),
             # The event log's reporter, last: nothing here waits on it (`event-reports`).
             {"src": event_reports_url},
         ],
@@ -2433,12 +2649,20 @@ async def index(
         # with no layout shift in the pane, in this tier as in the eager one. See
         # explorations/performance-loop/experiments/exp-037.
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
+        # The shared object list host (`mb.objects.mountList`, static/object-list.js):
+        # variable-height windowing, compact Overview slices, both keyboard contracts, and
+        # automatic in-place updates. On-demand ES module, idle-prefetched once a list
+        # surface mounts, adding zero eager startup bytes.
+        "object-list": [{"module": _static_asset_url("object-list.js")}],
         # The pull-request page's routes and host, for a page that reaches a
         # pull-request address without loading there. A page that loads at one has
         # them as a startup script (PULL_PAGE_STARTUP_SCRIPTS). Measured 2026-10-01:
         # 1,818 of navigation.js's 13,265 compressed bytes as a startup script on
         # every folder's page. See exp-037.
         "pull-route": [{"src": pull_route_url, "provides": "MetabrowserPullRoute"}],
+        # The Issues list and issue detail routes, loaded on demand only when visiting /issues
+        # or /issue/<n> or opening the Issues tab (zero startup bytes on folder pages).
+        "issue-route": [{"src": issue_route_url, "provides": "MetabrowserIssueRoute"}],
         # Only untrusted Markdown needs the allowlist: a pull-request comment, or a
         # document under the untrusted profile, which the server marks inert.
         "inert-html": [{"src": inert_html_url}],
@@ -2699,7 +2923,7 @@ async def index(
              view. The accessible name uses just the heading text after "Home:", so a
              pin's ref and commit count as the name. The header anchors the key badge
              beside the heading because the name clips. -->
-        <a href="{VIEW_ROUTE_PREFIX}" class="header-path" id="header-home"
+        <a href="{html_escape(home_href)}" class="header-path" id="header-home"
            aria-labelledby="header-home-label header-home-name"
            data-served-root="{initial_root}"{mirror_attrs}>
           <span class="header-root-kind" id="header-root-kind" role="img"
@@ -2726,72 +2950,20 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>{nav_refresh}
-        <!-- The Metabrowser menu. The gear names the product rather than
-             standing as an unlabelled settings control: the wordmark that
-             used to sit on its own line above the path is this menu's title,
-             which returns that line of the navigation column — the app's
-             scarcest width — to the path. Inside: two icon-segment choosers
-             (theme + reading font), a small font-set dropdown
-             (#app-font-select, options from _FONT_SETS), a privacy checkbox
-             (Block remote images, which reloads the page because the server's
-             policy follows it), and the same build version line printed by
-             `metab --version`. Other choices apply instantly.
-             app.js (initSettingsControl) fills the icon segments and wires
-             open/select + the dropdown. The wrapper's aria-expanded drives the
-             menu's visibility via CSS.
-
-             The title is a link to the project rather than a label: it is the
-             one place the product names itself, so it is where someone goes
-             looking for the project. It carries its own accessible name saying
-             where it goes — the bare wordmark would announce as the menu's
-             name repeated — and it is not aria-hidden, because a control that
-             cannot be reached is not a control. -->
+        </div>
+        <!-- The Metabrowser menu trigger. The gear sits on the left beside Info
+             (`[name] [i] [gear]`) and opens the body-level `#settings-menu` anchored
+             under `#settings-btn` so narrow sidebars never clip it and wide sidebars
+             never detach it from the gear. app.js (initSettingsControl) fills the
+             icon segments and wires open/positioning/select + the dropdown. -->
         <div class="settings-toggle" id="settings-control" aria-expanded="false">
           <button class="icon-btn settings-btn" id="settings-btn" type="button"
-                  aria-haspopup="true" aria-label="Metabrowser menu"></button>
-          <div class="settings-menu menu" role="menu" aria-label="Metabrowser">
-            <a class="menu-title menu-title-link" href="https://github.com/jlevy/metabrowser"
-               target="_blank" rel="noopener noreferrer"
-               aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow"
-               aria-hidden="true">→</span></a>
-            <div class="menu-separator"></div>
-            <div class="menu-chooser" role="group" aria-label="Theme">
-              <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" data-tip-text="System theme" aria-label="System theme"></button>
-              <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" data-tip-text="Light theme" aria-label="Light theme"></button>
-              <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="dark" data-tip-text="Dark theme" aria-label="Dark theme"></button>
-            </div>
-            <div class="menu-separator"></div>
-            <div class="menu-chooser" role="group" aria-label="Reading font">
-              <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="serif" data-tip-text="Serif reading font" aria-label="Serif reading font"></button>
-              <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" data-tip-text="Sans-serif reading font" aria-label="Sans-serif reading font"></button>
-            </div>
-            <div class="menu-separator"></div>
-            <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
-            <div class="menu-separator"></div>
-            <label class="menu-row" for="default-diff-layout">Default diff layout
-              <select class="field" id="default-diff-layout" disabled
-                      data-tip-text="Layout for source diffs in new comparisons">
-                <option value="split">Split</option>
-                <option value="unified">Unified</option>
-              </select>
-            </label>
-            <div class="menu-separator"></div>
-            <label class="menu-row" for="doc-max-chars-input">Max text width
-              <input class="field menu-number" id="doc-max-chars-input" type="number"
-                     min="40" max="160" step="1" inputmode="numeric"
-                     data-tip-text="Characters per line in rendered documents"></label>
-            <div class="menu-separator"></div>
-            <label class="menu-row" for="block-remote-images-input">Block remote images
-              <input class="menu-check" id="block-remote-images-input" type="checkbox"{remote_images_checked} disabled
-                     data-tip-text="Show an untrusted document's images from the web as their alt text. Reloads the page"></label>
-            <div class="menu-separator"></div>
-            <div class="menu-version">{version_line}</div>
-          </div>
-        </div>
+                  aria-haspopup="true" aria-controls="settings-menu"
+                  aria-label="Metabrowser menu"></button>
+        </div>{nav_refresh}{nav_network}
       </header>
       <div class="tab-bar nav-tab-bar" role="tablist">
-        <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{commits_button}
+        <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{issues_button}{commits_button}
       </div>
       {source_ref_row}
       <!-- Filter bar lives outside #tab-files: a tree reload replaces
@@ -2810,7 +2982,7 @@ async def index(
         <div id="tab-files" data-tab-content="files"{files_behind}>
           <div class="loading mb-delayed-loading"><div class="spinner"></div><span
             class="sr-only">Loading files…</span></div>
-        </div>{git_container}{pulls_container}
+        </div>{git_container}{pulls_container}{issues_container}
       </div>{source_freshness_row}
       <div class="nav-operational-status" id="nav-operational-status" hidden></div>
       <!-- role="group" carries the accessible name: ARIA forbids naming a
@@ -2846,6 +3018,47 @@ async def index(
               aria-label="Hide navigation"></button>
     </div>
   </main>
+  <!-- Body-level Metabrowser menu anchored under #settings-btn by app.js
+       (initSettingsControl) so narrow .tree-pane sidebars never clip its rows
+       and wide sidebars keep it directly beneath the gear. -->
+  <div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Metabrowser" hidden>
+    <a class="menu-title menu-title-link" href="https://github.com/jlevy/metabrowser"
+       target="_blank" rel="noopener noreferrer"
+       aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow"
+       aria-hidden="true">→</span></a>
+    <div class="menu-separator"></div>
+    <div class="menu-chooser" role="group" aria-label="Theme">
+      <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" data-tip-text="System theme" aria-label="System theme"></button>
+      <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" data-tip-text="Light theme" aria-label="Light theme"></button>
+      <button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="dark" data-tip-text="Dark theme" aria-label="Dark theme"></button>
+    </div>
+    <div class="menu-separator"></div>
+    <div class="menu-chooser" role="group" aria-label="Reading font">
+      <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="serif" data-tip-text="Serif reading font" aria-label="Serif reading font"></button>
+      <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" data-tip-text="Sans-serif reading font" aria-label="Sans-serif reading font"></button>
+    </div>
+    <div class="menu-separator"></div>
+    <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
+    <div class="menu-separator"></div>
+    <label class="menu-row" for="default-diff-layout">Default diff layout
+      <select class="field" id="default-diff-layout" disabled
+              data-tip-text="Layout for source diffs in new comparisons">
+        <option value="split">Split</option>
+        <option value="unified">Unified</option>
+      </select>
+    </label>
+    <div class="menu-separator"></div>
+    <label class="menu-row" for="doc-max-chars-input">Max text width
+      <input class="field menu-number" id="doc-max-chars-input" type="number"
+             min="40" max="160" step="1" inputmode="numeric"
+             data-tip-text="Characters per line in rendered documents"></label>
+    <div class="menu-separator"></div>
+    <label class="menu-row" for="block-remote-images-input">Block remote images
+      <input class="menu-check" id="block-remote-images-input" type="checkbox"{remote_images_checked} disabled
+             data-tip-text="Show an untrusted document's images from the web as their alt text. Reloads the page"></label>
+    <div class="menu-separator"></div>
+    <div class="menu-version">{version_line}</div>
+  </div>
   <!-- Core shell scripts are local and first-paint critical. Optional
        third-party libraries are vendored into the wheel and loaded by
        the async enhancement loader below so they cannot block initial
@@ -2960,6 +3173,46 @@ async def view_shell(request: Request) -> Response:
     return await index(request, view_path=decoded)
 
 
+async def tree_shell(request: Request) -> Response:
+    """Serve a code view on the source named by its URL."""
+
+    from metabrowser.mirror_refresh import SelectionError
+    from metabrowser.source import source_for_read
+    from metabrowser.tree_sources import open_tree_source
+
+    raw_path = request.scope.get("raw_path")
+    route = decode_tree_route(raw_path) if isinstance(raw_path, bytes) else None
+    if route is None:
+        return PlainTextResponse("Invalid code address.", status_code=400)
+    address = format_tree_href(route)
+    canonical_path = address.encode("ascii")
+    # The browser appends "/" when a path renders as a directory. Accept that
+    # spelling directly so reopening a directory needs only one shell request.
+    if raw_path != canonical_path and not (route.path and raw_path == canonical_path + b"/"):
+        query = request.url.query
+        return RedirectResponse(f"{address}?{query}" if query else address, status_code=307)
+    try:
+        async with open_tree_source(request.app, route.source) as subject:
+            view_path = None
+            if subject.filesystem_root is not None:
+                try:
+                    view_path = os.fsdecode(b"/".join(route.path))
+                except UnicodeDecodeError:
+                    return PlainTextResponse(
+                        "Invalid code address.",
+                        status_code=400,
+                        headers={"Cache-Control": "no-cache"},
+                    )
+            with source_for_read(subject):
+                response = await index(request, view_path=view_path, tree_route=route)
+    except SelectionError as exc:
+        response = PlainTextResponse(str(exc), status_code=exc.http_status)
+    except ContentReadError as exc:
+        response = PlainTextResponse(exc.reader_message, status_code=exc.http_status)
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 def _view_path_exists(decoded: str) -> bool:
     target = _safe_path(decoded)
     try:
@@ -2977,8 +3230,33 @@ async def commit_shell(request: Request) -> Response:
     """
 
     raw_path = request.scope.get("raw_path")
-    if not isinstance(raw_path, bytes) or decode_safe_commit_route(raw_path) is None:
+    route = decode_safe_commit_route(raw_path) if isinstance(raw_path, bytes) else None
+    if route is None:
         return PlainTextResponse("This address is not a commit.", status_code=400)
+    if (checkout := checkout_revisions()) is not None:
+        from metabrowser.mirror_refresh import SelectionError
+        from metabrowser.source import source_for_read
+        from metabrowser.tree_sources import open_tree_source
+        from metabrowser.view_routes import TreeSource, is_valid_tree_source
+
+        source = TreeSource("rev", route[0])
+        if is_valid_tree_source(source):
+            try:
+                async with open_tree_source(request.app, source) as subject:
+                    pin = as_git_revision_subject(subject)
+                    origin = checkout.origin
+                    if pin is not None and origin is not None and origin.owns(pin):
+                        # A copied commit address may name an object only in the origin
+                        # store. Keep its commit URL while its reads use that fixed source.
+                        with source_for_read(subject):
+                            response = await index(
+                                request, commit_page=True, tree_route=TreeRoute(source)
+                            )
+                        response.headers["Cache-Control"] = "no-cache"
+                        return response
+            except (SelectionError, ContentReadError):
+                # The ordinary shell still owns its existing missing-commit UI.
+                pass
     return await index(request, commit_page=True)
 
 
@@ -3020,6 +3298,29 @@ async def pulls_shell(request: Request) -> Response:
     """
 
     return await index(request, pull_list=True)
+
+
+async def issues_shell(request: Request) -> Response:
+    """Serve the SPA shell for ``/issues``, a repository's list of issues.
+
+    It belongs to the issues address space and adds no startup script. The list route says
+    what this server has to list, which on a folder is nothing.
+    """
+
+    return await index(request, issue_list=True)
+
+
+async def issue_shell(request: Request) -> Response:
+    """Serve the SPA shell for ``/issue/<n>``, one GitHub issue's page.
+
+    An issue is its own address space, parallel to a pull request: never a path in the
+    served tree, rendered by the GitHub plugin's ``issue`` view with zero startup scripts.
+    """
+
+    raw_path = request.scope.get("raw_path")
+    if not isinstance(raw_path, bytes) or decode_safe_issue_route(raw_path) is None:
+        return PlainTextResponse("This address is not an issue.", status_code=400)
+    return await index(request, issue_page=True)
 
 
 async def root_redirect(_request: Request) -> Response:
@@ -4658,7 +4959,9 @@ def _file_stat_fingerprint(stat: os.stat_result) -> str:
 def _raw_versions_fingerprint(raw_versions: dict[str, str]) -> str:
     if not raw_versions:
         return ""
-    joined = "\0".join(f"{identity}={version}" for identity, version in raw_versions.items())
+    joined = "\0".join(
+        f"{identity}={version}" for identity, version in sorted(raw_versions.items())
+    )
     return hashlib.sha256(joined.encode("utf-8", errors="surrogatepass")).hexdigest()[:32]
 
 
@@ -4693,7 +4996,7 @@ def _kpress_render_etag(
 
 
 def _kpress_render_headers(etag: str) -> dict[str, str]:
-    return {"ETag": etag, "Cache-Control": "private, no-cache"}
+    return {"ETag": etag, "Cache-Control": "no-cache"}
 
 
 @log_async_calls(if_slower_than=0.1)
@@ -4701,7 +5004,8 @@ async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
 
     source_override: str | None = None
-    if getattr(request, "method", "GET") == "POST":
+    is_get = getattr(request, "method", "GET") == "GET"
+    if not is_get:
         try:
             with server_timing.phase("read"):
                 body = await _read_bounded_json_request(request, _KPRESS_RENDER_REQUEST_MAX_BYTES)
@@ -4798,7 +5102,8 @@ async def api_kpress_render(request: Request) -> Response:
     except OSError as exc:
         return _unreadable_file(exc)
 
-    trust_mode = "trusted" if get_capabilities().active_content else "inert"
+    active_content = get_capabilities().active_content
+    trust_mode = "trusted" if active_content else "inert"
     asset_prefix = kpress_adapter.kpress_asset_url_prefix()
     content_fingerprint = f"{mtime_hash}:{_file_stat_fingerprint(target_stat)}"
     source_override_hash = (
@@ -4832,7 +5137,7 @@ async def api_kpress_render(request: Request) -> Response:
                 )
         else:
             raw_versions = {}
-        if source_override is None:
+        if is_get and source_override is None:
             etag = _kpress_render_etag(
                 target=target,
                 subpath=subpath,
@@ -4961,7 +5266,7 @@ async def api_kpress_render(request: Request) -> Response:
 
     try:
         with server_timing.phase("render"):
-            if get_capabilities().active_content:
+            if active_content:
                 rendered = await asyncio.to_thread(
                     kpress_adapter.render_kpress_view,
                     source_text=content,
@@ -5056,7 +5361,7 @@ async def api_kpress_render(request: Request) -> Response:
             body_bytes=body_bytes,
         ),
     )
-    if source_override is None:
+    if is_get and source_override is None:
         etag = _kpress_render_etag(
             target=target,
             subpath=subpath,
@@ -6420,10 +6725,13 @@ async def api_routes(request: Request) -> JSONResponse:
 routes = [
     Route("/", root_redirect),
     Route("/view/{path:path}", view_shell),
+    Route("/tree/{rest:path}", tree_shell),
     Route("/commit/{rest:path}", commit_shell),
     Route("/pull/{rest:path}", pull_shell),
     Route("/stack/{rest:path}", stack_shell),
     Route("/pulls", pulls_shell),
+    Route("/issues", issues_shell),
+    Route("/issue/{rest:path}", issue_shell),
     Route("/api/tree", api_tree),
     Route("/api/rollup", api_rollup),
     Route("/api/recent", api_recent),
@@ -6437,6 +6745,7 @@ routes = [
     Route("/_debug/inventory", _debug_inventory),
     Route("/raw", raw_file),
     Route("/raw/{path:path}", raw_file),
+    Route("/raw-worktree/{path:path}", raw_file),
     Route("/kpress-static/{path:path}", kpress_static_asset),
     Mount(
         "/static",
@@ -6449,6 +6758,9 @@ routes = [
     # ``metabrowser.git.routes``: separate wire model, separate failure
     # modes, separate resource bounds.
     *GIT_ROUTES,
+    # Unified server-side activity composer (metabrowser.updates): deterministic
+    # UTC-span clumping across core Git and lazily discovered provider sources.
+    *UPDATES_ROUTES,
     # Read-only logical cache state for CLI parity. The table imports the cache and
     # the application home only inside a cache request; see ``metabrowser.cache.routes``.
     *CACHE_ROUTES,
@@ -6459,6 +6771,8 @@ routes = [
     *IDENTITY_ROUTES,
     # Where the event log is, and its records (metabrowser.event_log).
     *EVENT_LOG_ROUTES,
+    # Strictly in-memory reachability, subsystem health, and rolling activity meter.
+    *HEALTH_ROUTES,
     # A page's github.com counterpart, which every View on GitHub control links to.
     *COUNTERPART_ROUTES,
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),
@@ -6480,6 +6794,24 @@ class _CacheUseMiddleware:
             await self.app(scope, receive, send)
 
 
+class _ConnectivityMiddleware:
+    """Request tasks join the ConnectivityCoordinator owned by their application lifespan."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        coord = scope.get("state", {}).get("connectivity")
+        if not isinstance(coord, ConnectivityCoordinator):
+            app_obj = scope.get("app")
+            coord = connectivity_coordinator(app_obj) if app_obj is not None else None
+        if isinstance(coord, ConnectivityCoordinator):
+            with bind_connectivity(coord):
+                await self.app(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 # GZip every response above 1 KiB. This materially reduces tree and file
 # payloads over an SSH tunnel. The level and the floor are in
 # ``metabrowser.delivery``, which also decides who is sent gzip. A streamed
@@ -6492,6 +6824,8 @@ middleware = [
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
     Middleware(_CacheUseMiddleware),
+    Middleware(_ConnectivityMiddleware),
+    Middleware(TreeSourceReads, route_path=_route_path),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
     Middleware(SourcePinGuard),
@@ -6528,10 +6862,12 @@ def _inventory_root_provider() -> object:
 
 
 @asynccontextmanager
-async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
+async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
     # A served pin attaches before the inventory opens, which reads the active
     # subject, and closes after it, so nothing still reads its Git processes. The
-    # refresh jobs start once the pin is attached and are cancelled before it closes.
+    # connectivity coordinator enters before refresh and checkout store lifespans so
+    # background tasks inherit it via ContextVar. The refresh jobs start once the pin is
+    # attached and are cancelled before it closes.
     # What a folder's server keeps for its checkout comes last, so it is left first: a
     # revision of the checkout still served at shutdown is closed while the rest is up.
     # The store a folder keeps of its checkout's origin needs the refresh jobs, and comes
@@ -6540,19 +6876,25 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
     event_log.watch_loop(asyncio.get_running_loop())
     async with (
         _runtime_cache_use() as cache_use,
+        lifespan_connectivity(app) as connectivity,
         lifespan_subject(),
         build_lifespan(app=app, root_provider=_inventory_root_provider),
         lifespan_refresh(app),
         lifespan_checkout_store(app),
         lifespan_checkout(),
         lifespan_history_sessions(),
+        lifespan_pulse_service(),
     ):
         history_preparation = None
+        pulse_preparation = None
         if getattr(app.state, "prepare_initial_history", False):
             # The in-process CLI also uses this application, after the serve has ended.
             app.state.prepare_initial_history = False
             history_preparation = asyncio.create_task(
                 prepare_initial_history(), name="metabrowser-history-prepare"
+            )
+            pulse_preparation = asyncio.create_task(
+                prepare_initial_pulse(app), name="metabrowser-pulse-prepare"
             )
         try:
             if not get_capabilities().active_content:
@@ -6561,13 +6903,21 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
                 # its first document, which would wait for it; a one-shot command starts
                 # nothing it may not use. Inside the try, so the close below reaps it.
                 start_for_pages()
-            yield {"cache_use": cache_use}
+            yield {"cache_use": cache_use, "connectivity": connectivity}
         finally:
             try:
-                if history_preparation is not None:
-                    history_preparation.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await history_preparation
+                prep_tasks = [
+                    task for task in (history_preparation, pulse_preparation) if task is not None
+                ]
+                for task in prep_tasks:
+                    task.cancel()
+                if prep_tasks:
+                    results = await asyncio.gather(*prep_tasks, return_exceptions=True)
+                    for result in results:
+                        if isinstance(result, BaseException) and not isinstance(
+                            result, asyncio.CancelledError
+                        ):
+                            raise result
             finally:
                 # The Markdown child belongs to this loop; a later one starts its own.
                 await shared_worker().aclose()

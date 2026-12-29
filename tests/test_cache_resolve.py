@@ -228,7 +228,7 @@ def test_repository_and_pull_request_selections_pin_the_default_branch(
     target = repository_store_target(git_dir=mirror.git_dir)
     for selection in (
         RepositorySelection(),
-        RepositorySelection(kind="pull_request", pull_request=7),
+        RepositorySelection(kind="pull-request", pull_request=7),
     ):
         resolved = asyncio.run(
             resolve_selection(
@@ -349,7 +349,7 @@ def test_head_is_the_default_branch(mirror: PublishedSource) -> None:
     resolved = asyncio.run(
         resolve_selection(
             target,
-            RepositorySelection(kind="blob", ref_and_path=(b"HEAD", b"docs", b"guide.md")),
+            RepositorySelection(kind="file", ref_and_path=(b"HEAD", b"docs", b"guide.md")),
             default_ref=mirror.default_remote_ref,
             default_revision=mirror.default_revision,
         )

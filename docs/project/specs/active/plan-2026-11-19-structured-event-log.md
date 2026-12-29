@@ -1,13 +1,29 @@
 # Plan for a Structured Event Log
 
-**Date:** 2026-11-19
+**Date:** 2026-11-19 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** The structured event log, request reporting, and timeline foundations landed
-in #618, #629, #633, and #634. Event-loop telemetry, remaining UI behavior, and
-measurements remain active under `mb-i2i1`. Bead `mb-wr5e` tracked the original log,
-server-side records, and `/api/event-log`.
+**Status:** Phase 1 foundations, event-loop (`loop`) spans, Phase 2 event-log views,
+macOS **Help > Open Event Log**, Pulls operational status (`mb-fos2`), truthful writer
+health (`mb-71qm`), the Cloud Status MenuMeters popover (`#network-status-panel`) with
+`GET /api/health` activity-meter telemetry, `event-log-record-v1.schema.yaml`, and live
+`GET /api/event-log/view/{timeline,slowest,kinds,errors}` routes (#1242, `b5bc67a48`,
+`mb-5d1n` and `mb-1ytj`), and the provider-agnostic `API` / `Git Sync` / `Local` +
+`Errors` + `Link` traffic taxonomy, fixed-height `2 px` additive request bricks with
+integer column widths and `forced-colors` overflow cue, square static status badges and
+fixed-width `.network-status-badge-slot`, color-coded popover filter chips, disjoint
+full-log `Status` labels, and layout-stable popover tabs and summary strip (#1262,
+`215d2631d`, closing `mb-8ip0`, `mb-6mh1`, `mb-f2u9`, `mb-rzjb`, `mb-561h`, `mb-8ywo`,
+and `mb-p210`; weight-invariant `em` meter strip cells and `stopEpoch` stale-poll guard
+in #1260, `7013e163e`) have landed on `main` (alongside #618, #629, #633, #634, #1022,
+[Status Messages, Error Surfacing, and Compatibility Rigor](../done/plan-2026-12-23-status-errors-and-compatibility-rigor.md),
+and
+[Online Performance and Offline Graceful Handling](../done/plan-2026-12-25-online-offline-graceful-handling.md)).
+Remaining measurement and timeline follow-ups (`mb-x3x1`, `mb-nhf2`, `mb-fqy1`—which
+targets the superseded inline `Details` paths and should be re-scoped against
+`#network-status-panel`—`mb-9n0x`, and `mb-7uqr`) stay open under `mb-i2i1`. Bead
+`mb-wr5e` tracked the original log, server-side records, and `/api/event-log`.
 
 ## Overview
 
@@ -47,6 +63,18 @@ A failed refresh belongs to the operation that failed.
 The Pulls navigation footer is the first status surface.
 It keeps the last list visible, explains the failure in reader terms, and offers Retry
 when another request is available.
+
+Status of the Pulls operational-status integration: `mountOperationalStatus`,
+`#nav-operational-status`, `pulls-panel.js`, and structured `action=refresh` /
+`scope=github.pulls` log records landed in #1022 (`mb-fos2`), and the `Details` rollout
+landed in
+[Status Messages, Error Surfacing, and Compatibility Rigor](../done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+(Stacks #1159, #1176, and #1180). Pull request #1242 (`b5bc67a48`, `mb-5d1n` and
+`mb-1ytj`) then published `event-log-record-v1.schema.yaml`, added live
+`GET /api/event-log/view/{timeline,slowest,kinds,errors}` routes and the `/api/health`
+activity meter, and moved transport diagnostics and the embedded live event-log
+minibrowser into the `#network-status-panel` Cloud Status popover, superseding the
+inline `Details` injections from `mb-9yfn` and `mb-3hm4`.
 
 Project the existing typed Pulls refresh outcome into the shared status surface
 (`mb-fos2`). Record the completed operation in the current JSON Lines log with its
@@ -178,10 +206,12 @@ to a request.
 ### Privacy
 
 The log is the user’s own and holds request paths and the folders they name.
-It never holds a token: a `gh` command line keeps field and header names but not their
-values (`gh.loggable_args`), a `git` command line drops its `-c` settings, and all
-process text passes through `event_log.redact`, which removes GitHub tokens, URL
-credentials, authorization values, and escape codes.
+It never holds a token: a `gh` command line preserves non-secret field and header values
+while redacting sensitive headers and secret field names (`gh.loggable_args`), a `git`
+command line drops pre-command `-c` settings and redacts sensitive post-command config
+values such as `http.extraheader`, and all logged text passes through
+`event_log.redact_secrets` / `event_log.redact`, which strips GitHub tokens, URL
+credentials, authorization and cookie values, secret fields, and escape codes.
 
 ### Reading the Log
 
@@ -309,8 +339,18 @@ The kind is picked only for a file of an attached folder, since a `path_glob` is
 filesystem match: the same name in a pinned revision is a generic JSONL file, with no
 event-log views. The routes are `timeline` (a page of the roots, or the children of a
 `parent`, in time order), `slowest`, `kinds`, and `errors`. They take `/api/event-log`’s
-filters (`kind`, `outcome`, `name`, `client`, `cause`, `min_ms`); a filtered timeline
-keeps the spans that match and the spans above them.
+filters (`kind`, `outcome`, `name`, `client`, `cause`, `min_ms`) plus provider-agnostic
+multi-category `traffic` filtering (`api`, `git_sync`, `local`, `link`, derived through
+the single source-of-truth `classify_traffic` classifier in `event_log.py` that honors
+explicit `attrs["traffic"]` first); a filtered timeline keeps the spans that match and
+the spans above them, and selecting any remote category (`api` or `git_sync`)
+automatically includes `link` connectivity transitions.
+Every row carries its semantic `traffic` category (and optional `provider`), and
+`ActivityMeter` tracks rolling buckets across
+`[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]` so MenuMeters
+bars, legend swatches, compact Cloud Status popover category chips (`API`, `Git Sync`,
+`Local`), semantic row badges, and full-page event-log `Status` filters share one
+taxonomy with Category strictly separated from Outcome.
 Errors is the failures route’s grouping (`event_log_route.FailureTally`) over one file,
 plus the unfinished work.
 A segment is read whole up to `MAX_VIEW_BYTES`, the size the writer rolls at, and the
@@ -354,8 +394,9 @@ One stack of pull requests.
   and the work that never ended.
   Each is a route (`event_log_views.py`) that `metab` reads, with filters of
   `/api/event-log`’s.
-- [ ] A way to open the log from the app and the shell (a menu command or a link from
-  the failure line), and a `metab` equivalent for each view’s query, with goldens.
+- [x] A way to open the log from the app and the shell (`metab --event-log` and macOS
+  **Help > Open Event Log**), and a `metab` equivalent for each view’s query, with
+  goldens.
 
 ## Testing Strategy
 

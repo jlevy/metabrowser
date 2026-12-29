@@ -269,6 +269,37 @@ The `yaml-accelerator` extra opts in on CPython.
 Free-threaded CPython 3.14 and Windows ARM64 have no wheel for this pin.
 These three packages are the entire lockfile package delta.
 
+## vidtk Submodule
+
+[vidtk](https://github.com/jlevy/vidtk), the demo video toolkit, is first-party: the
+project owner’s MIT repository, built from this repository’s gui-demo spike and fdu’s
+cli-animate.
+It is vendored as a Git submodule at `vendor/vidtk`, pinned to one commit by
+the gitlink (`git submodule status vendor/vidtk`), so Metabrowser and vidtk can be
+co-developed in linked pull requests without waiting for an npm release
+([Demo Videos](docs/dev-workflow.md#demo-videos)).
+
+- **Source.** `https://github.com/jlevy/vidtk`, over HTTPS with no credentials.
+  The pull request that moves the pointer names the vidtk commit and pull request it
+  moves to, and the change is reviewed as a source change.
+- **Install.** `make vidtk` runs `npm ci --ignore-scripts` in the submodule, so vidtk’s
+  own committed `package-lock.json` is installed exactly and no install script runs.
+  vidtk’s own `.npmrc` keeps npm’s 14-day release age, and its CI holds every
+  third-party release in that lock past the cool-off (`npm run check:package-age`).
+- **What runs.** vidtk’s runtime dependencies, its own compiled code, and the TypeScript
+  compiler, which builds it.
+  The lock also installs vidtk’s other development tools (its linters, formatter, and
+  test runner), which no target here runs.
+- **Audit.** `make demo-audit` audits the runtime dependencies alone
+  (`NPM_AUDIT_SCOPE=runtime`, `npm audit --omit=dev`), which is the gate vidtk’s own CI
+  and release apply, and CI’s `demo` job fails on an advisory there.
+  The development tools are audited by vidtk’s CI, which reports their advisories
+  without failing.
+- **Reach.** Only `make vidtk`, `make demo`, `make demo-render`, `make demo-check`, and
+  `make demo-audit` use the submodule, and only CI’s `demo` job checks it out.
+  The wheel and source distribution exclude `vendor/` (`pyproject.toml`), and nothing in
+  the published package, the other CI jobs, or the publish workflow runs vidtk.
+
 ## Admitted Git in CI
 
 Production refuses repository acquisition below the Git security floor in
@@ -319,14 +350,15 @@ fixture. Moving a floor therefore means pinning and reviewing the new release he
 
 ## CI Workflows
 
-`ci.yml` and `nightly.yml` give every job `contents: read`, and two jobs one permission
-more, reviewed on November 17, 2026:
+`ci.yml` gives every job `contents: read` only, and `nightly.yml` and
+`macos-release.yml` grant narrow extra scopes only to the jobs listed below:
 
 | Workflow | Job | Permission | What it reads or writes |
 | --- | --- | --- | --- |
-| `ci.yml` | `plan` | `actions: read` | One page of `ci.yml`’s push runs on `main`, and the earlier attempt of a rerun, to learn whether `main` is red (`devtools/ci_plan.sh`) |
 | `nightly.yml` | `time-limits` | `actions: read` | `ci.yml`’s push runs on `main` and their jobs, for `make ci-report` |
-| `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
+| `nightly.yml` | `alert` | `issues: write` | Opens or comments on the single tracked `[Nightly] CI failure` issue when a Nightly job fails (`devtools/nightly_alert.py`) |
+| `publish.yml` | `publish-pypi` | `id-token: write`, `contents: read` | Isolated ~15 s OIDC publish job in `environment: pypi` that verifies SHA-256 digests from `_release-gate.yml` (`cache-mode: none`) before `uv publish --trusted-publishing always`; holds zero `contents: write` |
+| `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets, gated by `test` running `make macos-test`), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
 
 ### macOS Release Workflow Actions (December 8, 2026)
 
@@ -350,22 +382,24 @@ permissions are `contents: read`, the single job naming the `macos-release` envi
   artifacts, and writes nothing.
   The repository is public, so it reads nothing an anonymous reader cannot; it is
   declared so that the token’s scope is stated, not inherited.
-  No job may write issues, pull requests, or contents.
+  In `nightly.yml`, `issues: write` is isolated to the terminal `alert` job
+  (`devtools/nightly_alert.py`), which runs only on failure and touches no code or
+  artifacts. No job in `ci.yml` holds any write permission.
 - **Triggers.** `ci.yml` runs on a push to `main` and on `pull_request`, never on
   `pull_request_target` or `workflow_run`. A pull request’s run therefore gets a
-  read-only token, and its workflow and the `devtools/ci_plan.sh` and
-  `devtools/ci_verdict.sh` it runs come from the pull request’s own merge commit, so a
-  change to the gate is reviewed as a change.
+  read-only token, and its workflow and the `devtools/ci_gate.py` planner and verdict it
+  runs come from the pull request’s own merge commit, so a change to the gate is
+  reviewed as a change.
   `nightly.yml` runs on a schedule and by hand.
 - **Untrusted input.** A branch name or a pull request’s title or body reaches a step
   only through `env:`, quoted in the shell; no `run:` line or step input interpolates
-  the event. The `plan` job refuses a run id or head from the API that is not one, and
-  counts that answer as red, like a failed read.
+  the event.
 - **Nightly report.** The `time-limits` job installs its locked environment in a step
   without the token, so the step that holds the token runs only `ci-report`.
-- **Actions.** No new action: the jobs use the pinned checkout, uv, Node, and cache
-  actions already reviewed, and the runner image’s own `gh` and `jq`. Every checkout
-  sets `persist-credentials: false`.
+- **Actions.** Jobs share `.github/actions/setup-env` (a local composite action wrapping
+  the pinned uv and Node actions already reviewed, verified by `devtools/check_ci.py`
+  and `devtools/check_supply_chain.py`). Every checkout sets
+  `persist-credentials: false`.
 - **uv.** Before each setup-uv step, `devtools/install_uv.sh` fetches the same pinned uv
   release archive from GitHub Releases over HTTPS, refuses it unless its SHA-256 is the
   one that step pins, and puts it in the runner’s tool cache, so setup-uv neither

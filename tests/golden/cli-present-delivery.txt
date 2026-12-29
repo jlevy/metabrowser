@@ -1,4 +1,4 @@
-# metab notes --present --format json
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -12,6 +12,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -31,7 +32,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes
 --- server ---
-# metab notes/README.md --present
+# metab open notes/README.md
 exit: 0
 --- stdout ---
 delivered_to: app
@@ -39,6 +40,7 @@ open_in: auto (default)
 bundle_id: io.github.jlevy.metabrowser.dev
 bundle_path: <ROOT>/Applications/Metabrowser.app
 kind: file
+is_root: false
 root: <ROOT>/notes
 page: /view/README.md
 handoff: <ROOT>/notes/README.md
@@ -52,7 +54,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes/README.md
 --- server ---
-# metab notes --path docs/guide.md --present --format json
+# metab open notes --path docs/guide.md --json
 exit: 0
 --- stdout ---
 {
@@ -66,6 +68,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "file",
+    "is_root": false,
     "root": "<ROOT>/notes",
     "page": "/view/docs/guide.md",
     "handoff": [
@@ -86,7 +89,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes <ROOT>/notes/docs/guide.md
 --- server ---
-# metab https://github.com/octo/demo/pull/7/files --present --format json
+# metab open https://github.com/octo/demo/pull/7/files --json
 exit: 0
 --- stdout ---
 {
@@ -99,7 +102,8 @@ exit: 0
   "pid": null,
   "log": null,
   "target": {
-    "kind": "pull_request",
+    "kind": "pull-request",
+    "is_root": false,
     "root": "https://github.com/octo/demo",
     "page": "/pull/7/files",
     "handoff": [
@@ -119,7 +123,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev https://github.com/octo/demo/pull/7/files
 --- server ---
-# metab https://raw.githubusercontent.com/Octo/Demo/main/docs/guide.md --present --format json
+# metab open https://raw.githubusercontent.com/Octo/Demo/main/docs/guide.md --json
 exit: 0
 --- stdout ---
 {
@@ -133,6 +137,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "file",
+    "is_root": false,
     "root": "https://github.com/octo/demo",
     "page": null,
     "handoff": [
@@ -152,14 +157,15 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev https://github.com/octo/demo/blob/main/docs/guide.md
 --- server ---
-# metab git@github.com:octo/demo.git --present
+# metab open git@github.com:octo/demo.git
 exit: 0
 --- stdout ---
 delivered_to: app
 open_in: auto (default)
 bundle_id: io.github.jlevy.metabrowser.dev
 bundle_path: <ROOT>/Applications/Metabrowser.app
-kind: repository
+kind: folder
+is_root: true
 root: https://github.com/octo/demo
 page: /view/
 handoff: https://github.com/octo/demo
@@ -173,7 +179,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev https://github.com/octo/demo
 --- server ---
-# metab notes --path docs --present --open-in app --format json
+# metab open notes --path docs --open-in app --json
 exit: 4
 --- stdout ---
 {
@@ -187,6 +193,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": false,
     "root": "<ROOT>/notes",
     "page": "/view/docs/",
     "handoff": null,
@@ -201,7 +208,7 @@ exit: 4
 --- launch_services ---
 --- open ---
 --- server ---
-# metab notes --path docs --present --format json
+# metab open notes --path docs --json
 exit: 0
 --- stdout ---
 {
@@ -215,6 +222,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": false,
     "root": "<ROOT>/notes",
     "page": "/view/docs/",
     "handoff": null,
@@ -232,8 +240,8 @@ exit: 0
 --- launch_services ---
 --- open ---
 --- server ---
-metab --path docs -- notes
-# metab notes --present --open-in app --format json
+metab serve --path docs -- notes
+# metab open notes --open-in app --json
 exit: 4
 --- stdout ---
 {
@@ -247,6 +255,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -265,7 +274,7 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> <ROOT>/apps/macos/build/dev/Metabrowser.app
 --- open ---
 --- server ---
-# metab notes --present --open-in app
+# metab open notes --open-in app
 exit: 4
 --- stdout ---
 --- stderr ---
@@ -275,7 +284,7 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> <ROOT>/apps/macos/build/dev/Metabrowser.app
 --- open ---
 --- server ---
-# METABROWSER_ALLOW_UNINSTALLED_APP=1 metab notes --present --open-in app
+# METABROWSER_ALLOW_UNINSTALLED_APP=1 metab open notes --open-in app
 exit: 0
 --- stdout ---
 delivered_to: app
@@ -283,6 +292,7 @@ open_in: app (flag)
 bundle_id: io.github.jlevy.metabrowser.dev
 bundle_path: <ROOT>/apps/macos/build/dev/Metabrowser.app
 kind: folder
+is_root: true
 root: <ROOT>/notes
 page: /view/
 handoff: <ROOT>/notes
@@ -296,7 +306,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/apps/macos/build/dev/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes
 --- server ---
-# metab https://github.com/octo/demo --present --open-in app --format json
+# metab open https://github.com/octo/demo --open-in app --json
 exit: 4
 --- stdout ---
 {
@@ -309,7 +319,8 @@ exit: 4
   "pid": null,
   "log": null,
   "target": {
-    "kind": "repository",
+    "kind": "folder",
+    "is_root": true,
     "root": "https://github.com/octo/demo",
     "page": "/view/",
     "handoff": [
@@ -330,7 +341,7 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> <ROOT>/older-home/Applications/Metabrowser.app
 --- open ---
 --- server ---
-# metab notes --present --open-in app
+# metab open notes --open-in app
 exit: 4
 --- stdout ---
 --- stderr ---
@@ -342,7 +353,7 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> <ROOT>/older-home/Applications/Metabrowser.app
 --- open ---
 --- server ---
-# metab notes --present --format json
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -356,6 +367,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -374,7 +386,7 @@ io.github.jlevy.metabrowser -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser <ROOT>/notes
 --- server ---
-# metab notes --present --format json
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -388,6 +400,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -407,7 +420,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes
 --- server ---
-# metab notes --present --app-bundle-id org.example.metabrowser-fork --format json
+# metab open notes --app-bundle-id org.example.metabrowser-fork --json
 exit: 0
 --- stdout ---
 {
@@ -421,6 +434,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -439,7 +453,7 @@ org.example.metabrowser-fork -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b org.example.metabrowser-fork <ROOT>/notes
 --- server ---
-# METABROWSER_APP_BUNDLE_ID=org.example.metabrowser-fork metab https://github.com/octo/demo --present --format json
+# METABROWSER_APP_BUNDLE_ID=org.example.metabrowser-fork metab open https://github.com/octo/demo --json
 exit: 0
 --- stdout ---
 {
@@ -452,7 +466,8 @@ exit: 0
   "pid": null,
   "log": null,
   "target": {
-    "kind": "repository",
+    "kind": "folder",
+    "is_root": true,
     "root": "https://github.com/octo/demo",
     "page": "/view/",
     "handoff": [
@@ -471,7 +486,7 @@ org.example.metabrowser-fork -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b org.example.metabrowser-fork https://github.com/octo/demo
 --- server ---
-# METABROWSER_APP_BUNDLE_ID=com.apple.Terminal metab notes/run-me.command --present --open-in app --format json
+# METABROWSER_APP_BUNDLE_ID=com.apple.Terminal metab open notes/run-me.command --open-in app --json
 exit: 4
 --- stdout ---
 {
@@ -485,6 +500,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "file",
+    "is_root": false,
     "root": "<ROOT>/notes",
     "page": "/view/run-me.command",
     "handoff": [
@@ -502,7 +518,7 @@ exit: 4
 com.apple.Terminal -> <ROOT>/Utilities/Terminal.app
 --- open ---
 --- server ---
-# metab notes/run-me.command --present --app-bundle-id com.apple.Terminal --open-in app
+# metab open notes/run-me.command --app-bundle-id com.apple.Terminal --open-in app
 exit: 4
 --- stdout ---
 --- stderr ---
@@ -513,7 +529,7 @@ Error: not sent to the app: the app at <ROOT>/copy-home/Applications/Metabrowser
 com.apple.Terminal -> <ROOT>/copy-home/Applications/Metabrowser.app
 --- open ---
 --- server ---
-# metab notes --present --open-in app --format json
+# metab open notes --open-in app --json
 exit: 4
 --- stdout ---
 {
@@ -527,6 +543,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -536,7 +553,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "app_not_found",
-  "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT",
+  "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
   "fallback": null
 }
 --- stderr ---
@@ -545,17 +562,17 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-# metab notes --present --open-in app
+# metab open notes --open-in app
 exit: 4
 --- stdout ---
 --- stderr ---
-Error: not sent to the app: LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT (app_not_found)
+Error: not sent to the app: LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT (app_not_found)
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-# metab notes --present --format json
+# metab open notes --json
 exit: 5
 --- stdout ---
 {
@@ -569,6 +586,7 @@ exit: 5
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -578,7 +596,7 @@ exit: 5
   },
   "confirmed": false,
   "code": "lookup_failed",
-  "reason": "LaunchServices could not be asked (error -10661); serve the target with metab ROOT instead",
+  "reason": "LaunchServices could not be asked (error -10661); serve the target with metab serve ROOT instead",
   "fallback": null
 }
 --- stderr ---
@@ -586,7 +604,7 @@ exit: 5
 io.github.jlevy.metabrowser -> error -10661
 --- open ---
 --- server ---
-# OPEN_STAND_IN_FAIL=1 metab notes --present --format json
+# OPEN_STAND_IN_FAIL=1 metab open notes --json
 exit: 5
 --- stdout ---
 {
@@ -600,6 +618,7 @@ exit: 5
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -609,7 +628,7 @@ exit: 5
   },
   "confirmed": false,
   "code": "open_failed",
-  "reason": "open exited with status 1: The application cannot be opened for an unexpected reason, error=-54; serve the target with metab ROOT instead",
+  "reason": "open exited with status 1: The application cannot be opened for an unexpected reason, error=-54; serve the target with metab serve ROOT instead",
   "fallback": null
 }
 --- stderr ---
@@ -619,7 +638,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes
 --- server ---
-# metab missing --present --format json
+# metab open missing --json
 exit: 3
 --- stdout ---
 {
@@ -633,6 +652,7 @@ exit: 3
   "log": null,
   "target": {
     "kind": null,
+    "is_root": null,
     "root": null,
     "page": null,
     "handoff": null,
@@ -650,19 +670,20 @@ exit: 3
 --- launch_services ---
 --- open ---
 --- server ---
-# metab https://github.com/octo/demo/issues/5 --present
+# metab open https://github.com/octo/demo/actions
 exit: 3
 --- stdout ---
 --- stderr ---
-Error: GitHub issues pages are not opened; open the repository at https://github.com/octo/demo (unsupported_github_url)
+Error: GitHub actions pages are not opened; open the repository at https://github.com/octo/demo (unsupported_github_url)
 --- launch_services ---
 --- open ---
 --- server ---
-# metab notes --present --dry-run --format json
+# metab open notes --dry-run --json
 exit: 0
 --- stdout ---
 {
   "kind": "folder",
+  "is_root": true,
   "root": "<ROOT>/notes",
   "page": "/view/",
   "handoff": [
@@ -686,10 +707,11 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 --- server ---
-# metab notes --present --dry-run
+# metab open notes --dry-run
 exit: 0
 --- stdout ---
 kind: folder
+is_root: true
 root: <ROOT>/notes
 page: /view/
 handoff: <ROOT>/notes
@@ -703,11 +725,12 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 --- server ---
-# metab notes --present --dry-run --open-in browser --format json
+# metab open notes --dry-run --open-in browser --json
 exit: 0
 --- stdout ---
 {
   "kind": "folder",
+  "is_root": true,
   "root": "<ROOT>/notes",
   "page": "/view/",
   "handoff": [
@@ -729,11 +752,12 @@ exit: 0
 --- launch_services ---
 --- open ---
 --- server ---
-# metab notes --present --dry-run --format json
+# metab open notes --dry-run --json
 exit: 0
 --- stdout ---
 {
   "kind": "folder",
+  "is_root": true,
   "root": "<ROOT>/notes",
   "page": "/view/",
   "handoff": [
@@ -750,7 +774,7 @@ exit: 0
     "reason": "no app takes the target, so under open_in auto --present starts a metab server for it that opens it in a browser",
     "fallback": {
       "code": "app_not_found",
-      "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT"
+      "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
     }
   }
 }
@@ -760,11 +784,12 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-# metab notes --present --dry-run --open-in app --format json
+# metab open notes --dry-run --open-in app --json
 exit: 0
 --- stdout ---
 {
   "kind": "folder",
+  "is_root": true,
   "root": "<ROOT>/notes",
   "page": "/view/",
   "handoff": [
@@ -778,7 +803,7 @@ exit: 0
     "bundle_id": null,
     "bundle_path": null,
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT",
+    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
     "fallback": null
   }
 }
@@ -788,11 +813,12 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-# metab notes --present --dry-run --format json
+# metab open notes --dry-run --json
 exit: 0
 --- stdout ---
 {
   "kind": "folder",
+  "is_root": true,
   "root": "<ROOT>/notes",
   "page": "/view/",
   "handoff": [
@@ -806,7 +832,7 @@ exit: 0
     "bundle_id": null,
     "bundle_path": null,
     "code": "lookup_failed",
-    "reason": "LaunchServices could not be asked (error -10661); serve the target with metab ROOT instead",
+    "reason": "LaunchServices could not be asked (error -10661); serve the target with metab serve ROOT instead",
     "fallback": null
   }
 }
@@ -815,11 +841,12 @@ exit: 0
 io.github.jlevy.metabrowser -> error -10661
 --- open ---
 --- server ---
-# METABROWSER_OPEN_IN=sometimes metab notes --present --dry-run --format json
+# METABROWSER_OPEN_IN=sometimes metab open notes --dry-run --json
 exit: 0
 --- stdout ---
 {
   "kind": "folder",
+  "is_root": true,
   "root": "<ROOT>/notes",
   "page": "/view/",
   "handoff": [
@@ -841,11 +868,12 @@ exit: 0
 --- launch_services ---
 --- open ---
 --- server ---
-# metab missing --present --dry-run --format json
+# metab open missing --dry-run --json
 exit: 3
 --- stdout ---
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -859,7 +887,7 @@ exit: 3
 --- launch_services ---
 --- open ---
 --- server ---
-# metab --present notes --format json
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -873,6 +901,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -892,7 +921,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes
 --- server ---
-# metab --present notes --path docs/guide.md --format json
+# metab open notes --path docs/guide.md --json
 exit: 0
 --- stdout ---
 {
@@ -906,6 +935,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "file",
+    "is_root": false,
     "root": "<ROOT>/notes",
     "page": "/view/docs/guide.md",
     "handoff": [
@@ -926,7 +956,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes <ROOT>/notes/docs/guide.md
 --- server ---
-# metab --present missing --format json
+# metab open missing --json
 exit: 3
 --- stdout ---
 {
@@ -940,6 +970,7 @@ exit: 3
   "log": null,
   "target": {
     "kind": null,
+    "is_root": null,
     "root": null,
     "page": null,
     "handoff": null,
@@ -957,7 +988,7 @@ exit: 3
 --- launch_services ---
 --- open ---
 --- server ---
-# OPEN_STAND_IN_FAIL=1 metab --present notes --format json
+# OPEN_STAND_IN_FAIL=1 metab open notes --json
 exit: 5
 --- stdout ---
 {
@@ -971,6 +1002,7 @@ exit: 5
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -980,7 +1012,7 @@ exit: 5
   },
   "confirmed": false,
   "code": "open_failed",
-  "reason": "open exited with status 1: The application cannot be opened for an unexpected reason, error=-54; serve the target with metab ROOT instead",
+  "reason": "open exited with status 1: The application cannot be opened for an unexpected reason, error=-54; serve the target with metab serve ROOT instead",
   "fallback": null
 }
 --- stderr ---
@@ -990,7 +1022,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes
 --- server ---
-# metab --present notes --format json
+# metab open notes --json
 exit: 5
 --- stdout ---
 {
@@ -1004,6 +1036,7 @@ exit: 5
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1013,7 +1046,7 @@ exit: 5
   },
   "confirmed": false,
   "code": "lookup_failed",
-  "reason": "LaunchServices could not be asked (error -10661); serve the target with metab ROOT instead",
+  "reason": "LaunchServices could not be asked (error -10661); serve the target with metab serve ROOT instead",
   "fallback": null
 }
 --- stderr ---
@@ -1021,7 +1054,7 @@ exit: 5
 io.github.jlevy.metabrowser -> error -10661
 --- open ---
 --- server ---
-# metab --present notes --format json
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -1035,6 +1068,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1047,7 +1081,7 @@ exit: 0
   "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
   "fallback": {
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT"
+    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
   }
 }
 --- stderr ---
@@ -1056,8 +1090,8 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-metab -- notes
-# metab --present notes --open-in app --format json
+metab serve -- notes
+# metab open notes --open-in app --json
 exit: 4
 --- stdout ---
 {
@@ -1071,6 +1105,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1080,7 +1115,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "app_not_found",
-  "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT",
+  "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
   "fallback": null
 }
 --- stderr ---
@@ -1089,7 +1124,7 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-# metab --present notes --open-in browser --format json
+# metab open notes --open-in browser --json
 exit: 0
 --- stdout ---
 {
@@ -1103,6 +1138,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1119,8 +1155,8 @@ exit: 0
 --- launch_services ---
 --- open ---
 --- server ---
-metab -- notes
-# metab --present notes --format json
+metab serve -- notes
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -1134,6 +1170,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1146,7 +1183,7 @@ exit: 0
   "reason": "a metab server for the target runs detached and has not said where it serves after 0.5 s, as a first clone can take minutes; it opens the page in a browser once it answers. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
   "fallback": {
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT"
+    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
   }
 }
 --- stderr ---
@@ -1155,8 +1192,8 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-metab -- notes  [stand-in told to say nothing yet]
-# metab --present notes --format json
+metab serve -- notes  [stand-in told to say nothing yet]
+# metab open notes --json
 exit: 1
 --- stdout ---
 {
@@ -1170,6 +1207,7 @@ exit: 1
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1182,7 +1220,7 @@ exit: 1
   "reason": "the metab server for the target exited with status 1 before it said where it serves: Error: the stand-in server exits, as it was told to; its output is in <ROOT>/logs/metab-present-XXXXXXXX.log",
   "fallback": {
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab ROOT"
+    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
   }
 }
 --- stderr ---
@@ -1191,8 +1229,8 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-metab -- notes  [stand-in told to exit 1 first]
-# metab notes --present --format json
+metab serve -- notes  [stand-in told to exit 1 first]
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -1206,6 +1244,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1218,7 +1257,7 @@ exit: 0
   "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
   "fallback": {
     "code": "not_macos",
-    "reason": "the Metabrowser app runs on macOS only; serve the target with metab ROOT"
+    "reason": "the Metabrowser app runs on macOS only; serve the target with metab serve ROOT"
   }
 }
 --- stderr ---
@@ -1226,8 +1265,8 @@ exit: 0
 no LaunchServices on this platform
 --- open ---
 --- server ---
-metab -- notes
-# metab notes --present --open-in app --format json
+metab serve -- notes
+# metab open notes --open-in app --json
 exit: 4
 --- stdout ---
 {
@@ -1241,6 +1280,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1250,7 +1290,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "not_macos",
-  "reason": "the Metabrowser app runs on macOS only; serve the target with metab ROOT",
+  "reason": "the Metabrowser app runs on macOS only; serve the target with metab serve ROOT",
   "fallback": null
 }
 --- stderr ---
@@ -1258,7 +1298,7 @@ exit: 4
 no LaunchServices on this platform
 --- open ---
 --- server ---
-# metab --present notes --format json
+# metab open notes --json
 exit: 0
 --- stdout ---
 {
@@ -1272,6 +1312,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -1284,7 +1325,7 @@ exit: 0
   "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
   "fallback": {
     "code": "not_macos",
-    "reason": "the Metabrowser app runs on macOS only; serve the target with metab ROOT"
+    "reason": "the Metabrowser app runs on macOS only; serve the target with metab serve ROOT"
   }
 }
 --- stderr ---
@@ -1292,4 +1333,4 @@ exit: 0
 no LaunchServices on this platform
 --- open ---
 --- server ---
-metab -- notes
+metab serve -- notes

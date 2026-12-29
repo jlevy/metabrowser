@@ -1,8 +1,9 @@
 # Shared Values, Tree, and Source Views for Structured Data
 
 **Status:** The shared Values, Tree, and Source views and their source links landed in
-#967 and #978. Comparison integration, collection rendering, and larger-data work remain
-active under `mb-wb0x`. This work follows
+#967 and #978, and rendered YAML/JSON diffs now render in the shared Values grid
+(`mb-3jv5`). Collection rendering and larger-data work remain active under `mb-wb0x`.
+This work follows
 [SoftSchema Collection Tables](plan-2026-11-26-softschema-collection-tables.md).
 The collection preview can ship independently.
 
@@ -62,11 +63,14 @@ Source exposes differences in spelling and layout.
   opening line and content to the exact file revision.
   The code remains visible while the disclosure is closed.
   Each opened excerpt reads data on demand from its original Markdown file.
-- The rendered Markdown diff constructs its own disclosure from key, text and change
-  entries. The structured diff builds changed rows from a merged tree and shares the
-  structured plugin’s Tree internals.
-  A removed row’s position in that merged tree can differ from its position on either
-  side.
+- The rendered Markdown diff constructs its own Frontmatter disclosure in the shared
+  Values grid from key, text, and change entries.
+  The rendered YAML and JSON diff (`diff-structured.js`) also mounts into the shared
+  Values grid (`table.data-grid.structured-node-grid`) from the server’s merged tree
+  projection, reusing the same column headers, disclosure toggles, syntax tokens,
+  indentation clamp, paging controls, and change gutters while keeping incremental
+  subtree redraws and row budgets (`ROW_BUDGET`, `PAGE`). A removed row’s position in
+  that merged tree can differ from its position on either side.
   [Markdown diff](../../../../src/metabrowser/builtin_plugins/diff/diff-markdown.js) and
   [structured diff](../../../../src/metabrowser/builtin_plugins/diff/diff-structured.js).
 - The SoftSchema collection currently supplies the table plugin with an inline Tree

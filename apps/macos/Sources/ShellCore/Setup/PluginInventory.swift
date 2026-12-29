@@ -51,7 +51,7 @@ public nonisolated struct PluginInventory: Decodable, Equatable, Sendable {
         case unavailable(String)
     }
 
-    public static let arguments = ["--plugins", "--json"]
+    public static let arguments = ["plugins", "list", "--json"]
     public static let timeout = Duration.seconds(20)
 
     /// Use the same executable and environment as a new folder server.

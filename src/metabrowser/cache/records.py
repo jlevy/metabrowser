@@ -38,7 +38,13 @@ from metabrowser.cache.identity import (
     slug_matches_identity,
     source_identity,
 )
-from metabrowser.config_file import CONFIG_CONTRACT_ID
+from metabrowser.config_file import (
+    CONFIG_CONTRACT_ID,
+    CONTRIBUTOR_ALIAS_EMAIL_PATTERN,
+    CONTRIBUTOR_ALIAS_LOGIN_PATTERN,
+    CONTRIBUTOR_ALIAS_REPO_PATTERN,
+    CONTRIBUTOR_ALIASES_MAX_ENTRIES,
+)
 from metabrowser.open_in import OpenInChoice
 from metabrowser.user_settings import INVENTORY_LIMIT
 
@@ -172,6 +178,87 @@ class _UserRecord(BaseModel):
 # ── config.yml ─────────────────────────────────────────────────────
 
 
+type AliasEmail = Annotated[
+    str,
+    StringConstraints(min_length=3, max_length=254, pattern=CONTRIBUTOR_ALIAS_EMAIL_PATTERN),
+]
+type AliasLogin = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=100, pattern=CONTRIBUTOR_ALIAS_LOGIN_PATTERN),
+]
+type AliasRepo = Annotated[
+    str,
+    StringConstraints(min_length=3, max_length=140, pattern=CONTRIBUTOR_ALIAS_REPO_PATTERN),
+]
+
+
+class ContributorAliases(_MachineRecord):
+    """Optional ``contributor_aliases`` block in ``config.yml`` (emails hashed in memory)."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        strict=True,
+        serialize_by_alias=True,
+    )
+
+    global_aliases: dict[AliasEmail, AliasLogin] | None = Field(
+        default=None,
+        alias="global",
+    )
+    repos: dict[AliasRepo, dict[AliasEmail, AliasLogin]] | None = Field(
+        default=None,
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_sections(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        dumped = cast(dict[str, Any], handler(self))
+        for key in ("global", "repos"):
+            if dumped.get(key) is None:
+                dumped.pop(key, None)
+        return dumped
+
+    @model_validator(mode="after")
+    def _validate_normalized_uniqueness_and_bounds(self) -> Self:
+        total = 0
+        if self.global_aliases is not None:
+            seen_global: set[str] = set()
+            for email in self.global_aliases:
+                normalized = email.strip().lower()
+                if normalized in seen_global:
+                    raise ValueError(
+                        "contributor_aliases.global contains duplicate case-insensitive email entries"
+                    )
+                seen_global.add(normalized)
+            total += len(self.global_aliases)
+        if self.repos is not None:
+            seen_repos: set[str] = set()
+            for raw_repo, entries in self.repos.items():
+                _owner, _sep, repo_name = raw_repo.partition("/")
+                if repo_name in (".", ".."):
+                    raise ValueError('contributor_aliases.repos keys must use "owner/repo" syntax')
+                normalized_repo = raw_repo.lower()
+                if normalized_repo in seen_repos:
+                    raise ValueError(
+                        "contributor_aliases.repos contains duplicate case-insensitive repository keys"
+                    )
+                seen_repos.add(normalized_repo)
+                seen_repo_emails: set[str] = set()
+                for email in entries:
+                    normalized = email.strip().lower()
+                    if normalized in seen_repo_emails:
+                        raise ValueError(
+                            "contributor_aliases.repos contains duplicate case-insensitive email entries"
+                        )
+                    seen_repo_emails.add(normalized)
+                total += len(entries)
+        if total > CONTRIBUTOR_ALIASES_MAX_ENTRIES:
+            raise ValueError(
+                f"contributor_aliases may define at most {CONTRIBUTOR_ALIASES_MAX_ENTRIES} entries"
+            )
+        return self
+
+
 class ConfigUpgrade(_UserRecord):
     """One Metabrowser release that migrated the application home."""
 
@@ -203,10 +290,14 @@ class ApplicationConfig(_UserRecord):
     ) = None
     """Optional global discovery coverage override; absent uses INVENTORY_LIMIT.default."""
 
+    contributor_aliases: ContributorAliases | None = None
+    """Optional global and per-repository commit email to GitHub login overrides; emails
+    are hashed immediately in memory via SHA-256 and never exposed on HTTP wire payloads."""
+
     @model_serializer(mode="wrap")
     def _unset_settings_have_no_key(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         dumped = cast(dict[str, Any], handler(self))
-        for setting in ("open_in", "present_browser"):
+        for setting in ("open_in", "present_browser", "contributor_aliases"):
             if dumped.get(setting) is None:
                 dumped.pop(setting, None)
         if dumped.get(INVENTORY_LIMIT.name) in (None, INVENTORY_LIMIT.default):
@@ -390,6 +481,7 @@ __all__ = [
     "ApplicationConfig",
     "CacheLayout",
     "ConfigUpgrade",
+    "ContributorAliases",
     "RecordedOutcome",
     "RepositorySource",
     "RepositorySourceState",

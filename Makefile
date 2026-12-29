@@ -33,7 +33,12 @@ unexport NPM_CONFIG_MINIMUM_RELEASE_AGE
 # npm 11. Repository installs must use the reviewed .npmrc policy instead.
 unexport NPM_CONFIG_BEFORE
 
-.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
+.PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check playground test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
+
+ENV_STAMP := .venv/.metab-env.stamp
+PYTHON_LOCK_DEPS := pyproject.toml uv.lock uv.toml
+NODE_LOCK_DEPS := package.json package-lock.json .npmrc
+NODE_MODULES_STAMP := node_modules/.package-lock.json
 
 default: install format lint test
 
@@ -42,8 +47,21 @@ install:
 	# stale or locally contaminated lock fails here instead of shipping.
 	$(UV) sync --all-groups --locked
 	npm ci
+	# vidtk, when its submodule is checked out (the `vidtk` target below).
+	$(if $(wildcard $(VIDTK_DIR)/package.json),$(MAKE) vidtk)
+	@touch $(ENV_STAMP)
 
-hooks-install: install
+$(NODE_MODULES_STAMP): $(NODE_LOCK_DEPS)
+	npm ci
+	@touch $@
+
+$(ENV_STAMP): $(PYTHON_LOCK_DEPS) $(NODE_MODULES_STAMP)
+	# --locked also asserts uv.lock matches pyproject.toml and uv.toml, so a
+	# stale or locally contaminated lock fails here instead of shipping.
+	$(UV) sync --all-groups --locked
+	@touch $@
+
+hooks-install: | $(ENV_STAMP)
 	npx --no-install lefthook install
 
 biome-fix:
@@ -54,8 +72,9 @@ browser-types:
 	npx --no-install tsc --noEmit -p tsconfig.legacy.json
 	npx --no-install tsc --noEmit -p apps/macos/webkit-gate/tsconfig.json
 
-# A CI job calls each test tier's target directly, so each installs first, as `test` does.
-format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | install
+# A CI job calls each test tier's target directly, so each ensures locked environments
+# are installed first through a file-backed stamp that skips reinstalling unchanged locks.
+format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | $(ENV_STAMP)
 
 lint:
 	$(UV_RUN) python -m devtools.lint
@@ -88,20 +107,15 @@ format-markdown:
 vendor-assets: install
 	$(UV_RUN) python devtools/vendor_assets.py --write
 
+# Launch the interactive Design System Playground on loopback.
+playground: | $(ENV_STAMP)
+	$(UV_RUN) python -m devtools.design_playground
+
 # Check-only lint, matching CI (does not modify files).
+# devtools.lint --check --repo-checks runs the independent checks concurrently alongside
+# basedpyright; check_startup_scripts and flowmark stay explicit here.
 lint-check:
-	$(UV_RUN) python -m devtools.lint --check
-	$(UV_RUN) python -m devtools.public_hygiene
-	$(UV_RUN) python -m devtools.check_file_type_colors --quiet
-	$(UV_RUN) python -m devtools.check_tooltips
-	$(UV_RUN) python -m devtools.check_supply_chain
-	$(UV_RUN) python -m devtools.check_ci
-	$(UV_RUN) python -m devtools.check_artifact_contracts
-	$(UV_RUN) python -m devtools.check_parity
-	$(UV_RUN) python -m devtools.check_plugin_deps
-	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
-	$(UV_RUN) python -m devtools.check_goldens
-	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
+	$(UV_RUN) python -m devtools.lint --check --repo-checks --changelog-base $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_startup_scripts
 	$(FLOWMARK) --auto --check .
 
@@ -115,12 +129,19 @@ TRYSCRIPT := $(CURDIR)/devtools/tryscript.sh
 # tests/golden/cli-api-*.tryscript.md'` runs those alone. Each word reaches them quoted.
 GOLDENS := tests/golden/*.tryscript.md
 QUOTED_GOLDENS = $(foreach golden,$(GOLDENS),'$(golden)')
-# How many golden files devtools/run_goldens.py runs at a time: one per processor of a CI
-# runner, which has four. tryscript runs a file's commands one after another, each in a
-# process of its own. On a shared 4-processor machine at a load average near 1, the 82
-# goldens and their 457 commands took 307 s one at a time and 81 s four at a time, with
-# the same verdict for every file (2026-11-17); the longest file alone is 38 s.
-GOLDEN_JOBS ?= 4
+# How many golden files devtools/run_goldens.py runs at a time: 4 on CI runners (one per
+# processor) and up to 8 locally (min(logical CPUs, 8)). tryscript runs a file's commands
+# one after another, each in a process of its own. On a shared 4-processor machine at a
+# load average near 1, the 82 goldens and their 457 commands took 307 s one at a time and
+# 81 s four at a time, with the same verdict for every file (2026-11-17); the longest file
+# alone is 38 s.
+ifeq ($(origin GOLDEN_JOBS),undefined)
+ifdef CI
+GOLDEN_JOBS := 4
+else
+GOLDEN_JOBS := $(shell n=$$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4); [ "$$n" -ge 1 ] 2>/dev/null || n=4; [ "$$n" -gt 8 ] && echo 8 || echo "$$n")
+endif
+endif
 # devtools/run_goldens.py adds each golden's path to the command after its `--`.
 RUN_GOLDENS = $(UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS)
 
@@ -130,13 +151,10 @@ RUN_GOLDENS = $(UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS)
 # the caller sets the variable; see tests/suite_gates.py.
 STRICT_SKIPS := $(if $(CI),METABROWSER_STRICT_SKIPS=1)
 
-# Workers for the parallel tier and test-admitted-git, one per logical processor. xdist's
-# `auto` counts physical cores through psutil, which this project installs, and a CI
-# runner's four processors can be two cores with two threads each. A shared or loaded
-# machine lowers it, as in `make test PYTEST_WORKERS=2`. Measured only at three workers
-# (a shared 4-processor machine) and four (CI's runners), as the fast CI plan's Phase 1
-# Measurements record; a machine with more processors may want a cap.
-PYTEST_WORKERS ?= logical
+# Workers for the parallel tier and test-admitted-git. Defaulting to 4 matches CI's
+# 4-processor runners and avoids CPU thrashing on multi-core developer Macs (where
+# `logical` spawned 10+ workers). Callers can override with `make test PYTEST_WORKERS=2`.
+PYTEST_WORKERS ?= 4
 # `SHARD=I/N` runs the Ith of N disjoint parts of a pytest tier (tests/suite_tiers.py) or
 # of the goldens (devtools/run_goldens.py); empty runs the whole tier. The parts are dealt
 # by the seconds CI measured (devtools/shard_weights.py), which `make shard-weights`
@@ -150,8 +168,9 @@ SHARD ?=
 # Chrome tiers, which are dealt by test, list every test (EVERY_TEST): a part of either
 # holds few tests, but more than 25 once the heavy tests fill another part. A missing
 # Node or Git stops the run; see tests/required_tools.py.
-PYTEST := $(STRICT_SKIPS) $(UV_RUN) pytest -rs --durations=25 --file-durations=0 \
-	$(if $(SHARD),--shard=$(SHARD))
+PYTEST_BASE := $(UV_RUN) pytest -rs --durations=25 --file-durations=0
+PYTEST := $(STRICT_SKIPS) $(PYTEST_BASE) $(if $(SHARD),--shard=$(SHARD))
+SHARD_FILES := $(STRICT_SKIPS) $(UV_RUN) python -m devtools.shard_files
 EVERY_TEST := --durations=0
 # The tiers' -m expressions, which tests/suite_tiers.py defines as TIERS: together they
 # hold every test once, whatever is marked.
@@ -172,14 +191,19 @@ CHROME_TIER := chrome
 # then built once; the serial and Chrome tiers still deal by test.
 test: test-parallel test-serial test-chrome test-goldens
 
+# --max-worker-restart=0 fails fast with StackDumps when a worker crashes or times out
+# instead of hitting pytest-xdist 3.8.0's loadscope remove_node infinite empty-work-unit
+# deadlock. devtools.shard_files selects each tier's modules (and deals file-sharded
+# tiers) before pytest collects so workers never import 600+ unrelated modules.
 test-parallel:
-	$(PYTEST) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --shard-by=file
+	$(SHARD_FILES) --tier parallel $(if $(SHARD),--shard $(SHARD)) -- \
+		$(PYTEST_BASE) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0
 
 test-serial:
-	$(PYTEST) $(EVERY_TEST) -m "$(SERIAL_TIER)"
+	$(SHARD_FILES) --tier serial -- $(PYTEST_BASE) $(EVERY_TEST) -m "$(SERIAL_TIER)" $(if $(SHARD),--shard=$(SHARD))
 
 test-chrome:
-	$(PYTEST) $(EVERY_TEST) -m "$(CHROME_TIER)"
+	$(SHARD_FILES) --tier chrome -- $(PYTEST_BASE) $(EVERY_TEST) -m "$(CHROME_TIER)" $(if $(SHARD),--shard=$(SHARD))
 
 test-goldens:
 	$(RUN_GOLDENS) $(if $(SHARD),--shard $(SHARD)) $(QUOTED_GOLDENS) -- $(TRYSCRIPT) run
@@ -213,6 +237,13 @@ ci-report:
 shard-weights:
 	$(UV_RUN) python -m devtools.refresh_shard_weights $(SHARD_WEIGHTS_FLAGS)
 
+# Pre-release readiness check for the Python package or native macOS app:
+#   make release-check
+#   make release-check RELEASE_CHECK_FLAGS="--product macos --commit HEAD"
+.PHONY: release-check
+release-check:
+	$(UV_RUN) python -m devtools.release_check $(RELEASE_CHECK_FLAGS)
+
 # The baseline scale benchmark that docs/benchmark-scale.md records: one run of
 # devtools/bench_serving.py per size on its synthetic corpus under .bench/, then one
 # Markdown table. Both sizes stay under the serving cap (INVENTORY_MAX_FILES in
@@ -221,7 +252,7 @@ shard-weights:
 BENCHMARK_SIZES := 100000 300000
 BENCHMARK_PROVIDER ?= python
 .PHONY: benchmark
-benchmark: | install
+benchmark: | $(ENV_STAMP)
 	@for files in $(BENCHMARK_SIZES); do \
 		$(UV_RUN) python -m devtools.bench_serving --files $$files \
 			--provider $(BENCHMARK_PROVIDER) --skip-cold-scan --label benchmark-$$files \
@@ -238,6 +269,8 @@ benchmark: | install
 # beside other workers, like the parallel tier, so the same gates fail a serial or chrome
 # test in it.
 ADMITTED_GIT_TESTS := \
+	tests/test_fault_injector.py \
+	tests/test_layer6_cache_and_cli_continuity.py \
 	tests/test_git_file_ages.py \
 	tests/test_git_revision_ages_routes.py \
 	tests/test_git_full_clone_acceptance.py \
@@ -265,16 +298,27 @@ ADMITTED_GIT_TESTS := \
 	tests/test_acquire_stall_and_hangup.py \
 	tests/test_acquire_phases.py \
 	tests/test_github_pulls.py \
+	tests/test_github_pulls_mirror.py \
+	tests/test_github_pulls_jobs.py \
+	tests/test_github_pulls_cores.py \
+	tests/test_github_pulls_recovery.py \
+	tests/test_github_pulls_priority.py \
 	tests/test_guided_review_route.py \
 	tests/test_github_pull_list.py \
+	tests/test_github_issue_record.py \
 	tests/test_pulls_nav.py \
 	tests/test_checkout_overlay.py \
+	tests/test_checkout_overlay_storage.py \
+	tests/test_checkout_overlay_lender.py \
 	tests/test_checkout_revisions.py \
+	tests/test_checkout_tree_source.py \
 	tests/test_checkout_store.py \
+	tests/test_counterpart.py \
 	tests/test_source_ref_selector_origin_session.py \
 	tests/test_cli_source_checkout_golden.py \
 	tests/test_cli_checkout_store_golden.py \
 	tests/test_github_checkout.py \
+	tests/test_github_checkout_comparison.py \
 	tests/test_cli_github_checkout_golden.py \
 	tests/test_cli_checkout_golden.py \
 	tests/test_cli_github_pull_golden.py \
@@ -296,6 +340,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_github_ref_pulls.py \
 	tests/test_cli_github_ref_pulls_golden.py \
 	tests/test_github_pull_files.py \
+	tests/test_github_pull_commits.py \
 	tests/test_github_pull_files_summary.py \
 	tests/test_github_pull_status_scan.py \
 	tests/test_github_drawn_from_disk.py \
@@ -327,13 +372,13 @@ ADMITTED_GIT_TESTS := \
 	tests/test_admitted_git_gate.py
 
 test-admitted-git:
-	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile \
-		$(if $(SHARD),--shard=$(SHARD) --shard-by=file) $(ADMITTED_GIT_TESTS)
+	$(SHARD_FILES) --tier admitted-git $(if $(SHARD),--shard $(SHARD)) -- \
+		$(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0
 
 # The outer tiers nothing in CI runs. docs/dev-e2e-testing.md ("Test Tiers") says what each
 # covers and when to run it.
 .PHONY: test-macos test-live-github
-test-macos test-live-github: | install
+test-macos test-live-github: | $(ENV_STAMP)
 
 # Tests that need macOS: its extended ACLs, or a case-insensitive file system. They are
 # part of `make test` on a Mac and skip on Linux. Here a skip is a failure, so this
@@ -389,6 +434,7 @@ GOLDEN_RECORDERS := \
 GOLDEN_DRIVERS := \
 	tests/test_cli_golden.py \
 	tests/test_cli_inventory_moved_golden.py \
+	tests/test_checkout_tree_source.py \
 	tests/test_serve_pin.py \
 	tests/test_cli_cache_acquire_golden.py \
 	tests/test_cli_cache_maintenance_golden.py \
@@ -420,6 +466,7 @@ GOLDEN_DRIVERS := \
 	tests/test_app_contract_golden.py \
 	tests/test_diff_comparison_cache.py \
 	tests/test_agents_mapping_golden.py \
+	tests/test_github_provider_shapes.py \
 	tests/test_github_browsing_benchmark.py
 
 # `make golden-update ONLY='<file>...'` runs these steps on only what ONLY names:
@@ -468,9 +515,17 @@ build:
 
 verify: install lint-check test audit build
 
-# Demo videos use the npm-locked vidtk CLI (docs/dev-workflow.md, "Demo Videos").
+# Demo videos, made by vidtk from explorations/gui-demo's scenarios. vidtk is vendored as
+# a Git submodule at vendor/vidtk for co-development (docs/dev-workflow.md, "Demo Videos").
+# `vidtk` initializes it when absent and builds it from its committed lock with install
+# scripts off; it never moves an existing checkout, so local edits inside vendor/vidtk are
+# built as they stand. `install` builds it only when checked out. `demo-audit` audits the
+# packages vidtk runs, not its development tools (SUPPLY-CHAIN-SECURITY.md, "vidtk
+# Submodule").
 #   make demo-check
+#   make demo-audit
 #   make demo DEMO=quick-macos-frame
+#   make demo-render DEMO=quick-macos-frame
 #   make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
 # `demo-prepare` readies a made demo for publishing: vidtk prepare, the README embed, and
 # the offline README check. vidtk runs no `gh`; it prints the steps that publish the set.
@@ -481,14 +536,19 @@ verify: install lint-check test audit build
 # declaration once vidtk reads every file back over HTTP. `demo-check-release` reads the
 # declared set from the release.
 #   make release-demo
-# An explicit VIDTK_CLI uses a separate build instead of the npm installation.
-DEMO_DEPS := $(if $(VIDTK_CLI),,node_modules/vidtk-cli/package.json)
+# An explicit VIDTK_CLI uses a separate build instead of the submodule.
+VIDTK_DIR := vendor/vidtk
+DEMO_DEPS := $(if $(VIDTK_CLI),,vidtk)
 DEMO ?=
 DEMO_FLAGS ?=
 DEMO_ARGS ?=
-.PHONY: demo demo-check demo-prepare release-demo demo-check-release
-node_modules/vidtk-cli/package.json: package.json package-lock.json .npmrc
-	npm ci
+.PHONY: vidtk demo demo-render demo-review demo-check demo-audit demo-prepare release-demo demo-check-release
+vidtk:
+	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
+	@if [ ! -f "$(VIDTK_DIR)/node_modules/.package-lock.json" ] || [ "$(VIDTK_DIR)/package-lock.json" -nt "$(VIDTK_DIR)/node_modules/.package-lock.json" ]; then \
+		(cd $(VIDTK_DIR) && npm ci --ignore-scripts && touch node_modules/.package-lock.json); \
+	fi
+	cd $(VIDTK_DIR) && npm run build
 
 demo-check: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --check
@@ -497,8 +557,17 @@ demo-check: $(DEMO_DEPS)
 demo-check-ui: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --check-ui $(DEMO) $(DEMO_FLAGS)
 
+demo-audit: vidtk
+	cd $(VIDTK_DIR) && NPM_AUDIT_SCOPE=runtime bash "$(CURDIR)/devtools/npm_audit.sh"
+
 demo: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs $(DEMO) $(DEMO_FLAGS) -- $(DEMO_ARGS)
+
+demo-render: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs --render $(DEMO) -- $(DEMO_ARGS)
+
+demo-review:
+	node explorations/gui-demo/demo.mjs --review --serve
 
 demo-prepare: $(DEMO_DEPS)
 	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)

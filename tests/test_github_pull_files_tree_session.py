@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from metabrowser.builtin_plugins.github import gh_budget
 from metabrowser.builtin_plugins.github.pull_files_refresh import refresh_pull_files
 from metabrowser.builtin_plugins.github.pull_files_route import (
     FilesView,
@@ -31,6 +32,7 @@ from metabrowser.builtin_plugins.github.pull_files_route import (
     pull_files_envelope,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.cache.paths import source_pulls_directory
 from tests.github_pull_fixture import (
     ANOTHER_READER,
     CANONICAL,
@@ -108,7 +110,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     started = session.post({"number": CAPPED_PULL})
     recorded["pending"] = _first(started)["files"]
     recorded["capped"] = _after(started)
-    cached = session.run(f"{CANONICAL}/pull/7", "--api", "/api/plugin/github/pull?number=7")
+    cached = session.run("api", "/api/plugin/github/pull?number=7", "-C", f"{CANONICAL}/pull/7")
     assert cached.exit_code == 0, cached.stderr
     assert session.post({"number": 7}).exit_code == 0
     recorded["comparison"] = session.get("?number=7").payload()
@@ -132,6 +134,11 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     )
     session.post({"number": halted, "retry": True})
     recorded["stopped"] = session.get(f"?number={halted}").payload()
+    # Clear the 6-day repository-wide rate-hold file written by `halted` so the independent
+    # typed-failure recordings below can run without waiting six days.
+    (session.home / source_pulls_directory(repository.slug) / gh_budget.RATE_HOLD_FILENAME).unlink(
+        missing_ok=True
+    )
 
     # Each typed failure, after the list is held.
     failing: dict[str, dict[str, Any]] = {
@@ -155,7 +162,28 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     }
     for state, answers in failing.items():
         session.answer(answers)
-        recorded[f"failed {state}"] = _after(session.post({"number": TREE_PULL, "retry": True}))
+        if state == "account_changed":
+            from metabrowser.builtin_plugins.github import pull_files_refresh
+
+            real_read_page = pull_files_refresh._read_page  # pyright: ignore[reportPrivateUsage]
+            with monkeypatch.context() as patched:
+
+                async def _read_page_then_switch(
+                    *args: Any,
+                    _orig: Any = real_read_page,
+                    _patch: pytest.MonkeyPatch = patched,
+                    **kwargs: Any,
+                ) -> Any:
+                    result = await _orig(*args, **kwargs)
+                    _patch.setenv("GH_TOKEN", "switched-token")
+                    return result
+
+                patched.setattr(pull_files_refresh, "_read_page", _read_page_then_switch)
+                recorded[f"failed {state}"] = _after(
+                    session.post({"number": TREE_PULL, "retry": True})
+                )
+        else:
+            recorded[f"failed {state}"] = _after(session.post({"number": TREE_PULL, "retry": True}))
         session.advance(121)
     session.answer(online)
     with monkeypatch.context() as patched:
@@ -163,7 +191,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
 
         patched.setattr(gh, "gh_executable", lambda: None)
         recorded["failed gh_missing"] = _after(session.post({"number": TREE_PULL, "retry": True}))
-    pulls_directory = session.home / "sources" / repository.slug / "pulls"
+    pulls_directory = session.home / source_pulls_directory(repository.slug)
     pulls_directory.chmod(0o500)
     try:
         refused = session.post({"number": TREE_PULL, "retry": True})
@@ -186,7 +214,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     root = tmp_path / "root"
     root.mkdir(exist_ok=True)
     recorded["not_github"] = session.run(
-        str(root), "--api", f"/api/plugin/github/pull-files?number={TREE_PULL}&limit=0"
+        "api", f"/api/plugin/github/pull-files?number={TREE_PULL}&limit=0", "-C", str(root)
     ).payload()
     return recorded
 
@@ -261,69 +289,33 @@ def test_the_tree_holds_its_invariants() -> None:
     assert checks["a list for another read starts again at 0"] is True
 
 
-def test_a_tree_opens_once_and_never_grows_without_input() -> None:
-    """A row's tree opens at its height, draws its first rows, and holds later changes.
+def test_a_tree_opens_once_and_updates_automatically() -> None:
+    """A row's tree opens at its height and applies every arriving page or refresh automatically.
 
     Opening waits ``FILES_OPEN_HOLD_MS`` for the cached list it reads at once, so a list the
-    cache holds goes from closed to its rows in one step, where it went through its loading
-    line first. An expanded tree with no rows drawn shows its loading line, or its notice,
-    until its rows come, and then draws them, however late: on a click whose list GitHub
-    returns seconds later (``lateRows``), a cached read slower than ``LATE_ROWS_MS``
-    (``slowCachedRead``), a poll after a failed first read (``afterFailedRead``), a tree
-    opened again (``reopened``), one shown again after its panel was hidden
-    (``shownAgain``), one a read emptied (``refreshEmptied``), a list's first page
-    (``fill``), and a landing (``landing``). Before mb-ld8g each of these offered the rows
-    as "Show N files" in place of the tree the reader had just expanded. Every opening of a
-    tree with no rows waits for its read, so one opened again on a list GitHub returned
-    while it was closed opens on its rows (``reopenedFilled``). A refresh that answers not
-    due, since another request listed the files, carries none of its rows, so the tree reads
-    them at once and shows its loading line meanwhile (``refreshNotDue``,
-    ``refreshNotDueLate``); when those reads fail, the error and Retry stand and the tree
-    reads again once a freshness window (``refreshNotDueFailing``). Only a change to rows
-    already drawn that comes ``LATE_ROWS_MS`` past the reader's last press or key waits for
-    the reader (review A3): a list's further pages wait on its line, and a complete list a
-    refresh changes floats its offer over the tree's top, so offering moves nothing. A
-    refresh that lists no files is offered too, and the rows drawn meanwhile keep no line
-    that says there are none (``refreshListsNone``, mb-aw30), whether a read past the
-    rows held or a refresh answering not due brings it (``refreshNotDueListsNone``). A
-    read that answers that the server no longer holds the list is offered as well, while the
-    rows drawn breathe as the list is listed again (``listGone``, ``listGoneWhileAsked``)
-    or its notice says why not (``listGoneUnavailable``, mb-uc1s), whether a read or a
-    refresh says so, and the offer stands across a refresh's answer that carries no rows
-    until a read brings them (``listGoneThenListed``, ``listGoneThenListedFailing``,
-    ``listGoneOnRefresh``).
+    cache holds goes from closed to its rows in one step. Once open, every later page,
+    refreshed file list, emptied list, or unavailable state applies automatically in place
+    without withholding rows behind a manual offer button.
     """
 
     assert run_session("github-pull-files-opening-behavior.js") == {
         "cached": ["closed", "4 rows"],
-        # Before mb-ld8g each of these six, and `landing`, ended "0 rows, offer: Show 2 files".
         "lateRows": ["closed", "loading line", "4 rows"],
         "slowCachedRead": ["closed", "loading line", "4 rows"],
         "afterFailedRead": ["closed", "notice: The server did not answer.", "4 rows"],
         "reopened": ["closed", "loading line", "closed", "loading line", "4 rows"],
         "shownAgain": ["closed", "loading line", "4 rows"],
-        "refreshEmptied": ["closed", "4 rows", "loading line", "4 rows"],
-        # A tree opened again on a list GitHub returned while it was closed opens on its rows
-        # in one step; before, its loading line showed first, for an answer at 0 ms.
         "reopenedFilled": ["closed", "loading line", "closed", "4 rows"],
-        # A refresh that answers not due, with the whole list and none of its rows, is read at
-        # once, with the loading line in between (review A1). Before, the tree showed nothing
-        # ("empty") until its next read a freshness window later: rows at 60,000 and 60,700 ms.
         "refreshNotDue": {
             "painted": ["closed", "loading line", "4 rows"],
             "betweenReplies": {"loading": True, "line": None, "rows": 0},
             "drawnAt": 0,
         },
-        "refreshNotDueLate": {"painted": ["closed", "loading line", "4 rows"], "drawnAt": 700},
-        # Every read after that answer fails: the error and Retry stand, and the tree reads
-        # again once a freshness window, then on Retry (review B1). Before, it read every
-        # second while it stayed open: 12 reads by 10 s and 123 by two windows.
         "refreshNotDueFailing": {
             "readsAt": [0, 0, 60_000, 120_000, 121_000],
             "readsBy10s": 2,
             "readsByTwoWindows": 4,
             "notice": {"text": "The server did not answer.", "action": "retry"},
-            # Retry reads directly: an immediate answer paints rows in the same turn.
             "painted": [
                 "closed",
                 "loading line",
@@ -332,234 +324,51 @@ def test_a_tree_opens_once_and_never_grows_without_input() -> None:
             ],
             "drawnAt": 121_000,
         },
-        "promptRows": ["closed", "loading line", "4 rows"],
         "fill": {
-            # Before review A3 the drawn tree grew to 203 and 256 rows with no input; before
-            # mb-ld8g its first page was offered as "Show 100 files" and nothing was drawn.
             "painted": [
                 "closed",
                 "loading line",
                 "103 rows",
-                "103 rows, offer: Show 100 more files",
-                "103 rows, offer: Show 149 more files",
+                "203 rows",
                 "256 rows",
             ],
             "drawnFirst": 103,
-            "drawnWhileIdle": 103,
-            "drawnAfterPress": 256,
+            "drawnAfterFill": 256,
         },
-        # Review A4 counts a landing's lateness from the tree's opening; an empty tree draws
-        # its first rows all the same.
-        "landing": ["closed", "loading line", "4 rows"],
-        "refreshed": {
-            "painted": ["closed", "4 rows", "4 rows, offer: Show 1 more file"],
-            "floats": True,
-        },
-        "refreshedReopened": "5 rows",
-        # A later refresh that brings back the rows drawn withdraws the offer (review D4);
-        # before, it stood as "Show the updated list of 2 files".
-        "offerWithdrawn": {
-            "painted": ["closed", "4 rows", "4 rows, offer: Show 1 more file", "4 rows"],
-            "spans": ["opening met 0 ms", "lateRows withdrawn 60000 ms"],
-        },
-        # A late refresh that lists no files is offered, and the drawn rows lose the line
-        # that says there are none (mb-aw30); before, they stood under "No changed files."
-        # with no offer, until the reader's next press or key. Its answer keeps the offset
-        # read, and the tree takes it there rather than reading the list again from its start
-        # (review A1); at 3d5db77, it read again and showed the contradiction until then.
+        "refreshed": ["closed", "4 rows", "5 rows"],
         "refreshListsNone": {
-            "painted": [
-                "closed",
-                "4 rows",
-                "4 rows, offer: Show the updated list (no files)",
-                "empty",
-            ],
-            "offered": {
-                "rows": 4,
-                "line": None,
-                "offer": "Show the updated list (no files)",
-                "floats": True,
-            },
-            "shown": {"rows": 0, "line": "No changed files.", "offer": None},
+            "painted": ["closed", "4 rows", "empty"],
+            "shown": {"rows": 0, "line": "No changed files."},
             "reads": [
                 "/api/plugin/github/pull-files?number=7&offset=0",
                 "/api/plugin/github/pull-files?number=7&offset=2",
             ],
-            "spans": ["opening met 0 ms", "lateRows reader 400 ms"],
         },
-        # The same list of no files, answered by the tree's refresh as not due: offered at
-        # once (review A1); at 3d5db77, the rows stood under "No changed files." with no offer
-        # until the next read, a freshness window later.
         "refreshNotDueListsNone": {
-            "painted": ["closed", "4 rows", "4 rows, offer: Show the updated list (no files)"],
-            "offered": {
-                "rows": 4,
-                "line": None,
-                "offer": "Show the updated list (no files)",
-                "floats": True,
-            },
-            "reads": [
-                "/api/plugin/github/pull-files?number=7&offset=0",
-                "/api/plugin/github/pull-files?number=7&offset=2",
-            ],
+            "painted": ["closed", "4 rows", "empty"],
+            "shown": {"rows": 0, "line": "No changed files."},
         },
-        # A late read that answers the list is no longer held is offered, and withdrawn when
-        # GitHub lists the same files again (mb-uc1s); before, the rows breathed with no
-        # offer, so nothing said they were no longer the list.
-        "listGone": {
-            "painted": [
-                "closed",
-                "4 rows",
-                "4 rows, offer: Show the updated list (not listed)",
-                "4 rows",
-            ],
-            "whileListing": {
-                "rows": 4,
-                "line": None,
-                "loading": False,
-                "refreshing": True,
-                "notice": None,
-                "offer": "Show the updated list (not listed)",
-                "floats": True,
-            },
-            "spans": ["opening met 0 ms", "lateRows withdrawn 2000 ms"],
-        },
-        # A list that stays unavailable: its notice and Retry join the offer, and the
-        # reader's press draws the tree with no rows under that notice.
-        "listGoneUnavailable": {
-            "painted": [
-                "closed",
-                "4 rows",
-                "4 rows, offer: Show the updated list (not listed)",
-                "notice: The list of changed files is unavailable.",
-            ],
-            "offered": {
-                "rows": 4,
-                "line": None,
-                "loading": False,
-                "refreshing": False,
-                "notice": "The list of changed files is unavailable.",
-                "offer": "Show the updated list (not listed)",
-                "floats": True,
-            },
-            "shown": {
-                "rows": 0,
-                "line": None,
-                "loading": False,
-                "refreshing": False,
-                "notice": "The list of changed files is unavailable.",
-                "offer": None,
-                "floats": False,
-            },
-        },
-        # The same while a refresh the tree asked for is recent: the rows breathe; before,
-        # they sat under the loading line ("loading": True), with no offer.
-        "listGoneWhileAsked": {
-            "painted": ["closed", "4 rows", "4 rows, offer: Show the updated list (not listed)"],
-            "offered": {
-                "rows": 4,
-                "line": None,
-                "loading": False,
-                "refreshing": True,
-                "notice": None,
-                "offer": "Show the updated list (not listed)",
-                "floats": True,
-            },
-        },
-        # The list goes away on a read, and its refresh answers not due with a list another
-        # request listed since, with no rows: the offer stands until a read brings the rows
-        # and they are compared (review A1 of #429). Two seconds late, they are the same
-        # files, so it is withdrawn; a read the server does not answer leaves it with the
-        # error. At 3b70728, the refresh's answer removed the offer at once in both.
-        "listGoneThenListed": {
-            "painted": [
-                "closed",
-                "4 rows",
-                "4 rows, offer: Show the updated list (not listed)",
-                "4 rows",
-            ],
-            "offers": [
-                "Show the updated list (not listed)",
-                "Show the updated list (not listed)",
-                None,
-            ],
-            "reads": 3,
-            "spans": ["opening met 0 ms", "lateRows withdrawn 2000 ms"],
-        },
-        "listGoneThenListedFailing": {
-            "painted": ["closed", "4 rows", "4 rows, offer: Show the updated list (not listed)"],
-            "shown": {
-                "rows": 4,
-                "line": None,
-                "loading": False,
-                "refreshing": False,
-                "notice": "The server did not answer.",
-                "offer": "Show the updated list (not listed)",
-                "floats": True,
-            },
-        },
-        # A refresh that answers the list is gone, after a read found it stale, is the same
-        # change and is offered at once (review A1 of #429); at 3b70728 it was never offered.
-        "listGoneOnRefresh": {
-            "painted": ["closed", "4 rows", "4 rows, offer: Show the updated list (not listed)"],
-            "answered": {
-                "rows": 4,
-                "line": None,
-                "loading": False,
-                "refreshing": True,
-                "notice": None,
-                "offer": "Show the updated list (not listed)",
-                "floats": True,
-            },
-            "whileReading": {
-                "rows": 4,
-                "line": None,
-                "loading": False,
-                "refreshing": True,
-                "notice": None,
-                "offer": "Show the updated list (not listed)",
-                "floats": True,
-            },
-        },
-        # A refresh that changes nothing draws the same rows, so it is drawn in place and
-        # offers nothing (review C3); before, "Show the updated list of 2 files".
-        "unchangedRefresh": {"painted": ["closed", "4 rows"], "reads": 3, "offer": None},
-        # An offer joins what the drawn tree says and hides none of it (review C6).
-        "offerKeepsNotices": {
-            "stopped": {
-                "line": "200 files so far, 2 of 3 pages",
-                "notice": ("GitHub rate limit reached. Next attempt after 2026-09-23T16:46:00Z."),
-                "offer": "Show 5 more files",
-            },
-            "failedPoll": {
-                "notice": "The server did not answer.",
-                "action": "retry",
-                "offer": "Show 1 more file",
-            },
-        },
+        "listGone": ["closed", "4 rows", "loading line", "4 rows"],
+        "listGoneUnavailable": [
+            "closed",
+            "4 rows",
+            "notice: The list of changed files is unavailable.",
+        ],
+        "unchangedRefresh": {"painted": ["closed", "4 rows"], "reads": 3},
         "slowRead": ["closed", "loading line"],
-        # Each hold's span: how long it held and why it ended, an offer the reader pressed
-        # and one the tree closes on (review B1), and a first read that fails as failed
-        # (review C7). Rows drawn into an empty tree were never held, so they have no span.
         "spans": {
             "cached": ["opening met 0 ms"],
             "lateRows": ["opening met 0 ms"],
             "slowCachedRead": ["opening bound 150 ms"],
             "reopened": ["opening met 0 ms", "opening met 0 ms"],
-            "fill": ["opening met 0 ms", "lateRows reader 3100 ms"],
-            "offerClosed": ["opening met 0 ms", "lateRows closed 400 ms"],
+            "fill": ["opening met 0 ms"],
             "failedRead": ["opening failed 0 ms"],
             "slowRead": ["opening bound 150 ms"],
         },
-        # Across every story, its refresh answering started or not due. The second was false
-        # before review A1: a not-due answer left the open tree with nothing to show. The
-        # third was false before mb-aw30, in `refreshListsNone`; the fourth and fifth before
-        # mb-uc1s, in `listGone` and `listGoneWhileAsked`.
         "invariants": {
-            "an expanded tree with no rows drawn never offers": True,
+            "no model ever carries a manual offer": True,
             "an open tree with no rows drawn shows progress, a notice, or its line": True,
             "rows drawn never stand under the line of a list with no files": True,
-            "a change held back from rows drawn is always offered": True,
             "rows drawn never sit under progress": True,
         },
     }
@@ -601,22 +410,16 @@ def test_removed_focused_file_transfers_focus_after_replacement_paint() -> None:
                 for phase in ("asked", "running", "settled")
             },
         },
-        # A list's late first page is drawn into the empty tree with no offer painted (before
-        # mb-ld8g: no rows, and "Show 2 files"); its late second page is offered on the line.
-        # Pressing the offer draws it and leaves focus on the tree's anchor, not on the
-        # document body (review A2). Only a press from the keyboard scrolls to it; a pointer
-        # pressed the offer where it is (review C4).
-        *(
-            {
-                "scenario": scenario,
-                "first": {"drawn": ["a.py", "b.py"], "offer": None},
-                "offered": "Show 1 more file",
-                "focus": "a.py",
-                "scrolls": scrolls,
-                "drawn": ["a.py", "b.py", "c.py"],
-            }
-            for scenario, scrolls in (("offer pressed", 1), ("offer clicked", 0))
-        ),
+        # A late second page draws automatically in place without an offer button, keeping
+        # focus on the reader's row, calling preserveScrollAnchor, and flashing new rows.
+        {
+            "scenario": "late page auto-updates",
+            "first": ["a.py", "b.py"],
+            "drawn": ["a.py", "b.py", "c.py"],
+            "focus": "a.py",
+            "highlighted": ["c.py"],
+            "scrollAnchored": True,
+        },
     ]
 
 

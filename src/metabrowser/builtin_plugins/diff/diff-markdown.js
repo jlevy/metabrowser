@@ -1748,6 +1748,7 @@ export function createMarkdownViews(deps) {
         deps.mutate(() => {
           file.tree?.dispose();
           file.tree = mountStructuredDiff(file.rendered, projection.root, tree, {
+            format: projection.format,
             sourceOnly: projection.source_only,
             current: shown !== "diff",
             excerpt: shown === "current",

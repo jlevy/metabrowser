@@ -44,14 +44,22 @@ from metabrowser.cache.resolve import (
     list_mirror_refs,
     ref_tip,
     ref_tips,
+    resolve_exact_commit,
     resolve_pin,
     resolve_selection,
 )
 from metabrowser.cache.update import update_store
 from metabrowser.cache.urls import GitSource, RepositorySelection
+from metabrowser.connectivity import (
+    current_connectivity,
+    host_port_from_url,
+    is_manual_offline,
+)
 from metabrowser.git.process import (
     ACQUISITION_POLICY,
+    GitCommandError,
     GitError,
+    GitTimeoutError,
     RepositoryStoreTarget,
     repository_store_target,
     run_git,
@@ -69,6 +77,7 @@ from metabrowser.mirror_refresh import (
     RefreshResult,
     probes_origin,
 )
+from metabrowser.network_cause import NetworkCause, classify
 from metabrowser.paths_safe import tilde_path
 from metabrowser.repository_context import RepositoryContext
 
@@ -198,6 +207,12 @@ class StoreMirror:
         return self.store_key
 
     @property
+    def canonical_origin(self) -> str:
+        """The source's normalized origin address, without ``~`` display abbreviation."""
+
+        return self.source.normalized
+
+    @property
     def _repository(self) -> Path:
         return self.home / store_git_directory(self.store_key)
 
@@ -242,11 +257,30 @@ class StoreMirror:
             ref=resolved.ref,
         )
 
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> GitRevisionSubject:
+        """Read a snapshot and preserve its explicitly supplied label, if any."""
+
+        commit = await resolve_exact_commit(self._target(), oid)
+        return await open_revision(
+            home=self.home,
+            store_key=self.store_key,
+            commit_oid=commit,
+            store_identity=self.store_id,
+            ref=ref,
+        )
+
     async def refresh(self) -> RefreshResult:
         update = await update_store(
-            self.home, self.store_key, remote_url=acquire.remote_url_for(self.source)
+            self.home,
+            self.store_key,
+            remote_url=acquire.remote_url_for(self.source),
         )
-        return RefreshResult(outcome=update.outcome.value, at=update.at, swept=update.swept)
+        return RefreshResult(
+            outcome=update.outcome.value,
+            at=update.at,
+            swept=update.swept,
+            connectivity_recorded=update.connectivity_recorded,
+        )
 
     async def origin_tip(self, ref: str) -> str | None:
         """The commit the origin's branch behind *ref* names now, asked of the origin.
@@ -260,6 +294,17 @@ class StoreMirror:
             raise OriginProbeError(f"{ref} is not a branch of the origin")
         branch = ref.removeprefix(PROBED_REF_PREFIX)
         remote_url = acquire.remote_url_for(self.source)
+        coord = current_connectivity()
+        host_port = host_port_from_url(remote_url) if remote_url.startswith("https://") else None
+        if remote_url.startswith("https://"):
+            if is_manual_offline():
+                raise OriginProbeError("offline mode is active", connectivity_recorded=True)
+            if coord is not None and host_port is not None:
+                status = await coord.ensure_reachable(
+                    host_port[0], host_port[1], honor_all_proxy=True
+                )
+                if status.state in {"offline", "manual_offline"}:
+                    raise OriginProbeError("the origin is unreachable", connectivity_recorded=True)
         try:
             printed = await run_git(
                 ls_remote_branch_args(remote_url, branch),
@@ -267,8 +312,17 @@ class StoreMirror:
                 policy=ACQUISITION_POLICY,
                 timeout_s=REMOTE_PROBE_TIMEOUT_S,
             )
+        except GitTimeoutError as exc:
+            raise OriginProbeError(
+                "the origin did not answer the probe", cause="connect_timeout"
+            ) from exc
+        except GitCommandError as exc:
+            cause: NetworkCause | None = classify(exc.stderr_summary)
+            raise OriginProbeError("the origin did not answer the probe", cause=cause) from exc
         except GitError as exc:
             raise OriginProbeError("the origin did not answer the probe") from exc
+        if coord is not None and host_port is not None:
+            coord.record_success(host_port[0])
         return parse_branch_tip(printed, branch)
 
     def _default_ref(self) -> str | None:
@@ -350,8 +404,13 @@ class StoreMirror:
             None if default_ref is None else await ref_tip(self._target(), default_ref)
         )
         if default_ref is None or default_revision is None:
-            reads_default = selection.kind in {"repository", "pull_request"} or (
-                selection.kind in {"tree", "blob"} and selection.ref_and_path[:1] == (b"HEAD",)
+            reads_default = (
+                selection.is_root
+                or selection.kind in {"pull-request", "issue"}
+                or (
+                    selection.kind in {"folder", "file"}
+                    and selection.ref_and_path[:1] == (b"HEAD",)
+                )
             )
             if reads_default:
                 return UnresolvedSelection("ref_not_found")

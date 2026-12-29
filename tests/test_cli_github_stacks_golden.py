@@ -80,7 +80,7 @@ def test_golden_optional_stacks(
     def run(*, body: dict[str, Any] | None = None) -> dict[str, Any]:
         nonlocal opened
         route = "/api/plugin/github/stacks" if body is None else "/api/plugin/github/stacks-refresh"
-        args = [CANONICAL, "--api", route]
+        args = ["api", route, "-C", CANONICAL]
         sections: dict[str, list[str]] = {}
         if body is not None:
             request = tmp_path / "request.json"

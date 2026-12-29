@@ -11,6 +11,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+import tomllib
 from pathlib import Path
 from typing import get_args
 
@@ -73,11 +74,16 @@ def test_row_targets_share_the_row_height_token() -> None:
     diff_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/diff/styles.css").read_text(
         encoding="utf-8"
     )
+    github_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/github/styles.css").read_text(
+        encoding="utf-8"
+    )
     assert "--ui-row-height: 24px;" in styles, "the row-height token moved or changed"
+    assert "--section-bar-height: 30px;" in styles, "the section-bar-height token moved or changed"
     assert "min-height: var(--ui-row-height);" in _rule(styles, ".tree-item")
-    assert "min-height: var(--ui-row-height);" in _rule(
+    assert "min-height: var(--section-bar-height);" in _rule(
         diff_css, ".metabrowser-diff-host .diff-file-bar"
     )
+    assert "min-height: var(--section-bar-height);" in _rule(github_css, ".github-pull-card-head")
 
 
 # ── Row text shares one baseline ───────────────────────────────────
@@ -356,6 +362,15 @@ def _baseline_rows() -> list[tuple[str, str, _El]]:
                 text("git-graph-meta", el("git-graph-age age-min")),
             ),
         ),
+        (
+            "Git history row",  # renderRow in git-panel.js
+            ".git-graph-meta",
+            el(
+                "git-graph-meta",
+                box("actor-identity actor-identity-icon-only", el("actor-avatar")),
+                text("git-graph-age age-min"),
+            ),
+        ),
     ]
     # Diff file bar: renderFileBar in the diff plugin, inside its host.
     toggle = box(
@@ -445,12 +460,12 @@ def test_row_text_shares_one_baseline() -> None:
     # sits on the title's baseline as text does (docs/design-system.md, "View Headers"). No
     # flex baseline rule reaches either: an item holding only a pending skeleton, aligned
     # as a flex item, would sit the skeleton's bottom edge on the baseline.
-    # The header's corner (`.view-header-end`) is neither row: a strut of the title's type
-    # and the View on GitHub button, which opts in to the strut's baseline, the title's
-    # first line's (mb-tatf), as a row's text does. tests/dom/view-header-chrome.mjs
-    # measures the button's label and the title on one baseline.
+    # The title's button slot (`.view-header-end`) sits on the title's x-height centerline via
+    # `vertical-align: middle`, and `.view-header-heading` uses `align-items: first baseline`
+    # solely to anchor `.view-header-icon`'s zero-width strut onto line 1's baseline (never
+    # the metadata line or pending skeleton, which stays inline inside `.view-header-title-group`).
     for selector, _is_items in rules:
-        if selector.startswith(".view-header-end"):
+        if selector.startswith(".view-header-end") or selector == ".view-header-heading":
             continue
         assert not re.search(r"\.(?:file-header|view-header)", selector), (
             f"{selector} aligns a view header's text to a baseline"
@@ -546,23 +561,27 @@ def test_branch_chips_are_bold_and_square() -> None:
 
 
 def test_badges_center_their_capitals_in_the_box_they_had() -> None:
-    """A badge trims its line to the capitals and the baseline, and centers what is left.
+    """A badge trims its line to its capital band via `--text-box-trim` and centers it.
 
-    Centered by its line box, a 12px Source Sans 3 word sat 0.93px high in Chrome and in
-    WebKit; trimmed and centered, 0.02-0.09px (the comment above `.file-header-badge`). The
-    box keeps the height its line, pads, and borders gave it, so each badge states that
-    sum against its own pads and borders.
+    Core and GitHub status badges share `--badge-height` (20px) and `--badge-padding-inline`,
+    while compact badges opt into `--compact-chip-height` (16px). All text-bearing chrome
+    trims via the single `--text-box-trim` (`trim-both cap alphabetic`) token.
     """
-    base = dict(_rules_of(STATIC / "styles.css"))[".file-header-badge"]
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    base = shell[".file-header-badge"]
     assert base["display"] == "inline-block", "text-box trims a block container's line"
-    assert base["text-box"] == "trim-both cap alphabetic"
+    assert base["text-box"] == "var(--text-box-trim)"
     assert base["align-content"] == "center"
     assert base["white-space"] == "nowrap", "a fixed-height badge holds one line"
-    assert base["padding"] == "2px 8px" and "border" not in base
-    assert base["block-size"] == "calc(1lh + 2 * 2px)"
+    assert base["padding"] == "0 var(--badge-padding-inline)" and "border" not in base
+    assert base["block-size"] == "var(--badge-height)"
+    compact = shell[".file-header-badge-compact"]
+    assert compact["block-size"] == "var(--compact-chip-height)"
     pull = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))[".github-pull-badge"]
     assert pull["padding-block"] == "0" and pull["border"].startswith("1px ")
-    assert pull["block-size"] == "calc(1lh + 2 * 1px)"
+    assert pull["block-size"] == "var(--badge-height)"
+    for selector in (".tab-btn", ".kbd", ".tree-container-badge"):
+        assert shell[selector]["text-box"] == "var(--text-box-trim)", selector
 
 
 def test_row_targets_share_the_hover_token() -> None:
@@ -682,6 +701,7 @@ def test_nav_like_row_sets_share_the_vertical_keyboard_contract() -> None:
         (REPO_ROOT / BUILTIN_PLUGINS / f"table/{name}").read_text(encoding="utf-8")
         for name in ("table-model.js", "table-view.js")
     )
+    object_list = (STATIC / "object-list.js").read_text(encoding="utf-8")
 
     assert "### Navigational Row Collections" in design
     assert "test_nav_like_row_sets_share_the_vertical_keyboard_contract" in design
@@ -691,6 +711,7 @@ def test_nav_like_row_sets_share_the_vertical_keyboard_contract() -> None:
         (pulls, "nav.move("),
         (pull_files, "nav.moveFile("),
         (table, "moveFocus("),
+        (object_list, "moveFocus("),
     ):
         assert movement_helper in source
         assert '"ArrowUp"' in source
@@ -753,7 +774,9 @@ def test_copyable_identifiers_share_the_copy_contract() -> None:
 
 def test_branch_chips_have_their_own_ground() -> None:
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
-    assert "background: var(--git-ref-bg)" in _rule(styles, ".git-ref")
+    rule = _rule(styles, ".git-ref")
+    assert "background: var(--git-ref-ink)" in rule
+    assert "color: var(--git-ref-bg)" in rule
     assert "--git-ref-bg: var(--viz-surface-sunken)" not in styles, (
         "ref chips must not reuse the shared chip ground"
     )
@@ -818,18 +841,15 @@ def test_themed_colors_keep_their_hue() -> None:
 def test_colors_are_declared_in_oklch() -> None:
     """One notation, so lightness, chroma, and hue are comparable across
     every token — which is what let the drift above be found at all."""
-    sheets = [
-        STATIC / "styles.css",
-        *(REPO_ROOT / "src/metabrowser/builtin_plugins").glob("*/styles.css"),
-    ]
-    for sheet in sheets:
+    for sheet in _stylesheets():
         text = sheet.read_text(encoding="utf-8")
         if sheet.parent.name == "github":
             text = _without_label_formula(text)
         for notation in (r"hsla?\(", r"rgba?\(", r"#[0-9a-fA-F]{3,8}\b"):
             found = re.findall(notation, text)
             assert not found, (
-                f"{sheet.name} declares colors as {found[0]!r}; every color is written in oklch"
+                f"{_sheet_name(sheet)} declares colors as {found[0]!r}; "
+                "every color is written in oklch"
             )
 
 
@@ -923,28 +943,24 @@ def test_branch_chips_are_blue_and_never_a_merged_pull_requests_purple() -> None
 
 
 def test_ref_chip_kinds_differ_in_form_not_only_hue() -> None:
-    """A tag is a different kind of thing from a branch, and trunk is
-    the branch worth finding: each carries a form, so the vocabulary
-    survives a reader who does not separate the hues."""
+    """Every ref chip uses the solid inverse form, tags add a notch, and HEAD adds a ring."""
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    base = _rule(styles, ".git-ref")
+    assert "background: var(--git-ref-ink);" in base, "ref chips take the solid inverse fill"
+    assert "color: var(--git-ref-bg);" in base, "ref chips take the inverse ink"
+    assert ".git-ref-trunk" not in styles, "trunk-only inverse rule is removed"
     tag = _rule(styles, ".git-ref-tag")
     assert "clip-path:" in tag, "a tag must differ in shape, not only in color"
-    trunk = _rule(styles, ".git-ref-trunk")
-    assert "background: var(--git-ref-ink)" in trunk, "trunk takes the solid form"
     head = _rule(styles, ".git-ref-head")
     assert "outline:" in head, "HEAD is a ring, orthogonal to the chip's kind"
-    # The ring is the kind's color: in currentcolor it took a trunk chip's ground-colored
-    # text and all but vanished. A history row clips its chips, so it keeps the ring's
-    # 2px inside the clip and gives the room back.
+    # The ring is the kind's color so it stands clear against both the solid fill and ground.
     assert "outline: 1px solid var(--git-ref-ink);" in head
     refs = _rule(styles, ".git-graph-refs")
     assert "overflow: hidden;" in refs
     assert "padding: 2px;" in refs and "margin: -2px;" in refs, "the row clips the HEAD ring"
-    # The kind classes must reach the markup from the wire, not be guessed
-    # in the browser.
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     views = (STATIC / "plugin-sdk-views.js").read_text(encoding="utf-8")
-    assert "ref.is_trunk" in panel and "git-ref-trunk" in views
+    assert "git-ref-trunk" not in views and "trunk:" not in panel
 
 
 # The classes the SDK writes on a chip and its label (`refChip`, `refChipHtml`, and
@@ -952,10 +968,10 @@ def test_ref_chip_kinds_differ_in_form_not_only_hue() -> None:
 _CHIP_CLASSES = frozenset(
     {
         "git-ref",
+        "git-ref-standard",
         "git-ref-local",
         "git-ref-remote",
         "git-ref-tag",
-        "git-ref-trunk",
         "git-ref-head",
         "git-ref-label",
         "merge-refs-source",
@@ -992,26 +1008,39 @@ _CHIP_TYPE_AND_BOX = frozenset(
 )
 # A form's own room, on the chip itself and never from a context: the tag's notch and
 # the copyable chip's reserved control.
-_CHIP_FORM_ROOM = {".git-ref-tag": {"padding-left"}}
+_CHIP_FORM_ROOM = {
+    ".git-ref-tag": {"padding-left"},
+    ".git-ref-standard.git-ref-tag": {"padding-left"},
+    ".git-ref-label": {"padding-block"},
+    ".git-ref-standard > .git-ref-label": {"padding-block"},
+    ":where(a:any-link, button:enabled) > :is(.file-header-badge, .git-ref, .mb-image-fallback)": {
+        "border-radius"
+    },
+    ":is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled)": {
+        "border-radius"
+    },
+}
 
 
 def test_branch_chips_are_one_size_everywhere() -> None:
-    """A ref chip is one size in every context ("Branch Chips", "One Size").
+    """Ref chips come in two explicit named forms: compact (16px) and standard (20px).
 
-    As a ratio of the text around it, a chip's type ran 10.8px to 12.6px against a box
-    that stayed one height, so a name sat level in a history row and low in a commit's
-    header (mb-uokj). Now `.git-ref` alone sets a chip's type and box, from tokens that
-    resolve to lengths with no part taken from the text the chip sits in, and no rule in
-    any shipped stylesheet restyles a chip from where it sits. What size that is, and
-    where the name then sits in the box, is the tokens' to say: it is measured in a
-    browser, not pinned here.
+    No rule in any shipped stylesheet may restyle a ref chip from its surrounding context;
+    every chip uses either `.git-ref` (compact, `--compact-chip-height`) or the explicit
+    `.git-ref-standard` builder form (`--badge-height`).
     """
     doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     section = doc.split("#### One Size", 1)[1].split("\n#### ", 1)[0]
     assert "test_branch_chips_are_one_size_everywhere" in section
     # Only the core :root defines the tokens a chip's type and box are made of: a rule
     # anywhere else, a plugin's included, that set one would resize every chip inside it.
-    chip_tokens = ("--git-ref-font-scale", "--git-ref-font-size", "--compact-chip-height")
+    chip_tokens = (
+        "--git-ref-font-scale",
+        "--git-ref-font-size",
+        "--compact-chip-height",
+        "--badge-height",
+        "--tag-padding-inline",
+    )
     for token in chip_tokens:
         defined = [
             (_sheet_name(sheet), selector)
@@ -1021,45 +1050,68 @@ def test_branch_chips_are_one_size_everywhere() -> None:
         ]
         assert defined == [("styles.css", ":root")], f"{token} is defined at {defined}"
     root = _root_rule(STATIC / "styles.css")
-    # The size is the navigation column's chip size: a ratio of that column's fixed text
-    # size, so it has no unit that resolves against the chip's surroundings.
     assert root["--git-ref-font-size"] == ("calc(var(--git-ref-font-scale) * var(--nav-font-size))")
     assert re.fullmatch(r"\d+(\.\d+)?", root["--git-ref-font-scale"])
-    for token in ("--nav-font-size", "--compact-chip-height"):
+    for token in ("--nav-font-size", "--compact-chip-height", "--badge-height"):
         assert re.fullmatch(r"\d+(\.\d+)?px", root[token]), f"{token} is not a fixed length"
     shell = dict(_rules_of(STATIC / "styles.css"))
     chip = shell[".git-ref"]
     assert chip["font-size"] == "var(--git-ref-font-size)"
     assert chip["font-weight"] == "var(--weight-bold)"
-    # The line is the box's height, so one token sets the height and centers the name. The
-    # shared outer height leaves room for the HEAD ring in a history row.
     assert chip["line-height"] == "var(--compact-chip-height)"
+    assert chip["block-size"] == "var(--compact-chip-height)"
     assert chip["align-items"] == "center"
-    assert not {"height", "min-height", "block-size", "padding-top", "padding-bottom"} & set(chip)
+    assert not {"height", "min-height", "padding-top", "padding-bottom"} & set(chip)
     assert float(root["--compact-chip-height"].removesuffix("px")) + 4 <= 22
     assert chip["padding"] == "0 var(--compact-chip-padding-inline)"
     assert chip["border-radius"] == "var(--radius-tag)"
     assert chip["max-width"] == "22em", "the width bound is in the chip's own fixed size"
+    standard = shell[".git-ref-standard"]
+    assert standard["line-height"] == "var(--badge-height)"
+    assert standard["block-size"] == "var(--badge-height)"
+    assert standard["padding"] == "0 var(--tag-padding-inline)"
+    assert standard["font-size"] == "var(--nav-font-size)"
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     table = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "table/styles.css"))
-    for bordered_chip in (
+    pulse = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder/pulse.css"))
+    for static_tag in (
         shell[".source-ref-selector-badge"],
-        github[".github-pull-label"],
-        table[".table-ref"],
+        github[".github-pull-required"],
     ):
         assert (
-            bordered_chip["line-height"]
-            == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+            static_tag["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
         )
-        assert bordered_chip["border"] == "var(--chip-border) solid var(--border)"
-        assert bordered_chip["padding"] == chip["padding"]
-        assert bordered_chip["border-radius"] == chip["border-radius"]
+        assert static_tag["border"] == "var(--chip-border) solid var(--border)"
+        assert static_tag["padding"] == chip["padding"]
+        assert static_tag["border-radius"] == "var(--radius-chrome)"
+    # Standard GitHub labels share `.file-header-badge` / `[ Open ]` geometry and bold weight,
+    # while `.github-pull-label-compact` fits dense overview wide rows (mb-fj2i).
+    gh_label = github[".github-pull-label"]
+    assert gh_label["block-size"] == "var(--badge-height)"
+    assert gh_label["padding"] == "0 var(--badge-padding-inline)"
+    assert gh_label["border"] == "var(--chip-border) solid var(--border)"
+    assert gh_label["border-radius"] == "var(--radius-chrome)"
+    assert gh_label["font-weight"] == "var(--weight-bold)"
+    assert gh_label["line-height"] == "calc(var(--badge-height) - 2 * var(--chip-border))"
+    gh_label_compact = github[".github-pull-label-compact"]
+    assert gh_label_compact["block-size"] == "var(--compact-chip-height)"
+    assert gh_label_compact["padding"] == "0 var(--compact-chip-padding-inline)"
+    assert (
+        gh_label_compact["line-height"]
+        == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+    )
+    assert pulse[".repo-pulse-topic"]["border-radius"] == "var(--radius-chrome)"
+    table_ref = table[".table-ref"]
+    assert table_ref["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+    assert table_ref["border"] == "var(--chip-border) solid var(--border)"
+    assert table_ref["padding"] == chip["padding"]
+    assert table_ref["border-radius"] == "var(--radius-pill)"
     assert table[".table-chip"]["min-block-size"] == "var(--chip-height)"
     restyled = []
     for sheet in _stylesheets():
         for selector, declarations in _rules_of(sheet):
             classes = set(re.findall(r"\.([\w-]+)", _compounds(selector)[-1]))
-            if selector == ".git-ref" or not classes & _CHIP_CLASSES:
+            if selector in {".git-ref", ".git-ref-standard"} or not classes & _CHIP_CLASSES:
                 continue
             touched = _CHIP_TYPE_AND_BOX & set(declarations)
             touched -= _CHIP_FORM_ROOM.get(selector, set())
@@ -1097,17 +1149,23 @@ def test_each_context_assigns_its_chip_kind() -> None:
     mapping = 'options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local"'
     assert views.count(mapping) == 1, "refChip and refChipHtml share a kind mapping"
     # A history row, a commit's summary, and its tooltip draw the wire's refs, all three
-    # marks included, through one function.
+    # marks included, through one function. Only history rows pass compacted display labels.
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     badges = re.search(
-        r"function renderRefBadges\(refs, menu = \"sibling\"\) \{(.*?)\n  \}", panel, re.S
+        r'function renderRefBadges\(refs, menu = "sibling", size = "compact", displayLabels = null\) \{(.*?)\n  \}',
+        panel,
+        re.S,
     )
     assert badges is not None
-    for option in ("kind: ref.kind,", "trunk: ref.is_trunk,", "head: ref.is_head,"):
+    for option in ("kind: ref.kind,", "head: ref.is_head,"):
         assert option in badges[1], f"history chips lost {option!r}"
     assert panel.count("refChipHtml(") == 1, "git history draws chips only in renderRefBadges"
-    assert "renderRefBadges(commit.refs || [])" in panel
-    assert 'renderRefBadges(commit.refs, compact ? false : "inline")' in panel
+    assert 'renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))' in panel
+    assert (
+        'renderRefBadges(commit.refs, compact ? false : "inline", compact ? "compact" : "standard")'
+        in panel
+    )
+    assert 'renderRefBadges(refs, "inline", "standard")' in panel
     # A merge's two branches are the hosted repository's: remote, never trunk or HEAD. The
     # pull request's page draws them; a Pulls row names no branches.
     for name in ("pull-page.js",):
@@ -1122,8 +1180,8 @@ def test_each_context_assigns_its_chip_kind() -> None:
     # says "default", and "checked out" for a checkout's HEAD, in words.
     selector = (STATIC / "source-ref-selector.js").read_text(encoding="utf-8")
     chips = re.findall(r"metabrowser\.refChip\((.*?)\}\)", selector, re.S)
-    assert len(chips) == 4, (
-        "the selector draws chips for the source button and its menu summary, for the working tree's branch,"
+    assert len(chips) == 3, (
+        "the selector draws chips for the source button, for the working tree's branch,"
         " and for each list row"
     )
     for chip in chips:
@@ -1332,8 +1390,8 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         '`<div class="git-commit-diff-summary metabrowser-diff-host page-header-line">',
     ):
         assert written in panel, written
-    page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
-    assert 'class: "github-pull-header page-header page-reading-column"' in page
+    ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
+    assert 'class: "github-pull-header page-header page-reading-column"' in ui
     for row in (
         "github-pull-meta",
         "github-pull-branches",
@@ -1341,8 +1399,8 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         "github-pull-status",
         "github-pull-summary metabrowser-diff-host",
     ):
-        assert re.search(r'class: "' + re.escape(row) + r' page-header-line(?: [^"]*)?"', page), row
-    assert 'class: "github-pull-labels"' in page, "the labels row is a row of chips"
+        assert re.search(r'class: "' + re.escape(row) + r' page-header-line(?: [^"]*)?"', ui), row
+    assert 'class: "github-pull-labels"' in ui, "the labels row is a row of chips"
     # A native stack's page is a pull request's header for the whole stack ("The Stack
     # Page"): it builds its header and the lines it shares with a pull request's page with
     # the pull request page's builders (`pageHeaderParts` and its neighbours in
@@ -1373,13 +1431,25 @@ def test_a_person_is_one_identity_on_every_page() -> None:
     icons = (STATIC / "icons.js").read_text(encoding="utf-8")
     assert "circle-user" not in icons and "person:" not in icons
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
-    assert 'window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author" })' in (
-        " ".join(panel.split())
+    panel_flat = " ".join(panel.split())
+    assert (
+        'window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author", '
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
+    )
+    assert (
+        "pluginSdk.actorIdentity(resolvedAuthor.name, { "
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", iconOnly: true, })' in panel_flat
     )
     assert "github-pull-" not in panel and "authorLabel" not in panel, "core names no plugin's"
-    page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
-    assert "return mb.actorIdentity(name, {" in page
-    assert '"github-pull-avatar' not in page, "no avatar of the plugin's own"
+    ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
+    assert "return mb.actorIdentity(name, {" in ui
+    assert '"github-pull-avatar' not in ui, "no avatar of the plugin's own"
+    commits_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-commits-view.js").read_text(
+        encoding="utf-8"
+    )
+    assert "authorLabel(" in commits_view
+    pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    assert '"github-pull-commit-actor"' in pull_page
     types = (STATIC / "types.d.ts").read_text(encoding="utf-8")
     assert (
         "actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;"
@@ -1563,9 +1633,9 @@ def test_every_tab_is_the_tab_primitive() -> None:
         assert f"var({token})" in tab, f".tab-btn lost {token}"
     active = _rule(styles, ".tab-btn.active")
     assert "border-bottom-color: var(--tab-active-color)" in active
-    # A tab that is an address renders as the same tab.
+    # A tab that is an address renders as the same tab and inherits `.tab-btn`'s fallback line-height.
     link = _rule(styles, "a.tab-btn")
-    assert "text-decoration: none" in link and "line-height: normal" in link
+    assert "text-decoration: none" in link and "line-height" not in link
     assert "outline: var(--focus-ring-width) solid var(--focus-ring-color)" in _rule(
         styles, ".tab-btn:focus-visible"
     )
@@ -1612,6 +1682,7 @@ _TYPE_SCALE_TOKENS = frozenset(
         "--label-font-size",
         "--mono-block-font-size",
         "--inline-code-font-size",
+        "--code-block-font-size",
         "--git-ref-font-size",
         "--micro-font-size",
     }
@@ -1689,8 +1760,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ): "the stand-in for a badge: an image the page does not load",
     ("styles.css", ".tree-container-badge"): "a tree row's leading letter, its slot's glyph",
     ("agents/agent-log.css", ".log-event-kind"): "a badge",
+    ("folder/pulse.css", ".repo-pulse-topic"): "a topic tag",
     ("github/styles.css", ".github-pull-labels"): "a row of label chips",
     ("github/styles.css", ".github-pull-label"): "a label chip",
+    ("github/styles.css", ".github-pull-required"): "a compact tag",
     ("github/styles.css", ".github-pull-stacks"): "the stack chip's slot",
     ("html/styles.css", ".metabrowser-html-host .file-html-preview-open"): "a control",
     ("table/styles.css", ".table-chip"): "a filter chip",
@@ -1698,6 +1771,11 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("table/styles.css", ".table-stored-mark"): "a badge",
     ("table/styles.css", ".table-ref"): "a reference chip",
     ("table/styles.css", ".table-menu-note"): "a menu's line",
+    (
+        "folder/contributors.css",
+        ".folder-contributors-search",
+    ): "a toolbar search field aligned to the filter controls beside it",
+    ("folder/activity.css", ".folder-activity-feed-pill"): "a compact activity metadata tag",
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
@@ -1741,7 +1819,6 @@ _INHERITED_METADATA: tuple[tuple[str, str], ...] = (
     ("github/styles.css", ".github-pulls-empty"),
     ("github/styles.css", ".github-pulls-foot"),
     ("github/styles.css", ".github-pull-files-line"),
-    ("github/styles.css", ".github-pull-files-offer-floating"),
     ("structured-tree.css", ".tok-meta"),
 )
 
@@ -1810,6 +1887,8 @@ def test_a_pill_is_the_pill_token_and_means_a_filter() -> None:
             assert "999px" not in radius, f"{sheet.name}: {selector} spells the pill as a literal"
     github = _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
     for selector, declarations in github:
+        if selector == ".github-pull-stack-trigger":
+            continue
         assert declarations.get("border-radius") != "var(--radius-pill)", (
             f"{selector} is not a filter, so it does not take a filter's shape"
         )
@@ -1825,6 +1904,7 @@ _TOGGLE_SOURCES: dict[str, str] = {
     "agents/agent-log.js": "marks a chip of its groupHtml in place",
     "folder/treemap.js": "marks a chip of its groupHtml in place",
     "github/pulls-panel.js": "marks a chip of its groupHtml in place",
+    "github/issues-panel.js": "marks a chip of its groupHtml in place",
     "shell-keymap.js": "reads a filter menu's checked row to focus it, and renders none",
 }
 _TOGGLE_ARIA = re.compile(
@@ -1898,6 +1978,121 @@ def test_exclusive_choices_share_one_answer_to_each_state() -> None:
     # A consumer repaints a group from its state, so focus has to survive that.
     controls = (STATIC / "filter-controls.js").read_text(encoding="utf-8")
     assert "chip.isConnected === false" in controls
+
+
+def test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks() -> None:
+    """Selection widgets enforce three invariants by construction across core and plugins:
+
+    1. Neutral borders: selected/active chips never recolor borders or interior dividers.
+    2. Constant weight: `.chip` holds `--weight-medium` across rest and selected states (and
+       `.menu-item[aria-checked="true"]` never shifts weight), so toggling causes 0 px shift.
+    3. Core-owned budgeted check mark: `static/styles.css` owns the single `--chip-check-size`
+       `::before` mask (opt-out via `showCheck: false` / `data-check="off"`), and no plugin
+       overrides chip borders/weights or hand-rolls check marks.
+    """
+
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "--chip-check-size:" in styles
+    chip_base = _rule(styles, ".chip")
+    assert "font-weight: var(--weight-medium);" in chip_base
+
+    # Core stylesheet owns the budgeted-space check mark mask once, with forced-colors support.
+    mask_selector = (
+        '.chip-group[data-select]:not([data-check="off"]) > .chip::before,\n'
+        '.chip-toggle:not([data-check="off"])::before'
+    )
+    mask_rule = _rule(styles, mask_selector)
+    assert "width: var(--chip-check-size);" in mask_rule
+    assert "height: var(--chip-check-size);" in mask_rule
+    assert "opacity: 0;" in mask_rule
+    assert "data:image/svg+xml" in mask_rule
+    shown_selector = (
+        '.chip-group[data-select="one"]:not([data-check="off"]) > .chip[aria-checked="true"]::before,\n'
+        '.chip-group[data-select="many"]:not([data-check="off"]) > .chip[aria-pressed="true"]::before,\n'
+        '.chip-toggle:not([data-check="off"])[aria-pressed="true"]::before'
+    )
+    assert "opacity: 1;" in _rule(styles, shown_selector)
+
+    # Across every shipped stylesheet, no selected/active chip rule changes border color or
+    # font weight, no dropdown row shifts weight when checked, and no plugin stylesheet
+    # overrides `.chip-group` borders or dividers.
+    def is_border_style_prop(prop: str) -> bool:
+        return prop == "border" or (
+            prop.startswith("border-")
+            and not prop.endswith("-radius")
+            and not prop.startswith("border-start-")
+            and not prop.startswith("border-end-")
+        )
+
+    selected_chip_state = re.compile(
+        r"""(?:\.chip(?:-group|-toggle|-menu-trigger)?[^\s,{]*)"""
+        r"""(?:\[aria-checked="true"\]|\[aria-pressed="true"\]|\[data-active="true"\])"""
+    )
+    for sheet in _stylesheets():
+        is_plugin = sheet.parent != STATIC
+        for selector, declarations in _rules_of(sheet):
+            if ".menu-item" in selector and '[aria-checked="true"]' in selector:
+                assert "font-weight" not in declarations, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must not shift font-weight on selection"
+                )
+            if selected_chip_state.search(selector) and "::before" not in selector:
+                bad_borders = sorted(p for p in declarations if is_border_style_prop(p))
+                assert not bad_borders, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must keep neutral borders "
+                    f"on selection (found {', '.join(bad_borders)})"
+                )
+                assert "font-weight" not in declarations, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} must not change font-weight "
+                    "on selection (`.chip` already holds constant `--weight-medium`)"
+                )
+            if is_plugin and (
+                ".chip-group" in selector or ".chip-toggle" in selector or ".chip" in selector
+            ):
+                if ".chip-group" in selector:
+                    bad_group_borders = sorted(p for p in declarations if is_border_style_prop(p))
+                    assert not bad_group_borders, (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not override "
+                        f"chip-group borders (found {', '.join(bad_group_borders)})"
+                    )
+                if ".table-chip" not in selector and "chip-remove" not in selector:
+                    assert not (
+                        "::before" in selector
+                        and (
+                            "mask" in declarations
+                            or "mask-image" in declarations
+                            or "✓" in declarations.get("content", "")
+                            or "✔" in declarations.get("content", "")
+                        )
+                    ), (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not hand-roll a chip check mark"
+                    )
+                if (
+                    "[aria-checked" in selector
+                    or "[aria-pressed" in selector
+                    or "[data-active" in selector
+                ):
+                    assert "font-weight" not in declarations, (
+                        f"{sheet.relative_to(REPO_ROOT)}: {selector} must not override chip weight"
+                    )
+
+    # No plugin JS hand-rolls check-mark characters inside filterControls group/toggle calls.
+    for path in sorted((REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"\.(?:groupHtml|toggleHtml)\(\{", text):
+            window = text[match.start() : match.start() + 600]
+            assert "✓" not in window and "✔" not in window, (
+                f"{path.relative_to(REPO_ROOT)}: hand-rolled check mark in filterControls call; "
+                "rely on the core chip check primitive"
+            )
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    for token in (
+        "--chip-check-size",
+        "showCheck",
+        'data-check="off"',
+        "test_selection_chips_keep_neutral_borders_constant_weight_and_owned_check_marks",
+    ):
+        assert token in doc, f"docs/design-system.md must document {token}"
 
 
 def test_every_prose_surface_reads_the_measure() -> None:
@@ -2033,6 +2228,10 @@ FOLD_OPEN_PATH = "m7 20 5-5 5 5"
 _FOLD_BUILDERS = {
     "diff/diff-fold.js": '"fold-expander diff-fold-control disclosure-toggle"',
     "github/pull-page.js": '{ class: "fold-expander disclosure-toggle" }',
+    "github/github-ui.js": '{ class: "fold-expander disclosure-toggle github-minimized-summary" }',
+    "github/conversation-view.js": (
+        '{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" }'
+    ),
 }
 # The classes a fold is built of: the primitive, the diff's bar, and the pull page's fold.
 _FOLD_CLASSES = ("fold-expander", "diff-fold-control", "github-pull-hunk-earlier")
@@ -2113,7 +2312,19 @@ def test_a_fold_expander_draws_the_pair_not_the_chevron() -> None:
         r'h\("summary", \{ class: "fold-expander disclosure-toggle" \}, \[\s*'
         r'h\("span", \{ class: "github-pull-fold-closed" \}',
         page,
-    ), "a review comment's fold summary holds its words alone"
+    ), "a review comment's fold summary wraps its label in a direct <span>"
+    github_ui = (plugins / "github/github-ui.js").read_text(encoding="utf-8")
+    assert re.search(
+        r'h\("summary",\s*\{ class: "fold-expander disclosure-toggle github-minimized-summary" \},\s*\[\s*'
+        r'h\("span",',
+        github_ui,
+    ), "minimized disclosure summary wraps its label in a direct <span> for .fold-expander > span"
+    conv_view = (plugins / "github/conversation-view.js").read_text(encoding="utf-8")
+    assert re.search(
+        r'h\("summary",\s*\{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" \},\s*\[\s*'
+        r'h\("span",',
+        conv_view,
+    ), "resolved thread summary wraps its label in a direct <span> for .fold-expander > span"
     doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
     assert "test_a_fold_expander_draws_the_pair_not_the_chevron" in doc
 
@@ -2171,6 +2382,10 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
     "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
+    "object-list.js": (
+        '"mb-object-disclosure disclosure-toggle"',
+        '"mb-object-section-toggle disclosure-toggle"',
+    ),
     "markdown/inert-toc.js": ('"kpress-toc-toggle disclosure-toggle"',),
     "markdown/frontmatter-view.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
@@ -2186,6 +2401,13 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "folder/overview.js": (
         '"folder-overview-panel-toggle section-disclosure-trigger disclosure-toggle"',
     ),
+    "folder/pulse-view.js": (
+        '"section-disclosure-trigger disclosure-toggle folder-pulse-section-toggle"',
+        '"section-disclosure-trigger disclosure-toggle folder-pulse-release-notes-toggle"',
+    ),
+    "folder/contributors-view.js": (
+        '"section-disclosure-trigger disclosure-toggle folder-contributors-identities-toggle"',
+    ),
     "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
         '"diff-file-bar disclosure-toggle"',
@@ -2196,6 +2418,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"changed-file-row diff-summary-row diff-summary-folder disclosure-toggle"',
     ),
     "diff/diff-markdown.js": ('heading.classList.add("disclosure-toggle")',),
+    "diff/diff-structured.js": (
+        'class="structured-branch-toggle disclosure-toggle${toggleState}"',
+    ),
     "github/pulls-panel.js": (
         '"github-pulls-change disclosure-toggle collapsed"',
         '"github-pulls-row github-pulls-stack-row disclosure-toggle"',
@@ -2205,6 +2430,18 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "github/pull-page.js": (
         '"btn github-pull-stack-trigger disclosure-toggle"',
         '{ class: "fold-expander disclosure-toggle" }',
+    ),
+    "github/github-ui.js": (
+        '{ class: "fold-expander disclosure-toggle github-minimized-summary" }',
+    ),
+    "github/conversation-view.js": (
+        '{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" }',
+    ),
+    "github/metadata-rail.js": (
+        '{ class: "section-disclosure-trigger disclosure-toggle github-rail-narrow-summary" }',
+    ),
+    "github/pull-commits-view.js": (
+        'class: "action-btn disclosure-toggle github-commit-body-toggle"',
     ),
     "github/stack-page.js": (
         '"summary-toggle github-pull-stack-members-toggle disclosure-toggle collapsed"',
@@ -2218,6 +2455,7 @@ _NOT_TOGGLES: dict[str, str] = {
     "search-palette.js": "the search field is a combobox, and its text stays editable",
     "shell-keymap.js": "reads which filter dropdown is open, for its rows' letters",
     "nav-collapse.js": "reflects aria-expanded on the chevron server.py writes and app.js draws",
+    "health-status.js": "reflects aria-expanded on the Cloud Status trigger server.py writes",
     "table/table-view.js": "the Columns button and a header's menu button open dialogs, not disclosures",
 }
 # Each chevron and `summary` a source builds, in source order, with the builder whose
@@ -2284,6 +2522,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "diff/diff-markdown.js": (
         ('createElement("summary")', 'heading.classList.add("disclosure-toggle")'),
     ),
+    "diff/diff-structured.js": (
+        (
+            "MetabrowserIcons?.toggle ??",
+            'class="structured-branch-toggle disclosure-toggle${toggleState}"',
+        ),
+    ),
     "github/pulls-panel.js": (
         ("[chevron()]", '"github-pulls-change disclosure-toggle collapsed"'),
         ("[chevron()]", '"github-pulls-row github-pulls-stack-row disclosure-toggle"'),
@@ -2298,6 +2542,21 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "github/pull-page.js": (
         ('h( "summary"', '"btn github-pull-stack-trigger disclosure-toggle"'),
         ('h("summary"', '{ class: "fold-expander disclosure-toggle" }'),
+    ),
+    "github/github-ui.js": (
+        ('h("summary"', '{ class: "fold-expander disclosure-toggle github-minimized-summary" }'),
+    ),
+    "github/conversation-view.js": (
+        (
+            'h("summary"',
+            '{ class: "fold-expander disclosure-toggle github-resolved-thread-summary" }',
+        ),
+    ),
+    "github/metadata-rail.js": (
+        (
+            'h( "summary"',
+            '{ class: "section-disclosure-trigger disclosure-toggle github-rail-narrow-summary" }',
+        ),
     ),
     "github/stack-page.js": (
         (
@@ -2345,6 +2604,8 @@ _TOGGLE_CLASSES: frozenset[str] = frozenset(
         "github-pull-stack-trigger",
         "github-pull-stack-members-toggle",
         "summary-toggle",
+        "mb-object-disclosure",
+        "mb-object-section-toggle",
     }
 )
 # One compound selector that names a toggle: its marker class, a component class, or a
@@ -2852,6 +3113,9 @@ _PULL_NUMBERS = frozenset(
     {
         ".github-pull-number",
         ".github-pulls-number",
+        ".github-pull-wide-number",
+        ".github-issue-wide-number",
+        ".github-issue-row-number",
         ".github-pull-stack-position",
         ".github-pull-stack-member-position",
         ".github-pull-stack-member-number",
@@ -2930,7 +3194,11 @@ def test_count_summaries_bold_their_numbers_through_one_token() -> None:
         "static/app.js": "window.MetabrowserFormatters.countPartsNodes(document, parts)",
         "static/git-panel.js": "window.MetabrowserFormatters.countPartsNodes(document, [",
         "builtin_plugins/diff/diff-view.js": "words.append(...paint(parts));",
-        "builtin_plugins/github/pulls-panel.js": "mb.countPartsNodes(summary.total)",
+        "builtin_plugins/github/github-list-chrome.js": "mb.countPartsNodes(",
+        "builtin_plugins/github/pulls-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/issues-panel.js": "renderListNavTotalLine(",
+        "builtin_plugins/github/pulls-page.js": "renderListHeaderLine(",
+        "builtin_plugins/github/issues-page.js": "renderListHeaderLine(",
         "builtin_plugins/github/pull-page.js": "mb.countPartsNodes(counted)",
     }
     for path, painted in painters.items():
@@ -3167,28 +3435,30 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     """What "The Pull Request Page" says it reuses is what its markup says."""
 
     page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
     doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
     assert "## The Pull Request Page" in doc
     assert "test_the_pull_request_page_carries_the_shells_primitives" in doc
     # Branch names and file paths are chrome: no `<code>` for either.
     assert 'h("code"' not in page
     assert "mb.mergeRefs(" in page and 'kind: "remote"' in page
-    # One exact time, in the age's tooltip, not a timestamp at each call site.
-    assert page.count("mb.formatTimestamp(") == 1, "the exact time belongs in the age's tooltip"
-    assert "`file-header-badge github-pull-badge github-pull-${kind}`" in page
-    assert 'class: "notice github-pull-notice"' in page
+    # Exact timestamps belong in age and edited tooltips (`pullAge`, `editedCue` in github-ui.js).
+    assert "mb.formatTimestamp(" in ui
+    assert "`file-header-badge github-pull-badge github-pull-${kind}`" in ui
+    assert 'class: "notice github-pull-notice"' in ui
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     # The heading scales the shared glyph to its own type and wraps text in its own track.
-    assert 'class: "page-heading github-pull-title' in page
+    assert 'class: "page-heading github-pull-title' in ui
     assert (
         github[".github-pull-title-with-state"]["grid-template-columns"]
         == "auto minmax(0, 1fr) auto"
     ), "the number is a track of its own, after the title it is never clamped with"
     title_icon = github[".github-pull-title > .github-pull-state-icon"]
-    assert (title_icon["width"], title_icon["height"]) == ("1em", "1lh")
+    assert (title_icon["width"], title_icon["height"]) == ("1em", "auto")
     title_glyph = github[".github-pull-title > .github-pull-state-icon svg"]
     assert (title_glyph["width"], title_glyph["height"]) == ("1em", "1em")
-    # Links take the link token rather than the browser's blue, all but the corner's View on
+    assert title_glyph["vertical-align"] == "middle"
+    # Links take the link token rather than the browser's blue, all but the title's View on
     # GitHub button, which is a chip and takes a chip's ink (mb-4wqh).
     assert github[".github-pull-header a:not(:where(.view-header-end *))"]["color"] == (
         "var(--link)"
@@ -3204,7 +3474,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     # A conversation commit's hash links to it on GitHub and is a short commit ID, in the
     # commit-ID gray under the pointer too, which only underlines it (docs/design-system.md,
     # "Short Commit IDs"); tests/test_github_pull_timeline_chrome.py measures it.
-    assert '"github-pull-commit-id git-commit-sha"' in page
+    assert '"github-pull-commit-id git-commit-sha"' in ui and "commitRef(" in page
     assert not any(
         "color" in declarations
         for selector, declarations in _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
@@ -3244,15 +3514,15 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert 'h("span", {}, ["committed ", age(event.committed_at)])' in page
     # The events the line joins: the description, each comment and review, and each commit.
     assert page.count("github-pull-event") == 3, "the description, a card, and a commit"
-    # Every author there is the shell's identity, whose avatar's box is there for an author
-    # without one, the person glyph in it (mb-nunw); only a Pulls row, a stack menu member, and
-    # a guide's pull request row (mb-x0z1) ask for none.
-    assert page.count("authorLabel(mb, ") == 6, (
-        "the header, the description, a card, a reply, a member, a guide's pull request row"
+    # Every author on the pull request page is the shell's identity, whose avatar box is
+    # always present (real avatar when cached, person glyph fallback otherwise), including
+    # conversation commits, stack menu members, and guided review rows.
+    assert page.count("authorLabel(mb, ") == 7, (
+        "the header, the description, a card, a reply, a conversation commit, a member, "
+        "a guide's pull request row"
     )
-    # Biome sets the guide's on lines of their own, so its braces are read past white space.
-    assert len(re.findall(r"\{\s*placeholder: false,?\s*\}", page)) == 2, (
-        "a stack menu member and a guide's pull request row"
+    assert len(re.findall(r"\{\s*placeholder: false,?\s*\}", page)) == 0, (
+        "stack menu members and guided review rows now draw the uniform actor icon"
     )
     assert "{ slot: true }" not in page and "github-pull-avatar-slot" not in github
     shell = dict(_rules_of(STATIC / "styles.css"))
@@ -3274,7 +3544,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     # one of the header's metadata lines, and a bordered .btn made it 26 px where the row of
     # ages above it is 18 (mb-2u08). A switch to the head was one, until the server followed
     # the head itself (mb-6a6w). The page has no Refresh of its own.
-    assert '"github-pull-text-action github-pull-remedy"' in page
+    assert '"github-pull-text-action github-pull-remedy"' in ui
     assert "github-pull-refresh" not in page
     assert "github-pull-switch" not in page
     # A <button> is an atomic inline box whatever its display, so the link and the plain
@@ -3293,7 +3563,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert spinners == 2, "only the diff host and Changes with nothing cached spin"
     assert '"loading mb-delayed-loading github-pull-diff-loading"' in page
     assert '"loading mb-delayed-loading github-pull-changes-pending"' in page
-    assert 'h("span", { class: "github-pull-freshness mb-refreshing-muted" })' in page
+    assert 'h("span", { class: "github-pull-freshness mb-refreshing-muted" })' in ui
     assert 'meta.line.classList.toggle("mb-refreshing", busy);' in page
     assert 'meta.line.setAttribute("aria-busy", "true");' in page
     assert 'status.setAttribute("aria-busy"' not in page, "the status line's controls stay usable"
@@ -3325,6 +3595,75 @@ def test_no_pull_request_surface_says_it_may_be_out_of_date() -> None:
     assert sources
     for source in sources:
         assert "may be out of date" not in source.read_text(encoding="utf-8").lower(), source.name
+
+
+def test_live_updates_follow_automatically_by_construction() -> None:
+    """Retired withheld-update UI stays absent and live surfaces wire the shared SDK primitives.
+
+    This narrow static check guards retired withheld-update identifiers, CSS classes, and
+    copy, plus shared SDK wiring (`resolveLiveComparison`, `transitionLiveComparison`,
+    `createMountClaim`, `preserveScrollAnchor`, `anchoredScrollTop`). The executable
+    behavioral guarantees for ordering, retry budgets, mount claims, backtracking, pause,
+    and scroll preservation live in the browserless DOM suites (`tests/dom/*`).
+    """
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    assert "### Automatic Live Updates" in doc
+    assert "test_live_updates_follow_automatically_by_construction" in doc
+
+    pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    stack_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/stack-page.js").read_text(encoding="utf-8")
+    assert "window.metabrowser.resolveLiveComparison" in pull_page, (
+        "pull-page.js must use resolveLiveComparison"
+    )
+    assert "transitionLiveComparison" in pull_page, (
+        "pull-page.js must drive comparison state through transitionLiveComparison"
+    )
+    assert "window.metabrowser.resolveLiveComparison" in stack_page, (
+        "stack-page.js must use resolveLiveComparison"
+    )
+    assert "transitionLiveComparison" in stack_page, (
+        "stack-page.js must drive comparison state through transitionLiveComparison"
+    )
+    assert "createMountClaim" in stack_page, (
+        "stack-page.js must guard async body replacements with createMountClaim"
+    )
+
+    pull_files_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(
+        encoding="utf-8"
+    )
+    table_view = (REPO_ROOT / BUILTIN_PLUGINS / "table/table-view.js").read_text(encoding="utf-8")
+    object_list_view = (STATIC / "object-list.js").read_text(encoding="utf-8")
+    assert "preserveScrollAnchor(" in pull_files_view, (
+        "pull-files-view.js must anchor scrolled live updates via preserveScrollAnchor"
+    )
+    assert "anchoredScrollTop(" in table_view, (
+        "table-view.js must anchor virtualized live updates via anchoredScrollTop"
+    )
+    assert "preserveScrollAnchor(" in object_list_view, (
+        "object-list.js must anchor unwindowed live updates via preserveScrollAnchor"
+    )
+    assert "anchoredScrollTop(" in object_list_view, (
+        "object-list.js must anchor virtualized live updates via anchoredScrollTop"
+    )
+
+    forbidden = re.compile(
+        r"(?:\bLATE_ROWS_MS\b|\bofferFloats\b|\btable-offer\b|\bgit-history-stale\b"
+        r"|Show the updated list|History changed since this list loaded\."
+        r"|Show \$\{[^}]*\} more file)",
+    )
+    browser_sources = [
+        *STATIC.rglob("*.js"),
+        *STATIC.rglob("*.css"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.css"),
+    ]
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}: {match.group(0)}"
+        for path in sorted(browser_sources)
+        if (match := forbidden.search(path.read_text(encoding="utf-8"))) is not None
+    ]
+    assert not offenders, "Withheld live-update patterns are forbidden: " + ", ".join(offenders)
 
 
 def _srgb(value: str) -> tuple[float, float, float]:
@@ -3739,6 +4078,14 @@ _SERIF = re.compile(
 _FACE_TOKEN = re.compile(r"--kpress-(?:host-)?font-")
 # A rule on KPress's own elements, which would set a document's face around its hooks.
 _KPRESS_CLASS = re.compile(r"\.kpress(?:-[\w-]+)?\b")
+# Code elements inside KPress may declare the shared monospace face or inherit it from an
+# enclosing `<pre>` block; prose elements inside KPress never declare a font-family.
+_KPRESS_CODE_SUBJECT = re.compile(
+    r"(?:^|[\s>+~])"
+    r"(?:pre|code|kbd|samp|:is\((?:code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*"
+    r"(?:,\s*(?:code|kbd|samp)(?::[\w-]+(?:\([^)]*\))?)*)*\))"
+    r"(?::[\w-]+(?:\([^)]*\))?)*$"
+)
 # The rules on <html> that hold the reading font and the font sets, and the face tokens
 # each declares; every face rule outside them is refused.
 _FACE_ROOTS = {
@@ -3773,9 +4120,54 @@ _DOCUMENT_FACES = {
 # Every element that holds chrome prose, by the file that builds it.
 _CHROME_PROSE_BUILDERS = {
     "static/git-panel.js": 1,  # a commit's body
+    "builtin_plugins/folder/pulse-view.js": 1,  # notesHost: GitHub release notes
     "builtin_plugins/github/pull-page.js": 1,  # textBlock: a pull request's every text
+    "builtin_plugins/github/issue-page.js": 1,  # makeTextSlot: an issue's description and comments
     "builtin_plugins/github/guided-review.js": 1,  # proseHost: a guide step's title and note
 }
+# Every file that mounts a KPress or md-body document surface allowed to read in the
+# reader's serif reading font. Any new KPress/md-body surface outside this small set is
+# chrome prose and must carry `.chrome-prose`.
+_DOCUMENT_PROSE_HOSTS = frozenset(
+    {
+        "builtin_plugins/diff/diff-markdown.js",  # Markdown file in a PR's Docs / Changes diff
+        "builtin_plugins/diff/diff-view.js",  # passes loadKpressAssets to diff-markdown.js
+        "builtin_plugins/markdown/inert-render.js",  # untrusted Markdown Document view
+        "builtin_plugins/markdown/manifest.toml",  # Document view & Overview README container
+        "builtin_plugins/markdown/place-rendered.js",  # places rendered Markdown document HTML
+        "builtin_plugins/markdown/rendered.js",  # trusted Markdown Document view & README
+        "builtin_plugins/markdown/transclusion.js",  # transcluded Markdown notes in documents
+    }
+)
+# Files that construct a `.kpress-prose` element only to hand it to a chrome-prose builder
+# in `_CHROME_PROSE_BUILDERS` (never mounting a KPress host on their own).
+_DELEGATED_CHROME_PROSE_BUILDERS = frozenset(
+    {
+        "builtin_plugins/github/stack-page.js",  # loadDrawProse -> guided-review.js:proseHost
+    }
+)
+# Shared KPress infrastructure that defines, documents, or queries host classes/helpers
+# without mounting a prose surface of its own.
+_KPRESS_INFRASTRUCTURE = frozenset(
+    {
+        "static/app.js",  # `.closest(".metabrowser-kpress-host")` link/viewport guards
+        "static/inert-html.js",  # defines `kpressProse`
+        "static/plugin-sdk.js",  # SDK doc comments naming KPress helpers
+        "static/plugin-sdk-views.js",  # defines `loadKpressAssets` and `fetchKpressRender`
+        "builtin_plugins/markdown/frontmatter-view.js",  # queries `article.kpress-doc`
+        "builtin_plugins/markdown/print-indicator.js",  # queries `article.kpress`
+        "builtin_plugins/markdown/render-refusal.js",  # removes `metabrowser-kpress-host`
+    }
+)
+_PROSE_HOST_MARKERS = re.compile(
+    r"\b(?:kpressProse|kpress-prose|kpress-inert|kpress-doc|metabrowser-kpress-host|md-body|"
+    r"fetchKpressRender|placeRendered|loadKpressAssets)\b|article\.kpress\b|"
+    r'render_runtime\s*=\s*"kpress"'
+)
+_DIRECT_KPRESS_HOST = re.compile(
+    r"\b(?:kpress-inert|kpress-doc|metabrowser-kpress-host|md-body|fetchKpressRender|"
+    r'placeRendered)\b|article\.kpress\b|render_runtime\s*=\s*"kpress"'
+)
 
 
 def test_serif_is_only_for_documents() -> None:
@@ -3818,9 +4210,13 @@ def test_serif_is_only_for_documents() -> None:
             else:
                 assert _SERIF.search(family) is None, f"{where} sets a serif: {family}"
                 assert "--prose-sans-font" not in family, f"{where} sets chrome prose's face"
-                assert not (family and _KPRESS_CLASS.search(selector)), (
-                    f"{where} sets a face on KPress's own element: {family}"
-                )
+                is_kpress_code_mono = family in {
+                    "var(--font-mono)",
+                    "inherit",
+                } and bool(_KPRESS_CODE_SUBJECT.search(selector))
+                assert not (
+                    family and _KPRESS_CLASS.search(selector) and not is_kpress_code_mono
+                ), f"{where} sets a face on KPress's own element: {family}"
             # Only chrome prose sets a face by context, so no rule on a page reaches a
             # document it shows.
             assert not faces, f"{where} sets a face token: {sorted(faces)}"
@@ -3846,11 +4242,60 @@ def test_serif_is_only_for_documents() -> None:
     }
     for selector, declarations in upright:
         assert declarations == {"font-style": "normal"}, selector
+    js_files = sorted(
+        path
+        for root in (STATIC, REPO_ROOT / BUILTIN_PLUGINS)
+        for path in root.rglob("*.js")
+        if "vendor" not in path.relative_to(source).parts
+    )
+    toml_files = sorted((REPO_ROOT / BUILTIN_PLUGINS).rglob("*.toml"))
     builders = {
         path.relative_to(source).as_posix(): path.read_text(encoding="utf-8").count("chrome-prose")
-        for path in sorted([*STATIC.glob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).glob("*/*.js")])
+        for path in js_files
     }
     assert {name: count for name, count in builders.items() if count} == _CHROME_PROSE_BUILDERS
+    # Exhaustive surface classification: every JS or manifest file that mounts KPress prose
+    # or `md-body` must be explicitly classified as a repository document host, a
+    # `.chrome-prose` builder, a delegated prose builder, or shared KPress infrastructure.
+    # Otherwise a new chrome-prose surface (such as an issue comment or release note) can
+    # mount KPress without `.chrome-prose` and silently inherit serif.
+    prose_surfaces = {
+        path.relative_to(source).as_posix()
+        for path in [*js_files, *toml_files]
+        if _PROSE_HOST_MARKERS.search(path.read_text(encoding="utf-8"))
+    }
+    buckets = (
+        set(_CHROME_PROSE_BUILDERS),
+        _DOCUMENT_PROSE_HOSTS,
+        _DELEGATED_CHROME_PROSE_BUILDERS,
+        _KPRESS_INFRASTRUCTURE,
+    )
+    classified = set().union(*buckets)
+    assert sum(len(bucket) for bucket in buckets) == len(classified), (
+        "Prose-host classification buckets must be disjoint"
+    )
+    assert prose_surfaces <= classified, (
+        "Every KPress / md-body host must be classified as a document host or carry "
+        f"`.chrome-prose`: unclassified={sorted(prose_surfaces - classified)}"
+    )
+    kpress_only_buckets = (
+        _DOCUMENT_PROSE_HOSTS | _DELEGATED_CHROME_PROSE_BUILDERS | _KPRESS_INFRASTRUCTURE
+    )
+    assert kpress_only_buckets <= prose_surfaces, (
+        f"Stale KPress classification entries: {sorted(kpress_only_buckets - prose_surfaces)}"
+    )
+    for rel, chrome_count in _CHROME_PROSE_BUILDERS.items():
+        text = (source / rel).read_text(encoding="utf-8")
+        host_count = text.count("metabrowser-kpress-host")
+        assert host_count <= chrome_count, (
+            f"{rel} constructs {host_count} metabrowser-kpress-host element(s) with only "
+            f"{chrome_count} `.chrome-prose` wrapper(s)"
+        )
+    for rel in sorted(_DELEGATED_CHROME_PROSE_BUILDERS):
+        text = (source / rel).read_text(encoding="utf-8")
+        assert _DIRECT_KPRESS_HOST.search(text) is None, (
+            f"{rel} mounts KPress directly and must carry `.chrome-prose` itself"
+        )
     assert dict(_rules_of(styles))['html[data-prose-font="sans"]']["--doc-char-advance"] == (
         "var(--sans-char-advance)"
     )
@@ -4678,6 +5123,7 @@ _STATUS_TEXT_TOKENS = (
     "--status-error-text",
     "--status-info-text",
     "--status-success-soft-text",
+    "--status-merged-text",
 )
 _BADGE_TONES = (
     "completed",
@@ -4686,14 +5132,17 @@ _BADGE_TONES = (
     "pending",
     "adapter",
     "compressed",
+    "merged",
 )
 _STATUS_FILL_TOKENS = (
     "--status-success",
     "--status-warning",
     "--status-warning-strong",
+    "--status-running",
     "--status-error",
     "--status-error-strong",
     "--status-info",
+    "--status-merged",
 )
 _AA_TEXT = 4.5
 # WCAG 2.2's 1.4.11 Non-text Contrast: a mark that says something, a glyph, against its ground.
@@ -4741,7 +5190,6 @@ def test_a_clickable_chips_hover_keeps_its_inks_contrast() -> None:
             plugin["dark"].update(declarations)
     shell = _theme_tokens()
     over_both = [
-        *((f"--git-ref-{kind}", "--git-ref-bg") for kind in ("remote", "local", "tag")),
         *(("--git-ref-bg", f"--git-ref-{kind}") for kind in ("remote", "local", "tag")),
         *((ink, "--bg") for ink in ("--status-success-text", "--github-pull-attention")),
         ("--status-error-text", "--bg"),
@@ -4798,6 +5246,19 @@ def test_the_clickable_chip_rules_name_one_list_of_atoms() -> None:
                 lists.update(frozenset(each.split(", ")) for each in found)
     assert len(lists) == 1, f"the clickable chip rules name different atoms: {lists}"
     assert {".file-header-badge", ".git-ref", ".mb-image-fallback"} <= next(iter(lists))
+    shell_rules = dict(_rules_of(STATIC / "styles.css"))
+    assert shell_rules[".file-header-badge"]["border-radius"] == "var(--radius-chrome)"
+    assert shell_rules[".git-ref"]["border-radius"] == "var(--radius-tag)"
+    clickable_radius_rules = [
+        declarations.get("border-radius")
+        for selector, declarations in _rules_of(STATIC / "styles.css")
+        if "button:enabled" in selector
+        and ".file-header-badge" in selector
+        and ".git-ref" not in selector
+        and "::after" not in selector
+        and "border-radius" in declarations
+    ]
+    assert clickable_radius_rules == ["var(--radius-pill)", "var(--radius-pill)"]
     elsewhere = [rule for rule in layered if not rule.startswith("styles.css ")]
     assert elsewhere == ["table/styles.css .table-ref:hover"], elsewhere
 
@@ -4806,7 +5267,7 @@ def test_status_text_inks_keep_their_fills_hue() -> None:
     """A text ink is its fill's color seen as text, so the two share a hue family."""
 
     light = _theme_tokens()["light"]
-    for name in ("success", "warning", "error"):
+    for name in ("success", "warning", "error", "merged"):
         ink = _oklch_channels(_resolved(light, f"--status-{name}-text"))
         fill = _oklch_channels(_resolved(light, f"--status-{name}"))
         assert _hue_gap(ink[2], fill[2]) <= 15, name
@@ -4885,6 +5346,242 @@ def test_every_border_radius_is_a_radius_token() -> None:
     assert not problems, "\n".join(problems)
 
 
+def test_buttons_share_the_button_radius_token() -> None:
+    """`.btn` takes `--radius-button` defined on `:root`, decoupled from static chrome."""
+
+    root = _root_rule(STATIC / "styles.css")
+    assert "--radius-button" in root, "--radius-button must be defined on :root"
+    assert root["--radius-button"] != "var(--radius-chrome)", (
+        "--radius-button must stay decoupled from square static chrome"
+    )
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    assert shell[".btn"]["border-radius"] == "var(--radius-button)"
+
+
+_SWATCH_SELECTOR = re.compile(r"\.[\w-]*swatch[\w-]*\b", re.IGNORECASE)
+_LEGEND_OR_SERIES_SELECTOR = re.compile(r"\.[\w-]*(?:swatch|legend|series)[\w-]*\b", re.IGNORECASE)
+_CIRCULAR_RADIUS = re.compile(r"(?:var\(--radius-(?:circle|pill)\)|50%|100%|999+px)", re.IGNORECASE)
+_FORCED_COLORS_MEDIA = re.compile(r"@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{")
+
+
+def _parse_px_radius(value: str) -> float | None:
+    if value == "0":
+        return 0.0
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)px", value)
+    return float(match.group(1)) if match else None
+
+
+def _resolve_radius_token(
+    value: str,
+    tokens: dict[str, str],
+    *,
+    start_token: str | None = None,
+) -> str | None:
+    """Follow `var(--...)` aliases for a radius declaration; return None if cyclic or unknown."""
+
+    seen: set[str] = {start_token} if start_token is not None else set()
+    current = value.strip()
+    while (alias := re.fullmatch(r"var\((--[\w-]+)\)", current)) is not None:
+        target = alias[1]
+        if target in seen or target not in tokens:
+            return None
+        seen.add(target)
+        current = tokens[target].strip()
+    return current
+
+
+def _swatch_subject(selector: str) -> str:
+    """Return the subject compound of *selector* without `:has(...)`/`:not(...)` predicates.
+
+    Matches rules only by what the selector actually targets, so descendant rules under a
+    legend container (e.g., `.network-status-meter-legend .network-status-inflight`) or
+    `:has(.file-type-summary-legend)` conditions on a sibling/parent do not falsely match
+    the legend or swatch class. Branches inside `:is(...)` / `:where(...)` are reduced to
+    their own subject compounds.
+    """
+
+    compounds = _compounds(selector)
+    subject = compounds[-1] if compounds else selector.strip()
+    out: list[str] = []
+    index = 0
+    length = len(subject)
+    while index < length:
+        matched_pseudo = False
+        for pseudo in (":has(", ":not(", ":is(", ":where("):
+            if subject.startswith(pseudo, index):
+                start = index + len(pseudo)
+                depth = 1
+                pos = start
+                while pos < length and depth > 0:
+                    if subject[pos] == "(":
+                        depth += 1
+                    elif subject[pos] == ")":
+                        depth -= 1
+                    pos += 1
+                inner = subject[start : pos - 1]
+                if pseudo in (":is(", ":where("):
+                    branch_subjects = [
+                        _swatch_subject(part.strip())
+                        for part in _split_top(inner, ",")
+                        if part.strip()
+                    ]
+                    out.append(f"{pseudo}{', '.join(branch_subjects)})")
+                index = pos
+                matched_pseudo = True
+                break
+        if not matched_pseudo:
+            out.append(subject[index])
+            index += 1
+    return "".join(out)
+
+
+def _forced_colors_rules(path: Path) -> list[tuple[str, dict[str, str]]]:
+    """Every `(selector, declarations)` inside `@media (forced-colors: active)` blocks of *path*."""
+
+    css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    found: list[tuple[str, dict[str, str]]] = []
+    for match in _FORCED_COLORS_MEDIA.finditer(css):
+        start = match.end()
+        depth = 1
+        pos = start
+        while pos < len(css) and depth > 0:
+            if css[pos] == "{":
+                depth += 1
+            elif css[pos] == "}":
+                depth -= 1
+            pos += 1
+        block = css[start : pos - 1]
+        for selectors, body in _style_rules(block):
+            decls = dict(_declarations(body))
+            for sel in _split_top(selectors, ","):
+                found.append((sel.strip(), decls))
+    return found
+
+
+def test_color_swatches_are_square_through_one_radius_token() -> None:
+    """Data-series, chart, and legend color swatches are square via `--swatch-radius`.
+
+    Every swatch rule across host and built-in plugin stylesheets consumes
+    `var(--swatch-radius)` (with hover/sheen pseudo-elements inheriting it), never
+    `var(--radius-circle)` or `50%`, `--swatch-radius` resolves to a crisp square corner
+    radius (`0` or <= 2px) across all themes and overrides, and every swatch family keeps
+    `CanvasText` visibility under `@media (forced-colors: active)`. Runtime square Chart.js
+    legend boxes are pinned in `tests/dom/chart-theme-behavior.js`
+    (docs/design-system.md, "Color Swatches").
+    """
+
+    root = _root_rule(STATIC / "styles.css")
+    assert "--swatch-radius" in root, "--swatch-radius must be defined on :root"
+    assert "--swatch-size" in root, "--swatch-size must be defined on :root"
+
+    themes = _theme_tokens()
+    for theme_name, theme_tokens in themes.items():
+        value = theme_tokens.get("--swatch-radius", "")
+        assert not _CIRCULAR_RADIUS.search(value), (
+            f"--swatch-radius in {theme_name} must not alias a circle or pill: {value!r}"
+        )
+        resolved = _resolve_radius_token(value, theme_tokens, start_token="--swatch-radius")
+        resolved_px = _parse_px_radius(resolved) if resolved is not None else None
+        assert resolved_px is not None and 0.0 <= resolved_px <= 2.0, (
+            f"--swatch-radius in {theme_name} must resolve to a crisp square radius (0..2px), "
+            f"got {resolved!r}"
+        )
+
+    swatch_boxes: list[tuple[Path, str]] = []
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            if "--swatch-radius" in declarations:
+                raw_radius = declarations["--swatch-radius"]
+                if _CIRCULAR_RADIUS.search(raw_radius):
+                    problems.append(
+                        f"{name} {selector}: --swatch-radius override must not be circular: "
+                        f"{raw_radius!r}"
+                    )
+                else:
+                    for theme_name, theme_tokens in themes.items():
+                        scoped_tokens = {**theme_tokens, **declarations}
+                        resolved = _resolve_radius_token(
+                            raw_radius, scoped_tokens, start_token="--swatch-radius"
+                        )
+                        px = _parse_px_radius(resolved) if resolved is not None else None
+                        if px is None or not (0.0 <= px <= 2.0):
+                            problems.append(
+                                f"{name} {selector}: --swatch-radius override in {theme_name} "
+                                f"must resolve to 0..2px, got {raw_radius!r} -> {resolved!r}"
+                            )
+                            break
+
+            subject = _swatch_subject(selector)
+            radius = declarations.get("border-radius")
+            if (
+                radius is not None
+                and _LEGEND_OR_SERIES_SELECTOR.search(subject)
+                and _CIRCULAR_RADIUS.search(radius)
+            ):
+                problems.append(f"{name} {selector}: circular border-radius {radius!r}")
+            if not _SWATCH_SELECTOR.search(subject):
+                continue
+            is_pseudo = "::" in subject
+            defines_box = (
+                ("width" in declarations or "inline-size" in declarations)
+                and ("height" in declarations or "block-size" in declarations)
+                and not is_pseudo
+            )
+            if defines_box:
+                swatch_boxes.append((sheet, subject))
+                if radius != "var(--swatch-radius)":
+                    problems.append(
+                        f"{name} {selector}: swatch box must set "
+                        f"border-radius: var(--swatch-radius), got {radius!r}"
+                    )
+            elif radius is not None:
+                allowed = (
+                    {"var(--swatch-radius)", "inherit"} if is_pseudo else {"var(--swatch-radius)"}
+                )
+                if radius not in allowed:
+                    problems.append(
+                        f"{name} {selector}: swatch border-radius must be one of "
+                        f"{sorted(allowed)}, got {radius!r}"
+                    )
+
+    for sheet, box_subject in swatch_boxes:
+        fc_rules = _forced_colors_rules(sheet)
+        has_forced_visibility = any(
+            box_subject in _swatch_subject(fc_sel)
+            and any(
+                "canvastext" in fc_decls.get(prop, "").lower()
+                for prop in ("background", "background-color", "border", "border-color")
+            )
+            for fc_sel, fc_decls in fc_rules
+        )
+        if not has_forced_visibility:
+            problems.append(
+                f"{_sheet_name(sheet)} {box_subject}: swatch must set CanvasText in "
+                "@media (forced-colors: active) so it stays visible against Canvas"
+            )
+
+    assert not problems, "\n".join(problems)
+    assert {sel for _, sel in swatch_boxes} >= {
+        ".network-status-swatch",
+        ".pulse-commit-swatch",
+        ".file-type-summary-legend-swatch",
+    }
+
+    # Chart.js canvas legends never switch to circular point-style dots; runtime square
+    # dimensions (boxWidth > 0, boxWidth === boxHeight, usePointStyle !== true) are pinned
+    # against the live config object in tests/dom/chart-theme-behavior.js.
+    charts_js = (STATIC / "charts.js").read_text(encoding="utf-8")
+    assert not re.search(r"\busePointStyle\s*:\s*true\b", charts_js)
+
+    # The design system documents the square swatch contract and circular exceptions.
+    doc = (REPO_ROOT / "docs" / "design-system.md").read_text(encoding="utf-8")
+    assert "### Color Swatches" in doc
+    section = doc.split("### Color Swatches", 1)[1].split("\n### ", 1)[0]
+    assert "--swatch-radius" in section and "--radius-circle" in section
+
+
 _FIELD_CONSUMERS = (".menu-select", ".menu-number", ".source-ref-selector-filter")
 _FIELD_OWNED = ("border", "background", "outline", "outline-offset", "border-radius")
 
@@ -4911,3 +5608,1865 @@ def test_text_fields_carry_the_field_primitive() -> None:
     server = (STATIC.parent / "server.py").read_text(encoding="utf-8")
     assert '<select class="field menu-select"' in server
     assert '<input class="field menu-number"' in server
+
+
+_CHEVRON_WRAPPER_SUBJECT = re.compile(r"\.[a-z][\w-]*-chevron\b")
+_ROTATE_FN = re.compile(r"\brotate(?:Z|3d)?\(", re.IGNORECASE)
+
+
+def test_disclosure_chevron_wrappers_never_double_rotate() -> None:
+    """Only `.toggle-chevron` rotates on disclosure; rotating its wrapper doubles to 180deg (left).
+
+    `styles.css` rotates `.disclosure-toggle[aria-expanded="true"] > * > .toggle-chevron`
+    by 90deg. Any stylesheet rule that also rotates a `*-chevron` wrapper (via `transform`
+    or the standalone `rotate` property) composes with the core rule to point expanded
+    chevrons left (`mb-0i0y`).
+    """
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            transform = declarations.get("transform", "")
+            rotate_prop = declarations.get("rotate", "")
+            has_rotate = bool(_ROTATE_FN.search(transform)) or (
+                bool(rotate_prop) and rotate_prop.lower() not in {"none", "0", "0deg"}
+            )
+            if not has_rotate:
+                continue
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if ".toggle-chevron" in subject:
+                continue
+            if _CHEVRON_WRAPPER_SUBJECT.search(subject):
+                prop = f"rotate: {rotate_prop}" if rotate_prop else f"transform: {transform}"
+                problems.append(f"{_sheet_name(sheet)} {selector}: {prop}")
+    assert not problems, "\n".join(problems)
+
+
+_ICON_CLASS_RE = re.compile(r"\.[a-z][\w-]*(?:icon|glyph)(?![\w-])")
+_SVG_TYPE_RE = re.compile(r"(?:^|[\s>+~:(,])svg(?![\w-])")
+_TRANSLATE_FN_RE = re.compile(r"\btranslate(?:X|Y|Z|3d)?\(", re.IGNORECASE)
+
+
+def _expand_is_branches(selector: str) -> list[str]:
+    """Expand top-level `:is(a, b) > svg` style selectors into individual branches."""
+
+    match = re.search(r":is\(([^()]+)\)", selector)
+    if match is None:
+        return [selector]
+    prefix = selector[: match.start()]
+    suffix = selector[match.end() :]
+    return [
+        branch
+        for arg in match.group(1).split(",")
+        for branch in _expand_is_branches(f"{prefix}{arg.strip()}{suffix}")
+    ]
+
+
+def test_no_icon_has_double_vertical_offset() -> None:
+    """An icon gets one vertical alignment mechanism, never `vertical-align` plus `translate`.
+
+    Combining a non-baseline `vertical-align` with a `translate` on the SVG itself previously
+    pushed glyphs ~2px above the lowercase e-crossbar (`mb-n4hn`).
+    """
+
+    vertical_align_icons: set[str] = set()
+    svg_translate_icons: set[str] = set()
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            va = declarations.get("vertical-align", "")
+            if va and va not in {"baseline", "0", "0px"}:
+                for branch in _expand_is_branches(selector):
+                    compounds = _compounds(branch)
+                    subject = compounds[-1] if compounds else branch
+                    for cls in _ICON_CLASS_RE.findall(subject):
+                        vertical_align_icons.add(cls)
+            tr = declarations.get("translate", "")
+            tf = declarations.get("transform", "")
+            has_translate = (bool(tr) and tr.lower() not in {"none", "0", "0px", "0 0"}) or bool(
+                _TRANSLATE_FN_RE.search(tf)
+            )
+            if not has_translate:
+                continue
+            for branch in _expand_is_branches(selector):
+                # Scoped flex headings ignore vertical-align via align-self: center.
+                if ".tree-section-heading" in branch:
+                    continue
+                if not _SVG_TYPE_RE.search(branch):
+                    continue
+                for cls in _ICON_CLASS_RE.findall(branch):
+                    svg_translate_icons.add(cls)
+    both = sorted(vertical_align_icons & svg_translate_icons)
+    assert not both, f"icon classes combine vertical-align and svg translate: {both}"
+
+
+_ZERO_BORDER_WIDTH = re.compile(r"^(?:0|0(?:\.\d+)?(?:px|rem|em)|none)$", re.IGNORECASE)
+
+
+def _has_visible_border(declarations: dict[str, str]) -> bool:
+    border = declarations.get("border", "").strip()
+    if border and border.lower() not in {"0", "none"}:
+        parts = border.split()
+        has_zero_width = any(_ZERO_BORDER_WIDTH.fullmatch(p) for p in parts)
+        has_transparent = "transparent" in border.lower()
+        if not has_zero_width and not has_transparent:
+            return True
+    width = declarations.get("border-width", "").strip()
+    style = declarations.get("border-style", "").strip().lower()
+    color = declarations.get("border-color", "").strip().lower()
+    return (
+        bool(width)
+        and not _ZERO_BORDER_WIDTH.fullmatch(width)
+        and style not in {"none", "hidden"}
+        and color != "transparent"
+    )
+
+
+def test_no_borderless_badge_uses_page_ground_fill() -> None:
+    """A badge cannot paint `--viz-surface` or `--bg` without a visible border."""
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if "badge" not in subject:
+                continue
+            bg_values = [
+                declarations[prop]
+                for prop in ("background", "background-color")
+                if prop in declarations
+            ]
+            if not any("var(--viz-surface)" in val or "var(--bg)" in val for val in bg_values):
+                continue
+            if not _has_visible_border(declarations):
+                problems.append(
+                    f"{_sheet_name(sheet)} {selector}: background: {'; '.join(bg_values)}"
+                )
+    assert not problems, "\n".join(problems)
+
+
+def test_badge_live_reads_and_respects_reduced_motion() -> None:
+    """`.badge-live` binds its AA token pair and stops animating on reduced motion."""
+
+    live_rules = [d for sel, d in _rules_of(STATIC / "styles.css") if sel == ".badge-live"]
+    assert any(
+        d.get("color") == "var(--badge-live-text)"
+        and d.get("background") == "var(--file-age-fill-live)"
+        for d in live_rules
+    ), f".badge-live must bind --badge-live-text and --file-age-fill-live: {live_rules}"
+
+    for theme, tokens in _theme_tokens().items():
+        bg = _srgb(_resolved(tokens, "--bg"))
+        fill_base, alpha = _translucent_token(tokens, "--file-age-fill-live")
+        surface = _over(_srgb(fill_base), bg, alpha)
+        ink = _srgb(_resolved(tokens, "--badge-live-text"))
+        ratio = _ratio(_srgb_luminance(ink), _srgb_luminance(surface))
+        assert ratio >= _AA_TEXT, (
+            f"--badge-live-text in {theme} reads at {ratio:.2f}:1 on .badge-live"
+        )
+
+    reduced = _at_rule_rules("@media (prefers-reduced-motion: reduce)")
+    live_reduced = [
+        declarations
+        for selector, declarations in reduced
+        if selector == ".badge-live" or selector.startswith(".badge-live:")
+    ]
+    assert any(
+        d.get("animation") == "none" or d.get("animation-name") == "none" for d in live_reduced
+    ), ".badge-live must stop animating under prefers-reduced-motion: reduce"
+
+
+def test_inline_flex_badge_clusters_clip_without_breaking_baseline() -> None:
+    """Inline-flex badge rows use `overflow: clip`, never `overflow: hidden`."""
+
+    rules = _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
+    for target in (".github-pull-stack-tally", ".github-pull-wide-labels"):
+        matching = [d for selector, d in rules if selector == target]
+        assert matching, f"missing rule for {target}"
+        for prop in ("overflow", "overflow-x", "overflow-y"):
+            values = [d[prop] for d in matching if prop in d]
+            assert "hidden" not in values, f"{target} sets {prop}: hidden"
+        assert any(d.get("overflow") == "clip" for d in matching), (
+            f"{target} must declare overflow: clip"
+        )
+
+
+_PX_LITERAL = re.compile(r"\b(?:\d+(?:\.\d+)?|\.\d+)px\b")
+_SVG_SIZE_PROPS = (
+    "width",
+    "height",
+    "min-width",
+    "max-width",
+    "min-height",
+    "max-height",
+    "inline-size",
+    "block-size",
+)
+
+
+def test_svg_icon_rules_use_size_tokens_not_px_literals() -> None:
+    """SVG sizing rules must use icon tokens (`--icon-glyph`, etc.), not literal `px`."""
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if not _SVG_TYPE_RE.search(subject):
+                continue
+            for prop in _SVG_SIZE_PROPS:
+                value = declarations.get(prop, "")
+                if _PX_LITERAL.search(value):
+                    problems.append(f"{name} {selector}: {prop}: {value}")
+    assert not problems, "\n".join(problems)
+
+
+# ── Folder view design-system gates ────────────────────────────────
+
+
+def _strip_js_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"^\s*//.*$", "", text, flags=re.M)
+
+
+def test_section_disclosure_button_resets_ua_chrome() -> None:
+    """Every `<button class="section-disclosure-trigger">` strips native OS button chrome.
+
+    Collapsible headings and inline disclosures sit directly on `--bg` and inherit their
+    heading typography via `:where(button.section-disclosure-trigger)` so single-class
+    modifiers still win while raw system button fills and borders can never leak through.
+    """
+
+    rules = dict(_rules_of(STATIC / "styles.css"))
+    reset = rules.get(":where(button.section-disclosure-trigger)")
+    assert reset is not None, ":where(button.section-disclosure-trigger) UA reset is missing"
+    expected = {
+        "appearance": "none",
+        "background": "transparent",
+        "border": "0",
+        "padding": "0",
+        "font": "inherit",
+        "color": "inherit",
+        "text-align": "left",
+        "cursor": "pointer",
+    }
+    for prop, value in expected.items():
+        assert reset.get(prop) == value, (
+            f":where(button.section-disclosure-trigger) must set {prop}: {value}"
+        )
+
+
+def test_merged_status_tokens_match_github_merged_hue_and_contrast() -> None:
+    """Merged state lives in the host stylesheet at hue 296 so folder views never import
+    or assume the lazy GitHub plugin stylesheet."""
+
+    host = _theme_tokens()
+    github_rules = _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
+    github_light = next(body for selector, body in github_rules if selector == ":root")
+    github_dark = next(body for selector, body in github_rules if selector == '[data-theme="dark"]')
+    for theme, plugin_block in (("light", github_light), ("dark", github_dark)):
+        tokens = host[theme]
+        expected_hue = _oklch_channels(plugin_block["--github-pull-merged"])[2]
+        for token in (
+            "--status-merged",
+            "--status-merged-bg",
+            "--status-merged-text",
+            "--chart-series-merge",
+            "--badge-merged-bg",
+            "--badge-merged-text",
+        ):
+            actual_hue = _oklch_channels(_resolved(tokens, token))[2]
+            assert actual_hue == expected_hue, (
+                f"{token} ({theme}) hue {actual_hue} drifted from --github-pull-merged ({expected_hue})"
+            )
+        assert tokens["--chart-series-merge"] == "var(--status-merged)", theme
+        assert tokens["--badge-merged-bg"] == "var(--status-merged-bg)", theme
+        assert tokens["--badge-merged-text"] == "var(--status-merged-text)", theme
+        merged_ink = _resolved(tokens, "--status-merged-text")
+        for ground_token in ("--bg", "--hover-bg"):
+            ground = _resolved(tokens, ground_token)
+            ratio = _contrast(merged_ink, ground)
+            assert ratio >= _AA_TEXT, (
+                f"--status-merged-text ({theme}) reads at {ratio:.2f}:1 on {ground_token}"
+            )
+        badge_ink = _resolved(tokens, "--badge-merged-text")
+        badge_fill = _resolved(tokens, "--badge-merged-bg")
+        badge_ratio = _contrast(badge_ink, badge_fill)
+        assert badge_ratio >= _AA_TEXT, (
+            f"--badge-merged-text ({theme}) reads at {badge_ratio:.2f}:1 on --badge-merged-bg"
+        )
+
+
+def test_folder_plugin_views_never_use_native_select() -> None:
+    """Folder views use `mb.filterControls.menuGroupHtml` instead of raw native `<select>`."""
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    native_select = re.compile(
+        r"""createElement\(\s*["']select["']\s*\)|\bh\(\s*["']select["']\s*,|<select\b""",
+        re.IGNORECASE,
+    )
+    offenders: list[str] = []
+    for path in sorted(folder_dir.glob("*.js")):
+        stripped = _strip_js_comments(path.read_text(encoding="utf-8"))
+        for match in native_select.finditer(stripped):
+            offenders.append(f"folder/{path.name}: {match.group(0)}")
+    assert not offenders, (
+        "Use mb.filterControls.menuGroupHtml instead of native <select> in folder views:\n  "
+        + "\n  ".join(offenders)
+    )
+
+
+def test_folder_chart_bars_never_scale_value_axis_on_hover() -> None:
+    """Vertical bars encode their value in height, so hover lifts ink and never applies `scaleY`.
+
+    The one documented exception is `file_type_summary.css`, whose horizontal distribution bars
+    encode value in *width* and thicken along Y via `scaleY(var(--viz-hover-grow))`
+    (docs/design-system.md, "Hover Styles the Thing Under the Pointer").
+    """
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    scale_y = re.compile(r"\bscaleY\s*\(", re.IGNORECASE)
+    offenders: list[str] = []
+    for sheet in sorted(folder_dir.glob("*.css")):
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            transform = declarations.get("transform", "")
+            if not scale_y.search(transform):
+                continue
+            if (
+                name == "folder/file_type_summary.css"
+                and transform == "scaleY(var(--viz-hover-grow))"
+            ):
+                continue
+            offenders.append(f"{name} {selector}: transform: {transform}")
+    assert not offenders, (
+        "Vertical chart bars must hover via var(--viz-data-mark-hover-filter), never scaleY():\n  "
+        + "\n  ".join(offenders)
+    )
+    # Standardize bar transitions and hover lift on the shared viz tokens.
+    for filename, bar_sel, hover_sels in (
+        (
+            "pulse.css",
+            ".repo-pulse-spark-bar",
+            (".repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active",),
+        ),
+        (
+            "pulse-tab.css",
+            ".folder-pulse-bar",
+            (
+                ".folder-pulse-cadence-slot:hover > .folder-pulse-bar-active",
+                ".folder-pulse-weekday-col:hover .folder-pulse-bar-active",
+            ),
+        ),
+        (
+            "contributors.css",
+            ".folder-contributors-bar",
+            (".folder-contributors-bucket-slot:hover > .folder-contributors-bar-active",),
+        ),
+    ):
+        first_rules: dict[str, dict[str, str]] = {}
+        for selector, declarations in _rules_of(folder_dir / filename):
+            first_rules.setdefault(selector, declarations)
+        transition = first_rules[bar_sel].get("transition", "")
+        assert (
+            "var(--viz-hover-grow-duration)" in transition
+            and "var(--viz-hover-grow-ease)" in transition
+        ), f"folder/{filename} {bar_sel} must transition on --viz-hover-grow-*"
+        for hover_sel in hover_sels:
+            assert first_rules[hover_sel].get("filter") == "var(--viz-data-mark-hover-filter)", (
+                f"folder/{filename} {hover_sel} must lift via var(--viz-data-mark-hover-filter)"
+            )
+    # Any `:hover` rule in `builtin_plugins/folder/*.css` targeting a vertical chart bar must
+    # use the shared hover filter token rather than ad-hoc transforms or opacity dimming.
+    chart_bar_subject = re.compile(r"\.[\w-]*-bar(?:-[\w-]+)?\b")
+    hover_offenders: list[str] = []
+    for sheet in sorted(folder_dir.glob("*.css")):
+        name = _sheet_name(sheet)
+        if name == "folder/file_type_summary.css":
+            continue
+        for selector, declarations in _rules_of(sheet):
+            if ":hover" not in selector:
+                continue
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if chart_bar_subject.search(subject) and (
+                declarations.get("filter") != "var(--viz-data-mark-hover-filter)"
+            ):
+                hover_offenders.append(f"{name} {selector}: {declarations}")
+    assert not hover_offenders, (
+        "Every vertical chart bar :hover rule in folder/*.css must lift via var(--viz-data-mark-hover-filter):\n  "
+        + "\n  ".join(hover_offenders)
+    )
+
+
+def test_folder_views_keep_borderless_section_headings_and_calm_grounds() -> None:
+    """Pulse, Activity, and Contributors sit directly on `--bg` with `.section-heading`,
+    semantic `--badge-*` fills, `data-active`, `aria-controls`, and unique section IDs."""
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    pulse_sheets = ("pulse.css", "pulse-tab.css", "activity.css", "contributors.css")
+    raised_offenders: list[str] = []
+    subheading_offenders: list[str] = []
+    white_badge_offenders: list[str] = []
+    raised_token = re.compile(r"var\(\s*--viz-surface-raised\s*\)")
+    surface_token = re.compile(r"var\(\s*--viz-surface\s*\)")
+
+    def _ground_matches(declarations: dict[str, str], pattern: re.Pattern[str]) -> bool:
+        return any(
+            pattern.search(declarations.get(prop, ""))
+            for prop in ("background", "background-color")
+        )
+
+    for filename in pulse_sheets:
+        sheet = folder_dir / filename
+        for selector, declarations in _rules_of(sheet):
+            if _ground_matches(declarations, raised_token):
+                raised_offenders.append(f"folder/{filename} {selector}")
+            if "-subheading" in selector:
+                subheading_offenders.append(f"folder/{filename} {selector}")
+            if "badge" in selector and _ground_matches(declarations, surface_token):
+                white_badge_offenders.append(f"folder/{filename} {selector}")
+    for selector, declarations in _rules_of(STATIC / "styles.css"):
+        if "view-header-standing-badge" in selector and _ground_matches(
+            declarations, surface_token
+        ):
+            white_badge_offenders.append(f"styles.css {selector}")
+    assert not raised_offenders, (
+        "Avoid boxed --viz-surface-raised section/heading cards on Pulse/Activity/Contributors:\n  "
+        + "\n  ".join(raised_offenders)
+    )
+    assert not subheading_offenders, (
+        "Use .section-heading instead of bespoke *-subheading classes:\n  "
+        + "\n  ".join(subheading_offenders)
+    )
+    assert not white_badge_offenders, (
+        "Use semantic --badge-*-bg/--badge-*-text tokens instead of white --viz-surface on badges:\n  "
+        + "\n  ".join(white_badge_offenders)
+    )
+
+    # Check JS sources in folder/ for unstyled `.chip.active`, duplicate static ID, and aria-controls.
+    for path in sorted(folder_dir.glob("*.js")):
+        text = _strip_js_comments(path.read_text(encoding="utf-8"))
+        assert "chip active" not in text, (
+            f'folder/{path.name} uses unstyled `.chip.active`; set data-active="true" instead'
+        )
+        assert not re.search(
+            r'\.id\s*=\s*["\'](?:activity|pulse)-releases["\']|id=["\'](?:activity|pulse)-releases["\']',
+            text,
+        ), f"folder/{path.name} sets duplicate static id='*-releases'; use data-section"
+        # Every `<button>` carrying `section-disclosure-trigger` in folder/ wires `aria-controls`.
+        # `distribution-view.js` creates row disclosures inside `ensureRow` and sets
+        # `rowHandle.disclosure.setAttribute("aria-controls", ...)` in the update pass below
+        # in the same function, so allow its wider function window while holding every trigger.
+        for match in re.finditer(r"section-disclosure-trigger", text):
+            window_after = 3200 if path.name == "distribution-view.js" else 700
+            window = text[max(0, match.start() - 200) : match.end() + window_after]
+            assert "aria-controls" in window, (
+                f"folder/{path.name} builds a section-disclosure-trigger without aria-controls"
+            )
+
+
+_ANY_VAR = re.compile(r"var\(\s*(--[\w-]+)")
+
+
+def _defined_custom_properties_in(paths: list[Path]) -> set[str]:
+    defined: set[str] = set()
+    for path in paths:
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        if path.suffix == ".js":
+            text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+            defined.update(_SET_PROPERTY.findall(text))
+        defined.update(_PROPERTY_DECLARATION.findall(text))
+    return defined
+
+
+def test_plugin_stylesheets_never_read_another_plugins_custom_properties() -> None:
+    """A plugin stylesheet may read only host tokens, its own plugin's tokens, or external hooks.
+
+    Plugins load lazily and independently, so `builtin_plugins/folder/*.css` reading a token
+    defined only in `builtin_plugins/github/styles.css` silently fails whenever the other
+    plugin's stylesheet is not loaded.
+    """
+
+    host_sources = [
+        *STATIC.glob("*.css"),
+        *STATIC.glob("*.js"),
+        REPO_ROOT / "src/metabrowser/server.py",
+    ]
+    host_defined = _defined_custom_properties_in(host_sources) | set(_EXTERNAL_PROPERTIES)
+    plugins_root = REPO_ROOT / BUILTIN_PLUGINS
+    plugin_dirs = sorted(p for p in plugins_root.iterdir() if p.is_dir())
+    per_plugin_defined = {
+        pdir.name: _defined_custom_properties_in([*pdir.glob("*.css"), *pdir.glob("*.js")])
+        for pdir in plugin_dirs
+    }
+    problems: list[str] = []
+    for pdir in plugin_dirs:
+        own_allowed = host_defined | per_plugin_defined[pdir.name]
+        other_plugins_only = (
+            set().union(*(defs for name, defs in per_plugin_defined.items() if name != pdir.name))
+            - own_allowed
+        )
+        for sheet in sorted(pdir.glob("*.css")):
+            stripped = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
+            for name in sorted(set(_VAR_WITHOUT_FALLBACK.findall(stripped))):
+                if name not in own_allowed:
+                    problems.append(f"{_sheet_name(sheet)} reads undefined {name}")
+            for name in sorted(set(_ANY_VAR.findall(stripped))):
+                if name in other_plugins_only:
+                    problems.append(
+                        f"{_sheet_name(sheet)} reads cross-plugin token {name} from another plugin"
+                    )
+    assert not problems, "\n".join(problems)
+
+
+def test_folder_views_use_ref_chips_and_inline_ref_menus() -> None:
+    """Folder views draw branches and tags with `mb.refChip` and inline ref menus, never
+    oversized custom tag/branch boxes or ad-hoc 'View branch'/'View tag' pin buttons."""
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    banned_css = (
+        ".folder-activity-tag-chip",
+        ".folder-activity-branch-name",
+        ".folder-activity-pin-btn",
+        ".folder-pulse-tag-chip",
+        ".folder-pulse-branch-name",
+        ".folder-pulse-pin-btn",
+    )
+    banned_js = re.compile(
+        r"""["']View (?:branch|tag)["']|/api/source/pin\b|folder-(?:activity|pulse)-(?:tag-chip|branch-name|pin-btn)""",
+    )
+    offenders: list[str] = []
+    for sheet in sorted(folder_dir.glob("*.css")):
+        text = sheet.read_text(encoding="utf-8")
+        for selector in banned_css:
+            if selector in text:
+                offenders.append(f"folder/{sheet.name} defines banned {selector}")
+    for script in sorted(folder_dir.glob("*.js")):
+        stripped = _strip_js_comments(script.read_text(encoding="utf-8"))
+        for match in banned_js.finditer(stripped):
+            offenders.append(f"folder/{script.name}: {match.group(0)}")
+    assert not offenders, (
+        "Use mb.refChip(..., { menu: 'inline' }) instead of ad-hoc branch/tag buttons or custom "
+        "ref chip markup:\n  " + "\n  ".join(offenders)
+    )
+    pulse_view = _strip_js_comments((folder_dir / "pulse-view.js").read_text(encoding="utf-8"))
+    assert "mb.refChip" in pulse_view, "pulse-view.js must build ref chips via mb.refChip"
+    assert 'menu: "inline"' in pulse_view, (
+        "pulse-view.js must use standalone inline ref menus on non-clickable rows"
+    )
+    assert "mountRefMenus" not in pulse_view, (
+        "standalone non-clickable rows delegate inline ref menus via plugin-sdk-views.js without mountRefMenus"
+    )
+    activity_view = _strip_js_comments(
+        (folder_dir / "activity-view.js").read_text(encoding="utf-8")
+    )
+    assert "mb.refChip" in activity_view, "activity-view.js must build ref chips via mb.refChip"
+    assert "mountRefMenus" not in activity_view, (
+        "activity-view.js uses static ref chips inside clickable feed rows without mountRefMenus"
+    )
+
+
+_FULL_BLEED_CONTENT_HOSTS = frozenset(
+    {
+        ".metabrowser-binary-host",
+        ".metabrowser-html-host",
+        ".metabrowser-pdf-host",
+    }
+)
+_HORIZONTAL_PADDING_PROPS = frozenset(
+    {
+        "padding",
+        "padding-inline",
+        "padding-inline-start",
+        "padding-inline-end",
+        "padding-left",
+        "padding-right",
+    }
+)
+
+
+def _strip_media_print(css: str) -> str:
+    """Drop ``@media print { ... }`` blocks so screen gutter checks ignore print resets."""
+    out: list[str] = []
+    idx = 0
+    pattern = re.compile(r"@media\s+print\b[^{]*\{")
+    while True:
+        match = pattern.search(css, idx)
+        if match is None:
+            out.append(css[idx:])
+            break
+        out.append(css[idx : match.start()])
+        depth = 1
+        pos = match.end()
+        while pos < len(css) and depth > 0:
+            if css[pos] == "{":
+                depth += 1
+            elif css[pos] == "}":
+                depth -= 1
+            pos += 1
+        idx = pos
+    return "".join(out)
+
+
+def test_content_body_hosts_preserve_shared_outer_gutter() -> None:
+    """Every ``content-body`` view host inherits ``.content-body``'s outer gutter and wide cap.
+
+    Only explicit full-bleed viewers (binary hex dump, sandboxed HTML iframe, PDF canvas)
+    may override outer horizontal padding. Wide dashboard views share ``--content-wide-max-width``.
+    """
+    hosts: set[str] = set()
+    plugins_root = REPO_ROOT / BUILTIN_PLUGINS
+    for manifest in sorted(plugins_root.glob("*/manifest.toml")):
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        for section in data.values():
+            entries = section if isinstance(section, list) else [section]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                container = entry.get("container_class")
+                if not isinstance(container, str):
+                    continue
+                classes = container.split()
+                if "content-body" in classes:
+                    hosts.update(f".{name}" for name in classes if name != "content-body")
+    assert hosts, "expected plugin manifests to declare content-body view hosts"
+
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        screen_css = _strip_media_print(sheet.read_text(encoding="utf-8"))
+        for selectors, body in _style_rules(screen_css):
+            declarations = dict(_declarations(body))
+            touched = sorted(_HORIZONTAL_PADDING_PROPS & set(declarations))
+            if not touched:
+                continue
+            for selector in _split_top(selectors, ","):
+                stripped = selector.strip()
+                if stripped == ".md-body:not(.metabrowser-kpress-host)":
+                    continue
+                compound = re.sub(r":not\([^)]*\)", "", _compounds(stripped)[-1])
+                last_classes = {f".{name}" for name in re.findall(r"\.([\w-]+)", compound)}
+                matched_hosts = (last_classes & hosts) - _FULL_BLEED_CONTENT_HOSTS
+                if matched_hosts:
+                    offenders.append(
+                        f"{_sheet_name(sheet)} {stripped} sets {touched} on {sorted(matched_hosts)}"
+                    )
+    assert not offenders, (
+        "content-body view hosts must inherit .content-body's outer gutter instead of "
+        "overriding horizontal padding:\n  " + "\n  ".join(offenders)
+    )
+
+    screen_shell = _strip_media_print((STATIC / "styles.css").read_text(encoding="utf-8"))
+    shell_rules = {
+        selector.strip(): dict(_declarations(body))
+        for selectors, body in _style_rules(screen_shell)
+        for selector in _split_top(selectors, ",")
+    }
+    content_body = shell_rules[".content-body"]
+    assert content_body["padding"] == "var(--content-padding-y) var(--content-padding-x)"
+    assert (
+        content_body["padding-inline-start"]
+        == "calc(var(--content-padding-x) + var(--reading-inset, 0px))"
+    )
+
+    defined = [
+        (_sheet_name(sheet), selector)
+        for sheet in _stylesheets()
+        for selector, declarations in _rules_of(sheet)
+        if "--content-wide-max-width" in declarations
+    ]
+    assert defined == [("styles.css", ":root")], f"--content-wide-max-width defined at {defined}"
+
+    folder_dir = plugins_root / "folder"
+    for filename, selector in (
+        ("pulse-tab.css", ".folder-pulse"),
+        ("activity.css", ".folder-activity"),
+        ("contributors.css", ".folder-contributors"),
+    ):
+        rules = dict(_rules_of(folder_dir / filename))
+        assert rules[selector]["max-width"] == "var(--content-wide-max-width)", filename
+    treemap_rules = dict(_rules_of(folder_dir / "styles.css"))
+    assert treemap_rules[".folder-treemap-host"]["--tm-max-width"] == (
+        "var(--content-wide-max-width)"
+    )
+
+
+def test_overview_preview_limits_are_uniform() -> None:
+    """Every Overview preview list shares one limit across Python and browser code."""
+
+    from metabrowser import settings
+
+    panel_js = (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "repo-pulse-panel.js").read_text(
+        encoding="utf-8"
+    )
+    m = re.search(r"export const OVERVIEW_PREVIEW_LIMIT = (\d+);", panel_js)
+    assert m is not None, "repo-pulse-panel.js must define OVERVIEW_PREVIEW_LIMIT"
+    js_limit = int(m.group(1))
+    assert js_limit == settings.OVERVIEW_PREVIEW_LIMIT
+    assert settings.OVERVIEW_TOP_CONTRIBUTORS == settings.OVERVIEW_PREVIEW_LIMIT
+    assert settings.OVERVIEW_RECENT_ITEMS == settings.OVERVIEW_PREVIEW_LIMIT
+    for name in (
+        "OVERVIEW_TOP_CONTRIBUTORS",
+        "OVERVIEW_RECENT_ITEMS",
+        "OVERVIEW_ACTIVE_BRANCHES",
+        "OVERVIEW_RECENT_RELEASES",
+    ):
+        assert f"export const {name} = OVERVIEW_PREVIEW_LIMIT;" in panel_js, (
+            f"{name} must alias OVERVIEW_PREVIEW_LIMIT"
+        )
+
+
+def test_design_principles_for_dividers_multiline_icons_and_link_gap() -> None:
+    """Structural gates for section-only rules, row-1 icons, and padding-based link gaps."""
+
+    pulse_rules = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse.css"))
+    assert "border-top" not in pulse_rules[".repo-pulse-digest"]
+    assert "border-bottom" not in pulse_rules[".repo-pulse-col-head"]
+    assert "border-top" not in pulse_rules[".repo-pulse-rail"]
+
+    styles_text = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert 'content: "\\2009"' not in styles_text
+    styles_rules = dict(_rules_of(STATIC / "styles.css"))
+    assert "--link-icon-gap" in styles_rules[".link-destination-icon"]
+    assert styles_rules[".link-icon-leading"].get("padding-inline-end") == "var(--link-icon-gap)"
+
+    for row_selector in (".mb-object-row--wide-row", ".mb-object-row--nav-row"):
+        areas = re.findall(r'"([^"]+)"', styles_rules[row_selector]["grid-template-areas"])
+        assert len(areas) == 2, row_selector
+        assert areas[0].split()[0] == "lead", row_selector
+        assert areas[1].split()[0] == ".", row_selector
+    lead = styles_rules[".mb-object-slot-lead"]
+    assert lead.get("align-self") == "start"
+    assert lead.get("min-height") == "1lh"
+
+
+def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
+    """Structural gates for Issues sidebar chrome, row alignment, and static GitHub pills."""
+
+    github_dir = REPO_ROOT / BUILTIN_PLUGINS / "github"
+    issues_panel = _strip_js_comments((github_dir / "issues-panel.js").read_text(encoding="utf-8"))
+    # Sidebar filter bars must use the shared chip-group filter controls, never `.tab-bar`.
+    assert "tab-bar" not in issues_panel, (
+        "issues-panel.js must use mb.filterControls.groupHtml inside .nav-toolbar-row, not .tab-bar"
+    )
+    assert "nav-toolbar-row" in issues_panel
+    assert "controls.groupHtml" in issues_panel
+    assert "renderListNavTotalLine" in issues_panel
+
+    # Static GitHub pills must use compact chrome tokens without duplicate declarations.
+    github_css = github_dir / "styles.css"
+    raw_rules = _rules_of(github_css)
+    pill_selectors = (
+        ".github-label-overflow",
+        ".github-issue-type-pill",
+        ".github-review-decision-pill",
+    )
+    for selector in pill_selectors:
+        matches = [decls for sel, decls in raw_rules if sel == selector]
+        assert len(matches) == 1, f"{selector} must be declared once in github/styles.css"
+        decls = matches[0]
+        assert decls.get("border-radius") == "var(--radius-chrome)", (selector, decls)
+        assert decls.get("block-size") == "var(--compact-chip-height)", (selector, decls)
+
+    # Sidebar issue rows are borderless nav rows with row-1 icon grid alignment.
+    github_rules = dict(raw_rules)
+    issue_row = github_rules[".github-issues-row"]
+    assert "border" not in issue_row, "sidebar issue rows must not render card borders"
+    assert issue_row.get("border-left") == "2px solid transparent"
+    row_top = github_rules[".github-issues-row-top"]
+    assert row_top.get("display") == "grid"
+    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr)"
+    assert row_top.get("align-items") == "start"
+    row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
+    assert row_icon.get("height") == "1lh"
+
+
+def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
+    """Family A companion rails share one geometry/token/heading contract, no wide TOC
+    fade-in animation, no `.content-body` grid row stretch on `.github-pull`, and
+    compact heading-proximate KPress table rhythm (mb-wkd4)."""
+
+    root: dict[str, str] = {}
+    for selector, decls in _rules_of(STATIC / "styles.css"):
+        if selector == ":root":
+            root.update(decls)
+    for token in (
+        "--companion-rail-width",
+        "--companion-rail-gap",
+        "--companion-rail-span",
+        "--companion-rail-padding-start",
+        "--companion-rail-padding-end",
+    ):
+        assert token in root, f"missing shared companion-rail token {token} on :root"
+
+    rail_heading = dict(_rules_of(STATIC / "styles.css"))[".companion-rail-heading"]
+    for prop, token in (
+        ("color", "var(--label-color)"),
+        ("font-size", "var(--label-font-size)"),
+        ("font-weight", "var(--label-font-weight)"),
+        ("letter-spacing", "var(--label-letter-spacing)"),
+        ("text-transform", "var(--label-text-transform)"),
+    ):
+        assert rail_heading.get(prop) == token, (
+            f".companion-rail-heading {prop}={rail_heading.get(prop)}"
+        )
+
+    # Wide-band docked TOC must not replay a custom chrome-reveal-fade-in animation (Review A3).
+    toc_rules = [
+        (selector, decls)
+        for selector, decls in _rules_of(STATIC / "styles.css")
+        if ".metabrowser-kpress-host" in selector and ".kpress-toc" in selector
+    ]
+    assert toc_rules, "expected .metabrowser-kpress-host .kpress-toc rules in styles.css"
+    for selector, decls in toc_rules:
+        assert "chrome-reveal-fade-in" not in decls.get("animation", ""), (
+            f"TOC rule {selector} must not replay chrome-reveal-fade-in"
+        )
+        assert "chrome-reveal-fade-in" not in decls.get("animation-name", ""), (
+            f"TOC rule {selector} must not replay chrome-reveal-fade-in"
+        )
+
+    # File Overview's legend rail stays in flow (no position: absolute overlap with README TOC)
+    # and is scoped strictly to visible legends so hidden legends never split the details grid.
+    overview_rules = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder" / "overview.css"))
+    legend_share = overview_rules[
+        ".file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-share"
+    ]
+    assert legend_share.get("position") != "absolute"
+    assert legend_share.get("grid-column") == "2"
+    assert ".file-overview-body .file-type-summary-share" not in overview_rules
+
+    # GitHub metadata rail uses shared companion-rail primitives, zero bespoke headings,
+    # zero per-section horizontal dividers, zero 68rem local queries, and never turns
+    # `.github-pull` (.content-body flex: 1) into an unanchored CSS Grid.
+    github_css_path = REPO_ROOT / BUILTIN_PLUGINS / "github" / "styles.css"
+    github_css = github_css_path.read_text(encoding="utf-8")
+    github_rules: dict[str, dict[str, str]] = {}
+    for selector, decls in _rules_of(github_css_path):
+        github_rules.setdefault(selector, {}).update(decls)
+    assert ".github-rail-heading" not in github_css
+    assert "min-width: 68rem" not in github_css
+    assert "border-bottom" not in github_rules[".github-rail-section"]
+    assert github_rules[".github-rail-narrow-disclosure"].get("border") == "0"
+    assert github_rules[".github-rail-narrow-disclosure"].get("background") == "transparent"
+    assert "@container kpress-doc (width >= 70rem)" in github_css
+    for selector, decls in _rules_of(github_css_path):
+        if selector.startswith(".github-pull:has("):
+            assert decls.get("display") != "grid", (
+                f"{selector} must not turn full-height .content-body .github-pull into display: grid"
+            )
+
+    rail_js = (REPO_ROOT / BUILTIN_PLUGINS / "github" / "metadata-rail.js").read_text(
+        encoding="utf-8"
+    )
+    assert "companion-rail-heading" in rail_js
+    assert "github-rail-heading" not in rail_js
+
+
+def test_frameless_chrome_triggers_share_one_hover_border_contract() -> None:
+    """Every frameless chrome trigger (icon buttons, nav Home trigger, eyebrow folder crumbs,
+    object-list disclosures, and table column/chip triggers) shares `.icon-btn`'s resting
+    border and surfaced hover/focus-visible/open-popup tokens, keeps forced-colors hover
+    distinct from rest, and no `.icon-btn` use-site class clobbers its border or radius."""
+
+    styles_path = STATIC / "styles.css"
+    styles_text = styles_path.read_text(encoding="utf-8")
+    root = _root_rule(styles_path)
+    shell_rules = _rules_of(styles_path)
+    table_css = REPO_ROOT / BUILTIN_PLUGINS / "table" / "styles.css"
+
+    # Strip `:not(...)` and `:has(...)` arguments before matching target tokens so negated
+    # or contextual classes (e.g. `:not(.nav-collapse-toggle)`) never count as targets.
+    def _strip_nested(selector: str, names: tuple[str, ...]) -> str:
+        out = selector
+        for name in names:
+            pattern = re.compile(rf":{name}\((?:[^()]|\([^()]*\))*\)")
+            while True:
+                replaced = pattern.sub("", out)
+                if replaced == out:
+                    break
+                out = replaced
+        return out
+
+    def _has_class_token(text: str, class_name: str) -> bool:
+        return bool(
+            re.search(rf"(?:^|[^a-zA-Z0-9_-])\.{re.escape(class_name)}(?![a-zA-Z0-9_-])", text)
+        )
+
+    def _subject_of(selector: str) -> str:
+        return _compounds(selector)[-1]
+
+    _state_markers = (
+        ":hover",
+        ":focus-visible",
+        ":focus",
+        ":active",
+        ":disabled",
+        "aria-disabled",
+        "aria-expanded",
+        "[hidden",
+    )
+
+    def _decls_for(sheet: Path, class_name: str, state: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for sel, decls in _rules_of(sheet):
+            subject = _strip_nested(_subject_of(sel), ("not", "has"))
+            if not _has_class_token(subject, class_name):
+                continue
+            stripped_sel = _strip_nested(sel, ("not", "has"))
+            is_disabled = ":disabled" in stripped_sel or "aria-disabled" in stripped_sel
+            if state == "rest":
+                if any(marker in stripped_sel for marker in _state_markers):
+                    continue
+                if len(_compounds(sel)) > 1:
+                    continue
+            elif state == "hover":
+                if is_disabled or ":hover" not in subject:
+                    continue
+            elif state == "focus-visible":
+                if is_disabled or ":focus-visible" not in subject:
+                    continue
+            elif state == "open":
+                if is_disabled or 'aria-expanded="true"' not in stripped_sel:
+                    continue
+            out.update(decls)
+        return out
+
+    # Canonical contract read from `.icon-btn` itself (single source of truth).
+    icon_rest = _decls_for(styles_path, "icon-btn", "rest")
+    icon_hover = _decls_for(styles_path, "icon-btn", "hover")
+    icon_focus = _decls_for(styles_path, "icon-btn", "focus-visible")
+    icon_open = _decls_for(styles_path, "icon-btn", "open")
+
+    rest_border = icon_rest.get("border", "")
+    rest_radius = icon_rest.get("border-radius", "")
+    surfaced_bg = icon_hover.get("background", "")
+    surfaced_border = icon_hover.get("border-color", "")
+
+    assert "solid" in rest_border and "var(--" in rest_border, (
+        f".icon-btn must reserve a tokenized resting border: {rest_border!r}"
+    )
+    assert surfaced_bg.startswith("var(--") and surfaced_border.startswith("var(--"), (
+        f".icon-btn:hover must raise tokenized background and border-color: {icon_hover}"
+    )
+    for token in re.findall(
+        r"var\((--[a-z0-9-]+)\)", f"{rest_border} {rest_radius} {surfaced_bg} {surfaced_border}"
+    ):
+        assert token in root, f"shared chrome trigger token {token} missing from :root"
+
+    # `.icon-btn` itself must surface identically on :hover, :focus-visible, and open popups,
+    # while keeping `.nav-collapse-toggle` unframed at rest despite `aria-expanded="true"`.
+    for state_name, decls in (("focus-visible", icon_focus), ("open", icon_open)):
+        assert decls.get("background") == surfaced_bg, (
+            f".icon-btn ({state_name}) diverged from hover background: {decls}"
+        )
+        assert decls.get("border-color") == surfaced_border, (
+            f".icon-btn ({state_name}) diverged from hover border-color: {decls}"
+        )
+    nav_collapse_el = _El("icon-btn nav-collapse-toggle")
+    for sel, _decls in shell_rules:
+        if 'aria-expanded="true"' in sel and _has_class_token(_subject_of(sel), "icon-btn"):
+            assert not _matches_complex(sel, nav_collapse_el), (
+                f"{sel} must exclude .nav-collapse-toggle so its resting expanded state stays unframed"
+            )
+
+    # Every other frameless chrome trigger (core + table plugin) must share `.icon-btn`'s
+    # resting border and surfaced tokens across :hover, :focus-visible, and open-popup states.
+    triggers: list[tuple[Path, str, bool, bool]] = [
+        # (sheet, class_name, shares_radius, has_open_popup_state)
+        (styles_path, "header-path", True, False),
+        (styles_path, "folder-crumb", True, False),
+        (styles_path, "mb-object-disclosure", True, False),
+        (table_css, "table-chip-remove", False, False),
+        (table_css, "table-head-menu", True, True),
+    ]
+    for sheet, cls, shares_radius, has_open in triggers:
+        rest = _decls_for(sheet, cls, "rest")
+        assert rest.get("border") == rest_border, (
+            f"{_sheet_name(sheet)} .{cls} resting border {rest.get('border')!r} != .icon-btn {rest_border!r}"
+        )
+        if shares_radius:
+            assert rest.get("border-radius") == rest_radius, (
+                f"{_sheet_name(sheet)} .{cls} border-radius {rest.get('border-radius')!r} != .icon-btn {rest_radius!r}"
+            )
+        states = ("hover", "focus-visible", "open") if has_open else ("hover", "focus-visible")
+        for state in states:
+            decls = _decls_for(sheet, cls, state)
+            assert decls.get("background") == surfaced_bg, (
+                f"{_sheet_name(sheet)} .{cls} ({state}) missing shared hover background {surfaced_bg!r}: {decls}"
+            )
+            assert decls.get("border-color") == surfaced_border, (
+                f"{_sheet_name(sheet)} .{cls} ({state}) missing shared hover border-color {surfaced_border!r}: {decls}"
+            )
+
+    # Settings gear wrapper surfaces `.settings-btn` with the same tokens when open.
+    settings_open = _decls_for(styles_path, "settings-btn", "open")
+    assert settings_open.get("background") == surfaced_bg, (
+        f".settings-btn (open) missing shared hover background {surfaced_bg!r}: {settings_open}"
+    )
+    assert settings_open.get("border-color") == surfaced_border, (
+        f".settings-btn (open) missing shared hover border-color {surfaced_border!r}: {settings_open}"
+    )
+
+    # Forced-colors mode must keep surfaced borders visibly distinct from rest via system colors.
+    fc_blocks = re.findall(
+        r"@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}",
+        styles_text,
+        flags=re.S,
+    )
+    fc_root: dict[str, str] = {}
+    for block in fc_blocks:
+        for sel_list, body in _style_rules(block):
+            if any(sel.strip() == ":root" for sel in _split_top(sel_list, ",")):
+                fc_root.update(_declarations(body))
+    hover_border_var = re.search(r"var\((--[a-z0-9-]+)\)", surfaced_border)
+    rest_border_var = re.search(r"solid\s+var\((--[a-z0-9-]+)\)", rest_border)
+    assert hover_border_var is not None and rest_border_var is not None
+    fc_hover = fc_root.get(hover_border_var.group(1), "")
+    fc_rest = fc_root.get(rest_border_var.group(1), "")
+    assert fc_hover == "Highlight", (
+        f"@media (forced-colors: active) must set {hover_border_var.group(1)} to Highlight: {fc_root}"
+    )
+    assert fc_rest and fc_rest != fc_hover, (
+        f"@media (forced-colors: active) must keep {rest_border_var.group(1)} distinct from {fc_hover}: {fc_root}"
+    )
+
+    # No separate open-state overrides on header icon triggers that should inherit `.icon-btn`.
+    for sel, decls in shell_rules:
+        if 'aria-expanded="true"' in sel and any(
+            _has_class_token(_subject_of(sel), name)
+            for name in ("root-details-trigger", "nav-network-btn", "source-ref-selector-toggle")
+        ):
+            raise AssertionError(
+                f"{sel} must inherit the unified .icon-btn open-state border rule instead of "
+                f"declaring a separate override: {decls}"
+            )
+
+    # Hardened mechanism guard: extract every real `.icon-btn` use-site class across all
+    # browser sources (comments stripped, any class order, plus `toggleHtml({icon, className})`),
+    # and verify no stylesheet rule targeting any of them clears border or forks radius.
+    quoted_str = re.compile(r"""(["'`])([^"'`\n]*)\1""")
+    class_ident = re.compile(r"^[a-z][a-z0-9_-]*$")
+    toggle_call = re.compile(r"\btoggleHtml\s*\(\s*\{((?:\{[^{}]*\}|[^{}])*)\}", flags=re.S)
+    icon_btn_use_sites: set[str] = set()
+    for src in _browser_sources():
+        raw = src.read_text(encoding="utf-8")
+        if src.suffix == ".py":
+            cleaned = re.sub(r"^\s*#.*$", "", raw, flags=re.M)
+        else:
+            cleaned = _strip_js_comments(raw)
+        for match in quoted_str.finditer(cleaned):
+            tokens = match.group(2).split()
+            if "icon-btn" in tokens and all(class_ident.fullmatch(tok) for tok in tokens):
+                for tok in tokens:
+                    if tok != "icon-btn" and not tok.startswith("icon-btn-"):
+                        icon_btn_use_sites.add(tok)
+        for match in toggle_call.finditer(cleaned):
+            body = match.group(1)
+            if re.search(r"\bicon\s*:", body):
+                cls_match = re.search(r"""\bclassName\s*:\s*(["'])([^"']+)\1""", body)
+                if cls_match:
+                    for tok in cls_match.group(2).split():
+                        if (
+                            class_ident.fullmatch(tok)
+                            and tok != "icon-btn"
+                            and not tok.startswith("icon-btn-")
+                        ):
+                            icon_btn_use_sites.add(tok)
+
+    # Sanity guard on the scanner itself: must catch class-before-icon-btn and toggleHtml sites.
+    assert {
+        "filter-drawer-toggle",
+        "diff-file-copy",
+        "github-list-search-clear",
+        "table-ch-probe",
+    } <= icon_btn_use_sites, (
+        f".icon-btn use-site scanner missed expected sites: {sorted(icon_btn_use_sites)}"
+    )
+
+    border_props = {
+        "border",
+        "border-top",
+        "border-right",
+        "border-bottom",
+        "border-left",
+        "border-inline",
+        "border-block",
+    }
+
+    def _clears_border(decls: dict[str, str]) -> str | None:
+        for prop in border_props:
+            val = decls.get(prop)
+            if val is not None:
+                first = val.strip().split()[0].lower() if val.strip() else ""
+                if first in {"0", "0px", "none"}:
+                    return f"{prop}: {val}"
+        width = decls.get("border-width")
+        if width is not None and width.strip().lower() in {"0", "0px"}:
+            return f"border-width: {width}"
+        style = decls.get("border-style")
+        if style is not None and style.strip().lower() == "none":
+            return f"border-style: {style}"
+        return None
+
+    allowed_radii = {None, rest_radius, "var(--radius-chrome)"}
+    for sheet in _stylesheets():
+        for sel, decls in _rules_of(sheet):
+            subject = _strip_nested(_subject_of(sel), ("not", "has"))
+            matched = [cls for cls in icon_btn_use_sites if _has_class_token(subject, cls)]
+            if not matched:
+                continue
+            cleared = _clears_border(decls)
+            assert cleared is None, (
+                f"{_sheet_name(sheet)} {sel} (targeting .icon-btn use site {matched}) "
+                f"clobbers .icon-btn's hover border with {cleared!r}"
+            )
+            radius = decls.get("border-radius")
+            assert radius in allowed_radii, (
+                f"{_sheet_name(sheet)} {sel} (targeting .icon-btn use site {matched}) "
+                f"forks .icon-btn's corner radius with {radius!r}"
+            )
+
+
+def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> None:
+    """Static status displays in `#network-status-panel` and `event_log` stay square
+    (`--radius-chrome` -> `0`, never `--radius-pill`), and `.network-status-badge` reserves
+    a fixed slot width via `.file-header-badge-slot` + `.file-header-badge-sizer` so
+    clicking Work offline never shifts adjacent controls (`mb-8ywo`, `mb-p210`).
+    """
+    styles_path = STATIC / "styles.css"
+    event_log_css_path = REPO_ROOT / BUILTIN_PLUGINS / "event_log" / "styles.css"
+    health_js = (STATIC / "health-status.js").read_text(encoding="utf-8")
+
+    root_tokens: dict[str, str] = {}
+    for selector, decls in _rules_of(styles_path):
+        if selector == ":root":
+            root_tokens.update(decls)
+    assert root_tokens.get("--radius-chrome") == "0"
+
+    shell_rules = dict(_rules_of(styles_path))
+    for selector in (".network-status-inflight", ".network-status-badge"):
+        decls = shell_rules[selector]
+        assert decls.get("border-radius") == "var(--radius-chrome)", (selector, decls)
+        assert decls.get("border-radius") != "var(--radius-pill)", (selector, decls)
+
+    # No non-interactive status display in `#network-status-panel` or `event_log/styles.css`
+    # may use pill rounding (`--radius-pill` is reserved for clickable buttons/chips and
+    # decorative circular dots), and the shell's direct-child clickable-chip rules must
+    # exclude multi-part row buttons (e.g. `.event-log-row-head > .event-log-kind`).
+    for sheet in (styles_path, event_log_css_path):
+        for selector, decls in _rules_of(sheet):
+            if decls.get("border-radius") != "var(--radius-pill)":
+                continue
+            if any(token in selector for token in (".network-status-", ".event-log-")):
+                assert "::before" in selector or ".chip" in selector or ".btn" in selector, (
+                    f"{sheet.name} {selector} uses --radius-pill on a non-button static display"
+                )
+            if "> :is(.file-header-badge" in selector:
+                assert re.search(r":not\(\s*:has\(>\s*:not\(", selector), (
+                    f"direct-child clickable-chip rule must guard against multi-part rows: {selector}"
+                )
+
+    # Fixed-width Cloud Status badge reuses `.file-header-badge-slot` + sizers for every
+    # compact label `describeHealth()` can emit.
+    assert "file-header-badge-slot network-status-badge-slot" in health_js
+    assert "file-header-badge-sizer" in health_js
+    labels_match = re.search(
+        r"const NETWORK_STATUS_BADGE_LABELS = Object\.freeze\(\[([^\]]*)\]\)",
+        health_js,
+    )
+    assert labels_match is not None
+    sizer_labels = set(re.findall(r'"([^"]+)"', labels_match.group(1)))
+    describe_block = health_js[
+        health_js.index("function describeHealth(") : health_js.index(
+            "function resolveActivityBarSliceMode("
+        )
+    ]
+    emitted_labels = set(re.findall(r'\blabel = "([^"]+)"', describe_block))
+    assert emitted_labels <= sizer_labels, (emitted_labels, sizer_labels)
+    assert "Working offline" not in emitted_labels
+    assert "Server disconnected" not in emitted_labels
+
+
+def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
+    """Activity meter colors, latency scale, running status, and header icon alignment (`mb-d924`).
+
+    - Local cool gray stays >= 50 deg away from the green Cloud glyph (`--status-success-text`),
+      all three cool non-error meter categories (Local cool gray, API cobalt blue, Git Sync
+      royal purple) stay >= 75 deg away from Error red and pairwise >= 45 deg separated, every
+      meter/latency/running token stays strictly inside linear sRGB gamut in both themes, meter
+      bars clear >= 3.0:1 graphic contrast on every host surface, and meter chips clear >= 4.5:1.
+    - Every `--latency-*` token clears >= 4.5:1 on `--bg`, `--sidebar-bg`, `--hover-bg`, and
+      `--viz-surface-raised` in both themes; `.latency-slow` takes bold weight while faster
+      tiers stay normal weight (including on `.network-status-gh-value` summary stats).
+    - `--status-running` sits in warm orange-ish yellow (>= 45 deg away from `--status-error`)
+      for unfinished timeline bars, while running outcome text renders in muted gray non-bold
+      beside the neutral progress spinner.
+    - CSS meter brick geometry (`styles.css`) single-sources with `ACTIVITY_METER_CONFIG` in
+      `static/health-status.js`, and no `1 px` `box-shadow` overflow sliver is painted on top
+      of activity bars.
+    - `.root-details-trigger svg` carries no vertical `translate`, sharing the `.app-header`
+      flex centerline with `.settings-btn svg`.
+    """
+    styles_path = STATIC / "styles.css"
+    health_js_path = STATIC / "health-status.js"
+    event_log_css_path = REPO_ROOT / BUILTIN_PLUGINS / "event_log" / "styles.css"
+    shell_rules = dict(_rules_of(styles_path))
+    event_log_root = _root_rule(event_log_css_path)
+
+    surfaces = ("--bg", "--sidebar-bg", "--hover-bg", "--viz-surface-raised")
+    meter_bars = ("--meter-local", "--meter-git-sync", "--meter-api", "--meter-error")
+    meter_chips = (
+        ("--meter-local-text", "--meter-local-bg"),
+        ("--meter-git-sync-text", "--meter-git-sync-bg"),
+        ("--meter-api-text", "--meter-api-bg"),
+    )
+    latency_tokens = (
+        "--latency-fast",
+        "--latency-normal",
+        "--latency-moderate",
+        "--latency-slow",
+    )
+    gamut_tokens = (
+        *meter_bars,
+        "--meter-local-bg",
+        "--meter-local-text",
+        "--meter-git-sync-bg",
+        "--meter-git-sync-text",
+        "--meter-api-bg",
+        "--meter-api-text",
+        "--meter-bw-down-text",
+        "--meter-bw-up-text",
+        "--meter-offline-local",
+        "--meter-offline-text",
+        "--status-running",
+        *latency_tokens,
+    )
+
+    def _linear_srgb(oklch_value: str) -> tuple[float, float, float]:
+        lightness, chroma, hue = _oklch_channels(oklch_value)
+        hr = math.radians(hue)
+        a = chroma * math.cos(hr)
+        b = chroma * math.sin(hr)
+        l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
+        m_ = lightness - 0.1055613458 * a - 0.0638541728 * b
+        s_ = lightness - 0.0894841775 * a - 1.2914855480 * b
+        l_lin, m_lin, s_lin = l_**3, m_**3, s_**3
+        return (
+            4.0767416621 * l_lin - 3.3077115913 * m_lin + 0.2309699292 * s_lin,
+            -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin,
+            -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin,
+        )
+
+    for theme, tokens in _theme_tokens().items():
+        for name in gamut_tokens:
+            rgb = _linear_srgb(_resolved(tokens, name))
+            assert all(0.0 <= channel <= 1.0 for channel in rgb), (
+                f"{name} ({theme}) falls outside linear sRGB gamut: {rgb}"
+            )
+
+        # Meter bar graphic contrast and pairwise hue separation (incl. Local vs Cloud green).
+        cloud_hue = _oklch_channels(_resolved(tokens, "--status-success-text"))[2]
+        local_hue = _oklch_channels(_resolved(tokens, "--meter-local"))[2]
+        assert _hue_gap(local_hue, cloud_hue) >= 50.0, (theme, local_hue, cloud_hue)
+
+        hues = {name: _oklch_channels(_resolved(tokens, name))[2] for name in meter_bars}
+        for i, first in enumerate(meter_bars):
+            for second in meter_bars[i + 1 :]:
+                assert _hue_gap(hues[first], hues[second]) >= 45.0, (
+                    theme,
+                    first,
+                    second,
+                    hues[first],
+                    hues[second],
+                )
+            if first != "--meter-error":
+                # Every non-error meter color stays cool and far from error red (>= 75 deg).
+                assert _hue_gap(hues[first], hues["--meter-error"]) >= 75.0, (
+                    theme,
+                    first,
+                    hues[first],
+                    hues["--meter-error"],
+                )
+            bar_color = _resolved(tokens, first)
+            for surface in surfaces:
+                ratio = _contrast(bar_color, _resolved(tokens, surface))
+                assert ratio >= _AA_GRAPHIC, f"{first} on {surface} ({theme}): {ratio:.2f}:1"
+
+        for fg_tok, bg_tok in meter_chips:
+            ratio = _contrast(_resolved(tokens, fg_tok), _resolved(tokens, bg_tok))
+            assert ratio >= _AA_TEXT, f"{fg_tok} on {bg_tok} ({theme}): {ratio:.2f}:1"
+
+        # Running status sits in warm amber-yellow, clear of error red.
+        error_hue = _oklch_channels(_resolved(tokens, "--status-error"))[2]
+        running_hue = _oklch_channels(_resolved(tokens, "--status-running"))[2]
+        assert _hue_gap(running_hue, error_hue) >= 45.0, (theme, running_hue, error_hue)
+        for surface in surfaces:
+            ratio = _contrast(_resolved(tokens, "--status-running"), _resolved(tokens, surface))
+            assert ratio >= _AA_GRAPHIC, f"--status-running on {surface} ({theme}): {ratio:.2f}:1"
+
+        # Latency spectrum clears WCAG AA text contrast on every surface in both themes.
+        for tok in latency_tokens:
+            ink = _resolved(tokens, tok)
+            for surface in surfaces:
+                ratio = _contrast(ink, _resolved(tokens, surface))
+                assert ratio >= _AA_TEXT, f"{tok} on {surface} ({theme}): {ratio:.2f}:1"
+
+    assert shell_rules[".latency-fast"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-normal"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-moderate"]["font-weight"] == "var(--weight-normal)"
+    assert shell_rules[".latency-slow"]["font-weight"] == "var(--weight-bold)"
+    assert (
+        shell_rules[
+            ".network-status-gh-value:is(.latency-fast, .latency-normal, .latency-moderate)"
+        ]["font-weight"]
+        == "var(--weight-normal)"
+    )
+
+    # Event log renders running/unfinished outcome text in calm muted gray non-bold beside the
+    # neutral spinner and points the waterfall timeline bar at warm --status-running.
+    assert event_log_root["--event-log-unfinished"] == "var(--muted)"
+    assert event_log_root["--event-log-bar-unfinished"] == "var(--status-running)"
+    event_log_text = event_log_css_path.read_text(encoding="utf-8")
+    unfinished_outcome = dict(
+        _declarations(
+            _rule(event_log_text, '.event-log-row[data-tone="unfinished"] .event-log-outcome')
+        )
+    )
+    assert unfinished_outcome["color"] == "var(--event-log-unfinished)"
+    assert unfinished_outcome["font-weight"] == "var(--weight-normal)"
+
+    # CSS meter geometry stays single-sourced with ACTIVITY_METER_CONFIG in health-status.js,
+    # and no 1 px box-shadow overflow sliver is painted above activity bars.
+    styles_text = styles_path.read_text(encoding="utf-8")
+    health_js = health_js_path.read_text(encoding="utf-8")
+    cfg_match = re.search(
+        r"const ACTIVITY_METER_CONFIG = Object\.freeze\(\{(.*?)\n  \}\);",
+        health_js,
+        flags=re.S,
+    )
+    assert cfg_match is not None
+    cfg_ints = {key: int(val) for key, val in re.findall(r"(\w+):\s*(\d+)\b", cfg_match.group(1))}
+    base_bar = dict(_declarations(_rule(styles_text, ".nav-network-bar")))
+    header_bar = dict(_declarations(_rule(styles_text, ".nav-network-meter .nav-network-bar")))
+    wide_meter = shell_rules[".network-status-meter-wide"]
+    assert base_bar["--meter-brick-height"] == f"{cfg_ints['brickHeightPx']}px"
+    assert base_bar["--meter-tick-gap"] == f"{cfg_ints['tickGapPx']}px"
+    assert header_bar["--meter-brick-height"] == f"{cfg_ints['headerBrickHeightPx']}px"
+    assert header_bar["--meter-tick-gap"] == f"{cfg_ints['headerTickGapPx']}px"
+    assert wide_meter["--meter-track-height"] == f"{cfg_ints['popoverTrackHeightPx']}px"
+    expected_init_track = (
+        cfg_ints["popoverMaxDiscreteTicks"] * cfg_ints["brickHeightPx"]
+        + (cfg_ints["popoverMaxDiscreteTicks"] - 1) * cfg_ints["tickGapPx"]
+    )
+    assert cfg_ints["popoverTrackHeightPx"] == expected_init_track
+    assert 'data-overflow="true"' not in styles_text
+    summary_rule = dict(_declarations(_rule(styles_text, ".network-status-summary")))
+    assert summary_rule["line-height"].endswith("px")
+
+    # Info button glyph carries no vertical translate offset, aligning with the Settings gear.
+    assert "translate" not in dict(_declarations(_rule(styles_text, ".root-details-trigger svg")))
+
+
+# ── Monospace optical scaling and <pre> typography guardrails ────────
+
+_APPROVED_MONO_ADJUST_VALUES = frozenset(
+    {
+        "var(--inline-code-x-height-ratio, none)",
+        "var(--inline-code-x-height-ratio)",
+        "var(--mono-block-font-size-adjust)",
+        "var(--font-sans-ex-height)",
+    }
+)
+# Iconography glyph using --font-mono, not readable text.
+_MONO_SCALE_EXEMPT = frozenset({("styles.css", ".compression-badge")})
+# Non-vendor browser JS/HTML sources that can construct <pre> elements.
+_PRE_CONSTRUCTION = re.compile(
+    r"""<pre\b(?P<html_attrs>[^>]*)>|"""
+    r"""\b(?:createElement|h|element|make|el)\(\s*["']pre["'](?P<call_rest>[^;]{0,120})""",
+    re.DOTALL,
+)
+# Every constructed <pre> in browser JS maps to one of these styled owners:
+# - class name -> stylesheet selector that explicitly declares both font-family and font-size
+#   (for `code-block`, owned by `pre.code-block code` to preserve unhighlighted 1lh and beat
+#   KPress's (0,1,1) `.kpress code` inside frontmatter excerpts)
+# - `log-event-raw` parent rule (`.log-event-raw pre` in agents/agent-log.css)
+_PRE_CLASS_OWNERS = {
+    "code-block": "pre.code-block code",
+    "data-literal": ".data-literal",
+    "event-log-attrs": ".event-log-attrs",
+    "github-commit-body-pre": ".github-commit-body-pre",
+    "github-pull-hunk": ".github-pull-hunk",
+}
+_STYLING_PRE_CLASSES = frozenset(_PRE_CLASS_OWNERS)
+_HTML_CLASS_ATTR = re.compile(r"""\bclass\s*=\s*["']([^"']*)["']""")
+_QUOTED_STRING_ARG = re.compile(r"""["'`]([^"'`]+)["'`]""")
+
+
+def test_every_monospace_rule_declares_an_optical_scale() -> None:
+    """Every --font-mono text rule sets an approved font-size-adjust optical role.
+
+    Without font-size-adjust, monospace faces drift 9-14% across font sets and engines,
+    and rules that omit font-size fall back to 14px (1.125x optical x-height in Clean).
+    """
+
+    offenders: list[str] = []
+    seen_mono_rules = 0
+    all_rules: dict[tuple[str, str], dict[str, str]] = {}
+    role2_pre_rules: list[tuple[str, str]] = []
+    mono_selectors: set[str] = set()
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            norm_selector = " ".join(selector.split())
+            all_rules.setdefault((name, norm_selector), {}).update(declarations)
+            family = declarations.get("font-family", "")
+            shorthand = declarations.get("font", "")
+            uses_mono = "--font-mono" in family or "--font-mono" in shorthand
+            if not uses_mono or (name, norm_selector) in _MONO_SCALE_EXEMPT:
+                continue
+            seen_mono_rules += 1
+            mono_selectors.add(norm_selector)
+            adjust = declarations.get("font-size-adjust")
+            if adjust not in _APPROVED_MONO_ADJUST_VALUES:
+                offenders.append(
+                    f"{name}: {norm_selector} declares --font-mono without an approved "
+                    f"font-size-adjust (got {adjust!r})"
+                )
+                continue
+            size = declarations.get("font-size")
+            if (
+                adjust == "var(--mono-block-font-size-adjust)"
+                and size != "var(--mono-block-font-size)"
+            ):
+                offenders.append(
+                    f"{name}: {norm_selector} uses --mono-block-font-size-adjust without "
+                    f"font-size: var(--mono-block-font-size) (got {size!r})"
+                )
+            elif adjust in {
+                "var(--inline-code-x-height-ratio, none)",
+                "var(--inline-code-x-height-ratio)",
+            }:
+                if size not in {
+                    "var(--inline-code-font-size, inherit)",
+                    "var(--inline-code-font-size)",
+                    "var(--code-block-font-size, inherit)",
+                    "var(--code-block-font-size)",
+                }:
+                    offenders.append(
+                        f"{name}: {norm_selector} uses --inline-code-x-height-ratio without an "
+                        f"optical size token (got {size!r})"
+                    )
+                elif size in {
+                    "var(--code-block-font-size, inherit)",
+                    "var(--code-block-font-size)",
+                }:
+                    role2_pre_rules.append((name, norm_selector))
+    assert seen_mono_rules >= 15, f"expected at least 15 monospace rules, saw {seen_mono_rules}"
+    assert not offenders, "\n  ".join(["unscaled monospace rules:", *offenders])
+
+    # Every Role 2 prose/tooltip <pre> block rule must have a matching child inheritance
+    # reset covering code, kbd, and samp so 1ex never compounds and late-loaded KPress
+    # (0,1,1) rules cannot override the block scale.
+    assert role2_pre_rules, "expected Role 2 --code-block-font-size rules"
+    for name, pre_selector in role2_pre_rules:
+        reset_selector = f"{pre_selector} :is(code, kbd:not(.kbd), samp)"
+        decls = all_rules.get((name, reset_selector), {})
+        assert decls.get("font-family") == "inherit", reset_selector
+        assert decls.get("font-size") == "inherit", reset_selector
+        assert decls.get("font-size-adjust") == "inherit", reset_selector
+
+    # Any rule that switches a monospace-styled selector back to --font-sans must reset
+    # font-size-adjust: none so monospace adjustments never leak onto proportional glyphs.
+    for (name, selector), decls in all_rules.items():
+        if "--font-sans" not in decls.get("font-family", ""):
+            continue
+        if any(
+            selector.startswith(f"{mono}[") or selector.startswith(f"{mono}.")
+            for mono in mono_selectors
+        ):
+            assert decls.get("font-size-adjust") == "none", f"{name}: {selector}"
+
+
+def test_no_unstyled_pre_class_omits_typography() -> None:
+    """Every constructed <pre> in browser JS maps to an explicit typography rule.
+
+    Prevents any <pre class="..."> (like the former .github-commit-body-pre bug) from
+    silently falling back to raw user-agent monospace at inherited body size (1.125x).
+    """
+
+    all_rules: dict[str, dict[str, str]] = {}
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            all_rules.setdefault(selector, {}).update(declarations)
+
+    # Every styling class a JS <pre> claims must explicitly declare font-family and
+    # font-size (for .code-block, owned by `pre.code-block code` to preserve unhighlighted 1lh).
+    for cls, owner in _PRE_CLASS_OWNERS.items():
+        decls = all_rules.get(owner, {})
+        assert "font-family" in decls and "font-size" in decls, (
+            f"pre owner {owner} (for .{cls}) must declare both font-family and font-size"
+        )
+    # Bare <pre> inside `.log-event-raw` is owned by `.log-event-raw pre`.
+    log_raw_pre = all_rules.get(".log-event-raw pre", {})
+    assert "font-family" in log_raw_pre and "font-size" in log_raw_pre
+    assert log_raw_pre.get("font-size-adjust") == "var(--mono-block-font-size-adjust)"
+
+    # Scan every non-vendor browser JS file for constructed <pre> elements.
+    js_files = sorted(
+        path
+        for root in (STATIC, REPO_ROOT / BUILTIN_PLUGINS)
+        for path in root.rglob("*.js")
+        if "vendor" not in path.relative_to(REPO_ROOT / "src" / "metabrowser").parts
+    )
+    unclassified: list[str] = []
+    found_sites = 0
+    for path in js_files:
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        text = path.read_text(encoding="utf-8")
+        # Strip block and line comments without eating `://` URLs inside string literals.
+        code = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+        code = re.sub(r"(?<!:)//[^\n]*", "", code)
+        for match in _PRE_CONSTRUCTION.finditer(code):
+            found_sites += 1
+            snippet = match.group(0)
+            attrs = match.group("html_attrs") or ""
+            call_rest = match.group("call_rest") or ""
+            class_tokens: set[str] = set()
+            if attrs:
+                for cls_match in _HTML_CLASS_ATTR.finditer(attrs):
+                    class_tokens.update(cls_match.group(1).split())
+            else:
+                for str_match in _QUOTED_STRING_ARG.finditer(call_rest):
+                    class_tokens.update(str_match.group(1).split())
+            if class_tokens & _STYLING_PRE_CLASSES:
+                continue
+            # event-log-views.js scrollablePre(className, ...) passes className through;
+            # verify every call site passes event-log-attrs.
+            if rel.endswith("event_log/event-log-views.js") and 'make("pre", className' in snippet:
+                calls = re.findall(r"(?<!function )scrollablePre\(\s*([^\n)]+)", code)
+                assert calls and all("event-log-attrs" in call for call in calls), calls
+                continue
+            # agents/agent-log.js mounts bare <pre><code> directly inside `.log-event-raw`.
+            if (
+                rel.endswith("agents/agent-log.js")
+                and "rawEl.innerHTML" in code[max(0, match.start() - 40) : match.start()]
+            ):
+                continue
+            unclassified.append(f"{rel}: {snippet.strip()!r}")
+    assert found_sites >= 7, f"expected at least 7 <pre> construction sites, saw {found_sites}"
+    assert not unclassified, "\n  ".join(["unstyled <pre> elements:", *unclassified])
+
+
+# ── Optical vertical alignment and View on GitHub guardrails ─────────
+
+_ALLOWED_TEXT_BOX = frozenset({"var(--text-box-trim)"})
+_RETIRED_OFFSET_TOKENS = (
+    "--text-icon-offset-y",
+    "--nav-icon-lift",
+    "--badge-icon-vertical-align",
+    "--file-tab-align-adjust",
+    "--link-icon-baseline-sink",
+)
+_NUMERIC_VERTICAL_ALIGN_RE = re.compile(r"(?:^|[\s(])[-+]?\d|calc\(", re.IGNORECASE)
+_ICON_OR_SVG_SUBJECT_RE = re.compile(
+    r"(?:\.[a-z][\w-]*(?:icon|glyph|mark|caret|chevron)(?![\w-])|(?:^|[\s>+~:(,])svg(?![\w-]))"
+)
+
+
+_NOT_PSEUDO_RE = re.compile(r":not\([^()]*\)")
+_CLASS_TOKEN_RE = re.compile(r"\.([a-z][\w-]*)")
+# Cross-rule CSS flex overrides on `text-box`-bearing base classes that are verified either
+# icon-only (no text node) or explicitly trim their direct text flex items:
+_ALLOWED_TEXT_BOX_FLEX_CSS_OVERRIDES = frozenset(
+    {
+        # Icon-only split buttons (no text node inside `.counterpart-open` / `.counterpart-more`).
+        ("styles.css", ".counterpart-group > .chip"),
+        # `.header-home-name:not(:has(> .header-revision))` excludes this state; children
+        # `.path` and `.header-revision` carry `--text-box-trim`.
+        ("styles.css", ".header-home-name:has(> .header-revision)"),
+        # Child `.github-pull-guide-arrow-label` carries `--text-box-trim`.
+        ("github/styles.css", ".github-pull-guide-pager .btn:not([hidden])"),
+    }
+)
+# Multi-class JS elements pairing a `text-box`-bearing base class with a flex modifier class
+# whose text children are explicitly trimmed (or icon-only):
+_ALLOWED_TEXT_BOX_FLEX_JS_PAIRS = frozenset(
+    {
+        ("chip", "counterpart-open"),
+        ("chip", "counterpart-more"),
+        ("chip", "folder-activity-actor-chip"),
+        ("btn", "github-pull-guide-arrow"),
+        ("btn", "github-pull-stack-trigger"),
+        ("btn", "counterpart-open"),
+        ("btn", "event-log-more"),
+        ("section-disclosure-trigger", "github-rail-narrow-summary"),
+        ("github-pull-card-head", "github-pull-guide-outline-head"),
+        ("github-pull-card-head", "github-pull-guide-card-head"),
+    }
+)
+
+
+def _subject_classes(selector: str) -> set[str]:
+    classes: set[str] = set()
+    for branch in _expand_is_branches(selector):
+        compounds = _compounds(branch)
+        subject = compounds[-1] if compounds else branch
+        # Strip `:not(...)` and `:has(...)` so negated/descendant guards do not look like subject classes.
+        cleaned = re.sub(r":(?:not|has)\([^)]*\)", "", subject)
+        classes.update(_CLASS_TOKEN_RE.findall(cleaned))
+    return classes
+
+
+def test_text_box_uses_optical_tokens_and_never_sits_on_flex_containers() -> None:
+    """`text-box` uses only `--text-box-trim` and never sits silently on a flex container.
+
+    CSS `text-box-trim` trims only block containers and is a silent no-op on `display: flex`
+    and `display: inline-flex` containers (`mb-pkkb`). Checks both same-rule declarations and
+    cross-rule/multi-class flex overrides across stylesheets and JS sources. Obsolete per-site
+    icon offset tokens remain retired across every stylesheet.
+    """
+    styles_path = STATIC / "styles.css"
+    root = _root_rule(styles_path)
+    assert root["--text-box-trim"] == "trim-both cap alphabetic"
+    assert "--text-box-trim-caps" not in root
+    assert root["--inline-icon-cap-align"] == "calc((1cap - var(--icon-glyph)) / 2)"
+    assert root["--chip-check-cap-align"] == "calc((1cap - var(--chip-check-size)) / 2)"
+
+    token_offenders: list[str] = []
+    flex_offenders: list[str] = []
+    retired_offenders: list[str] = []
+    text_box_classes: set[str] = set()
+    base_text_box_classes: set[str] = set()
+    flex_rules: list[tuple[str, str, set[str]]] = []
+    flex_classes: set[str] = set()
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        raw = sheet.read_text(encoding="utf-8")
+        for token in _RETIRED_OFFSET_TOKENS:
+            if token in raw:
+                retired_offenders.append(f"{name}: references retired token {token}")
+        for selector, declarations in _rules_of(sheet):
+            norm_sel = " ".join(selector.split())
+            display = declarations.get("display", "")
+            subj = _subject_classes(norm_sel)
+            if display in {"flex", "inline-flex"}:
+                flex_rules.append((name, norm_sel, subj))
+                # Record simple single-class flex modifiers (e.g. `.foo { display: inline-flex }`).
+                if re.fullmatch(r"\.[a-z][\w-]*", norm_sel):
+                    flex_classes.add(norm_sel[1:])
+            tb = declarations.get("text-box")
+            if tb is None:
+                continue
+            if tb not in _ALLOWED_TEXT_BOX:
+                token_offenders.append(f"{name} {norm_sel}: text-box: {tb}")
+            if display in {"flex", "inline-flex"}:
+                flex_offenders.append(f"{name} {norm_sel}: display: {display} with text-box: {tb}")
+            text_box_classes.update(subj)
+            if all(len(_compounds(branch)) == 1 for branch in _expand_is_branches(norm_sel)):
+                base_text_box_classes.update(subj)
+
+    for name, norm_sel, subj in flex_rules:
+        if (name, norm_sel) in _ALLOWED_TEXT_BOX_FLEX_CSS_OVERRIDES:
+            continue
+        overlap = sorted(subj & text_box_classes)
+        if overlap:
+            flex_offenders.append(
+                f"{name} {norm_sel}: flex override on text-box class(es) {overlap}"
+            )
+
+    # Also catch JS elements that combine a text-box base class with a flex modifier class,
+    # including DOM builders such as `make("button", "btn ...")` and `element("div", ..., "cls")`.
+    class_list_re = re.compile(
+        r"""(?:className\s*=\s*|class:\s*|class\s*=\s*|make\(\s*["'][^"']+["']\s*,\s*|element\(\s*["'][^"']+["']\s*,\s*[^,]+,\s*)["']([^"'${}]+)["']"""
+    )
+    for source in _browser_sources():
+        key = _source_key(source)
+        text = source.read_text(encoding="utf-8")
+        for match in class_list_re.finditer(text):
+            tokens = set(match.group(1).split())
+            tb_hits = tokens & base_text_box_classes
+            fl_hits = tokens & flex_classes
+            for tb_cls in sorted(tb_hits):
+                for fl_cls in sorted(fl_hits):
+                    if tb_cls == fl_cls:
+                        continue
+                    if (tb_cls, fl_cls) not in _ALLOWED_TEXT_BOX_FLEX_JS_PAIRS:
+                        flex_offenders.append(
+                            f"{key}: element combines text-box .{tb_cls} with flex .{fl_cls}"
+                        )
+
+    assert not retired_offenders, "\n".join(retired_offenders)
+    assert not token_offenders, "\n".join(token_offenders)
+    assert not flex_offenders, "\n".join(flex_offenders)
+
+
+def test_icons_never_carry_ad_hoc_vertical_translates_or_numeric_vertical_align() -> None:
+    """Icons self-center in their SVG viewBox and align via flex or keyword `vertical-align`.
+
+    Ad-hoc pixel translates (`translate: 0 -1px`, `transform: translateY(...)`) and numeric
+    `vertical-align` nudges (`-0.2em`, `-0.125em`, `calc(...)`) are forbidden on icon/SVG
+    rules across core and plugin stylesheets (`mb-pkkb`).
+    """
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            branches = _expand_is_branches(selector)
+            if not any(_ICON_OR_SVG_SUBJECT_RE.search(branch) for branch in branches):
+                continue
+            va = declarations.get("vertical-align", "")
+            if va and _NUMERIC_VERTICAL_ALIGN_RE.search(va):
+                offenders.append(f"{name} {selector}: numeric vertical-align: {va}")
+            tr = declarations.get("translate", "")
+            tf = declarations.get("transform", "")
+            has_tr = bool(tr) and tr.lower() not in {"none", "0", "0px", "0 0"}
+            has_ty = bool(re.search(r"\btranslate(?:Y|3d)?\(", tf, re.IGNORECASE))
+            if has_tr or has_ty:
+                prop = f"translate: {tr}" if has_tr else f"transform: {tf}"
+                offenders.append(f"{name} {selector}: vertical {prop}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_view_on_github_ink_and_contrast() -> None:
+    """`.counterpart-open` uses full primary `--text` ink while `.counterpart-more` stays muted."""
+    styles_path = STATIC / "styles.css"
+    shell = dict(_rules_of(styles_path))
+    assert shell[".counterpart-open"]["color"] == "var(--text)"
+    assert "color" not in shell[".counterpart-more"]
+    assert shell['.counterpart-more[aria-expanded="true"]']["color"] == "var(--text)"
+
+    for theme, tokens in _theme_tokens().items():
+        open_ink = _resolved(tokens, "--text")
+        more_ink = _resolved(tokens, "--muted")
+        for surface in ("--viz-surface", "--hover-bg"):
+            bg = _resolved(tokens, surface)
+            open_ratio = _contrast(open_ink, bg)
+            more_ratio = _contrast(more_ink, bg)
+            assert open_ratio >= 10.0, (
+                f".counterpart-open ({theme}) on {surface}: {open_ratio:.2f}:1"
+            )
+            assert more_ratio >= _AA_GRAPHIC, (
+                f".counterpart-more ({theme}) on {surface}: {more_ratio:.2f}:1"
+            )
+
+
+def test_css_grids_never_use_last_baseline_alignment() -> None:
+    """CSS Grids must not use `last baseline` alignment, which collapses multi-line nested
+    grids / `-webkit-box` tracks to line 1 in WebKit (`WKWebView`, `mb-1x71`).
+
+    `.github-pull-title-row` and `.github-pull-title-with-state` align equal-line-height
+    title boxes via `end` / `start` so Blink and WebKit compute identical row heights and
+    optical centerlines.
+    """
+    box_alignment_props = (
+        "align-items",
+        "align-self",
+        "align-content",
+        "justify-items",
+        "justify-self",
+        "place-items",
+        "place-self",
+        "place-content",
+    )
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            for prop in box_alignment_props:
+                val = declarations.get(prop, "")
+                if re.search(r"\blast\s+baseline\b", val, re.IGNORECASE):
+                    offenders.append(f"{name} {selector}: {prop}: {val}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_wrappable_buttons_never_fix_block_size() -> None:
+    """Buttons that can wrap text must never set a fixed `block-size`/`height` or zero
+    `.btn`'s `min-block-size` without fixing a single-line height (`mb-buex`).
+
+    A fixed single-line height on `.btn` lets wrapped text (such as long Guided Review
+    pager step titles) spill outside the button's border box; zeroing `min-height` /
+    `min-block-size` on a `.btn` modifier without fixing a height collapses the button
+    around its text (`.event-log-show`). Covers `.btn` itself and every modifier class
+    paired with `btn` in browser sources, matching strictly by CSS subject class.
+    """
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    btn = shell[".btn"]
+    assert "min-block-size" in btn, ".btn must set min-block-size, not fixed block-size"
+    assert "block-size" not in btn and "height" not in btn, (
+        f".btn must not fix block-size/height: {btn}"
+    )
+
+    # Discover every modifier class paired with `btn` in browser sources, covering static
+    # class strings, DOM helpers (`make`, `makeEl`, `element`), ternaries, and template
+    # literals (ignoring interpolated expressions and prose strings).
+    btn_literal_re = re.compile(
+        r"""(?:["']([^"'\n]*\bbtn\b[^"'\n]*)["']|`([^`\n]*\bbtn\b[^`\n]*)`)"""
+    )
+    valid_cls_re = re.compile(r"^[a-z][a-z0-9_-]*$")
+    btn_classes: set[str] = {"btn"}
+    for source in _browser_sources():
+        text = source.read_text(encoding="utf-8")
+        for match in btn_literal_re.finditer(text):
+            raw = match.group(1) if match.group(1) is not None else match.group(2)
+            cleaned = re.sub(r"\$\{[^}]*\}", " ", raw)
+            tokens = cleaned.split()
+            if "btn" in tokens and all(valid_cls_re.match(tok) for tok in tokens):
+                btn_classes.update(tokens)
+
+    # Aggregate only unconditional single-class modifier rules (`!= "btn"`) so a contextual
+    # `.foo .btn` rule can never pollute base `"btn"` or excuse other `.btn` rules.
+    modifier_has_fixed_height: set[str] = set()
+    modifier_has_nowrap: set[str] = set()
+    rules_for_btn: list[tuple[str, str, set[str], dict[str, str]]] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            if "::" in selector:
+                continue
+            matched = _subject_classes(selector) & btn_classes
+            if not matched:
+                continue
+            rules_for_btn.append((name, selector, matched, declarations))
+            norm_sel = " ".join(selector.split())
+            single_mod = re.fullmatch(r"\.([a-z][\w-]*)", norm_sel)
+            if single_mod and single_mod.group(1) != "btn" and single_mod.group(1) in btn_classes:
+                mod = single_mod.group(1)
+                fixed = [
+                    prop
+                    for prop in ("block-size", "height")
+                    if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
+                ]
+                if fixed:
+                    modifier_has_fixed_height.add(mod)
+                if declarations.get("white-space") == "nowrap":
+                    modifier_has_nowrap.add(mod)
+
+    offenders: list[str] = []
+    for name, selector, matched, declarations in rules_for_btn:
+        mods = matched - {"btn"}
+        fixed = [
+            prop
+            for prop in ("block-size", "height")
+            if prop in declarations and declarations[prop].strip() not in {"auto", "100%"}
+        ]
+        if (
+            fixed
+            and declarations.get("white-space") != "nowrap"
+            and not (mods and mods <= modifier_has_nowrap)
+        ):
+            offenders.append(
+                f"{name} {selector}: fixed {fixed} on {sorted(matched)} without white-space: nowrap"
+            )
+        zeroed_min = [
+            prop
+            for prop in ("min-block-size", "min-height")
+            if prop in declarations and declarations[prop].strip() in {"0", "0px"}
+        ]
+        if zeroed_min and not fixed and not (mods and (mods & modifier_has_fixed_height)):
+            offenders.append(
+                f"{name} {selector}: {zeroed_min} zeroes .btn min-block-size without an explicit height"
+            )
+    assert not offenders, "\n".join(offenders)

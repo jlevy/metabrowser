@@ -34,10 +34,10 @@
 
 [[command]]
 id = "version-probe"
-argv = ["--exit-on-eof", "--present", "--recent", "--version"]
+argv = ["--color", "never", "--version"]
 source = "Sources/ShellCore/Runtime/RuntimeDiscovery.swift"
 stdout = ["version"]
-note = "Setup's check of a `metab`: every flag the app needs that a version number cannot show, then --version. Exit 0 prints the version."
+note = "Setup's check of a `metab`: probes the post-redesign `--color` flag alongside --version, distinguishing post-redesign builds from pre-redesign `.devN` builds of the same minor version in one run. Exit 0 prints the version."
 
 [[command]]
 id = "version"
@@ -56,7 +56,7 @@ stderr = ["names-the-option"]
 
 [[command]]
 id = "serve"
-argv = ["{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]
+argv = ["serve", "{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]
 source = "Sources/ShellCore/Supervision/ServerLaunch.swift"
 stdout = ["serving"]
 stderr = ["clone-started", "cloned", "clone-cached"]
@@ -64,7 +64,7 @@ note = "One server per folder or repository. The app reads its address from the 
 
 [[command]]
 id = "serve-path"
-argv = ["{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}", "--path", "{path}"]
+argv = ["serve", "{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}", "--path", "{path}"]
 source = "Sources/ShellCore/Folders/OpenTarget.swift"
 app_runs = false
 because = "The app opens a file by loading its view address on the folder's server, which it spells by itself (`PageAddress.view(of:)`); this is the address `metab` announces for the same file."
@@ -72,10 +72,10 @@ stdout = ["serving"]
 
 [[command]]
 id = "present-dry-run"
-argv = ["{link}", "--present", "--dry-run", "--format", "json"]
+argv = ["open", "{link}", "--dry-run", "--json"]
 source = "Sources/ShellCore/Folders/PresentPlan.swift"
-json = ["kind", "root", "handoff", "refusal.code", "refusal.message"]
-values = { kind = ["repository", "pull_request", "commit", "tree", "file"] }
+json = ["kind", "is_root", "root", "handoff", "refusal.code", "refusal.message"]
+values = { kind = ["folder", "pull-request", "issue", "commit", "file"] }
 shown = ["refusal.message"]
 note = "What a GitHub link opens, for a link sent to the app and for File > Open URL…. Exit 0 with a plan; a refusal exits nonzero and still prints the object."
 
@@ -83,7 +83,7 @@ note = "What a GitHub link opens, for a link sent to the app and for File > Open
 # (`RootMark`) without a look at the folder, which can raise a privacy prompt.
 [[command]]
 id = "recent-list"
-argv = ["--recent", "--json"]
+argv = ["recent", "list", "--json"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 json = ["targets[].mode", "targets[].root", "targets[].opened_at", "targets[].git", "problem"]
 values = { "targets[].mode" = ["folder", "mirror"] }
@@ -93,41 +93,49 @@ note = "File > Open Recent and the Dock menu."
 
 [[command]]
 id = "recent-add"
-argv = ["{target}", "--recent-add"]
+argv = ["recent", "add", "{target}"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 note = "Records each open the app makes, once, as it shows it: no server the app starts records. Only the exit status is read."
 
 [[command]]
 id = "recent-forget"
-argv = ["{root}", "--recent-forget"]
+argv = ["recent", "forget", "{root}"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 note = "Drops a folder that is gone. Only the exit status is read."
 
 [[command]]
 id = "recent-clear"
-argv = ["--recent-clear"]
+argv = ["recent", "clear"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 note = "Clear Menu. Only the exit status is read."
 
 [[command]]
 id = "cache-sources"
-argv = ["{folder}", "--api", "/api/cache/sources?limit={limit}{after}", "--format", "json"]
+argv = ["api", "/api/cache/sources?url={url}", "--root", "{folder}", "--json"]
 source = "Sources/ShellCore/Folders/RepositoryCache.swift"
-json = ["sources[].identity.display_url", "sources[].publication", "sources[].problems", "next_after"]
+json = ["sources[].identity.display_url", "sources[].publication", "sources[].problems"]
 values = { "sources[].publication" = ["published"] }
-opaque = ["next_after"]
-note = "Whether the cache holds a repository, asked before a link clones one. The app's limit is `RepositoryCache.pageLimit`; a smaller one in the golden shows the cursor."
+note = "Whether the cache holds one or more repositories (`url` repeats up to `RepositoryCache.maxURLFilters` times), asked before a link clones one or when restoring mirror sessions. Also queried over loopback HTTP against a running local-folder server when available."
+
+[[command]]
+id = "cache-sources-future-format"
+argv = ["api", "/api/cache/sources?url={url}", "--root", "{folder}", "--json"]
+source = "Sources/ShellCore/Folders/RepositoryCache.swift"
+json = ["code", "found", "supported", "error"]
+values = { code = ["future_format"] }
+shown = ["error"]
+note = "When the cache was written by a newer release, `/api/cache/sources` exits nonzero with HTTP 409 and code `future_format`."
 
 [[command]]
 id = "event-log"
-argv = ["{folder}", "--api", "/api/event-log?limit=1", "--format", "json"]
+argv = ["logs", "list", "--limit", "1", "--json"]
 source = "Sources/ShellCore/Folders/EventLogLocation.swift"
 json = ["directory", "files[].name"]
-note = "Help > Open Event Log: where Metabrowser's own event log is and which segment is newest, asked of the route that lists it, newest first. `{folder}` is any folder, whose server is never started, and `--api` writes the folder it serves as `<ROOT>`, so the app passes its own support folder, which is not the log's directory."
+note = "Help > Open Event Log: where Metabrowser's own event log is and which segment is newest, listed directly without starting a server. An absent or empty log directory exits 0 with `files: []`."
 
 [[command]]
 id = "plugins"
-argv = ["--plugins", "--json"]
+argv = ["plugins", "list", "--json"]
 source = "Sources/ShellCore/Setup/PluginInventory.swift"
 json = ["plugins[].name", "plugins[].display_name", "plugins[].version", "plugins[].source", "plugins[].static_root", "plugins[].requires[]", "errors[]"]
 shown = ["plugins[].display_name", "plugins[].version", "errors[]"]
@@ -136,7 +144,7 @@ note = "Settings > Plugins uses the selected metab and the server's environment,
 
 [[command]]
 id = "doctor"
-argv = ["--doctor", "--json"]
+argv = ["doctor", "--json"]
 source = "Sources/ShellCore/Setup/DoctorReport.swift"
 json = [
     "ok",
@@ -160,7 +168,7 @@ json = [
     "github.gh_minimum",
     "github.account",
 ]
-values = { "checks[].state" = ["ok", "warning", "problem"], "github.state" = ["ok"] }
+values = { "checks[].state" = ["ok", "warning", "problem"], "github.state" = ["ok", "network_error"] }
 shown = [
     "problems[]",
     "checks[].title",
@@ -183,7 +191,7 @@ note = "Settings > Check Setup, which Help > Check Setup… opens: one row of th
 
 [[command]]
 id = "acquire"
-argv = ["{url}", "--no-serve"]
+argv = ["fetch", "{url}"]
 source = "Sources/ShellCore/Folders/GitHubFailure.swift"
 app_runs = false
 because = "The app never runs it: it is the command the status view tells a person to try in Terminal when a clone failed on the network."
@@ -219,10 +227,18 @@ route = "/api/source/link"
 literal = "api/source/link"
 data = "{body}"
 source = "Sources/ShellCore/Folders/SourceLink.swift"
-json = ["href", "code"]
-values = { code = ["selection_pending"] }
+json = ["href", "code", "outcome"]
+values = { code = ["selection_pending", "selection_fetch_failed"] }
 values_in = "cli-api-source-link.txt"
-note = "Opens a link into the repository a mirror's server serves, its only one: the page its window goes to (`href`), switching the pin first where the link names another revision. A ref the mirror lacks needs a refresh against an origin, which cli-api-source-link.txt records with each kind of link; any other code is not found or a refusal, which leaves the window where it was."
+note = "Opens a link into the repository a mirror's server serves, its only one: the page its window goes to (`href`), switching the pin first where the link names another revision. A ref the mirror lacks needs a refresh against an origin, which cli-api-source-link.txt records with each kind of link, including `selection_fetch_failed` and `outcome` when that refresh could not reach the origin; any other code is not found or a refusal, which leaves the window where it was."
+
+[[route]]
+id = "source-connectivity"
+route = "/api/source/connectivity"
+literal = "api/source/connectivity"
+data = "{body}"
+source = "Sources/ShellCore/Supervision/ConnectivityBridge.swift"
+note = "Pushes macOS NWPathMonitor reachability, Low Data Mode, and system wake hints (`hint`, `constrained`, `reason`) to running servers. The app sends JSON and checks only that the request finished 2xx."
 
 # ── Lines ───────────────────────────────────────────────────────────────────────────────
 #
@@ -357,6 +373,19 @@ pinned_by = "tests/golden/cli-ui-pdf-preview.tryscript.md"
 holds = '"data-metabrowser-open-file": "filesystem"'
 
 [[behavior]]
+id = "navigation-history"
+source = "Sources/ShellCore/Web/NavigationHistoryRequests.swift"
+what = "The optional navigation-history host action lets a committed page exchange Back and Forward availability, shortcut requests, Shift hints, page labels, interface-font preferences, and optional directional history transition hints with the native shell. Messages name the exact current internal URL. Native history buttons, swipe navigation, and standard menu shortcuts remain available if the server does not implement the bridge."
+pinned_by = "tests/golden/cli-ui-key-reveal.tryscript.md"
+holds = '{"kind":"history","direction":"back","url":"http://127.0.0.1:8457/pull/927"}'
+
+[[behavior]]
+id = "open-event-log"
+source = "Sources/ShellCore/Web/WebConfiguration.swift"
+what = "The Cloud Status popover's Open full logs button posts `{}` to `window.webkit.messageHandlers.metabrowserOpenEventLog` when hosted in the macOS app, opening the native Event Log window for the server's own main frame."
+pinned_by = "tests/test_macos_app_pins.py::test_the_event_log_bridge_handler_name_matches_health_status_js"
+
+[[behavior]]
 id = "raw-media-type"
 source = "Sources/ShellCore/Web/OpenFileDownloads.swift"
 what = "`/raw?path=<identity>` answers with a `Content-Type` that names the file's media type: the one its name's extension gives, or, for a name that gives none, the one its leading bytes give where they name one (`content_sniff.media_type_from_prefix`: a PDF's `%PDF-`), else `application/octet-stream`. The app names an Open link's downloaded copy by it (`OpenFileTypes.copyName`), so a pinned revision's PDF named `untitled` is kept as `untitled.pdf` and opens in the Mac's PDF app. A `metab` that answers `application/octet-stream` leaves the copy its name, which the app refuses, as before."
@@ -443,11 +472,11 @@ values = [
 ]
 
 [[copy]]
-swift = "RepositoryCache.pageLimit"
+swift = "RepositoryCache.maxURLFilters"
 source = "Sources/ShellCore/Folders/RepositoryCache.swift"
-metab = "MAX_PAGE_LIMIT in cache/projection.py"
-pinned_by = "tests/test_macos_app_pins.py::test_the_cache_page_is_the_routes_largest"
-values = ["metabrowser.cache.projection:MAX_PAGE_LIMIT"]
+metab = "MAX_URL_FILTERS in cache/projection.py"
+pinned_by = "tests/test_macos_app_pins.py::test_the_cache_url_batch_limit_is_metabs"
+values = ["metabrowser.cache.projection:MAX_URL_FILTERS"]
 
 [[copy]]
 swift = "GitHubFailure.kinds, errorPrefix, installHint"
@@ -538,7 +567,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Folders/PresentPlan.swift" = { sites = 1, runs = ["present-dry-run"] }
 "Sources/ShellCore/Folders/RecentTargets.swift" = { sites = 1, runs = ["recent-list", "recent-add", "recent-forget", "recent-clear"] }
 "Sources/ShellCore/Folders/EventLogLocation.swift" = { sites = 1, runs = ["event-log"] }
-"Sources/ShellCore/Folders/RepositoryCache.swift" = { sites = 1, runs = ["cache-sources"] }
+"Sources/ShellCore/Folders/RepositoryCache.swift" = { sites = 1, runs = ["cache-sources", "cache-sources-future-format"] }
 "Sources/ShellCore/Setup/DoctorReport.swift" = { sites = 1, runs = ["doctor"] }
 
 # In a file that reads one of the contract's answers, every key it names in a subscript
@@ -549,7 +578,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Folders/PresentPlan.swift" = ["present-dry-run"]
 "Sources/ShellCore/Folders/RecentTargets.swift" = ["recent-list"]
 "Sources/ShellCore/Folders/EventLogLocation.swift" = ["event-log"]
-"Sources/ShellCore/Folders/RepositoryCache.swift" = ["cache-sources"]
+"Sources/ShellCore/Folders/RepositoryCache.swift" = ["cache-sources", "cache-sources-future-format"]
 "Sources/ShellCore/Folders/FolderIdentity.swift" = ["identity"]
 "Sources/ShellCore/Folders/SourceLink.swift" = ["source-link", "source-status"]
 "Sources/ShellCore/Setup/DoctorReport.swift" = ["doctor"]
@@ -558,19 +587,25 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 
 [files.http]
 "Sources/ShellCore/Folders/FolderIdentity.swift" = ["identity", "source-status"]
+"Sources/ShellCore/Folders/RepositoryCache.swift" = ["cache-sources", "cache-sources-future-format"]
 "Sources/ShellCore/Folders/SourceLink.swift" = ["source-link"]
+"Sources/ShellCore/Supervision/ConnectivityBridge.swift" = ["source-connectivity"]
 "Sources/ShellCore/Supervision/ReadinessProbe.swift" = ["entry-page-answers"]
 "Sources/Metabrowser/FolderPage.swift" = ["own: the page a window loads, which the web view requests"]
 "Sources/Metabrowser/WebPane.swift" = ["own: a known site's pages, such as github.com's, in the web pane"]
 "Sources/ShellCore/Web/OpenFileDownloads.swift" = ["open-file-link", "raw-media-type"]
 
 [files.script]
+"Sources/Metabrowser/FolderPage.swift" = ["navigation-history", "open-event-log"]
+"Sources/ShellCore/Web/WebConfiguration.swift" = ["open-event-log"]
+"Sources/ShellCore/Web/NavigationHistoryRequests.swift" = ["navigation-history"]
 "Sources/ShellCore/Web/PagePrint.swift" = ["own: window.print, which WebKit gives the app no public way to receive"]
 "Sources/ShellCore/Web/WebViewRequests.swift" = ["web-view-link"]
 "Sources/ShellCore/Web/OpenFileRequests.swift" = ["open-file-link"]
 "Sources/ShellCore/Web/HostDescriptor.swift" = ["open-file-link"]
 "Sources/Metabrowser/WebPane.swift" = ["own: whether the pane's page holds text not yet sent"]
 "Sources/ShellCore/Web/PageFind.swift" = ["own: the page's selection, which find reads and starts from, through the DOM's own Selection"]
+"Sources/ShellCore/Web/HorizontalScrollProbe.swift" = ["own: reads horizontal scroll boundaries under the pointer in WKContentWorld.defaultClient before claiming a trackpad history swipe"]
 
 # ── What the scans pass over ────────────────────────────────────────────────────────────
 #
@@ -582,6 +617,7 @@ flags = [
     "--bin",       # uv tool dir --bin
     "--hostname",  # gh auth login, status, and refresh, shown when GitHub refuses
     "--scopes",    # gh auth refresh --scopes, shown when GitHub refuses
+    "--template",  # git init --template= creates a checkout for the live history test
 ]
 env = [
     "METABROWSER_METAB",            # which metab the app runs, for a development run

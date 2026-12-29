@@ -1,4 +1,4 @@
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -74,12 +74,9 @@ gh auth status
 gh api repos/octo/demo --jq .size
 gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=2
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3
-gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -157,7 +154,7 @@ Error: the refresh ended with not_logged_in
 --- gh ---
 gh api user
 gh auth status
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -235,7 +232,7 @@ Error: the refresh ended with gh_too_old
 --- gh ---
 gh api user
 gh auth status
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -313,7 +310,7 @@ Error: the refresh ended with not_found_or_private
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1 (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -390,9 +387,7 @@ Error: the refresh ended with network_error
 {"number": 106, "retry": true}
 --- gh ---
 gh api user
-gh auth status
-gh api repos/octo/demo/pulls/106/files?per_page=100&page=1 (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -470,7 +465,7 @@ Error: the refresh ended with gh_failed
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1 (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -551,7 +546,7 @@ gh api repos/octo/demo/pulls/106/files?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=2 (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -627,7 +622,7 @@ Error: the refresh ended with gh_missing
 --- body ---
 {"number": 106, "retry": true}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -700,11 +695,9 @@ Error: the refresh ended with rate_limited
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/104/files?per_page=100&page=1
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/104/files?per_page=100&page=2
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/104/files?per_page=100&page=3
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -747,7 +740,7 @@ status: 200
 --- body ---
 {"number": 104, "retry": true}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -799,7 +792,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "cache_unwritable",
-    "message": "the changed files of pull request #105 could not be written to the cache: An entry in the Metabrowser storage directory cannot be verified as private to the current user: permission was denied while creating it. Make sure the current user can write to the directory that holds it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+    "message": "the changed files of pull request #105 could not be written to the cache: An entry in the Metabrowser storage directory cannot be verified as private to the current user: permission was denied while creating it. Make sure the current user can write to the directory that holds it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. To clear the GitHub cache of octo/demo, run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, then retry",
     "reset_at": null,
     "at": "2026-09-17T12:00:00Z"
   },
@@ -820,4 +813,3 @@ Error: the refresh ended with cache_unwritable
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=1
-gh api user (If-None-Match)

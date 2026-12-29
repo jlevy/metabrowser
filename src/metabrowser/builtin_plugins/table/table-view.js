@@ -226,6 +226,7 @@ const CELL_PAD_PX = 20;
  *   tooltip?: Window["metabrowser"]["tooltip"],
  *   escapeHtml: Window["metabrowser"]["escapeHtml"],
  *   watchFile?: Window["metabrowser"]["watchFile"],
+ *   anchoredScrollTop: Window["metabrowser"]["anchoredScrollTop"],
  *   menus: MetabrowserMenus,
  * }} TableSdk
  */
@@ -345,6 +346,16 @@ export function mountTable(container, ctx, host = {}) {
   let paused = false;
   /** Changes held back while paused. */
   let heldBack = 0;
+  /** Whether a live change was queued, in flight, or received while paused. */
+  let liveDirty = false;
+  /** Permission-to-commit token for live work; incremented on pause and disposal. */
+  let liveEpoch = 0;
+  /** Active AbortController for an in-flight live read, so Pause cancels only live work.
+   * @type {AbortController | null} */
+  let liveLoading = null;
+  /** Active AbortController for an in-flight non-live rows read, so live work defers to it.
+   * @type {AbortController | null} */
+  let userLoading = null;
   /** @type {ReturnType<typeof setTimeout> | 0} */
   let liveTimer = 0;
   let refreshing = false;
@@ -363,8 +374,7 @@ export function mountTable(container, ctx, host = {}) {
   let liveCost = 0;
   /** A change arrived while the page was hidden: one refresh when it is shown. */
   let hiddenHeld = false;
-  /** What the live region last said of the offer and of a failed refresh, so neither repeats. */
-  let offerAnnounced = false;
+  /** Whether a failed refresh has been announced, so it does not repeat. */
   let failureAnnounced = false;
   /** A notice that the file's watch was refused, so the table does not follow it. @type {HTMLElement | null} */
   let watchNotice = null;
@@ -403,17 +413,15 @@ export function mountTable(container, ctx, host = {}) {
   // its own, since the toolbar is hidden while a record shows.
   const livePill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
   const recordPill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
-  // New rows that would land above the reader's place, offered rather than drawn.
-  const offer = el("button", { type: "button", class: "btn table-offer", hidden: "" });
   // After the fit note, and before Columns, which its own margin holds at the toolbar's
-  // end, so neither moves as these come and go; once shown, each keeps its slot while
-  // hidden (styles.css).
+  // end, so neither moves as the Live pill comes and goes; once shown, it keeps its slot
+  // while hidden (styles.css).
   if (ctx.catalogAddress) {
     toolbar.append(
       parentLink("table-catalog-link", sdk.navigation.href(ctx.catalogAddress), "Tables"),
     );
   }
-  toolbar.append(search, chips, status, fitNote, offer, livePill, columnsButton);
+  toolbar.append(search, chips, status, fitNote, livePill, columnsButton);
   const notes = el("div", { class: "table-notes" });
   /** On paper only: which rows a windowed table printed, when rows past them were not read. */
   const printNote = el("p", { class: "table-print-note" });
@@ -574,11 +582,14 @@ export function mountTable(container, ctx, host = {}) {
     return sdk.fetchPluginData("table", route, { ...scope, ...params }, { signal });
   }
 
-  async function loadSchema() {
+  /**
+   * @param {{signal?: AbortSignal, canCommit?: () => boolean}} [how]
+   */
+  async function loadSchema(how = {}) {
     const schema = /** @type {{table?: unknown, generation?: string, fields: TableField[]}} */ (
-      /** @type {unknown} */ (await ask("schema", {}, abort.signal))
+      /** @type {unknown} */ (await ask("schema", {}, how.signal ?? abort.signal))
     );
-    if (disposed) {
+    if (disposed || (how.canCommit && !how.canCommit())) {
       return;
     }
     schemaGeneration = schema.generation ?? null;
@@ -611,18 +622,23 @@ export function mountTable(container, ctx, host = {}) {
    * reads as far as that place, so its row and scroll are held to return to.
    *
    * A live refresh (*live*, liveRefresh) is a refresh that merges the new answer with
-   * the rows held (table-model.js's liveMerge): rows that would land above the reader's
-   * place are offered rather than drawn unless *accept*, what changed or arrived flashes,
-   * an answer whose rows are the same draws nothing, and a failure is the caller's, after
-   * the schema is read again in case the question moved.
+   * the rows held (table-model.js's liveMerge): every new and changed row is drawn
+   * automatically and flashes, `anchoredScrollTop` keeps the reader's visible row
+   * stationary when rows arrive above it, an answer whose rows are the same draws nothing,
+   * and a failure is the caller's, after the schema is read again in case the question moved.
    *
-   * @param {{keep?: boolean, live?: {accept: boolean}}} [how]
+   * @param {{keep?: boolean, live?: boolean, canCommit?: () => boolean, rechecked?: boolean}} [how]
    */
   async function loadRows(how = {}) {
     const seq = ++loadSeq;
     loading?.abort();
     const controller = new AbortController();
     loading = controller;
+    if (how.live) {
+      liveLoading = controller;
+    } else {
+      userLoading = controller;
+    }
     moreFailed = false;
     const question = state;
     const refresh = Boolean(how.keep) && page !== null && sameRows(answered, question);
@@ -658,20 +674,28 @@ export function mountTable(container, ctx, host = {}) {
         paused = next.reason === "budget" && next.rows.length === 0;
         held = joinPage(held, next);
       }
-      if (seq !== loadSeq || disposed) {
+      if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
         return;
       }
-      if (how.live && refresh && held.columns.join("\n") !== columns.join("\n")) {
+      if (how.live && !how.rechecked && refresh && held.columns.join("\n") !== columns.join("\n")) {
         // The columns moved: the schema again, and the question with it if one it names
         // is gone.
-        if (await questionMoved(seq)) {
+        if (await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit })) {
+          return;
+        }
+        if (how.canCommit && !how.canCommit()) {
           return;
         }
       }
       scanPaused = paused;
       const kept = refresh ? keptPlace() : null;
+      if (how.live && kept) {
+        liveNotice = null;
+        failureAnnounced = false;
+        kept.live = true;
+      }
       if (how.live && kept && rows.length > 0 && held.rows.length > 0) {
-        const merged = liveDrawn(held, kept, how.live.accept);
+        const merged = liveDrawn(held, kept);
         if (merged === null) {
           rows = held.rows;
           page = held;
@@ -687,14 +711,24 @@ export function mountTable(container, ctx, host = {}) {
       drawTable(kept);
       watchFile();
     } catch (error) {
-      if (seq === loadSeq && !disposed && !isAbort(error)) {
+      if (seq === loadSeq && !disposed && !isAbort(error) && (!how.canCommit || how.canCommit())) {
         if (!how.live) {
           failed(error);
-        } else if (!(await questionMoved(seq))) {
+        } else if (
+          how.rechecked ||
+          !(await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit }))
+        ) {
           throw error;
         }
       }
     } finally {
+      if (liveLoading === controller) {
+        liveLoading = null;
+      }
+      if (userLoading === controller) {
+        userLoading = null;
+        drainRefreshAgain();
+      }
       if (seq === loadSeq) {
         root.removeAttribute("aria-busy");
       }
@@ -757,9 +791,9 @@ export function mountTable(container, ctx, host = {}) {
   // The view watches its file through the page's event stream (metabrowser.watchFile).
   // A change, gathered for LIVE_COALESCE_MS and spaced by LIVE_COST_SPACING, asks the
   // question again as refresh() does (loadRows with keep), reading as far as the reader
-  // has reached, and table-model.js's liveMerge says what changed: the rows under the
-  // reader stay where they were, rows that would land above them are offered, and the
-  // focus and the selection follow their rows by key. A read that fails keeps the rows on
+  // has reached, and table-model.js's liveMerge merges every new and changed row directly:
+  // rows arriving above the viewport compensate `scrollTop` via `anchoredScrollTop`, and
+  // the focus and selection follow their rows by key. A read that fails keeps the rows on
   // screen and says so. Nothing is read while the page is hidden.
 
   function watchFile() {
@@ -798,6 +832,7 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     if (paused) {
+      liveDirty = true;
       heldBack += 1;
       drawPill();
       return;
@@ -818,9 +853,13 @@ export function mountTable(container, ctx, host = {}) {
       hiddenHeld = true;
       return;
     }
+    const epoch = liveEpoch;
     liveTimer = win.setTimeout(
       () => {
         liveTimer = 0;
+        if (disposed || paused || epoch !== liveEpoch) {
+          return;
+        }
         if (pageHidden()) {
           hiddenHeld = true;
         } else {
@@ -835,7 +874,11 @@ export function mountTable(container, ctx, host = {}) {
   function onVisibility() {
     if (!pageHidden() && hiddenHeld) {
       hiddenHeld = false;
-      scheduleLive();
+      if (paused) {
+        liveDirty = true;
+      } else {
+        scheduleLive();
+      }
     }
   }
 
@@ -859,10 +902,29 @@ export function mountTable(container, ctx, host = {}) {
 
   function togglePaused() {
     paused = !paused;
-    const held = heldBack;
-    if (!paused) {
+    if (paused) {
+      liveEpoch += 1;
+      const hadQueued = liveTimer !== 0;
+      if (liveTimer) {
+        win.clearTimeout(liveTimer);
+        liveTimer = 0;
+      }
+      const hadWork = hadQueued || refreshing || refreshAgain || hiddenHeld;
+      refreshAgain = false;
+      hiddenHeld = false;
+      if (liveLoading !== null) {
+        liveLoading.abort();
+        liveLoading = null;
+      }
+      if (hadWork) {
+        liveDirty = true;
+        heldBack = Math.max(heldBack, 1);
+      }
+    } else {
+      const shouldRefresh = liveDirty || heldBack > 0;
+      liveDirty = false;
       heldBack = 0;
-      if (held) {
+      if (shouldRefresh) {
         scheduleLive();
       }
     }
@@ -870,71 +932,86 @@ export function mountTable(container, ctx, host = {}) {
     live.textContent = paused ? "Paused" : "Live";
   }
 
-  /**
-   * Ask the question again, as refresh() does, and draw what changed. With *accept*, new
-   * rows above the reader's place are drawn too, and the view goes to the first of them.
-   *
-   * @param {boolean} [accept]
-   */
-  async function liveRefresh(accept = false) {
-    if (disposed || !page) {
+  /** Reschedule a deferred live refresh once in-flight live or user work settles. */
+  function drainRefreshAgain() {
+    if (
+      !refreshAgain ||
+      refreshing ||
+      userLoading !== null ||
+      recordPane.getAttribute("aria-busy") === "true" ||
+      disposed
+    ) {
       return;
     }
-    if (refreshing) {
+    refreshAgain = false;
+    if (paused) {
+      liveDirty = true;
+    } else {
+      scheduleLive();
+    }
+  }
+
+  /**
+   * Ask the question again, as refresh() does, and draw what changed automatically.
+   */
+  async function liveRefresh() {
+    if (disposed || paused || !page) {
+      return;
+    }
+    if (refreshing || userLoading !== null) {
       refreshAgain = true;
       return;
     }
     refreshing = true;
+    const epoch = liveEpoch;
+    const canCommit = () => !disposed && !paused && epoch === liveEpoch;
     const began = now();
     try {
       if (state.record && !recordPane.hidden) {
-        void showRecord(state.record, true);
+        if (recordPane.getAttribute("aria-busy") === "true") {
+          refreshAgain = true;
+        } else {
+          void showRecord(state.record, true, false, canCommit);
+        }
       }
-      await loadRows({ keep: true, live: { accept } });
+      await loadRows({ keep: true, live: true, canCommit });
     } catch (error) {
-      if (!disposed && !isAbort(error)) {
+      if (canCommit() && !isAbort(error)) {
         liveFailed(error);
       }
     } finally {
       refreshing = false;
       liveCost = now() - began;
-      if (refreshAgain) {
-        refreshAgain = false;
-        scheduleLive();
-      }
+      drainRefreshAgain();
     }
   }
 
   /**
    * Merge a live refresh's answer, *held*, into the rows drawn: the rows to draw, or null
-   * when they read the same and need no drawing. Rows that would land above the first
-   * row on screen are offered, and left out, unless *accept*; with *accept*, *kept* puts
-   * the view and the keyboard on the first row that arrived.
+   * when they read the same and need no drawing. Every new row is drawn automatically,
+   * while `kept.anchorKey` pins the first visible row so `anchoredScrollTop` prevents any
+   * viewport jump when rows insert above the reader's place.
    *
    * @param {TablePage} held
    * @param {ReturnType<typeof keptPlace>} kept
-   * @param {boolean} accept
    * @returns {TableRow[] | null}
    */
-  function liveDrawn(held, kept, accept) {
+  function liveDrawn(held, kept) {
     const atTop = scroller.scrollTop <= 0;
     const anchorAt = atTop ? -1 : rows.findIndex((row) => row.key === kept.anchorKey);
     const merged = liveMerge({
       before: rows,
       after: held.rows,
       anchor: anchorAt >= 0 ? anchorAt : null,
-      accept,
     });
     const same =
       held.columns.join("\n") === columns.join("\n") &&
       merged.changed.length === 0 &&
       merged.arrived.length === 0 &&
-      merged.offered === 0 &&
       merged.rows.length === rows.length &&
       merged.rows.every((row, index) => row.key === rows[index].key);
     liveNotice = null;
     failureAnnounced = false;
-    drawOffer(merged.offered);
     if (same) {
       // Nothing the grid shows changed (a touched file, or a change outside the
       // question): the rows, the selection, and any text selected in them stay drawn.
@@ -949,18 +1026,15 @@ export function mountTable(container, ctx, host = {}) {
       flashing = new Set();
     }, LIVE_FLASH_MS);
     kept.live = true;
-    const arrived = accept ? merged.arrived[0] : undefined;
-    if (arrived !== undefined) {
-      // The offer's button is gone: the keyboard goes to the first row it drew.
-      kept.header = null;
-      kept.focusKey = arrived;
-      kept.anchorKey = arrived;
-      kept.offset = 0;
-      kept.hadFocus = true;
-    } else if (atTop) {
+    if (atTop) {
       // At the top nothing is above the reader: rows that arrived first are in view.
       kept.anchorKey = null;
       kept.top = 0;
+    } else if (merged.anchorKey !== null) {
+      if (merged.anchorKey !== kept.anchorKey) {
+        kept.offset = 0;
+      }
+      kept.anchorKey = merged.anchorKey;
     }
     return merged.rows;
   }
@@ -970,33 +1044,18 @@ export function mountTable(container, ctx, host = {}) {
    * it named is gone, in which case its rows are read afresh.
    *
    * @param {number} seq the load the refresh began in
+   * @param {{signal?: AbortSignal, canCommit?: () => boolean}} [how]
    */
-  async function questionMoved(seq) {
-    await loadSchema();
-    if (seq !== loadSeq || disposed) {
+  async function questionMoved(seq, how = {}) {
+    await loadSchema(how);
+    if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
       return true;
     }
     if (sameRows(answered, state)) {
       return false;
     }
-    await loadRows();
+    await loadRows(how.canCommit ? { live: true, canCommit: how.canCommit, rechecked: true } : {});
     return true;
-  }
-
-  /** @param {number} count */
-  function drawOffer(count) {
-    offer.hidden = count === 0;
-    // Hidden, it keeps its last words, so its slot keeps their width.
-    if (count) {
-      offer.textContent = `${formatCount(count)} new ${count === 1 ? "row" : "rows"}`;
-      offer.dataset.slot = "";
-      offer.dataset.tipText = "Rows that arrived above this place; press to show them";
-      // Said when the offer appears, not again as its count grows while rows arrive.
-      if (!offerAnnounced) {
-        live.textContent = offer.textContent;
-      }
-    }
-    offerAnnounced = count > 0;
   }
 
   /**
@@ -1092,7 +1151,7 @@ export function mountTable(container, ctx, host = {}) {
       rowHeightMeasured = false;
     }
     status.textContent = countText(page, isFiltered(state));
-    // A live refresh says only what it offers or what failed, each once.
+    // A live refresh announces only failures, once each.
     if (!kept?.live) {
       live.textContent = status.textContent;
     }
@@ -1125,7 +1184,12 @@ export function mountTable(container, ctx, host = {}) {
     if (kept) {
       const anchor = kept.anchorKey !== null ? (keyIndex().get(kept.anchorKey) ?? -1) : -1;
       refit(true);
-      scroller.scrollTop = anchor >= 0 ? anchor * rowHeight + kept.offset : kept.top;
+      scroller.scrollTop = sdk.anchoredScrollTop({
+        anchorIndex: anchor,
+        rowHeight,
+        offset: kept.offset,
+        fallbackTop: kept.top,
+      });
       if (windowed) {
         drawWindow(true);
       }
@@ -1867,22 +1931,23 @@ export function mountTable(container, ctx, host = {}) {
     return pill;
   }
 
+  /** The table filter-chip remove control glyph (matches KPress's `x` icon). */
+  const REMOVE_GLYPH = // Lucide `x`
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+
   /**
    * @param {string} name
    * @param {string} label
    * @param {TableState} without
    */
   function chip(name, label, without) {
-    const remove = el(
-      "a",
-      {
-        class: "table-chip-remove",
-        href: href(without),
-        "aria-label": `Remove the filter ${label}`,
-        "data-chip": name,
-      },
-      "×",
-    );
+    const remove = el("a", {
+      class: "table-chip-remove",
+      href: href(without),
+      "aria-label": `Remove the filter ${label}`,
+      "data-chip": name,
+    });
+    remove.innerHTML = REMOVE_GLYPH;
     return el(
       "span",
       { class: "table-chip" },
@@ -2506,8 +2571,9 @@ export function mountTable(container, ctx, host = {}) {
    * @param {string} key
    * @param {boolean} [again] a live refresh of the record on screen
    * @param {boolean} [metadataChanged] Refresh field descriptions and backlinks even when cells agree.
+   * @param {() => boolean} [canCommit] Permission check for live record updates.
    */
-  async function showRecord(key, again = false, metadataChanged = false) {
+  async function showRecord(key, again = false, metadataChanged = false, canCommit) {
     const seq = ++recordSeq;
     if (!again) {
       hideCard();
@@ -2527,11 +2593,14 @@ export function mountTable(container, ctx, host = {}) {
       const record = /** @type {RecordAnswer} */ (
         /** @type {unknown} */ (await ask("record", params, abort.signal))
       );
-      if (seq !== recordSeq || disposed) {
+      if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
         return;
       }
       if (fields.length === 0) {
         await schemaReady;
+        if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
+          return;
+        }
       }
       // A row named by position may be another row once its file changed: the server
       // says so for a key read under an older generation, and the view when a live
@@ -2558,7 +2627,7 @@ export function mountTable(container, ctx, host = {}) {
       }
       drawRecord(shownRecord.moved ? { ...record, generation_moved: true } : record, again);
     } catch (error) {
-      if (seq !== recordSeq || disposed || isAbort(error)) {
+      if (seq !== recordSeq || disposed || isAbort(error) || (canCommit && !canCommit())) {
         return;
       }
       releaseRecord();
@@ -2569,6 +2638,9 @@ export function mountTable(container, ctx, host = {}) {
     } finally {
       if (seq === recordSeq) {
         recordPane.removeAttribute("aria-busy");
+        if (!again) {
+          drainRefreshAgain();
+        }
       }
     }
   }
@@ -2836,6 +2908,7 @@ export function mountTable(container, ctx, host = {}) {
     releaseRecord();
     // The keyboard was in the record: it goes back to the row the record was opened from.
     const refocus = recordPane.contains(doc.activeElement);
+    recordPane.removeAttribute("aria-busy");
     recordPane.hidden = true;
     recordPane.replaceChildren();
     toolbar.hidden = false;
@@ -2845,6 +2918,7 @@ export function mountTable(container, ctx, host = {}) {
     if (refocus) {
       focusElement()?.focus({ preventScroll: true });
     }
+    drainRefreshAgain();
   }
 
   // ── Hover cards ──────────────────────────────────────────────
@@ -3187,10 +3261,6 @@ export function mountTable(container, ctx, host = {}) {
   win.addEventListener("afterprint", onAfterPrint);
   livePill.addEventListener("click", togglePaused);
   recordPill.addEventListener("click", togglePaused);
-  offer.addEventListener("click", () => {
-    drawOffer(0);
-    void liveRefresh(true);
-  });
   doc.addEventListener?.("visibilitychange", onVisibility);
   win.addEventListener("pagehide", onPageHide);
   win.addEventListener("visibilitychange", onVisibilityChange);
@@ -3256,6 +3326,9 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       disposed = true;
+      liveEpoch += 1;
+      liveLoading = null;
+      userLoading = null;
       abort.abort();
       loading?.abort();
       resize?.disconnect();

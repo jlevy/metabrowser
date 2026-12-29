@@ -55,7 +55,7 @@ import Testing
     @Test func argumentsServeTheRootWithoutOpeningABrowserAndEndWithTheApp() {
         let root = URL(filePath: "/tmp/My Notes", directoryHint: .isDirectory)
         #expect(CLIServeLaunch().arguments(serving: root)
-            == ["/tmp/My Notes/", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "8411"])
+            == ["serve", "/tmp/My Notes/", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "8411"])
         #expect(CLIServeLaunch().stdinLine == nil)
     }
 

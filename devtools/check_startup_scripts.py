@@ -40,19 +40,16 @@ started for local use sends a loopback browser its scripts uncompressed (H115,
 ``run.py record`` then reads the gate's number as this check does, from the scripts the
 page requested, and a test holds the two equal.
 
-**The shells it does not gate.** The budget is calibrated on a folder's page. Two other
-shells carry one startup script more, and the summary reports each beside the budget
-without failing on it: the page at a pull-request address (``pull-route.js``, rendered
-here from the same folder server, whose answer at such an address is the page that says
-it serves no GitHub repository) and a pinned revision's page (``git-path.js``, which the
-server names in ``PIN_STARTUP_SCRIPTS``; ``tests/test_serve_pin.py`` holds a real pin's
-shell to that list). The session runs on the pull-request shell too, so a
-script-initiated request there fails the check as well. A checkout whose ``origin`` is on
-github.com carries more in its HTML than a plain folder's, rather than as scripts it
-requests, so the gate's count never sees it. The summary reports how much more the
-application sends for that checkout's shell than for a plain folder's beside the budget
-too: the repository context, the Git tabs, and the larger bundle manifest they need, all
-of which a browser receives before it can paint.
+**The shells it does not gate.** The budget is calibrated on a folder's page. The
+summary reports extra scripts at a pull-request address (``pull-route.js``) and in a
+pinned revision (``git-path.js`` and the shared source route script). The server names
+the latter in ``PIN_STARTUP_SCRIPTS`` and ``SOURCE_ROUTE_STARTUP_SCRIPTS``, and
+``tests/test_serve_pin.py`` checks the contents of a real pin's shell. The session runs
+on the pull-request shell too, so a script-initiated request there fails the check as
+well. A checkout whose ``origin`` is on github.com carries more in its HTML than a plain
+folder: the repository context, the Git tabs, and the larger bundle manifest they need,
+all sent before the browser can paint. The summary reports the checkout's extra HTML
+and startup script cost together.
 
 **The limits** are read from the budget file. There is no second copy here to drift.
 
@@ -420,7 +417,10 @@ def main() -> int:
     # The other shells, beside the same budget: reported, not gated.
     pull_scripts = measure(pull_html)
     pin_scripts = scripts + measure_paths(
-        [STATIC_PREFIX + name for name in server.PIN_STARTUP_SCRIPTS]
+        [
+            STATIC_PREFIX + name
+            for name in (*server.PIN_STARTUP_SCRIPTS, *server.SOURCE_ROUTE_STARTUP_SCRIPTS)
+        ]
     )
     for label, others in (
         ("a pull-request address", pull_scripts),
@@ -436,13 +436,14 @@ def main() -> int:
             f"{sum(script.transfer_bytes for script in others):,} bytes "
             f"({beside_budget(others, limits)}; not gated)"
         )
-    # A github.com checkout's shell carries more in its HTML than a plain folder's.
+    # Include the checkout's extra HTML and its source routing script.
     github_html = render_shells(FOLDER_ADDRESS, github=True)[0]
-    growth = shell_growth_bytes(github_html, folder_html)
-    spare = limits.transfer_bytes - total - growth
+    html_growth = shell_growth_bytes(github_html, folder_html)
+    checkout_total = sum(script.transfer_bytes for script in measure(github_html)) + html_growth
+    spare = limits.transfer_bytes - checkout_total
     print(
-        f"  a github.com checkout's shell is {growth:,} bytes larger as sent: "
-        f"{total + growth:,} bytes "
+        f"  a github.com checkout's shell is {checkout_total - total:,} bytes larger as sent: "
+        f"{checkout_total:,} bytes "
         f"({f'{spare:,} bytes under' if spare >= 0 else f'{-spare:,} bytes over'}; not gated)"
     )
     if not found:

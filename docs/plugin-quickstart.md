@@ -16,7 +16,7 @@ Markdown plugin.
 
 ```shell
 mkdir -p plugins/hello notes
-sdk_version=$(metab --plugin markdown --json | jq -er '.plugin.sdk_version')
+sdk_version=$(metab plugins show markdown --json | jq -er '.plugin.sdk_version')
 cat > plugins/hello/manifest.toml <<EOF
 [plugin]
 name = "hello"
@@ -62,11 +62,11 @@ cat > notes/greeting.md <<'EOF'
 hello: Ada
 ---
 EOF
-metab notes --plugins-dir plugins --show greeting.md
+metab show greeting.md -C notes --plugins-dir plugins
 ```
 
 The report names the kind `hello-document` and the default view `card`. Open the same
-file with `metab notes/greeting.md --plugins-dir plugins` to see “Hello, Ada!”
+file with `metab serve notes/greeting.md --plugins-dir plugins` to see “Hello, Ada!”
 in the **Hello** tab.
 
 Plugin discovery happens at startup, so restart the server after changing a manifest or

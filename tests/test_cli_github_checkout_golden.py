@@ -126,13 +126,13 @@ class _Session:
         return result
 
     def get(self, root: Path | str, route: str) -> Invocation:
-        return self.run(str(root), "--api", route)
+        return self.run("api", route, "-C", str(root))
 
     def post(self, root: Path | str, route: str, body: dict[str, Any]) -> Invocation:
         path = self.tmp_path / "request.json"
         text = json.dumps(body)
         path.write_text(text + "\n", encoding="utf-8")
-        return self.run(str(root), "--api", route, "--data", str(path), body=[text])
+        return self.run("api", route, "-C", str(root), "--data", str(path), body=[text])
 
 
 def _after(result: Invocation) -> dict[str, Any]:
@@ -193,9 +193,9 @@ def test_golden_a_checkouts_pull_requests(
     assert after["state"] == "current" and after["comparison_route"] is None
     assert after["record"]["comparison"] is None
     assert after["record"]["unavailable"] == {"comparison": "no_store"}
-    shown = session.run(str(checkout), "--show", "/pull/10")
+    shown = session.run("show", "/pull/10", "-C", str(checkout))
     assert shown.exit_code == 0, shown.stderr
-    assert session.run(str(checkout), "--show", "/pulls").exit_code == 0
+    assert session.run("show", "/pulls", "-C", str(checkout)).exit_code == 0
     body = session.get(checkout, f"{PULL}-markdown?number=10&part=body")
     assert body.exit_code == 0 and "html" in body.payload()
     files = session.post(checkout, "/api/plugin/github/pull-files-refresh", {"number": 7})

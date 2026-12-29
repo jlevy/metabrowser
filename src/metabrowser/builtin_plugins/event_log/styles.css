@@ -3,11 +3,11 @@
 :root {
   --event-log-ok: var(--status-success-text);
   --event-log-failed: var(--status-error-text);
-  --event-log-unfinished: var(--status-warning-text);
+  --event-log-unfinished: var(--muted);
   --event-log-quiet: var(--muted);
   --event-log-bar: var(--status-info);
   --event-log-bar-failed: var(--status-error);
-  --event-log-bar-unfinished: var(--status-warning);
+  --event-log-bar-unfinished: var(--status-running);
   --event-log-bar-quiet: var(--muted);
   --event-log-indent: 20px;
   --event-log-bar-height: 8px;
@@ -21,19 +21,28 @@
 }
 
 .event-log-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 8px 16px;
   padding: 12px var(--content-padding-x);
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-document);
 }
 
+/* Fixed 4-column summary strip for the compact Cloud Status popover so live ticks
+   and tab switches never shift widths, wrap/unwrap, or pop columns in and out. */
+.event-log-summary-compact {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 8px 12px;
+}
+
 .event-log-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .event-log-stat-label {
@@ -42,13 +51,32 @@
   text-transform: var(--label-text-transform);
   letter-spacing: var(--label-letter-spacing);
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .event-log-stat-value {
   font-size: var(--body-font-size);
   font-weight: var(--weight-bold);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+
+.event-log-stat-value[data-zero="true"] {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+
+.event-log-stat-value[data-zero="false"] {
+  color: var(--text);
+}
+
+/* Traffic category chips (`.chip.event-log-traffic-chip*`) are styled once in the shell
+   stylesheet (`src/metabrowser/static/styles.css`) so the popover top chooser and the
+   Full Logs overlay share identical square swatches before this plugin lazy-loads. */
 
 .event-log-filters {
   display: flex;
@@ -100,6 +128,14 @@
   cursor: pointer;
 }
 
+/* Give compact Cloud Status popover rows clean vertical breathing room so row divider
+   lines never touch colored `.event-log-kind` chips, while wide full-page Event Log
+   rows remain pinned to `--ui-row-height`. Zero-specificity `:where(...)` keeps the
+   narrow `@container (max-width: 560px)` `6px 4px` padding active inside the popover. */
+:where(.network-status-event-log) .event-log-row-head {
+  padding: 4px 4px;
+}
+
 .event-log-row-head:hover {
   background: var(--hover-bg);
 }
@@ -114,8 +150,30 @@
 }
 
 .event-log-kind {
+  justify-self: start;
   background: var(--hover-bg);
   color: var(--muted);
+}
+
+.event-log-kind[data-traffic="api"] {
+  background: var(--meter-api-bg);
+  color: var(--meter-api-text);
+}
+
+.event-log-kind[data-traffic="git_sync"] {
+  background: var(--meter-git-sync-bg);
+  color: var(--meter-git-sync-text);
+}
+
+.event-log-kind[data-traffic="local"] {
+  background: var(--meter-local-bg);
+  color: var(--meter-local-text);
+}
+
+.event-log-kind[data-traffic="link"] {
+  background: var(--hover-bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
 }
 
 .event-log-name {
@@ -123,6 +181,22 @@
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.event-log-name[data-prose="true"] {
+  font-family: var(--font-sans);
+  font-size: var(--body-font-size);
+  font-size-adjust: none;
+}
+
+.event-log-semantic {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -166,19 +240,31 @@
 
 .event-log-when,
 .event-log-dur {
-  color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   text-align: end;
   white-space: nowrap;
 }
 
-.event-log-dur {
-  color: var(--text);
+.event-log-when {
+  color: var(--muted);
 }
 
 .event-log-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: var(--weight-bold);
   white-space: nowrap;
+}
+
+.event-log-outcome-spinner {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-log-outcome-spinner {
+    animation: none;
+  }
 }
 
 .event-log-row[data-tone="ok"] .event-log-outcome {
@@ -191,6 +277,7 @@
 
 .event-log-row[data-tone="unfinished"] .event-log-outcome {
   color: var(--event-log-unfinished);
+  font-weight: var(--weight-normal);
 }
 
 .event-log-row[data-tone="quiet"] .event-log-outcome,
@@ -208,10 +295,10 @@
 }
 
 /* The way from a row seen out of its place to its place in the Timeline: a small button
-   beside the path, which wraps under it where the pane is narrow. */
+   beside the path, which wraps under it where the pane is narrow. Inherits `.btn`'s
+   `min-block-size` and vertical wrap padding so text never overflows the border. */
 .event-log-show {
-  min-height: 0;
-  padding: 0 8px;
+  padding-inline: 8px;
 }
 
 /* The row a person asked the Timeline to show: its tint is the selection's, held until
@@ -228,9 +315,27 @@
   padding: 4px 4px 12px 28px;
 }
 
+.event-log-detail-summary {
+  margin: 0 0 8px;
+  color: var(--text);
+}
+
+.event-log-detail-label {
+  margin: 8px 0 4px;
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  text-transform: var(--label-text-transform);
+  letter-spacing: var(--label-letter-spacing);
+  color: var(--muted);
+}
+
+.event-log-detail-label:first-child {
+  margin-top: 0;
+}
+
 .event-log-facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 2px 12px;
   margin: 0 0 8px;
 }
@@ -245,17 +350,39 @@
 
 .event-log-fact-value {
   font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
+  overflow-wrap: anywhere;
+}
+
+.event-log-fact-prose {
   overflow-wrap: anywhere;
 }
 
 .event-log-attrs {
   margin: 0;
   padding: 8px 12px;
-  overflow-x: auto;
+  max-height: 16rem;
+  overflow: auto;
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
+}
+
+.event-log-attrs:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.event-log-command-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.event-log-query-block {
+  white-space: pre;
 }
 
 .event-log-more {
@@ -264,6 +391,9 @@
   align-items: center;
   gap: var(--nav-metadata-gap);
   margin: 8px 0 8px calc(var(--event-log-depth, 0) * var(--event-log-indent));
+}
+.event-log-more-label {
+  text-box: var(--text-box-trim);
 }
 
 /* ── Distribution ───────────────────────────────────────────── */
@@ -284,6 +414,7 @@
   align-items: end;
   justify-items: center;
   gap: 4px;
+  min-width: 0;
 }
 
 .event-log-hist-column[data-empty="true"] {
@@ -300,11 +431,17 @@
 
 .event-log-hist-count {
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
 }
 
 .event-log-hist-label {
+  max-width: 100%;
   color: var(--muted);
   text-align: center;
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ── By kind ────────────────────────────────────────────────── */
@@ -318,10 +455,12 @@
 .event-log-more-names {
   margin: 4px 0;
   color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 .event-log-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 
@@ -329,6 +468,9 @@
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 th.event-log-cell {
@@ -336,9 +478,23 @@ th.event-log-cell {
   font-weight: var(--label-font-weight);
 }
 
+th.event-log-cell:nth-child(2),
+th.event-log-cell:nth-child(3) {
+  width: 5rem;
+}
+
+th.event-log-cell:nth-child(4),
+th.event-log-cell:nth-child(5),
+th.event-log-cell:nth-child(6),
+th.event-log-cell:nth-child(7) {
+  width: 5.5rem;
+}
+
 .event-log-cell-start {
   text-align: start;
   font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 .event-log-cell-end {
@@ -352,6 +508,9 @@ th.event-log-cell {
   margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 .event-log-cause-name {
@@ -368,17 +527,22 @@ th.event-log-cell {
 .event-log-examples {
   margin: 4px 0 0;
   padding-left: 20px;
+  font-variant-numeric: var(--tabular-numerals);
 }
 
 /* A narrow pane keeps what a row says and drops its bar and its offset, and sets the
-   kind and the ending on a second line under the name and its time. */
+   kind, human semantic summary, and ending on a second line under the CLI command and its
+   time. Fixed trailing column width prevents ticking durations or outcomes from shifting
+   sibling columns. */
 @container (max-width: 560px) {
   .event-log-row-head {
-    grid-template-columns: 16px minmax(0, 1fr) max-content;
+    grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr) 6.5rem;
     grid-template-areas:
-      "chevron name took"
-      ". kind outcome";
-    row-gap: 2px;
+      "chevron name name took"
+      ". kind summary outcome";
+    column-gap: 6px;
+    row-gap: 4px;
+    padding: 6px 4px;
   }
 
   .event-log-chevron {
@@ -391,6 +555,8 @@ th.event-log-cell {
 
   .event-log-dur {
     grid-area: took;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .event-log-kind {
@@ -398,13 +564,121 @@ th.event-log-cell {
     justify-self: start;
   }
 
+  .event-log-semantic {
+    display: block;
+    grid-area: summary;
+  }
+
   .event-log-outcome {
     grid-area: outcome;
+    justify-content: flex-end;
     text-align: end;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .event-log-bar,
   .event-log-when {
     display: none;
+  }
+
+  .event-log-cell {
+    padding: 4px;
+  }
+
+  /* Percentage column shares under table-layout: fixed keep Name readable (~160 px at
+     540 px desktop popover width so short routes like "GET /api/tree" fit cleanly) with
+     zero layout shift and zero horizontal overflow across compact widths. */
+  th.event-log-cell:nth-child(1) {
+    width: 32%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 10%;
+  }
+
+  th.event-log-cell:nth-child(4) {
+    width: 12%;
+  }
+
+  th.event-log-cell:nth-child(5) {
+    width: 11%;
+  }
+
+  th.event-log-cell:nth-child(6) {
+    width: 13%;
+  }
+
+  th.event-log-cell:nth-child(7) {
+    width: 12%;
+  }
+}
+
+/* Narrow popover widths (<= 420 px viewport): drop secondary percentile columns (95th,
+   Longest) so Name and primary metrics never collapse or overflow. */
+@container (max-width: 400px) {
+  .event-log-cell {
+    padding: 4px 3px;
+  }
+
+  .event-log-table th.event-log-cell:nth-child(5),
+  .event-log-table td.event-log-cell:nth-child(5),
+  .event-log-table th.event-log-cell:nth-child(6),
+  .event-log-table td.event-log-cell:nth-child(6) {
+    display: none;
+  }
+
+  th.event-log-cell:nth-child(1) {
+    width: 38%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 15%;
+  }
+
+  th.event-log-cell:nth-child(4),
+  th.event-log-cell:nth-child(7) {
+    width: 16%;
+  }
+}
+
+/* Very narrow viewports (<= 320 px): keep Name, Count, Failed, Median readable and
+   reflow the 4-cell compact summary strip to 2x2 so labels never clip. */
+@container (max-width: 340px) {
+  .event-log-summary-compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 310px) {
+  .event-log-row-head {
+    grid-template-columns: 16px minmax(0, 1fr) 6.5rem;
+    grid-template-areas:
+      "chevron name took"
+      ". kind outcome";
+  }
+
+  .event-log-semantic {
+    display: none;
+  }
+
+  .event-log-table th.event-log-cell:nth-child(7),
+  .event-log-table td.event-log-cell:nth-child(7) {
+    display: none;
+  }
+
+  th.event-log-cell:nth-child(1) {
+    width: 46%;
+  }
+
+  th.event-log-cell:nth-child(2),
+  th.event-log-cell:nth-child(3) {
+    width: 17%;
+  }
+
+  th.event-log-cell:nth-child(4) {
+    width: 20%;
   }
 }

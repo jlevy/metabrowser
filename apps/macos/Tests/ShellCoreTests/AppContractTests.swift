@@ -144,11 +144,14 @@ nonisolated enum ContractGolden {
         "recent-clear",
         "identity/folder", "identity/under-home", "identity/checkout", "identity/mirror",
         "source-status/folder", "source-status/mirror", "source-link/repository", "source-link/elsewhere",
-        "present-dry-run/repository", "present-dry-run/pull-request", "present-dry-run/commit",
-        "present-dry-run/tree", "present-dry-run/file", "present-dry-run/refused",
-        "cache-sources/none", "cache-sources/held", "cache-sources/first-page", "cache-sources/next-page",
+        "source-connectivity/hint",
+        "present-dry-run/repository", "present-dry-run/pull-request", "present-dry-run/issue",
+        "present-dry-run/commit", "present-dry-run/tree", "present-dry-run/file",
+        "present-dry-run/refused",
+        "cache-sources/none", "cache-sources/held", "cache-sources/batch",
+        "cache-sources-future-format",
         "event-log/found", "event-log/empty",
-        "doctor/clean", "doctor/as-the-app", "acquire/in-terminal",
+        "doctor/clean", "doctor/offline", "doctor/as-the-app", "acquire/in-terminal",
     ]
 
     @Test func everyScenarioOfTheGoldenIsReadHere() {
@@ -179,7 +182,7 @@ nonisolated enum ContractGolden {
         let plain = try block("version")
         let unknown = try block("unknown-option")
         #expect(probe.words == RuntimeDiscovery.probeArguments)
-        #expect(probe.words == MetabRequirement.requiredFlags + ["--version"])
+        #expect(MetabRequirement.requiredFlags.allSatisfy { probe.words.contains($0) })
         #expect(RuntimeDiscovery.parseVersion(probe.stdout) == MetabRequirement.minimum)
 
         let ran = Recorder<[String]>()
@@ -258,11 +261,12 @@ nonisolated enum ContractGolden {
         let origin = try #require(URL(string: "http://127.0.0.1:\(LaunchLane.repositories.basePort)"))
         // The golden's repository is a file:// origin; the app's is a GitHub URL, which it
         // passes whole. Everything after the root is the same.
-        #expect(launch.arguments(serving: demo).first == demo.absoluteString)
+        #expect(Array(launch.arguments(serving: demo).prefix(2)) == ["serve", demo.absoluteString])
         for scenario in ["serve/repository-cloned", "serve/repository-cached"] {
             let block = try block(scenario)
-            #expect(Array(block.words.dropFirst()) == Array(launch.arguments(serving: demo).dropFirst()))
-            #expect(block.words.first?.contains("://") == true)
+            #expect(block.words.first == "serve")
+            #expect(Array(block.words.dropFirst(2)) == Array(launch.arguments(serving: demo).dropFirst(2)))
+            #expect(block.words.dropFirst().first?.contains("://") == true)
             #expect(launch.endpoint(announcedBy: block.stdout[0])?.origin == origin)
         }
         // The app parses the start of each line and shows the rest as `metab` wrote it,
@@ -324,7 +328,7 @@ nonisolated enum ContractGolden {
         let folder = URL(filePath: ContractGolden.served, directoryHint: .isDirectory)
         #expect(opened.words == RecentTargets.addArguments(RecentTargets.target(folder)))
         let add = try block("recent-add/repository")
-        let target = try #require(add.words.first)
+        let target = try #require(add.words.last)
         #expect(add.words == RecentTargets.addArguments(target))
         #expect(try block("recent-add/checkout").words == RecentTargets.addArguments(ContractGolden.checkout))
         let forget = try block("recent-forget/folder")
@@ -338,7 +342,7 @@ nonisolated enum ContractGolden {
 
     private func identity(_ scenario: String) throws -> IdentityAnswer {
         let block = try block(scenario)
-        #expect(Array(block.words.dropFirst()) == ["--api", "/" + IdentityClient.path])
+        #expect(Array(block.words.prefix(2)) == ["api", "/" + IdentityClient.path])
         return IdentityClient.answer(status: try #require(block.httpStatus), body: block.json)
     }
 
@@ -370,18 +374,19 @@ nonisolated enum ContractGolden {
     @Test func aStatusSaysWhetherARefreshRuns() throws {
         for scenario in ["source-status/folder", "source-status/mirror"] {
             let block = try block(scenario)
-            #expect(Array(block.words.dropFirst()) == ["--api", "/" + SourceLink.statusRoute])
+            #expect(Array(block.words.prefix(2)) == ["api", "/" + SourceLink.statusRoute])
             let status = try #require(block.httpStatus)
             #expect(SourceLink.refreshing(status: status, body: block.json) == false)
         }
     }
 
     /// A link into the repository a mirror serves opens at the page the server names; one
-    /// into another repository is refused, which leaves the window where it was.
+    /// into another repository is refused, and a failed offline refresh reports
+    /// `selection_fetch_failed`, leaving the window where it was.
     @Test func aLinkOpensInTheMirrorOfItsRepository() throws {
         let opened = try block("source-link/repository")
-        #expect(Array(opened.words.dropFirst().prefix(2)) == ["--api", "/" + SourceLink.route])
-        #expect(opened.words.dropFirst(3).first == "--data")
+        #expect(Array(opened.words.prefix(2)) == ["api", "/" + SourceLink.route])
+        #expect(opened.words.contains("--data"))
         #expect(SourceLink.read(status: try #require(opened.httpStatus), body: opened.json)
             == .page(PageAddress(reference: "/view/")!))
         let refused = try block("source-link/elsewhere")
@@ -389,28 +394,45 @@ nonisolated enum ContractGolden {
             Issue.record("a link into another repository was not refused")
             return
         }
+        let fetchFailed = Data(#"{"href":null,"code":"selection_fetch_failed","outcome":"origin_unavailable"}"#.utf8)
+        #expect(SourceLink.read(status: 502, body: fetchFailed) == .fetchFailed(outcome: "origin_unavailable"))
+    }
+
+    @Test func connectivityHintPostsToRunningServer() throws {
+        let hint = try block("source-connectivity/hint")
+        #expect(hint.exit == 0)
+        #expect(Array(hint.words.prefix(2)) == ["api", "/" + ConnectivityClient.route])
+        #expect(hint.words.contains("--data"))
+        let origin = try #require(URL(string: "http://127.0.0.1:\(LaunchLane.folders.basePort)"))
+        let payload = ConnectivityHintPayload(hint: .online, constrained: false, reason: "wake")
+        let request = ConnectivityClient.request(baseURL: origin, payload: payload)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/" + ConnectivityClient.route)
+        #expect(String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            == #"{"constrained":false,"hint":"online","reason":"wake"}"#)
     }
 
     // MARK: - Links
 
     @Test func aLinkResolvesToEachKindTheAppKnows() throws {
-        let plans: [(String, PresentPlan.Kind, String)] = [
-            ("repository", .repository, "https://github.com/octo/demo"),
-            ("pull-request", .pullRequest, "https://github.com/octo/demo/pull/12/files"),
-            ("commit", .commit, "https://github.com/octo/demo/commit/523f476b"),
-            ("tree", .tree, "https://github.com/octo/demo/tree/main/docs"),
+        let plans: [(String, PresentPlan.Kind, Bool, String)] = [
+            ("repository", .folder, true, "https://github.com/octo/demo"),
+            ("pull-request", .pullRequest, false, "https://github.com/octo/demo/pull/12/files"),
+            ("issue", .issue, false, "https://github.com/octo/demo/issues/42"),
+            ("commit", .commit, false, "https://github.com/octo/demo/commit/523f476b"),
+            ("tree", .folder, false, "https://github.com/octo/demo/tree/main/docs"),
             // Sent with a token in its query, which the handoff drops.
-            ("file", .file, "https://github.com/octo/demo/blob/main/README.md"),
+            ("file", .file, false, "https://github.com/octo/demo/blob/main/README.md"),
         ]
         #expect(Set(plans.map(\.1)) == Set(PresentPlan.Kind.allCases))
-        for (name, kind, handoff) in plans {
+        for (name, kind, isRoot, handoff) in plans {
             let block = try block("present-dry-run/\(name)")
-            let sent = try #require(block.words.first)
+            let sent = try #require(block.words.dropFirst().first)
             let link = try #require(URL(string: sent))
             #expect(GitHubLink.accepts(link))
             #expect(block.words == PresentDryRun.arguments(for: link))
             let opened = try #require(URL(string: handoff))
-            #expect(PresentDryRun.answer(block.result) == .plan(PresentPlan(kind: kind, repository: demo, link: opened)))
+            #expect(PresentDryRun.answer(block.result) == .plan(PresentPlan(kind: kind, repository: demo, link: opened, isRoot: isRoot)))
         }
     }
 
@@ -424,35 +446,39 @@ nonisolated enum ContractGolden {
 
     // MARK: - The cache
 
-    @Test func theCacheIsAskedPageByPage() throws {
+    @Test func theCacheIsAskedByURL() throws {
         let folder = ContractGolden.sandbox + "/support"
-        // The golden's cache holds `demo`, under two addresses, and lists `alpha`, which
-        // it never published.
+        // The golden's cache holds `demo` (published), lists `alpha` (unattached), and
+        // lacks `absent`.
         let listedOnly = try #require(URL(string: "https://github.com/octo/alpha"))
+        let absent = try #require(URL(string: "https://github.com/octo/absent"))
         let none = try block("cache-sources/none")
-        #expect(none.words == RepositoryCache.arguments(folder: folder, after: nil))
-        #expect(RepositoryCache.read(none.result, looking: demo) == .end)
+        #expect(none.words == RepositoryCache.arguments(for: [demo], folder: folder))
+        #expect(RepositoryCache.read(none.result, looking: demo) == .notCached)
 
         let held = try block("cache-sources/held")
-        #expect(held.words == RepositoryCache.arguments(folder: folder, after: nil))
-        #expect(RepositoryCache.read(held.result, looking: demo) == .found)
-        // Listed, and not published: a link to it still asks before it clones.
-        #expect(RepositoryCache.read(held.result, looking: listedOnly) == .end)
+        #expect(held.words == RepositoryCache.arguments(for: [demo], folder: folder))
+        #expect(RepositoryCache.read(held.result, looking: demo) == .cached)
 
-        // The golden asks for a page shorter than the app's, to show a cursor.
-        func short(_ arguments: [String]) -> [String] {
-            arguments.map { $0.replacingOccurrences(of: "limit=\(RepositoryCache.pageLimit)", with: "limit=2") }
-        }
-        let first = try block("cache-sources/first-page")
-        #expect(first.words == short(RepositoryCache.arguments(folder: folder, after: nil)))
-        guard case .next(let cursor) = RepositoryCache.read(first.result, looking: demo) else {
-            Issue.record("a short page gave no cursor")
+        let batch = try block("cache-sources/batch")
+        let requested = [listedOnly, demo, absent]
+        #expect(batch.words == RepositoryCache.arguments(for: requested, folder: folder))
+        let answers = RepositoryCache.read(batch.result, looking: requested)
+        // Listed, and not published: a link to it still asks before it clones.
+        #expect(answers[listedOnly] == .notCached)
+        #expect(answers[demo] == .cached)
+        #expect(answers[absent] == .notCached)
+
+        let future = try block("cache-sources-future-format")
+        #expect(future.words == RepositoryCache.arguments(for: [demo], folder: folder))
+        #expect(future.exit == 1)
+        guard case .futureFormat(let found, let supported, let message) = RepositoryCache.read(future.result, looking: demo) else {
+            Issue.record("a future-format cache was not decoded as .futureFormat")
             return
         }
-        #expect(cursor == ContractGolden.opaque)
-        let next = try block("cache-sources/next-page")
-        #expect(next.words == short(RepositoryCache.arguments(folder: folder, after: cursor)))
-        #expect(RepositoryCache.read(next.result, looking: demo) == .found)
+        #expect(found != nil)
+        #expect(supported != nil)
+        #expect(!message.isEmpty)
     }
 
     // MARK: - The event log
@@ -497,6 +523,17 @@ nonisolated enum ContractGolden {
         #expect(report.rows.map(\.id) == ids)
         #expect(report.rows.allSatisfy { $0.state == .ok && $0.remedy == nil })
 
+        let offline = try block("doctor/offline")
+        #expect(offline.words == spec.arguments)
+        guard case .report(let offlineReport) = DoctorRun.answer(offline.result) else {
+            Issue.record("an offline report was not read")
+            return
+        }
+        #expect(offlineReport.ok && offlineReport.hasChecks)
+        #expect(offlineReport.rows.map(\.id) == ids)
+        #expect(offlineReport.rows.last?.state == .info)
+        #expect(offlineReport.attentionRows.isEmpty)
+
         let app = try block("doctor/as-the-app")
         #expect(app.words == spec.arguments)
         #expect(app.environment[DoctorRun.appVariable] == spec.environment[DoctorRun.appVariable])
@@ -526,6 +563,6 @@ nonisolated enum ContractGolden {
         #expect(acquire.stdout == [ContractGolden.shown])
         let failure = GitHubFailure(kind: .network, state: "timed_out", message: "", repository: demo)
         #expect(failure.steps.map(\.command)
-            == ["metab " + ([demo.absoluteString] + acquire.words.dropFirst()).joined(separator: " ")])
+            == ["metab " + (Array(acquire.words.prefix(1)) + [demo.absoluteString]).joined(separator: " ")])
     }
 }

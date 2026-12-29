@@ -44,9 +44,41 @@ cache while preserving exact graph continuity.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 from collections.abc import Mapping
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, TypedDict
+
+if TYPE_CHECKING:
+    from metabrowser.git.pulse import (
+        ContributorArea,
+        ContributorAxis,
+        ContributorSort,
+        ContributorWindow,
+        GitAuthorIdentityDisclosure,
+        GitContributorDetail,
+        GitContributorDetailResponse,
+        GitContributorRow,
+        GitContributorsResponse,
+        GitContributorsTotals,
+        GitPulseResponse,
+        PulseBranchSummary,
+        PulseCadence,
+        PulseCadenceBucket,
+        PulseCadenceUnit,
+        PulseChurn,
+        PulseChurnReason,
+        PulseChurnState,
+        PulseCommitSummary,
+        PulseContributorSummary,
+        PulseProgress,
+        PulseProgressState,
+        PulseScope,
+        PulseTimeframe,
+        PulseTotals,
+        PulseWindow,
+    )
 
 # A full Git object name: exactly 40 or 64 lowercase hex characters.
 #
@@ -58,6 +90,25 @@ from typing import Any, Literal, NotRequired, TypedDict
 # the full id, because every commit it renders came from
 # :class:`GitLogPage`.
 _FULL_REVISION_RE = re.compile(r"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_LOCAL_CONTRIBUTOR_ID_RE = re.compile(r"\Agit:[0-9a-f]{12}\Z")
+
+
+# The object format a store was made with. ``cat-file`` and ``diff`` answer under either;
+# what differs is the length of an object id, and the id of the empty tree.
+type ObjectFormat = Literal["sha1", "sha256"]
+OBJECT_FORMATS: Final[frozenset[str]] = frozenset({"sha1", "sha256"})
+
+
+def encode_git_path_wire(segments: tuple[bytes, ...]) -> str:
+    """Encode raw Git tree path segments into their lossless ``g1-...`` wire address.
+
+    Lives here (pure stdlib) so ``cli/selection_href.py`` and ``metab open --dry-run``
+    do not transitively import ``git/tree_source.py``, ``git/process.py``, or Starlette.
+    """
+    return "/".join(
+        f"g1-{base64.urlsafe_b64encode(segment).rstrip(b'=').decode('ascii')}"
+        for segment in segments
+    )
 
 
 def is_full_revision(value: str) -> bool:
@@ -67,6 +118,29 @@ def is_full_revision(value: str) -> bool:
     :func:`metabrowser.git.process.run_git`.
     """
     return bool(_FULL_REVISION_RE.match(value))
+
+
+def is_local_contributor_id(value: str) -> bool:
+    """Return True iff *value* is a canonical local-Git contributor ID ``git:<12-hex>``."""
+    return bool(_LOCAL_CONTRIBUTOR_ID_RE.match(value))
+
+
+def contributor_key(author_name: str, author_email: str) -> str:
+    """Normalized local-Git identity key: lowercased email, falling back to lowercased name."""
+    email = author_email.strip().lower()
+    if email:
+        return email
+    name = author_name.strip().lower()
+    if name:
+        return name
+    return "unknown"
+
+
+def contributor_id_for(author_name: str, author_email: str) -> str:
+    """Deterministic opaque local-Git contributor ID ``git:<12-hex>``."""
+    key = contributor_key(author_name, author_email)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return f"git:{digest}"
 
 
 class GitRef(TypedDict):
@@ -98,6 +172,10 @@ class GitAuthor(TypedDict):
 
     name: NotRequired[str]
     email: NotRequired[str]
+    # Opaque deterministic ``git:<12-hex>`` digest of normalized author email (or name when
+    # email is empty), matching :func:`contributor_id_for` so provider views can join
+    # canonical identities without hashing raw emails in the browser.
+    contributor_id: NotRequired[str]
 
 
 class GitCommit(TypedDict):
@@ -402,6 +480,13 @@ def validate_git_commit(commit: Mapping[str, Any], *, _where: str = "") -> None:
     author = commit["author"]
     assert isinstance(author, dict), f"commit.author not dict at {where!r}"
     assert isinstance(author.get("name", ""), str), f"commit.author.name not str at {where!r}"
+    if "contributor_id" in author:
+        assert isinstance(author["contributor_id"], str) and is_local_contributor_id(
+            author["contributor_id"]
+        ), (
+            f"commit.author.contributor_id not a local contributor id at {where!r}: "
+            f"{author['contributor_id']!r}"
+        )
 
     for key in ("authored_at", "committed_at"):
         assert isinstance(commit[key], (int, float)), (
@@ -613,24 +698,99 @@ def validate_git_change_size(size: Mapping[str, Any], *, _where: str = "") -> No
         ), f"unknown size with counts at {_where!r}"
 
 
+_PULSE_WIRE_EXPORTS: frozenset[str] = frozenset(
+    {
+        "ContributorArea",
+        "ContributorAxis",
+        "ContributorSort",
+        "ContributorWindow",
+        "GitAuthorIdentityDisclosure",
+        "GitContributorDetail",
+        "GitContributorDetailResponse",
+        "GitContributorRow",
+        "GitContributorsResponse",
+        "GitContributorsTotals",
+        "GitPulseResponse",
+        "OBJECT_FORMATS",
+        "ObjectFormat",
+        "PulseBranchSummary",
+        "PulseCadence",
+        "PulseCadenceBucket",
+        "PulseCadenceUnit",
+        "PulseChurn",
+        "PulseChurnReason",
+        "PulseChurnState",
+        "PulseCommitSummary",
+        "PulseContributorSummary",
+        "PulseProgress",
+        "PulseProgressState",
+        "PulseScope",
+        "PulseTimeframe",
+        "PulseTotals",
+        "PulseWindow",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily re-export Pydantic Pulse wire models without loading Pydantic on ``--present``."""
+    if name in _PULSE_WIRE_EXPORTS:
+        from metabrowser.git import pulse as git_pulse
+
+        return getattr(git_pulse, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
+    "ContributorArea",
+    "ContributorAxis",
+    "ContributorSort",
+    "ContributorWindow",
     "GitAuthor",
+    "GitAuthorIdentityDisclosure",
     "GitChangeSize",
     "GitChangeSizeReason",
     "GitCommit",
     "GitCommitDetail",
     "GitCommitSize",
     "GitCommitStats",
+    "GitContributorDetail",
+    "GitContributorDetailResponse",
+    "GitContributorRow",
+    "GitContributorsResponse",
+    "GitContributorsTotals",
     "GitFileChange",
     "GitGraphCheckpoint",
     "GitGraphLane",
     "GitHead",
     "GitHistorySummary",
     "GitLogPage",
+    "GitPulseResponse",
     "GitRefList",
     "GitRef",
     "GitRepoInfo",
+    "OBJECT_FORMATS",
+    "ObjectFormat",
+    "PulseBranchSummary",
+    "PulseCadence",
+    "PulseCadenceBucket",
+    "PulseCadenceUnit",
+    "PulseChurn",
+    "PulseChurnReason",
+    "PulseChurnState",
+    "PulseCommitSummary",
+    "PulseContributorSummary",
+    "PulseProgress",
+    "PulseProgressState",
+    "PulseScope",
+    "PulseTimeframe",
+    "PulseTotals",
+    "PulseWindow",
+    "contributor_id_for",
+    "contributor_key",
+    "encode_git_path_wire",
     "is_full_revision",
+    "is_local_contributor_id",
     "validate_git_change_size",
     "validate_git_commit",
     "validate_git_commit_detail",

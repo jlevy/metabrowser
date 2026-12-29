@@ -27,6 +27,7 @@ catalog as it is.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -37,6 +38,8 @@ from typing import Any, Final
 from metabrowser.builtin_plugins.github.pull_catalog import HeadPull, catalog_heads
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.cache.providers import RefPull
+
+log = logging.getLogger(__name__)
 
 # Revisions kept: the repositories one server shows in turn. A server serves one root, and
 # tests serve several.
@@ -220,10 +223,15 @@ async def served_ref_pulls(app: Any) -> GithubRefPulls | None:
         catalog_job_key,
         served_repository,
     )
+    from metabrowser.cache.layout import FutureLayoutFormatError
     from metabrowser.mirror_refresh import refresh_coordinator
 
-    await ensure_resolved(app)
-    repository = served_repository(app)
+    try:
+        await ensure_resolved(app)
+        repository = served_repository(app)
+    except FutureLayoutFormatError as exc:
+        log.warning("PR ref badges unavailable because the cache uses a newer format: %s", exc)
+        return None
     if repository is None:
         return None
     coordinator = refresh_coordinator(app)

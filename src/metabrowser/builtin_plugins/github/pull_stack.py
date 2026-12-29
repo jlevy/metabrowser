@@ -79,8 +79,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
-import stat
 import threading
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Sequence
@@ -93,10 +91,15 @@ from weakref import WeakKeyDictionary
 from metabrowser.builtin_plugins.diff.comparison_cache import ResolvedManifest
 from metabrowser.builtin_plugins.diff.sidekick import comparison_cache_key, listed_totals
 from metabrowser.builtin_plugins.github.pull_record import PullLabel, PullRecord
-from metabrowser.builtin_plugins.github.pull_stacks import NativeStack, StackCache, read_stacks
+from metabrowser.builtin_plugins.github.pull_stacks import (
+    NativeStack,
+    StackCache,
+    read_stacks,
+    read_stacks_stamp,
+)
 from metabrowser.builtin_plugins.github.served_pull import ATTENDED_PROBE_S
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import source_stacks
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.diff.adapters.git import GitDiffSource
 from metabrowser.git.process import (
     GitCommandError,
@@ -390,14 +393,20 @@ def _record_labels(
     a row, each with the record's colour and description where the record knows that name."""
 
     known = {label.name: label for label in labels}
-    names = row.labels if row is not None else tuple(known)
-    return tuple(
-        StackLabelWire(
-            name=name,
-            color=known[name].color if name in known else None,
-            description=known[name].description if name in known else None,
+    if row is not None:
+        return tuple(
+            StackLabelWire(
+                name=label.name,
+                color=known[label.name].color if label.name in known else label.color,
+                description=(
+                    known[label.name].description if label.name in known else label.description
+                ),
+            )
+            for label in row.labels
         )
-        for name in names
+    return tuple(
+        StackLabelWire(name=label.name, color=label.color, description=label.description)
+        for label in labels
     )
 
 
@@ -420,7 +429,8 @@ def _details(record: PullRecord | None, row: PullListRow | None) -> _Details:
             created_at=row.created_at,
             updated_at=row.updated_at,
             labels=tuple(
-                StackLabelWire(name=name, color=None, description=None) for name in row.labels
+                StackLabelWire(name=label.name, color=label.color, description=label.description)
+                for label in row.labels
             ),
         )
     return _Details()
@@ -454,24 +464,23 @@ class StackRead:
     fetching: frozenset[int] = frozenset()
 
 
-_SNAPSHOTS: OrderedDict[tuple[str, str, tuple[int, int, int]], StackCache | None] = OrderedDict()
+_SNAPSHOTS: OrderedDict[tuple[str, str, BlobStamp], StackCache | None] = OrderedDict()
 _SNAPSHOTS_LOCK: Final = threading.Lock()
 
 
-def _snapshot(repository: ListedRepository) -> StackCache | None:
-    """The stack snapshot, parsed once for each version of its file. Blocking and bounded."""
+def _clear_snapshots_for_source(home: str, slug: str) -> None:
+    with _SNAPSHOTS_LOCK:
+        for key in [k for k in _SNAPSHOTS if k[0] == home and k[1] == slug]:
+            _SNAPSHOTS.pop(key, None)
 
-    try:
-        status = os.lstat(repository.home / source_stacks(repository.slug))
-    except OSError:
+
+def _snapshot(repository: ListedRepository) -> StackCache | None:
+    """The stack snapshot, parsed once for each ``blob_meta`` stamp. Blocking and bounded."""
+
+    stamp = read_stacks_stamp(repository)
+    if stamp is None:
         return None
-    if not stat.S_ISREG(status.st_mode):
-        return None
-    key = (
-        str(repository.home),
-        repository.slug,
-        (status.st_ino, status.st_mtime_ns, status.st_size),
-    )
+    key = (str(repository.home), repository.slug, stamp)
     with _SNAPSHOTS_LOCK:
         if key in _SNAPSHOTS:
             _SNAPSHOTS.move_to_end(key)

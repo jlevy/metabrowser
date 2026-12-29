@@ -164,7 +164,15 @@ def _serve(root: Path, env: dict[str, str], log: Path) -> subprocess.Popen[str]:
     with log.open("w", encoding="utf-8") as output:
         # --exit-on-eof: closing stdin stops the server however this test ends.
         return subprocess.Popen(
-            [str(_METAB), str(root), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            [
+                str(_METAB),
+                "serve",
+                str(root),
+                "--no-open",
+                "--port",
+                str(_free_port()),
+                "--exit-on-eof",
+            ],
             stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.STDOUT,

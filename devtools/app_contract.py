@@ -321,7 +321,7 @@ def _surface(kind: str, table: dict[str, object]) -> Surface:
         return Surface(
             id=identifier,
             kind=kind,
-            argv=("{root}", "--api", route, *(("--data", data) if data else ())),
+            argv=("api", route, "--root", "{root}", *(("--data", data) if data else ())),
             source=_text(table, "source", where),
             json=json_paths,
             values=values,

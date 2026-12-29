@@ -9,16 +9,18 @@ point and prints the argument vector, which names the staging path (mb-sumg).
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser.cache import acquire as acquire_module
 from metabrowser.cache.atomic import RecordError
 from metabrowser.cache.paths import SOURCES, STAGING
 from metabrowser.cli import git_pin_cli
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.errors import CLIError
 from metabrowser.git.process import (
     GitError,
@@ -38,16 +40,17 @@ pytestmark = [
 ]
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 README_WIRE = GitPath.from_segments(b"README").to_wire()
 
-MODES: dict[str, list[str]] = {
-    "no-serve": ["--no-serve"],
-    "cache-api": ["--api", "/api/cache/sources"],
-    "pin-show": ["--show", "README"],
-    "pin-api": ["--api", f"/api/file?path={README_WIRE}"],
-    "pin-check-api": ["--check-api"],
-    "pin-serve": ["--no-open"],
+MODES: dict[str, Callable[[str], list[str]]] = {
+    "no-serve": lambda url: ["fetch", url],
+    "cache-api": lambda url: ["api", "/api/cache/sources", "-C", url],
+    "pin-show": lambda url: ["show", "README", "-C", url],
+    "pin-api": lambda url: ["api", f"/api/file?path={README_WIRE}", "-C", url],
+    "pin-check-api": lambda url: ["check", url],
+    "pin-serve": lambda url: ["serve", url, "--no-open"],
 }
 PIN_MODES = ("pin-show", "pin-api", "pin-check-api", "pin-serve")
 
@@ -101,7 +104,7 @@ def test_git_failures_during_acquisition_are_the_same_cli_error_in_every_mode(
             )
 
         monkeypatch.setattr(acquire_module, "_run", fail_init)
-        result = runner.invoke(_app, [url, *MODES[mode]])
+        result = runner.invoke(_cli, MODES[mode](url))
         assert isinstance(result.exception, CLIError), (mode, kind, result.exception)
         assert isinstance(result.exception.__cause__, GitError)
         message = str(result.exception)
@@ -142,7 +145,8 @@ def test_every_mode_reports_one_message_per_failure_kind(
 
     monkeypatch.setattr(acquire_module, "_run", time_out_init)
     messages = {
-        mode: str(runner.invoke(_app, [url, *args]).exception) for mode, args in MODES.items()
+        mode: str(runner.invoke(_cli, build_args(url)).exception)
+        for mode, build_args in MODES.items()
     }
     assert len(set(messages.values())) == 1, messages
 
@@ -162,7 +166,7 @@ def test_below_floor_git_is_refused_in_every_mode_without_writing_the_home(
 
     monkeypatch.setattr("metabrowser.cache.acquire.require_acquisition_git", refuse)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, *MODES[mode]])
+    result = runner.invoke(_cli, MODES[mode](url))
     assert isinstance(result.exception, CLIError), (mode, result.exception)
     assert isinstance(result.exception.__cause__, UnsupportedGitVersionError)
     assert "unsupported Git version" in str(result.exception)
@@ -184,7 +188,7 @@ def test_a_path_bearing_git_error_while_opening_the_pin_is_path_free(
         raise GitUnavailableError(f"repository store is not a directory: {home}/stores/x")
 
     monkeypatch.setattr(git_pin_cli, "open_revision", fail_open)
-    result = runner.invoke(_app, [url, *MODES[mode]])
+    result = runner.invoke(_cli, MODES[mode](url))
     assert isinstance(result.exception, CLIError), result.exception
     assert isinstance(result.exception.__cause__, GitUnavailableError)
     _assert_path_free(str(result.exception), tmp_path, home)
@@ -203,7 +207,7 @@ def test_log_level_debug_prints_gits_own_failure_text(
     monkeypatch.setenv("METABROWSER_LOG_LEVEL", "")
     monkeypatch.delenv("METABROWSER_LOG_LEVEL")
     result = runner.invoke(
-        _app, [_file_url(missing), *MODES[mode], "--log-level", "debug"], catch_exceptions=True
+        _cli, [*MODES[mode](_file_url(missing)), "--log-level", "debug"], catch_exceptions=True
     )
     assert isinstance(result.exception, CLIError), (mode, result.exception)
     assert "does not appear to be a git repository" in result.output
@@ -224,7 +228,7 @@ def test_log_level_debug_prints_a_pin_open_failure(
         raise GitUnavailableError(f"repository store is not a directory: {home}/stores/x")
 
     monkeypatch.setattr(git_pin_cli, "open_revision", fail_open)
-    result = runner.invoke(_app, [url, *MODES[mode], "--log-level", "debug"])
+    result = runner.invoke(_cli, [*MODES[mode](url), "--log-level", "debug"])
     assert isinstance(result.exception, CLIError), result.exception
     assert "opening the pinned revision failed" in result.output
 
@@ -252,11 +256,11 @@ def test_a_home_an_earlier_build_wrote_is_one_repair_message_in_every_mode(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    assert runner.invoke(_app, [url, "--no-serve"]).exit_code == 0
+    assert runner.invoke(_cli, ["fetch", url]).exit_code == 0
     _plant_an_earlier_build_record(home)
     before = sorted(str(path.relative_to(home)) for path in home.rglob("*"))
 
-    result = runner.invoke(_app, [url, *MODES[mode]])
+    result = runner.invoke(_cli, MODES[mode](url))
 
     assert isinstance(result.exception, CLIError), (mode, result.exception)
     assert isinstance(result.exception.__cause__, RecordError)

@@ -35,7 +35,7 @@ Its account, `octo-reader`, is a fake.
 ## Test: the route reports a signed-in account with every scope
 
 ```console
-$ metab statusroot --api /api/plugin/github/status --data empty.json
+$ metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -65,7 +65,7 @@ A server keeps an answer for a few seconds; after the reader signs in, `{"fresh"
 is how a Retry sees the change at once.
 
 ```console
-$ metab statusroot --api /api/plugin/github/status --data fresh.json
+$ metab api /api/plugin/github/status -C statusroot --data fresh.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -92,7 +92,7 @@ status: 200
 ## Test: a token without the repo scope reads public repositories only
 
 ```console
-$ FAKE_GH_STATUS=no-repo-scope metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=no-repo-scope metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -125,7 +125,7 @@ null rather than empty.
 gh lists a classic token’s scopes, whether it was saved or handed over in `GH_TOKEN`.
 
 ```console
-$ FAKE_GH_STATUS=fine-grained-token metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=fine-grained-token metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -147,7 +147,7 @@ status: 200
 ## Test: not signed in
 
 ```console
-$ FAKE_GH_STATUS=signed-out metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=signed-out metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -173,7 +173,7 @@ status: 200
 ## Test: a token GitHub refuses is not signed in either
 
 ```console
-$ FAKE_GH_STATUS=token-refused metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=token-refused metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -203,7 +203,7 @@ gh names no account for a token GitHub refuses in `GH_TOKEN`, and refuses
 the variable.
 
 ```console
-$ FAKE_GH_STATUS=env-token-refused metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=env-token-refused metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -229,7 +229,7 @@ status: 200
 ## Test: a network failure is its own state, with no fix to run
 
 ```console
-$ FAKE_GH_STATUS=offline metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=offline metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -251,7 +251,7 @@ status: 200
 ## Test: a gh too old to report its account as JSON
 
 ```console
-$ FAKE_GH_STATUS=too-old metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=too-old metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -277,7 +277,7 @@ status: 200
 ## Test: a gh that fails without an answer
 
 ```console
-$ FAKE_GH_STATUS=broken metab statusroot --api /api/plugin/github/status --data empty.json
+$ FAKE_GH_STATUS=broken metab api /api/plugin/github/status -C statusroot --data empty.json
 api: /api/plugin/github/status
 status: 200
 {
@@ -303,7 +303,7 @@ status: 200
 ## Test: a body that names anything but `fresh` is refused
 
 ```console
-$ metab statusroot --api /api/plugin/github/status --data bad.json
+$ metab api /api/plugin/github/status -C statusroot --data bad.json
 api: /api/plugin/github/status
 status: 400
 {
@@ -319,7 +319,7 @@ Error: /api/plugin/github/status returned HTTP 400
 The check runs `gh`, so the route takes only a POST.
 
 ```console
-$ metab statusroot --api /api/plugin/github/status
+$ metab api /api/plugin/github/status -C statusroot
 api: /api/plugin/github/status
 status: 405
 Method Not Allowed
@@ -333,9 +333,9 @@ A GitHub state never changes the exit status: `--doctor` checks plugins, and a m
 with no `gh`, or one not signed in, has nothing wrong with its plugins.
 
 ```console
-$ FAKE_GH_STATUS=signed-out metab --doctor 2>/dev/null
-metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 18 plugin(s) OK
+$ FAKE_GH_STATUS=signed-out metab doctor 2>/dev/null
+metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -357,9 +357,9 @@ github: not_logged_in: GitHub CLI is not signed in to github.com. Run gh auth lo
 ```
 
 ```console
-$ FAKE_GH_STATUS=too-old metab --doctor 2>/dev/null
-metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 18 plugin(s) OK
+$ FAKE_GH_STATUS=too-old metab doctor 2>/dev/null
+metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -381,7 +381,7 @@ github: gh_too_old: GitHub CLI 2.20.2 cannot report the signed-in account, so Me
 ```
 
 ```console
-$ FAKE_GH_STATUS=offline metab --doctor --json 2>/dev/null
+$ FAKE_GH_STATUS=offline metab doctor --json 2>/dev/null
 {
   "ok": true,
   "plugin_count": 18,
@@ -413,9 +413,9 @@ $ FAKE_GH_STATUS=offline metab --doctor --json 2>/dev/null
 ## Test: --doctor with no gh on PATH
 
 ```console
-$ PATH=/nonexistent "$(command -v metab)" --doctor 2>/dev/null
-metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 18 plugin(s) OK
+$ PATH=/nonexistent "$(command -v metab)" doctor 2>/dev/null
+metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table

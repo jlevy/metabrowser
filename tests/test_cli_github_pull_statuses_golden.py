@@ -266,7 +266,7 @@ def test_golden_pull_statuses_scan_settle_and_refuse(
     def statuses(numbers: tuple[int, ...], *, whole: bool = False) -> Invocation:
         query = ",".join(str(number) for number in numbers)
         result = run(
-            CANONICAL, "--api", f"{ROUTE}?numbers={query}", project=None if whole else _verdicts
+            "api", f"{ROUTE}?numbers={query}", "-C", CANONICAL, project=None if whole else _verdicts
         )
         gh = blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines()
         assert gh in ([], FIRST_CLONE_GH_CALLS), "the route asked GitHub"
@@ -275,7 +275,7 @@ def test_golden_pull_statuses_scan_settle_and_refuse(
     def ask(body: dict[str, Any]) -> Invocation:
         request = tmp_path / "request.json"
         request.write_text(json.dumps(body) + "\n", encoding="utf-8")
-        return run(CANONICAL, "--api", REFRESH, "--data", str(request), project=_asked)
+        return run("api", REFRESH, "-C", CANONICAL, "--data", str(request), project=_asked)
 
     every = (*VERDICTS, PUSHED, CLOSED, RETARGETED, NOT_LISTED)
     say("Nothing is cached: no pull request named has a row or a status, and none asks GitHub.")
@@ -402,7 +402,7 @@ def test_golden_pull_statuses_scan_settle_and_refuse(
     ]
 
     say("A request that names anything but the pull requests' numbers is refused.")
-    bad = run(CANONICAL, "--api", f"{ROUTE}?numbers=101&extra=1")
+    bad = run("api", f"{ROUTE}?numbers=101&extra=1", "-C", CANONICAL)
     assert bad.exit_code != 0 and "status: 400" in bad.stdout
 
     rendered = label_home("".join(blocks), home)
@@ -436,8 +436,8 @@ def test_a_scan_the_asks_look_starts_finishes_inside_the_one_shot_command(
         monkeypatch.setenv(key, value)
     request = tmp_path / "request.json"
 
-    def run(*args: str) -> tuple[Invocation, list[str]]:
-        result = run_metab([CANONICAL, "--api", *args])
+    def run(route: str, *args: str) -> tuple[Invocation, list[str]]:
+        result = run_metab(["api", route, "-C", CANONICAL, *args])
         assert result.exit_code == 0, result.stdout + result.stderr
         return result, logged_gh_calls(tmp_path)
 

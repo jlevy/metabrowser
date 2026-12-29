@@ -5,12 +5,10 @@ import Foundation
 /// A served `metab` writes a structured log of its requests and its work to `events/` under
 /// its state directory, and the event-log plugin opens one segment of it as spans and
 /// latencies. The app does not know where that directory is, because `metab` takes it from
-/// `METABROWSER_STATE_DIR`, `XDG_STATE_HOME`, or the home directory, so it asks the route that
-/// lists it, newest segment first: `metab FOLDER --api '/api/event-log?limit=1' --format json`.
-/// The route reads files alone and starts no server. `FOLDER` is any folder, as for
-/// `RepositoryCache`, and not the log's directory, which `--api` would write as `<ROOT>`:
-/// the app passes its own support folder. A state directory with no log yet is an answer, a
-/// directory with no segment, and the app says so.
+/// `METABROWSER_STATE_DIR`, `XDG_STATE_HOME`, or the home directory, so it asks
+/// `metab logs list --limit 1 --json`, which reads the state directory directly without
+/// starting a server. A state directory with no log yet is an answer, a directory with no
+/// segment, and the app says so.
 ///
 /// The newest segment opens in a window on the log's own directory, even when a folder that
 /// holds it, such as the home folder, is already open. A file would open in the most specific
@@ -39,8 +37,6 @@ public nonisolated enum EventLogLocation {
         case tell(title: String, message: String)
     }
 
-    static let route = "/api/event-log?limit=1"
-
     /// What the menu item does for each answer `metab` can give.
     public static func action(for answer: Answer) -> Action {
         switch answer {
@@ -64,7 +60,7 @@ public nonisolated enum EventLogLocation {
     }
 
     public static func arguments(folder: String) -> [String] {
-        [folder, "--api", route, "--format", "json"]
+        ["logs", "list", "--limit", "1", "--json"]
     }
 
     /// The command, in a server's environment, run in `folder`.

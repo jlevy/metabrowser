@@ -2,10 +2,10 @@
 name = "folder"
 display_name = "Folder"
 version = "0.0.1"
-sdk_version = "0.8"
+sdk_version = "0.9"
 # The Overview's README panel is the Markdown plugin's rendered document.
 requires = ["markdown"]
-extra_styles = ["overview.css", "file_type_summary.css"]
+extra_styles = ["overview.css", "file_type_summary.css", "pulse.css"]
 
 # `folder` is the directory kind. A manifest [[kind]] predicate cannot
 # express "the path is a directory" — the kind assignment happens in
@@ -19,6 +19,33 @@ label = "Overview"
 key = "o"
 default = true
 container_class = "content-body folder-overview-host"
+
+[[view]]
+kind = "folder"
+id = "pulse"
+label = "Pulse"
+key = "l"
+before = "activity"
+directory_offer = "metabrowser.repository_context:offers_git_repo_root"
+container_class = "content-body folder-pulse-host"
+
+[[view]]
+kind = "folder"
+id = "activity"
+label = "Activity"
+key = "y"
+before = "contributors"
+directory_offer = "metabrowser.repository_context:offers_git_repo_root"
+container_class = "content-body folder-activity-host"
+
+[[view]]
+kind = "folder"
+id = "contributors"
+label = "Contributors"
+key = "c"
+before = "treemap"
+directory_offer = "metabrowser.repository_context:offers_git_repo_root"
+container_class = "content-body folder-contributors-host"
 
 [[view]]
 kind = "folder"

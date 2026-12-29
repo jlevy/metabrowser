@@ -8,14 +8,12 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
+from metabrowser.builtin_plugins.github import pull_list_route, pull_stacks
 from metabrowser.builtin_plugins.github.pull_catalog import MAX_WINDOW, catalog_rows
-from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
-from metabrowser.builtin_plugins.github.pull_list_route import served_repository
-from metabrowser.builtin_plugins.github.pull_stacks import (
-    last_refresh,
-    read_stacks,
-    refresh_stacks,
-    remaining_freshness,
+from metabrowser.builtin_plugins.github.pull_list import (
+    ListedRepository,
+    PullListRow,
+    project_pull_list_row,
 )
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
@@ -51,10 +49,12 @@ def member_identity(record: PullRecord | None, row: PullListRow | None) -> Membe
             record.pull.title,
             record.pull.author,
             record.pull.author_avatar_url,
-            row.labels if row is not None else tuple(label.name for label in record.pull.labels),
+            row.label_names
+            if row is not None
+            else tuple(label.name for label in record.pull.labels),
         )
     if row is not None:
-        return MemberIdentity(row.title, row.author, row.author_avatar_url, row.labels)
+        return MemberIdentity(row.title, row.author, row.author_avatar_url, row.label_names)
     return MemberIdentity(None, None, None, None)
 
 
@@ -100,7 +100,7 @@ def job_key(repository: ListedRepository) -> str:
 
 
 def stack_view(app: Any) -> StackView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     return StackView(
         repository,
         coordinator,
@@ -129,13 +129,13 @@ def stack_envelope(view: StackView) -> StackEnvelope:
     )
     if repository is None:
         return result
-    cache = read_stacks(repository)
-    stamp = last_refresh(repository, cache)
+    cache = pull_stacks.read_stacks(repository)
+    stamp = pull_stacks.last_refresh(repository, cache)
     result.update(source=repository.source, reason=stamp.outcome if stamp else "not_cached")
     if stamp is not None:
         result.update(
             last_refresh=stamp.model_dump(exclude={"reader"}),
-            fresh_for_s=remaining_freshness(stamp),
+            fresh_for_s=pull_stacks.remaining_freshness(stamp),
         )
     snapshot = cache.snapshot if cache else None
     if snapshot is None:
@@ -216,19 +216,7 @@ def _assign_leaders(stacks: list[dict[str, Any]], rows: dict[int, PullListRow]) 
             if available:
                 claimed.update(row.number for row in available)
                 lead = max(available, key=lambda row: (row.updated_at, row.number))
-                stack["leaders"][name] = lead.model_dump(
-                    mode="json",
-                    include={
-                        "number",
-                        "title",
-                        "state",
-                        "draft",
-                        "author",
-                        "author_avatar_url",
-                        "updated_at",
-                        "head_oid",
-                    },
-                ) | {"merged": lead.merged}
+                stack["leaders"][name] = project_pull_list_row(lead)
 
 
 def envelope_etag(envelope: StackEnvelope) -> str:
@@ -251,6 +239,6 @@ def start_refresh(
         return "not_due"
     return coordinator.start(
         key,
-        partial(refresh_stacks, repository, slot=coordinator.slot(), retry=retry),
+        partial(pull_stacks.refresh_stacks, repository, slot=coordinator.slot(), retry=retry),
         network=False,
     )

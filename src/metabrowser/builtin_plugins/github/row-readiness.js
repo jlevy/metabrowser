@@ -391,6 +391,8 @@ export function createRowReadiness(deps) {
   let running = null;
   /** Whether the last word of the scan, an ask's or a read's, was that it runs. */
   let scanning = false;
+  /** @type {string | null} */
+  let lastScanOutcome = null;
   /** A refusal of the server's that holds for every row: it serves no GitHub repository. */
   let refusedAll = false;
   /** @type {string[]} */
@@ -591,9 +593,18 @@ export function createRowReadiness(deps) {
       if (found.size > 0) {
         // A read that says a scan ended later than the document had heard of holds for its
         // own rows and says every other row's answer is older than the scan's end.
-        const scan = /** @type {{at?: unknown} | null | undefined} */ (body?.scan);
+        const scan = /** @type {{at?: unknown, outcome?: unknown} | null | undefined} */ (
+          body?.scan
+        );
         if (scan !== undefined) {
           index.scanEnded(from, typeof scan?.at === "string" ? scan.at : null);
+          const scanOutcome = typeof scan?.outcome === "string" ? scan.outcome : null;
+          if (scanOutcome !== null && scanOutcome !== lastScanOutcome) {
+            lastScanOutcome = scanOutcome;
+            if (scanOutcome !== "succeeded") {
+              note(`scan ${scanOutcome}`);
+            }
+          }
         }
         if (typeof body?.scanning === "boolean") {
           scanning = body.scanning;
@@ -776,6 +787,7 @@ export function createRowReadiness(deps) {
       wanted: wanted().map((row) => row.number),
       running: running?.numbers ?? null,
       scanning,
+      lastScanOutcome,
       refusedAll,
       recent: [...recent],
     }),

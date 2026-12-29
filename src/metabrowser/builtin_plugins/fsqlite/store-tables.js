@@ -51,6 +51,8 @@ function withSqlite(container, sdk, mount) {
       if (!disposed) {
         const notice = document.createElement("p");
         notice.className = "notice sqlite-error";
+        notice.dataset.severity = "error";
+        notice.setAttribute("role", "alert");
         notice.textContent = "Could not load this view. Reload the page to try again.";
         container.replaceChildren(notice);
       }

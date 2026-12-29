@@ -13,7 +13,6 @@ is why the parity rule prefers adding a route to adding a CLI mode.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import sys
@@ -22,7 +21,6 @@ from typing import Any, BinaryIO, Final
 from urllib.parse import parse_qs, urlsplit
 
 import typer
-import yaml
 
 from metabrowser.cli.asgi_client import (
     INDEX_READY_TIMEOUT_S,
@@ -116,14 +114,9 @@ _REFRESH_DRAIN_S = GIT_ACQUISITION_TIMEOUT_S
 
 
 def _render(payload: Any, fmt: str) -> str:
-    if fmt == "yaml":
-        return yaml.safe_dump(
-            payload,
-            sort_keys=False,
-            default_flow_style=False,
-            allow_unicode=True,
-        ).rstrip("\n")
-    return json.dumps(payload, indent=2, sort_keys=False, ensure_ascii=False)
+    from metabrowser.cli.core.output import format_structured
+
+    return format_structured(payload, "yaml" if fmt == "yaml" else "json")
 
 
 async def _issue(

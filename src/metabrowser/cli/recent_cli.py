@@ -19,7 +19,6 @@ inside it.
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,6 +27,8 @@ import typer
 
 from metabrowser import recent_targets
 from metabrowser.cli.common import resolve_local_open
+from metabrowser.cli.core.context import CommandContext
+from metabrowser.cli.core.output import OutputManager
 from metabrowser.errors import CLIError
 from metabrowser.invisible_chars import display_segment
 from metabrowser.paths_safe import tilde_path
@@ -58,39 +59,42 @@ def _home() -> Path | None:
         return None
 
 
-def list_recent(*, as_json: bool) -> None:
+def list_recent(*, output: OutputManager | None = None) -> None:
     """Print the recent targets, most recently opened first.
 
-    ``--json`` prints one object: ``limit``, how many the list keeps; ``targets``, each
-    with its ``mode``, ``root``, ``opened_at``, ``target``, which is ``null`` when the
-    open pointed at the root itself, and ``git``, whether a folder was a checkout when it
-    was opened (always false for a mirror); and ``problem``, ``null`` or the
-    sentence that says why a damaged or newer file lists as empty. A problem is part of
-    the answer, with exit status 0, so a shell that reads standard output and standard
-    error together still finds one object.
+    Structured output (`--json` / `--yaml` / `--format`) prints one object: ``limit``, how
+    many the list keeps; ``targets``, each with its ``mode``, ``root``, ``opened_at``,
+    ``target``, which is ``null`` when the open pointed at the root itself, and ``git``,
+    whether a folder was a checkout when it was opened (always false for a mirror); and
+    ``problem``, ``null`` or the sentence that says why a damaged or newer file lists as
+    empty. A problem is part of the answer, with exit status 0, so a shell that reads
+    standard output and standard error together still finds one object.
     """
 
     try:
         listing = recent_targets.read()
     except RecentTargetsError as error:
         raise CLIError(str(error)) from error
-    if as_json:
+    out = output if output is not None else OutputManager(CommandContext())
+    if out.is_structured:
         document = {
             "limit": recent_targets.MAX_RECENT_TARGETS,
             "targets": [target.as_json() for target in listing.targets],
             "problem": listing.problem,
         }
-        typer.echo(json.dumps(document, indent=2, ensure_ascii=False))
+        out.structured_data(document)
         return
     if listing.problem is not None:
         typer.echo(listing.problem, err=True)
         return
+    p = out.stdout_palette
     if not listing.targets:
-        typer.echo("No recent targets.")
+        out.text(p.dim("No recent targets."))
         return
     home = _home()
     for target in listing.targets:
-        typer.echo(f"{target.mode:<6}  {target.opened_at}  {_shown(target, home)}")
+        mode = f"{target.mode:<6}"
+        out.text(f"{p.command(mode)}  {p.dim(target.opened_at)}  {_shown(target, home)}")
 
 
 def _mirror_root(source: GitSource) -> str:

@@ -60,6 +60,9 @@ BUTTON_CLASS_ALLOWLIST = {
     # size; `.menu-item` is a menu's row at the controls' size (docs/design-system.md,
     # "Guided Review").
     "github-pull-guide-steps-link": "a Guided Review step list row, which goes to its step",
+    # A histogram bar slot inside the Activity tab's commit-cadence chart: it is a data-mark
+    # hit target whose height encodes commit volume, not a bordered control-family box.
+    "folder-activity-cadence-slot": "an Activity commit-cadence histogram bar toggling a bucket filter",
 }
 
 # A shell button whose class is not a primitive, and why that is right. Each is a control of

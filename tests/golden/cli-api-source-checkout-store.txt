@@ -1,6 +1,6 @@
 == Before Metabrowser has a store of the origin, a one-shot command says so and makes none: origin is absent with the reason not_fetched, and the lists are the checkout's own, as they were before this feature. origin/trunk is where the reader's last fetch left it, at M5.
 
-# metab checkout --api '/api/source/refs?kind=remote'
+# metab api '/api/source/refs?kind=remote' -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=remote
@@ -52,7 +52,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --api '/api/source/refs?kind=tag'
+# metab api '/api/source/refs?kind=tag' -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=tag
@@ -102,7 +102,7 @@ status: 200
 
 == With no store, --ref origin/trunk opens the checkout's own remote-tracking branch, at M5, and says on standard error that it read the checkout.
 
-# metab checkout --ref origin/trunk --api /api/source/status
+# metab api /api/source/status -C checkout --ref origin/trunk
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -137,7 +137,7 @@ ref: origin/trunk is read from the checkout; Metabrowser has no store of the ori
 
 == A refresh asked of a folder makes the store: it borrows the checkout's objects and fetches what the checkout lacks. The answer is 202 and names the store's state; the status after it is the folder's, whose working tree is still served.
 
-# metab checkout --api /api/source/refresh --data refresh.json
+# metab api /api/source/refresh -C checkout --data refresh.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -214,7 +214,7 @@ status: 200
 
 == With the store, the list of remote-tracking branches has the origin's branches as Metabrowser fetched them: origin/trunk at M6, first and marked as the origin's default branch, and origin/feature, which the checkout never fetched. The checkout's own origin/* is not a second list: each row says in checkout where the reader's own ref is when that is another commit, M5 on origin/trunk, and nulls on origin/feature, which the checkout has no ref for. origin says when the store was last fetched.
 
-# metab checkout --api '/api/source/refs?kind=remote'
+# metab api '/api/source/refs?kind=remote' -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=remote
@@ -289,7 +289,7 @@ status: 200
 
 == Tags are the origin's from the store, v2, and the tag only the checkout has. The checkout's own branches are still read from the checkout: trunk at M5, checked out.
 
-# metab checkout --api '/api/source/refs?kind=tag'
+# metab api '/api/source/refs?kind=tag' -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=tag
@@ -350,7 +350,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --api /api/source/refs
+# metab api /api/source/refs -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs
@@ -408,7 +408,7 @@ status: 200
 
 == An origin branch is served from the store, at a commit the checkout does not have. It is a folder's page still, named and placed as the folder is, and its freshness is the store's: refreshable, following its branch, and probed while a page is visible, as a mirror's pin is. read_from says the store was read.
 
-# metab checkout --api /api/source/pin --data pin-origin-trunk.json
+# metab api /api/source/pin -C checkout --data pin-origin-trunk.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -450,7 +450,7 @@ status: 200
 
 == The checkout's own branch is read from the checkout, at M5, and nothing fetches into it: it follows the checkout's own ref, which a visible page asks about every probe_every_s and the server answers by reading the checkout, and what is refreshable is the store of the origin. A tag the origin has is the store's.
 
-# metab checkout --api /api/source/pin --data pin-local-trunk.json
+# metab api /api/source/pin -C checkout --data pin-local-trunk.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -490,7 +490,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --api /api/source/pin --data pin-origin-tag.json
+# metab api /api/source/pin -C checkout --data pin-origin-tag.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -532,7 +532,7 @@ status: 200
 
 == A short name is read as --ref reads one: origin/trunk and a tag the origin has from the store, and the checkout's own branch of a name from the checkout. The answer says which in read_from. --ref origin/trunk now opens the origin's trunk, at M6, and says it read the store.
 
-# metab checkout --api /api/source/pin --data pin-short-origin.json
+# metab api /api/source/pin -C checkout --data pin-short-origin.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -572,7 +572,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --api /api/source/pin --data pin-short-local.json
+# metab api /api/source/pin -C checkout --data pin-short-local.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -612,7 +612,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --ref origin/trunk --api /api/source/status
+# metab api /api/source/status -C checkout --ref origin/trunk
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -651,7 +651,7 @@ ref: origin/trunk is read from Metabrowser's store of the origin, as last fetche
 
 == A visible page's own ask on the working tree fetches the store only when it is older than the freshness window. It was just fetched, so nothing is due.
 
-# metab checkout --api /api/source/refresh --data page-ask.json
+# metab api /api/source/refresh -C checkout --data page-ask.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -705,7 +705,7 @@ status: 200
 
 == A checkout whose origin is on this machine keeps no store: origin is null, the lists are the checkout's own, and a refresh is refused as a folder's always was.
 
-# metab local --api '/api/source/refs?kind=remote'
+# metab api '/api/source/refs?kind=remote' -C local
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=remote
@@ -745,7 +745,7 @@ status: 200
 }
 --- stderr ---
 
-# metab local --api /api/source/refresh --data refresh.json
+# metab api /api/source/refresh -C local --data refresh.json
 exit: 1
 --- stdout ---
 api: /api/source/refresh

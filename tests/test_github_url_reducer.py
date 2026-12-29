@@ -46,20 +46,20 @@ _REPOSITORY_SPELLINGS = [
 _WEB_URL_SHAPES = [
     (
         "https://github.com/octo/demo/tree/main",
-        RepositorySelection(kind="tree", ref_and_path=(b"main",)),
+        RepositorySelection(kind="folder", ref_and_path=(b"main",)),
     ),
     (
         "https://github.com/octo/demo/tree/release/v1/docs/",
-        RepositorySelection(kind="tree", ref_and_path=(b"release", b"v1", b"docs")),
+        RepositorySelection(kind="folder", ref_and_path=(b"release", b"v1", b"docs")),
     ),
     (
         "https://github.com/octo/demo/blob/main/README.md",
-        RepositorySelection(kind="blob", ref_and_path=(b"main", b"README.md")),
+        RepositorySelection(kind="file", ref_and_path=(b"main", b"README.md")),
     ),
     (
         "https://github.com/octo/demo/blob/main/README.md#L10",
         RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=(b"main", b"README.md"),
             lines=LineSelection(start=10, end=10),
         ),
@@ -67,7 +67,7 @@ _WEB_URL_SHAPES = [
     (
         "https://github.com/octo/demo/blob/main/README.md#L10-L20",
         RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=(b"main", b"README.md"),
             lines=LineSelection(start=10, end=20),
         ),
@@ -75,7 +75,7 @@ _WEB_URL_SHAPES = [
     (
         "https://github.com/octo/demo/blob/main/README.md#L10C5-L20C8",
         RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=(b"main", b"README.md"),
             lines=LineSelection(start=10, end=20, start_column=5, end_column=8),
         ),
@@ -83,7 +83,7 @@ _WEB_URL_SHAPES = [
     (
         "https://github.com/octo/demo/blob/main/README.md#L10C8-L10C5",
         RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=(b"main", b"README.md"),
             lines=LineSelection(start=10, end=10, start_column=5, end_column=8),
         ),
@@ -91,7 +91,7 @@ _WEB_URL_SHAPES = [
     (
         "https://github.com/octo/demo/blob/main/README.md#L20-L10",
         RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=(b"main", b"README.md"),
             lines=LineSelection(start=10, end=20),
         ),
@@ -99,7 +99,7 @@ _WEB_URL_SHAPES = [
     (
         "https://github.com/octo/demo/blob/main/README.md?plain=1&utm_source=x#L3",
         RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=(b"main", b"README.md"),
             lines=LineSelection(start=3, end=3),
             plain=True,
@@ -107,11 +107,11 @@ _WEB_URL_SHAPES = [
     ),
     (
         "https://github.com/octo/demo/blob/main/README.md#readme-section",
-        RepositorySelection(kind="blob", ref_and_path=(b"main", b"README.md")),
+        RepositorySelection(kind="file", ref_and_path=(b"main", b"README.md")),
     ),
     (
         "https://github.com/octo/demo/blob/main/My%20Notes/%E6%97%A5%E6%9C%AC.md",
-        RepositorySelection(kind="blob", ref_and_path=(b"main", b"My Notes", "日本.md".encode())),
+        RepositorySelection(kind="file", ref_and_path=(b"main", b"My Notes", "日本.md".encode())),
     ),
     (
         "https://github.com/octo/demo/commit/ABCDEF0123",
@@ -119,20 +119,34 @@ _WEB_URL_SHAPES = [
     ),
     (
         "https://github.com/octo/demo/pull/12",
-        RepositorySelection(kind="pull_request", pull_request=12),
+        RepositorySelection(kind="pull-request", pull_request=12),
+    ),
+    (
+        "https://github.com/octo/demo/pull/12#issuecomment-55",
+        RepositorySelection(kind="pull-request", pull_request=12, comment_anchor="issuecomment-55"),
+    ),
+    (
+        "https://github.com/octo/demo/pull/12#pullrequestreview-77",
+        RepositorySelection(
+            kind="pull-request", pull_request=12, comment_anchor="pullrequestreview-77"
+        ),
+    ),
+    (
+        "https://github.com/octo/demo/pull/12#discussion_r88",
+        RepositorySelection(kind="pull-request", pull_request=12, comment_anchor="discussion_r88"),
     ),
     (
         "https://github.com/octo/demo/pull/12/files",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="files"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="files"),
     ),
     (
         "https://github.com/octo/demo/pull/12/checks?check_run_id=987",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="checks"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="checks"),
     ),
     (
         f"https://github.com/octo/demo/pull/12/files#diff-{README_DIGEST}",
         RepositorySelection(
-            kind="pull_request",
+            kind="pull-request",
             pull_request=12,
             pull_tab="files",
             pull_file=FileAnchor(README_DIGEST),
@@ -141,7 +155,7 @@ _WEB_URL_SHAPES = [
     (
         f"https://github.com/octo/demo/pull/12/files?w=1#diff-{README_DIGEST.upper()}R12",
         RepositorySelection(
-            kind="pull_request",
+            kind="pull-request",
             pull_request=12,
             pull_tab="files",
             pull_file=FileAnchor(README_DIGEST, "R12"),
@@ -150,7 +164,7 @@ _WEB_URL_SHAPES = [
     (
         f"https://github.com/octo/demo/pull/12/files#diff-{README_DIGEST}L3-R5",
         RepositorySelection(
-            kind="pull_request",
+            kind="pull-request",
             pull_request=12,
             pull_tab="files",
             pull_file=FileAnchor(README_DIGEST, "L3-R5"),
@@ -160,26 +174,26 @@ _WEB_URL_SHAPES = [
     # 64 digits (GitHub's older anchors were 32), a line with no hash, a line 0.
     (
         f"https://github.com/octo/demo/pull/12/files#diff-{README_DIGEST[:32]}",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="files"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="files"),
     ),
     (
         "https://github.com/octo/demo/pull/12/files#diff-R12",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="files"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="files"),
     ),
     (
         f"https://github.com/octo/demo/pull/12/files#diff-{README_DIGEST}R0",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="files"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="files"),
     ),
     # GitHub's Changes page is `/changes` since 2026-01-22, and `/files` redirects there:
     # both are the Changes tab, with or without a file anchor.
     (
         "https://github.com/octo/demo/pull/12/changes",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="files"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="files"),
     ),
     (
         f"https://github.com/octo/demo/pull/12/changes#diff-{README_DIGEST}R12",
         RepositorySelection(
-            kind="pull_request",
+            kind="pull-request",
             pull_request=12,
             pull_tab="files",
             pull_file=FileAnchor(README_DIGEST, "R12"),
@@ -187,32 +201,82 @@ _WEB_URL_SHAPES = [
     ),
     (
         f"https://github.com/octo/demo/pull/12/changes#diff-{README_DIGEST[:32]}",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="files"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="files"),
     ),
     # A file anchor belongs to the Changes tab; on any other tab it is dropped.
     (
         f"https://github.com/octo/demo/pull/12#diff-{README_DIGEST}",
-        RepositorySelection(kind="pull_request", pull_request=12),
+        RepositorySelection(kind="pull-request", pull_request=12),
     ),
     (
         f"https://github.com/octo/demo/pull/12/checks#diff-{README_DIGEST}",
-        RepositorySelection(kind="pull_request", pull_request=12, pull_tab="checks"),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="checks"),
     ),
     (
         "https://github.com/octo/demo/pull/12/commits",
-        RepositorySelection(kind="pull_request", pull_request=12),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="commits"),
     ),
     (
         "https://github.com/octo/demo/pull/12/commits/abcdef0",
         RepositorySelection(kind="commit", commit="abcdef0", pull_request=12),
     ),
     (
+        "https://github.com/octo/demo/pulse",
+        RepositorySelection(kind="folder", view="pulse"),
+    ),
+    (
+        "https://github.com/octo/demo/activity",
+        RepositorySelection(kind="folder", view="activity"),
+    ),
+    (
+        "https://github.com/octo/demo/graphs/contributors",
+        RepositorySelection(kind="folder", view="contributors"),
+    ),
+    (
+        "https://github.com/octo/demo/pulls",
+        RepositorySelection(kind="folder", view="pulls"),
+    ),
+    (
+        "https://github.com/octo/demo/issues",
+        RepositorySelection(kind="folder", view="issues"),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42",
+        RepositorySelection(kind="issue", issue=42),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#issuecomment-99",
+        RepositorySelection(kind="issue", issue=42, comment_anchor="issuecomment-99"),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#issuecomment-12345678901234567890",
+        RepositorySelection(
+            kind="issue", issue=42, comment_anchor="issuecomment-12345678901234567890"
+        ),
+    ),
+    (
+        "https://github.com/octo/demo/pull/12#pullrequestreview-12345678901234567890",
+        RepositorySelection(
+            kind="pull-request",
+            pull_request=12,
+            comment_anchor="pullrequestreview-12345678901234567890",
+        ),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#issuecomment-123456789012345678901",
+        RepositorySelection(kind="issue", issue=42),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#top",
+        RepositorySelection(kind="issue", issue=42),
+    ),
+    (
         "https://raw.githubusercontent.com/octo/demo/main/docs/a.md",
-        RepositorySelection(kind="blob", ref_and_path=(b"main", b"docs", b"a.md")),
+        RepositorySelection(kind="file", ref_and_path=(b"main", b"docs", b"a.md")),
     ),
     (
         "https://raw.githubusercontent.com/Octo/Demo/refs/heads/main/a.md",
-        RepositorySelection(kind="blob", ref_and_path=(b"refs", b"heads", b"main", b"a.md")),
+        RepositorySelection(kind="file", ref_and_path=(b"refs", b"heads", b"main", b"a.md")),
     ),
 ]
 
@@ -298,8 +362,55 @@ def test_web_url_shapes_carry_their_selection(value: str, expected: RepositorySe
         ("https://github.com/octo", "unsupported_github_url", "github.com/octo is an account"),
         ("https://github.com/settings/profile", "reserved_owner", "github.com/settings"),
         ("https://github.com/orgs/octo/repositories", "reserved_owner", "github.com/orgs"),
-        ("https://github.com/octo/demo/issues/5", "unsupported_github_url", "issues pages"),
+        ("https://github.com/octo/demo/issues/0", "invalid_issue", CANONICAL),
+        ("https://github.com/octo/demo/issues/x", "invalid_issue", CANONICAL),
+        ("https://github.com/octo/demo/issues/new", "unsupported_github_url", "this GitHub page"),
+        (
+            "https://github.com/octo/demo/issues/assigned",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/issues/created_by",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/issues/mentioned",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/issues/5/extra",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/pulls/assigned",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
         ("https://github.com/octo/demo/actions", "unsupported_github_url", "actions pages"),
+        (
+            "https://github.com/octo/demo/pulse/monthly",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/activity/extra",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/graphs/traffic",
+            "unsupported_github_url",
+            "graphs pages",
+        ),
+        (
+            "https://github.com/octo/demo/graphs/contributors/extra",
+            "unsupported_github_url",
+            "graphs pages",
+        ),
         ("https://github.com/octo/demo/zzz-token", "unsupported_github_url", "this GitHub page"),
         ("https://github.com/octo/demo/tree", "unsupported_github_url", "names a ref"),
         ("https://github.com/octo/demo/blob/main", "unsupported_github_url", "a ref and a file"),

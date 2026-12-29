@@ -7,30 +7,69 @@ Beads track the work.
 ## Release State
 
 The published CLI is
-[0.16.0](https://github.com/jlevy/metabrowser/releases/tag/v0.16.0). The native alpha
-was qualified against that CLI in #1036. Signed macOS distribution has its own
+[0.18.0](https://github.com/jlevy/metabrowser/releases/tag/v0.18.0). The native alpha
+(`macos-v0.1.0`) was qualified against CLI 0.17.0, while `main`’s macOS app targets
+unpublished CLI 0.19.0. Signed macOS distribution has its own
 [publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md).
-See [CHANGELOG.md](CHANGELOG.md) and [the release queue](changelog.d/README.md) for
-merged changes that have yet to ship.
+See [CHANGELOG.md](CHANGELOG.md), [the CLI release queue](changelog.d/README.md), and
+[the native release queue](apps/macos/changelog.d/README.md) for merged changes that
+have yet to ship.
 
 ## Active Work
 
 | Workstream | Governing plans and tracking |
 | --- | --- |
-| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-1d8p`). The CLI can present to the app or browser. Registered-root reuse and signed distribution remain open. |
-| Inventory and live files | [Swappable inventory backend on fdu](docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md) (`mb-14ro`). The Python provider ships. The replacement plan starts with the contract and conformance work. |
-| Performance | [Performance campaigns](docs/project/specs/active/plan-2026-11-14-performance-campaigns.md), [load time](docs/project/specs/active/plan-2026-08-21-load-time-performance.md) (`mb-48vd`), [apparent performance](docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md) (`mb-mpo0`), [post-load performance](docs/project/specs/active/plan-2026-11-26-post-load-performance.md) (`mb-ih4a`), [flat-tree costs](docs/project/specs/active/plan-2026-09-15-flat-tree-delivery-cost.md) (`mb-odrb`), and [visible-first prefetch](docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md) (`mb-fnfr`). |
-| Repository library | [Repository library and Git URLs](docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md) (`mb-0ybg`). Mirror acquisition, pinned reading, cache inventory, and explicit cleanup ship. Catalog and generic refresh, repository switching, SSH acquisition, and large repositories remain tracked. |
-| Git history and comparisons | [General diff rendering](docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md) (`mb-ypme`) and [working-tree status and diffs](docs/project/specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md) (`mb-097x`). Commits and comparison views ship. Working-tree groups and the general `/compare/` route remain planned. |
-| Pull requests and stacks | [Merge readiness](docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md) (`mb-u16j`) and [draft guide validation](docs/project/specs/active/plan-2026-11-24-guided-reviews-skill.md) (`mb-uqwl`). Stack Overview, guided reviews, and readiness verdicts ship. Workload tuning and checking a guide before publication remain open. |
-| Quick Search | [File search](docs/project/specs/active/plan-2026-07-17-scalable-file-search.md) (`mb-qlsx`). File and pull-request completions ship. Server-side filename and full-text providers remain open. |
-| Views and extension contracts | [Plugin sources and isolation](docs/project/specs/active/plan-2026-11-12-plugin-sources.md) (`mb-xbw3`), [object model](docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md) (`mb-aumr`), [structured views](docs/project/specs/active/plan-2026-11-26-structured-data-views.md) (`mb-wb0x`), and [SoftSchema collections](docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md) (`mb-zuiq`). Tables and structured views ship. Isolation, model changes, and large-collection work remain active. |
-| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`) and [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`). Catalogs, session views, and event reports ship. Later views and telemetry remain tracked. |
-| Verification and CI | [Functional UI parity](docs/project/specs/active/plan-2026-09-10-functional-ui-cli-parity.md) (`mb-n9xg`) and [Fast CI](docs/project/specs/active/plan-2026-11-16-fast-ci.md) (`mb-3mqe`). The parity gates and measured CI sharding ship. Remaining coverage, runtime costs, and branch protection stay open. |
-| Demos | [Shared demo toolkit](docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md) (`mb-jg41`). The demo adapter runs against the vidtk preview. |
+| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-r3gg`). Unsigned alpha `macos-v0.1.0`, desktop handoff, Setup and Doctor, and cached mirror restore ship. Registered-root reuse and signed notarized distribution remain open. |
+| Inventory and live files | [Swappable inventory backend on fdu](docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md) (`mb-14ro`). The Python provider ships, and Phase 0 steps 0.1 and 0.2 have landed. Remaining contract alignment, conformance, and vendoring stay open. |
+| Performance | [Performance campaigns](docs/project/specs/active/plan-2026-11-14-performance-campaigns.md) (`mb-mpo0`), [load time](docs/project/specs/active/plan-2026-08-21-load-time-performance.md) (`mb-ww58`, `mb-48vd`), [apparent performance](docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md) (`mb-mpo0`), [post-load performance](docs/project/specs/active/plan-2026-11-26-post-load-performance.md) (`mb-ih4a`), [flat-tree costs](docs/project/specs/active/plan-2026-09-15-flat-tree-delivery-cost.md) (`mb-odrb`), and [visible-first prefetch](docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md) (`mb-fnfr`). |
+| Repository library and cache | [Repository library and Git URLs](docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md) (`mb-k7zy`, `mb-0ybg`) and [cache format isolation](docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md) (`mb-x0ay`, `mb-9oao`). Mirror acquisition, pinned reading, cache inventory, explicit cleanup, and format-keyed GitHub stores (Phases 1–2, #1236) ship. Format leases, idle collection, catalog refresh, SSH acquisition, and large repositories remain open. |
+| Git history and comparisons | [General diff rendering](docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md) (`mb-ypme`), [rendered diff parity](docs/project/specs/active/plan-2026-12-04-rendered-diff-parity.md) (`mb-oj6w`), and [working-tree status and diffs](docs/project/specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md) (`mb-097x`). Commits, comparison views, and rendered diff Layers 1–3 ship. Complete Full Documents, commit rendering parity, working-tree groups, and `/compare/` remain open. |
+| Pull requests and stacks | [Merge readiness](docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md) (`mb-u16j`) and [draft guide validation](docs/project/specs/active/plan-2026-11-24-guided-reviews-skill.md) (`mb-uqwl`). Stack Overview, guided reviews, readiness verdicts (including superseded cancelled-run filtering in #1259), and unified Pulls/Issues list chrome with flicker-free tab switching (#1265) ship. Workload tuning and checking a guide before publication remain open. |
+| Quick Search | [File search](docs/project/specs/active/plan-2026-07-17-scalable-file-search.md) (`mb-qlsx`). File, pull-request, and issue completions ship. Server-side filename and full-text providers remain open. |
+| Views and extension contracts | [Plugin sources and isolation](docs/project/specs/active/plan-2026-11-12-plugin-sources.md) (`mb-xbw3`), [object model](docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md) (`mb-g5d8`), [structured views](docs/project/specs/active/plan-2026-11-26-structured-data-views.md) (`mb-wb0x`), and [SoftSchema collections](docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md) (`mb-zuiq`). Tables, structured views, and Object Model Phase 1 ship. Isolation, Phases 2–4 model adapters, and large-collection work remain active. |
+| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`) and [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`). Catalogs, session views, event reports, Cloud Status MenuMeters popover with `/api/health` activity telemetry (#1242), provider-agnostic `API`/`Git Sync`/`Local` taxonomy, fixed-height request bricks, square fixed-width status badges, and layout-stable popover tabs (#1262, #1260), truthful writer health, in-UI reset, and Doctor compatibility checks ship. Measurement and timeline follow-ups remain open. |
+| Verification and CI | [Functional UI parity](docs/project/specs/active/plan-2026-09-10-functional-ui-cli-parity.md) (`mb-n9xg`) and residual CI maintenance follow-ups (`mb-3mqe`, `mb-m4ct`) following the delivered [fast two-minute CI and release overhaul](docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md). Parity migration, runtime tuning, and owner branch protection stay open. |
+| Demos | [Shared demo toolkit](docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md) (`mb-jg41`) and [README demo release artifact](docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md) (`mb-3fy1`). The demo is published on the `demos` release using locked `vidtk-cli`; `v0.15.0` test-asset cleanup, Safari verification, fdu migration, and release re-recording remain open. |
 
 ## Follow-Ups to Delivered Work
 
+- [Online performance and offline graceful handling](docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md)
+  has landed in #1232, #1238, and #1240–#1244 (`mb-wh0i` closed), with post-merge
+  concurrency, Cloud Status taxonomy/fixed-brick, and meter-stability follow-ups in
+  #1264, #1262, and #1260. Two post-merge P3 follow-up bugs (`mb-gum4` and `mb-6hxi`)
+  remain tracked independently.
+- [GitHub issues browsing and pull request parity](docs/project/specs/done/plan-2026-12-24-github-issues-and-pr-parity.md)
+  has landed across three stacks (#1200–#1204, #1212–#1216, and #1218–#1220; `mb-hbtv`
+  closed), with unified Pulls/Issues empty-state and tally chrome plus flicker-free
+  cross-tab switching in #1265 (`mb-anlr`, `mb-nzhc`, and `mb-vijg` closed).
+  Three small follow-ups (`mb-14z0`, `mb-03dc`, and `mb-1w9n`) remain tracked
+  independently.
+- [Badge, chip, and icon system rigor](docs/project/specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md)
+  has landed in formal stack #1197 (`mb-sxf3`), followed by nav-header hover-border
+  unification (#1260, `mb-uhj1`), square static status badges (#1262, `mb-8ywo`), and
+  square chart and legend color swatches (#1263, `mb-mp9s`).
+- [Navigation history stack stabilization and macOS native polish](docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md)
+  has landed in formal stack #942 (#930, #940, #941, #1209; `mb-b4sq` closed; superseded
+  draft #927 closed). Optional SoftSchema `pinned_index` closed-scope/cross-thread
+  hardening stays in `mb-sysg`.
+- [Fast two-minute CI and release engineering overhaul](docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md)
+  has landed in #1151, #1157, #1165, #1166, and #1167, with both credential-free release
+  rehearsals verified green.
+  Owner-only branch protection (`mb-m4ct`), Apple Developer signing setup (`O4`), and
+  residual CI maintenance follow-ups remain under `mb-3mqe`.
+- [Status messages, error surfacing, and compatibility rigor](docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+  has landed in formal stacks #1159, #1176, and #1180 (`mb-wsly` closed; separate
+  earlier follow-ups `mb-bgev` and `mb-y7x1` remain tracked independently).
+- [Subcommand CLI redesign and systematic output formats](docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md)
+  and
+  [global CLI settings](docs/project/specs/done/plan-2026-11-30-global-cli-settings.md)
+  have landed (`mb-p573`, `mb-anv9`, and `mb-ctmg` closed).
+  Publish the next CLI minor release first, then qualify and ship the matching macOS app
+  release.
+- [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](docs/project/specs/done/plan-2026-12-14-repository-pulse-and-overview.md)
+  has landed across Phases 0–5 (`CATALOG_SCHEMA = 9`, `mb-6xlj` closed).
+  Pre-release `CATALOG_SCHEMA` consolidation remains tracked independently in `mb-s7nt`
+  (and `mb-6f7f`).
 - [Cache cleanup](docs/project/specs/done/plan-2026-12-01-cache-cleanup-cli.md),
   [directory content for plugins](docs/project/specs/done/plan-2026-11-30-directory-content-for-plugins.md),
   and
@@ -44,8 +83,8 @@ merged changes that have yet to ship.
 - [Pull-request checkout support](docs/project/specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md)
   and [whole-stack review](docs/project/specs/done/plan-2026-11-24-stack-review.md) have
   landed. Store conversions, large-repository deepening, and stack measurements remain
-  tracked. Hosted review anchors (`mb-rldc`), local timeline commits (`mb-g47g`), GitHub
-  issues (`mb-9rrc`), and GitLab (`mb-51uj`) are separate work.
+  tracked. Hosted review anchors (`mb-rldc`), local timeline commits (`mb-g47g`), and
+  GitLab (`mb-51uj`) are separate work.
 
 ## Paused Designs and Backlog
 

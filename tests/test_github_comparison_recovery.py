@@ -14,19 +14,22 @@ from starlette.testclient import TestClient
 from metabrowser.builtin_plugins.diff import sidekick as diff
 from metabrowser.builtin_plugins.diff.comparison_cache import ComparisonCache
 from metabrowser.builtin_plugins.github import pulls
-from metabrowser.builtin_plugins.github.pull_record import PullRecord, write_pull_record
+from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_BLOB_KIND,
+    PullRecord,
+    write_pull_record,
+)
 from metabrowser.builtin_plugins.github.pull_route import PullHost, RefreshRequest, start_refresh
 from metabrowser.builtin_plugins.github.served_pull import (
     MAX_ISSUED_COMPARISONS,
     ServedPull,
     ServedPulls,
 )
-from metabrowser.cache.paths import source_pull_record
 from metabrowser.git.object_failures import observed_object_failures
 from metabrowser.git.process import repository_store_target
 from tests.diff_fixture_repo import git
 from tests.git_pin_harness import git_env
-from tests.github_pull_fixture import ok, scenario
+from tests.github_pull_fixture import delete_blob_entry, ok, scenario
 from tests.golden_harness import JSON_BODY, settle
 from tests.test_github_pulls import _Stand
 from tests.test_github_pulls import pinned_pull as pinned_pull
@@ -170,7 +173,7 @@ def test_displayed_missing_blob_repairs_after_record_and_head_advance(
     stand.answer(answers)
     stand.calls()
     if record_disappears:
-        (stand.published.home / source_pull_record(stand.published.slug, 7)).unlink()
+        delete_blob_entry(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
     started = client.post(
         "/api/plugin/github/pull-refresh",
         headers=JSON_BODY,

@@ -329,7 +329,8 @@ export function enhanceRenderedLinks(container, sourcePath, mb, options = {}) {
           }
           if (resolved.status === "internal") {
             const version = rawVersions.get(normalizedFilePath(resolved.path));
-            const href = rawResourceHref(resolved, version);
+            const raw = rawResourceHref(resolved, version);
+            const href = mb.navigation?.rawHref?.(raw) ?? raw;
             // Held only at an address that names its bytes: a versioned one, or any on a
             // pinned revision, whose files never change (place-rendered.js).
             if (tagName === "img" && (version !== undefined || sourceKind === "git_revision")) {

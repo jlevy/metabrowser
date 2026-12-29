@@ -25,7 +25,7 @@ from tests.required_tools import require_node
 ROOT = Path(__file__).resolve().parents[1]
 SESSION_JS = ROOT / "tests" / "dom" / "link-previews-session.js"
 APP_JS = ROOT / "src" / "metabrowser" / "static" / "app.js"
-STATES = ("open", "closed", "merged", "draft")
+STATES = ("open", "closed", "merged", "draft", "completed", "not_planned")
 
 
 @functools.cache
@@ -104,7 +104,7 @@ def test_a_card_claims_a_state_only_its_data_gives() -> None:
     session = _session()
     for row in _drawn_cards():
         preview = row["preview"] if isinstance(row["preview"], dict) else {}
-        claimed = re.findall(r'data-state="([a-z]+)"', row["html"])
+        claimed = re.findall(r'data-state="([a-z_]+)"', row["html"])
         assert claimed == ([preview["state"]] if preview.get("state") in STATES else []), row
     # The address alone, a title alone, and a state the card does not know draw the neutral
     # mark; so does a state given before the github plugin's glyphs have loaded.

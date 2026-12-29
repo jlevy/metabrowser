@@ -584,6 +584,7 @@ class Server:
             self._process = subprocess.Popen(
                 [
                     str(self._build.executable),
+                    "serve",
                     str(self._root),
                     "--no-open",
                     "--port",

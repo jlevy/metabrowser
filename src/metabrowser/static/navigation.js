@@ -138,10 +138,17 @@
     const normalized = normalizeTarget(target);
     // Inventory escapes represent native bytes, while URL encoding also escapes
     // ordinary UTF-8 and URL delimiters. Do not encode the identity a second time.
-    let result = ROUTE_PREFIX + encodeIdentityPath(normalized.path);
+    const tree = window.METABROWSER_TREE_SOURCE;
+    const parsed =
+      tree !== undefined && window.METABROWSER_SOURCE_KIND === "git_revision"
+        ? window.MetabrowserSourceRoutes?.encodeGitTarget(normalized.path, normalized.query ?? "")
+        : null;
+    let result =
+      (tree?.href ?? ROUTE_PREFIX) + (parsed?.path ?? encodeIdentityPath(normalized.path));
     try {
-      if (normalized.query) {
-        result += `?${normalized.query}`;
+      const query = parsed?.query ?? normalized.query;
+      if (query) {
+        result += `?${query}`;
       }
       if (normalized.fragment) {
         result += `#${encodeURIComponent(normalized.fragment)}`;
@@ -208,10 +215,12 @@
    * @returns {Readonly<NavigationTarget> | null}
    */
   function parse(pathname, search = "", hash = "") {
-    if (typeof pathname !== "string" || !pathname.startsWith(ROUTE_PREFIX)) {
+    const tree = window.METABROWSER_TREE_SOURCE;
+    const prefix = tree?.href ?? ROUTE_PREFIX;
+    if (typeof pathname !== "string" || !pathname.startsWith(prefix)) {
       return null;
     }
-    const encodedPath = pathname.slice(ROUTE_PREFIX.length);
+    const encodedPath = pathname.slice(prefix.length);
     // A literal backslash is never the canonical spelling (`href` writes `%5C`), and
     // a browser reads one in an http(s) path as a separator.
     if (encodedPath.includes("\\")) {
@@ -223,18 +232,23 @@
     }
 
     try {
-      const decodedSegments = rawSegments.map(pathFromUrl);
+      const query = stripPrefix(search, "?");
+      const git = tree !== undefined && window.METABROWSER_SOURCE_KIND === "git_revision";
+      const path = git ? window.MetabrowserSourceRoutes?.decodeGitTarget(encodedPath, query) : null;
+      const decodedSegments = git ? [] : rawSegments.map(pathFromUrl);
       if (
-        decodedSegments.some(
-          (segment) => segment.includes("/") || segment.includes("\\") || segment.includes("\0"),
-        )
+        git
+          ? !path
+          : decodedSegments.some(
+              (segment) =>
+                segment.includes("/") || segment.includes("\\") || segment.includes("\0"),
+            )
       ) {
         return null;
       }
-      const logicalPath = decodedSegments.join("/");
       /** @type {NavigationTarget} */
-      const target = { path: logicalPath };
-      const encodedQuery = stripPrefix(search, "?");
+      const target = { path: path?.path ?? decodedSegments.join("/") };
+      const encodedQuery = path?.query ?? query;
       const encodedFragment = stripPrefix(hash, "#");
       if (encodedQuery) {
         target.query = encodedQuery;
@@ -941,7 +955,7 @@
   const FILE_ERROR_SUMMARY = "Could not open this file.";
   const OPEN_ERROR_MESSAGE = "Could not open this file. Try again.";
   const UNREACHABLE_SUMMARY = "Metabrowser is not reachable.";
-  const UNREACHABLE_DETAIL = "Start it again with metab <folder>, and this page reconnects.";
+  const UNREACHABLE_DETAIL = "Start it again with metab serve <folder>, and this page reconnects.";
   const UNEXPECTED_DETAIL = "Reload the page to try again.";
 
   /** @typedef {"starting" | "idle" | "loading" | "content" | "error" | "unreachable" | "external"} PreviewPanePhase */
@@ -1208,11 +1222,17 @@
    * Classify one file-selection failure and run mutations only for the
    * selection that still owns the pane.
    *
+   * When a cached payload exists and the server is unreachable, an optional
+   * `keepCached` handler preserves or renders that cached copy instead of
+   * wiping the pane with an error screen while still settling the pane phase
+   * to `"unreachable"` so reconnect retries revalidation.
+   *
    * @param {{
    *   cached: boolean,
    *   claim: number,
    *   error: unknown,
    *   isCurrent: () => boolean,
+   *   keepCached?: (failure: PreviewFailure) => void,
    *   markForRevalidation: () => void,
    *   pane: ReturnType<typeof createPreviewPaneLifecycle>,
    *   path: string,
@@ -1230,7 +1250,15 @@
     }
     const failure = describePreviewFailure(options.error);
     options.pane.settle(options.claim, failure.kind);
-    options.showError(failure);
+    if (
+      options.cached &&
+      failure.kind === "unreachable" &&
+      typeof options.keepCached === "function"
+    ) {
+      options.keepCached(failure);
+    } else {
+      options.showError(failure);
+    }
     if (failure.kind === "unreachable") {
       return { ...openFailureOutcome(options.error) };
     }
@@ -1468,6 +1496,11 @@
       return attachedController.current();
     },
     href,
+    /** @param {MetabrowserTreeSourceKind} kind @param {string} selector @param {string | Uint8Array} [path] @param {string} [fragment] */
+    treeHref: (kind, selector, path, fragment) =>
+      window.MetabrowserSourceRoutes?.codeHref(kind, selector, path, fragment) ?? null,
+    /** @param {string} address */
+    rawHref: (address) => window.MetabrowserSourceRoutes?.rawHref(address) ?? address,
     /**
      * @param {NavigationTarget} target
      * @param {{viewId?: string}=} options

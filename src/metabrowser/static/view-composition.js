@@ -291,7 +291,15 @@
       return false;
     }
     installed.context.current = context;
-    const outcomes = await Promise.all(mounted.map((reread) => isCurrent() && reread(context)));
+    const standingRefresh =
+      (context.path || "") === "" &&
+      typeof window.MetabrowserObjectStore?.refreshRepoStandings === "function"
+        ? window.MetabrowserObjectStore.refreshRepoStandings(host).catch(() => undefined)
+        : null;
+    const [outcomes] = await Promise.all([
+      Promise.all(mounted.map((reread) => isCurrent() && reread(context))),
+      standingRefresh,
+    ]);
     return isCurrent() && outcomes.every((outcome) => outcome === true);
   }
 

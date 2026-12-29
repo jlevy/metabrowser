@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -16,12 +17,13 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 import pytest
 
 from metabrowser import event_log, event_log_views
 from metabrowser.builtin_plugins.github import (
+    catalog_query,
     gh,
     gh_budget,
     gh_lists,
@@ -70,11 +72,29 @@ from metabrowser.builtin_plugins.github.pull_list_route import (
 from metabrowser.builtin_plugins.github.pull_prefetch import Item
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
+    RefreshOutcome,
     clear_pulls,
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PullListName
+from metabrowser.cache import local_sqlite
+from metabrowser.cache.local_sqlite import (
+    LOCAL_SQLITE_POOL,
+    MAINTENANCE_LOCK_NAME,
+    DirLock,
+    DirLockTimeoutError,
+    NameTakenError,
+    PoolCloseTimeoutError,
+    ReadTurnError,
+    WriteTurnError,
+)
+from metabrowser.cache.locks import run_lock_section
+from metabrowser.cache.paths import (
+    MAX_PULL_REQUEST_NUMBER,
+    PullListName,
+    source_pulls_birth,
+    source_pulls_catalog,
+    source_pulls_directory,
+)
 from metabrowser.home import (
     PrivateStorageError,
     ensure_private_directory,
@@ -93,8 +113,11 @@ from tests.github_pull_fixture import (
     account,
     catalog_entries,
     generated_item,
+    head_item,
     install_fake_gh,
+    make_projection_2_catalog,
     make_released_catalog,
+    make_v3_catalog,
     next_link,
     ok,
     seed_catalog,
@@ -114,7 +137,7 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ListedReposit
 
 
 def _path(repository: ListedRepository) -> Path:
-    return repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    return repository.home / source_pulls_catalog(repository.slug)
 
 
 def _seed(repository: ListedRepository, items: list[dict[str, Any]], **kwargs: Any) -> CatalogState:
@@ -469,7 +492,7 @@ def test_closed_rows_page_through_every_old_cap_in_bounded_windows(
     _seed(repository, items)
     view = ListView(repository, None, False)
     numbers: list[int] = []
-    after: int | None = None
+    after: str | int | None = None
     pages = 0
     while True:
         envelope = pull_list_envelope(view, ListWindow("closed", 100, after))
@@ -689,7 +712,7 @@ def test_catalog_members_finds_eight_prs_within_its_read_budget(
     with sqlite3.connect(_path(repository)) as db:
         (summary,) = db.execute("SELECT body FROM pulls WHERE number=1").fetchone()
         db.executemany(
-            "INSERT INTO pulls VALUES (?, 'open', ?, ?)",
+            "INSERT INTO pulls(number, state, updated_at, body) VALUES (?, 'open', ?, ?)",
             ((number, STAMP, summary) for number in range(2, 20_001)),
         )
     numbers = (1, 51, 500, 3000, 12_000, 15_000, 19_000, 20_000)
@@ -777,23 +800,23 @@ def test_a_prefetch_with_work_holds_the_cores_walk_and_not_the_backfill(
     through ``refresh_pull_list``. The backfill reserves nothing for the prefetch: with a
     lane that has work, whose reserve holds the walk, it reads to the oldest row."""
 
-    calls = _provider(monkeypatch, _mostly_closed(1300))
+    calls = _provider(monkeypatch, _mostly_closed(1200))
     graphql = pull_list_refresh.gh_graphql
 
     async def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        gh_budget.spent(1, now=FETCHED_AT)
+        gh_budget.spent(1, now=FETCHED_AT, resource="graphql")
         return await graphql(*args, **kwargs)
 
     monkeypatch.setattr(pull_list_refresh, "gh_graphql", counted)
-    share = gh_budget.SPECULATIVE_CORE_PER_HOUR
+    share = gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
     served = _Served()
     lane = pull_prefetch.lane_of(served)  # pyright: ignore[reportArgumentType]
     lane.queue.append(Item("record", 1))
     try:
-        reserve = pull_prefetch.reserved(FETCHED_AT)
-        # What the prefetch spent earlier in the hour leaves the share less than its caps.
+        reserve = pull_prefetch.reserved(FETCHED_AT, resource="graphql")
+        # What earlier GraphQL speculative work spent leaves the share less than the reserve.
         with gh_budget.speculative():
-            gh_budget.spent(share - reserve, now=FETCHED_AT)
+            gh_budget.spent(share - reserve, now=FETCHED_AT, resource="graphql")
         assert gh_budget.admission(
             ("graphql",), now=FETCHED_AT, speculative=True, reserved=reserve
         ) == gh_budget.Admission(False, "self_ceiling"), "the walk is held"
@@ -801,11 +824,11 @@ def test_a_prefetch_with_work_holds_the_cores_walk_and_not_the_backfill(
     finally:
         lane.queue.clear()
     assert calls == ["graphql:open:start"] + [
-        f"graphql:all:{'start' if not n else f'all-{n}'}" for n in range(0, 1300, 100)
+        f"graphql:all:{'start' if not n else f'all-{n}'}" for n in range(0, 1200, 100)
     ]
-    assert state.done["all"] and state.cached["all"] == 1300
+    assert state.done["all"] and state.cached["all"] == 1200
     assert catalog_search(repository, "#3")["complete"]
-    assert gh_budget.speculative_spent(FETCHED_AT) == share - reserve + 13
+    assert gh_budget.speculative_spent(FETCHED_AT, resource="graphql") == share - reserve + 12
     assert gh_budget.walk_spent(FETCHED_AT) == 0
 
 
@@ -814,8 +837,8 @@ def test_a_spent_share_pauses_the_backfill_and_not_the_readers_prefix(
 ) -> None:
     calls = _provider(monkeypatch, _mostly_closed(450))
     with gh_budget.speculative():
-        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=FETCHED_AT)
-    assert not gh_budget.over_ceiling(FETCHED_AT)
+        gh_budget.spent(gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR, now=FETCHED_AT, resource="graphql")
+    assert not gh_budget.over_ceiling(FETCHED_AT, resource="graphql")
     held = asyncio.run(refresh_pull_list(repository, "open", target=45))
     assert calls == ["graphql:open:start"]
     assert (held.cached["open"], held.done["all"]) == (45, False)
@@ -1173,18 +1196,29 @@ def test_cache_only_get_is_nonmutating_and_counts_are_not_cached_counts(
 
 
 @pytest.mark.parametrize(
-    "damage", ["wal", "oversized-row", "bad-checkpoint", "future-schema", "symlink", "shared"]
+    "damage",
+    [
+        "unsupported-journal",
+        "oversized-row",
+        "bad-checkpoint",
+        "future-schema",
+        "symlink",
+        "shared",
+    ],
 )
 def test_untrusted_catalog_reads_are_bounded_and_never_modify(
     repository: ListedRepository, tmp_path: Path, damage: str
 ) -> None:
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    if damage in {"wal", "oversized-row", "bad-checkpoint", "future-schema"}:
-        with sqlite3.connect(path) as db:
-            if damage == "wal":
-                assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
-            elif damage == "oversized-row":
+    if damage == "unsupported-journal":
+        data = bytearray(path.read_bytes())
+        data[18:20] = b"\x03\x03"
+        path.write_bytes(bytes(data))
+    elif damage in {"oversized-row", "bad-checkpoint", "future-schema"}:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            if damage == "oversized-row":
                 db.execute("UPDATE pulls SET body=?", (" " * 100_000,))
             elif damage == "bad-checkpoint":
                 db.execute("UPDATE checkpoint SET value=?", ('{"schema_version": 1}',))
@@ -1198,24 +1232,33 @@ def test_untrusted_catalog_reads_are_bounded_and_never_modify(
         path.chmod(0o644)
     before = _fingerprint(repository.home)
     assert catalog_window(repository.home, repository.slug, "all", limit=100) == (None, [], None)
-    assert catalog_search(repository, "#1") == {
+    expected_degraded = {
+        "future-schema": "newer_cache",
+        "unsupported-journal": "catalog_unusable",
+        "bad-checkpoint": "catalog_unusable",
+    }.get(damage)
+    expected_search: dict[str, Any] = {
         "rows": [],
         "complete": False,
         "limited": False,
         "truncated": False,
     }
+    if expected_degraded is not None:
+        expected_search["degraded"] = expected_degraded
+    assert catalog_search(repository, "#1") == expected_search
     assert _fingerprint(repository.home) == before
 
 
 def test_empty_initialization_recovers_but_future_schema_refuses_explicitly(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    ensure_private_directory(repository.home, f"sources/{repository.slug}/pulls")
+    relative = source_pulls_catalog(repository.slug)
+    ensure_private_directory(repository.home, source_pulls_directory(repository.slug))
     write_private_file_atomic(repository.home, relative, b"")
     _provider(monkeypatch, [generated_item(1)])
     assert asyncio.run(refresh_pull_list(repository, "all")).cached["all"] == 1
-    with sqlite3.connect(_path(repository)) as db:
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(_path(repository))) as db, db:
         db.execute("PRAGMA user_version=999")
     before = _path(repository).read_bytes()
     calls = _provider(monkeypatch, [generated_item(1)])
@@ -1233,7 +1276,8 @@ def test_empty_initialization_recovers_but_future_schema_refuses_explicitly(
 def _newer_checkpoint(repository: ListedRepository, **fields: object) -> None:
     """Rewrite the checkpoint as a later release might, with fields this one never wrote."""
 
-    with sqlite3.connect(_path(repository)) as db:
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(_path(repository))) as db, db:
         (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
         db.execute("UPDATE checkpoint SET value=?", (json.dumps(json.loads(value) | fields),))
 
@@ -1277,7 +1321,10 @@ def test_a_newer_releases_catalog_is_named_left_alone_and_cleared_by_its_command
     message = str(caught.value)
     assert f"({declared})" in message
     assert "Upgrade metab" in message
-    command = "echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -"
+    command = (
+        "echo '{}' | metab api /api/plugin/github/cache-clear "
+        "-C https://github.com/octo/demo --data -"
+    )
     assert f"`{command}`" in message
     assert calls == []
     assert _path(repository).read_bytes() == before
@@ -1287,35 +1334,130 @@ def test_a_newer_releases_catalog_is_named_left_alone_and_cleared_by_its_command
     assert asyncio.run(refresh_pull_list(repository, "all")).cached["all"] == 2
 
 
-@pytest.mark.parametrize(
-    "damage",
-    ["unknown-field", "garbage", "bad-checkpoint", "foreign-table", "trigger", "no-checkpoint"],
-)
-def test_a_catalog_this_release_cannot_use_is_replaced_by_the_next_write(
+def _damage_rows(path: Path) -> None:
+    """Overwrite the first page of the ``pulls`` table, leaving the versions readable.
+
+    The header, the schema, and the checkpoint are on other pages, so SQLite reads every
+    version the catalog declares and finds the damage only when a statement reaches a row.
+    """
+
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        (page_size,) = db.execute("PRAGMA page_size").fetchone()
+        (root,) = db.execute("SELECT rootpage FROM sqlite_schema WHERE name='pulls'").fetchone()
+    with path.open("r+b") as file:
+        file.seek((root - 1) * page_size)
+        file.write(b"\xff" * page_size)
+
+
+@pytest.mark.parametrize("damage", ["garbage", "rows"])
+def test_a_catalog_sqlite_cannot_read_is_replaced_by_the_next_write(
     repository: ListedRepository,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     damage: str,
 ) -> None:
-    """Disposable: what no newer release claims is rebuilt, not refused forever.
+    """Disposable: a file that is no database, or a damaged one, is rebuilt and not refused."""
 
-    Its SQL never runs: a trigger that would delete every other row on insert is in the
-    file that is replaced, not in the one written.
+    _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
+    path = _path(repository)
+    if damage == "garbage":
+        path.write_bytes(b"not a database" * 10)
+    else:
+        _damage_rows(path)
+    _provider(monkeypatch, [generated_item(1), generated_item(2), generated_item(3)])
+    state = asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert state.cached["all"] == 3
+    window = catalog_window(repository.home, repository.slug, "all", limit=10)
+    assert [row["number"] for row in window[1]] == [3, 2, 1]
+    assert not Path(f"{path}-journal").exists()
+    LOCAL_SQLITE_POOL.close_all()
+    for suffix in ("-wal", "-shm", "-journal"):
+        assert not Path(f"{path}{suffix}").exists()
+    replaced = [r.getMessage() for r in caplog.records if r.getMessage().startswith("replacing")]
+    assert len(replaced) == 1 and "\n" not in replaced[0]
+    assert "https://github.com/octo/demo" in replaced[0]
+    assert pull_catalog.CatalogDamagedError.__name__ in replaced[0]
+
+
+def test_a_replacement_another_programs_file_took_the_place_of_is_not_written_and_says_so(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A write whose replacement finds another program's file at the name stops there.
+
+    The catalog SQLite cannot read has gone, and another program has made a database of
+    its own at the name before the replacement took it, as plain SQLite makes one where
+    there is none. The replacement is not published, and nothing of the refresh is
+    written in the other's database. The refresh answers ``cache_unwritable``, which says
+    why and names the command that clears the cache, since no wait ends it.
     """
 
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    if damage == "unknown-field":
+    path.write_bytes(b"not a database" * 10)
+    remove = type(LOCAL_SQLITE_POOL)._remove_sidecars  # pyright: ignore[reportPrivateUsage]
+
+    def then_another_makes_one(target: Path) -> None:
+        remove(target)
+        # Owner-only, as the home's files are, so that nothing but the name is in the way.
+        mask = os.umask(0o077)
+        try:
+            with contextlib.closing(sqlite3.connect(target)) as db, db:
+                db.execute("CREATE TABLE theirs (n INTEGER)")
+        finally:
+            os.umask(mask)
+
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+    with monkeypatch.context() as watched:
+        watched.setattr(
+            type(LOCAL_SQLITE_POOL), "_remove_sidecars", staticmethod(then_another_makes_one)
+        )
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    message = str(caught.value)
+    assert "another program made a file" in message
+    assert gh_lists.cache_clear_command(repository.source, checkout=False) in message
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT name FROM sqlite_schema").fetchall() == [("theirs",)]
+    told = [r.getMessage() for r in caplog.records if "was not replaced" in r.getMessage()]
+    assert len(told) == 1 and NameTakenError.__name__ in told[0]
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["unknown-field", "bad-checkpoint", "foreign-table", "trigger", "no-checkpoint"],
+)
+def test_a_well_formed_catalog_this_release_cannot_use_is_kept_until_the_reader_clears_it(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    shape: str,
+) -> None:
+    """A database SQLite reads is never replaced, whatever its tables or checkpoint.
+
+    Builds that share a store agree on its format, so one that replaced what another wrote
+    would start the two rebuilding each other's catalog, and lose its rows each time. The
+    refresh says so before it asks GitHub, no statement runs in the file, the trigger's
+    included, and only the reader's clearing removes it.
+    """
+
+    _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
+    path = _path(repository)
+    if shape == "unknown-field":
         _newer_checkpoint(repository, delta_finished_at=None)
-    elif damage == "garbage":
-        path.write_bytes(b"not a database" * 10)
     else:
-        with sqlite3.connect(path) as db:
-            if damage == "bad-checkpoint":
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            if shape == "bad-checkpoint":
                 db.execute("UPDATE checkpoint SET value=?", ('{"schema_version": 1}',))
-            elif damage == "foreign-table":
+            elif shape == "foreign-table":
                 db.execute("CREATE TABLE unexpected(value TEXT)")
-            elif damage == "trigger":
+            elif shape == "trigger":
                 db.execute(
                     "CREATE TRIGGER unexpected AFTER INSERT ON pulls "
                     "BEGIN DELETE FROM pulls WHERE number <> NEW.number; END"
@@ -1323,19 +1465,28 @@ def test_a_catalog_this_release_cannot_use_is_replaced_by_the_next_write(
             else:
                 db.execute("DROP TABLE checkpoint")
     assert read_catalog(repository.home, repository.slug) is None
-    _provider(monkeypatch, [generated_item(1), generated_item(2), generated_item(3)])
-    state = asyncio.run(refresh_pull_list(repository, "all"))
-    assert state.cached["all"] == 3
-    window = catalog_window(repository.home, repository.slug, "all", limit=10)
-    assert [row["number"] for row in window[1]] == [3, 2, 1]
-    for suffix in ("-wal", "-shm", "-journal"):
-        assert not Path(f"{path}{suffix}").exists()
-    replaced = [r.getMessage() for r in caplog.records if r.getMessage().startswith("replacing")]
-    assert len(replaced) == 1 and "\n" not in replaced[0]
-    assert replaced[0].startswith(
-        "replacing the pull-request catalog of https://github.com/octo/demo, which this "
-        "release cannot use (CatalogUnusableError: "
+    before = _catalog_files(repository)
+    calls = _provider(monkeypatch, [generated_item(1), generated_item(2), generated_item(3)])
+    with pytest.raises(PullDataError) as caught:
+        asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "unknown_cache"
+    assert gh_lists.cache_clear_command(repository.source, checkout=False) in str(caught.value)
+    assert calls == []
+    proposed = CatalogState(
+        projection_version=CATALOG_PROJECTION,
+        source=repository.source,
+        repository_id="R_demo",
+        reader=f"gh:{READER}",
+        fetched_at=STAMP,
+        count_at=STAMP,
     )
+    with pytest.raises(UnknownCatalogError):
+        publish_page(repository, None, proposed, (_row(generated_item(2))[0],))
+    assert _catalog_files(repository) == before
+    assert not [r for r in caplog.records if r.getMessage().startswith("replacing")]
+
+    assert clear_pulls(repository.home, repository.slug) > 0
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 3
 
 
 def _catalog_files(repository: ListedRepository) -> dict[str, bytes]:
@@ -1350,13 +1501,14 @@ def _catalog_files(repository: ListedRepository) -> dict[str, bytes]:
 
 
 def _to_wal(repository: ListedRepository, *, live_log: dict[str, object] | None = None) -> None:
-    """Turn the catalog into a write-ahead-log database, as no release of this one writes.
+    """Stage a quiescent or uncheckpointed WAL catalog on disk with no pooled handles open.
 
     With *live_log*, those checkpoint fields are written to the log and not the file, and
     the three files are taken while that writer still has them open, as a newer build's
     would be found while it runs or after it was killed.
     """
 
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
     if live_log is None:
         with contextlib.closing(sqlite3.connect(path)) as db:
@@ -1398,12 +1550,11 @@ def test_a_write_ahead_log_catalog_that_declares_a_newer_version_is_never_replac
     declared: str,
     log: str,
 ) -> None:
-    """Admission's refusal of a journal mode does not permit replacing the catalog.
+    """A WAL catalog declaring a newer version is refused as ``newer_cache`` without touching disk.
 
-    A file whose checkpoint declares the newer version is read in memory and named
-    ``newer_cache``. One whose newer checkpoint is still in its log cannot be read without
-    that log, so it is ``unknown_cache``: either way GitHub is not asked, and no byte of
-    the catalog or its sidecars changes, through the refresh or through a direct write.
+    Whether the newer checkpoint is checkpointed into the main file (Case 2 immutable read)
+    or sits only in an uncheckpointed ``-wal`` (Case 4 private copy), GitHub is not asked,
+    and no byte of the catalog or its sidecars changes, through refresh or direct publish.
     """
 
     _seed(repository, [generated_item(1)])
@@ -1417,13 +1568,9 @@ def test_a_write_ahead_log_catalog_that_declares_a_newer_version_is_never_replac
     with pytest.raises(PullDataError) as caught:
         asyncio.run(refresh_pull_list(repository, "all", retry=True))
     message = str(caught.value)
-    if log == "checkpointed":
-        assert caught.value.state == "newer_cache"
-        assert f"({declared} " in message
-    else:
-        assert caught.value.state == "unknown_cache"
-        assert "(the catalog is not in the rollback-journal mode this release writes)" in message
-    assert "--api /api/plugin/github/cache-clear --data -" in message
+    assert caught.value.state == "newer_cache"
+    assert f"({declared} " in message
+    assert "metab api /api/plugin/github/cache-clear -C" in message
     assert calls == []
     assert _catalog_files(repository) == before
 
@@ -1435,15 +1582,13 @@ def test_a_write_ahead_log_catalog_that_declares_a_newer_version_is_never_replac
         fetched_at=STAMP,
         count_at=STAMP,
     )
-    refused = pull_catalog.NewerCatalogError if log == "checkpointed" else UnknownCatalogError
-    with pytest.raises(refused):
+    with pytest.raises(pull_catalog.NewerCatalogError):
         publish_page(repository, None, proposed, (_row(generated_item(2))[0],))
     assert _catalog_files(repository) == before
 
 
 _UNREAD = [
-    "wal",
-    "large-wal",
+    "unsupported-journal-format",
     "checkpoint-definition",
     "quoted-checkpoint",
     "view-named-checkpoint",
@@ -1476,15 +1621,14 @@ def test_a_catalog_whose_versions_cannot_be_read_is_left_alone_and_named(
     """Nothing says it may go, so nothing replaces it; its message names the clear."""
 
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    if unread in {"wal", "large-wal"}:
-        if unread == "large-wal":
-            # The checkpoint says newer, but a file past the bound is not read.
-            _newer_checkpoint(repository, projection_version=CATALOG_PROJECTION + 1)
-            monkeypatch.setattr(pull_catalog, "_INSPECT_MAX_BYTES", path.stat().st_size - 1)
-        _to_wal(repository)
+    if unread == "unsupported-journal-format":
+        data = bytearray(path.read_bytes())
+        data[18:20] = b"\x03\x03"
+        path.write_bytes(bytes(data))
     elif unread == "checkpoint-definition":
-        with sqlite3.connect(path) as db:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
             db.execute("ALTER TABLE checkpoint ADD COLUMN extra TEXT")
     elif unread == "quoted-checkpoint":
         # The same name, quoted: its definition no longer reads as this release's.
@@ -1540,7 +1684,9 @@ def test_a_newer_checkpoint_in_another_letter_case_is_never_replaced(
     with contextlib.closing(sqlite3.connect(path)) as db:
         tables = db.execute("SELECT name FROM sqlite_schema WHERE type='table'").fetchall()
         written = {table for kind, table, *_ in pull_catalog._SCHEMA if kind == "table"}  # pyright: ignore[reportPrivateUsage]
-        assert {table for (table,) in tables} == written - {"checkpoint"} | {name}
+        assert {table for (table,) in tables} - {"sqlite_stat1"} == written - {"checkpoint"} | {
+            name
+        }
     before = _catalog_files(repository)
     calls = _provider(monkeypatch, [generated_item(1), generated_item(2)])
     if route == "refresh":
@@ -1548,7 +1694,7 @@ def test_a_newer_checkpoint_in_another_letter_case_is_never_replaced(
             asyncio.run(refresh_pull_list(repository, "all", retry=True))
         assert caught.value.state == "unknown_cache"
         assert "checkpoint table is not one this release reads" in str(caught.value)
-        assert "--api /api/plugin/github/cache-clear --data -" in str(caught.value)
+        assert "metab api /api/plugin/github/cache-clear -C" in str(caught.value)
     else:
         proposed = CatalogState(
             projection_version=CATALOG_PROJECTION,
@@ -1581,8 +1727,8 @@ def test_a_catalog_the_cache_refuses_is_not_replaced_and_names_the_command(
         "Metabrowser storage directory is accessible to other users (mode 0644)"
     )
     assert message.endswith(
-        "To clear the GitHub cache of octo/demo, run `echo '{}' | metab "
-        "https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, "
+        "To clear the GitHub cache of octo/demo, run `echo '{}' | "
+        "metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, "
         "then retry"
     )
     assert str(repository.home) not in message and repository.slug not in message
@@ -1598,6 +1744,82 @@ def test_a_catalog_the_cache_refuses_is_not_replaced_and_names_the_command(
     ), logged
 
     assert clear_pulls(repository.home, repository.slug) > 0
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
+
+
+# What the pool raises for a use of the catalog that outlasted a write's wait for it.
+_IN_USE: dict[str, Exception] = {
+    "a read of it": ReadTurnError("another read of the database is still open in this process"),
+    "its writer's first open": WriteTurnError("this process has reads of the database open"),
+    "a close of it": PoolCloseTimeoutError(errno.EBUSY, "the database is still in use"),
+    "its maintenance lock": DirLockTimeoutError(
+        errno.EBUSY, "timed out acquiring maintenance lock .maintenance.lock"
+    ),
+}
+
+
+@pytest.mark.parametrize("held_up", _IN_USE)
+def test_a_write_that_waited_for_a_use_of_the_catalog_says_to_retry_and_names_no_command(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, held_up: str
+) -> None:
+    """A catalog in use for longer than a write waits is no reason to clear it.
+
+    The use ends by itself, so the refresh is to be tried again, which then succeeds. The
+    command that clears the cache, which every other refusal names, would throw away what
+    is saved for nothing.
+    """
+
+    _seed(repository, [generated_item(1)])
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+
+    def in_use(*_args: Any) -> bool:
+        raise _IN_USE[held_up]
+
+    with monkeypatch.context() as held:
+        held.setattr(pull_list_refresh, "publish_page", in_use)
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    message = str(caught.value)
+    assert message == (
+        "the pull-request list could not be written to the cache: the saved data stayed in "
+        "use. Retry in a moment"
+    )
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
+
+
+def test_a_refresh_blocked_by_a_held_maintenance_lock_says_to_retry_and_names_no_clear(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another holder of ``.maintenance.lock`` is a transient wait, not cache damage."""
+
+    store_dir = ensure_private_directory(repository.home, source_pulls_directory(repository.slug))
+    _provider(monkeypatch, [generated_item(1), generated_item(2)])
+    monkeypatch.setattr(local_sqlite, "DIR_LOCK_TIMEOUT_S", 0.05)
+
+    def acquire_bounded(
+        self: DirLock,
+        parent: Path,
+        name: str = MAINTENANCE_LOCK_NAME,
+        *,
+        timeout_s: float = 0.05,
+        **kwargs: Any,
+    ) -> None:
+        real_init(self, parent, name, timeout_s=min(timeout_s, 0.05), **kwargs)
+
+    real_init = DirLock.__init__
+    with DirLock(store_dir, MAINTENANCE_LOCK_NAME), monkeypatch.context() as bounded:
+        bounded.setattr(DirLock, "__init__", acquire_bounded)
+        with pytest.raises(PullDataError) as caught:
+            asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "cache_unwritable"
+    assert isinstance(caught.value.__cause__, DirLockTimeoutError)
+    assert caught.value.__cause__.errno == errno.EBUSY
+    assert caught.value.__cause__.strerror
+    assert str(caught.value) == (
+        "the pull-request list could not be written to the cache: the saved data stayed in "
+        "use. Retry in a moment"
+    )
     assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
 
 
@@ -1700,8 +1922,8 @@ def test_beside_a_checkout_the_command_serves_the_checkout() -> None:
     )
     assert str(error) == (
         "the pull-request list could not be written to the cache: Permission denied. To "
-        "clear the GitHub cache of octo/demo, run `echo '{}' | metab . --api "
-        "/api/plugin/github/cache-clear --data -` in a checkout of octo/demo, then retry"
+        "clear the GitHub cache of octo/demo, run `echo '{}' | metab api "
+        "/api/plugin/github/cache-clear -C . --data -` in a checkout of octo/demo, then retry"
     )
     from metabrowser.builtin_plugins.github.checkout import CheckoutRepository
 
@@ -1724,8 +1946,12 @@ def test_clearing_removes_only_the_plugins_cache_and_never_follows_a_link(
     (pulls / "7.json").symlink_to(outside)
     source = repository.home / f"sources/{repository.slug}"
     kept = {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()}
-    assert clear_pulls(repository.home, repository.slug) == 3
-    assert list(pulls.iterdir()) == []
+    assert clear_pulls(repository.home, repository.slug) == 2
+    # What stays is the record that the store was cleared, which keeps an earlier
+    # version's rows from being carried back into it.
+    assert [entry.name for entry in pulls.iterdir()] == [
+        Path(source_pulls_birth(repository.slug)).name
+    ]
     assert outside.read_text() == "kept"
     assert {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()} == kept
     assert read_list_refresh(repository.home, repository.slug, "all") is None
@@ -1741,9 +1967,11 @@ def test_lock_waiter_cancellation_cannot_publish_later(repository: ListedReposit
     entered, release = threading.Event(), threading.Event()
 
     def hold() -> None:
-        with source_alias_lock(repository.home, repository.slug):
+        with contextlib.closing(sqlite3.connect(_path(repository), isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
             entered.set()
             release.wait(5)
+            db.execute("ROLLBACK")
 
     thread = threading.Thread(target=hold)
     thread.start()
@@ -2024,7 +2252,7 @@ def test_catalog_reconnect_retries_an_early_network_failure_only_once(
     "outcome", ["gh_missing", "not_logged_in", "not_found_or_private", "rate_limited"]
 )
 def test_catalog_reconnect_cannot_bypass_a_non_network_failure(
-    repository: ListedRepository, outcome: str
+    repository: ListedRepository, outcome: RefreshOutcome
 ) -> None:
     write_list_refresh(
         repository.home, repository.slug, "all", PullRefreshStamp(outcome=outcome, at=STAMP)
@@ -2231,15 +2459,15 @@ def test_busy_catalog_checkpoint_does_not_restart_the_open_scan(
     monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT + timedelta(hours=2))
 
     def read_during_commit(home: Path, slug: str) -> CatalogState | None:
-        # The parallel status scan writes the same rollback-journal database.
-        # Hold its exclusive commit phase across the first best-effort read.
+        # In WAL mode, a concurrent writer holding BEGIN IMMEDIATE never blocks readers
+        # or makes read_catalog look cold.
         monkeypatch.setattr(pull_list_refresh, "read_catalog", read_catalog)
-        with (
-            source_alias_lock(home, slug),
-            contextlib.closing(sqlite3.connect(_path(repository))) as db,
-        ):
-            db.execute("BEGIN EXCLUSIVE")
-            return read_catalog(home, slug)
+        with contextlib.closing(sqlite3.connect(_path(repository), isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                return read_catalog(home, slug)
+            finally:
+                db.execute("ROLLBACK")
 
     monkeypatch.setattr(pull_list_refresh, "read_catalog", read_during_commit)
     refreshed = asyncio.run(refresh_pull_list(repository, "open"))
@@ -2384,7 +2612,7 @@ def test_closed_includes_merged_and_duplicate_pages_do_not_inflate_cached(
     assert publish_page(repository, state, state, (_row(item)[0], _row(item)[0]))
     loaded, rows, _ = catalog_window(repository.home, repository.slug, "closed", limit=100)
     assert loaded is not None and loaded.cached == {"all": 1, "open": 0, "closed": 1}
-    assert rows[0]["merged"] is True
+    assert rows[0]["state"] == "merged"
 
 
 @pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
@@ -2393,6 +2621,7 @@ def test_catalog_sidecars_follow_private_path_admission(
     repository: ListedRepository, tmp_path: Path, suffix: str, kind: str
 ) -> None:
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     side = Path(str(_path(repository)) + suffix)
     if kind == "shared":
         side.write_bytes(b"untrusted")
@@ -2580,12 +2809,15 @@ def test_outcome_writer_cannot_erase_another_workers_hold(
 def test_cancelled_stamp_waiter_cannot_publish_after_lock_release(
     repository: ListedRepository,
 ) -> None:
+    _seed(repository, [generated_item(1)])
     entered, release = threading.Event(), threading.Event()
 
     def hold() -> None:
-        with source_alias_lock(repository.home, repository.slug):
+        with contextlib.closing(sqlite3.connect(_path(repository), isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
             entered.set()
             release.wait(5)
+            db.execute("ROLLBACK")
 
     thread = threading.Thread(target=hold)
     thread.start()
@@ -2620,26 +2852,26 @@ def test_cancelled_stamp_waiter_cannot_publish_after_lock_release(
         "CREATE TABLE unexpected(value TEXT)",
     ],
 )
-def test_incompatible_sqlite_schema_is_refused_by_reads_and_replaced_by_a_write(
+def test_incompatible_sqlite_schema_is_refused_by_reads_and_by_writes_until_it_is_cleared(
     repository: ListedRepository, alter: str
 ) -> None:
     state = _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    with sqlite3.connect(path) as db:
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.execute(alter)
     before = _fingerprint(repository.home)
     assert catalog_window(repository.home, repository.slug, "all", limit=100) == (None, [], None)
     assert _fingerprint(repository.home) == before
-    # The publisher expected the checkpoint it read before, which is gone with the file.
-    assert publish_page(repository, state, state, (_row(generated_item(2))[0],)) is False
-    with sqlite3.connect(path) as db:
-        # The empty catalog this release writes: its own tables and index, and nothing else.
-        assert set(db.execute("SELECT type,name FROM sqlite_schema")) == {
-            (kind, name)
-            for kind, name, *_ in pull_catalog._SCHEMA  # pyright: ignore[reportPrivateUsage]
-        }
-        assert db.execute("SELECT count(*) FROM pulls").fetchone() == (0,)
-    assert read_catalog(repository.home, repository.slug) is None
+    # SQLite reads it, so it is some build's catalog and not damage: a writer leaves it.
+    with pytest.raises(UnknownCatalogError):
+        publish_page(repository, state, state, (_row(generated_item(2))[0],))
+    assert _fingerprint(repository.home) == before
+
+    assert clear_pulls(repository.home, repository.slug) > 0
+    assert publish_page(repository, None, state, (_row(generated_item(2))[0],))
+    window = catalog_window(repository.home, repository.slug, "all", limit=100)
+    assert [row["number"] for row in window[1]] == [2]
 
 
 # JSON Schema keywords whose value names schemas, rather than being one, and keywords
@@ -2696,12 +2928,82 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         ),
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
-        "tables, CATALOG_SCHEMA": (3, "32b7c936900d0cfd"),
-        "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
-        "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
+        "tables, CATALOG_SCHEMA": (9, "ac52cbedf8ff3d86"),
+        "checkpoint, CHECKPOINT_SCHEMA": (2, "f9c12f7ddd057cbd"),
+        "rows, CATALOG_PROJECTION": (3, "d1a36a5386522286"),
     }
     # A checkpoint writes the version it names, or an older release cannot see it.
     assert CatalogState.model_fields["schema_version"].default == pull_catalog.CHECKPOINT_SCHEMA
+
+
+def test_v3_rollback_catalog_upgrades_in_place_to_v4_wal_preserving_rows_and_status(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Existing 0.17.0 schema-3 rollback catalogs upgrade in place to v4 WAL with zero refetches."""
+    from metabrowser.builtin_plugins.github.pull_status import (
+        BUCKETS,
+        ChecksSummary,
+        PullStatus,
+    )
+
+    items = [generated_item(1), generated_item(2)]
+    initial = _seed(repository, items)
+    kept_status = PullStatus(
+        number=1,
+        head="a" * 40,
+        base_ref="main",
+        observed_at=STAMP,
+        observed_by="read",
+        conflicts="mergeable",
+        merge_state="clean",
+        review_decision="approved",
+        checks=ChecksSummary(
+            state="success", counts={bucket: int(bucket == "pass") for bucket in BUCKETS}
+        ),
+    )
+    assert pull_catalog.write_pull_status(repository, kept_status)
+    make_v3_catalog(repository)
+
+    # Read-only GET on a v3 rollback catalog succeeds with zero mutations on disk.
+    before = _fingerprint(repository.home)
+    state_ro, rows_ro, _ = catalog_window(repository.home, repository.slug, "all", limit=10)
+    assert state_ro == initial and [r["number"] for r in rows_ro] == [2, 1]
+    assert pull_catalog.read_pull_status(repository.home, repository.slug, 1) == kept_status
+    assert _fingerprint(repository.home) == before
+
+    # First writer (upgrade_catalog / refresh) upgrades in place to v4 WAL with zero GitHub calls.
+    calls = _provider(monkeypatch, items)
+    assert pull_catalog.upgrade_catalog(repository)
+    assert calls == []
+    # Passive checkpoint flushes the bumped user_version into the main DB header before pool close.
+    header = _path(repository).read_bytes()[:100]
+    assert int.from_bytes(header[60:64]) == pull_catalog.CATALOG_SCHEMA
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(_path(repository))) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert db.execute("PRAGMA user_version").fetchone() == (pull_catalog.CATALOG_SCHEMA,)
+        assert db.execute("SELECT COUNT(*) FROM pulls").fetchone() == (2,)
+        assert db.execute("SELECT COUNT(*) FROM pull_status").fetchone() == (1,)
+    assert read_catalog(repository.home, repository.slug) == initial
+    assert pull_catalog.read_pull_status(repository.home, repository.slug, 1) == kept_status
+
+
+def test_older_release_header_check_refuses_v4_wal_catalog_as_newer_cache(
+    repository: ListedRepository,
+) -> None:
+    """Shipped <= 0.17.0 builds read ``header[60:64]`` before WAL refusal and report ``newer_cache``."""
+    _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
+    header = _path(repository).read_bytes()[:100]
+    assert header[18:20] == b"\x02\x02"
+    found_user_version = int.from_bytes(header[60:64])
+    assert found_user_version == pull_catalog.CATALOG_SCHEMA
+    # Replicate shipped 0.17.0 _admit order: header[18:20] != b"\x01\x01" checks user_version <= 3 FIRST.
+    with pytest.raises(
+        pull_catalog.NewerCatalogError,
+        match=f"catalog schema {pull_catalog.CATALOG_SCHEMA}, where this release reads up to 3",
+    ):
+        pull_catalog._refuse_newer("catalog schema", found_user_version, 3)  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize("owner", ["OcTo", "someone"])
@@ -2721,12 +3023,21 @@ def test_fake_graphql_respects_repository_identity(
         assert caught.value.state == "not_found_or_private"
 
 
-def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
+def test_a_whole_list_of_an_earlier_projection_is_read_again_and_stays_whole(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The backfill reads such a list again from its first page, once, and resumes.
+
+    Through that pass the list is whole, as it was: no pull request is missing, so the
+    route says ``complete`` and a reader's own scan has nothing to start for. What the
+    pass has not reached is told by ``rows_projection``, which is this build's only after
+    the last page.
+    """
+
     items = [generated_item(n) for n in range(1, 251)]
     _seed(repository, items)
-    # An actual pre-avatar cache has neither the checkpoint field nor the row field.
+    # An actual pre-avatar cache has neither the checkpoint field nor the row field. A
+    # reader's scan that completed its list left the backfill's cursor where it stood.
     with sqlite3.connect(_path(repository)) as db:
         checkpoint = json.loads(db.execute("SELECT value FROM checkpoint").fetchone()[0])
         del checkpoint["projection_version"]
@@ -2740,6 +3051,7 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
             db.execute("UPDATE pulls SET body=? WHERE number=?", (json.dumps(value), number))
     old = read_catalog(repository.home, repository.slug)
     assert old is not None and old.projection_version == 0 and old.done["all"]
+    assert old.rows_projection == 0 and old.backfill_from is None
     write_list_refresh(
         repository.home,
         repository.slug,
@@ -2757,8 +3069,9 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
     view = ListView(repository, None, False)
     envelope = pull_list_envelope(view, ListWindow("all"))
     assert envelope["complete"] and envelope["catalog_fetched"] == 250
-    assert envelope["rows"][0]["author_avatar_url"] is None
-    assert not refresh_wanted(view, RefreshRequest("all", 500))
+    assert envelope["rows"][0]["actor"]["avatar_url"] is None
+    # The pass is due as any backfill page is: background work the next ask starts.
+    assert refresh_wanted(view, RefreshRequest("all", 500)) == "backfill"
     assert calls == [] and _fingerprint(repository.home) == before
     real = pull_list_refresh._read_page
 
@@ -2779,18 +3092,20 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
             await task
 
     asyncio.run(interrupt())
+    # From the first page, not from the cursor that stood.
+    assert calls == ["graphql:updated:start", "graphql:all:start"]
     partial = read_catalog(repository.home, repository.slug)
-    assert partial is not None and partial.projection_version == CATALOG_PROJECTION
-    assert not partial.done["all"] and partial.backfill_cursor == "all-100"
+    assert partial is not None and partial.done["all"] and partial.backfill_cursor == "all-100"
+    assert partial.rows_projection == 0 and partial.backfill_due
     assert partial.cached == old.cached and partial.totals == old.totals
     assert partial.epoch == old.epoch and partial.watermark == old.watermark
     assert partial.cursors["open"] == old.cursors["open"]
     assert partial.covered["open"] == old.covered["open"]
     assert partial.fetched_at == old.fetched_at
     envelope = pull_list_envelope(view, ListWindow("all"))
-    assert not envelope["complete"] and envelope["catalog_fetched"] == 250
+    assert envelope["complete"] and envelope["catalog_fetched"] == 250
     assert (
-        envelope["rows"][0]["author_avatar_url"]
+        envelope["rows"][0]["actor"]["avatar_url"]
         == "https://avatars.githubusercontent.com/u/123?s=40"
     )
     oldest = catalog_row(repository.home, repository.slug, 1)
@@ -2800,14 +3115,16 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
     final = asyncio.run(refresh_pull_list(repository, "all"))
     assert calls == ["graphql:all:all-100", "graphql:all:all-200"]
     assert final.done["all"] and final.cached == old.cached
+    assert final.rows_projection == CATALOG_PROJECTION and not final.backfill_due
     oldest = catalog_row(repository.home, repository.slug, 1)
     assert oldest is not None and oldest.author_avatar_url is not None
+    assert not refresh_wanted(view, RefreshRequest("all", 500))
     calls.clear()
     asyncio.run(refresh_pull_list(repository, "all", retry=True))
     assert calls == ["graphql:updated:start"]
 
 
-def test_projection_reset_loser_keeps_the_winners_resume_cursor(
+def test_a_job_that_loses_that_passs_first_page_goes_on_from_the_winners_cursor(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     items = [generated_item(n) for n in range(1, 151)]
@@ -2826,17 +3143,18 @@ def test_projection_reset_loser_keeps_the_winners_resume_cursor(
         nonlocal attempted
         if not attempted and previous is not None and previous.projection_version == 0:
             attempted = True
-            winner = proposed.model_copy(update={"backfill_cursor": "all-100"})
-            assert await real(repo, previous, winner, ())
+            # Another process's job read the same first page and wrote it first.
+            assert await real(repo, previous, proposed, rows)
         return await real(repo, previous, proposed, rows)
 
     monkeypatch.setattr(pull_list_refresh, "_publish", competing)
     final = asyncio.run(refresh_pull_list(repository, "all"))
-    assert attempted and calls == ["graphql:all:all-100"]
+    assert attempted and calls == ["graphql:all:start", "graphql:all:all-100"]
     assert final.done["all"] and final.cached == old.cached and final.epoch == old.epoch
+    assert final.rows_projection == CATALOG_PROJECTION
 
 
-def test_projection_reset_preserves_an_active_delta_checkpoint_before_network(
+def test_a_delta_scan_under_way_is_resumed_before_that_pass_and_the_checkpoint_stands(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     old = _seed(repository, [generated_item(7)])
@@ -2869,21 +3187,283 @@ def test_projection_reset_preserves_an_active_delta_checkpoint_before_network(
             await task
 
     asyncio.run(exercise())
-    current = read_catalog(repository.home, repository.slug)
-    assert current is not None and current.projection_version == CATALOG_PROJECTION
-    for key in (
-        "reader",
-        "source",
-        "repository_id",
-        "epoch",
-        "fetched_at",
-        "count_at",
-        "watermark",
-        "delta_cursor",
-        "delta_watermark",
-        "delta_started",
-        "cached",
-        "totals",
-    ):
-        assert getattr(current, key) == getattr(old, key), key
-    assert not current.done["all"] and calls == []
+    # Nothing is written to say a pass is due: the checkpoint that was read says so.
+    assert read_catalog(repository.home, repository.slug) == old and calls == []
+
+
+def _backfill_pages(monkeypatch: pytest.MonkeyPatch, repository: ListedRepository) -> list[Any]:
+    """Each backfill page as it is asked: the cursor, and the checkpoint that stood then."""
+
+    real = pull_list_refresh._read_page
+    asked: list[Any] = []
+
+    async def recorded(*args: Any, **kwargs: Any) -> Any:
+        if kwargs["backfill"]:
+            asked.append((args[2], read_catalog(repository.home, repository.slug)))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(pull_list_refresh, "_read_page", recorded)
+    return asked
+
+
+def test_a_list_an_earlier_projection_left_part_way_is_completed_then_read_again(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its backfill reads on from where it stood, so the list is whole as soon as it can be.
+
+    What that backfill read before its cursor is an earlier projection's, which only a
+    pass from the first page reaches, so completing the list claims no more than that.
+    """
+
+    items = [generated_item(n) for n in range(1, 251)]
+    old = _seed(repository, items)
+    part_way = old.model_copy(
+        update={
+            "projection_version": 2,
+            "done": {"all": False, "open": True, "closed": True},
+            "backfill_cursor": "all-100",
+        }
+    )
+    assert publish_page(repository, old, part_way, ())
+    _provider(monkeypatch, items)
+    asked = _backfill_pages(monkeypatch, repository)
+    final = asyncio.run(refresh_pull_list(repository, "all"))
+    assert [cursor for cursor, _ in asked] == ["all-100", "all-200", None, "all-100", "all-200"]
+    whole = asked[2][1]
+    assert whole.done["all"] and whole.rows_projection == 2 and whole.backfill_due
+    assert final.done["all"] and final.rows_projection == CATALOG_PROJECTION
+    assert not final.backfill_due
+
+
+def test_a_pass_whose_cursor_github_rejects_begins_again_and_is_not_taken_for_ended(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole list keeps a backfill cursor only while it is being read again.
+
+    So clearing a rejected cursor alone would say the pass had ended, with the rows it
+    never reached still an earlier projection's.
+    """
+
+    items = [generated_item(n) for n in range(1, 251)]
+    old = _seed(repository, items)
+    assert publish_page(repository, old, old.model_copy(update={"backfill_cursor": "expired"}), ())
+    under_way = read_catalog(repository.home, repository.slug)
+    assert under_way is not None and under_way.done["all"]
+    assert under_way.rows_projection == 0 and under_way.backfill_due
+    _provider(monkeypatch, items)
+    asked = _backfill_pages(monkeypatch, repository)
+    recorded = pull_list_refresh._read_page
+
+    async def rejecting(*args: Any, **kwargs: Any) -> Any:
+        if args[2] == "expired":
+            asked.append((args[2], None))
+            raise GhCursorError("the cursor is invalid")
+        return await recorded(*args, **kwargs)
+
+    monkeypatch.setattr(pull_list_refresh, "_read_page", rejecting)
+    final = asyncio.run(refresh_pull_list(repository, "all"))
+    assert [cursor for cursor, _ in asked] == ["expired", None, "all-100", "all-200"]
+    begun_again = asked[1][1]
+    assert begun_again.done["all"] and begun_again.backfill_cursor is None
+    assert begun_again.rows_projection == 0 and begun_again.backfill_due
+    assert final.rows_projection == CATALOG_PROJECTION and final.backfill_cursor is None
+
+
+def test_a_readers_scan_that_completes_the_list_ends_its_backfill(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [generated_item(n) for n in range(1, 151)]
+    old = _seed(repository, items)
+    # The backfill stands part way, and the reader's scan of every state has read nothing.
+    part_way = old.model_copy(
+        update={
+            "done": dict.fromkeys(("all", "open", "closed"), False),
+            "covered": dict.fromkeys(("all", "open", "closed"), 0),
+            "backfill_cursor": "all-100",
+        }
+    )
+    assert publish_page(repository, old, part_way, ())
+    _provider(monkeypatch, items)
+    asked = _backfill_pages(monkeypatch, repository)
+    final = asyncio.run(refresh_pull_list(repository, "all", target=500))
+    assert asked == [] and final.done["all"] and final.backfill_cursor is None
+    assert final.rows_projection == CATALOG_PROJECTION and not final.backfill_due
+
+
+def _filterable_items() -> list[dict[str, Any]]:
+    """Pull requests that differ in each thing a list query filters or orders by."""
+
+    def assignee(login: str) -> dict[str, Any]:
+        return {"login": login, "avatar_url": "https://avatars.githubusercontent.com/u/9?v=4"}
+
+    def milestone(number: int, title: str) -> dict[str, Any]:
+        return {"number": number, "title": title, "state": "open"}
+
+    bug = {"name": "bug", "color": "d73a4a", "description": "Something isn't working"}
+    ui = {"name": "ui", "color": "0e8a16", "description": None}
+    ada = {"login": "ada", "avatar_url": None}
+    return [
+        head_item(1, "fix/parser", "Fix the parser crash")
+        | {
+            "labels": [bug],
+            "assignees": [assignee("maintainer")],
+            "milestone": milestone(3, "v1.3"),
+            "review_decision": "APPROVED",
+            "comments": 5,
+            "updated_at": "2026-09-17T11:59:00Z",
+        },
+        head_item(2, "feat/tabs", "Add tabs to the panel", draft=True)
+        | {
+            "user": ada,
+            "labels": [bug, ui],
+            "milestone": milestone(4, "v2.0"),
+            "review_decision": "REVIEW_REQUIRED",
+            "comments": 4,
+            "reactions_count": 7,
+        },
+        head_item(3, "feat/sort", "Sort the panel rows")
+        | {
+            "assignees": [assignee("maintainer"), assignee("reviewer")],
+            "review_decision": "CHANGES_REQUESTED",
+            "comments": 9,
+            "reactions_count": 1,
+        },
+        head_item(4, "fix/tabs", "Fix a crash in tabs", state="closed", merged=True)
+        | {
+            "labels": [ui],
+            "assignees": [assignee("reviewer")],
+            "milestone": milestone(3, "v1.3"),
+            "review_decision": "APPROVED",
+            "comments": 2,
+            "reactions_count": 3,
+        },
+        head_item(5, "chore/notes", "Tidy the notes", state="closed"),
+        head_item(6, "fix/order", "Fix the row order")
+        | {
+            "user": ada,
+            "labels": [bug],
+            "milestone": milestone(3, "v1.3"),
+            "comments": 1,
+            "reactions_count": 2,
+        },
+    ]
+
+
+# One query at least for each parameter that selects or orders rows, with an answer the
+# rows above make worth checking: no query here matches nothing, or everything, by chance.
+_LIST_QUERIES: Final[tuple[dict[str, str], ...]] = (
+    {"state": "all"},
+    {"state": "open"},
+    {"state": "closed"},
+    {"state": "open", "substate": "draft"},
+    {"state": "open", "substate": "ready"},
+    {"state": "closed", "substate": "merged"},
+    {"state": "closed", "substate": "unmerged"},
+    {"state": "all", "author": "ada"},
+    {"state": "all", "label": "bug"},
+    {"state": "all", "label": "ui", "author": "ada"},
+    {"state": "all", "q": "crash", "mode": "window"},
+    {"state": "all", "sort": "created"},
+    {"state": "all", "sort": "created", "order": "asc"},
+    {"state": "all", "sort": "updated", "order": "asc"},
+    {"state": "all", "sort": "updated", "limit": "2"},
+    {"state": "all", "assignee": "maintainer"},
+    {"state": "all", "assignee": "none"},
+    {"state": "all", "milestone": "v1.3"},
+    {"state": "open", "milestone": "none"},
+    {"state": "all", "review": "approved"},
+    {"state": "open", "review": "review_required"},
+    {"state": "all", "review": "changes_requested"},
+    {"state": "all", "sort": "comments"},
+    {"state": "all", "sort": "comments", "order": "asc"},
+    {"state": "all", "sort": "reactions"},
+    {"state": "all", "label": "bug", "milestone": "v1.3"},
+    {"state": "all", "author": "ada", "sort": "comments"},
+    {"state": "all", "assignee": "reviewer", "review": "approved", "sort": "reactions"},
+)
+
+
+def _list_answers(repository: ListedRepository) -> list[dict[str, Any]]:
+    view = ListView(repository, None, False)
+    answers: list[dict[str, Any]] = []
+    for params in _LIST_QUERIES:
+        query = catalog_query.parse_catalog_query("pull", params)
+        window = ListWindow(query.state, limit=query.limit, filter_query=query)
+        answers.append(dict(pull_list_envelope(view, window)))
+    return answers
+
+
+def _list_answer(envelope: dict[str, Any]) -> tuple[list[int], int | None, bool]:
+    """Which rows a query answered with, in their order, how many matched, and if more follow."""
+
+    numbers = [row["number"] for row in envelope["rows"]]
+    return numbers, envelope["matched"], envelope["next_after"] is not None
+
+
+def _facet_names(facet: Any) -> list[str] | None:
+    if facet is None:
+        return None
+    return [item["name"] if isinstance(item, dict) else item for item in facet]
+
+
+def test_rows_of_an_earlier_projection_answer_as_the_list_read_again_does_or_say_unknown(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before its list is read again, an upgraded catalog never answers what it cannot know.
+
+    Every query either answers as it will once the list is read again, or names the
+    parameters it cannot answer and gives no count and no rows, which is not a count of
+    none. It says so only where the earlier rows would mislead: the same catalog read
+    without that check answers those queries differently from the list read again, and
+    no others. The list itself is whole throughout.
+
+    Which parameters those are is not restated here. A parameter or an order added to
+    the grammar needs a query above, and this then judges it from the rows.
+    """
+
+    # All but the cursor a page continues after, and the lookup of one number.
+    asked = {key for params in _LIST_QUERIES for key in params}
+    assert asked == catalog_query._PULL_PARAMS - {"after", "at"}
+    assert {params.get("sort", "updated") for params in _LIST_QUERIES} == catalog_query._SORT_FIELDS
+
+    items = _filterable_items()
+    _seed(repository, items)
+    make_projection_2_catalog(repository)
+    assert pull_catalog.upgrade_catalog(repository)
+    earlier = read_catalog(repository.home, repository.slug)
+    assert earlier is not None and earlier.rows_projection == 2 and earlier.done["all"]
+    stale = _list_answers(repository)
+    with monkeypatch.context() as unchecked:
+        unchecked.setattr(catalog_query, "unanswered", lambda query, projection: ())
+        unchecked.setattr(catalog_query, "_known_facets", lambda facets, projection: facets)
+        naive = _list_answers(repository)
+
+    _provider(monkeypatch, items)
+    final = asyncio.run(refresh_pull_list(repository, "all"))
+    assert final.rows_projection == CATALOG_PROJECTION
+    fresh = _list_answers(repository)
+
+    said_unknown: set[str] = set()
+    for params, was, unchecked_answer, now in zip(_LIST_QUERIES, stale, naive, fresh, strict=True):
+        assert "unknown" not in now and now["matched"] is not None, params
+        misleads = _list_answer(unchecked_answer) != _list_answer(now)
+        if "unknown" in was:
+            assert misleads, f"{params} is answerable from the earlier rows"
+            assert set(was["unknown"]) <= set(params), params
+            assert _list_answer(was) == ([], None, False), params
+            said_unknown.update(was["unknown"])
+        else:
+            assert not misleads and _list_answer(was) == _list_answer(now), params
+        # No pull request is missing, whatever the query: the list's own facts stand.
+        for key in ("complete", "total", "repository_total", "filter_totals", "fetched"):
+            assert was[key] == now[key], (params, key)
+        assert was["complete"] is True, params
+        for name in ("authors", "labels", "assignees", "milestones"):
+            told, kept = _facet_names(was["facets"][name]), _facet_names(now["facets"][name])
+            if _facet_names(unchecked_answer["facets"][name]) == kept:
+                assert told == kept, (params, name)
+            else:
+                assert told is None, (params, name)
+    # The rows above do tell the two apart: some queries are unknown, and some facets.
+    assert said_unknown and stale[0]["facets"]["assignees"] is None
+    assert fresh[0]["facets"]["assignees"]

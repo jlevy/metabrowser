@@ -27,8 +27,8 @@ repository’s root. Anything else goes to `classify_root_argument` in `cache/ur
 whose grammar is frozen in `tests/fixtures/repository-cache/url-grammar.json`; a bare
 path is never rewritten into a `file://` source.
 An argument that names nothing on disk and begins with a host a reducer claims, such as
-`github.com/owner/repo`, is given `https://` before it is classified (`_root_in_full` in
-`cli/main.py`). Provider reducers run first (`cache/providers.py`); core names no
+`github.com/owner/repo`, is given `https://` before it is classified (`root_in_full` in
+`cli/core/target.py`). Provider reducers run first (`cache/providers.py`); core names no
 provider, and the GitHub reducer in `builtin_plugins/github/urls.py` turns web, raw, and
 SSH spellings of a github.com repository into its canonical `https://` source plus a
 selection. `file://` and `https://` sources are acquired; SSH is classified and refused.

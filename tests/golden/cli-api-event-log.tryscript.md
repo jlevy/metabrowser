@@ -39,7 +39,7 @@ resolves it per request.
 `limit` keeps the answer short; `matched` says how many records the filters let through.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?limit=2'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?limit=2' -C root
 api: /api/event-log?limit=2
 status: 200
 {
@@ -47,10 +47,20 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [
@@ -87,6 +97,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 13,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -127,7 +141,7 @@ status: 200
 ## Test: what failed or timed out
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?outcome=timeout,failed'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?outcome=timeout,failed' -C root
 api: /api/event-log?outcome=timeout,failed
 status: 200
 {
@@ -135,10 +149,20 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [
@@ -178,6 +202,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 2,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -236,7 +264,7 @@ status: 200
 here the refresh job and the `gh` process it waited on.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?span=8&event=start,end'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?span=8&event=start,end' -C root
 api: /api/event-log?span=8&event=start,end
 status: 200
 {
@@ -244,10 +272,20 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [
@@ -287,6 +325,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 3,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -359,7 +401,7 @@ A start with open records and no end is work that was still running when the log
 stopped.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?name=comparison_cache&event=start,open'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?name=comparison_cache&event=start,open' -C root
 api: /api/event-log?name=comparison_cache&event=start,open
 status: 200
 {
@@ -367,10 +409,20 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [
@@ -410,6 +462,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 4,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -475,7 +531,7 @@ status: 200
 ## Test: the slowest records of another segment
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?file=events-20261118T090000Z-p17-000.jsonl&sort=duration&min_ms=1000'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?file=events-20261118T090000Z-p17-000.jsonl&sort=duration&min_ms=1000' -C root
 api: /api/event-log?file=events-20261118T090000Z-p17-000.jsonl&sort=duration&min_ms=1000
 status: 200
 {
@@ -483,10 +539,20 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [
@@ -523,6 +589,8 @@ status: 200
   "file": "events-20261118T090000Z-p17-000.jsonl",
   "scanned": 3,
   "matched": 1,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "events": [
     {
       "v": 1,
@@ -553,7 +621,7 @@ status: 200
 ## Test: a state directory with no log is an answer, not an error
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/missing metab root --api '/api/event-log?limit=1'
+$ METABROWSER_STATE_DIR=$PWD/missing metab api '/api/event-log?limit=1' -C root
 api: /api/event-log?limit=1
 status: 200
 {
@@ -561,10 +629,20 @@ status: 200
   "directory": "[CWD]/missing/events",
   "state": "absent",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [],
@@ -584,6 +662,8 @@ status: 200
   "file": null,
   "scanned": 0,
   "matched": 0,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "events": [],
   "open": []
 }
@@ -593,11 +673,11 @@ status: 200
 ## Test: a filter the route cannot apply is refused
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?kind=jobs'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?kind=jobs' -C root
 api: /api/event-log?kind=jobs
 status: 400
 {
-  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe; not jobs",
+  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe, connectivity; not jobs",
   "code": "invalid_query"
 }
 Error: /api/event-log?kind=jobs returned HTTP 400
@@ -607,7 +687,7 @@ Error: /api/event-log?kind=jobs returned HTTP 400
 ## Test: a segment the directory does not hold is not found
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?file=events-20200101T000000Z-p1-000.jsonl'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?file=events-20200101T000000Z-p1-000.jsonl' -C root
 api: /api/event-log?file=events-20200101T000000Z-p1-000.jsonl
 status: 404
 {

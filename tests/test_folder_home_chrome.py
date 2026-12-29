@@ -83,7 +83,15 @@ def test_the_folder_name_and_zero_go_home_as_a_fresh_load_shows_it(
     with log.open("w", encoding="utf-8") as output:
         # --exit-on-eof: closing stdin stops the server however this test ends.
         server = subprocess.Popen(
-            [str(_METAB), str(checkout), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            [
+                str(_METAB),
+                "serve",
+                str(checkout),
+                "--no-open",
+                "--port",
+                str(_free_port()),
+                "--exit-on-eof",
+            ],
             stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.STDOUT,

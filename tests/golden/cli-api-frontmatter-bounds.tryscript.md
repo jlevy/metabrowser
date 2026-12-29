@@ -39,7 +39,7 @@ The answer has the file’s text and kind, no `frontmatter`, the page’s senten
 reason.
 
 ```console
-$ metab docs --api '/api/file?path=bomb.md' > bomb.txt
+$ metab api '/api/file?path=bomb.md' -C docs > bomb.txt
 ? 0
 ```
 
@@ -61,7 +61,7 @@ where the Frontmatter disclosure would be
 (`cli-ui-markdown-frontmatter-error.tryscript.md`).
 
 ```console
-$ metab docs --untrusted --api '/api/kpress/render?path=bomb.md&view=document' > render.txt
+$ metab api '/api/kpress/render?path=bomb.md&view=document' -C docs --untrusted > render.txt
 ? 0
 ```
 
@@ -88,7 +88,7 @@ key would write both its values into the reason.
 Both are measured on the composed document, and refused with the same short reason.
 
 ```console
-$ metab docs --api '/api/file?path=merge.md' > merge.txt
+$ metab api '/api/file?path=merge.md' -C docs > merge.txt
 ? 0
 ```
 
@@ -100,7 +100,7 @@ $ grep -E '^  "frontmatter' merge.txt
 ```
 
 ```console
-$ metab docs --api '/api/file?path=duplicate.md' > duplicate.txt
+$ metab api '/api/file?path=duplicate.md' -C docs > duplicate.txt
 ? 0
 ```
 
@@ -114,7 +114,7 @@ $ grep -E '^  "frontmatter' duplicate.txt
 ## Test: a tag its constructor refuses is a reason, not an internal error
 
 ```console
-$ metab docs --api '/api/file?path=badtag.md' > badtag.txt
+$ metab api '/api/file?path=badtag.md' -C docs > badtag.txt
 ? 0
 ```
 
@@ -129,7 +129,7 @@ $ grep -E '^  "(type|frontmatter|frontmatter_error|frontmatter_error_detail)":' 
 ## Test: an alias inside its own anchor is refused
 
 ```console
-$ metab docs --api '/api/file?path=loop.md' > loop.txt
+$ metab api '/api/file?path=loop.md' -C docs > loop.txt
 ? 0
 ```
 
@@ -145,7 +145,7 @@ $ grep -E '^  "frontmatter' loop.txt
 Each use of the anchor is its own copy of the value.
 
 ```console
-$ metab docs --api '/api/file?path=shared.md' > shared.txt
+$ metab api '/api/file?path=shared.md' -C docs > shared.txt
 ? 0
 ```
 
@@ -177,7 +177,7 @@ float JSON cannot hold is its YAML spelling, a date is ISO 8601, and a key that 
 string is its JSON text.
 
 ```console
-$ metab docs --api '/api/file?path=tags.md' > tags.txt
+$ metab api '/api/file?path=tags.md' -C docs > tags.txt
 ? 0
 ```
 

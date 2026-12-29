@@ -41,6 +41,7 @@ from metabrowser.git.wire import (
     GitCommitDetail,
     GitCommitStats,
     GitFileChange,
+    contributor_id_for,
     is_full_revision,
 )
 from metabrowser.settings import GIT_COMMIT_MAX_FILES
@@ -343,7 +344,11 @@ def parse_commit_detail(
         id=revision,
         short_id=short_id,
         parent_ids=[p for p in parents.split(" ") if is_full_revision(p)],
-        author=GitAuthor(name=name, email=email),
+        author=GitAuthor(
+            name=name,
+            email=email,
+            contributor_id=contributor_id_for(name, email),
+        ),
         authored_at=parse_epoch(authored),
         committed_at=parse_epoch(committed),
         subject=subject,

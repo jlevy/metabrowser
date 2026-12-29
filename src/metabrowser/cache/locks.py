@@ -489,7 +489,14 @@ def _replace_shared_lock_file(home: Path, relative_path: str) -> None:
     path = home / relative_path
     # "keep": the old lock file must stay exactly as it is until the replacement is
     # renamed over it, and the write below repairs the directories it goes through.
-    fd = open_private_file(home, relative_path, os.O_RDONLY | os.O_NONBLOCK, shared="keep")
+    try:
+        fd = open_private_file(home, relative_path, os.O_RDONLY | os.O_NONBLOCK, shared="keep")
+    except FileNotFoundError:
+        return
+    except PrivateStorageError as error:
+        if error.replaced:
+            return
+        raise
     try:
         if not _flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, path):
             raise _unverifiable(path, _SHARED_LOCK_HELD)
@@ -504,13 +511,17 @@ def _open_lock_file(home: Path, relative_path: str) -> int:
     """Open a private lock file with write access, creating it if it is missing.
 
     Write access makes :func:`open_private_file` refuse a file that was ever shared
-    instead of tightening it in place.
+    instead of tightening it in place. A concurrent sweep or holder removing or
+    replacing the lock file during verification is retried within the same attempt
+    bound as :func:`_acquire`'s inode check.
     """
 
     for _ in range(_IDENTITY_ATTEMPTS):
         try:
             return open_private_file(home, relative_path, os.O_RDWR | os.O_CREAT)
         except PrivateStorageError as error:
+            if error.replaced:
+                continue
             if error.violation is not PrivateStorageViolation.PERMISSIVE:
                 raise
         _replace_shared_lock_file(home, relative_path)

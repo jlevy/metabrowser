@@ -144,13 +144,14 @@ def test_every_job_of_this_repository_s_workflow_has_its_limit_found() -> None:
         "plan",
         "lint",
         "distribution",
+        "demo",
         "unit (3.13, 1/2)",
-        "goldens and serial (3.14t, 1/3)",
-        "goldens and serial (3.14t, 3/3)",
-        "chrome (3.12, 4/4)",
-        "unit (3.13, 3/3)",
-        "admitted-git (2.50.1, 1/1)",
-        "stack-integration (-k test-goldens test-serial)",
+        "goldens (3.14t, 1/2)",
+        "goldens (3.14t, 2/2)",
+        "serial (3.14t)",
+        "chrome (3.13, 4/5)",
+        "unit (3.13, 5/5)",
+        "admitted-git (2.50.1, 1/2)",
         "ci-ok",
     )
     for name in names:
@@ -325,3 +326,74 @@ def test_a_head_contains_its_ancestors_and_not_its_descendants() -> None:
     # A head that reads as an option, or is no commit name at all, shows nothing.
     assert not ci_report.contains("--output=/dev/null", head[1])
     assert not ci_report.contains(None, head[1])
+
+
+def test_gh_api_retries_transient_502_and_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+    sleeps: list[float] = []
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        if len(calls) < 3:
+            return subprocess.CompletedProcess(
+                command, 1, stdout="", stderr="gh: Server Error (HTTP 502)\n"
+            )
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr(ci_report.subprocess, "run", fake_run)
+    assert ci_report.gh_api("repos/o/r/actions/runs", backoff_s=0.5, sleep=sleeps.append) == {
+        "ok": True
+    }
+    assert len(calls) == 3
+    assert sleeps == [0.5, 1.0]
+
+
+def test_fetch_skips_permanently_502_attempt_and_warns_while_keeping_other_runs(
+    tmp_path: Path,
+    workflow: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_gh_api(path: str, **_kwargs: object) -> Json:
+        if "/workflows/" in path:
+            return {"workflow_runs": RUNS[:2]}
+        if "/runs/5/attempts/2/jobs" in path:
+            raise ci_report.ReportError(f"gh api {path} failed: gh: Server Error (HTTP 502)")
+        if "/runs/5/attempts/1/jobs" in path:
+            return {"total_count": 2, "jobs": JOBS[(5, 1)]}
+        if "/runs/6/attempts/1/jobs" in path:
+            return {"total_count": 2, "jobs": JOBS[(6, 1)]}
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(ci_report, "gh_api", fake_gh_api)
+    assert ci_report.main(["--runs", "2", "--workflow", str(workflow)]) == 0
+    captured = capsys.readouterr()
+    assert "2 runs, 2 attempts" in captured.out
+    assert "ci-report: warning: skipped unreadable run 5 attempt 2" in captured.err
+
+
+def test_fetch_fails_closed_when_every_attempt_returns_502(
+    workflow: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_gh_api(path: str, **_kwargs: object) -> Json:
+        if "/workflows/" in path:
+            return {"workflow_runs": RUNS[:1]}
+        raise ci_report.ReportError(f"gh api {path} failed: gh: Server Error (HTTP 502)")
+
+    monkeypatch.setattr(ci_report, "gh_api", fake_gh_api)
+    assert ci_report.main(["--runs", "1", "--workflow", str(workflow)]) == 1
+    assert "HTTP 502" in capsys.readouterr().err
+
+
+def test_weights_diagnostics_reports_unweighted_files_and_shard_skew() -> None:
+    rows = [
+        ci_report.JobRow("unit (3.13, 1/2)", 4, 2.0, 2.0, 2.2, 10),
+        ci_report.JobRow("unit (3.13, 2/2)", 4, 3.0, 4.0, 4.1, 10),
+    ]
+    report = "\n".join(ci_report.weights_diagnostics(ci_report.REPO_ROOT, rows))
+    assert "Shard weights:" in report
+    assert "unit (3.13): 2.0..4.0 min (2.00x)" in report

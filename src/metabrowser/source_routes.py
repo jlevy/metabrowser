@@ -48,6 +48,7 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Sequence
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -72,11 +73,18 @@ from metabrowser.checkout_revisions import (
     checkout_revisions,
 )
 from metabrowser.checkout_store import CheckoutStore, OriginStore, checkout_store
+from metabrowser.connectivity import (
+    ConnectivityCoordinator,
+    ConnectivityHint,
+    connectivity_coordinator,
+    current_connectivity,
+    is_manual_offline,
+)
 from metabrowser.content_errors import ContentReadError, content_error_wire
 from metabrowser.git.process import GitError, GitLocation
 from metabrowser.git.ref_state import owned_ref_state, ref_state
 from metabrowser.git.repo import repo_info, repo_info_for_refs
-from metabrowser.git.route_memo import observed_answer
+from metabrowser.git.route_memo import GIT_ANSWERS, observed_answer
 from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.mirror_refresh import (
@@ -103,6 +111,7 @@ from metabrowser.source import (
     get_source_session,
     unsupported_source_payload,
 )
+from metabrowser.tree_sources import qualified_source
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
     decode_safe_view_path,
@@ -330,7 +339,18 @@ def _status_etag(status: SourceStatus) -> str:
 async def api_source_status(request: Request) -> Response:
     """``GET /api/source/status`` — the active subject, its pin, and its freshness."""
 
-    status = source_status(mirror_session(request.app), checkout_revisions())
+    mirror = mirror_session(request.app)
+    checkout = checkout_revisions()
+    status = source_status(mirror, checkout)
+    source = qualified_source(request.scope)
+    if source is not None:
+        follows = source.kind in ("branch", "remote", "tag", "pull")
+        status["follows"] = follows
+        status["latest"] = status["pin"] if follows else None
+        status["probe_every_s"] = None
+        status["selection_state"] = None
+        status["selection_href"] = None
+        status["pull_request"] = int(source.selector) if source.kind == "pull" else None
     etag = _status_etag(status)
     headers = etag_headers(etag)
     if matches_if_none_match(request, etag):
@@ -636,6 +656,17 @@ async def _ref_origin_record(session: StoreSession) -> RecordedFreshness | None:
         return None
 
 
+_FETCHED_RECORD_OUTCOMES: Final[frozenset[str]] = frozenset({"succeeded", "default_branch_unknown"})
+
+
+def _record_fetch_stamp(record: RecordedFreshness | None) -> tuple[int, int] | None:
+    """Only track ``state.yml``'s file stamp on outcomes that actually fetched refs (R26)."""
+
+    if record is None or record.last_outcome not in _FETCHED_RECORD_OUTCOMES:
+        return None
+    return record.record_stamp
+
+
 class _RefObservation(NamedTuple):
     """The inputs a body depicts, captured alongside the version of its Git refs."""
 
@@ -643,7 +674,7 @@ class _RefObservation(NamedTuple):
     marked_ref: str | None
     working_tree: WorkingTree | None
     origin: OriginStore | None
-    record: RecordedFreshness | None
+    record_stamp: tuple[int, int] | None
     store_key: str | None
     ref_versions: tuple[str | None, ...]
 
@@ -654,7 +685,7 @@ class _RefObservation(NamedTuple):
             *self.key,
             json.dumps(self.working_tree, sort_keys=True, separators=(",", ":")),
             json.dumps(self.origin, sort_keys=True, separators=(",", ":")),
-            repr(self.record.record_stamp if self.record is not None else None),
+            repr(self.record_stamp),
             self.store_key or "",
         )
 
@@ -704,7 +735,7 @@ async def _observe_checkout_refs(
         marked_ref,
         tree,
         origin,
-        record,
+        _record_fetch_stamp(record),
         session.mirror.key if session is not None else None,
         (local_version, origin_version),
     )
@@ -732,7 +763,15 @@ async def _observe_mirror_refs(
         marked_ref=marked_ref,
         pulls=pulls,
     )
-    return _RefObservation(key, marked_ref, None, origin, record, source.mirror.key, (version,))
+    return _RefObservation(
+        key,
+        marked_ref,
+        None,
+        origin,
+        _record_fetch_stamp(record),
+        source.mirror.key,
+        (version,),
+    )
 
 
 def _working_tree(
@@ -908,6 +947,18 @@ def _served_mirror(request: Request, capability: str) -> MirrorSession:
     return mirror
 
 
+def _switchable_for_app(app: Any, capability: str) -> MirrorSession | CheckoutRevisions:
+    """What lists refs and switches the pin for *app*: the served mirror, or the served checkout."""
+
+    mirror = mirror_session(app)
+    if mirror is not None and as_git_revision_subject(get_source_session().subject) is not None:
+        return mirror
+    checkout = checkout_revisions()
+    if checkout is None:
+        raise UnsupportedSourceCapabilityError(capability)
+    return checkout
+
+
 def _switchable(request: Request, capability: str) -> MirrorSession | CheckoutRevisions:
     """What lists refs and switches the pin here: the served mirror, or the served checkout.
 
@@ -916,13 +967,89 @@ def _switchable(request: Request, capability: str) -> MirrorSession | CheckoutRe
     :class:`UnsupportedSourceCapabilityError`.
     """
 
-    mirror = mirror_session(request.app)
-    if mirror is not None and as_git_revision_subject(get_source_session().subject) is not None:
-        return mirror
-    checkout = checkout_revisions()
-    if checkout is None:
-        raise UnsupportedSourceCapabilityError(capability)
-    return checkout
+    return _switchable_for_app(request.app, capability)
+
+
+async def warm_source_refs(app: Any, kinds: Sequence[RefKind] = ("branch", "tag")) -> int:
+    """Pre-warm ``GET /api/source/refs`` memos for *kinds* in :data:`GIT_ANSWERS`.
+
+    Strictly read-only; called only from startup pre-warming on confirmed repository roots
+    so plain folders and subfolders never import provider modules or touch the cache.
+    Returns the number of ref lists stored in :data:`GIT_ANSWERS`.
+    """
+    try:
+        source = _switchable_for_app(app, "refs")
+    except UnsupportedSourceCapabilityError:
+        return 0
+    of_checkout = isinstance(source, CheckoutRevisions)
+    subject = as_git_revision_subject(get_source_session().subject)
+    store = checkout_store(app) if of_checkout else None
+    if store is not None:
+        try:
+            await store.ensure_open()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("source refs warm skipped store open: %s", type(exc).__name__)
+
+    from metabrowser.cache.providers import ref_pulls_for
+
+    warmed = 0
+    for kind in kinds:
+        if kind not in (_CHECKOUT_REF_KINDS if of_checkout else _MIRROR_REF_KINDS):
+            continue
+        pulls: RefPulls | None = None
+        if kind != "tag":
+            try:
+                pulls = await ref_pulls_for(app)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("source refs warm skipped ref pulls: %s", type(exc).__name__)
+
+        async def _observe(k: RefKind = kind, p: RefPulls | None = pulls) -> _RefObservation:
+            if isinstance(source, CheckoutRevisions):
+                return await _observe_checkout_refs(
+                    source, store, kind=k, query="", subject=subject, pulls=p
+                )
+            return await _observe_mirror_refs(
+                source, cast("GitRevisionSubject", subject), kind=k, query="", pulls=p
+            )
+
+        try:
+            before = await _observe()
+            key = before.memo_key()
+            if key is None:
+                continue
+            if GIT_ANSWERS.get(key) is not None:
+                warmed += 1
+                continue
+            if isinstance(source, CheckoutRevisions):
+                head, listed = await source.list_refs(kind, origin_default_ref=before.marked_ref)
+                tree = before.working_tree
+                if tree is not None and head != tree["head"]:
+                    continue
+            else:
+                listed = await source.mirror.list_refs(kind, default_ref=before.marked_ref)
+            body = await asyncio.to_thread(
+                _encoded_refs,
+                listed,
+                subject,
+                kind=kind,
+                query="",
+                working_tree=before.working_tree,
+                pulls=pulls,
+                origin=before.origin,
+            )
+            after = await _observe()
+            if before == after:
+                GIT_ANSWERS.put(key, body)
+                warmed += 1
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("source refs warm failed for kind=%s: %s", kind, type(exc).__name__)
+    return warmed
 
 
 class _BadRequestError(Exception):
@@ -1075,6 +1202,19 @@ async def api_source_refresh(request: Request) -> JSONResponse:
             {"refresh": started, **pulled, "status": dict(status)},
             status_code=202 if accepted else 200,
         )
+    coord = connectivity_coordinator(request.app) or current_connectivity()
+    manual_offline = coord.manual_offline if coord is not None else is_manual_offline()
+    if manual_offline:
+        if for_commit:
+            pulled["pull_refresh"] = None
+            return JSONResponse(
+                {"refresh": "fresh", **pulled, "status": dict(source_status(mirror))},
+                status_code=200,
+            )
+        return JSONResponse(
+            {"refresh": "not_due", "status": dict(source_status(mirror))},
+            status_code=200,
+        )
     if for_commit:
         fetch = mirror.request_commit_fetch(retry=retry)
         started: str = fetch.refresh
@@ -1108,6 +1248,9 @@ async def api_source_refresh(request: Request) -> JSONResponse:
 @runtime_checkable
 class _LinkResolver(Protocol):
     """A served mirror that reads what a link selects in it (``StoreMirror.resolve_link``)."""
+
+    @property
+    def canonical_origin(self) -> str: ...
 
     async def resolve_link(
         self, selection: RepositorySelection
@@ -1157,10 +1300,15 @@ def _link_selection(link: str, origin: str) -> RepositorySelection:
     return classified.selection or RepositorySelection()
 
 
-def _link_error(message: str, code: str, status_code: int) -> JSONResponse:
+def _link_error(
+    message: str, code: str, status_code: int, *, outcome: str | None = None
+) -> JSONResponse:
     """A link request's refusal: nowhere to go, and why."""
 
-    return JSONResponse({"error": message, "href": None, "code": code}, status_code=status_code)
+    return JSONResponse(
+        {"error": message, "href": None, "code": code, "outcome": outcome},
+        status_code=status_code,
+    )
 
 
 async def api_source_link(request: Request) -> JSONResponse:
@@ -1173,9 +1321,10 @@ async def api_source_link(request: Request) -> JSONResponse:
     started on the repository itself, opens each link where it is
     (``arch-open-modes.md``, The File Menu).
 
-    It first starts or joins a refresh of the mirror, as ``POST /api/source/refresh``
-    does, so a link always brings the mirror up to date; ``"fetch": false`` starts
-    none. Then, by what the link selects:
+    It resolves what the link selects against the mirror, switches the pin when needed,
+    and starts or joins a refresh of the mirror, as ``POST /api/source/refresh`` does,
+    so a link always brings the mirror up to date without racing its own lookup or pin
+    switch; ``"fetch": false`` starts none. By what the link selects:
 
     - a pull request opens at ``/pull/<n>``, on the tab the link names, and switches
       nothing: a pull request is its own address space and reads its own head;
@@ -1185,15 +1334,17 @@ async def api_source_link(request: Request) -> JSONResponse:
       names, at its ``/view/`` address, as ``POST /api/source/pin`` would. So a window
       never shows a link's page at another revision than the link's.
 
-    Every answer has ``href`` and ``code``, one of them null. ``href`` is where the page
-    goes, ``kind`` what the link selects, ``changed`` whether
+    Every answer has ``href``, ``code``, and ``outcome`` (null when unused). ``href`` is
+    where the page goes, ``kind`` what the link selects, ``changed`` whether
     the served pin moved, ``refresh`` how the refresh was answered (``null`` without
     one), and ``status`` the envelope after the switch. A ref or commit the mirror lacks
     answers ``202`` with ``selection_pending`` while a fetch could bring it, and the
     client asks again with ``"fetch": false`` once ``refreshing`` in
-    ``/api/source/status`` is false; then, or with nothing to fetch, it is ``404`` with
-    the reason's code. A link into another repository is ``409 other_repository``; a
-    folder, a checkout among them, answers ``409`` as the refresh route does.
+    ``/api/source/status`` is false; when that refresh failed to fetch from the origin it
+    answers ``502`` with ``selection_fetch_failed`` and ``outcome`` naming the failure,
+    and otherwise, or with nothing to fetch, it is ``404`` with the reason's code. A link
+    into another repository is ``409 other_repository``; a folder, a checkout among them,
+    answers ``409`` as the refresh route does.
     """
 
     # Imported here: a folder's server, which registers these routes too, never reads a link.
@@ -1203,10 +1354,8 @@ async def api_source_link(request: Request) -> JSONResponse:
     try:
         link, fetch = _link_request(await _json_object(request))
         mirror = _served_mirror(request, "link")
-        selection = _link_selection(link, mirror.mirror.display.origin)
     except _BadRequestError as exc:
-        code = "other_repository" if exc.status_code == 409 else "invalid_link"
-        return _link_error(str(exc), code, exc.status_code)
+        return _link_error(str(exc), "invalid_link", exc.status_code)
     except UnsupportedSourceCapabilityError as exc:
         return JSONResponse(unsupported_source_payload(exc), status_code=409)
     resolver = mirror.mirror
@@ -1214,7 +1363,12 @@ async def api_source_link(request: Request) -> JSONResponse:
         return JSONResponse(
             unsupported_source_payload(UnsupportedSourceCapabilityError("link")), status_code=409
         )
-    refresh: str | None = mirror.request_refresh() if fetch else None
+    try:
+        selection = _link_selection(link, resolver.canonical_origin)
+    except _BadRequestError as exc:
+        code = "other_repository" if exc.status_code == 409 else "invalid_link"
+        return _link_error(str(exc), code, exc.status_code)
+    link_key = (selection.kind, selection.ref_and_path, selection.commit, selection.pull_request)
     try:
         resolution = await resolver.resolve_link(selection)
     except GitError as exc:
@@ -1223,31 +1377,68 @@ async def api_source_link(request: Request) -> JSONResponse:
         return _link_error("the link could not be read in the mirror", "git_failed", 500)
     if isinstance(resolution, UnresolvedSelection):
         if fetch and resolution.needs_fetch:
+            # Start the refresh synchronously with recording the miss, after
+            # ``resolve_link``, so the request's own refresh cannot race its lookup or
+            # finish before the miss counter is recorded.
+            refresh: str | None = mirror.request_refresh()
             # The mirror's own fetch, which the refresh above can leave out when only the
             # data served beside the mirror was stale; it joins the one already running.
             fetched = mirror.request_refresh(for_selection=True)
             refresh = "started" if "started" in (refresh, fetched) else fetched
+            pull_job: str | None = None
+            pull_job_refused = False
             if selection.pull_request is not None and mirror.pull_requests is not None:
                 # A commit inside a pull request may come only with the pull request's own.
-                mirror.request_pull_refresh(selection.pull_request, "record")
+                asked = mirror.request_pull_refresh(selection.pull_request, "record")
+                if asked == "too_many":
+                    pull_job_refused = True
+                else:
+                    pull_job = mirror.pull_requests.key(selection.pull_request)
+            mirror.record_link_miss(link_key, pull_job=pull_job, pull_job_refused=pull_job_refused)
             return JSONResponse(
                 {
                     "error": "the mirror is fetching from its origin; ask again when it finishes",
                     "href": None,
                     "code": "selection_pending",
+                    "outcome": None,
                     "kind": selection.kind,
                     "refresh": refresh,
                     "status": dict(source_status(mirror)),
                 },
                 status_code=202,
             )
+        if resolution.needs_fetch:
+            if mirror.link_miss_pending(link_key):
+                return JSONResponse(
+                    {
+                        "error": "the mirror is fetching from its origin; ask again when it finishes",
+                        "href": None,
+                        "code": "selection_pending",
+                        "outcome": None,
+                        "kind": selection.kind,
+                        "refresh": None,
+                        "status": dict(source_status(mirror)),
+                    },
+                    status_code=202,
+                )
+            failed_outcome = mirror.link_miss_fetch_failed(link_key)
+            if failed_outcome is not None:
+                return _link_error(
+                    "the mirror could not fetch from its origin; ask again when the origin is reachable",
+                    "selection_fetch_failed",
+                    502,
+                    outcome=failed_outcome,
+                )
         reason = resolution.reason
         return _link_error(
             _UNRESOLVED_LINK.get(reason, _UNRESOLVED_LINK["ref_not_found"]), reason, 404
         )
+    mirror.clear_link_miss(link_key)
     changed = False
     href = selection_view_href(selection, resolution.path, commit=resolution.commit)
-    if selection.kind in {"repository", "tree", "blob"}:
+    if selection.kind == "file" or (
+        selection.kind == "folder" and selection.view not in {"issues", "pulls"}
+    ):
         try:
             changed, _session = await mirror.switch_pin(
                 ref=None, oid=resolution.commit, under=resolution.ref
@@ -1257,10 +1448,14 @@ async def api_source_link(request: Request) -> JSONResponse:
         except ContentReadError as exc:
             log.warning("serving a link's revision failed: %s", exc)
             return _link_error("the selection could not be opened", exc.code, exc.http_status)
+    # Start the refresh after ``resolve_link`` and ``switch_pin`` so the link's own
+    # refresh cannot move ``resolution.ref`` under ``switch_pin``.
+    refresh = mirror.request_refresh() if fetch else None
     return JSONResponse(
         {
             "href": href,
             "code": None,
+            "outcome": None,
             "kind": selection.kind,
             "changed": changed,
             "refresh": refresh,
@@ -1644,7 +1839,7 @@ class SourcePinGuard:
         self.app = app
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") == "http" and _guarded(scope):
+        if scope.get("type") == "http" and qualified_source(scope) is None and _guarded(scope):
             claimed = _header(scope, PIN_HEADER.encode())
             if (
                 claimed is None
@@ -1713,12 +1908,94 @@ def _served_pin() -> str | None:
     return pin.commit_oid if pin is not None else ""
 
 
+# Bounded reason string length on ``POST /api/source/connectivity``.
+_CONNECTIVITY_MAX_REASON_CHARS: Final = 256
+
+
+class _ConnectivityHintBody(NamedTuple):
+    hint: ConnectivityHint | None
+    constrained: bool | None
+    manual_offline: bool | None
+    reason: str | None
+
+
+def _connectivity_request(body: dict[str, Any]) -> _ConnectivityHintBody:
+    """Validate the JSON body for ``POST /api/source/connectivity``."""
+
+    unknown = sorted(set(body) - {"hint", "constrained", "manual_offline", "reason"})
+    if unknown:
+        raise _BadRequestError(
+            'a connectivity request names only "hint", "constrained", "manual_offline", and "reason"'
+        )
+    raw_hint = body.get("hint")
+    if raw_hint is not None and raw_hint not in ("online", "offline"):
+        raise _BadRequestError('"hint" must be "online", "offline", or null')
+    raw_constrained = body.get("constrained")
+    if raw_constrained is not None and not isinstance(raw_constrained, bool):
+        raise _BadRequestError('"constrained" must be true, false, or null')
+    raw_manual = body.get("manual_offline")
+    if raw_manual is not None and not isinstance(raw_manual, bool):
+        raise _BadRequestError('"manual_offline" must be true, false, or null')
+    raw_reason = body.get("reason")
+    if raw_reason is not None and (
+        not isinstance(raw_reason, str) or len(raw_reason) > _CONNECTIVITY_MAX_REASON_CHARS
+    ):
+        raise _BadRequestError(
+            f'"reason" must be a string of at most {_CONNECTIVITY_MAX_REASON_CHARS} characters'
+        )
+    return _ConnectivityHintBody(
+        hint=raw_hint,
+        constrained=raw_constrained,
+        manual_offline=raw_manual,
+        reason=raw_reason,
+    )
+
+
+async def api_source_connectivity(request: Request) -> JSONResponse:
+    """``POST /api/source/connectivity`` — update or inspect upstream connectivity state.
+
+    Valid on every server mode (plain folder, repository checkout, and cloud mirror).
+    Accepts optional ``hint`` (``"online"`` | ``"offline"``), ``constrained`` (bool),
+    ``manual_offline`` (bool), and ``reason`` (short string), updates the app-scoped
+    :class:`~metabrowser.connectivity.ConnectivityCoordinator`, triggers single-canary
+    probes for previously failing hosts on ``"online"``, and returns ``200`` with the
+    updated snapshot. Invalid bodies return ``400`` (``invalid_request``).
+    """
+
+    try:
+        parsed = _connectivity_request(await _json_object(request))
+    except _BadRequestError as exc:
+        return _error(str(exc), "invalid_request", exc.status_code)
+    coord = connectivity_coordinator(request.app) or current_connectivity()
+    if coord is None:
+        coord = ConnectivityCoordinator()
+        request.app.state.connectivity = coord
+    previously_manual = coord.manual_offline
+    previously_failing = coord.failing_hosts() if parsed.hint == "online" else ()
+    snapshot = coord.apply_hint(
+        hint=parsed.hint,
+        constrained=parsed.constrained,
+        manual_offline=parsed.manual_offline,
+        reason=parsed.reason,
+    )
+    leaving_manual = previously_manual and not coord.manual_offline
+    if not coord.manual_offline:
+        if parsed.hint == "online" and previously_failing:
+            coord.schedule_canary_probes(previously_failing)
+        elif leaving_manual:
+            tracked_hosts = tuple(snapshot.get("hosts", {}).keys())
+            if tracked_hosts:
+                coord.schedule_canary_probes(tracked_hosts)
+    return JSONResponse(snapshot, status_code=200)
+
+
 SOURCE_ROUTES = [
     Route("/api/source/status", api_source_status),
     Route("/api/source/refs", api_source_refs),
     Route("/api/source/refresh", api_source_refresh, methods=["POST"]),
     Route("/api/source/pin", api_source_pin, methods=["POST"]),
     Route("/api/source/link", api_source_link, methods=["POST"]),
+    Route("/api/source/connectivity", api_source_connectivity, methods=["POST"]),
 ]
 
 
@@ -1736,6 +2013,7 @@ __all__ = [
     "SourceRefs",
     "SourceStatus",
     "WorkingTree",
+    "api_source_connectivity",
     "api_source_pin",
     "api_source_refresh",
     "api_source_refs",
@@ -1744,4 +2022,5 @@ __all__ = [
     "source_refs",
     "source_status",
     "view_on_pin",
+    "warm_source_refs",
 ]

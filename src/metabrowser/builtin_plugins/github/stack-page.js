@@ -6,7 +6,7 @@
 // (docs/design-system.md, "Stacks" and "Page Headers"): a header, a tab bar, and a body.
 //
 // The header is a page header, in a pull request's order: the Layers glyph in the state
-// icon's slot, "Stack", and the number, with the View on GitHub button in its corner (the
+// icon's slot, "Stack", and the number, with the View on GitHub button beside it (the
 // SDK's `mountCounterpart`, which asks the server where `/stack/<n>` goes: GitHub's page of
 // the whole stack); the members as a stack, top first, each the stack menu's member row
 // (stack-member-row.js), in a card; the merge the stack makes, the top member's head → the
@@ -48,27 +48,26 @@
 // keeps the repository's list probed so that the catalog keeps reporting every member's
 // head (docs/project/specs/done/plan-2026-11-24-stack-review.md, "Staying Current").
 //
-// A comparison drawn stays drawn while the stack moves, since the server keeps answering a
-// pair it gave, and keeps the one each poll names `since` (pull_stack_retained.py); a new
-// one is drawn, kept from, or offered by one rule (`answerAction`). One the reader would see
-// no difference in, the same two commits and the same files, is no change: the drawn one
-// stays, nothing is drawn again, and a later notice says what changed since that answer.
-// Any other, until the reader does anything on the page, is drawn in its place silently,
-// since a stack whose members' records arrive one by one catches up and has not changed;
-// after that it is offered, its notice saying what changed in each member (`changeText`),
-// from the members of the two answers and the commits each new head adds (`moved`, which
-// the poll asks `since` the comparison drawn), naming no member whose new head the drawn
-// comparison already shows, or, while a member it waits on is fetched, held until it
-// arrives. An answer without `moved` says the server no longer keeps the comparison drawn:
-// the new one is drawn in its place if it looks the same, and otherwise offered at once.
+// A comparison follows the stack automatically through the SDK's `resolveLiveComparison`
+// (`answerAction`), matching single-PR Changes (`filesAction` in pull-page.js). One the
+// reader would see no difference in, the same two commits and the same files, stays drawn
+// while the server still retains it (`since` / `pull_stack_retained.py`). While a member it
+// waits on is actively fetching and the drawn pair is still retained, the new comparison is
+// held briefly so the page does not repaint twice mid-refresh; once settled (or if the drawn
+// pair was evicted), it is adopted automatically with a quiet note naming what changed
+// (`changeText`) and a link back to the earlier comparison when retained. Only when the
+// reader explicitly clicks "Show earlier comparison" (`pinned: true`) does `answerAction`
+// return `"offer"` with "Show the new comparison".
 // `bodyPlan` decides what the body does with each answer, and a file is scrolled to once,
 // when the reader opens it, never again by a later answer. Guided Review stays with it
-// (`guideShown`): the guide is read again when the reader takes the comparison offered, or
-// when the description that carries it changes.
+// (`guideShown`): the guide is read again when the comparison updates, or when the
+// description that carries it changes.
 //
 // tests/dom/github-stack-page-session.js runs the pure parts and the controller here from
 // the command line.
 
+import { comparisonKey, documentComparisons } from "./comparison-prefetch.js";
+import { refreshFailureText } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import { GUIDE_DOCUMENT_HOLD_MS, guideAsks, guideReads } from "./guide-reads.js";
 import { browserRequests, createOperationalRequests } from "./operational-requests.js";
@@ -82,11 +81,13 @@ import {
   changedPaths,
   changesDocuments,
   describeLabel,
+  detailEyebrow,
   FAST_POLL_MS,
   h,
   headerSentence,
   holdDiff,
   isPlainClick,
+  keepPlace,
   labelChip,
   manifestFiles,
   noFiles,
@@ -97,6 +98,7 @@ import {
   paintSizeLine,
   pullAge,
   relativeAge,
+  repoNameFromSource,
   retellAges,
   rowStrut,
   SLOW_POLL_MS,
@@ -243,48 +245,40 @@ export function comparisonLook(envelope) {
 }
 
 /**
- * What a new answer does to the comparison the body draws: `wait` while there is none to
- * show, `show` the first, and `keep` the drawn one while the stack is pending or cannot be
- * shown, and for another comparison that looks the same (`comparisonLook`), since nothing
- * the reader sees would change; any other is drawn in its place, `adopt`, before the reader
- * has done anything on the page, is held, `hold`, while a member it waits on is fetched, and
- * is otherwise offered, `offer`, for the reader to take.
- *
- * The server keeps the comparison drawn while the page's poll names it (`since`), and says
- * so in `moved`, which it answers only for a comparison it keeps. An answer with another
- * comparison and no `moved` says the drawn one is gone, so the reads of what is drawn would
- * be refused: one that looks the same is drawn in its place at once, and any other is
- * offered without waiting for a member's fetch, so the reader always has a way on.
+ * What a new answer does to the comparison the body draws, delegated to the shared SDK
+ * contract `window.metabrowser.resolveLiveComparison`: `wait` while there is none to show,
+ * `show` the first, `keep` while pending/absent or while an equivalent look stays retained,
+ * `hold` while a member it waits on is actively fetching and the drawn pair is retained,
+ * `adopt` automatically once settled (or if the drawn pair was evicted), and `offer` only
+ * when the reader explicitly pinned an earlier comparison (`body.pinned === true`).
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
- * @param {boolean} interacted Whether the reader has scrolled, clicked, pressed a key, or
- *   opened a tab or a file on the page.
  * @param {number[]} failed The members whose fetch ended without a usable record.
+ * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {"wait" | "show" | "keep" | "adopt" | "hold" | "offer"}
  */
-export function answerAction(body, envelope, interacted, failed) {
+export function answerAction(body, envelope, failed, options = {}) {
   const next = envelope?.state === "current" ? (envelope.comparison ?? null) : null;
-  if (envelope === null || next === null) {
-    return body.drawn === null ? "wait" : "keep";
-  }
-  if (body.drawn === null) {
-    return "show";
-  }
-  if (next.key === body.drawn.key) {
-    return "keep";
-  }
-  const kept = envelope.moved !== null;
-  if (comparisonLook(envelope) === comparisonLook(body.answer)) {
-    return kept ? "keep" : "adopt";
-  }
-  if (!interacted) {
-    return "adopt";
-  }
-  if (!kept) {
-    return "offer";
-  }
-  return envelope.pending.some((number) => !failed.includes(number)) ? "hold" : "offer";
+  const drawnKey = body.drawn?.key ?? null;
+  const retained =
+    envelope !== null && envelope.moved !== null && envelope.moved.since === drawnKey;
+  const equivalent =
+    next !== null &&
+    body.drawn !== null &&
+    comparisonLook(envelope) === comparisonLook(body.answer);
+  const askedForDrawn = options.since === undefined || options.since === drawnKey;
+  const kept = retained || (!askedForDrawn && equivalent);
+  const resolve = options.resolve ?? window.metabrowser.resolveLiveComparison;
+  const decision = resolve({
+    drawnKey,
+    nextKey: next?.key ?? null,
+    equivalent,
+    pending: envelope?.pending.some((number) => !failed.includes(number)) ?? false,
+    pinned: body.pinned === true,
+    kept,
+  });
+  return decision === "follow" ? "adopt" : decision;
 }
 
 // How many changes a notice of a new comparison names before it counts the rest.
@@ -449,9 +443,11 @@ export function refreshAsks(envelope, asks, now) {
 
 /**
  * A member's ask once the server answered it: taken when it started or joined a fetch
- * (202), and otherwise to be sent again after `ASK_BACKOFF_MS`, longer each time. *status*
- * is null for an ask that did not reach the server; *reads* is how many reads of the stack
- * the page had sent when the answer came.
+ * (202), and otherwise to be sent again after `ASK_BACKOFF_MS`, longer each time, up to
+ * `ASK_BACKOFF_MS.length` retries before settling to `"failed"` so persistent failures
+ * surface Retry instead of looping indefinitely. *status* is null for an ask that did not
+ * reach the server; *reads* is how many reads of the stack the page had sent when the
+ * answer came.
  *
  * @param {MemberAsk} ask
  * @param {number | null} status
@@ -463,7 +459,10 @@ export function askAnswered(ask, status, now, reads) {
   if (status === 202) {
     return { ...ask, phase: "accepted", after: reads, checked: false };
   }
-  const wait = ASK_BACKOFF_MS[Math.min(ask.tries, ASK_BACKOFF_MS.length - 1)];
+  if (ask.tries >= ASK_BACKOFF_MS.length) {
+    return { ...ask, phase: "failed", tries: ask.tries + 1, due: 0 };
+  }
+  const wait = ASK_BACKOFF_MS[ask.tries];
   return { ...ask, phase: "waiting", tries: ask.tries + 1, due: now + wait };
 }
 
@@ -581,37 +580,47 @@ const ABSENT = Object.freeze({
  * @param {string | null} reason
  */
 export function absentText(reason) {
-  return (reason !== null && ABSENT[reason]) || "This stack cannot be shown.";
+  if (reason === null) {
+    return "This stack cannot be shown.";
+  }
+  return refreshFailureText(reason, ABSENT, "This stack cannot be shown.");
 }
 
 /**
  * The poll's next delay, or null for none: a page out of sight reads nothing, as a pull
  * request's does, and reads again when it comes back. In sight it reads soon while a
- * member's fetch is asked for or running, and otherwise at the top member's probe
- * interval.
+ * member's fetch is asked for or running, backs off exponentially up to `SLOW_POLL_MS`
+ * across consecutive read errors, and otherwise reads at the top member's probe interval.
  *
  * @param {StackEnvelope | null} envelope
  * @param {boolean} visible
  * @param {boolean} [busy] Whether an ask is in flight or a member's fetch runs.
+ * @param {number} [consecutiveErrors] Consecutive failed stack reads.
  * @returns {number | null}
  */
-export function pollDelay(envelope, visible, busy = false) {
+export function pollDelay(envelope, visible, busy = false, consecutiveErrors = 0) {
   if (!visible) {
     return null;
   }
-  if (envelope === null || busy || envelope.members.some((member) => member.fetching === true)) {
-    return FAST_POLL_MS;
+  const baseDelay =
+    envelope === null || busy || envelope.members.some((member) => member.fetching === true)
+      ? FAST_POLL_MS
+      : envelope.probe === null
+        ? SLOW_POLL_MS
+        : envelope.probe.every_s * 1000;
+  if (consecutiveErrors > 0) {
+    return Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveErrors));
   }
-  return envelope.probe === null ? SLOW_POLL_MS : envelope.probe.every_s * 1000;
+  return baseDelay;
 }
 
 /**
  * A boxed notice about the stack: a failed read, a comparison it offers, the stack
- * moving or ceasing to be one comparison while one stays drawn, members its top lacks, or
- * members it could not fetch. `take` shows the new comparison; `retry` asks again for the
- * members named.
+ * moving or ceasing to be one comparison while one stays drawn, members its top lacks,
+ * members it could not fetch, or an offline cold load with nothing drawn yet. `take` shows
+ * the new comparison; `retry` asks again for the members named.
  *
- * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed", text: string, severity: "error" | "warning" | null, action: "take" | "retry" | null, pulls?: number[]}} StackNotice
+ * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed" | "offline", text: string, severity: "error" | "warning" | null, action: "take" | "earlier" | "retry" | null, pulls?: number[]}} StackNotice
  */
 
 /**
@@ -637,16 +646,15 @@ function failedNotices(failed) {
  * @param {StackEnvelope | null} envelope
  * @param {StackBody} body
  * @param {number[]} failed
- * @param {boolean} interacted
  * @param {boolean} active
  */
-export function stackUpdating(envelope, body, failed, interacted, active) {
+export function stackUpdating(envelope, body, failed, active) {
   return (
     active &&
     envelope !== null &&
     body.drawn !== null &&
     envelope.state !== "absent" &&
-    (envelope.state === "pending" || answerAction(body, envelope, interacted, failed) === "hold") &&
+    (envelope.state === "pending" || answerAction(body, envelope, failed) === "hold") &&
     envelope.members.some(
       (member) =>
         member.fetching === true &&
@@ -657,19 +665,36 @@ export function stackUpdating(envelope, body, failed, interacted, active) {
 }
 
 /**
+ * Whether *pathname* belongs to stack *number* (`/stack/<n>`, `/stack/<n>/<tab>`, or
+ * `/stack/<n>/changes/<path>`). Pure.
+ *
+ * @param {string} pathname
+ * @param {number} number
+ * @param {string} tab
+ */
+export function onStackRoute(pathname, number, tab) {
+  const base = `/stack/${number}`;
+  const here = pathname.replace(/\/$/, "");
+  if (here === base) {
+    return true;
+  }
+  const route = `${base}/${tab}`;
+  return here === route || (tab === "changes" && here.startsWith(`${route}/`));
+}
+
+/**
  * What the header's notice boxes say, in order: the read's failure, then what became of
- * the stack since the drawn comparison (`answerAction`): a new comparison offered, saying
- * what changed (`changeText`), then the members its top lacks and terminal fetch failures.
- * With nothing drawn, the body says why itself (`bodyPlan`).
+ * the stack since the drawn comparison (`body.offer` when pinned, or `body.followed` after
+ * an automatic follow with a way back when retained), then the members its top lacks and
+ * terminal fetch failures.
  *
  * @param {StackEnvelope | null} envelope
  * @param {StackBody} body What the body draws.
  * @param {string | null} error
  * @param {number[]} failed The members whose fetch ended without a usable record.
- * @param {boolean} interacted Whether the reader has done anything on the page.
  * @returns {StackNotice[]}
  */
-export function statusNotices(envelope, body, error, failed, interacted) {
+export function statusNotices(envelope, body, error, failed) {
   /** @type {StackNotice[]} */
   const notices = [];
   if (error !== null) {
@@ -684,13 +709,25 @@ export function statusNotices(envelope, body, error, failed, interacted) {
   if (envelope === null || body.drawn === null) {
     return notices;
   }
-  const action = answerAction(body, envelope, interacted, failed);
-  if (action === "offer") {
+  if (body.offer != null && envelope.state === "current") {
+    const preserved =
+      envelope.moved?.since !== body.drawn.key &&
+      body.pinnedText != null &&
+      body.offer.key === body.pinnedText.key
+        ? body.pinnedText.text
+        : null;
     notices.push({
       kind: "change",
-      text: changeText(body.answer, envelope),
+      text: preserved ?? changeText(body.answer, envelope),
       severity: null,
       action: "take",
+    });
+  } else if (body.followed !== null && envelope.state === "current") {
+    notices.push({
+      kind: "change",
+      text: body.followed.text,
+      severity: null,
+      action: body.followed.earlier !== null ? "earlier" : null,
     });
   }
   // Omissions describe the comparison on screen, including while a replacement waits.
@@ -719,11 +756,17 @@ export function statusNotices(envelope, body, error, failed, interacted) {
 
 /**
  * What the body shows and has shown: the comparison drawn and the answer that named it, the
- * key of what is mounted ("" for nothing or a notice), whether that mount has finished, and
- * a file to scroll to once, which the reader's opening a file sets and the scroll clears.
+ * key of what is mounted ("" for nothing or a notice), whether that mount has finished, a
+ * file to scroll to once, whether the reader explicitly pinned an earlier comparison, and
+ * what changed when the page automatically followed a newer comparison.
  *
+ * @typedef {{drawn: StackComparison, answer: StackEnvelope}} EarlierStackComparison
+ * @typedef {{text: string, earlier: EarlierStackComparison | null}} FollowedStackChange
+ * @typedef {{key: string, text: string}} PinnedOfferText
  * @typedef {{drawn: StackComparison | null, answer: StackEnvelope | null, shown: string,
- *   ready: boolean, jump: string | null}} StackBody
+ *   ready: boolean, jump: string | null, pinned: boolean,
+ *   followed: FollowedStackChange | null, pinnedText?: PinnedOfferText | null,
+ *   offer?: StackComparison | null}} StackBody
  */
 
 /** The body before any answer. @type {StackBody} */
@@ -733,53 +776,272 @@ export const NO_BODY = Object.freeze({
   shown: "",
   ready: false,
   jump: null,
+  pinned: false,
+  followed: null,
+  pinnedText: null,
+  offer: null,
 });
 
 /**
- * The body after a new answer: its first comparison is drawn, and a later one is drawn in
- * its place when `answerAction` adopts it; otherwise the drawn one stays, while the stack is
- * pending or absent, while a new one looks the same, and while a new one is held or
- * offered. An answer kept from, the drawn one's or one that looks the same, becomes what a
- * later notice says changed since: the answer, at the comparison drawn, so a member whose
- * record caught up meanwhile is not named as a change.
+ * Project *body* onto the shared SDK live-comparison state shape.
  *
  * @param {StackBody} body
- * @param {StackEnvelope | null} envelope
- * @param {boolean} interacted Whether the reader has done anything on the page.
- * @param {number[]} failed The members whose fetch ended without a usable record.
- * @returns {StackBody}
+ * @returns {MetabrowserPublicLiveComparisonState<StackComparison>}
  */
-export function bodyAnswered(body, envelope, interacted, failed) {
-  const action = answerAction(body, envelope, interacted, failed);
-  if (envelope === null) {
-    return body;
-  }
-  if (action === "show" || action === "adopt") {
-    return { ...body, drawn: envelope.comparison, answer: envelope };
-  }
-  const next = envelope.state === "current" ? envelope.comparison : null;
-  if (action !== "keep" || next === null || body.drawn === null || body.answer === envelope) {
-    return body;
-  }
+function toLiveState(body) {
   return {
-    ...body,
-    answer: next.key === body.drawn.key ? envelope : { ...envelope, comparison: body.drawn },
+    drawn: body.drawn,
+    pinned: body.pinned === true,
+    followed: body.followed?.earlier?.drawn ?? null,
+    offer: body.offer ?? null,
   };
 }
 
 /**
- * The body after the reader takes the comparison offered: the answer's own, whatever it
- * holds or offers, since the reader asked for it.
+ * The body after a new answer: its first comparison is drawn, and a later settled one is
+ * adopted automatically unless the reader explicitly pinned an earlier comparison
+ * (`transitionLiveComparison`). Adopting a visually different comparison records a quiet
+ * change note (`followed`) with the prior pair when the server retained it
+ * (`envelope.moved?.since === body.drawn.key`).
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
+ * @param {number[]} failed The members whose fetch ended without a usable record.
+ * @param {{
+ *   since?: string | null,
+ *   resolve?: Window["metabrowser"]["resolveLiveComparison"],
+ *   transition?: Window["metabrowser"]["transitionLiveComparison"],
+ * }} [options]
  * @returns {StackBody}
  */
-export function bodyTaken(body, envelope) {
+export function bodyAnswered(body, envelope, failed, options = {}) {
+  if (envelope === null) {
+    return body;
+  }
+  const next = envelope.state === "current" ? (envelope.comparison ?? null) : null;
+  const drawnKey = body.drawn?.key ?? null;
+  const retained = envelope.moved !== null && envelope.moved.since === drawnKey;
+  const equivalent =
+    next !== null &&
+    body.drawn !== null &&
+    comparisonLook(envelope) === comparisonLook(body.answer);
+  const askedForDrawn = options.since === undefined || options.since === drawnKey;
+  const kept = retained || (!askedForDrawn && equivalent);
+  const pending = envelope.pending.some((number) => !failed.includes(number));
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), {
+    type: "answer",
+    next,
+    equivalent,
+    pending,
+    kept,
+    keepEarlier: envelope.state !== "absent" && (!equivalent || retained),
+  });
+  if (result.action === "show") {
+    return {
+      ...body,
+      drawn: result.drawn,
+      answer: envelope,
+      pinned: false,
+      pinnedText: null,
+      followed: null,
+      offer: null,
+    };
+  }
+  if (result.action === "follow") {
+    const followed = equivalent
+      ? body.followed === null
+        ? null
+        : result.followed !== null
+          ? body.followed
+          : { ...body.followed, earlier: null }
+      : {
+          text: changeText(body.answer, envelope),
+          earlier:
+            retained && body.drawn !== null && body.answer !== null
+              ? { drawn: body.drawn, answer: body.answer }
+              : null,
+        };
+    return {
+      ...body,
+      drawn: result.drawn,
+      answer: envelope,
+      pinned: false,
+      pinnedText: null,
+      followed,
+      offer: null,
+    };
+  }
+  if (result.action === "offer") {
+    return {
+      ...body,
+      pinned: true,
+      followed: null,
+      offer: result.offer,
+    };
+  }
+  if (envelope.state === "absent") {
+    return body.followed === null && (body.offer ?? null) === null
+      ? body
+      : { ...body, followed: null, offer: null };
+  }
+  if (
+    result.action !== "keep" ||
+    next === null ||
+    body.drawn === null ||
+    (body.answer === envelope && !body.pinned && (body.offer ?? null) === null)
+  ) {
+    return (body.offer ?? null) === result.offer ? body : { ...body, offer: result.offer };
+  }
+  return {
+    ...body,
+    answer: next.key === body.drawn.key ? envelope : { ...envelope, comparison: body.drawn },
+    pinned: result.pinned,
+    pinnedText: result.pinned ? (body.pinnedText ?? null) : null,
+    followed: result.pinned ? null : body.followed,
+    offer: result.offer,
+  };
+}
+
+/**
+ * The body after the reader takes the comparison offered: unpins and adopts the answer's
+ * own comparison.
+ *
+ * @param {StackBody} body
+ * @param {StackEnvelope | null} envelope
+ * @param {{transition?: Window["metabrowser"]["transitionLiveComparison"]}} [options]
+ * @returns {StackBody}
+ */
+export function bodyTaken(body, envelope, options = {}) {
   const next = envelope?.state === "current" ? (envelope.comparison ?? null) : null;
-  return envelope === null || next === null || next.key === body.drawn?.key
-    ? body
-    : { ...body, drawn: next, answer: envelope };
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), { type: "takeLatest", target: next });
+  if (envelope === null || result.action !== "takeLatest" || result.drawn === null) {
+    if (
+      result.action === "keep" &&
+      (result.pinned !== body.pinned || (result.offer ?? null) !== (body.offer ?? null))
+    ) {
+      return {
+        ...body,
+        pinned: result.pinned,
+        pinnedText: result.pinned ? (body.pinnedText ?? null) : null,
+        offer: result.offer,
+      };
+    }
+    return body;
+  }
+  return {
+    ...body,
+    drawn: result.drawn,
+    answer: envelope,
+    pinned: false,
+    pinnedText: null,
+    followed: null,
+    offer: null,
+  };
+}
+
+/**
+ * The body after the reader explicitly goes back to the earlier comparison named by a
+ * quiet auto-follow note: pins that earlier comparison so later polls offer instead of
+ * overwriting it.
+ *
+ * @param {StackBody} body
+ * @param {StackEnvelope | null} [envelope]
+ * @param {{transition?: Window["metabrowser"]["transitionLiveComparison"]}} [options]
+ * @returns {StackBody}
+ */
+export function bodyEarlier(body, envelope = null, options = {}) {
+  const earlier = body.followed?.earlier ?? null;
+  if (earlier === null) {
+    return body;
+  }
+  const latest = envelope?.state === "current" ? (envelope.comparison ?? body.drawn) : body.drawn;
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), {
+    type: "goBack",
+    target: earlier.drawn,
+    offer: latest,
+  });
+  if ((result.action !== "goBack" && result.action !== "follow") || result.drawn === null) {
+    return body;
+  }
+  const answer =
+    result.action === "follow" &&
+    envelope?.state === "current" &&
+    envelope.comparison?.key === result.drawn.key
+      ? envelope
+      : earlier.answer;
+  return {
+    ...body,
+    drawn: result.drawn,
+    answer,
+    pinned: result.pinned,
+    pinnedText:
+      !result.pinned || result.offer === null || body.followed === null
+        ? null
+        : { key: result.offer.key, text: body.followed.text },
+    followed: null,
+    offer: result.offer,
+  };
+}
+
+/**
+ * Retire an expired earlier-comparison backtrack link while retaining the currently drawn
+ * comparison and quiet change note text.
+ *
+ * @param {StackBody} body
+ * @param {{transition?: Window["metabrowser"]["transitionLiveComparison"]}} [options]
+ * @returns {StackBody}
+ */
+export function bodyRetireEarlier(body, options = {}) {
+  if (body.followed === null || body.followed.earlier === null) {
+    return body;
+  }
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), { type: "retireEarlier" });
+  return {
+    ...body,
+    pinned: result.pinned,
+    offer: result.offer,
+    followed: { ...body.followed, earlier: null },
+  };
+}
+
+/**
+ * Classify a provisional probe of whether *earlierKey* is still retained on the server
+ * before committing a backtrack from the currently drawn comparison.
+ *
+ * @param {string} earlierKey
+ * @param {{status: number, body: unknown}} response
+ * @returns {
+ *   | {outcome: "retained", envelope: StackEnvelope}
+ *   | {outcome: "reverted", envelope: StackEnvelope}
+ *   | {outcome: "expired", envelope: StackEnvelope | null}
+ *   | {outcome: "unknown", envelope: StackEnvelope | null}
+ * }
+ */
+export function earlierProbeResult(earlierKey, response) {
+  if (response.status === 410) {
+    return { outcome: "expired", envelope: null };
+  }
+  if (response.status === 200 && isStackEnvelope(response.body)) {
+    const answer = response.body;
+    if (answer.state === "absent") {
+      return { outcome: "expired", envelope: answer };
+    }
+    if (answer.state === "current" && answer.comparison !== null) {
+      if (answer.comparison.key === earlierKey) {
+        return { outcome: "reverted", envelope: answer };
+      }
+      if (answer.moved !== null && answer.moved.since === earlierKey) {
+        return { outcome: "retained", envelope: answer };
+      }
+      return { outcome: "expired", envelope: answer };
+    }
+    return { outcome: "unknown", envelope: answer };
+  }
+  return { outcome: "unknown", envelope: null };
 }
 
 /**
@@ -799,28 +1061,6 @@ export function drawnCurrent(body, envelope) {
     return null;
   }
   return current.key === body.drawn.key || comparisonLook(envelope) === comparisonLook(body.answer);
-}
-
-// Keys pressed alone that begin a chord, as one that leaves the page for another window or
-// tab does, and so are not the reader's move on the page.
-const MODIFIER_KEYS = Object.freeze(new Set(["Shift", "Control", "Alt", "AltGraph", "Meta"]));
-
-/**
- * Whether a key the document hears is the reader's move on the page: one pressed with focus
- * in the page, or on nothing in particular, the document's body or root, and not a modifier
- * pressed alone. A key typed into the shell's own fields is not.
- *
- * @param {{key: string, target: unknown}} event
- * @param {{contains(node: unknown): boolean}} container The page's own element.
- * @param {{body: unknown, documentElement: unknown}} doc
- * @returns {boolean}
- */
-export function readerKey(event, container, doc) {
-  if (MODIFIER_KEYS.has(event.key)) {
-    return false;
-  }
-  const { target } = event;
-  return target === doc.body || target === doc.documentElement || container.contains(target);
 }
 
 /**
@@ -891,6 +1131,14 @@ export function bodyPlan(body, envelope, tab, failed, active = true) {
       (envelope === null ||
         (envelope.state === "pending" &&
           envelope.pending.some((number) => !failed.includes(number))));
+    if (!active && notices.length === 0 && (envelope === null || envelope.state === "pending")) {
+      notices.push({
+        kind: "offline",
+        text: "Offline. Stack changes cannot be fetched until you reconnect.",
+        severity: "warning",
+        action: null,
+      });
+    }
     return {
       action: { do: "notice", notices, pending },
       body: { ...body, shown: "", ready: false },
@@ -933,15 +1181,18 @@ export function bodyMounted(body, key) {
 
 /**
  * @typedef {{status: number, etag: string | null, body: unknown}} StackResponse
+ * @typedef {{envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}} StackModel
  * @typedef {{
  *   requests?: import("./operational-requests.js").OperationalRequests,
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "subscribe">,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
  *   now(): number,
  *   isVisible(): boolean,
+ *   isOnline?(): boolean,
  *   since(): string | null,
- *   render(model: {envelope: StackEnvelope | null, error: string | null, failed: number[]}): void,
+ *   render(model: StackModel): void,
  * }} StackDependencies
  */
 
@@ -957,13 +1208,20 @@ export function bodyMounted(body, key) {
  */
 export function createStackController(deps, options) {
   const requests = deps.requests ?? browserRequests;
+  const online = () => deps.isOnline?.() !== false;
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
   /** @type {StackEnvelope | null} */
   let envelope = null;
+  /** The `since` key that produced `envelope`. @type {string | null} */
+  let answeredSince = null;
   /** @type {string | null} */
   let error = null;
+  let consecutiveReadErrors = 0;
   /** @type {string | null} */
   let etag = null;
+  /** The exact request route (including `since`) that `etag` and `envelope` belong to.
+   * @type {string | null} */
+  let etagRoute = null;
   /** Each member's ask, by its number and the head its record has. @type {Map<string, MemberAsk>} */
   const asks = new Map();
   /** The members whose fetch ended without a usable record, as last rendered. */
@@ -978,10 +1236,52 @@ export function createStackController(deps, options) {
   // the one on its way may have left before what the new one is for.
   /** @type {Promise<void> | null} */
   let activeRead = null;
+  /** Per-read abort controller for the active GET read (poll or probe).
+   * @type {AbortController | null} */
+  let activeAbort = null;
   let readAgain = false;
   // How many reads have been sent, which an ask's answer records so that only a read sent
   // after it counts as seeing its fetch end.
   let reads = 0;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      deps.cancel(timer);
+      timer = null;
+    }
+  }
+
+  function schedulePoll() {
+    cancelTimer();
+    const delay = nextDelay();
+    if (delay !== null && !disposed) {
+      timer = deps.schedule(() => {
+        timer = null;
+        void start();
+      }, delay);
+    }
+  }
+
+  /**
+   * @param {number} read
+   * @param {boolean} answered
+   */
+  function finishRead(read, answered) {
+    if (answered) {
+      const next = asksAfterRead(envelope, asks, read, deps.now(), reads);
+      asks.clear();
+      for (const [key, ask] of next) {
+        asks.set(key, ask);
+      }
+    }
+    const failed = failedMembers(envelope, asks);
+    const serialized = JSON.stringify(failed);
+    const failedChanged = serialized !== failedShown;
+    if (failedChanged) {
+      failedShown = serialized;
+    }
+    return { failed, failedChanged };
+  }
 
   /** @param {number} number @param {string | null} held @param {boolean} retry */
   async function send(number, held, retry) {
@@ -1016,10 +1316,25 @@ export function createStackController(deps, options) {
     if (disposed || asked === undefined || asked.phase !== "asking") {
       return;
     }
-    asks.set(due.key, askAnswered(asked, status, deps.now(), reads));
+    const settled = askAnswered(asked, status, deps.now(), reads);
+    asks.set(due.key, settled);
+    if (settled.phase === "failed") {
+      const failed = failedMembers(envelope, asks);
+      const serialized = JSON.stringify(failed);
+      if (serialized !== failedShown) {
+        failedShown = serialized;
+        deps.render({ envelope, error, failed, since: answeredSince });
+      }
+      if (activeRead === null) {
+        schedulePoll();
+      }
+    }
   }
 
   function askWhatIsDue() {
+    if (!online()) {
+      return;
+    }
     for (const due of refreshAsks(envelope, asks, deps.now())) {
       void ask(due);
     }
@@ -1036,116 +1351,260 @@ export function createStackController(deps, options) {
 
   /**
    * The next delay: the poll's, or sooner when a refused ask is due before it. An absent
-   * stack sends no ask (`refreshAsks`), so its waiting asks set no delay.
+   * stack or an offline browser sends no ask (`askWhatIsDue`), so waiting asks set no delay.
    */
   function nextDelay() {
-    const sends = envelope !== null && envelope.state !== "absent";
+    const sends = online() && envelope !== null && envelope.state !== "absent";
     let busy = false;
-    let delay = pollDelay(envelope, deps.isVisible(), false);
+    let delay = pollDelay(envelope, deps.isVisible(), false, consecutiveReadErrors);
     for (const ask of asks.values()) {
       busy ||= ask.phase === "asking" || ask.phase === "accepted";
       if (sends && delay !== null && ask.phase === "waiting") {
         delay = Math.min(delay, Math.max(0, ask.due - deps.now()));
       }
     }
-    return busy ? pollDelay(envelope, deps.isVisible(), true) : delay;
+    return busy ? pollDelay(envelope, deps.isVisible(), true, consecutiveReadErrors) : delay;
   }
 
   async function poll() {
-    timer = null;
+    cancelTimer();
     if (disposed) {
       return;
     }
     reads += 1;
     const read = reads;
+    const readController = new AbortController();
+    activeAbort = readController;
+    const onOwnerAbort = () => readController.abort();
+    owner.signal.addEventListener("abort", onOwnerAbort, { once: true });
     let changed = false;
     let answered = false;
     try {
       const since = deps.since();
       const route = since === null ? stackRoute : `${stackRoute}&since=${since}`;
+      const requestEtag = etagRoute === route ? etag : null;
       const response = await requests.readMetadata(
-        (signal) => deps.request("GET", route, { etag, signal }),
-        owner.signal,
+        (signal) => deps.request("GET", route, { etag: requestEtag, signal }),
+        readController.signal,
       );
-      if (disposed) {
+      if (disposed || read !== reads) {
         return;
       }
       if (response.status === 200 && isStackEnvelope(response.body)) {
         envelope = response.body;
+        answeredSince = since;
         etag = response.etag;
+        etagRoute = route;
         error = null;
+        consecutiveReadErrors = 0;
         changed = true;
         answered = true;
       } else if (response.status === 304) {
         answered = true;
+        consecutiveReadErrors = 0;
+        if (answeredSince !== since) {
+          answeredSince = since;
+          changed = true;
+        }
         // The answer held is the current one again, so a failure said before is over.
         if (error !== null) {
           error = null;
           changed = true;
         }
-      } else if (error === null) {
-        // The route's own `error` is for `metab --api`, never the page's sentence.
-        error = UNREADABLE;
-        changed = true;
+      } else {
+        consecutiveReadErrors += 1;
+        if (error === null) {
+          // The route's own `error` is for `metab --api`, never the page's sentence.
+          error = UNREADABLE;
+          changed = true;
+        }
       }
     } catch {
-      if (disposed) {
+      if (disposed || read !== reads) {
         return;
       }
+      consecutiveReadErrors += 1;
       if (error === null) {
         error = UNREADABLE;
         changed = true;
       }
-    }
-    if (answered) {
-      const next = asksAfterRead(envelope, asks, read, deps.now(), reads);
-      asks.clear();
-      for (const [key, ask] of next) {
-        asks.set(key, ask);
+    } finally {
+      owner.signal.removeEventListener("abort", onOwnerAbort);
+      if (activeAbort === readController) {
+        activeAbort = null;
       }
     }
-    const failed = failedMembers(envelope, asks);
-    if (JSON.stringify(failed) !== failedShown) {
-      failedShown = JSON.stringify(failed);
+    const { failed, failedChanged } = finishRead(read, answered);
+    if (failedChanged) {
       changed = true;
     }
     if (changed) {
-      deps.render({ envelope, error, failed });
+      deps.render({ envelope, error, failed, since: answeredSince });
     }
     askWhatIsDue();
     if (readAgain) {
       readAgain = false;
       return poll();
     }
-    const delay = nextDelay();
-    if (delay !== null) {
-      timer = deps.schedule(() => {
-        timer = null;
-        void start();
-      }, delay);
-    }
+    schedulePoll();
   }
+
+  /**
+   * Track *run* as the single active read without letting a superseded read clear a newer one.
+   *
+   * @param {Promise<void>} run
+   */
+  function trackRead(run) {
+    /** @type {Promise<void>} */
+    const tracked = run.finally(() => {
+      if (activeRead === tracked) {
+        activeRead = null;
+      }
+    });
+    activeRead = tracked;
+    return tracked;
+  }
+
+  /**
+   * The repository's saved GitHub data was cleared, from whichever surface: the stack's
+   * tag, its members' asks, and the read on its way are from before, so they go and the
+   * stack is read again. What the page shows stays until that read answers.
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    cancelTimer();
+    readAgain = false;
+    activeAbort?.abort();
+    etag = null;
+    etagRoute = null;
+    asks.clear();
+    probedAt = null;
+    void trackRead(poll());
+  }
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
   /** Read the stack now, as the first read and a page coming back into sight do. */
   function start() {
-    if (timer !== null) {
-      deps.cancel(timer);
-      timer = null;
-    }
+    cancelTimer();
     if (activeRead !== null) {
       readAgain = true;
       return activeRead;
     }
-    activeRead = poll().finally(() => {
-      activeRead = null;
-    });
-    return activeRead;
+    return trackRead(poll());
+  }
+
+  /**
+   * Probe whether *earlierKey* is still retained on the server under the controller's
+   * single-flight ownership, superseding any in-flight poll and keeping `envelope`,
+   * `answeredSince`, `etag`, `etagRoute`, and `error` single-sourced.
+   *
+   * @param {string} earlierKey
+   * @param {(
+   *   probed: ReturnType<typeof earlierProbeResult>,
+   *   commit: (nextEnvelope: StackEnvelope) => StackModel,
+   * ) => "applied" | "repoll" | "retired" | "ignore"} onProbed
+   */
+  function probe(earlierKey, onProbed) {
+    if (disposed) {
+      return Promise.resolve();
+    }
+    cancelTimer();
+    readAgain = false;
+    activeAbort?.abort();
+    reads += 1;
+    const read = reads;
+    const readController = new AbortController();
+    activeAbort = readController;
+    const onOwnerAbort = () => readController.abort();
+    owner.signal.addEventListener("abort", onOwnerAbort, { once: true });
+    const route = `${stackRoute}&since=${earlierKey}`;
+    return trackRead(
+      (async () => {
+        let applied = false;
+        let repoll = false;
+        try {
+          const response = await requests.readMetadata(
+            (signal) => deps.request("GET", route, { etag: null, signal }),
+            readController.signal,
+          );
+          if (disposed || read !== reads) {
+            return;
+          }
+          const probed = earlierProbeResult(earlierKey, response);
+          if (probed.outcome !== "unknown") {
+            const decision = onProbed(probed, (nextEnvelope) => {
+              envelope = nextEnvelope;
+              answeredSince = earlierKey;
+              etag = response.etag;
+              etagRoute = route;
+              error = null;
+              consecutiveReadErrors = 0;
+              const { failed } = finishRead(read, true);
+              applied = true;
+              return { envelope, error, failed, since: answeredSince };
+            });
+            repoll = decision === "repoll";
+          }
+        } catch {
+          if (disposed || read !== reads) {
+            return;
+          }
+          // Temporarily unknown: retain the current comparison and controller state.
+        } finally {
+          owner.signal.removeEventListener("abort", onOwnerAbort);
+          if (activeAbort === readController) {
+            activeAbort = null;
+          }
+        }
+        if (disposed || read !== reads) {
+          return;
+        }
+        if (applied) {
+          askWhatIsDue();
+        }
+        if (repoll || readAgain) {
+          readAgain = false;
+          return poll();
+        }
+        schedulePoll();
+      })(),
+    );
+  }
+
+  /** The browser's network came or went: online resets backoff/asks and polls; offline stops waiting-ask wakeups. */
+  function onConnectivityChange() {
+    if (disposed) {
+      return Promise.resolve();
+    }
+    if (online()) {
+      consecutiveReadErrors = 0;
+      for (const [key, ask] of asks) {
+        if (ask.phase === "waiting" || ask.phase === "failed") {
+          asks.delete(key);
+        }
+      }
+      if (failedShown !== "[]") {
+        failedShown = "[]";
+        deps.render({ envelope, error, failed: [], since: answeredSince });
+      }
+      return start();
+    }
+    if (activeRead === null) {
+      schedulePoll();
+    }
+    return Promise.resolve();
   }
 
   return Object.freeze({
     start,
+    probe,
+    reading: () => activeRead !== null,
+    onConnectivityChange,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
+      consecutiveReadErrors = 0;
       for (const [key, ask] of asks) {
         if (ask.phase === "failed") {
           asks.delete(key);
@@ -1153,18 +1612,16 @@ export function createStackController(deps, options) {
       }
       if (failedShown !== "[]") {
         failedShown = "[]";
-        deps.render({ envelope, error, failed: [] });
+        deps.render({ envelope, error, failed: [], since: answeredSince });
       }
       return start();
     },
     envelope: () => envelope,
     dispose() {
       disposed = true;
+      unsubscribeSavedData();
       owner.abort();
-      if (timer !== null) {
-        deps.cancel(timer);
-        timer = null;
-      }
+      cancelTimer();
     },
   });
 }
@@ -1425,7 +1882,7 @@ export function stackSizeInput(answer, files) {
 /**
  * The header a paint draws, row by row, a pull request's page's header made of the parts a
  * stack has, in a pull request's order (docs/design-system.md, "Stacks", "The Stack Page"):
- * its title and the View on GitHub corner; the row of ages, led by the tally of its members'
+ * its title and its View on GitHub button; the row of ages, led by the tally of its members'
  * states (`stateTally`), when a member was last opened and last updated (`ages`); the
  * author's row, its sentence (`stackSentence`) and the offline note when needed; the merge
  * the stack makes; the labels its members carry, each
@@ -1474,11 +1931,10 @@ export function stackHeader(envelope, known, listed, status, drawn, nowMs, offli
     cold: envelope === null,
     rows: [
       "title",
-      "corner",
       "opened",
+      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       "meta",
       "merge",
-      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       ...(status.length === 0 ? [] : ["status"]),
       ...sized,
       ...(members === null && envelope !== null ? [] : ["members"]),
@@ -1633,8 +2089,9 @@ export function mountStackPage(container, ctx, mb) {
   const openedStrut = rowStrut();
   // The Layers glyph in the title's icon slot, where a pull request's state is, then the
   // stack's label, its number where a pull request's is.
-  const layers = mb.icons?.layers
-    ? new DOMParser().parseFromString(mb.icons.layers, "text/html").body.firstElementChild
+  const layersMarkup = mb.pulseGlyph?.("layers") || "";
+  const layers = layersMarkup
+    ? new DOMParser().parseFromString(layersMarkup, "text/html").body.firstElementChild
     : null;
   const { heading: title } = titleHeading(
     h(
@@ -1645,9 +2102,10 @@ export function mountStackPage(container, ctx, mb) {
     [STACK_OVERVIEW],
     number,
   );
-  // The header's corner, which holds View on GitHub: the SDK's control, which asks the
-  // server where this page's address goes (`/api/counterpart`), the stack's own page.
-  const corner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  // View on GitHub, beside the number: the SDK's control, which asks the server where this
+  // page's address goes (`/api/counterpart`), the stack's own page.
+  const counterpartSlot = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const titleRow = h("div", { class: "github-pull-title-row" }, [title, counterpartSlot]);
   // The members, top first, each the stack menu's member row, so the stack reads here as
   // it does under a pull request's stack button. They sit on the page's ground with no card,
   // as the Diff summary's files under its toggle do; the border is the popover menu's alone
@@ -1711,8 +2169,9 @@ export function mountStackPage(container, ctx, mb) {
   const body = h("div", { class: "github-pull-body page-reading-column" });
   const bodyProgress = mb.createLoadingProgress("missing", "Loading the stack comparison");
   const headerProgress = mb.createLoadingProgress("updating", "Updating the stack comparison");
+  const eyebrow = detailEyebrow({ entity: "pull", mb, signal: listening.signal });
   const live = h("span", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
-  container.replaceChildren(header, tabColumn, body, live);
+  container.replaceChildren(eyebrow.element, header, tabColumn, body, live);
 
   // The route's tab, "" for the front page, and the tab it shows, which the front page's
   // choice decides once the stack is read.
@@ -1736,15 +2195,52 @@ export function mountStackPage(container, ctx, mb) {
   let knownSource = null;
   /** What the body shows (`bodyPlan`). @type {StackBody} */
   let shown = NO_BODY;
-  /** Whether the reader has done anything on the page, after which a new comparison that
-   * looks different is offered rather than drawn (`answerAction`). */
-  let interacted = false;
-  /** @type {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} */
+  /** @type {{
+   *   dispose?: () => void,
+   *   scrollToFile?: (path: string) => unknown,
+   *   pathForSection?: (section: Element) => string | null,
+   *   sectionForPath?: (path: string) => Element | null,
+   * } | null} */
   let handle = null;
+  const bodyMount = (mb.createMountClaim ?? window.metabrowser.createMountClaim)();
+  const pane = /** @type {HTMLElement | null} */ (
+    typeof container.closest === "function" ? container.closest("[data-kpress-viewport]") : null
+  );
+  const scrollPlace =
+    pane === null
+      ? null
+      : keepPlace(
+          pane,
+          body,
+          () =>
+            !listening.signal.aborted &&
+            (tab === "changes" || tab === "docs") &&
+            onStackRoute(window.location.pathname, number, tab),
+          {
+            pathOf: (block) => handle?.pathForSection?.(block) ?? null,
+            sectionOf(path) {
+              const section = handle?.sectionForPath;
+              return typeof section === "function" ? section(path) : undefined;
+            },
+          },
+        );
+  let keptThrough = false;
+  let preservedGuideStep = 1;
+  /** @type {StackTab | null} */
+  let preservedTab = null;
+  /** @type {{file: string | null} | null} */
+  let preservedFocus = null;
+  function clearHold() {
+    scrollPlace?.keeper.readerMoved();
+    keptThrough = false;
+    preservedFocus = null;
+  }
+  let earlierProbeToken = 0;
   /** The guide's view while Guided Review is drawn, told each revision of the description
    * that carries the guide, and whether the stack has moved past the comparison drawn.
    * @type {{show: (revision: string | null, moved: boolean) => void,
-   *   behind: (at: string | null) => void} | null} */
+   *   behind: (at: string | null) => void,
+   *   currentStep: () => number} | null} */
   let guidedView = null;
   /** The revision of the guide read at the comparison drawn while that comparison was the
    * stack's current one. @type {string | null} */
@@ -1824,6 +2320,12 @@ export function mountStackPage(container, ctx, mb) {
     "Show the new comparison",
   ]);
   take.addEventListener("click", () => takeComparison(), { signal: listening.signal });
+  const earlier = /** @type {HTMLButtonElement} */ (
+    h("button", { type: "button", class: "btn github-pull-stack-take" }, [
+      "Show earlier comparison",
+    ])
+  );
+  earlier.addEventListener("click", () => showEarlierComparison(), { signal: listening.signal });
   const retry = h("button", { type: "button", class: "btn github-pull-remedy" }, ["Retry"]);
   retry.addEventListener("click", () => retryStack(), { signal: listening.signal });
   /** The status line's numbered controls, as a pull request's (`numberHeaderControls`).
@@ -1839,7 +2341,7 @@ export function mountStackPage(container, ctx, mb) {
 
   function followCounterpart() {
     if (typeof mb.mountCounterpart === "function") {
-      void mb.mountCounterpart(corner, window.location.pathname);
+      void mb.mountCounterpart(counterpartSlot, window.location.pathname);
     }
   }
 
@@ -1960,7 +2462,7 @@ export function mountStackPage(container, ctx, mb) {
             mb.mergeRefs(
               { name: merge.head, ref: `refs/remotes/origin/${merge.head}` },
               { name: merge.base, ref: `refs/remotes/origin/${merge.base}` },
-              { kind: "remote" },
+              { kind: "remote", size: "standard" },
             ),
           ]),
     );
@@ -2048,7 +2550,7 @@ export function mountStackPage(container, ctx, mb) {
     const key = JSON.stringify(model.labels);
     if (key !== labelsKey) {
       labelsKey = key;
-      labelList.replaceChildren(...(model.labels ?? []).map(labelChip));
+      labelList.replaceChildren(...(model.labels ?? []).map((label) => labelChip(label)));
     }
   }
 
@@ -2110,6 +2612,40 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  /**
+   * Build one notice frame through `mb.renderInlineNotice` when available, falling back to
+   * identical `.notice-row` + `.notice` markup in minimal harnesses.
+   *
+   * @param {StackNotice["severity"]} severity
+   * @returns {{row: HTMLElement, message: HTMLElement, copy: HTMLElement}}
+   */
+  function createNoticeFrame(severity) {
+    const copy = h("span");
+    if (typeof mb.renderInlineNotice === "function") {
+      const row = mb.renderInlineNotice({
+        severity: severity ?? "neutral",
+        text: "",
+        doc: document,
+      });
+      row.classList.add("github-pull-stack-notice-row");
+      const message = /** @type {HTMLElement} */ (row.firstElementChild);
+      message.classList.add("github-pull-notice");
+      if (severity !== "error") {
+        // Non-error notices announce through the shared live region (`announceNotices`).
+        message.removeAttribute("role");
+      }
+      message.replaceChildren(copy);
+      return { row, message, copy };
+    }
+    const message = h("div", {
+      class: "notice github-pull-notice",
+      ...(severity === "error" ? { role: "alert" } : {}),
+    });
+    message.append(copy);
+    const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
+    return { row, message, copy };
+  }
+
   /** Box each condition with its own remedy. Keep the separate progress shape in place
    * while it is active. The live region announces changed notices once.
    * @param {HTMLElement} parent
@@ -2119,7 +2655,7 @@ export function mountStackPage(container, ctx, mb) {
    */
   function paintNotices(parent, notices, kept, progress) {
     const kinds = new Set(notices.map((notice) => notice.kind));
-    for (const kind of kept.keys()) {
+    for (const kind of [...kept.keys()]) {
       if (!kinds.has(/** @type {StackNotice["kind"]} */ (kind))) {
         kept.delete(kind);
       }
@@ -2127,14 +2663,14 @@ export function mountStackPage(container, ctx, mb) {
     for (const notice of notices) {
       let held = kept.get(notice.kind);
       if (held === undefined || held.notice.severity !== notice.severity) {
-        const copy = h("span");
-        const message = h("div", {
-          class: "notice github-pull-notice",
-          ...(notice.severity === "error" ? { role: "alert" } : {}),
-        });
-        message.append(copy);
-        const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
-        held = { row, message, copy, key: "", notice };
+        const { row, message, copy } = createNoticeFrame(notice.severity);
+        held = {
+          row,
+          message,
+          copy,
+          key: "",
+          notice,
+        };
         kept.set(notice.kind, held);
       }
       const key = JSON.stringify(notice);
@@ -2155,10 +2691,15 @@ export function mountStackPage(container, ctx, mb) {
                   : part,
               );
         held.copy.replaceChildren(...words);
-        place(held.row, [
-          held.message,
-          ...(notice.action === "retry" ? [retry] : notice.action === "take" ? [take] : []),
-        ]);
+        const actionNodes =
+          notice.action === "retry"
+            ? [retry]
+            : notice.action === "take"
+              ? [take]
+              : notice.action === "earlier"
+                ? [earlier]
+                : [];
+        place(held.row, [held.message, ...actionNodes]);
       }
     }
     const rows = notices.map((notice) => /** @type {NoticeRow} */ (kept.get(notice.kind)).row);
@@ -2185,8 +2726,8 @@ export function mountStackPage(container, ctx, mb) {
     paintNotices(
       status,
       [
-        ...notices.filter((notice) => notice.action !== "take"),
-        ...notices.filter((notice) => notice.action === "take"),
+        ...notices.filter((notice) => notice.action !== "take" && notice.action !== "earlier"),
+        ...notices.filter((notice) => notice.action === "take" || notice.action === "earlier"),
       ],
       headerNotices,
       updating ? headerProgress : null,
@@ -2199,6 +2740,8 @@ export function mountStackPage(container, ctx, mb) {
     }
     if (notices.some((notice) => notice.action === "take")) {
       numbered.set("take", { element: take, run: takeComparison });
+    } else if (notices.some((notice) => notice.action === "earlier")) {
+      numbered.set("earlier", { element: earlier, run: showEarlierComparison });
     }
     numberHeaderControls(mb.shortcuts, headerNumbers, numbered, listening.signal);
   }
@@ -2222,8 +2765,32 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  function isOffline() {
+    const win =
+      /** @type {{ navigator?: { onLine?: boolean }, __mbManualOffline?: boolean } | undefined} */ (
+        typeof window !== "undefined" ? window : undefined
+      );
+    const nav = win?.navigator ?? globalThis.navigator;
+    return (
+      nav?.onLine === false ||
+      win?.__mbManualOffline === true ||
+      /** @type {{ __mbManualOffline?: boolean }} */ (globalThis).__mbManualOffline === true
+    );
+  }
+
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed, interacted);
+    const repo = repoNameFromSource(knownSource ?? envelope?.github_url ?? null);
+    if (repo !== null) {
+      eyebrow.setRepo(repo);
+    }
+    const offline = isOffline();
+    const rawNotices = statusNotices(envelope, shown, error, failed);
+    // Tier 1: while offline with a rendered stack comparison already visible, suppress
+    // noisy inline network/fetch banners and let Cloud Status (`github-stack`) hold them.
+    const notices =
+      offline && shown.drawn !== null
+        ? rawNotices.filter((notice) => notice.kind !== "read" && notice.kind !== "failed")
+        : rawNotices;
     const model = stackHeader(
       envelope,
       known,
@@ -2231,7 +2798,7 @@ export function mountStackPage(container, ctx, mb) {
       notices,
       shown.drawn !== null,
       Date.now(),
-      globalThis.navigator?.onLine === false,
+      offline,
     );
     holdCold(model.cold);
     paintOpened(model);
@@ -2242,20 +2809,13 @@ export function mountStackPage(container, ctx, mb) {
     paintLabels(model);
     paintStatus(
       model.status,
-      stackUpdating(
-        envelope,
-        shown,
-        failed,
-        interacted,
-        globalThis.navigator?.onLine !== false && activityConfirmed && error === null,
-      ),
+      stackUpdating(envelope, shown, failed, !offline && activityConfirmed && error === null),
     );
     paintSummaryWait(model.comparison);
     paintSize();
     /** @type {Record<string, HTMLElement>} */
     const rows = {
-      title,
-      corner,
+      title: titleRow,
       opened: openedRow,
       meta: meta.row,
       merge: branchesRow,
@@ -2266,8 +2826,8 @@ export function mountStackPage(container, ctx, mb) {
       summary: summaryRow,
     };
     // The status line stays in the header while hidden, as a pull request's does, where it
-    // would be: after the labels, or the merge for a stack with none.
-    const after = model.rows.indexOf(model.rows.includes("labels") ? "labels" : "merge") + 1;
+    // would be: after the merge row.
+    const after = model.rows.indexOf("merge") + 1;
     const names = model.rows.includes("status")
       ? model.rows
       : [...model.rows.slice(0, after), "status", ...model.rows.slice(after)];
@@ -2321,33 +2881,155 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /**
-   * The comparison's read, once per comparison, which the Diff summary and Changes share.
+   * The comparison whose first screen's Markdown this stack page asked for, and how to stop
+   * it, for Changes' view and for Docs'.
    *
-   * @param {{prefetch: (comparison: unknown, signal: AbortSignal) => Promise<unknown>}} view
+   * @type {Record<"concise" | "prefer-full", {key: string, controller: AbortController | null}>}
+   */
+  const markdownAsked = {
+    concise: { key: "", controller: null },
+    "prefer-full": { key: "", controller: null },
+  };
+  /** @type {{key: string, cancel: (() => void) | null}} */
+  let docsPrefetch = { key: "", cancel: null };
+
+  /**
+   * Ask, once the browser is idle, for the first screen's rendered Markdown of *comparison*,
+   * whose answer is *raw*, in the *view* its tab opens a document in, so the tab finds it
+   * kept (`documentRendered`).
+   *
+   * @param {StackComparison} comparison
+   * @param {unknown} raw
+   * @param {"concise" | "prefer-full"} [opens]
+   */
+  function askMarkdown(comparison, raw, opens = "concise") {
+    if (
+      listening.signal.aborted ||
+      typeof mb.whenIdle !== "function" ||
+      typeof comparison.rendered_route !== "string" ||
+      comparison.rendered_route === ""
+    ) {
+      return;
+    }
+    const target = diffComparison(comparison);
+    const key = comparisonKey(target);
+    const slot = markdownAsked[opens];
+    if (slot.key === key) {
+      return;
+    }
+    slot.controller?.abort();
+    const controller = new AbortController();
+    markdownAsked[opens] = { key, controller };
+    const cancel = mb.whenIdle(
+      () => {
+        const view =
+          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
+            mb.getRegisteredView("diff", "diff")
+          );
+        if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
+          void view.prefetchMarkdown(target, raw, controller.signal, opens).catch(() => {});
+        }
+      },
+      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
+    );
+    controller.signal.addEventListener("abort", () => cancel(), { once: true });
+  }
+
+  /**
+   * Read *comparison*'s whole or Docs-narrowed answer through `documentComparisons` so
+   * switching tabs and revisiting the stack page answer immediately, including offline.
+   *
+   * @param {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} view
+   * @param {StackComparison} comparison
+   * @param {string | null} [group]
+   */
+  function readComparison(view, comparison, group = null) {
+    const target =
+      group === null ? diffComparison(comparison) : { ...diffComparison(comparison), group };
+    const key = comparisonKey(target);
+    const read = documentComparisons.read(
+      key,
+      (signal) => Promise.resolve(view.prefetch(target, signal)),
+      listening.signal,
+    );
+    if (group === null) {
+      if (comparisonRead?.key !== comparison.key) {
+        comparisonRead = { key: comparison.key, read };
+        // A read that failed is not kept, so the next asks again. One that answered says what
+        // the comparison changes, which the notes drawn before it read their links with again.
+        read.then(
+          (raw) => {
+            const paths = changedPaths(raw);
+            if (!listening.signal.aborted && comparisonRead?.read === read && paths !== null) {
+              changedFiles = { key: comparison.key, paths };
+              relinkNotes();
+            }
+          },
+          () => {
+            if (comparisonRead?.read === read) {
+              comparisonRead = null;
+            }
+          },
+        );
+      }
+      return comparisonRead.read;
+    }
+    return read;
+  }
+
+  /**
+   * Warm the Docs comparison into `documentComparisons` and prefetch its first-screen
+   * rendered Markdown when idle, once `view=types` confirms the stack changes a document.
+   *
+   * @param {MetabrowserPublicViewSpec} view
    * @param {StackComparison} comparison
    */
-  function readComparison(view, comparison) {
-    if (comparisonRead?.key !== comparison.key) {
-      const read = Promise.resolve(view.prefetch(diffComparison(comparison), listening.signal));
-      // A read that failed is not kept, so the next asks again. One that answered says what
-      // the comparison changes, which the notes drawn before it read their links with again.
-      read.then(
-        (raw) => {
-          const paths = changedPaths(raw);
-          if (!listening.signal.aborted && comparisonRead?.read === read && paths !== null) {
-            changedFiles = { key: comparison.key, paths };
-            relinkNotes();
-          }
-        },
-        () => {
-          if (comparisonRead?.read === read) {
-            comparisonRead = null;
-          }
-        },
-      );
-      comparisonRead = { key: comparison.key, read };
+  function wantDocsComparison(view, comparison) {
+    if (
+      listening.signal.aborted ||
+      tab === "docs" ||
+      docsChanged !== true ||
+      typeof view.prefetch !== "function"
+    ) {
+      return;
     }
-    return comparisonRead.read;
+    const target = { ...diffComparison(comparison), group: DOCS_GROUP };
+    const key = comparisonKey(target);
+    const kept = documentComparisons.held(key);
+    if (kept !== undefined) {
+      askMarkdown(comparison, kept, "prefer-full");
+      return;
+    }
+    if (docsPrefetch.key === key || typeof mb.whenIdle !== "function") {
+      return;
+    }
+    docsPrefetch.cancel?.();
+    const prefetchView =
+      /** @type {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} */ (view);
+    const cancel = mb.whenIdle(
+      () => {
+        if (docsPrefetch.key === key) {
+          docsPrefetch.cancel = null;
+        }
+        if (listening.signal.aborted) {
+          return;
+        }
+        void readComparison(prefetchView, comparison, DOCS_GROUP).then(
+          (raw) => {
+            if (!listening.signal.aborted) {
+              askMarkdown(comparison, raw, "prefer-full");
+            }
+          },
+          () => {
+            if (docsPrefetch.key === key) {
+              docsPrefetch = { key: "", cancel: null };
+            }
+          },
+        );
+      },
+      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
+    );
+    docsPrefetch = { key, cancel };
   }
 
   /**
@@ -2442,10 +3124,16 @@ export function mountStackPage(container, ctx, mb) {
         if (!listening.signal.aborted && docsFor === comparison.key) {
           docsChanged = changesDocuments(counts);
           paintTabs();
+          wantDocsComparison(view, comparison);
         }
       },
-      // A count that did not come leaves Docs shown, as before it was asked.
-      () => {},
+      // A count that did not come leaves Docs shown, and clears the latch so a later paint
+      // or reconnect retries cleanly.
+      () => {
+        if (docsFor === comparison.key) {
+          docsFor = "";
+        }
+      },
     );
   }
 
@@ -2485,6 +3173,10 @@ export function mountStackPage(container, ctx, mb) {
       if (!owns()) {
         return;
       }
+      if (tab !== "changes") {
+        askMarkdown(comparison, raw, "concise");
+      }
+      wantDocsComparison(view, comparison);
       const stage = h("div", {});
       // The comparison read, and where a file the summary opens goes, as a pull request's
       // page passes them, so the summary starts collapsed, as every Diff summary does.
@@ -2545,39 +3237,202 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  /**
+   * Perform a stack route request with connection generation tracking and JSON decoding.
+   *
+   * @param {"GET" | "POST"} method
+   * @param {string} route
+   * @param {{etag?: string | null, body?: unknown, signal: AbortSignal}} options
+   * @returns {Promise<StackResponse>}
+   */
+  async function fetchStack(method, route, options) {
+    const generation = connectionGeneration;
+    /** @type {Record<string, string>} */
+    const headers = {};
+    if (method === "GET" && options.etag) {
+      headers["if-none-match"] = options.etag;
+    }
+    if (method === "POST") {
+      headers["content-type"] = "application/json";
+    }
+    const response = await fetch(route, {
+      method,
+      headers,
+      cache: "no-store",
+      body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+      signal: options.signal,
+    });
+    let decoded = null;
+    if (response.status !== 304) {
+      try {
+        decoded = await response.json();
+      } catch {
+        decoded = null;
+      }
+    }
+    if (
+      method === "GET" &&
+      (response.status === 200 || response.status === 304) &&
+      generation === connectionGeneration &&
+      globalThis.navigator?.onLine !== false
+    ) {
+      activityConfirmed = true;
+    }
+    return { status: response.status, etag: response.headers.get("etag"), body: decoded };
+  }
+
   function takeComparison() {
+    earlierProbeToken += 1;
+    const prev = shown.drawn?.key ?? null;
     shown = bodyTaken(shown, envelope);
     paintHeader();
     void paintBody();
+    if (shown.drawn?.key !== prev && controller.reading()) {
+      void controller.start();
+    }
   }
 
-  // What the reader does on the page: a wheel, a finger, a click, or a scrollbar in the pane
-  // that scrolls it, and a key on the page (`readerKey`), as a pull request's page tells the
-  // reader's own scroll from the browser's; opening a tab or a file is the reader's too
-  // (`setTab`, `showFile`). From then on a new comparison that looks different is offered,
-  // not drawn (`answerAction`).
-  const pane = /** @type {HTMLElement} */ (
-    container.closest("[data-kpress-viewport]") ?? container
-  );
-  const interact = () => {
-    interacted = true;
-  };
-  for (const type of ["wheel", "touchstart", "pointerdown"]) {
-    pane.addEventListener(type, interact, {
-      capture: true,
-      passive: true,
-      signal: listening.signal,
-    });
-  }
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if (readerKey(event, container, document)) {
-        interacted = true;
+  /**
+   * Apply a settled controller model (`poll()` or `probe()`), synchronizing guide/tab
+   * state, header/tabs/body, refresh detail listeners, and the earlier-button probe token.
+   *
+   * @param {StackModel} model
+   * @param {(body: StackBody, env: StackEnvelope | null, fail: number[], since: string | null | undefined) => StackBody} updateBody
+   */
+  function applyModel(model, updateBody) {
+    const fetchedAt = envelope?.fetched_at;
+    envelope = model.envelope;
+    if (fetchedAt !== envelope?.fetched_at) {
+      for (const listener of refreshDetailListeners) {
+        listener();
       }
-    },
-    { capture: true, signal: listening.signal },
-  );
+    }
+    error = model.error;
+    failed = model.failed;
+    const prevEarlier = shown.followed?.earlier?.drawn.key ?? null;
+    shown = updateBody(shown, envelope, failed, model.since);
+    if ((shown.followed?.earlier?.drawn.key ?? null) !== prevEarlier) {
+      earlierProbeToken += 1;
+      earlier.disabled = false;
+    }
+    guide = guideShown(guide, envelope);
+    tab = shownTab(routeTab, envelope, guide);
+    paintHeader();
+    paintTabs();
+    void paintBody();
+    resolveReady();
+  }
+
+  /**
+   * Probe whether the earlier pair is still retained before replacing the current comparison
+   * and pinning it. Runs through `controller.probe` so concurrent polls cannot overwrite the
+   * outcome and controller state stays single-sourced.
+   */
+  async function showEarlierComparison() {
+    const target = shown.followed?.earlier ?? null;
+    if (target === null || listening.signal.aborted) {
+      return;
+    }
+    const probeToken = ++earlierProbeToken;
+    const earlierKey = target.drawn.key;
+    earlier.disabled = true;
+    try {
+      await controller.probe(earlierKey, (probed, commit) => {
+        if (
+          listening.signal.aborted ||
+          probeToken !== earlierProbeToken ||
+          shown.followed?.earlier?.drawn.key !== earlierKey
+        ) {
+          return "ignore";
+        }
+        if (probed.outcome === "retained") {
+          applyModel(commit(probed.envelope), (body, env) => bodyEarlier(body, env));
+          return "applied";
+        }
+        if (probed.outcome === "reverted") {
+          applyModel(commit(probed.envelope), (body, env, fail, since) =>
+            bodyAnswered(body, env, fail, { since }),
+          );
+          return "applied";
+        }
+        if (probed.outcome === "expired") {
+          const movedOn =
+            probed.envelope !== null &&
+            probed.envelope.state === "current" &&
+            probed.envelope.comparison?.key !== shown.drawn?.key;
+          if (movedOn) {
+            shown = bodyRetireEarlier(shown);
+            paintHeader();
+            void paintBody();
+            return "repoll";
+          }
+          if (probed.envelope !== null) {
+            applyModel(commit(probed.envelope), (body, env, fail, since) =>
+              bodyAnswered(bodyRetireEarlier(body), env, fail, { since }),
+            );
+            return "applied";
+          }
+          shown = bodyRetireEarlier(shown);
+          paintHeader();
+          void paintBody();
+          return "retired";
+        }
+        return "ignore";
+      });
+    } finally {
+      if (probeToken === earlierProbeToken) {
+        earlier.disabled = false;
+      }
+    }
+  }
+
+  /** Capture focus inside the diff body before a replacement so surviving files keep focus. */
+  function captureDiffFocus() {
+    const active = document.activeElement;
+    if (
+      active === null ||
+      active === undefined ||
+      active === document.body ||
+      !body.contains?.(active)
+    ) {
+      return null;
+    }
+    const section = typeof active.closest === "function" ? active.closest(".diff-file") : null;
+    const file = section !== null ? (handle?.pathForSection?.(section) ?? null) : null;
+    return { file };
+  }
+
+  /**
+   * Restore focus inside the settled replacement diff when the reader did not move focus
+   * outside the body during the load.
+   *
+   * @param {{file: string | null} | null} saved
+   * @param {HTMLElement} host
+   */
+  function restoreDiffFocus(saved, host) {
+    if (saved === null) {
+      return;
+    }
+    const active = document.activeElement;
+    if (
+      active !== null &&
+      active !== undefined &&
+      active !== document.body &&
+      !body.contains?.(active)
+    ) {
+      return;
+    }
+    const section = saved.file !== null ? (handle?.sectionForPath?.(saved.file) ?? null) : null;
+    const selector =
+      "button:not([disabled]), a[href], summary, input:not([disabled]), [tabindex]:not([tabindex='-1'])";
+    const target =
+      section?.querySelector?.(selector) ??
+      section ??
+      host.querySelector?.(`.diff-file ${selector}`);
+    if (target !== null && typeof (/** @type {HTMLElement} */ (target).focus) === "function") {
+      /** @type {HTMLElement} */ (target).focus({ preventScroll: true });
+    }
+  }
 
   /** Retry: the stack read again, and a Diff summary whose draw failed drawn again. */
   function retryStack() {
@@ -2595,7 +3450,7 @@ export function mountStackPage(container, ctx, mb) {
         mb.disposePreviews(prose);
       }
     }
-    handle?.dispose?.();
+    bodyMount.invalidate();
     handle = null;
     guidedView = null;
   }
@@ -2612,23 +3467,25 @@ export function mountStackPage(container, ctx, mb) {
    *
    * @param {StackComparison} comparison
    * @param {() => boolean} owns Whether the body still shows what this was drawn for.
+   * @param {number} [initialStep] The step to preserve across compatible comparison updates.
    * @returns {Promise<ReturnType<import("./guided-review.js").mountGuidedReview> | null>} The
    *   guide's view, which the caller tells the guide's revision, or null when the body moved on.
    */
-  async function paintGuided(comparison, owns) {
+  async function paintGuided(comparison, owns, initialStep = 1) {
     /** @type {import("./guided-review.js").GuideSubject} */
     const subject = {
       kind: "stack",
       number,
       at: { left: comparison.left, right: comparison.right, key: comparison.key },
     };
-    // The guide's first step is asked for now, beside the module's import, rather than
+    // The guide's step is asked for now, beside the module's import, rather than
     // after it; the guide reads the same request (guide-reads.js). A stack's guide is shown
     // with no head moved past its record (`show`'s *moved*), since the stack's comparison
     // says what moved, so it is read ahead the same way.
+    const targetStep = Math.max(1, initialStep);
     const readAt = guideReadAt();
     if (readAt !== null) {
-      guideReads.prefetch(guideAsks(subject), 1, readAt, false);
+      guideReads.prefetch(guideAsks(subject), targetStep, readAt, false);
     }
     const host = h(
       "section",
@@ -2661,6 +3518,7 @@ export function mountStackPage(container, ctx, mb) {
     );
     const prose = inertReady;
     const view = mountGuidedReview(host, null, subject, {
+      initialStep: targetStep,
       open: (path) => open({ number, tab: "changes", file: path, stack: true }),
       openPull: (target, path) =>
         open(
@@ -2674,6 +3532,7 @@ export function mountStackPage(container, ctx, mb) {
       // A cited pull request's title and author, as a stack menu's member draws them, and
       // the Layers glyph that names a stack other than the guide's.
       titleNodes: mb.titleNodes,
+      renderInlineNotice: mb.renderInlineNotice,
       stackGlyph: () => (layers === null ? null : document.importNode(layers, true)),
       identity: (login, avatar) =>
         authorLabel(mb, login, avatar, "github-pull-stack-member-author", {
@@ -2830,9 +3689,11 @@ export function mountStackPage(container, ctx, mb) {
    * @param {"docs" | "changes"} which
    * @param {StackComparison} comparison
    * @param {() => boolean} owns
-   * @param {(mounted: {dispose?: () => void, scrollToFile?: (path: string) => unknown} | null) => void} adopt
+   * @param {(mounted: {dispose?: () => void, scrollToFile?: (path: string) => unknown} | null) => boolean} adopt
+   * @param {() => Promise<void>} retryMount
+   * @param {(host: HTMLElement) => void} [onSettled]
    */
-  async function paintDiff(which, comparison, owns, adopt) {
+  async function paintDiff(which, comparison, owns, adopt, retryMount, onSettled) {
     const held = holdDiff(body);
     const { host, loading } = held;
     const docs = which === "docs";
@@ -2864,9 +3725,9 @@ export function mountStackPage(container, ctx, mb) {
         return;
       }
       const raw =
-        docs || typeof view.prefetch !== "function"
+        typeof view.prefetch !== "function"
           ? undefined
-          : await readComparison(view, comparison).catch(() => undefined);
+          : await readComparison(view, comparison, docs ? DOCS_GROUP : null).catch(() => undefined);
       if (!owns()) {
         return;
       }
@@ -2909,11 +3770,16 @@ export function mountStackPage(container, ctx, mb) {
       }
       // Landed before the wait, so the first screen the Markdown layer reports is the one
       // the reader lands on: a file the address names, not the top of the diff.
-      adopt(mounted);
+      const adopted = adopt(mounted);
       unadopted = null;
+      if (!adopted) {
+        loading.remove();
+        return;
+      }
       await held.firstScreen(mounted);
       if (owns()) {
         held.release();
+        onSettled?.(host);
       } else {
         loading.remove();
       }
@@ -2923,26 +3789,42 @@ export function mountStackPage(container, ctx, mb) {
         console.error("metabrowser github: the stack's diff could not load", failure);
         held.release();
         // A pull request's error notice and its Retry, in its words (`mountDiff` in
-        // pull-page.js), not a bare sentence in the diff's host. Retry disposes what the
-        // failed draw adopted before it draws again, as `paintBody` does before every draw.
-        const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
-        retry.addEventListener(
-          "click",
-          () => {
-            if (owns()) {
-              disposeBody();
-              void paintDiff(which, comparison, owns, adopt);
-            }
-          },
-          { signal: listening.signal },
-        );
-        host.replaceChildren(
-          h(
-            "div",
-            { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
-            [docs ? "Docs could not load. " : "Changes could not load. ", retry],
-          ),
-        );
+        // pull-page.js), not a bare sentence in the diff's host. Retry issues a fresh
+        // mount claim so an obsolete attempt can never reclaim the screen.
+        const text = docs ? "Docs could not load." : "Changes could not load.";
+        if (typeof mb.renderInlineNotice === "function") {
+          const row = mb.renderInlineNotice({
+            severity: "error",
+            text,
+            actionLabel: "Retry",
+            onAction: () => {
+              if (owns()) {
+                void retryMount();
+              }
+            },
+            doc: document,
+          });
+          row.firstElementChild?.classList.add("github-pull-notice");
+          host.replaceChildren(row);
+        } else {
+          const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
+          retry.addEventListener(
+            "click",
+            () => {
+              if (owns()) {
+                void retryMount();
+              }
+            },
+            { signal: listening.signal },
+          );
+          host.replaceChildren(
+            h(
+              "div",
+              { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+              [`${text} `, retry],
+            ),
+          );
+        }
       }
     }
   }
@@ -2988,6 +3870,9 @@ export function mountStackPage(container, ctx, mb) {
       return;
     }
     if (action.do === "notice") {
+      preservedTab = null;
+      preservedGuideStep = 1;
+      clearHold();
       disposeBody();
       paintNotices(body, action.notices, bodyNotices, action.pending ? bodyProgress : null);
       return;
@@ -2995,30 +3880,48 @@ export function mountStackPage(container, ctx, mb) {
     bodyNotices.clear();
     announceNotices();
     const key = action.key;
-    disposeBody();
-    const owns = () => !listening.signal.aborted && shown.shown === key;
-    /** @param {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} mounted */
-    const adopt = (mounted) => {
-      if (!owns()) {
-        mounted?.dispose?.();
-        return;
-      }
-      handle = mounted;
-      const done = bodyMounted(shown, key);
-      shown = done.body;
-      if (done.scroll !== null) {
-        handle?.scrollToFile?.(done.scroll);
-      }
-    };
     if (action.tab === "guided") {
+      if (guidedView !== null) {
+        preservedGuideStep = guidedView.currentStep();
+      } else if (preservedTab !== "guided") {
+        preservedGuideStep = 1;
+      }
+      clearHold();
+    } else {
+      preservedGuideStep = 1;
+      if (preservedTab === action.tab) {
+        scrollPlace?.keeper.holdThrough(handle !== null);
+        keptThrough = scrollPlace !== null;
+        preservedFocus = captureDiffFocus();
+      } else {
+        clearHold();
+      }
+    }
+    preservedTab = action.tab;
+    if (action.tab === "guided") {
+      disposeBody();
       const carried = guide;
       if (carried === null) {
         return;
       }
+      const claim = bodyMount.claim();
+      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
+      /** @param {{dispose?: () => void} | null} mounted */
+      const adoptGuided = (mounted) => {
+        if (listening.signal.aborted) {
+          bodyMount.invalidate();
+        }
+        if (!bodyMount.commit(claim, mounted)) {
+          return false;
+        }
+        handle = mounted;
+        const done = bodyMounted(shown, key);
+        shown = done.body;
+        return true;
+      };
       try {
-        const view = await paintGuided(action.comparison, owns);
-        adopt(view);
-        if (view !== null && handle === view) {
+        const view = await paintGuided(action.comparison, owns, preservedGuideStep);
+        if (view !== null && adoptGuided(view)) {
           guidedView = view;
           // An answer that came while the guide was imported may name a newer revision,
           // which the keep path could not tell a view not yet mounted.
@@ -3035,82 +3938,141 @@ export function mountStackPage(container, ctx, mb) {
       } catch (failure) {
         if (owns()) {
           console.error("metabrowser github: the stack's guide could not load", failure);
-          body.replaceChildren(
-            h(
-              "div",
-              { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
-              ["Could not load Guided Review."],
-            ),
-          );
+          if (typeof mb.renderInlineNotice === "function") {
+            const row = mb.renderInlineNotice({
+              severity: "error",
+              text: "Could not load Guided Review.",
+              doc: document,
+            });
+            row.firstElementChild?.classList.add("github-pull-notice");
+            body.replaceChildren(row);
+          } else {
+            body.replaceChildren(
+              h(
+                "div",
+                { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+                ["Could not load Guided Review."],
+              ),
+            );
+          }
         }
       }
       return;
     }
-    await paintDiff(action.tab, action.comparison, owns, adopt);
+    const diffTab = action.tab;
+    const diffComparisonTarget = action.comparison;
+    /** Issue a fresh mount claim for this diff attempt or an explicit Retry. */
+    const runDiffMount = () => {
+      disposeBody();
+      const claim = bodyMount.claim();
+      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
+      /** @param {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} mounted */
+      const adopt = (mounted) => {
+        if (listening.signal.aborted) {
+          bodyMount.invalidate();
+        }
+        if (!bodyMount.commit(claim, mounted)) {
+          return false;
+        }
+        handle = mounted;
+        const done = bodyMounted(shown, key);
+        shown = done.body;
+        if (done.scroll !== null) {
+          if (keptThrough) {
+            clearHold();
+          }
+          handle?.scrollToFile?.(done.scroll);
+        } else if (keptThrough) {
+          scrollPlace?.keeper.contentChanged();
+        }
+        return true;
+      };
+      return paintDiff(diffTab, diffComparisonTarget, owns, adopt, runDiffMount, (host) => {
+        if (keptThrough) {
+          scrollPlace?.keeper.contentChanged();
+          keptThrough = false;
+        }
+        if (preservedFocus !== null) {
+          const saved = preservedFocus;
+          preservedFocus = null;
+          restoreDiffFocus(saved, host);
+        }
+      });
+    };
+    await runDiffMount();
   }
+
+  /** Project this stack page's live state into a Cloud Status subsystem snapshot. */
+  function stackHealthSnapshot() {
+    if (envelope?.state === "absent" && envelope.reason === "not_github") {
+      return Object.freeze({
+        id: "github-stack",
+        level: "online",
+        summary: "",
+        last_ok_at: null,
+        refreshing: false,
+        dependsOnRemote: false,
+      });
+    }
+    const lastOkAt = envelope?.fetched_at ?? null;
+    if (isOffline()) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "offline",
+        summary: "Offline. Local stack changes stay readable.",
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    if (error !== null) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "degraded",
+        summary: error,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    if (failed.length > 0) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "degraded",
+        summary: `Could not fetch ${named(failed)} from GitHub.`,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    return Object.freeze({
+      id: "github-stack",
+      level: "online",
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing: stackUpdating(envelope, shown, failed, activityConfirmed && error === null),
+      dependsOnRemote: true,
+    });
+  }
+
+  const releaseHealth =
+    mb.objects?.registerHealthProvider?.("github-stack", stackHealthSnapshot) ?? (() => {});
 
   /** @type {Set<() => void>} */
   const refreshDetailListeners = new Set();
   const controller = createStackController(
     {
       requests,
-      async request(method, route, options) {
-        const generation = connectionGeneration;
-        /** @type {Record<string, string>} */
-        const headers = {};
-        if (method === "GET" && options.etag) {
-          headers["if-none-match"] = options.etag;
-        }
-        if (method === "POST") {
-          headers["content-type"] = "application/json";
-        }
-        const response = await fetch(route, {
-          method,
-          headers,
-          cache: "no-store",
-          body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: options.signal,
-        });
-        let decoded = null;
-        if (response.status !== 304) {
-          try {
-            decoded = await response.json();
-          } catch {
-            decoded = null;
-          }
-        }
-        if (
-          method === "GET" &&
-          (response.status === 200 || response.status === 304) &&
-          generation === connectionGeneration &&
-          globalThis.navigator?.onLine !== false
-        ) {
-          activityConfirmed = true;
-        }
-        return { status: response.status, etag: response.headers.get("etag"), body: decoded };
-      },
+      savedData: mb.savedGitHubData,
+      request: fetchStack,
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
+      isOnline: () => !isOffline(),
       since: () => shown.drawn?.key ?? null,
       render(model) {
-        const fetchedAt = envelope?.fetched_at;
-        envelope = model.envelope;
-        if (fetchedAt !== envelope?.fetched_at) {
-          for (const listener of refreshDetailListeners) {
-            listener();
-          }
-        }
-        error = model.error;
-        failed = model.failed;
-        shown = bodyAnswered(shown, envelope, interacted, failed);
-        guide = guideShown(guide, envelope);
-        tab = shownTab(routeTab, envelope, guide);
-        paintHeader();
-        paintTabs();
-        void paintBody();
-        resolveReady();
+        applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
       },
     },
     { number },
@@ -3142,41 +4104,51 @@ export function mountStackPage(container, ctx, mb) {
   // The browser's network came or went: the freshness note says "Offline" while a member's
   // record is behind and none can be refreshed, as a pull request's page does. The
   // browserless sessions' window has no event target; a browser's always does.
+  const handleStackConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (!listening.signal.aborted) {
+      connectionGeneration += 1;
+      activityConfirmed = false;
+      paintHeader();
+      void paintBody();
+      const resumed = controller.onConnectivityChange();
+      if (nowOnline) {
+        if (docsChanged === null) {
+          docsFor = "";
+        }
+        void resumed.then(() => {
+          if (!listening.signal.aborted && !isOffline() && activityConfirmed && error === null) {
+            paintHeader();
+            void paintBody();
+          }
+        });
+      }
+    }
+  };
   for (const type of ["online", "offline"]) {
     window.addEventListener?.(
       type,
       () => {
-        if (!listening.signal.aborted) {
-          connectionGeneration += 1;
-          activityConfirmed = false;
-          paintHeader();
-          void paintBody();
-          if (type === "online") {
-            void controller.start().then(() => {
-              if (
-                !listening.signal.aborted &&
-                globalThis.navigator?.onLine !== false &&
-                activityConfirmed &&
-                error === null
-              ) {
-                paintHeader();
-                void paintBody();
-              }
-            });
-          }
-        }
+        handleStackConnectivity(type === "online" && !isOffline());
       },
       { signal: listening.signal },
     );
   }
+  window.addEventListener?.(
+    "metabrowser:connectivity",
+    () => {
+      handleStackConnectivity(!isOffline());
+    },
+    { signal: listening.signal },
+  );
 
   /** @param {string} next */
   function setTab(next) {
-    routeTab = next;
     const before = tab;
+    routeTab = next;
     tab = shownTab(next, envelope, guide);
-    // Another tab is the reader's: the shell lands the page on its own route's too.
-    interacted ||= tab !== before && before !== "";
+    if (tab !== before) {
+      clearHold();
+    }
     shown = bodyOpened(shown, "");
     paintTabs();
     void paintBody();
@@ -3184,7 +4156,9 @@ export function mountStackPage(container, ctx, mb) {
 
   /** @param {string} path */
   function showFile(path) {
-    interacted = true;
+    if (tab !== "changes") {
+      clearHold();
+    }
     routeTab = "changes";
     tab = "changes";
     shown = bodyOpened(shown, path);
@@ -3194,8 +4168,15 @@ export function mountStackPage(container, ctx, mb) {
 
   function stop() {
     listening.abort();
+    releaseHealth();
+    earlierProbeToken += 1;
+    scrollPlace?.dispose();
     cancelGuideAhead?.();
     cancelGuideAhead = null;
+    docsPrefetch.cancel?.();
+    docsPrefetch = { key: "", cancel: null };
+    markdownAsked.concise.controller?.abort();
+    markdownAsked["prefer-full"].controller?.abort();
     controller.dispose();
     refreshDetailListeners.clear();
     stacks.dispose();
@@ -3226,7 +4207,9 @@ export function mountStackPage(container, ctx, mb) {
       refreshDetailListeners.add(listener);
       return () => refreshDetailListeners.delete(listener);
     },
-    flush() {},
+    flush() {
+      scrollPlace?.keeper.flush();
+    },
     cancelPending: stop,
     dispose() {
       stop();

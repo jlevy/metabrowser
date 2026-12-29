@@ -418,7 +418,7 @@ $ node tests/dom/github-checkout-comparison-session.js
     "step": "Changes opened during the page's own refresh waits for it",
     "requests": [
       "GET /api/plugin/github/pull?number=10",
-      "POST /api/plugin/github/pull-refresh {\"number\":10,\"held\":\"641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45\"}"
+      "POST /api/plugin/github/pull-refresh {\"number\":10,\"held\":\"0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94\"}"
     ],
     "changesPending": true,
     "canRetryChanges": false,
@@ -449,7 +449,7 @@ $ node tests/dom/github-checkout-comparison-session.js
     "step": "Changes without its address paints no Fetch during the page's own refresh",
     "requests": [
       "GET /api/plugin/github/pull?number=10",
-      "POST /api/plugin/github/pull-refresh {\"number\":10,\"held\":\"641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45\"}"
+      "POST /api/plugin/github/pull-refresh {\"number\":10,\"held\":\"0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94\"}"
     ],
     "changesPending": false,
     "canRetryChanges": false,

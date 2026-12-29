@@ -78,12 +78,12 @@
  * the diff shows no controls.
  *
  * @typedef {object} ViewFileHost
- * @property {"pin" | "checkout"} kind
+ * @property {"pin" | "checkout" | "qualified"} kind
  * @property {string} pin The full ID of the commit the page shows: the served pin, or
  *   the checkout's HEAD.
  * @property {string | null} branch The pull request's head ref on its Changes, and null
  *   on a commit's diff.
- * @property {(path: string | Uint8Array) => string | null} href The file's address at
+ * @property {(path: string | Uint8Array, commit: string, branch: string | null) => string | null} href The file's address at
  *   the page's commit; null for a path the page has no address for.
  * @property {PinSwitch} pinSwitch The page's one switch.
  * @property {(href: string) => void} navigate Load an address, as a link does.
@@ -190,6 +190,19 @@ export function viewFileSide(change, resolved) {
 export function describeViewFile(side, href, page) {
   const label = page.branch === null ? VIEW_FILE_LABEL : VIEW_ON_BRANCH_LABEL;
   const at = short(side.commit);
+  if (page.kind === "qualified") {
+    return {
+      commit: side.commit,
+      path: side.path,
+      href,
+      mode: "link",
+      label,
+      detail:
+        page.branch === null
+          ? `Open ${side.path} at ${at}`
+          : `Open ${side.path} on this pull request’s head`,
+    };
+  }
   if (page.kind === "checkout") {
     return {
       commit: side.commit,
@@ -376,7 +389,7 @@ export function createViewFileOpener(host, options = {}) {
     if (side === null || (host.kind === "checkout" && side.commit !== host.pin)) {
       return [];
     }
-    const href = host.href(side.address);
+    const href = host.href(side.address, side.commit, host.branch);
     return href === null
       ? []
       : [
@@ -392,10 +405,10 @@ export function createViewFileOpener(host, options = {}) {
   /** @param {Record<string, unknown>} change @param {Record<string, unknown>} resolved */
   function fullFileAction(change, resolved) {
     const side = viewFileSide(change, resolved);
-    if (host.kind !== "pin" || side === null) {
+    if (host.kind === "checkout" || side === null) {
       return null;
     }
-    const href = host.href(side.address);
+    const href = host.href(side.address, side.commit, null);
     return href === null
       ? null
       : {

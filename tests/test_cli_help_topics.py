@@ -5,30 +5,32 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from posixpath import normpath
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from click.testing import CliRunner
 from markdown_it import MarkdownIt
-from typer.testing import CliRunner
 
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.help_topics import TOPICS, _manual_links, _source_ref
-from metabrowser.cli.main import _app
 
 _RUNNER = CliRunner()
+_CLI: Any = create_cli()
 _DOCS = Path(__file__).resolve().parents[1] / "docs"
 
 
 def test_index_lists_available_topics_with_sizes() -> None:
-    result = _RUNNER.invoke(_app, ["--help-topic", "index"])
+    result = _RUNNER.invoke(_CLI, ["docs"])
     assert result.exit_code == 0
     heading, *entries = result.stdout.splitlines()
-    assert heading == "Manuals (metab --help-topic TOPIC)"
+    assert heading == "Manuals (`metab docs <topic>`):"
     assert [line.split()[0] for line in entries] == [topic.name for topic in TOPICS]
     assert all("~" in entry and " words" in entry for entry in entries)
 
 
 def test_concept_topic_prints_markdown_when_piped() -> None:
-    result = _RUNNER.invoke(_app, ["--help-topic", "concepts"], env={"FORCE_COLOR": "1"})
+    result = _RUNNER.invoke(_CLI, ["docs", "concepts"], env={"FORCE_COLOR": "1"})
     assert result.exit_code == 0
     assert result.stdout.startswith("# Metabrowser Concepts\n")
     assert "(reference-cli.md)" in result.stdout
@@ -38,15 +40,15 @@ def test_concept_topic_prints_markdown_when_piped() -> None:
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        (["--help-topic", "unknown"], "unknown topic 'unknown'"),
-        ([".", "--help-topic", "index"], "ROOT is not used with --help-topic"),
-        (["--help-topic", "index", "--walk"], "mode flags are mutually exclusive"),
-        (["--help-topic", "index", "--settings"], "mode flags are mutually exclusive"),
-        (["--help-topic", "index", "--no-open"], "--no-open not valid with --help-topic"),
+        (["docs", "unknown"], "unknown topic 'unknown'"),
+        (["docs", "concepts", "extra"], "Got unexpected extra argument"),
+        (["docs", "--no-open"], "No such option: --no-open"),
+        (["docs", "--cache-dir", "/tmp"], "--cache-dir is not valid with `metab docs`"),
+        (["docs", "--config-dir", "/tmp"], "--config-dir is not valid with `metab docs`"),
     ],
 )
 def test_help_topic_rejects_invalid_invocations(arguments: list[str], message: str) -> None:
-    result = _RUNNER.invoke(_app, arguments, env={"COLUMNS": "120"})
+    result = _RUNNER.invoke(_CLI, arguments, env={"COLUMNS": "120"})
     assert result.exit_code == 2
     assert message in re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
 
@@ -62,8 +64,8 @@ def test_positional_help_still_names_a_folder(
     def record(root: Path, **_options: object) -> None:
         roots.append(root.resolve())
 
-    monkeypatch.setattr("metabrowser.cli.main.run_serve", record)
-    result = _RUNNER.invoke(_app, ["help", "--no-open"])
+    monkeypatch.setattr("metabrowser.cli.serve.run_serve", record)
+    result = _RUNNER.invoke(_CLI, ["serve", "help", "--no-open"])
     assert result.exit_code == 0
     assert roots == [help_folder.resolve()]
 

@@ -1,20 +1,18 @@
-"""``metab --diff``: File Diff Format from the command line.
+"""``metab diff``: File Diff Format from the command line.
 
 The CLI is the standalone test surface for the diff data plane: the same
 documents the browser renders, produced with no server running and
 captured by the tryscript goldens. ``SPEC`` is ``BASE..TARGET``, a
 single revision (compared against its first parent), or a path to a
-``.patch``/``.diff`` file. ``--format json`` emits the hydrated
+``.patch``/``.diff`` file. ``--json`` emits the hydrated
 ChangeSetDocument; the text form is a fixed-width summary.
-``--diff-check`` runs the apply oracle and reports the tree hashes it
+``--check`` runs the apply oracle and reports the tree hashes it
 compared.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
-import sys
 from pathlib import Path
 from typing import NoReturn
 
@@ -41,6 +39,7 @@ from metabrowser.diff.format import (
     dump_document,
     validate_document,
 )
+from metabrowser.errors import CLIError
 from metabrowser.git.process import GitError, run_git
 
 _KIND_LETTERS = {
@@ -55,8 +54,7 @@ _KIND_LETTERS = {
 
 
 def _fail(message: str) -> NoReturn:
-    typer.echo(f"diff error: {message}", err=True)
-    raise typer.Exit(code=2)
+    raise CLIError(message)
 
 
 def _load_patch_document(root: Path, spec: str) -> ChangeSetDocument:
@@ -203,7 +201,7 @@ def _print_patch(document: ChangeSetDocument, wanted_path: str) -> None:
 
 
 async def _materialize(root: Path, revision: str) -> TreeSnapshot:
-    # Here rather than at the top: only --diff-check needs the store reader's module.
+    # Here rather than at the top: only --check needs the store reader's module.
     from metabrowser.git.tree_source import iter_ls_tree_records
 
     listing = await run_git(["ls-tree", "-r", "-z", "--full-tree", revision], cwd=root)
@@ -223,7 +221,7 @@ def _check_apply(root: Path, document: ChangeSetDocument) -> None:
     """The oracle, from the command line: rebuild the target tree and compare."""
     resolved = document.resolved
     if resolved.right.kind is not SnapshotKind.commit or resolved.right.id is None:
-        _fail("--diff-check needs a revision comparison, not a patch file")
+        _fail("--check needs a revision comparison, not a patch file")
         return
     # The oracle applies every file, so a comparison with a file it cannot apply is refused
     # by name: a file too large for one patch, one the diff did not produce, or one unmerged.
@@ -235,7 +233,7 @@ def _check_apply(root: Path, document: ChangeSetDocument) -> None:
     if unapplied:
         states = sorted({change.availability.value for change in unapplied})
         _fail(
-            f"--diff-check cannot apply {len(unapplied)} file(s) that are "
+            f"--check cannot apply {len(unapplied)} file(s) that are "
             f"{', '.join(states)}: {name_paths([display_path(change) for change in unapplied])}"
         )
         return
@@ -270,7 +268,7 @@ def _check_apply(root: Path, document: ChangeSetDocument) -> None:
         produced_hash, target_hash = asyncio.run(run_check())
     except ApplyError as exc:
         # A document the oracle cannot apply at all is a refusal, not a traceback.
-        _fail(f"--diff-check could not apply this comparison: {exc}")
+        _fail(f"--check could not apply this comparison: {exc}")
         return
     typer.echo(f"produced {produced_hash}")
     typer.echo(f"target   {target_hash}")
@@ -288,9 +286,6 @@ def run_diff(
     patch_path: str | None,
     check: bool,
 ) -> None:
-    if fmt == "yaml":
-        # Silence would claim success while printing the wrong format.
-        _fail("--format yaml is not supported in diff mode; use text or json")
     document = _build_document(root, spec)
     if check:
         _check_apply(root, document)
@@ -298,8 +293,18 @@ def run_diff(
     if patch_path is not None:
         _print_patch(document, patch_path)
         return
-    if fmt == "json":
-        json.dump(dump_document(document), sys.stdout, indent=2, sort_keys=True)
-        sys.stdout.write("\n")
+    if fmt in ("json", "yaml"):
+        from metabrowser.cli.core.output import format_structured
+
+        # Preserve ASCII-escaped, key-sorted JSON to match existing diff wire goldens.
+        typer.echo(
+            format_structured(
+                dump_document(document),
+                "yaml" if fmt == "yaml" else "json",
+                sort_keys=True,
+                ensure_ascii=True,
+            ),
+            color=False,
+        )
         return
     _print_text(document)

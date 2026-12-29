@@ -24,7 +24,7 @@ SESSION = ROOT / "tests" / "dom" / "refresh-plan-session.js"
 # The session runs in well under a second; the bound leaves room for a loaded CI runner,
 # under the suite's own timeout (tests/test_suite_gates.py, MAX_INNER_BOUND_S).
 SESSION_TIMEOUT_S = 30
-PARTS = ["source", "refs", "page", "files", "pulls", "git", "origin"]
+PARTS = ["source", "refs", "page", "files", "pulls", "issues", "git", "origin"]
 
 
 @pytest.fixture(scope="module")
@@ -89,7 +89,16 @@ def test_a_press_refreshes_the_visible_parts_before_the_hidden(
     press = steps["a press runs the parts on screen while the button waits, then the rest"]
     events = press["events"]
     assert _visible_first(events, "waits", "offered") == ["source", "page", "pulls"]
-    assert _starts(events) == ["source", "page", "pulls", "refs", "files", "git", "origin"]
+    assert _starts(events) == [
+        "source",
+        "page",
+        "pulls",
+        "refs",
+        "files",
+        "issues",
+        "git",
+        "origin",
+    ]
     assert events.count("waits") == events.count("offered") == 1
     assert press["a second press while it waits"] is False
     assert press["the first press"] is True
@@ -99,12 +108,21 @@ def test_a_press_refreshes_the_visible_parts_before_the_hidden(
 def test_a_failing_part_leaves_the_rest(steps: dict[str, dict[str, Any]]) -> None:
     events = steps["a part that fails leaves the rest to run"]["events"]
     assert "source failed: source could not be read" in events
-    assert _starts(events) == ["source", "files", "refs", "page", "pulls", "git", "origin"]
+    assert _starts(events) == [
+        "source",
+        "files",
+        "refs",
+        "page",
+        "pulls",
+        "issues",
+        "git",
+        "origin",
+    ]
 
 
 def test_a_released_part_is_not_run(steps: dict[str, dict[str, Any]]) -> None:
     released = steps["a released part is not run, and a stale release keeps the newer refresh"]
-    assert released["parts"] == "source, refs, files, git, origin"
+    assert released["parts"] == "source, refs, files, issues, git, origin"
     assert "git, provided again, starts" in released["events"]
     assert not any(event.startswith(("page", "pulls")) for event in released["events"])
 

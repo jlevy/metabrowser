@@ -28,7 +28,7 @@ reaches the transcript.
 ## Test: a tree envelope through the route
 
 ```console
-$ metab apiroot --api '/api/tree?depth=1'
+$ metab api '/api/tree?depth=1' -C apiroot
 api: /api/tree?depth=1
 status: 200
 {
@@ -68,7 +68,7 @@ status: 200
 ## Test: file link metadata when no title is declared
 
 ```console
-$ metab apiroot --api '/api/file?path=README.md&metadata=1' --format json
+$ metab api '/api/file?path=README.md&metadata=1' -C apiroot --json
 {
   "size": 17,
   "mtime": 1700000000.0
@@ -79,7 +79,7 @@ $ metab apiroot --api '/api/file?path=README.md&metadata=1' --format json
 ## Test: file link metadata for a titled document
 
 ```console
-$ metab titledroot --api '/api/file?path=titled.md&metadata=1' --format json
+$ metab api '/api/file?path=titled.md&metadata=1' -C titledroot --json
 {
   "size": 56,
   "mtime": 1700000000.0,
@@ -94,7 +94,7 @@ This is the surface the parity plan called the biggest gap: `/api/file` decides 
 a reader sees, and nothing outside a browser proved it.
 
 ```console
-$ metab apiroot --api '/api/file?path=README.md'
+$ metab api '/api/file?path=README.md' -C apiroot
 api: /api/file?path=README.md
 status: 200
 {
@@ -146,7 +146,7 @@ A type filter reaches the route and changes the envelope: `notes.txt` drops out 
 A library-level transcript cannot show this.
 
 ```console
-$ metab apiroot --api '/api/tree?depth=1&types=.md'
+$ metab api '/api/tree?depth=1&types=.md' -C apiroot
 api: /api/tree?depth=1&types=.md
 status: 200
 {
@@ -186,7 +186,7 @@ Both are parsed by the route, so a truncated read needs no large fixture -- and 
 library-level transcript could not show either parameter taking effect.
 
 ```console
-$ metab apiroot --api '/api/file?path=README.md&limit=4'
+$ metab api '/api/file?path=README.md&limit=4' -C apiroot
 api: /api/file?path=README.md&limit=4
 status: 200
 {
@@ -234,7 +234,7 @@ status: 200
 ## Test: a second window reports its offset
 
 ```console
-$ metab apiroot --api '/api/file?path=README.md&offset=9&limit=8'
+$ metab api '/api/file?path=README.md&offset=9&limit=8' -C apiroot
 api: /api/file?path=README.md&offset=9&limit=8
 status: 200
 {
@@ -262,7 +262,7 @@ can parse stdout, and the exit status carries the outcome.
 Without one, the route and the status come first, as in every other transcript here.
 
 ```console
-$ metab apiroot --api /api/git/repo --format json
+$ metab api /api/git/repo -C apiroot --json
 {
   "is_repo": false,
   "root": null,
@@ -276,7 +276,7 @@ A route that answers outside 2xx still prints its envelope and exits non-zero, w
 error on stderr, and a body that is not JSON is one string, so stdout still parses.
 
 ```console
-$ metab apiroot --api '/api/file?path=missing.md' --format json
+$ metab api '/api/file?path=missing.md' -C apiroot --json
 {
   "summary": "Could not open this file.",
   "error": "This file is no longer available."
@@ -286,14 +286,14 @@ Error: /api/file?path=missing.md returned HTTP 404
 ```
 
 ```console
-$ metab apiroot --api /api/plugin/github/pull-refresh --format json
+$ metab api /api/plugin/github/pull-refresh -C apiroot --json
 "Method Not Allowed"
 Error: /api/plugin/github/pull-refresh returned HTTP 405
 ? 1
 ```
 
 ```console
-$ metab apiroot --api '/api/tree?depth=1' --format yaml
+$ metab api '/api/tree?depth=1' -C apiroot --format yaml
 root: <ROOT>
 tree:
 - name: README.md
@@ -324,7 +324,7 @@ recency_tallies: null
 ## Test: a missing path reports its status and exits non-zero
 
 ```console
-$ metab apiroot --api '/api/file?path=missing.md'
+$ metab api '/api/file?path=missing.md' -C apiroot
 api: /api/file?path=missing.md
 status: 404
 {
@@ -338,7 +338,7 @@ Error: /api/file?path=missing.md returned HTTP 404
 ## Test: a route outside the API surface is rejected
 
 ```console
-$ metab apiroot --api /etc/passwd
+$ metab api /etc/passwd -C apiroot
 Error: route must begin with /api/; got /etc/passwd
 ? 1
 ```

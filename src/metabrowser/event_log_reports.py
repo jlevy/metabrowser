@@ -117,22 +117,27 @@ _BODY_KEYS: Final = frozenset({"page", "path", "reports", "dropped"})
 # (``cli/event_log_cli.py``). A page's Details says it, since a page cannot open a window
 # on a directory of the server's machine. A person in the macOS app has a menu item instead
 # (``OPEN_MENU``), which Details names for a server the app started.
-OPEN_COMMAND: Final = "metab --event-log"
+OPEN_COMMAND: Final = "metab logs serve"
 OPEN_MENU: Final = "Help > Open Event Log"
 
 
 def browser_settings(*, long_lived: tuple[str, ...]) -> dict[str, Any]:
     """What ``static/event-reports.js`` reads as ``METABROWSER_SETTINGS.EVENT_REPORTS``.
 
-    ``log`` says whether this server writes an event log; without one the page sends no
-    header and no report, and still says when a wait is late, and ``off_reason`` says why
-    there is none (Details shows it). *long_lived* are the paths whose requests stay open
-    by design, which the server does not time either.
+    ``log`` says whether this server has an event-log writer (even when temporarily paused
+    after a write failure, so Details can fetch live health rather than freezing at
+    bootstrap); without one the page sends no header and no report, and still says when a
+    wait is late. ``off_reason`` says why a served process opened none, and ``health``
+    carries the full policy and writer snapshot (:func:`metabrowser.event_log.health`).
+    *long_lived* are the paths whose requests stay open by design, which the server does
+    not time either.
     """
 
+    has_writer = event_log.enabled()
     return {
-        "log": event_log.enabled(),
-        "off_reason": None if event_log.enabled() else event_log.off_reason(),
+        "log": has_writer,
+        "off_reason": None if has_writer else event_log.off_reason(),
+        "health": event_log.health().to_dict(),
         "route": REPORT_ROUTE,
         "header": event_log.CLIENT_HEADER,
         "slow_ms": SLOW_MS,

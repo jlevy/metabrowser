@@ -185,7 +185,7 @@ def test_the_session_runs_on_the_recording() -> None:
 
     # What each part printed is what its golden pins, which tests/test_keymap.py holds to
     # the reserved shell keys.
-    assert {key for part in parts for key in part["shellKeys"]} == set("0123456789fhjkptuw") | {
+    assert {key for part in parts for key in part["shellKeys"]} == set("0123456789fhijkptuw") | {
         "control-n",
         "control-p",
     }

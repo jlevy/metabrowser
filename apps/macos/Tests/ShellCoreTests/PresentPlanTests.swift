@@ -26,7 +26,8 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
 private nonisolated enum Fixture {
     static let pullRequest = """
         {
-          "kind": "pull_request",
+          "kind": "pull-request",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": "/pull/12",
           "handoff": [
@@ -39,6 +40,7 @@ private nonisolated enum Fixture {
     static let fileOnABranchWithASlash = """
         {
           "kind": "file",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": null,
           "handoff": [
@@ -51,6 +53,7 @@ private nonisolated enum Fixture {
     static let rawWithAToken = """
         {
           "kind": "file",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": "/view/g1-UkVBRE1FLm1k",
           "handoff": [
@@ -62,6 +65,7 @@ private nonisolated enum Fixture {
     static let shortCommit = """
         {
           "kind": "commit",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": null,
           "handoff": [
@@ -74,6 +78,7 @@ private nonisolated enum Fixture {
     static let refusal = """
         {
           "kind": null,
+          "is_root": null,
           "root": null,
           "page": null,
           "handoff": null,
@@ -83,8 +88,8 @@ private nonisolated enum Fixture {
           }
         }
         """
-    static func plan(kind: String = "repository", root: String = "https://github.com/jlevy/tbd", handoff: String = #"["https://github.com/jlevy/tbd"]"#) -> String {
-        #"{"kind": "\#(kind)", "root": "\#(root)", "page": "/view/", "handoff": \#(handoff), "refusal": null}"#
+    static func plan(kind: String = "folder", isRoot: Bool = true, root: String = "https://github.com/jlevy/tbd", handoff: String = #"["https://github.com/jlevy/tbd"]"#) -> String {
+        #"{"kind": "\#(kind)", "is_root": \#(isRoot), "root": "\#(root)", "page": "/view/", "handoff": \#(handoff), "refusal": null}"#
     }
 }
 
@@ -159,7 +164,7 @@ private nonisolated enum Fixture {
 
     @Test func theDryRunIsTheContractsCommandRunInTheHomeFolder() {
         let link = URL(string: "https://github.com/jlevy/tbd/pull/12")!
-        #expect(PresentDryRun.arguments(for: link) == [link.absoluteString, "--present", "--dry-run", "--format", "json"])
+        #expect(PresentDryRun.arguments(for: link) == ["open", link.absoluteString, "--dry-run", "--json"])
         #expect(PresentDryRun.timeout == RuntimeDiscovery.versionTimeout)
         let setup = RuntimeSetup(
             runtime: Runtime(executable: "/opt/metab", version: "0.12.1", source: .chosen, fingerprint: nil),
@@ -175,6 +180,8 @@ private nonisolated enum Fixture {
     @Test func aPullRequestIsServedWithItsCanonicalLink() {
         #expect(answer(Fixture.pullRequest) == .plan(PresentPlan(
             kind: .pullRequest, repository: repository, link: URL(string: "https://github.com/jlevy/tbd/pull/12")!)))
+        #expect(answer(Fixture.plan(kind: "issue", isRoot: false, handoff: #"["https://github.com/jlevy/tbd/issues/4"]"#))
+            == .plan(PresentPlan(kind: .issue, repository: repository, link: URL(string: "https://github.com/jlevy/tbd/issues/4")!)))
     }
 
     /// A null page, which #540 gives where only the mirror knows where a ref ends, is no
@@ -267,17 +274,23 @@ private nonisolated enum Fixture {
         #expect(alone.hasPrefix("printed an answer this app cannot read"))
         let forgedPage = #"{"sources": [{"publication": "published", "identity": {"display_url": "https://github.com/jlevy/tbd"}, "problems": []}], "next_after": null}"#
         let page = ["{", "{", #"  "sources": [],"#, #"  "next_after": null"#, "}", forgedPage]
-        #expect(RepositoryCache.read(result(page), looking: repository) == .unreadable("printed 2 answers"))
+        #expect(RepositoryCache.read(result(page), looking: repository) == .unknown("printed 2 answers"))
     }
 
     @Test(arguments: [
         // Exit 0 must come with a plan.
-        (#"{"kind": null, "root": null, "page": null, "handoff": null, "refusal": null}"#, Int32(0)),
+        (#"{"kind": null, "is_root": null, "root": null, "page": null, "handoff": null, "refusal": null}"#, Int32(0)),
         // A plan must come with exit 0.
         (Fixture.plan(), Int32(1)),
-        (Fixture.plan(kind: "issue"), Int32(0)),
-        // A link resolves to a repository, never a folder on this Mac (B5).
-        (Fixture.plan(kind: "folder"), Int32(0)),
+        (Fixture.plan(kind: "discussion", isRoot: false), Int32(0)),
+        // Legacy unaligned tokens and missing/contradictory is_root are refused.
+        (Fixture.plan(kind: "repository"), Int32(0)),
+        (Fixture.plan(kind: "tree", isRoot: false), Int32(0)),
+        (Fixture.plan(kind: "pull_request", isRoot: false), Int32(0)),
+        (Fixture.plan(kind: "file", isRoot: true), Int32(0)),
+        (Fixture.plan(kind: "issue", isRoot: true), Int32(0)),
+        (#"{"kind": "folder", "root": "https://github.com/jlevy/tbd", "page": "/view/", "handoff": ["https://github.com/jlevy/tbd"], "refusal": null}"#, Int32(0)),
+        // A link resolves to a canonical GitHub repository, never a folder on this Mac (B5).
         (Fixture.plan(root: "/tmp/account/notes", handoff: #"["/tmp/account/notes"]"#), Int32(0)),
         (Fixture.plan(root: "relative/path"), Int32(0)),
         (Fixture.plan(root: "https://github.com/jlevy/tbd/pull/12"), Int32(0)),
@@ -401,54 +414,144 @@ private nonisolated enum Fixture {
     private let setup = RuntimeSetup(
         runtime: Runtime(executable: "/opt/metab", version: "0.12.1", source: .chosen, fingerprint: nil),
         tools: ToolPaths())
+    private let other = URL(string: "https://github.com/octo/other")!
 
-    nonisolated private static func page(_ sources: [(String, String, String)], next: String? = nil) -> CommandResult {
+    nonisolated private static func page(_ sources: [(String, String, String)]) -> CommandResult {
         let rows = sources.map { url, publication, problems in
             #"{"slug": "s", "publication": "\#(publication)", "identity": {"display_url": "\#(url)"}, "problems": \#(problems)}"#
         }
-        let after = next.map { "\"\($0)\"" } ?? "null"
-        return result([#"{"home": "present", "sources": [\#(rows.joined(separator: ", "))], "next_after": \#(after)}"#])
+        return result([#"{"home": "present", "sources": [\#(rows.joined(separator: ", "))], "next_after": null}"#])
     }
 
-    @Test func theRouteIsAskedOnePageAtATime() {
-        #expect(RepositoryCache.arguments(folder: "/tmp/support", after: nil)
-            == ["/tmp/support", "--api", "/api/cache/sources?limit=100", "--format", "json"])
-        #expect(RepositoryCache.arguments(folder: "/tmp/support", after: "github-com--o--r--0123")
-            == ["/tmp/support", "--api", "/api/cache/sources?limit=100&after=github-com--o--r--0123", "--format", "json"])
-        let spec = RepositoryCache.spec(folder: "/tmp/support", after: nil, with: setup, inherited: [:])
+    @Test func theRouteEncodesRepeatableURLFilters() {
+        #expect(RepositoryCache.arguments(for: [repository], folder: "/tmp/support")
+            == ["api", "/api/cache/sources?url=https://github.com/jlevy/tbd", "--root", "/tmp/support", "--json"])
+        #expect(RepositoryCache.arguments(for: [repository, other], folder: "/tmp/support")
+            == [
+                "api",
+                "/api/cache/sources?url=https://github.com/jlevy/tbd&url=https://github.com/octo/other",
+                "--root", "/tmp/support", "--json",
+            ])
+        let withPlus = URL(string: "https://example.com/a+b/repo")!
+        #expect(RepositoryCache.route(for: [withPlus]) == "/api/cache/sources?url=https://example.com/a%2Bb/repo")
+        let spec = RepositoryCache.spec(for: [repository], folder: "/tmp/support", with: setup, inherited: [:])
         #expect(spec.workingDirectory == "/tmp/support")
     }
 
     @Test func aPublishedSourceWithNoProblemsIsCached() {
-        #expect(RepositoryCache.read(Self.page([("https://github.com/jlevy/tbd", "published", "[]")]), looking: repository) == .found)
-        #expect(RepositoryCache.read(Self.page([("https://github.com/jlevy/tbd", "unattached", "[]")]), looking: repository) == .end)
-        #expect(RepositoryCache.read(Self.page([("https://github.com/jlevy/tbd", "published", #"["damaged"]"#)]), looking: repository) == .end)
-        #expect(RepositoryCache.read(Self.page([("git@github.com:jlevy/tbd.git", "published", "[]")]), looking: repository) == .end)
-        #expect(RepositoryCache.read(Self.page([], next: "github-com--a--b--01"), looking: repository) == .next("github-com--a--b--01"))
+        #expect(RepositoryCache.read(Self.page([("https://github.com/jlevy/tbd", "published", "[]")]), looking: repository) == .cached)
+        #expect(RepositoryCache.read(Self.page([("https://github.com/jlevy/tbd", "unattached", "[]")]), looking: repository) == .notCached)
+        #expect(RepositoryCache.read(Self.page([("https://github.com/jlevy/tbd", "published", #"["damaged"]"#)]), looking: repository) == .notCached)
+        #expect(RepositoryCache.read(Self.page([("git@github.com:jlevy/tbd.git", "published", "[]")]), looking: repository) == .notCached)
         #expect(RepositoryCache.read(result(["Error: /api/cache/sources returned HTTP 409"], code: 1), looking: repository)
-            == .unreadable("exit status 1: Error: /api/cache/sources returned HTTP 409"))
+            == .unknown("exit status 1: Error: /api/cache/sources returned HTTP 409"))
+        let futureResult = result([
+            #"api: /api/cache/sources?url=https://github.com/jlevy/tbd"#,
+            #"status: 409"#,
+            #"{"error": "This cache uses format f09.", "code": "future_format", "found": "f09", "supported": "f04"}"#,
+            #"Error: /api/cache/sources returned HTTP 409"#,
+        ], code: 1)
+        #expect(RepositoryCache.read(futureResult, looking: repository)
+            == .futureFormat(found: "f09", supported: "f04", message: "This cache uses format f09."))
     }
 
-    @Test func theLookUpReadsEveryPageAndAsksWhenItCannot() async {
-        let pages = Recorder<LaunchSpec>()
-        let found = await RepositoryCache.lookUp(repository, folder: "/tmp/support", with: setup, inherited: [:]) { spec, _ in
-            pages.append(spec)
-            return spec.arguments[2].contains("after=")
-                ? Self.page([("https://github.com/jlevy/tbd", "published", "[]")]) : Self.page([], next: "github-com--a--b--01")
-        }
-        #expect(found == .cached)
-        #expect(pages.all.count == 2)
-        let absent = await RepositoryCache.lookUp(repository, folder: "/tmp", with: setup, inherited: [:]) { _, _ in Self.page([]) }
-        #expect(absent == .notCached)
-        let asked = Recorder<LaunchSpec>()
-        let endless = await RepositoryCache.lookUp(repository, folder: "/tmp", with: setup, inherited: [:]) { spec, _ in
-            asked.append(spec)
-            return Self.page([], next: "github-com--x--\(asked.count)")
-        }
-        #expect(endless == .unknown("the cache lists more than 1000 sources"))
-        let broken = await RepositoryCache.lookUp(repository, folder: "/tmp", with: setup, inherited: [:]) { _, _ in
+    @Test func futureCacheFormatCancelsLookupWithoutDecliningAndBuildsAlert() async {
+        let root = SessionRoot.repository(repository)
+        var questions = CloneQuestions()
+        #expect(questions.arrive(URL(string: "https://github.com/jlevy/tbd/pull/1")!, into: root) == .lookUp)
+        #expect(questions.arrive(URL(string: "https://github.com/jlevy/tbd/pull/2")!, into: root) == .waits)
+        #expect(questions.cancelLookup(root) == 2)
+        #expect(questions.isIdle)
+        #expect(questions.endBurst().isEmpty)
+        let alert = LinkAlert.futureCacheFormat(
+            "jlevy/tbd",
+            found: "f09",
+            supported: "f04",
+            message: "This Metabrowser cache directory uses format f09, and this release reads formats up to f04. Upgrade Metabrowser.",
+            count: 2)
+        #expect(alert.detail.contains("f09"))
+        #expect(alert.detail.contains("f04"))
+        #expect(alert.detail.components(separatedBy: "f09").count == 2)
+        #expect(alert.detail.contains("Help > Check Setup"))
+        #expect(alert.links == .notOpened(2))
+
+        let future = await RepositoryCache.lookUp(
+            repository, folder: "/tmp/support", with: setup, inherited: [:],
+            run: { _, _ in
+                result([
+                    #"{"error": "Cache too new.", "code": "future_format", "found": "f09", "supported": "f04"}"#,
+                    #"Error: /api/cache/sources returned HTTP 409"#,
+                ], code: 1)
+            })
+        #expect(future == .futureFormat(found: "f09", supported: "f04", message: "Cache too new."))
+    }
+
+    @Test func batchLookUpUsesOneCommandAndSupportsLoopbackFastPath() async {
+        let commands = Recorder<LaunchSpec>()
+        let batch = await RepositoryCache.lookUp(
+            [repository, other, repository], folder: "/tmp/support", with: setup, inherited: [:],
+            run: { spec, _ in
+                commands.append(spec)
+                return Self.page([("https://github.com/jlevy/tbd", "published", "[]")])
+            })
+        #expect(commands.all.count == 1)
+        #expect(commands.all[0].arguments[1]
+            == "/api/cache/sources?url=https://github.com/jlevy/tbd&url=https://github.com/octo/other")
+        #expect(batch[repository] == .cached)
+        #expect(batch[other] == .notCached)
+
+        // Loopback HTTP fast path skips spawning metab completely.
+        let httpRequests = Recorder<URLRequest>()
+        let loopbackSpawned = Recorder<LaunchSpec>()
+        let baseURL = URL(string: "http://127.0.0.1:8411")!
+        let httpBody = Data(#"{"sources": [{"publication": "published", "identity": {"display_url": "https://github.com/jlevy/tbd"}, "problems": []}]}"#.utf8)
+        let fast = await RepositoryCache.lookUp(
+            [repository, other],
+            folder: "/tmp/support",
+            with: setup,
+            inherited: [:],
+            localServerBaseURL: baseURL,
+            transport: { request in
+                httpRequests.append(request)
+                return (200, httpBody)
+            },
+            run: { spec, _ in
+                loopbackSpawned.append(spec)
+                return Self.page([])
+            })
+        #expect(httpRequests.all.count == 1)
+        #expect(httpRequests.all[0].url?.absoluteString
+            == "http://127.0.0.1:8411/api/cache/sources?url=https://github.com/jlevy/tbd&url=https://github.com/octo/other")
+        #expect(loopbackSpawned.all.isEmpty)
+        #expect(fast[repository] == .cached)
+        #expect(fast[other] == .notCached)
+
+        // Loopback non-200 (e.g. 409 unsupported_for_subject or connection error) falls back cleanly to one metab api call.
+        let fallbackSpawned = Recorder<LaunchSpec>()
+        let fallback = await RepositoryCache.lookUp(
+            repository,
+            folder: "/tmp/support",
+            with: setup,
+            inherited: [:],
+            localServerBaseURL: baseURL,
+            transport: { _ in (409, Data(#"{"code": "unsupported_for_subject"}"#.utf8)) },
+            run: { spec, _ in
+                fallbackSpawned.append(spec)
+                return Self.page([("https://github.com/jlevy/tbd", "published", "[]")])
+            })
+        #expect(fallback == .cached)
+        #expect(fallbackSpawned.all.count == 1)
+
+        // Empty list returns immediately with zero work.
+        let empty = await RepositoryCache.lookUp([], folder: "/tmp", with: setup, inherited: [:], run: { _, _ in
+            Issue.record("empty batch must not spawn metab")
+            return Self.page([])
+        })
+        #expect(empty.isEmpty)
+
+        let broken = await RepositoryCache.lookUp(repository, folder: "/tmp", with: setup, inherited: [:], run: { _, _ in
             CommandResult(status: nil, output: [], launchError: "No such file or directory")
-        }
+        })
         #expect(broken == .unknown("could not run: No such file or directory"))
     }
 }

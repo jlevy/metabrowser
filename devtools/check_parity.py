@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -51,20 +52,20 @@ _INTERACTION_SYMBOL = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 # reason: they reach their models through the library and issue no request at
 # all, which is the model-versus-wire gap this check exists to close.
 _INDIRECT_MODES: dict[str, tuple[str, ...]] = {
-    "--check-api": ("/api/tree", "/api/recent", "/api/index/progress"),
+    "check": ("/api/tree", "/api/recent", "/api/index/progress"),
 }
-# Modes that answer from a model no route serves, mapped to the module that owns it. A
+# Subcommands that answer from a model no route serves, mapped to the module that owns it. A
 # data row may name that module as its owner, with `owned-model` as its input, when its
-# command runs the mode: the model is then reached through `metab` and pinned by a golden
-# as a route is, though `--api` cannot issue it. AGENTS.md prefers a route, so a mode
-# enters this table only where a route would be dishonest: `--present` reads ROOT in a
-# client process that must start no server, and `--doctor` checks the setup a server
+# command runs the subcommand: the model is then reached through `metab` and pinned by a golden
+# as a route is, though `api` cannot issue it. AGENTS.md prefers a route, so a subcommand
+# enters this table only where a route would be dishonest: `open` reads TARGET in a
+# client process that must start no server, and `doctor` checks the setup a server
 # needs, which the app runs when no server can start.
 _MODEL_MODES: dict[str, str] = {
-    "--present": "cli/present.py",
-    "--doctor": "cli/doctor.py",
+    "open": "cli/present.py",
+    "doctor": "cli/doctor.py",
     # Operator configuration exists before any server; a request must not raise its budget.
-    "--settings": "cli/settings_cli.py",
+    "config": "cli/commands/config_cmd.py",
 }
 
 
@@ -160,14 +161,82 @@ def _route_token_matches(token: str, surface: str) -> bool:
     return token.startswith(surface) and len(token) > len(surface) and token[len(surface)] in "/?"
 
 
-def _option_value(parts: list[str], option: str) -> str | None:
-    """Return the value attached to one CLI option, if it has one."""
+_ROOT_VALUE_OPTIONS = frozenset({"--color", "--cache-dir", "--config-dir", "--log-level"})
+_SUBCOMMAND_VALUE_OPTIONS = frozenset(
+    {
+        "-C",
+        "--root",
+        "--data",
+        "--format",
+        "--ref",
+        "--checkout",
+        "--index-timeout",
+        "--plugins-dir",
+        "--color",
+        "--cache-dir",
+        "--config-dir",
+        "--log-level",
+        "--path",
+        "--port",
+        "--host",
+        "--limit",
+        "--max-depth",
+        "--max-files",
+        "--type",
+        "--age",
+        "--min-size",
+        "--older-than",
+        "--source",
+        "--store",
+        "--detail",
+        "--patch",
+        "--open-in",
+        "--app-bundle-id",
+        "--ssh-options",
+        "--zone",
+        "--project",
+    }
+)
 
-    try:
-        index = parts.index(option)
-    except ValueError:
-        return None
-    return parts[index + 1] if index + 1 < len(parts) else None
+
+def _cli_mentions_subcommand(cli: str, name: str) -> bool:
+    for span in re.findall(r"`([^`]+)`", cli):
+        tokens = span.split()
+        if not tokens:
+            continue
+        first = tokens[1] if tokens[0] == "metab" and len(tokens) > 1 else tokens[0]
+        if first == name:
+            return True
+    return False
+
+
+def _subcommand_and_arg(parts: list[str]) -> tuple[str | None, str | None]:
+    """Return ``(subcommand, first_positional_arg)`` for a tokenized ``metab`` command."""
+
+    index = 1
+    while index < len(parts):
+        token = parts[index]
+        if token in _ROOT_VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        subcommand = token
+        index += 1
+        while index < len(parts):
+            arg = parts[index]
+            if arg == "--":
+                return subcommand, parts[index + 1] if index + 1 < len(parts) else None
+            if arg in _SUBCOMMAND_VALUE_OPTIONS:
+                index += 2
+                continue
+            if arg.startswith("-"):
+                index += 1
+                continue
+            return subcommand, arg
+        return subcommand, None
+    return None, None
 
 
 def _command_exercises(command: str, surface: str, cli: str) -> bool:
@@ -176,21 +245,34 @@ def _command_exercises(command: str, surface: str, cli: str) -> bool:
     parts = _metab_parts(command)
     if not parts:
         return False
-    api_value = _option_value(parts, "--api")
-    if "--api" in cli and api_value is not None and _route_token_matches(api_value, surface):
+    subcommand, primary_arg = _subcommand_and_arg(parts)
+    if (
+        subcommand == "api"
+        and _cli_mentions_subcommand(cli, "api")
+        and primary_arg is not None
+        and _route_token_matches(primary_arg, surface)
+    ):
         return True
-    show_value = _option_value(parts, "--show")
-    if "--show" in cli and show_value is not None:
-        if surface == "/api/file" and not _route_token_matches(show_value, "/commit"):
+    if subcommand == "show" and _cli_mentions_subcommand(cli, "show") and primary_arg is not None:
+        if surface == "/api/file" and not _route_token_matches(primary_arg, "/commit"):
             return True
-        if surface == "/api/plugin/diff/comparison" and _route_token_matches(show_value, "/commit"):
-            return True
-        if surface in {"/view", "/commit", "/pull", "/pulls", "/stack"} and _route_token_matches(
-            show_value, surface
+        if surface == "/api/plugin/diff/comparison" and _route_token_matches(
+            primary_arg, "/commit"
         ):
             return True
+        if surface in {
+            "/view",
+            "/tree",
+            "/commit",
+            "/pull",
+            "/pulls",
+            "/issues",
+            "/issue",
+            "/stack",
+        } and _route_token_matches(primary_arg, surface):
+            return True
     for mode, surfaces in _INDIRECT_MODES.items():
-        if mode in parts and mode in cli and surface in surfaces:
+        if subcommand == mode and _cli_mentions_subcommand(cli, mode) and surface in surfaces:
             return True
     return False
 
@@ -245,7 +327,17 @@ def registered_surfaces() -> set[str]:
             # check enforces starts at the route. Enumerating only `/api/` left them
             # ungoverned even after --show learned to resolve them.
             if route.startswith(
-                ("/api/", "/view", "/commit", "/pull", "/stack", "/raw", "/_debug")
+                (
+                    "/api/",
+                    "/view",
+                    "/tree",
+                    "/commit",
+                    "/pull",
+                    "/issue",
+                    "/stack",
+                    "/raw",
+                    "/_debug",
+                )
             ):
                 # Route patterns carry placeholders; the table documents the shape.
                 surfaces.add(route.split("{", 1)[0].rstrip("/"))
@@ -274,13 +366,14 @@ def registered_kinds() -> set[str]:
 
 
 def golden_kinds() -> set[str]:
-    """Kind ids emitted by a successful ``metab --show`` transcript command."""
+    """Kind ids emitted by a successful ``metab show`` transcript command."""
 
     kinds: set[str] = set()
     for path in sorted(GOLDEN_DIR.glob("*.tryscript.md")):
         for command in _console_commands(path.read_text(encoding="utf-8")):
             parts = _metab_parts(command.command)
-            if command.status != 0 or not parts or "--show" not in parts:
+            subcommand, _arg = _subcommand_and_arg(parts)
+            if command.status != 0 or subcommand != "show":
                 continue
             for line in command.output:
                 match = re.fullmatch(r"kind: ([a-z0-9][a-z0-9-]*)", line)
@@ -509,6 +602,35 @@ def _read_coverage_owners(coverage_dir: Path) -> InteractionSessionContract:
 # while two verifies overlapped with unrelated work. A deadlock never finishes, so a
 # generous bound loses nothing.
 _SESSION_DEADLOCK_TIMEOUT_S = 300
+# Concurrent Node DOM session workers in _check_functional_parity.
+_INTERACTION_SESSION_WORKERS: Final = 4
+
+
+def _interaction_session_path(command_parts: list[str]) -> tuple[Path | None, str | None]:
+    """Validate an interaction command shape and resolve its session script path."""
+
+    session_name = command_parts[1] if len(command_parts) == 2 else ""
+    session_root = (REPO_ROOT / "tests/dom").resolve()
+    session_path = (REPO_ROOT / session_name).resolve() if session_name else None
+    session_is_contained = False
+    if session_path is not None:
+        try:
+            session_path.relative_to(session_root)
+            session_is_contained = True
+        except ValueError:
+            pass
+    if (
+        len(command_parts) != 2
+        or command_parts[0] != "node"
+        or not session_name.endswith(".js")
+        or session_path is None
+        or not session_is_contained
+        or session_name != session_path.relative_to(REPO_ROOT.resolve()).as_posix()
+    ):
+        return None, "interaction command must be exactly 'node tests/dom/<session>.js'"
+    if not session_path.is_file():
+        return None, f"interaction session {session_name!r} does not exist"
+    return session_path, None
 
 
 def _interaction_session_contract(command_parts: list[str]) -> InteractionSessionContract:
@@ -551,7 +673,30 @@ def _check_functional_parity(doc: str) -> list[str]:
     seen: set[str] = set()
     registered = registered_surfaces()
     route_rows = {row.surface: row for row in parity_rows(doc)}
+    unique_sessions: dict[str, list[str]] = {}
+    for row in rows:
+        if row.tier != "interaction" or not row.command or row.command == "—":
+            continue
+        if row.command in unique_sessions:
+            continue
+        command_parts = _command_parts(row.command)
+        session_path, session_problem = _interaction_session_path(command_parts)
+        if session_path is not None and session_problem is None:
+            unique_sessions[row.command] = command_parts
+
     session_contracts: dict[str, InteractionSessionContract] = {}
+    if len(unique_sessions) == 1:
+        ((command, parts),) = unique_sessions.items()
+        session_contracts[command] = _interaction_session_contract(parts)
+    elif unique_sessions:
+        workers = min(_INTERACTION_SESSION_WORKERS, len(unique_sessions))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {
+                command: pool.submit(_interaction_session_contract, parts)
+                for command, parts in unique_sessions.items()
+            }
+            for command, future in futures.items():
+                session_contracts[command] = future.result()
     # The modules of `_MODEL_MODES` that an `owned-model` data row names.
     modelled: set[str] = set()
     for row in rows:
@@ -689,86 +834,65 @@ def _check_functional_parity(doc: str) -> list[str]:
             problems.append(f"{row.aspect}: data semantics must run through metab")
         if model_owned:
             modes = [mode for mode, module in _MODEL_MODES.items() if owners == [module]]
-            if any(part == "--api" or part.startswith("--api=") for part in command_parts):
-                problems.append(f"{row.aspect}: a model owned by a mode cannot be shown by --api")
-            if not modes or modes[0] not in command_parts:
+            subcommand, _arg = _subcommand_and_arg(command_parts)
+            if subcommand == "api":
                 problems.append(
-                    f"{row.aspect}: data command does not run the mode that owns "
+                    f"{row.aspect}: a model owned by a subcommand cannot be shown by `api`"
+                )
+            if not modes or subcommand not in modes:
+                problems.append(
+                    f"{row.aspect}: data command does not run the subcommand that owns "
                     f"{', '.join(owners)!r}"
                 )
         elif row.tier == "data":
+            subcommand, api_value = _subcommand_and_arg(command_parts)
             for owner in (value for value in owners if value.startswith("/")):
-                api_value = _option_value(command_parts, "--api")
-                if api_value is None or not _route_token_matches(api_value, owner):
+                if (
+                    subcommand != "api"
+                    or api_value is None
+                    or not _route_token_matches(api_value, owner)
+                ):
                     problems.append(
                         f"{row.aspect}: data command does not name route owner {owner!r}"
                     )
         if row.tier == "interaction":
-            session_name = command_parts[1] if len(command_parts) == 2 else ""
-            session_root = (REPO_ROOT / "tests/dom").resolve()
-            session_path = (REPO_ROOT / session_name).resolve() if session_name else None
-            session_is_contained = False
-            if session_path is not None:
-                try:
-                    session_path.relative_to(session_root)
-                    session_is_contained = True
-                except ValueError:
-                    pass
-            if (
-                len(command_parts) != 2
-                or command_parts[0] != "node"
-                or not session_name.endswith(".js")
-                or session_path is None
-                or not session_is_contained
-                or session_name != session_path.relative_to(REPO_ROOT.resolve()).as_posix()
-            ):
-                problems.append(
-                    f"{row.aspect}: interaction command must be exactly "
-                    "'node tests/dom/<session>.js'"
-                )
+            session_path, session_problem = _interaction_session_path(command_parts)
+            if session_problem is not None or session_path is None:
+                problems.append(f"{row.aspect}: {session_problem}")
             else:
-                if not session_path.is_file():
+                contract = session_contracts[row.command]
+                if contract.problem:
                     problems.append(
-                        f"{row.aspect}: interaction session {session_name!r} does not exist"
+                        f"{row.aspect}: interaction session contract invalid: {contract.problem}"
                     )
-                else:
-                    contract = session_contracts.get(row.command)
-                    if contract is None:
-                        contract = _interaction_session_contract(command_parts)
-                        session_contracts[row.command] = contract
-                    if contract.problem:
+                for owner, symbol in canonical_source_owners:
+                    if owner not in contract.loaded_owners:
                         problems.append(
-                            f"{row.aspect}: interaction session contract invalid: "
-                            f"{contract.problem}"
+                            f"{row.aspect}: interaction session did not execute owner {owner!r}"
                         )
-                    for owner, symbol in canonical_source_owners:
-                        if owner not in contract.loaded_owners:
-                            problems.append(
-                                f"{row.aspect}: interaction session did not execute owner {owner!r}"
-                            )
-                            continue
-                        matches = [
-                            function
-                            for function in contract.functions
-                            if function.owner == owner and function.symbol == symbol
-                        ]
-                        reference = f"{owner}#{symbol}"
-                        if not matches:
-                            problems.append(
-                                f"{row.aspect}: interaction owner function {reference!r} "
-                                "does not appear in V8 coverage"
-                            )
-                        elif len(matches) > 1:
-                            problems.append(
-                                f"{row.aspect}: interaction owner function {reference!r} "
-                                f"is ambiguous across {len(matches)} source ranges; name a unique "
-                                "production function"
-                            )
-                        elif not matches[0].executed:
-                            problems.append(
-                                f"{row.aspect}: interaction session did not execute owner function "
-                                f"{reference!r}"
-                            )
+                        continue
+                    matches = [
+                        function
+                        for function in contract.functions
+                        if function.owner == owner and function.symbol == symbol
+                    ]
+                    reference = f"{owner}#{symbol}"
+                    if not matches:
+                        problems.append(
+                            f"{row.aspect}: interaction owner function {reference!r} "
+                            "does not appear in V8 coverage"
+                        )
+                    elif len(matches) > 1:
+                        problems.append(
+                            f"{row.aspect}: interaction owner function {reference!r} "
+                            f"is ambiguous across {len(matches)} source ranges; name a unique "
+                            "production function"
+                        )
+                    elif not matches[0].executed:
+                        problems.append(
+                            f"{row.aspect}: interaction session did not execute owner function "
+                            f"{reference!r}"
+                        )
         goldens = [name.strip().strip("`") for name in row.evidence.split(",") if name.strip()]
         if not goldens:
             problems.append(f"{row.aspect}: covered behavior needs golden evidence")

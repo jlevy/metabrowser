@@ -39,9 +39,10 @@ Decisions under each preference, and delivery to the app with a recording `open`
 ## Test: a folder, a file, and a selection inside a folder
 
 ```console
-$ metab notes --present --dry-run --format json
+$ metab open notes --dry-run --json
 {
   "kind": "folder",
+  "is_root": true,
   "root": "[CWD]/notes",
   "page": "/view/",
   "handoff": [
@@ -63,8 +64,9 @@ $ metab notes --present --dry-run --format json
 ```
 
 ```console
-$ metab notes --present --dry-run
+$ metab open notes --dry-run
 kind: folder
+is_root: true
 root: [CWD]/notes
 page: /view/
 handoff: [CWD]/notes
@@ -80,9 +82,10 @@ The handoff is the file alone, which the app places in the most specific folder 
 open that holds it, and otherwise opens in that folder.
 
 ```console
-$ metab notes/README.md --present --dry-run --format json
+$ metab open notes/README.md --dry-run --json
 {
   "kind": "file",
+  "is_root": false,
   "root": "[CWD]/notes",
   "page": "/view/README.md",
   "handoff": [
@@ -104,9 +107,10 @@ $ metab notes/README.md --present --dry-run --format json
 ```
 
 ```console
-$ metab notes/link.md --present --dry-run --format json
+$ metab open notes/link.md --dry-run --json
 {
   "kind": "file",
+  "is_root": false,
   "root": "[CWD]/notes/docs",
   "page": "/view/guide.md",
   "handoff": [
@@ -132,9 +136,10 @@ A file is handed over after the ROOT named, so the app opens that root; a folder
 ROOT has no handoff, because the app opens every folder in a window of its own.
 
 ```console
-$ metab notes --path docs/guide.md --present --dry-run --format json
+$ metab open notes --path docs/guide.md --dry-run --json
 {
   "kind": "file",
+  "is_root": false,
   "root": "[CWD]/notes",
   "page": "/view/docs/guide.md",
   "handoff": [
@@ -157,9 +162,10 @@ $ metab notes --path docs/guide.md --present --dry-run --format json
 ```
 
 ```console
-$ metab notes --path docs --present --dry-run --format json
+$ metab open notes --path docs --dry-run --json
 {
   "kind": "folder",
+  "is_root": false,
   "root": "[CWD]/notes",
   "page": "/view/docs/",
   "handoff": null,
@@ -184,9 +190,10 @@ Every spelling of a repository is one root, and no root names a ref, because the
 keys a session by its repository.
 
 ```console
-$ metab https://github.com/Octo/Demo.git --present --dry-run --format json
+$ metab open https://github.com/Octo/Demo.git --dry-run --json
 {
-  "kind": "repository",
+  "kind": "folder",
+  "is_root": true,
   "root": "https://github.com/octo/demo",
   "page": "/view/",
   "handoff": [
@@ -208,8 +215,9 @@ $ metab https://github.com/Octo/Demo.git --present --dry-run --format json
 ```
 
 ```console
-$ metab git@github.com:octo/demo.git --present --dry-run
-kind: repository
+$ metab open git@github.com:octo/demo.git --dry-run
+kind: folder
+is_root: true
 root: https://github.com/octo/demo
 page: /view/
 handoff: https://github.com/octo/demo
@@ -223,8 +231,9 @@ reason: open_in is browser, so --present looks for no app and starts a metab ser
 A GitHub URL typed without `https://`, which names nothing on disk, is the full URL.
 
 ```console
-$ metab github.com/octo/demo/pull/7 --present --dry-run
-kind: pull_request
+$ metab open github.com/octo/demo/pull/7 --dry-run
+kind: pull-request
+is_root: false
 root: https://github.com/octo/demo
 page: /pull/7
 handoff: https://github.com/octo/demo/pull/7
@@ -239,9 +248,10 @@ A branch is a `tree` at the top of the repository, named alone or spelled in ful
 path after `HEAD` has one reading, so their pages are known.
 
 ```console
-$ metab https://github.com/octo/demo/tree/main --present --dry-run --format json
+$ metab open https://github.com/octo/demo/tree/main --dry-run --json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/",
   "handoff": [
@@ -263,9 +273,10 @@ $ metab https://github.com/octo/demo/tree/main --present --dry-run --format json
 ```
 
 ```console
-$ metab https://github.com/octo/demo/tree/refs/tags/v1.0 --present --dry-run --format json
+$ metab open https://github.com/octo/demo/tree/refs/tags/v1.0 --dry-run --json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/",
   "handoff": [
@@ -287,9 +298,10 @@ $ metab https://github.com/octo/demo/tree/refs/tags/v1.0 --present --dry-run --f
 ```
 
 ```console
-$ metab https://github.com/octo/demo/tree/HEAD/docs --present --dry-run --format json
+$ metab open https://github.com/octo/demo/tree/HEAD/docs --dry-run --json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/g1-ZG9jcw/",
   "handoff": [
@@ -313,9 +325,10 @@ $ metab https://github.com/octo/demo/tree/HEAD/docs --present --dry-run --format
 A file keeps its `plain=1` and its line anchor.
 
 ```console
-$ metab 'https://github.com/octo/demo/blob/HEAD/docs/guide.md?plain=1#L3-L5' --present --dry-run --format json
+$ metab open 'https://github.com/octo/demo/blob/HEAD/docs/guide.md?plain=1#L3-L5' --dry-run --json
 {
   "kind": "file",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/g1-ZG9jcw/g1-Z3VpZGUubWQ?plain=1#L3-L5",
   "handoff": [
@@ -344,9 +357,10 @@ address. `claude/x` below may be a branch, or `claude` a branch with a folder `x
 has a page here.
 
 ```console
-$ metab https://github.com/octo/demo/tree/claude/x/docs --present --dry-run --format json
+$ metab open https://github.com/octo/demo/tree/claude/x/docs --dry-run --json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -368,9 +382,10 @@ $ metab https://github.com/octo/demo/tree/claude/x/docs --present --dry-run --fo
 ```
 
 ```console
-$ metab https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.md --present --dry-run --format json
+$ metab open https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.md --dry-run --json
 {
   "kind": "file",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -392,9 +407,10 @@ $ metab https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.md --
 ```
 
 ```console
-$ metab https://github.com/octo/demo/blob/release/v1 --present --dry-run --format json
+$ metab open https://github.com/octo/demo/blob/release/v1 --dry-run --json
 {
   "kind": "file",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -416,8 +432,9 @@ $ metab https://github.com/octo/demo/blob/release/v1 --present --dry-run --forma
 ```
 
 ```console
-$ metab https://github.com/octo/demo/blob/main/docs/guide.md --present --dry-run
+$ metab open https://github.com/octo/demo/blob/main/docs/guide.md --dry-run
 kind: file
+is_root: false
 root: https://github.com/octo/demo
 page: (the server's entry page)
 handoff: https://github.com/octo/demo/blob/main/docs/guide.md
@@ -432,9 +449,10 @@ A pull request opens on the tab its URL names, and a commit at its own page, whi
 commit route answers for a full ID only, so an abbreviated one has a null `page`.
 
 ```console
-$ metab https://github.com/octo/demo/pull/7 --present --dry-run --format json
+$ metab open https://github.com/octo/demo/pull/7 --dry-run --json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7",
   "handoff": [
@@ -456,9 +474,10 @@ $ metab https://github.com/octo/demo/pull/7 --present --dry-run --format json
 ```
 
 ```console
-$ metab https://github.com/octo/demo/pull/7/checks --present --dry-run --format json
+$ metab open https://github.com/octo/demo/pull/7/checks --dry-run --json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7/checks",
   "handoff": [
@@ -488,9 +507,10 @@ cached names one (`cli-github-pull-file-anchor.txt`). Any other fragment there i
 dropped, as it is on a blob.
 
 ```console
-$ metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --present --dry-run --format json
+$ metab open 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --dry-run --json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -512,9 +532,10 @@ $ metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa
 ```
 
 ```console
-$ metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac' --present --dry-run --format json
+$ metab open 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac' --dry-run --json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7/files",
   "handoff": [
@@ -541,9 +562,10 @@ Both select the Changes tab, with or without a file anchor, and the `handoff` sp
 URL `/files`, which GitHub answers either way.
 
 ```console
-$ metab 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --present --dry-run --format json
+$ metab open 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --dry-run --json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -565,9 +587,10 @@ $ metab 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8d
 ```
 
 ```console
-$ metab https://github.com/octo/demo/pull/7/changes --present --dry-run --format json
+$ metab open https://github.com/octo/demo/pull/7/changes --dry-run --json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7/files",
   "handoff": [
@@ -589,9 +612,10 @@ $ metab https://github.com/octo/demo/pull/7/changes --present --dry-run --format
 ```
 
 ```console
-$ metab https://github.com/octo/demo/commit/1A2B3C4D --present --dry-run --format json
+$ metab open https://github.com/octo/demo/commit/1A2B3C4D --dry-run --json
 {
   "kind": "commit",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -613,9 +637,10 @@ $ metab https://github.com/octo/demo/commit/1A2B3C4D --present --dry-run --forma
 ```
 
 ```console
-$ metab https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcdef01234567 --present --dry-run --format json
+$ metab open https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcdef01234567 --dry-run --json
 {
   "kind": "commit",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/commit/0123456789abcdef0123456789abcdef01234567",
   "handoff": [
@@ -637,11 +662,12 @@ $ metab https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcdef0123
 ```
 
 ```console
-$ metab https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567 --present --dry-run --format json
+$ metab open https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567 --dry-run --json
 {
   "kind": "commit",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
-  "page": "/commit/0123456789abcdef0123456789abcdef01234567",
+  "page": "/pull/7/commits/0123456789abcdef0123456789abcdef01234567",
   "handoff": [
     "https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567"
   ],
@@ -663,9 +689,10 @@ $ metab https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789ab
 ## Test: local targets that cannot be presented
 
 ```console
-$ metab missing --present --dry-run --format json
+$ metab open missing --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -679,15 +706,16 @@ $ metab missing --present --dry-run --format json
 ```
 
 ```console
-$ metab missing --present --dry-run 2>&1
+$ metab open missing --dry-run 2>&1
 Error: nothing is at [CWD]/missing; check the path (not_found)
 ? 3
 ```
 
 ```console
-$ metab notes/pipe --present --dry-run --format json
+$ metab open notes/pipe --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -701,9 +729,10 @@ $ metab notes/pipe --present --dry-run --format json
 ```
 
 ```console
-$ metab notes/README.md --path docs --present --dry-run --format json
+$ metab open notes/README.md --path docs --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -717,9 +746,10 @@ $ metab notes/README.md --path docs --present --dry-run --format json
 ```
 
 ```console
-$ metab notes --path nope.md --present --dry-run --format json
+$ metab open notes --path nope.md --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -733,9 +763,10 @@ $ metab notes --path nope.md --present --dry-run --format json
 ```
 
 ```console
-$ metab notes/docs --path ../README.md --present --dry-run --format json
+$ metab open notes/docs --path ../README.md --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -749,9 +780,10 @@ $ metab notes/docs --path ../README.md --present --dry-run --format json
 ```
 
 ```console
-$ metab '' --present --dry-run --format json
+$ metab open '' --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -770,15 +802,91 @@ A GitHub page that is not a repository view is refused with the reducer’s own 
 message, which never repeats the URL.
 
 ```console
-$ metab https://github.com/octo/demo/issues/5 --present --dry-run --format json
+$ metab open https://github.com/octo/demo/issues/42#issuecomment-99 --dry-run --json
+{
+  "kind": "issue",
+  "is_root": false,
+  "root": "https://github.com/octo/demo",
+  "page": "/issue/42#issuecomment-99",
+  "handoff": [
+    "https://github.com/octo/demo/issues/42#issuecomment-99"
+  ],
+  "refusal": null,
+  "decision": {
+    "delivers_to": "browser",
+    "open_in": "browser",
+    "open_in_source": "environment",
+    "bundle_id": null,
+    "bundle_path": null,
+    "code": "browser_preferred",
+    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "fallback": null
+  }
+}
+? 0
+```
+
+```console
+$ metab open https://github.com/octo/demo/issues --dry-run --json
+{
+  "kind": "folder",
+  "is_root": true,
+  "root": "https://github.com/octo/demo",
+  "page": "/issues",
+  "handoff": [
+    "https://github.com/octo/demo/issues"
+  ],
+  "refusal": null,
+  "decision": {
+    "delivers_to": "browser",
+    "open_in": "browser",
+    "open_in_source": "environment",
+    "bundle_id": null,
+    "bundle_path": null,
+    "code": "browser_preferred",
+    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "fallback": null
+  }
+}
+? 0
+```
+
+```console
+$ metab open https://github.com/octo/demo/pulls --dry-run --json
+{
+  "kind": "folder",
+  "is_root": true,
+  "root": "https://github.com/octo/demo",
+  "page": "/pulls",
+  "handoff": [
+    "https://github.com/octo/demo/pulls"
+  ],
+  "refusal": null,
+  "decision": {
+    "delivers_to": "browser",
+    "open_in": "browser",
+    "open_in_source": "environment",
+    "bundle_id": null,
+    "bundle_path": null,
+    "code": "browser_preferred",
+    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "fallback": null
+  }
+}
+? 0
+```
+
+```console
+$ metab open https://github.com/octo/demo/actions --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
   "refusal": {
     "code": "unsupported_github_url",
-    "message": "GitHub issues pages are not opened; open the repository at https://github.com/octo/demo"
+    "message": "GitHub actions pages are not opened; open the repository at https://github.com/octo/demo"
   },
   "decision": null
 }
@@ -786,9 +894,27 @@ $ metab https://github.com/octo/demo/issues/5 --present --dry-run --format json
 ```
 
 ```console
-$ metab https://github.com/octo/demo/pull/0 --present --dry-run --format json
+$ metab open https://github.com/octo/demo/issues/0 --dry-run --json
 {
   "kind": null,
+  "is_root": null,
+  "root": null,
+  "page": null,
+  "handoff": null,
+  "refusal": {
+    "code": "invalid_issue",
+    "message": "an issue URL names a positive number; open the repository at https://github.com/octo/demo"
+  },
+  "decision": null
+}
+? 3
+```
+
+```console
+$ metab open https://github.com/octo/demo/pull/0 --dry-run --json
+{
+  "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -802,9 +928,10 @@ $ metab https://github.com/octo/demo/pull/0 --present --dry-run --format json
 ```
 
 ```console
-$ metab http://github.com/octo/demo --present --dry-run --format json
+$ metab open http://github.com/octo/demo --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -818,9 +945,10 @@ $ metab http://github.com/octo/demo --present --dry-run --format json
 ```
 
 ```console
-$ metab https://ghp_example@github.com/octo/demo --present --dry-run --format json
+$ metab open https://ghp_example@github.com/octo/demo --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -836,9 +964,10 @@ $ metab https://ghp_example@github.com/octo/demo --present --dry-run --format js
 A Git source that is not on GitHub is served with `metab URL`, not presented.
 
 ```console
-$ metab https://example.com/octo/demo.git --present --dry-run --format json
+$ metab open https://example.com/octo/demo.git --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -852,9 +981,10 @@ $ metab https://example.com/octo/demo.git --present --dry-run --format json
 ```
 
 ```console
-$ metab file:///srv/git/demo.git --present --dry-run --format json
+$ metab open file:///srv/git/demo.git --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -868,9 +998,10 @@ $ metab file:///srv/git/demo.git --present --dry-run --format json
 ```
 
 ```console
-$ metab ftp://example.com/demo --present --dry-run --format json
+$ metab open ftp://example.com/demo --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -886,9 +1017,10 @@ $ metab ftp://example.com/demo --present --dry-run --format json
 `--path` selects inside a local folder only: the app is handed one URL.
 
 ```console
-$ metab https://github.com/octo/demo --path README.md --present --dry-run --format json
+$ metab open https://github.com/octo/demo --path README.md --dry-run --json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -904,12 +1036,11 @@ $ metab https://github.com/octo/demo --path README.md --present --dry-run --form
 ## Test: usage errors stay status 2
 
 ```console
-$ metab notes --present --dry-run --open-in browser --app-bundle-id org.example.viewer 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --app-bundle-id not valid with --open-in browser, which looks for no app     │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab open notes --dry-run --open-in browser --app-bundle-id org.example.viewer 2>&1
+Usage: metab open [OPTIONS] [TARGET]
+Try 'metab open --help' for help.
+
+Error: --app-bundle-id is not valid with --open-in browser, which looks for no app
 ? 2
 ```
 
@@ -917,92 +1048,118 @@ A sandbox rule for `metab --present` matches whatever follows it, so no option m
 choose the `config.yml` whose `present_browser` the command obeys.
 
 ```console
-$ metab notes --present --dry-run --open-in browser --config-dir notes 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --config-dir not valid with --present, so no option lifts present_browser    │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab open notes --dry-run --open-in browser --config-dir notes 2>&1
+Usage: metab open [OPTIONS] [TARGET]
+Try 'metab open --help' for help.
+
+Error: --config-dir is not valid with `metab open`, so no option lifts present_browser
 ? 2
 ```
 
 ```console
-$ metab notes --present --dry-run --open-in sometimes 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ Invalid value for --open-in: 'sometimes' is not one of auto, app, browser    │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab open notes --dry-run --open-in sometimes 2>&1
+Usage: metab open [OPTIONS] [TARGET]
+Try 'metab open --help' for help.
+
+Error: Invalid value for --open-in: 'sometimes' is not one of auto, app, browser
 ? 2
 ```
 
 ```console
-$ metab notes --walk --open-in app 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --open-in not valid with --walk                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab walk notes --open-in app 2>&1
+Usage: metab walk [OPTIONS] [TARGET]
+Try 'metab walk --help' for help.
+
+Error: No such option: --open-in
 ? 2
 ```
 
 ```console
-$ metab notes --present --dry-run --json 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --json not valid with --present                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab open notes --dry-run --json 2>&1
+{
+  "kind": "folder",
+  "is_root": true,
+  "root": "[CWD]/notes",
+  "page": "/view/",
+  "handoff": [
+    "[CWD]/notes"
+  ],
+  "refusal": null,
+  "decision": {
+    "delivers_to": "browser",
+    "open_in": "browser",
+    "open_in_source": "environment",
+    "bundle_id": null,
+    "bundle_path": null,
+    "code": "browser_preferred",
+    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "fallback": null
+  }
+}
+? 0
+```
+
+```console
+$ metab open notes --dry-run --format bogus 2>&1
+Usage: metab open [OPTIONS] [TARGET]
+Try 'metab open --help' for help.
+
+Error: Invalid value for --format: 'bogus' is not one of text, json, yaml
 ? 2
 ```
 
 ```console
-$ metab notes --present --dry-run --format yaml 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --format yaml is not valid with --present; choose json or text               │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab open notes --dry-run --yaml
+kind: folder
+is_root: true
+root: [CWD]/notes
+page: /view/
+handoff:
+- [CWD]/notes
+refusal: null
+decision:
+  delivers_to: browser
+  open_in: browser
+  open_in_source: environment
+  bundle_id: null
+  bundle_path: null
+  code: browser_preferred
+  reason: open_in is browser, so --present looks for no app and starts a metab server
+    for the target that opens it in a browser
+  fallback: null
+? 0
+```
+
+```console
+$ metab open --dry-run 2>&1
+Usage: metab open [OPTIONS] [TARGET]
+Try 'metab open --help' for help.
+
+Error: Missing argument 'TARGET'. Pass a directory, file, or URL (e.g. `metab open .`), or use `metab logs`.
 ? 2
 ```
 
 ```console
-$ metab --present --dry-run 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is required for --present; e.g. `metab . --present`                     │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab walk open 2>&1
+Error: [CWD]/open is not a directory
+? 1
+```
+
+```console
+$ metab walk notes --dry-run 2>&1
+Usage: metab walk [OPTIONS] [TARGET]
+Try 'metab walk --help' for help.
+
+Error: No such option: --dry-run
 ? 2
 ```
 
 ```console
-$ metab notes --present --walk 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ mode flags are mutually exclusive; got --walk and --present                  │
-╰──────────────────────────────────────────────────────────────────────────────╯
-? 2
-```
+$ metab open notes --dry-run --port 9000 2>&1
+Usage: metab open [OPTIONS] [TARGET]
+Try 'metab open --help' for help.
 
-```console
-$ metab notes --walk --dry-run 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --dry-run not valid with --walk                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
-? 2
-```
-
-```console
-$ metab notes --present --dry-run --port 9000 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --port not valid with --present                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+Error: No such option: --port (Possible options: --color, --format, --path)
 ? 2
 ```
 

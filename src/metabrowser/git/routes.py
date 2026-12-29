@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -53,8 +55,28 @@ from metabrowser.git.history import (
 from metabrowser.git.log import read_history_summary, read_refs
 from metabrowser.git.message import read_commit_message, render_commit_body
 from metabrowser.git.process import GitError, GitLocation, GitTimeoutError, failure_detail
-from metabrowser.git.ref_state import ref_state
-from metabrowser.git.repo import RepoContext, repo_info
+from metabrowser.git.pulse import (
+    MAX_CONTRIBUTOR_DETAIL_IDS,
+    MAX_CONTRIBUTOR_QUERY_LEN,
+    ContributorSort,
+    ContributorWindow,
+    InvalidContributorsCursorError,
+    PulseChurnReason,
+    PulseCommitBarsReason,
+    PulseProgressState,
+    PulseScope,
+    PulseWindow,
+    StaleContributorsCursorError,
+    build_unborn_contributors,
+    build_unborn_pulse,
+    build_unborn_pulse_commits,
+    current_pulse_service,
+    is_local_contributor_id,
+    parse_contributors_cursor,
+    short_ref_name,
+)
+from metabrowser.git.ref_state import owned_ref_state, ref_state
+from metabrowser.git.repo import RepoContext, repo_info, repo_info_for_refs
 from metabrowser.git.route_memo import (
     GIT_ANSWERS,
     GitAnswerMemo,
@@ -66,7 +88,14 @@ from metabrowser.git.wire import GitRepoInfo, is_full_revision
 from metabrowser.http_caching import etag_headers, immutable_headers, matches_if_none_match
 from metabrowser.paths_safe import register_root_callback
 from metabrowser.repository_context import is_checkout_root
-from metabrowser.settings import GIT_LOG_DEFAULT_LIMIT, GIT_LOG_MAX_LIMIT
+from metabrowser.settings import (
+    CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT,
+    CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT,
+    GIT_LOG_DEFAULT_LIMIT,
+    GIT_LOG_MAX_LIMIT,
+    PULSE_CONTRIBUTORS_DEFAULT_LIMIT,
+    PULSE_CONTRIBUTORS_MAX_LIMIT,
+)
 from metabrowser.source import (
     UnsupportedSourceCapabilityError,
     as_git_revision_subject,
@@ -306,6 +335,777 @@ async def api_git_summary(request: Request) -> Response:
     )
 
 
+_MAX_PULSE_NOW_EPOCH = 253_402_300_799
+
+
+def _parse_bool_param(request: Request, name: str, *, default: bool = False) -> bool | JSONResponse:
+    raw = request.query_params.get(name)
+    if raw is None or raw == "":
+        return default
+    lowered = raw.strip().lower()
+    if lowered in ("1", "true"):
+        return True
+    if lowered in ("0", "false"):
+        return False
+    return JSONResponse(
+        {"error": f"{name} must be 0 or 1", "code": "invalid_param", "param": name},
+        status_code=400,
+    )
+
+
+def _parse_scope_param(request: Request) -> PulseScope | JSONResponse:
+    raw_scope = request.query_params.get("scope")
+    if not raw_scope:
+        return PulseScope.default
+    try:
+        return PulseScope(raw_scope)
+    except ValueError:
+        allowed = ", ".join(member.value for member in PulseScope)
+        return JSONResponse(
+            {
+                "error": f"scope must be one of: {allowed}",
+                "code": "invalid_param",
+                "param": "scope",
+            },
+            status_code=400,
+        )
+
+
+def _parse_now_param(request: Request) -> int | None | JSONResponse:
+    raw_now = request.query_params.get("now")
+    if raw_now is None or raw_now == "":
+        return None
+    try:
+        parsed_now = int(raw_now)
+    except ValueError:
+        return JSONResponse(
+            {
+                "error": "now must be an integer Unix timestamp in seconds",
+                "code": "invalid_param",
+                "param": "now",
+            },
+            status_code=400,
+        )
+    if parsed_now < 0 or parsed_now > _MAX_PULSE_NOW_EPOCH:
+        return JSONResponse(
+            {
+                "error": "now is outside the supported UTC timestamp range",
+                "code": "invalid_param",
+                "param": "now",
+            },
+            status_code=400,
+        )
+    return parsed_now
+
+
+def _parse_pulse_params(
+    request: Request,
+) -> tuple[PulseWindow, PulseScope, bool, bool, int | None] | JSONResponse:
+    raw_window = request.query_params.get("window")
+    if not raw_window:
+        window = PulseWindow.all
+    else:
+        try:
+            window = PulseWindow(raw_window)
+        except ValueError:
+            allowed = ", ".join(member.value for member in PulseWindow)
+            return JSONResponse(
+                {
+                    "error": f"window must be one of: {allowed}",
+                    "code": "invalid_param",
+                    "param": "window",
+                },
+                status_code=400,
+            )
+
+    scope = _parse_scope_param(request)
+    if isinstance(scope, JSONResponse):
+        return scope
+
+    include_churn = _parse_bool_param(request, "include_churn", default=False)
+    if isinstance(include_churn, JSONResponse):
+        return include_churn
+
+    sync = _parse_bool_param(request, "sync", default=False)
+    if isinstance(sync, JSONResponse):
+        return sync
+
+    explicit_now = _parse_now_param(request)
+    if isinstance(explicit_now, JSONResponse):
+        return explicit_now
+
+    return window, scope, include_churn, sync, explicit_now
+
+
+def _parse_pulse_commits_params(
+    request: Request,
+) -> tuple[PulseWindow, PulseScope, bool, int | None] | JSONResponse:
+    raw_window = request.query_params.get("window")
+    if not raw_window:
+        window = PulseWindow.all
+    else:
+        try:
+            window = PulseWindow(raw_window)
+        except ValueError:
+            allowed = ", ".join(member.value for member in PulseWindow)
+            return JSONResponse(
+                {
+                    "error": f"window must be one of: {allowed}",
+                    "code": "invalid_param",
+                    "param": "window",
+                },
+                status_code=400,
+            )
+
+    scope = _parse_scope_param(request)
+    if isinstance(scope, JSONResponse):
+        return scope
+
+    sync = _parse_bool_param(request, "sync", default=False)
+    if isinstance(sync, JSONResponse):
+        return sync
+
+    explicit_now = _parse_now_param(request)
+    if isinstance(explicit_now, JSONResponse):
+        return explicit_now
+
+    return window, scope, sync, explicit_now
+
+
+def _parse_contributors_params(
+    request: Request,
+) -> (
+    tuple[
+        ContributorWindow,
+        PulseScope,
+        ContributorSort,
+        str,
+        bool,
+        bool,
+        str | None,
+        int,
+        bool,
+        int | None,
+    ]
+    | JSONResponse
+):
+    raw_window = request.query_params.get("window")
+    if not raw_window:
+        window = ContributorWindow.all
+    else:
+        try:
+            window = ContributorWindow(raw_window)
+        except ValueError:
+            allowed = ", ".join(member.value for member in ContributorWindow)
+            return JSONResponse(
+                {
+                    "error": f"window must be one of: {allowed}",
+                    "code": "invalid_param",
+                    "param": "window",
+                },
+                status_code=400,
+            )
+
+    scope = _parse_scope_param(request)
+    if isinstance(scope, JSONResponse):
+        return scope
+
+    raw_sort = request.query_params.get("sort")
+    if not raw_sort:
+        sort = ContributorSort.commits
+    else:
+        try:
+            sort = ContributorSort(raw_sort)
+        except ValueError:
+            allowed = ", ".join(member.value for member in ContributorSort)
+            return JSONResponse(
+                {
+                    "error": f"sort must be one of: {allowed}",
+                    "code": "invalid_param",
+                    "param": "sort",
+                },
+                status_code=400,
+            )
+
+    q = (request.query_params.get("q") or "").strip()
+    if len(q) > MAX_CONTRIBUTOR_QUERY_LEN:
+        return JSONResponse(
+            {
+                "error": f"q must be at most {MAX_CONTRIBUTOR_QUERY_LEN} characters",
+                "code": "invalid_param",
+                "param": "q",
+            },
+            status_code=400,
+        )
+
+    include_bots = _parse_bool_param(request, "include_bots", default=True)
+    if isinstance(include_bots, JSONResponse):
+        return include_bots
+
+    include_coauthors = _parse_bool_param(request, "include_coauthors", default=False)
+    if isinstance(include_coauthors, JSONResponse):
+        return include_coauthors
+
+    raw_after = request.query_params.get("after")
+    after: str | None = None
+    if raw_after is not None and raw_after != "":
+        try:
+            parse_contributors_cursor(raw_after)
+        except InvalidContributorsCursorError:
+            return JSONResponse(
+                {"error": "invalid cursor", "code": "invalid_param", "param": "after"},
+                status_code=400,
+            )
+        after = raw_after
+
+    limit = _clamped_int_param(
+        request.query_params.get("limit", ""),
+        default=PULSE_CONTRIBUTORS_DEFAULT_LIMIT,
+        maximum=PULSE_CONTRIBUTORS_MAX_LIMIT,
+    )
+
+    sync = _parse_bool_param(request, "sync", default=False)
+    if isinstance(sync, JSONResponse):
+        return sync
+
+    explicit_now = _parse_now_param(request)
+    if isinstance(explicit_now, JSONResponse):
+        return explicit_now
+
+    return window, scope, sort, q, include_bots, include_coauthors, after, limit, sync, explicit_now
+
+
+def _parse_contributor_detail_params(
+    request: Request,
+) -> tuple[tuple[str, ...], PulseScope, int, bool, bool] | JSONResponse:
+    raw_values = request.query_params.getlist("id")
+    tokens: list[str] = []
+    for raw_value in raw_values:
+        if not raw_value:
+            return JSONResponse(
+                {
+                    "error": f"id must be 1 to {MAX_CONTRIBUTOR_DETAIL_IDS} local contributor IDs",
+                    "code": "invalid_param",
+                    "param": "id",
+                },
+                status_code=400,
+            )
+        for segment in raw_value.split(","):
+            item = segment.strip()
+            if not item or not is_local_contributor_id(item):
+                return JSONResponse(
+                    {
+                        "error": (
+                            f"id must be 1 to {MAX_CONTRIBUTOR_DETAIL_IDS} local contributor IDs"
+                        ),
+                        "code": "invalid_param",
+                        "param": "id",
+                    },
+                    status_code=400,
+                )
+            tokens.append(item)
+            if len(tokens) > MAX_CONTRIBUTOR_DETAIL_IDS:
+                return JSONResponse(
+                    {
+                        "error": f"at most {MAX_CONTRIBUTOR_DETAIL_IDS} contributor IDs are allowed",
+                        "code": "invalid_param",
+                        "param": "id",
+                    },
+                    status_code=400,
+                )
+    if not tokens:
+        return JSONResponse(
+            {
+                "error": f"id must be 1 to {MAX_CONTRIBUTOR_DETAIL_IDS} local contributor IDs",
+                "code": "invalid_param",
+                "param": "id",
+            },
+            status_code=400,
+        )
+
+    scope = _parse_scope_param(request)
+    if isinstance(scope, JSONResponse):
+        return scope
+
+    commits_limit = _clamped_int_param(
+        request.query_params.get("commits_limit", ""),
+        default=CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT,
+        maximum=CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT,
+    )
+
+    include_identities = _parse_bool_param(request, "include_identities", default=False)
+    if isinstance(include_identities, JSONResponse):
+        return include_identities
+
+    sync = _parse_bool_param(request, "sync", default=False)
+    if isinstance(sync, JSONResponse):
+        return sync
+
+    return tuple(sorted(set(tokens))), scope, commits_limit, include_identities, sync
+
+
+async def _resolve_pulse_context(
+    location: GitLocation,
+) -> tuple[RepoContext, str | None, str | None] | JSONResponse:
+    """Resolve repository context, ref_state token (single walk), and served_ref name."""
+    context, info = await _resolve(location)
+    if context is None:
+        return JSONResponse(_negative_payload(info))
+
+    if location.pinned_revision is None:
+        # One ref-tree walk validates owned-repo identity (avoiding the 5 s repo_info TTL
+        # once refs move) and keys route_memo, falling back to ref_state only when unowned.
+        owned = await owned_ref_state(location)
+        state = owned if owned is not None else await ref_state(location)
+        try:
+            context, info = await repo_info_for_refs(location, owned)
+        except GitError as exc:
+            log.warning("git repository resolution failed: %s", failure_detail(exc))
+            return _git_failure_response(exc)
+        if context is None:
+            return JSONResponse(_negative_payload(info))
+    else:
+        state = await ref_state(location)
+
+    pin = as_git_revision_subject(get_source_session().subject)
+    served_ref = short_ref_name(pin.ref) if pin is not None else short_ref_name(context.head["ref"])
+    return context, state, served_ref
+
+
+async def _use_unborn_shortcut(
+    location: GitLocation, context: RepoContext, scope: PulseScope, state: str | None
+) -> bool:
+    """Return True when HEAD is unborn and no reachable refs exist for *scope*."""
+    if not context.head.get("unborn"):
+        return False
+    if scope is PulseScope.all:
+        all_scope = await current_history_scope(location, wants_all=True, state=state)
+        if all_scope.arguments:
+            return False
+    return True
+
+
+async def api_git_pulse(request: Request) -> Response:
+    """``GET /api/git/pulse`` — repository commit totals, cadence, branches, contributors, churn.
+
+    Runs history aggregation in :class:`~metabrowser.git.pulse.PulseIndexService` off the
+    request path by default (``sync=0``), returning honest ``indexing`` progress until
+    ready, and supports ``sync=1`` for ``metab --api``, tests, and goldens. Settled
+    ``ready`` answers are memoized under :func:`~metabrowser.git.ref_state.ref_state`
+    through :mod:`~metabrowser.git.route_memo`.
+    """
+    parsed = _parse_pulse_params(request)
+    if isinstance(parsed, JSONResponse):
+        return parsed
+    window, scope, include_churn, sync, explicit_now = parsed
+
+    location = session_git_location()
+    resolved = await _resolve_pulse_context(location)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    context, state, served_ref = resolved
+
+    try:
+        is_unborn = await _use_unborn_shortcut(location, context, scope, state)
+    except GitError as exc:
+        log.warning("git pulse unborn scope resolution failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+    if is_unborn:
+        try:
+            unborn = await build_unborn_pulse(
+                location,
+                scope=scope,
+                window=window,
+                include_churn=include_churn,
+                served_ref=served_ref,
+                state=state,
+            )
+        except GitError as exc:
+            log.warning("git pulse unborn failed: %s", failure_detail(exc))
+            return _git_failure_response(exc)
+        return JSONResponse(unborn.model_dump(mode="json"))
+
+    if explicit_now is not None:
+        now_s = explicit_now
+    elif window is PulseWindow.all:
+        now_s = int(time.time())
+    else:
+        # Ceiling-quantize relative windows to the end of the current minute so ETag
+        # identity and body match while commits made earlier in the same minute stay included.
+        now_s = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+
+    if state is None:
+        key: tuple[str, ...] | None = None
+    else:
+        if window is PulseWindow.all:
+            clock_key = "all"
+        elif explicit_now is not None:
+            clock_key = f"now:{now_s}"
+        else:
+            clock_key = f"min:{now_s // 60}"
+        key = (
+            "pulse",
+            location.identity,
+            scope.value,
+            window.value,
+            "1" if include_churn else "0",
+            served_ref or "",
+            clock_key,
+            state,
+        )
+
+    kept = kept_answer(request, key)
+    if kept is not None:
+        return kept
+
+    try:
+        payload = await current_pulse_service().get_pulse(
+            location=location,
+            context=context,
+            scope=scope,
+            window=window,
+            include_churn=include_churn,
+            sync=sync,
+            now=now_s,
+            state=state,
+            served_ref=served_ref,
+        )
+    except GitError as exc:
+        log.warning("git pulse failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+
+    body = payload.model_dump(mode="json")
+    transient_churn_failure = payload.churn.reason in (
+        PulseChurnReason.too_costly,
+        PulseChurnReason.git_failed,
+    )
+    if (
+        payload.progress.state is PulseProgressState.ready
+        and not transient_churn_failure
+        and key is not None
+        and await ref_state(location) == state
+    ):
+        return keep_answer(request, key, body)
+    return JSONResponse(body)
+
+
+async def api_git_pulse_commits(request: Request) -> Response:
+    """``GET /api/git/pulse/commits`` — measurement-gated per-commit ``--numstat`` bars.
+
+    Shares :class:`~metabrowser.git.pulse.PulseIndexService` with ``/api/git/pulse``.
+    When the requested window exceeds ``PULSE_COMMIT_BARS_MAX_COMMITS`` or is truncated
+    by a shallow boundary, returns ``available: false`` with an explicit ``reason`` and
+    zero ``--numstat`` subprocess spawns. Settled answers (other than transient failures)
+    are memoized under :func:`~metabrowser.git.ref_state.ref_state` via
+    :mod:`~metabrowser.git.route_memo`.
+    """
+    parsed = _parse_pulse_commits_params(request)
+    if isinstance(parsed, JSONResponse):
+        return parsed
+    window, scope, sync, explicit_now = parsed
+
+    location = session_git_location()
+    resolved = await _resolve_pulse_context(location)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    context, state, served_ref = resolved
+
+    try:
+        is_unborn = await _use_unborn_shortcut(location, context, scope, state)
+    except GitError as exc:
+        log.warning("git pulse commits unborn scope resolution failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+    if is_unborn:
+        try:
+            unborn = await build_unborn_pulse_commits(
+                location,
+                scope=scope,
+                window=window,
+                served_ref=served_ref,
+                state=state,
+            )
+        except GitError as exc:
+            log.warning("git pulse commits unborn failed: %s", failure_detail(exc))
+            return _git_failure_response(exc)
+        return JSONResponse(unborn.model_dump(mode="json"))
+
+    if explicit_now is not None:
+        now_s = explicit_now
+    elif window is PulseWindow.all:
+        now_s = int(time.time())
+    else:
+        now_s = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+
+    if state is None:
+        key: tuple[str, ...] | None = None
+    else:
+        if window is PulseWindow.all:
+            clock_key = "all"
+        elif explicit_now is not None:
+            clock_key = f"now:{now_s}"
+        else:
+            clock_key = f"min:{now_s // 60}"
+        key = (
+            "pulse_commits",
+            location.identity,
+            scope.value,
+            window.value,
+            served_ref or "",
+            clock_key,
+            state,
+        )
+
+    kept = kept_answer(request, key)
+    if kept is not None:
+        return kept
+
+    try:
+        payload = await current_pulse_service().get_pulse_commits(
+            location=location,
+            context=context,
+            scope=scope,
+            window=window,
+            sync=sync,
+            now=now_s,
+            state=state,
+            served_ref=served_ref,
+        )
+    except GitError as exc:
+        log.warning("git pulse commits failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+
+    body = payload.model_dump(mode="json")
+    transient_failure = payload.reason in (
+        PulseCommitBarsReason.too_costly,
+        PulseCommitBarsReason.git_failed,
+    )
+    if (
+        payload.progress.state is PulseProgressState.ready
+        and not transient_failure
+        and key is not None
+        and await ref_state(location) == state
+    ):
+        return keep_answer(request, key, body)
+    return JSONResponse(body)
+
+
+async def api_git_contributors(request: Request) -> Response:
+    """``GET /api/git/contributors`` — paginated, searchable local-Git contributor directory.
+
+    Shares :class:`~metabrowser.git.pulse.PulseIndexService` and the exact window bucket grid
+    with ``/api/git/pulse``. Returns a canonical collection envelope with per-row shared-axis
+    sparklines and zero raw author emails.
+    """
+    parsed = _parse_contributors_params(request)
+    if isinstance(parsed, JSONResponse):
+        return parsed
+    (
+        window,
+        scope,
+        sort,
+        q,
+        include_bots,
+        include_coauthors,
+        after,
+        limit,
+        sync,
+        explicit_now,
+    ) = parsed
+
+    location = session_git_location()
+    resolved = await _resolve_pulse_context(location)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    context, state, served_ref = resolved
+
+    try:
+        is_unborn = await _use_unborn_shortcut(location, context, scope, state)
+    except GitError as exc:
+        log.warning("git contributors unborn scope resolution failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+    if is_unborn:
+        try:
+            unborn = await build_unborn_contributors(
+                location,
+                scope=scope,
+                window=window,
+                after=after,
+                served_ref=served_ref,
+                state=state,
+            )
+        except StaleContributorsCursorError:
+            return JSONResponse(
+                {
+                    "error": "contributor index changed; refresh required",
+                    "code": "contributors_stale",
+                },
+                status_code=409,
+            )
+        except GitError as exc:
+            log.warning("git contributors unborn failed: %s", failure_detail(exc))
+            return _git_failure_response(exc)
+        return JSONResponse(unborn.model_dump(mode="json"))
+
+    if explicit_now is not None:
+        now_s = explicit_now
+        clock_key = f"now:{now_s}"
+    else:
+        # Ceiling-quantize to the end of the current minute so ETag identity and body
+        # (including contributors_active_30d) match across every window.
+        now_s = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+        clock_key = f"min:{now_s // 60}"
+
+    key: tuple[str, ...] | None = (
+        None
+        if state is None
+        else (
+            "contributors",
+            location.identity,
+            scope.value,
+            window.value,
+            sort.value,
+            q,
+            "1" if include_bots else "0",
+            "1" if include_coauthors else "0",
+            after or "",
+            str(limit),
+            served_ref or "",
+            clock_key,
+            state,
+        )
+    )
+
+    kept = kept_answer(request, key)
+    if kept is not None:
+        return kept
+
+    try:
+        payload = await current_pulse_service().get_contributors(
+            location=location,
+            context=context,
+            scope=scope,
+            window=window,
+            sort=sort,
+            q=q,
+            include_bots=include_bots,
+            include_coauthors=include_coauthors,
+            after=after,
+            limit=limit,
+            sync=sync,
+            now=now_s,
+            state=state,
+            served_ref=served_ref,
+        )
+    except StaleContributorsCursorError:
+        return JSONResponse(
+            {
+                "error": "contributor index changed; refresh required",
+                "code": "contributors_stale",
+            },
+            status_code=409,
+        )
+    except GitError as exc:
+        log.warning("git contributors failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+
+    body = payload.model_dump(mode="json")
+    if (
+        payload.progress.state is PulseProgressState.ready
+        and key is not None
+        and await ref_state(location) == state
+    ):
+        return keep_answer(request, key, body)
+    return JSONResponse(body)
+
+
+async def api_git_contributor(request: Request) -> Response:
+    """``GET /api/git/contributor`` — one (or multi-ID merged) contributor profile detail.
+
+    Returns recent commits and bounded top touched top-level directories for 1..16 local
+    ``git:<12-hex>`` IDs, disclosing raw Git author emails only when ``include_identities=1``.
+    Unknown contributor IDs short-circuit to HTTP 404 ``contributor_not_found`` with zero
+    Git spawns.
+    """
+    parsed = _parse_contributor_detail_params(request)
+    if isinstance(parsed, JSONResponse):
+        return parsed
+    canonical_ids, scope, commits_limit, include_identities, sync = parsed
+
+    location = session_git_location()
+    resolved = await _resolve_pulse_context(location)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    context, state, served_ref = resolved
+
+    try:
+        is_unborn = await _use_unborn_shortcut(location, context, scope, state)
+    except GitError as exc:
+        log.warning("git contributor unborn scope resolution failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+    if is_unborn:
+        return JSONResponse(
+            {"error": "unknown contributor", "code": "contributor_not_found"},
+            status_code=404,
+        )
+
+    service = current_pulse_service()
+
+    def _memo_key(other_gen: str) -> tuple[str, ...] | None:
+        if state is None:
+            return None
+        return (
+            "contributor",
+            location.identity,
+            scope.value,
+            ",".join(canonical_ids),
+            str(commits_limit),
+            "1" if include_identities else "0",
+            served_ref or "",
+            other_gen,
+            state,
+        )
+
+    probe_other_gen = service.cross_scope_generation(location.identity, scope, state)
+    kept = kept_answer(request, _memo_key(probe_other_gen))
+    if kept is not None:
+        return kept
+
+    try:
+        result = await service.get_contributor_detail(
+            location=location,
+            context=context,
+            contributor_ids=canonical_ids,
+            scope=scope,
+            commits_limit=commits_limit,
+            include_identities=include_identities,
+            sync=sync,
+            state=state,
+            served_ref=served_ref,
+        )
+    except GitError as exc:
+        log.warning("git contributor detail failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+
+    if result is None:
+        return JSONResponse(
+            {"error": "unknown contributor", "code": "contributor_not_found"},
+            status_code=404,
+        )
+
+    payload, used_other_gen = result
+    body = payload.model_dump(mode="json")
+    transient_areas_failure = payload.areas_unavailable_reason in ("too_costly", "git_failed")
+    final_key = _memo_key(used_other_gen)
+    if (
+        payload.progress.state is PulseProgressState.ready
+        and not transient_areas_failure
+        and final_key is not None
+        and await ref_state(location) == state
+    ):
+        return keep_answer(request, final_key, body)
+    return JSONResponse(body)
+
+
 async def prepare_initial_history() -> None:
     """Start the default Commits page on a serving process's opening subject."""
 
@@ -336,6 +1136,190 @@ async def prepare_initial_history() -> None:
                     warm_tasks.append(_warm_refs(location, context.head["ref"], state))
                     warm_tasks.append(_warm_summary(location, state))
                 await asyncio.gather(*warm_tasks, return_exceptions=True)
+
+
+async def prepare_initial_pulse(app: Any = None) -> None:
+    """Pre-warm repository Pulse index, 30d churn, refs, and #1 contributor on server startup.
+
+    Strictly gated on checkout roots (or pinned mirrors), mirroring
+    :func:`prepare_initial_history`: plain folders, subdirectories of checkouts, and
+    one-shot CLI invocations never run this task or touch any repository cache.
+    """
+
+    try:
+        location = session_git_location()
+    except UnsupportedSourceCapabilityError:
+        return
+    if location.cwd is not None and not await asyncio.to_thread(is_checkout_root, location.cwd):
+        return
+
+    with event_log.span("job", "git.pulse_prepare", announce=True) as span:
+        resolved = await _resolve_pulse_context(location)
+        if isinstance(resolved, JSONResponse):
+            span.set(prepared=False, reason="not_repo")
+            return
+        context, state, served_ref = resolved
+        if state is None or context.head.get("unborn"):
+            span.set(prepared=False, reason="no_history")
+            return
+        try:
+            if await _use_unborn_shortcut(location, context, PulseScope.default, state):
+                span.set(prepared=False, reason="unborn")
+                return
+        except GitError as exc:
+            span.note_failure(type(exc).__name__)
+            return
+
+        service = current_pulse_service()
+
+        # Step 1: Warm default-scope all-time Pulse index + Overview route memo.
+        try:
+            now_all = int(time.time())
+            all_payload = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=now_all,
+                state=state,
+                served_ref=served_ref,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("startup pulse index warm failed: %s", type(exc).__name__)
+            span.note_failure(type(exc).__name__)
+            return
+
+        if all_payload.progress.state is not PulseProgressState.ready:
+            span.set(prepared=False, reason="index_not_ready")
+            return
+
+        if await ref_state(location) == state:
+            all_key = (
+                "pulse",
+                location.identity,
+                PulseScope.default.value,
+                PulseWindow.all.value,
+                "0",
+                served_ref or "",
+                "all",
+                state,
+            )
+            GIT_ANSWERS.put(all_key, bytes(JSONResponse(all_payload.model_dump(mode="json")).body))
+
+        # Step 2: Pre-warm 30d net churn into PulseIndexService._churn_cache + route memo.
+        churn_warmed = False
+        try:
+            now_30d = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+            churn_payload = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.d30,
+                include_churn=True,
+                sync=True,
+                now=now_30d,
+                state=state,
+                served_ref=served_ref,
+            )
+            transient_churn = churn_payload.churn.reason in (
+                PulseChurnReason.too_costly,
+                PulseChurnReason.git_failed,
+            )
+            if (
+                churn_payload.progress.state is PulseProgressState.ready
+                and not transient_churn
+                and await ref_state(location) == state
+            ):
+                churn_key = (
+                    "pulse",
+                    location.identity,
+                    PulseScope.default.value,
+                    PulseWindow.d30.value,
+                    "1",
+                    served_ref or "",
+                    f"min:{now_30d // 60}",
+                    state,
+                )
+                GIT_ANSWERS.put(
+                    churn_key,
+                    bytes(JSONResponse(churn_payload.model_dump(mode="json")).body),
+                )
+                churn_warmed = True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("startup 30d churn warm failed: %s", type(exc).__name__)
+
+        # Step 3a: Warm /api/source/refs (branch and tag memos) when serving an app.
+        refs_warmed = 0
+        if app is not None:
+            try:
+                from metabrowser.source_routes import warm_source_refs
+
+                refs_warmed = await warm_source_refs(app, ("branch", "tag"))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("startup source refs warm failed: %s", type(exc).__name__)
+
+        # Step 3b: Warm the #1 contributor's detail memo (recent commits + top areas).
+        contributor_warmed = False
+        if all_payload.top_contributors:
+            top_id = all_payload.top_contributors[0].id
+            try:
+                detail_result = await service.get_contributor_detail(
+                    location=location,
+                    context=context,
+                    contributor_ids=(top_id,),
+                    scope=PulseScope.default,
+                    commits_limit=CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT,
+                    include_identities=False,
+                    sync=True,
+                    state=state,
+                    served_ref=served_ref,
+                )
+                if detail_result is not None:
+                    detail_payload, used_other_gen = detail_result
+                    transient_areas = detail_payload.areas_unavailable_reason in (
+                        "too_costly",
+                        "git_failed",
+                    )
+                    if (
+                        detail_payload.progress.state is PulseProgressState.ready
+                        and not transient_areas
+                        and await ref_state(location) == state
+                    ):
+                        detail_key = (
+                            "contributor",
+                            location.identity,
+                            PulseScope.default.value,
+                            top_id,
+                            str(CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT),
+                            "0",
+                            served_ref or "",
+                            used_other_gen,
+                            state,
+                        )
+                        GIT_ANSWERS.put(
+                            detail_key,
+                            bytes(JSONResponse(detail_payload.model_dump(mode="json")).body),
+                        )
+                        contributor_warmed = True
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("startup top contributor warm failed: %s", type(exc).__name__)
+
+        span.set(
+            prepared=True,
+            churn_warmed=churn_warmed,
+            refs_warmed=refs_warmed,
+            contributor_warmed=contributor_warmed,
+        )
 
 
 async def api_git_log(request: Request) -> Response:
@@ -567,13 +1551,18 @@ async def api_git_commit_size(request: Request) -> JSONResponse:
     return JSONResponse({"is_repo": True, "size": dict(size)})
 
 
+def _clamped_int_param(raw: str, *, default: int, maximum: int) -> int:
+    """Parse and clamp a positive integer query parameter."""
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(1, min(value, maximum))
+
+
 def _clamped_limit(raw: str) -> int:
     """Parse and clamp a ``limit`` query parameter."""
-    try:
-        limit = int(raw)
-    except ValueError:
-        return GIT_LOG_DEFAULT_LIMIT
-    return max(1, min(limit, GIT_LOG_MAX_LIMIT))
+    return _clamped_int_param(raw, default=GIT_LOG_DEFAULT_LIMIT, maximum=GIT_LOG_MAX_LIMIT)
 
 
 # Composed into ``metabrowser.server.ROUTES``. Kept as a list here so the
@@ -583,6 +1572,10 @@ GIT_ROUTES: list[Route] = [
     Route("/api/git/repo", api_git_repo),
     Route("/api/git/refs", api_git_refs),
     Route("/api/git/summary", api_git_summary),
+    Route("/api/git/pulse", api_git_pulse),
+    Route("/api/git/pulse/commits", api_git_pulse_commits),
+    Route("/api/git/contributors", api_git_contributors),
+    Route("/api/git/contributor", api_git_contributor),
     Route("/api/git/log", api_git_log),
     Route("/api/git/commit/{revision}", api_git_commit),
     Route("/api/git/commit-markdown/{revision}", api_git_commit_markdown),
@@ -597,8 +1590,13 @@ __all__ = [
     "api_git_commit",
     "api_git_commit_markdown",
     "api_git_commit_size",
+    "api_git_contributor",
+    "api_git_contributors",
     "api_git_log",
+    "api_git_pulse",
+    "api_git_pulse_commits",
     "api_git_refs",
     "api_git_repo",
+    "api_git_summary",
     "session_git_location",
 ]

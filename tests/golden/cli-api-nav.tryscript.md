@@ -32,7 +32,7 @@ truncated case by lowering the budget.
 ## Test: a folder rollup
 
 ```console
-$ metab navroot --api '/api/rollup?path=.&depth=1'
+$ metab api '/api/rollup?path=.&depth=1' -C navroot
 api: /api/rollup?path=.&depth=1
 status: 200
 {
@@ -286,7 +286,7 @@ status: 200
 ## Test: a rollup with no children
 
 ```console
-$ metab navroot --api '/api/rollup?path=docs&depth=0'
+$ metab api '/api/rollup?path=docs&depth=0' -C navroot
 api: /api/rollup?path=docs&depth=0
 status: 200
 {
@@ -456,7 +456,7 @@ status: 200
 ## Test: the complete recency model is nonempty
 
 ```console
-$ metab navroot --api '/api/recent?window=all'
+$ metab api '/api/recent?window=all' -C navroot
 api: /api/recent?window=all
 status: 200
 {
@@ -501,7 +501,7 @@ status: 200
 ## Test: Recent applies the full filter before clustering and capping
 
 ```console
-$ metab navroot --api '/api/recent?window=all&types=.md&min_size=7&include_ignored=0'
+$ metab api '/api/recent?window=all&types=.md&min_size=7&include_ignored=0' -C navroot
 api: /api/recent?window=all&types=.md&min_size=7&include_ignored=0
 status: 200
 {
@@ -538,7 +538,7 @@ status: 200
 ## Test: a recency window that excludes the fixture’s pinned mtimes
 
 ```console
-$ metab navroot --api '/api/recent?window=live'
+$ metab api '/api/recent?window=live' -C navroot
 api: /api/recent?window=live
 status: 200
 {
@@ -568,7 +568,7 @@ polls and asserts the file is marked active, and
 through this route’s handler.
 
 ```console
-$ metab navroot --api /api/activity
+$ metab api /api/activity -C navroot
 api: /api/activity
 status: 200
 {

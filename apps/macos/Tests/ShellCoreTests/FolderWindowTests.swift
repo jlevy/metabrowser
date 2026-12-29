@@ -44,9 +44,15 @@ import WebKit
 
         /// The open session of `root`, or a new one, as `AppDelegate.session(for:)` makes it.
         func session(_ root: URL) -> FolderSession {
-            let key = SessionRoot.folder(root).key
+            session(.folder(root))
+        }
+
+        func session(_ root: SessionRoot, cloning: Bool = false, restoredCached: Bool = false) -> FolderSession {
+            let key = root.key
             if let open = sessions[key] { return open }
-            let session = FolderSession(root: .folder(root), setup: FolderWindowTests.setup, gate: gate, accepted: { nil })
+            let session = FolderSession(
+                root: root, lane: root.lane(cloning: cloning), restoredCached: restoredCached,
+                setup: FolderWindowTests.setup, gate: gate, accepted: { nil })
             session.onPlaceWindow = { [unowned self] in windows.place($0) }
             session.onAllPagesClosed = { [unowned self] closed in
                 sessions[closed.path] = nil
@@ -172,6 +178,40 @@ import WebKit
         #expect(title.frame.width > 0 && title.frame.maxX < mark.frame.minX)
     }
 
+    @Test func theNavigationTitleBarFitsBesideTheMarkInAnUntitledHostAndRespectsHostFocus() async throws {
+        await runAppKitEventLoop()
+        let companion = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 60),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        companion.isReleasedWhenClosed = false
+        defer { companion.close() }
+        let chrome = try #require(companion.contentView)
+        let mark = TitleBarMarkController().view
+        mark.setFrameOrigin(NSPoint(x: chrome.bounds.maxX - mark.frame.width, y: 0))
+        chrome.addSubview(mark)
+
+        let navigation = NavigationTitleBar(trailingView: mark)
+        let folder = URL(filePath: "/" + String(repeating: "long-folder-name-", count: 10))
+        navigation.chooser.show(WindowTitle(FolderIdentity.localFolder(folder)), representing: folder)
+        chrome.addSubview(navigation)
+        navigation.refit()
+
+        #expect(navigation.frame.width > 0 && navigation.frame.maxX < mark.frame.minX)
+
+        // In fullscreen, Find focuses an NSSearchField inside the folder window while
+        // NavigationTitleBar lives in AppKit's companion window (`companion.firstResponder === companion`).
+        let folderWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        folderWindow.isReleasedWhenClosed = false
+        defer { folderWindow.close() }
+        let search = NSSearchField(frame: NSRect(x: 10, y: 10, width: 200, height: 24))
+        folderWindow.contentView?.addSubview(search)
+        folderWindow.orderFront(nil)
+        #expect(folderWindow.makeFirstResponder(search))
+        #expect(!navigation.ownsFocus(in: folderWindow))
+    }
+
     /// No window is in a tab group with another, and each refuses to join one.
     private func expectAlone(_ windows: [NSWindow], sourceLocation: SourceLocation = #_sourceLocation) {
         for window in windows {
@@ -192,6 +232,203 @@ import WebKit
         NSWindow.allowsAutomaticWindowTabbing = true
         BrowserWindowController.refuseTabs()
         #expect(!NSWindow.allowsAutomaticWindowTabbing)
+    }
+
+    @Test func titleBarControlsShareTheVisibleTitleBarCenterAtBothWidths() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("title-bar-layout"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        let navigation = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+        let mark = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first
+        ).view
+        let address = navigation.openInBrowser.addressLabel
+        #expect(!address.isEditable && !address.isSelectable)
+        #expect(address.font?.pointSize == 13)
+        #expect(navigation.openInBrowser.target === controller.page)
+        #expect(navigation.openInBrowser.action == #selector(FolderPage.openInDefaultBrowser(_:)))
+        let path = "/tree/branch/main/notes/title-bar.txt"
+        let url = try #require(URL(string: "http://127.0.0.1:8457" + path))
+        navigation.update(FolderNavigationState(url: url, back: true, forward: true))
+        #expect(navigation.copy.isEnabled && navigation.openInBrowser.isEnabled)
+
+        for width in [window.minSize.width, 1_000] {
+            var frame = window.frame
+            frame.size.width = width
+            window.setFrame(frame, display: false)
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            navigation.refit()
+            navigation.layoutSubtreeIfNeeded()
+
+            let center = (window.frame.height + window.contentLayoutRect.maxY) / 2
+            let tolerance = 1 / window.backingScaleFactor
+            for view in [navigation.chooser, navigation.back, navigation.forward, navigation.copy,
+                         navigation.openInBrowser, address, navigation.openInBrowser.arrowView, mark] {
+                #expect(abs(view.convert(view.bounds, to: nil).midY - center) <= tolerance)
+            }
+            let arrowSpacing = max(navigation.back.frame.minX, navigation.forward.frame.minX)
+                - min(navigation.back.frame.maxX, navigation.forward.frame.maxX)
+            #expect(arrowSpacing == 5)
+            let pairSpacing = max(navigation.copy.frame.minX, navigation.openInBrowser.frame.minX)
+                - min(navigation.copy.frame.maxX, navigation.openInBrowser.frame.maxX)
+            #expect(pairSpacing >= 0 && pairSpacing <= 1)
+            #expect(address.frame.width >= 65)
+            let urlArrowGap = navigation.openInBrowser.arrowView.frame.minX - address.frame.maxX
+            #expect(urlArrowGap >= 0 && urlArrowGap <= 1)
+            #expect(navigation.openInBrowser.frame.width <= NavigationTitleBar.maxURLButtonWidth)
+            let compact = width == window.minSize.width
+            #expect(address.stringValue == (compact ? path : url.absoluteString))
+            #expect(navigation.openInBrowser.accessibilityHelp() == url.absoluteString)
+            if !compact {
+                #expect(abs(navigation.openInBrowser.frame.maxX - navigation.bounds.maxX) <= tolerance)
+                #expect(navigation.copy.frame.minX > navigation.forward.frame.maxX + 20)
+                let dragPoint = NSPoint(
+                    x: (navigation.forward.frame.maxX + navigation.copy.frame.minX) / 2,
+                    y: navigation.bounds.midY)
+                #expect(navigation.hitTest(navigation.convert(dragPoint, to: navigation.superview)) == nil)
+            }
+        }
+        navigation.update(FolderNavigationState(url: nil, back: false, forward: false))
+        #expect(!navigation.copy.isEnabled && !navigation.openInBrowser.isEnabled)
+        await harness.closeAll()
+    }
+
+    /// mb-3v6v: `NavigationTitleBar` previously stretched `TitleBarTitleView` across the
+    /// entire reserved chooser slot (`mouseDownCanMoveWindow == false`), making empty space
+    /// between a short repository name and the Back arrow non-draggable. Sizing the chooser
+    /// tightly to its visible title + chevron keeps that gap natively draggable while Back
+    /// and Forward remain stationary across repository name lengths and long names truncate
+    /// with a tail ellipsis.
+    @Test func titleBarSpaceRightOfChooserIsDraggableAndArrowsStayStationaryAcrossRepoLengths() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("fdu"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        var frame = window.frame
+        frame.size.width = 1_000
+        window.setFrame(frame, display: false)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+
+        let titleAccessory = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first)
+        let navigation = titleAccessory.navigation
+
+        func nonDraggableSubviewsCovering(_ localPoint: NSPoint) -> [NSView] {
+            navigation.subviews.filter { view in
+                !view.isHidden && !view.mouseDownCanMoveWindow && view.frame.contains(localPoint)
+            }
+        }
+
+        func showRepo(_ name: String) {
+            let identity = FolderIdentity(
+                shortName: name, fullName: "~/wrk/\(name)", kind: .git, kindLabel: "Local Git checkout",
+                title: "\(name) • Metabrowser")
+            titleAccessory.show(WindowTitle(identity), representing: nil)
+            navigation.layoutSubtreeIfNeeded()
+        }
+
+        showRepo("fdu")
+        let shortBack = navigation.back.frame
+        let shortForward = navigation.forward.frame
+        let shortChooser = navigation.chooser.frame
+        #expect(shortChooser.maxX < shortBack.minX - 20, "short chooser must leave draggable title-bar gap before Back")
+        let gapPoint = NSPoint(x: (shortChooser.maxX + shortBack.minX) / 2, y: navigation.bounds.midY)
+        #expect(nonDraggableSubviewsCovering(gapPoint).isEmpty, "space right of chooser must not lie inside a non-draggable view")
+        #expect(navigation.hitTest(navigation.convert(gapPoint, to: navigation.superview)) == nil)
+
+        showRepo("metabrowser")
+        #expect(navigation.back.frame == shortBack, "Back arrow must stay stationary as repo name length changes")
+        #expect(navigation.forward.frame == shortForward, "Forward arrow must stay stationary as repo name length changes")
+        #expect(navigation.chooser.frame.width > shortChooser.width)
+        #expect(navigation.chooser.frame.maxX < shortBack.minX - 10)
+        let mediumGapPoint = NSPoint(x: (navigation.chooser.frame.maxX + shortBack.minX) / 2, y: navigation.bounds.midY)
+        #expect(nonDraggableSubviewsCovering(mediumGapPoint).isEmpty)
+        #expect(navigation.hitTest(navigation.convert(mediumGapPoint, to: navigation.superview)) == nil)
+
+        let extraLong = "extraordinarily-long-repository-name-that-must-truncate-with-ellipsis"
+        showRepo(extraLong)
+        #expect(navigation.back.frame == shortBack, "Back arrow must stay stationary for extra-long repo names")
+        #expect(navigation.forward.frame == shortForward, "Forward arrow must stay stationary for extra-long repo names")
+        #expect(navigation.chooser.frame.width <= NavigationTitleBar.maxChooserSlotWidth)
+        #expect(navigation.chooser.frame.maxX < navigation.back.frame.minX)
+        let label = try #require(navigation.chooser.subviews.compactMap { $0 as? NSTextField }.first)
+        #expect(label.lineBreakMode == .byTruncatingTail)
+        #expect(label.frame.width < label.intrinsicContentSize.width, "extra-long repo name must truncate with an ellipsis")
+
+        // Also check at minimum window width (where the linear chooser slot formula is non-cap).
+        frame.size.width = window.minSize.width
+        window.setFrame(frame, display: false)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        navigation.refit()
+        navigation.layoutSubtreeIfNeeded()
+        let narrowBack = navigation.back.frame
+        #expect(navigation.chooser.frame.maxX < narrowBack.minX)
+        showRepo("fdu")
+        #expect(navigation.back.frame == narrowBack)
+        #expect(navigation.chooser.frame.maxX < narrowBack.minX - 20)
+        let narrowGap = NSPoint(x: (navigation.chooser.frame.maxX + narrowBack.minX) / 2, y: navigation.bounds.midY)
+        #expect(nonDraggableSubviewsCovering(narrowGap).isEmpty)
+
+        await harness.closeAll()
+    }
+
+    @Test func nativeTitleBarTracksTheCommittedPagesFontPreference() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let server = try LocalHTTPServer(body: Data("<h1>Fonts</h1>".utf8), contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("title-bar-font"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        let bar = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+
+        let page = controller.page
+        page.attach(ServerEndpoint(origin: origin, entryURL: origin), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) { page.navigationState.url != nil })
+        #expect(!bar.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "system"
+            })
+            true
+            """)
+        try #require(await eventually(within: .seconds(5)) { bar.usesSystemFont })
+        #expect(bar.chooser.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href + "stale", font: "clean"
+            })
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "unrecognized"
+            })
+            true
+            """)
+        #expect(bar.usesSystemFont)
+
+        _ = try await page.webView.evaluateJavaScript("""
+            window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                kind: "interface-font", url: location.href, font: "clean"
+            })
+            true
+            """)
+        #expect(await eventually(within: .seconds(5)) { !bar.usesSystemFont })
+        #expect(!bar.chooser.usesSystemFont)
+        await harness.closeAll()
     }
 
     /// Two folders open as two windows, and Merge All Windows and Show Tab Bar leave each
@@ -217,6 +454,87 @@ import WebKit
         expectAlone([first, second])
         #expect(first.isVisible && second.isVisible)
         await harness.closeAll()
+    }
+
+    @Test func nativeHistoryKeepsDuplicateAddressesSeparateAndResetsOnNewOrigin() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let html = Data("<h1>Navigation test</h1>".utf8)
+        let before = try LocalHTTPServer(body: html, contentType: "text/html; charset=utf-8")
+        let after = try LocalHTTPServer(body: html, contentType: "text/html; charset=utf-8")
+        let originalOrigin = before.start()
+        let newOrigin = after.start()
+        defer { before.stop(); after.stop() }
+
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("native-navigation"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        window.orderFront(nil)
+        let page = controller.page
+        let route = "/view/a%20b.md?tab=checks#L13"
+        let originalAddress = try #require(URL(string: route, relativeTo: originalOrigin)?.absoluteURL)
+        page.attach(ServerEndpoint(origin: originalOrigin, entryURL: originalAddress), authorization: .none)
+        #expect(await eventually(within: .seconds(5)) { page.navigationState.url == originalAddress })
+        #expect(!page.navigationState.back)
+        let oldView = page.webView
+        _ = try await oldView.evaluateJavaScript("""
+            history.replaceState({ visit: 1 }, "", location.href);
+            history.pushState({ visit: 2 }, "", location.href);
+            history.pushState({ visit: 3 }, "", location.href);
+            0;
+            """)
+        #expect(await eventually(within: .seconds(5)) { page.historyItems(.back).count == 2 })
+        let items = page.historyItems(.back)
+        let nearest = try #require(items.first)
+        let oldest = try #require(items.last)
+        #expect(nearest !== oldest)
+        #expect(nearest.url == originalAddress)
+        #expect(oldest.url == originalAddress)
+        #expect(page.navigationState.back)
+        let originalItem = try #require(oldView.backForwardList.currentItem)
+        window.orderOut(nil)
+        #expect(!page.historyAvailable)
+        page.traverseHistory(to: oldest, direction: .back, from: originalItem, in: oldView)
+        window.orderFront(nil)
+        let unchanged = try await oldView.evaluateJavaScript("history.state.visit")
+        #expect(unchanged as? Int == 3)
+        #expect(oldView.backForwardList.currentItem === originalItem)
+
+        // AppKit may never grant this test process a key window. Verify the same
+        // guarded selection the action uses, then exercise its exact WebKit jump.
+        #expect(page.historyTarget(oldest, direction: .back, from: nearest, in: oldView) == nil)
+        #expect(page.historyTarget(oldest, direction: .forward, from: originalItem, in: oldView) == nil)
+
+        let target = try #require(page.historyTarget(oldest, direction: .back, from: originalItem, in: oldView))
+        #expect(target === oldest)
+        oldView.go(to: target)
+        #expect(await eventually(within: .seconds(5)) { oldView.backForwardList.currentItem === oldest })
+        let restored = try await oldView.evaluateJavaScript("history.state.visit")
+        #expect(restored as? Int == 1)
+        #expect(page.historyItems(.forward).count == 2)
+
+        page.showStarting()
+        #expect(page.navigationState.url == nil)
+        let newAddress = try #require(URL(string: route, relativeTo: newOrigin)?.absoluteURL)
+        page.attach(ServerEndpoint(origin: newOrigin, entryURL: newOrigin), authorization: .none)
+        #expect(await eventually(within: .seconds(5)) { page.navigationState.url == newAddress })
+        #expect(page.webView !== oldView)
+        #expect(!page.navigationState.back)
+        #expect(!page.navigationState.forward)
+
+        // A submitted load has a provisional URL while Back still belongs to the committed page.
+        let view = page.webView
+        let committed = try #require(view.backForwardList.currentItem)
+        _ = try await view.evaluateJavaScript("history.pushState({}, '', location.href); 0;")
+        #expect(await eventually(within: .seconds(5)) { page.historyItems(.back).first === committed })
+        let pending = try #require(URL(string: "/view/pending.md", relativeTo: newOrigin)?.absoluteURL)
+        view.load(URLRequest(url: pending))
+        #expect(view.url == pending)
+        #expect(page.navigationState.url == nil)
+        #expect(page.navigationState.back)
+        #expect(page.historyItems(.back).first === committed)
     }
 
     /// A Command-click on a link to the folder's server, and `target=_blank`, open another
@@ -295,5 +613,141 @@ import WebKit
         let written = try String(contentsOf: harness.store.url, encoding: .utf8)
         #expect(written.contains(#""tabs""#), "the file keeps the key an earlier build reads")
         await harness.closeAll()
+    }
+
+    /// Cached repository mirror windows restore asynchronously after one batch cache lookup,
+    /// while evicted mirrors are skipped cleanly and unready cold clones are never persisted.
+    @Test func cachedMirrorRestoreBatchesCacheLookupAndSkipsEvictedMirrors() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let localURL = try harness.folder("local")
+        let cachedRepo = URL(string: "https://github.com/octo/cached")!
+        let evictedRepo = URL(string: "https://github.com/octo/evicted")!
+        let prPage = try #require(PageAddress(reference: "/pull/19?tab=files"))
+        let saved = SavedSession(windows: [
+            SavedWindow(pages: [SavedPage(root: cachedRepo.absoluteString, page: prPage)], selected: 0, frame: nil),
+            SavedWindow(pages: [SavedPage(root: evictedRepo.absoluteString, page: nil)], selected: 0, frame: nil),
+            SavedWindow(pages: [SavedPage(root: SessionRoot.folder(localURL).key, page: nil)], selected: 0, frame: nil),
+        ])
+        try harness.store.save(saved)
+
+        let lookupCalls = Recorder<[URL]>()
+        let completed = Recorder<Bool>()
+        harness.windows.restore(
+            using: { root in
+                harness.session(root, cloning: false, restoredCached: !root.isLocal)
+            },
+            lookUpRepositories: { urls in
+                lookupCalls.append(urls)
+                return [cachedRepo]
+            },
+            onComplete: {
+                completed.append(true)
+            })
+
+        #expect(await eventually { completed.count == 1 })
+        #expect(lookupCalls.all == [[cachedRepo, evictedRepo]], "exactly one batch cache check")
+        #expect(!harness.windows.isRestoring)
+        let cachedSession = try #require(harness.sessions[cachedRepo.absoluteString])
+        #expect(cachedSession.windows.count == 1)
+        #expect(cachedSession.pages.first?.currentPage == prPage)
+        #expect(harness.sessions[evictedRepo.absoluteString] == nil)
+        #expect(harness.sessions[SessionRoot.folder(localURL).key] != nil)
+
+        // An unready cold clone must not be persisted in session.json, while the cached
+        // mirror and local folder are persisted with their current pages.
+        let unreadyClone = harness.session(
+            .repository(URL(string: "https://github.com/octo/cloning")!), cloning: true, restoredCached: false)
+        harness.windows.place(unreadyClone.makeWindow())
+        let snapshot = harness.windows.snapshot()
+        let savedRoots = Set(snapshot.windows.flatMap { $0.pages.map(\.root) })
+        #expect(savedRoots == [cachedRepo.absoluteString, SessionRoot.folder(localURL).key])
+        let savedMirrorPage = snapshot.windows.flatMap(\.pages).first { $0.root == cachedRepo.absoluteString }
+        #expect(savedMirrorPage?.page == prPage)
+        await harness.closeAll()
+    }
+
+    /// Opening a folder (e.g. via `open -a`) while async launch restore awaits its batch
+    /// cache lookup neither duplicates that root's window nor raises restored windows in
+    /// front of the user's opened window.
+    @Test func asyncRestoreSkipsAlreadyOpenedRootAndOrdersRestoredWindowsBehindIt() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let localURL = try harness.folder("opened-during-restore")
+        let cachedRepo = URL(string: "https://github.com/octo/cached-during-restore")!
+        let saved = SavedSession(windows: [
+            SavedWindow(pages: [SavedPage(root: cachedRepo.absoluteString, page: nil)], selected: 0, frame: nil),
+            SavedWindow(pages: [SavedPage(root: SessionRoot.folder(localURL).key, page: nil)], selected: 0, frame: nil),
+        ])
+        try harness.store.save(saved)
+
+        let lookupStarted = Recorder<Bool>()
+        let completed = Recorder<Bool>()
+        var releaseLookup: CheckedContinuation<Set<URL>, Never>?
+        harness.windows.restore(
+            using: { root in
+                harness.session(root, cloning: false, restoredCached: !root.isLocal)
+            },
+            lookUpRepositories: { _ in
+                lookupStarted.append(true)
+                return await withCheckedContinuation { continuation in
+                    releaseLookup = continuation
+                }
+            },
+            onComplete: {
+                completed.append(true)
+            })
+
+        #expect(await eventually { lookupStarted.count == 1 && releaseLookup != nil })
+        #expect(harness.windows.isRestoring)
+
+        // User opens `localURL` before the async cache lookup finishes.
+        let openedSession = harness.session(localURL)
+        let openedController = openedSession.makeWindow()
+        harness.windows.place(openedController)
+        let openedWindow = try #require(openedController.window)
+        #expect(openedSession.windows.count == 1)
+
+        // Complete the async restore.
+        releaseLookup?.resume(returning: [cachedRepo])
+        #expect(await eventually { completed.count == 1 })
+        #expect(!harness.windows.isRestoring)
+
+        #expect(openedSession.windows.count == 1, "restore must not create a duplicate window for an already-opened root")
+        let restoredSession = try #require(harness.sessions[cachedRepo.absoluteString])
+        #expect(restoredSession.windows.count == 1)
+        let restoredWindow = try #require(restoredSession.windows.first?.window)
+        #expect(restoredWindow.isVisible)
+        let ordered = NSApp.orderedWindows
+        if let openedIndex = ordered.firstIndex(where: { $0 === openedWindow }),
+           let restoredIndex = ordered.firstIndex(where: { $0 === restoredWindow })
+        {
+            #expect(openedIndex < restoredIndex, "restored windows must stay behind the already-opened window")
+        }
+        await harness.closeAll()
+    }
+
+    @Test func systemReachabilityFeedsTransitionsAndDebouncedRecheck() async {
+        let transitions = Recorder<ConnectivityTransition>()
+        let rechecks = Recorder<Bool>()
+        let monitor = SystemReachability(
+            initial: NetworkSnapshot(isSatisfied: false, isConstrained: false, isExpensive: false, interfaceSignature: ""),
+            recheckDelay: .zero,
+            onTransition: { transitions.append($0) },
+            onRecheckFailures: { rechecks.append(true) })
+
+        monitor.handlePathUpdate(
+            NetworkSnapshot(isSatisfied: true, isConstrained: false, isExpensive: false, interfaceSignature: "wifi:en0"))
+        #expect(transitions.count == 1)
+        #expect(transitions.all.first?.payload.hint == .online)
+        #expect(transitions.all.first?.shouldRecheckFailures == true)
+        #expect(await eventually { rechecks.count == 1 })
+
+        monitor.handleWake()
+        #expect(transitions.count == 2)
+        #expect(transitions.all.last?.payload.reason == "wake")
+        #expect(await eventually { rechecks.count == 2 })
+
+        monitor.stop()
     }
 }

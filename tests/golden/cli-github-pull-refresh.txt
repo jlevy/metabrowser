@@ -1,5 +1,5 @@
 ## <RECORD n> is the record of pull request n, equal to the last one printed in full above; a record that differs is printed in full. <STATUS n>, <READINESS head>, and <CHECKS n> are its status, verdict, and checks, the same way.
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -17,7 +17,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": true,
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -33,7 +33,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 7,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -65,6 +65,27 @@ status: 200
       ],
       "author": "forker",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "forker",
+          "avatar_url": null,
+          "is_bot": false
+        },
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -86,8 +107,12 @@ status: 200
         "id": 3341937855,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Thanks. CI is green; one question inline.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:34:17Z",
         "updated_at": "2026-09-16T17:35:33Z"
       }
@@ -98,8 +123,11 @@ status: 200
         "state": "COMMENTED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T12:32:50Z",
         "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
       },
@@ -108,8 +136,11 @@ status: 200
         "state": "APPROVED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Looks right.",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T17:36:02Z",
         "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
       }
@@ -131,8 +162,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Why does this line change?",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T12:32:50Z",
         "updated_at": "2026-09-16T12:32:50Z"
       },
@@ -152,8 +187,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "It no longer does; the second line is new.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:30:11Z",
         "updated_at": "2026-09-16T17:30:11Z"
       }
@@ -295,7 +334,7 @@ status: 200
 --- stderr ---
 cloning https://github.com/octo/demo into <HOME>
 cloned https://github.com/octo/demo in 0.0 s
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -308,14 +347,14 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -328,7 +367,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7 --api /api/plugin/github/pull-refresh --data reader.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo/pull/7 --data reader.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -348,7 +387,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": true,
-    "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+    "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -395,7 +434,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": true,
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -426,7 +465,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -437,11 +476,12 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7/commits/f7c5a99 --show src/app.txt
+# metab show src/app.txt -C https://github.com/octo/demo/pull/7/commits/f7c5a99
 exit: 0
 --- stdout ---
 show: src/app.txt
 route: /view/g1-c3Jj/g1-YXBwLnR4dA
+object: file g1-c3Jj/g1-YXBwLnR4dA
 kind: text
 views: source (default)
 model: text envelope; size=10 content_bytes=10 content_truncated=False
@@ -451,14 +491,14 @@ pin: f7c5a9918657080d6aeb455902615b6e17df760a (commit)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
 ## GitHub refuses the status query alone: the record is read and published as ever, the status an earlier read kept is still answered, and status_unavailable says why. The Checks tab's model line prints the verdict and each requirement.
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -471,20 +511,21 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7 --show /pull/7/checks
+# metab show /pull/7/checks -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 show: /pull/7/checks
 route: /pull/7/checks
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
-model: pull envelope; state=current pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting status_unavailable=network_error tab=checks
+model: pull envelope; state=current pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting status_unavailable=github_unavailable tab=checks
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -502,7 +543,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": true,
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -523,7 +564,7 @@ status: 200
   "status": "<STATUS 7>",
   "readiness": "<READINESS 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a>",
   "checks": "<CHECKS 7>",
-  "status_unavailable": "network_error",
+  "status_unavailable": "github_unavailable",
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": "<ELAPSED_MS>",
@@ -533,28 +574,26 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: GitHub could not be reached because api.github.com did not resolve (DNS) (network_error))
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 --- gh ---
 gh api user
-gh auth status
-gh api repos/octo/demo/pulls/7 (If-None-Match)
 ## A repository URL, and a pull request no URL named: asked for by a request that is not a reader's, nothing starts; asked for by a reader's, it is fetched.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=10'
+# metab api '/api/plugin/github/pull?number=10' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=10
@@ -592,7 +631,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data automatic.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data automatic.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -634,7 +673,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data reader.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data reader.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -689,7 +728,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+  "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -705,7 +744,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=10&left=c691256511d05858850bc7684ae062fea0d41132&right=7a7d6596e515735d244dc1d942463c95851e139c&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -731,6 +770,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -844,7 +899,7 @@ gh api repos/octo/demo/pulls/10/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=10 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data automatic.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data automatic.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -864,7 +919,7 @@ status: 200
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+    "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": false,
@@ -900,7 +955,7 @@ status: 200
 --- gh ---
 gh api repos/octo/demo/issues/10
 ## held.json names that record_revision as the record the asker holds: the answer says record_held in place of the record.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data held.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data held.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -920,7 +975,7 @@ status: 200
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+    "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": false,
@@ -955,7 +1010,7 @@ status: 200
 --- stderr ---
 --- gh ---
 gh api repos/octo/demo/issues/10
-# metab https://github.com/octo/demo --api /api/source/status
+# metab api /api/source/status -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -991,14 +1046,14 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo/pull/8 --no-serve
+# metab fetch https://github.com/octo/demo/pull/8
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -1011,14 +1066,14 @@ gh api repos/octo/demo/pulls/8/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/8/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=8 cursor=start
-# metab https://github.com/octo/demo/pull/9 --no-serve
+# metab fetch https://github.com/octo/demo/pull/9
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd (pull request 9 head)
 pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -1031,7 +1086,7 @@ gh api repos/octo/demo/pulls/9/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/9/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=9 cursor=start
-# metab https://github.com/octo/demo/pull/8 --api '/api/plugin/github/pull?number=8'
+# metab api '/api/plugin/github/pull?number=8' -C https://github.com/octo/demo/pull/8
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=8
@@ -1049,7 +1104,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "1fefe2d79d1485b1e1199b5f8c104d9296ee0ec326352bb1bedee5139d1897e7",
+  "record_revision": "5ca4476399632085b506f1ff0af9679e8ae7453e360004547098e7bc5793080e",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1065,7 +1120,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=8&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=8ae27617c9c475851b67ee69433d008836d112ba&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 8,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1091,6 +1146,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": "2026-09-16T18:00:00Z",
@@ -1206,18 +1277,18 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub has no such pull request, or it is private and the gh account cannot read it (not_found_or_private); the pin is the default branch)
 --- stderr ---
@@ -1226,7 +1297,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 gh api user
 gh api repos/octo/demo/pulls/11
 gh auth status
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1239,7 +1310,7 @@ Error: pull request 11 of https://github.com/octo/demo: GitHub CLI is not signed
 --- gh ---
 gh api user
 gh auth status
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1252,14 +1323,14 @@ Error: pull request 11 of https://github.com/octo/demo: This GitHub CLI cannot r
 --- gh ---
 gh api user
 gh auth status
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted until 2026-09-23T16:46:00Z (rate_limited); the pin is the default branch)
 --- stderr ---
@@ -1267,14 +1338,14 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted until 2026-09-17T12:02:00Z (rate_limited); the pin is the default branch)
 --- stderr ---
@@ -1282,14 +1353,14 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted; try again in a few minutes (rate_limited); the pin is the default branch)
 --- stderr ---
@@ -1297,23 +1368,21 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub could not be reached because the connection to api.github.com timed out (network_error); the pin is the default branch)
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 --- gh ---
 gh api user
-gh auth status
-gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --api '/api/plugin/github/pull?number=11'
+# metab api '/api/plugin/github/pull?number=11' -C https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=11
@@ -1355,21 +1424,21 @@ status: 200
   "status_unavailable": null
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted; try again in a few minutes (rate_limited); the pin is the default branch)
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/11
 ## Git's fetch of refs/pull/7/head is answered here with the text Git printed for a repository GitHub does not show.
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: the origin has no such pull request, or the repository is private and could not be read (not_found_or_private))
 --- stderr ---
@@ -1381,14 +1450,14 @@ gh api repos/octo/demo/issues/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: the active gh account changed during the read, so what was read is discarded; open it again (account_changed))
 --- stderr ---
@@ -1400,14 +1469,14 @@ gh api repos/octo/demo/issues/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: its head kept moving while it was read; open it again (head_mismatch))
 --- stderr ---
@@ -1425,13 +1494,13 @@ gh api repos/octo/demo/issues/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo/pull/11 --api '/api/plugin/github/pull?number=11'
+# metab api '/api/plugin/github/pull?number=11' -C https://github.com/octo/demo/pull/11
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: pull request 11 of https://github.com/octo/demo: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. (gh_missing)
 --- gh ---
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -1449,7 +1518,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": true,
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1470,7 +1539,7 @@ status: 200
   "status": "<STATUS 7>",
   "readiness": "<READINESS 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a>",
   "checks": "<CHECKS 7>",
-  "status_unavailable": "network_error",
+  "status_unavailable": "github_unavailable",
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": "<ELAPSED_MS>",
@@ -1480,11 +1549,11 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab root --api /api/cache/source/github-com-octo-demo-9vhngza0oa1
+# metab api /api/cache/source/github-com-octo-demo-9vhngza0oa1 -C root
 exit: 0
 --- stdout ---
 api: /api/cache/source/github-com-octo-demo-9vhngza0oa1

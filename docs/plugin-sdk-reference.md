@@ -38,11 +38,11 @@ that same isolated environment with uv’s `--with` option.
 Use the plugin modes without starting a server.
 
 ```shell
-metab --plugins                   # plugins accepted by discovery and any refusals
-metab --plugin agents             # resolved manifest for Agent Session Browser
-metab --doctor                    # check plugins and the rest of the setup
-metab --plugins --json            # inventory and discovery errors for scripts
-metab --doctor --plugins-dir ./examples
+metab plugins list                 # plugins accepted by discovery and any refusals
+metab plugins show agents          # resolved manifest for Agent Session Browser
+metab doctor                       # check plugins and the rest of the setup
+metab plugins list --json          # inventory and discovery errors for scripts
+metab doctor --plugins-dir ./examples
 ```
 
 `--doctor` validates manifests, `index.js` files, installed-plugin data-hook imports,
@@ -73,7 +73,7 @@ The manifest’s `requires = ["structured"]` declares the plugin used to render 
 payloads. The Codex provider reads known tables using Python’s SQLite library.
 The `sqlite` plugin separately provides general-purpose database browsing and requires
 `table`. The bundled `fsqlite` plugin adds store-specific views and requires both
-`sqlite` and `table`. `metab --plugins` lists these edges in its `REQUIRES` column.
+`sqlite` and `table`. `metab plugins list` lists these edges in its `REQUIRES` column.
 The Mac app shows them in Settings → Plugins alongside each plugin.
 
 The [agent browsing guide](reference-plugin-agents.md#browsing-agent-history) explains
@@ -293,10 +293,10 @@ The manifest loader refuses a key that is not one ASCII letter, or that the shel
 reserves in every kind: the letters in `RESERVED_SHELL_KEYS` in
 `src/metabrowser/keymap.py`. When two views of one kind declare the same key, as two
 plugins that add views to one kind can, the first view in tab order keeps it, and
-`metab --doctor` reports both plugins.
+`metab doctor` reports both plugins.
 A view that overrides another by id takes its place in tab order.
 A key is served only when the kind’s list has two or more views: HTML served without
-active content keeps Source alone, and serves it without `S`. `metab --show PATH` prints
+active content keeps Source alone, and serves it without `S`. `metab show PATH` prints
 each view’s key.
 
 ### Python Data Hooks
@@ -705,9 +705,9 @@ An operator plugin that replaces another by name and is refused for its requirem
 does not take the name away: like a replacement whose manifest is invalid, it is
 reported and the plugin it would have replaced is kept, so a typo in one manifest cannot
 refuse the built-ins that require the plugin it shadows.
-`metab --doctor` lists each refusal as a problem, causes before the refusals that follow
-from them, and reports the graph it kept, and `metab --plugins` and `--plugin NAME` show
-each plugin’s `requires`.
+`metab doctor` lists each refusal as a problem, causes before the refusals that follow
+from them, and reports the graph it kept, and `metab plugins list` and
+`metab plugins show NAME` show each plugin’s `requires`.
 
 Declare every provider you load and load every provider you declare, except `table`,
 which a plugin with a `[[table_source]]` requires because the table plugin’s routes
@@ -733,7 +733,7 @@ out of the package, and which ones core would no longer need.
 list to its imports, and every runtime dependency to some import, and prints the
 plugin-only packages.
 Nothing checks the list for another plugin yet.
-`metab --plugins --json` and `--plugin NAME` show each plugin’s list.
+`metab plugins list --json` and `metab plugins show NAME` show each plugin’s list.
 
 ### Rendering and Formatting
 
@@ -784,13 +784,22 @@ Useful helpers include:
   Pass `position: "after"` for a trailing icon.
   Decorate after localization and sanitization;
 - `refChipHtml(name, options)` and `refChip(name, options)` for the shared Git ref chip,
-  where `name` is the copy value, `label` the display, and `kind` is `local`, `remote`,
-  or `tag`; pass `trunk` and `head` only from a Git ref’s `is_trunk` and `is_head`, and
-  never restyle the chip ([Branch Chips](design-system.md#branch-chips)). Inside a link
-  or button, use `menu: "sibling"` with `mountRefMenus(primary, host)` and call its
-  disposer on unmount.
-  Pass the full Git ref as `ref` to support browsing its source.
+  where `name` is the copy value, `label` the canonical full name, optional
+  `displayLabel` a compacted visible label (used only in space-tight surfaces such as
+  Commits navigation rows), and `kind` is `local`, `remote`, or `tag`; pass `trunk` and
+  `head` only from a Git ref’s `is_trunk` and `is_head`, and never restyle the chip
+  ([Branch Chips](design-system.md#branch-chips)). When `displayLabel` differs from
+  `label`, `data-tip-text`, `data-ref-menu`, interactive `aria-label`, and non-button
+  `.sr-only` text still carry the full `label`. Inside a link or button, use
+  `menu: "sibling"` with `mountRefMenus(primary, host)` and call its disposer on
+  unmount. Pass the full Git ref as `ref` to support browsing its source.
   Use `menu: false` for passive chips;
+- `compactRefLabel(label, options)` and `compactRefLabels(labels, options)` for
+  corpus-aware ref-chip label compaction in tight navigation rows, bounded by
+  `DEFAULT_COMPACT_REF_MAX_CHARS`, `DEFAULT_COMPACT_REF_MIN_PREFIX`, and
+  `DEFAULT_COMPACT_REF_MIN_SUFFIX` in `static/plugin-sdk-views.js`. Prefer
+  `compactRefLabels` for a set of refs so the shared 3-gram corpus index builds once and
+  collisions resolve deterministically;
 - `mergeRefs(source, target, options)` for a merge between two branches, the design
   system’s one notation ([Merge Direction](design-system.md#merge-direction));
 - `actorIdentity(name, options)` and `actorIdentityHtml(name, options)` for a person: an
@@ -803,19 +812,22 @@ Useful helpers include:
   on Block remote images loads images only from GitHub’s avatar host; any other image
   shows the glyph. `loading` is lazy unless the placement is built again on a repaint;
   `className` and `nameClass` add classes; `placeholder: false` draws no box for a
-  person with no avatar, for a dense list row.
-  `actorIdentityHtml` writes the same markup, its box holding the glyph;
-- `mountCounterpart(corner, page)` and `counterpartButton(counterpart)` for a page’s
+  person with no avatar, for a dense list row; `iconOnly: true` draws only the avatar’s
+  box (always kept even if `placeholder` is false) with no visible `.actor-name`,
+  carrying a non-empty `name` in `role="img"` and `aria-label` (never a tooltip
+  attribute). `actorIdentityHtml` writes the same markup, matching `actorIdentity` in
+  both named and icon-only modes;
+- `mountCounterpart(slot, page)` and `counterpartButton(counterpart)` for a page’s
   [View on GitHub](design-system.md#view-on-github) button.
   `mountCounterpart` asks the server for the counterpart of `page`, an address as
-  `location.pathname` spells it, once per address, and puts the button in `corner`, a
-  header’s `.view-header-end`, or leaves it empty.
+  `location.pathname` spells it, once per address, and puts the button in `slot`, the
+  `.view-header-end` directly after the page’s title, or leaves it empty.
   A page answered before is drawn at once with its last answer, which a new one replaces
   only when it differs; `prefetchCounterpart(page)` starts the request before the header
   exists, and `mountCounterpart` waits for it.
   `counterpartButton` draws one from the server’s answer, `{provider, label, url}`. Mark
-  the corner `data-counterpart` from first paint, so the header leaves it its room, and
-  never build a github.com address yourself;
+  the slot `data-counterpart` from first paint, so it holds the button’s width before
+  the answer lands, and never build a github.com address yourself;
 - `renderSourceView(container, data, options)` for the standard bounded, copyable Source
   surface, with truncation controls, the shared language mapping, a line-number gutter,
   and `#L10`-style line anchors; `options.parts`, a list of `{text, language}` that
@@ -838,6 +850,10 @@ Useful helpers include:
   and `style` and `now` are `formatAge`’s; an unknown time is an empty span, or “” as
   markup. `retellAge(element, epochSeconds, options)` tells a drawn age again as time
   passes and returns its label ([Age](design-system.md#age));
+- `latencyClass(ms)` for an operation duration’s semantic CSS class (`"latency-fast"`,
+  `"latency-normal"`, `"latency-moderate"`, `"latency-slow"`, or `""` for unknown /
+  invalid values), mapping durations onto the shared OKLCH latency spectrum and tabular
+  numerals ([Latency](design-system.md#latency));
 - `titleNodes(title)` for a commit’s or a pull request’s title, as the nodes its element
   holds: a conventional-commit prefix such as `feat(ledger):` in a `span.title-prefix`,
   which the host draws at regular weight, then the rest, which keeps the element’s
@@ -846,6 +862,21 @@ Useful helpers include:
   the host owns the yellow tint, restart, animation cleanup, and disposal.
   `clearChangeHighlight(element)` ends it when hiding or unmounting an item
   ([Live Row Arrivals](design-system.md#live-row-arrivals));
+- `resolveLiveComparison(input)` for live comparison surfaces (`drawnKey`, `nextKey`,
+  `equivalent`, `pending`, `pinned`, `kept`), returning `"wait"`, `"show"`, `"keep"`,
+  `"hold"`, `"follow"`, or `"offer"` (`"offer"` is returned only when `pinned` is true,
+  enforcing [Automatic Live Updates](design-system.md#automatic-live-updates));
+- `transitionLiveComparison(state, event)` built on `resolveLiveComparison` to advance a
+  live comparison’s unified `{drawn, pinned, followed, offer}` state across `"answer"`,
+  `"goBack"`, `"takeLatest"`, `"retireEarlier"`, and `"reset"` events so views, history,
+  and controls never drift (`pinned` is created only by `"goBack"`, and upstream
+  reversion to `drawn` clears both `pinned` and `offer`);
+- `createMountClaim()` for async view replacement lifecycles (`claim()`, `isCurrent()`,
+  `commit(token, handle, disposeHandle?)`, `invalidate()`, `currentHandle()`), centrally
+  disposing obsolete handles when a superseded render finishes late;
+- `preserveScrollAnchor(scroller, readAnchor, mutate)` and `anchoredScrollTop(input)` to
+  apply live row insertions and removals above a scrolled viewport without shifting what
+  is on screen ([Automatic Live Updates](design-system.md#automatic-live-updates));
 - `shortCommit(commit)` for a commit’s ID as every line names one, cut from its full ID
   to the host’s one length; put it in an element of class `git-commit-sha`, which sets
   it in the commit-ID face and gray at the size of the text around it, so give the
@@ -890,7 +921,9 @@ Useful helpers include:
   with labels or colors from here;
 - `icons` and `icons.withClass`;
 - `filterControls` for the host’s accessible filter chips and menus, and for any
-  exclusive choice among labelled values;
+  exclusive choice among labelled values; `groupHtml` and text `toggleHtml` chips show a
+  budgeted leading check mark by default (pass `showCheck: false` to emit
+  `data-check="off"` when a chip carries its own leading indicator, such as a swatch);
 - `shortcuts.attach(element, spec)`; see [Keyboard Shortcuts](#keyboard-shortcuts);
 - `menus.dismissible(menu)`, how every menu closes; see [Menus](#menus);
 - `chart(container, type, data, options)`, `ensureAsset(name)`, `ensureModule(name)`,
@@ -1510,7 +1543,7 @@ whose own policy loads nothing (`builtin_plugins/markdown/diagram-frame.js`;
 The SDK is versioned with the release, and the version is enforced.
 `PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the contract this host provides.
 A manifest whose resolved `sdk_version` differs, including one that omits the field, is
-refused when it loads, with a message naming the required version, and `metab --doctor`
+refused when it loads, with a message naming the required version, and `metab doctor`
 reports the same problem first.
 There is no negotiation and no shim for an older surface: update the plugin against the
 release it targets and set `sdk_version` to match.
@@ -1556,9 +1589,9 @@ register = "example_plugin.adapters"
 Discovery imports that module once, when it finds the plugin, so the module’s top-level
 calls (`register_log_adapter` and the like) run before the server mounts anything.
 A module that fails to import is a plugin load error, reported as the others are: the
-plugin is skipped and `metab --doctor` exits nonzero.
+plugin is skipped and `metab doctor` exits nonzero.
 An operator-directory plugin is JavaScript-only, so its `register` is ignored with a
-warning, and `metab --doctor` reports it.
+warning, and `metab doctor` reports it.
 The module should import from `metabrowser.plugin_api` and do nothing but register.
 
 ### Plugin-Owned JSONL Adapters
@@ -1671,7 +1704,7 @@ but are not part of this contract.
 
 Before publishing a plugin:
 
-1. Run `metab --doctor` in a clean environment.
+1. Run `metab doctor` in a clean environment.
 2. Confirm every manifest view has a matching `registerView` call.
 3. Exercise default and lazy-mounted tabs, including any post-mount syntax enhancement.
 4. Verify `dispose` stops listeners, streams, timers, and chart instances.

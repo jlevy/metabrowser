@@ -21,10 +21,11 @@ work.
 | `\` | Hide or show the navigation pane | Always |
 | `F` | The Files tab | Always |
 | `P` | The Pulls tab | The Pulls tab is shown, for a GitHub repository |
+| `I` | The Issues tab | The Issues tab is shown, for a GitHub repository with Issues enabled |
 | `H` | The Commits tab: commit History | The served folder is a Git repository’s root, or a repository opened by its URL |
-| `J` or `K` | Down or up a row | A tree, Commits, Pulls, changed-file, or table row has focus |
+| `J` or `K` | Down or up a row | A tree, Commits, Pulls, Issues, changed-file, or table row has focus |
 | `Control-N` or `Control-P` | Next or previous item one level up: the pull requests of a stack | A pull request in a stack is open, outside text fields, on macOS and iOS |
-| `U` | Up: the parent folder | A file, or a folder below the root, is shown |
+| `U` | Up: the parent folder, or the Pull requests or Issues list | A file, a folder below the root, or a pull request, stack, or issue page is shown |
 | `W` | Open the branch or tag chooser below Files and Commits | A repository opened by its URL, or a folder that is a repository’s root, is shown |
 | `V` | The rendered view: Document, Diagram, Preview, Table, Tree, Timeline, or Log | A file’s tab bar is shown |
 | `A` | Values: structured JSON or YAML values | A JSON or YAML file is shown |
@@ -35,10 +36,14 @@ work.
 | `L` | Latency | An event log is shown |
 | `B` | By kind | An event log is shown |
 | `E` | Errors | An event log is shown |
-| `I` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
+| `D` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
 | `O` | Overview | A folder is shown |
+| `L` | Pulse | A Git repository’s root is shown |
+| `Y` | Activity | A Git repository’s root is shown |
+| `C` | Contributors | A Git repository’s root is shown |
 | `M` | Treemap, from its map | A folder is shown |
 | `C` | Conversation | A pull request page is shown |
+| `M` | Commits, from co-*m*-mits | A pull request page is shown |
 | `D` | Docs: the changed documents, rendered | A pull request or stack page that changes a document is shown |
 | `G` | Changes, from chan-*g*es | A pull request or stack page is shown |
 | `R` | Guided Review, from guided P-*R*, a review | A pull request or stack page’s Guided Review tab is shown |
@@ -89,6 +94,7 @@ Each control is numbered only while it is shown:
 | Every tab | Refresh, the circular arrow at the top of the navigation pane, which is `1` under every tab: it refreshes everything the page shows, what is on screen first, and keeps its number while it waits |
 | The Files tab | After Refresh: Group by, Modified within (Any age), and File type (Any type), whether the filter drawer is open or closed; a Git pin has Modified within, and Group by age, only where its Git can read file ages |
 | The Pulls tab | After Refresh: Open, Closed, and All |
+| The Issues tab | After Refresh: Open, Closed, and All |
 | A pull request page | The header’s links and actions, such as Browse code, the status line’s Retry or Fetch where it offers one, and Browse the checkout, in the order the header shows them; Retry keeps its number while it waits |
 | A stack page | The status line’s Retry where it offers one, then Show the new comparison where it offers that |
 
@@ -139,9 +145,19 @@ bound, and the stack menu on a pull request page walks the stack.
 The other exception is Option-Tab inside a dialog or an open menu: the dialog or menu
 keeps it, because Safari moves focus with Option-Tab.
 
+In the macOS app, Command-Left Bracket and Command-Right Bracket go Back and Forward.
+With a `metab` runtime that supports the native history bridge, use bare `[` and `]`
+while browsing a page or hold Shift to show the corresponding title-bar hints.
+Text fields and dialogs keep those keys.
+In a browser, use its Back and Forward controls.
+
 Command-R (Control-R or F5 elsewhere) always reloads, whatever has focus.
 In the macOS app it is View > Reload Page, which also restarts a folder whose server
-failed. The app’s other keys are the ones its menus show, which
+failed. For Back and Forward history in a main folder window, Command-Left Arrow and
+Command-Right Arrow act the same as Command-[ and Command-] outside text editing (while
+keeping standard macOS beginning- and end-of-line cursor motion inside the Find bar and
+editable page fields).
+The app’s other keys are the ones its menus show, which
 [the app guide](guide-macos-app.md) describes.
 
 Command-P (Control-P elsewhere) prints the view shown, as the browser’s Print, and in

@@ -173,6 +173,7 @@ import { stackMemberRow } from "./stack-member-row.js";
  *   prefetch?(step: number, revision: string, moved: boolean): void,
  *   peek?(step: number, revision: string, moved: boolean): Step | undefined,
  *   first?: 0 | 1,
+ *   initialStep?: number,
  * }} deps *read* is told the record revision the guide expects, and whether the head has
  *   moved past it (`show`'s *moved*). *render* is told the guide's step count, 0 while no
  *   answer has had a step. *peek* answers only a step read at *revision* with the same
@@ -188,7 +189,12 @@ export function createGuideNavigation(deps) {
   /** @type {string | null} */
   let held = null;
   /** @type {number} */
-  let selected = first;
+  let selected =
+    typeof deps.initialStep === "number" &&
+    Number.isInteger(deps.initialStep) &&
+    deps.initialStep >= first
+      ? deps.initialStep
+      : first;
   /** The step count of the last answer of this revision that had a step, which bounds a move. */
   let count = 0;
   /** @type {Map<number, Step | Refusal>} */
@@ -244,7 +250,11 @@ export function createGuideNavigation(deps) {
       if (request.signal.aborted) {
         return;
       }
-      if (result.record_revision === expected && result.state === "step_not_found" && asked > 1) {
+      if (
+        (result.record_revision === expected || result.record_revision === null) &&
+        result.state === "step_not_found" &&
+        asked > 1
+      ) {
         selected = 1;
         result = await deps.read(1, request.signal, expected, moved);
       }
@@ -337,11 +347,25 @@ export function createGuideNavigation(deps) {
     behind(at) {
       held = at;
     },
+    /** Retry reading the current step after a transient load failure. */
+    retry() {
+      if (disposed || !revision || pending !== null) {
+        return;
+      }
+      if (held !== null && revision !== held) {
+        return;
+      }
+      answers.delete(Math.max(selected, 1));
+      void load(revision);
+    },
     /** @param {-1 | 1} by */
     move(by) {
       go(selected + by);
     },
     go,
+    currentStep() {
+      return selected;
+    },
     dispose() {
       disposed = true;
       pending?.abort();
@@ -359,7 +383,7 @@ const MESSAGES = Object.freeze({
   not_cached: "The full pull request is unavailable.",
   preview: "The guide needs the full pull request.",
   updated: "The pull request updated. Reopen the guide to read the new version.",
-  error: "Could not load the guide. Reopen the tab to try again.",
+  error: "Could not load the guide.",
 });
 
 // A stack's guide says the same of the stack. Its overview is its first step, so a refusal
@@ -382,7 +406,7 @@ const STACK_MESSAGES = Object.freeze({
 // was refused or failed is read again when chosen again.
 const STEP_MESSAGES = Object.freeze({
   refused: "This step could not be read. Choose it again to retry.",
-  error: "Could not load this step. Choose it again to retry.",
+  error: "Could not load this step.",
 });
 // A stack's step refused for the stack's own reason says that reason, in its whole
 // refusal's words: the stack's members are fetched, or the comparison drawn has moved.
@@ -1080,9 +1104,11 @@ let groupHeadings = 0;
  *   loadDrawProse: () => Promise<DrawProse>,
  *   releaseProse?: (prose: HTMLElement) => void,
  *   refusalNote: RefusalNote,
+ *   renderInlineNotice?: MetabrowserPublicSdk["renderInlineNotice"],
  *   introductionReady?: () => Promise<unknown>,
  *   ahead?: (read: () => void) => () => void,
  *   moved?: () => void,
+ *   initialStep?: number,
  * }} deps *open* goes to a file's Changes address, and *openPull* to another pull
  *   request's page, or to a file in its Changes. *age* and *shortCommit* say when a commit
  *   was made and name it, as the Commits tab does; *identity* draws a pull request's
@@ -1220,6 +1246,8 @@ export function mountGuidedReview(host, introduction, subject, deps) {
   let detail = element("section", "", "github-pull-guide-step");
   const notice = element("p", "", "github-pull-quiet");
   notice.setAttribute("role", "status");
+  const errorNotice = element("div", "", "github-pull-guide-error");
+  errorNotice.hidden = true;
   // After a step, the way on names where it goes, so the reader need not scroll back up.
   const pager = element("div", "", "github-pull-guide-pager");
   const [back, backLabel] = arrowButton("previous", "github-pull-guide-pager-previous", true);
@@ -1259,9 +1287,48 @@ export function mountGuidedReview(host, introduction, subject, deps) {
     ...(introduction === null ? [] : [introduction]),
     detail,
     notice,
+    errorNotice,
     pager,
   ]) {
     host.insertBefore(node, loading);
+  }
+  /**
+   * Show a calm inline notice with a single Retry button via `mb.renderInlineNotice`
+   * (zero inline Details toggles).
+   *
+   * @param {string} text
+   */
+  function showErrorNotice(text) {
+    notice.hidden = true;
+    const renderNotice =
+      deps.renderInlineNotice ?? globalThis.window?.metabrowser?.renderInlineNotice;
+    if (typeof renderNotice === "function") {
+      const row = renderNotice({
+        severity: "error",
+        text,
+        actionLabel: "Retry",
+        onAction: () => navigation.retry(),
+        doc: document,
+      });
+      row.firstElementChild?.classList.add("github-pull-notice");
+      errorNotice.replaceChildren(row);
+    } else {
+      const row = element("div", "", "notice-row");
+      const box = element("div", text);
+      box.className = "notice github-pull-notice";
+      box.setAttribute("data-severity", "error");
+      box.setAttribute("role", "alert");
+      const retry = element("button", "Retry", "btn");
+      retry.setAttribute("type", "button");
+      retry.addEventListener("click", () => navigation.retry());
+      row.append(box, retry);
+      errorNotice.replaceChildren(row);
+    }
+    errorNotice.hidden = false;
+  }
+  function hideErrorNotice() {
+    errorNotice.hidden = true;
+    errorNotice.replaceChildren();
   }
   /** @param {Staleness | null | undefined} stale */
   const showStale = (stale) => {
@@ -1429,21 +1496,24 @@ export function mountGuidedReview(host, introduction, subject, deps) {
     if (!available && steps > 0 && state.state !== "updated") {
       // One step's read was refused or failed: the guide keeps its steps and the notice
       // the last answer drew, and the refusal takes the step's place, under the list.
-      // The step is read again when the reader returns to it.
+      // Transient failures show a calm inline Retry notice; refusals stay quiet text.
       introduced(at === 0);
       stage.apply = () => {
         paintOutline(at);
         pager.hidden = false;
         intro.hidden = at !== 0;
+        if (state.state === "error") {
+          showErrorNotice(STEP_MESSAGES.error);
+          return;
+        }
+        hideErrorNotice();
         notice.hidden = false;
         notice.textContent =
           state.state === "invalid"
             ? (state.message ?? "This guide is invalid.")
-            : state.state === "error"
-              ? STEP_MESSAGES.error
-              : stacked && STACK_STEP_REFUSALS.has(state.state)
-                ? (said[state.state] ?? STEP_MESSAGES.refused)
-                : STEP_MESSAGES.refused;
+            : stacked && STACK_STEP_REFUSALS.has(state.state)
+              ? (said[state.state] ?? STEP_MESSAGES.refused)
+              : STEP_MESSAGES.refused;
       };
       return stage;
     }
@@ -1458,6 +1528,11 @@ export function mountGuidedReview(host, introduction, subject, deps) {
         paintOutline(0);
         intro.hidden = false;
         pager.hidden = true;
+        if (state.state === "error") {
+          showErrorNotice(MESSAGES.error);
+          return;
+        }
+        hideErrorNotice();
         notice.hidden = false;
         notice.textContent =
           state.state === "invalid"
@@ -1470,6 +1545,7 @@ export function mountGuidedReview(host, introduction, subject, deps) {
     introduced(at === 0);
     stage.apply = () => {
       showStale(answered.stale);
+      hideErrorNotice();
       notice.hidden = true;
       titles = answered.titles;
       entries = answered.outline;
@@ -1631,6 +1707,7 @@ export function mountGuidedReview(host, introduction, subject, deps) {
 
   const navigation = createGuideNavigation({
     first,
+    initialStep: deps.initialStep,
     async read(step, _signal, revision, moved) {
       // The document's read, shared with any read ahead of it; the navigation drops an
       // answer for a step the reader has left.

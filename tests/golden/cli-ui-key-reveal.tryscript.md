@@ -764,8 +764,8 @@ $ node tests/dom/key-reveal-session.js
       "help": ["anywhere","main-tabs","controls","numbered","navigation","menus","quick-file","help"]
     }
   ],
-  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","j","k","p","t","u"],
-  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder"]
+  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","i","j","k","p","t","u"],
+  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","i main-tabs.issues: Open Issues","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent"]
 }
 ? 0
 ```
@@ -834,7 +834,7 @@ $ node tests/dom/key-reveal-session.js gestures
       ],
       "strip": {
         "surface": "reveal",
-        "items": ["? Help","T or / Quick Search","0 Home","F Files","U Up"]
+        "items": ["? Help","T or / Quick Search","0 Home","F Files"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"]
     },
@@ -870,13 +870,13 @@ $ node tests/dom/key-reveal-session.js gestures
       ],
       "strip": {
         "surface": "reveal",
-        "items": ["? Help","T or / Quick Search","0 Home","F Files","U Up"]
+        "items": ["? Help","T or / Quick Search","0 Home","F Files"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "cost": {
         "publications": ["batch(registration,target)"],
-        "targetReads": 9,
-        "keycapsCreated": 12
+        "targetReads": 8,
+        "keycapsCreated": 11
       }
     },
     {
@@ -1020,7 +1020,7 @@ $ node tests/dom/key-reveal-session.js gestures
       ],
       "strip": {
         "surface": "reveal",
-        "items": ["? Help","T or / Quick Search","0 Home","F Files","U Up"]
+        "items": ["? Help","T or / Quick Search","0 Home","F Files"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"]
     },
@@ -1115,7 +1115,7 @@ $ node tests/dom/key-reveal-session.js gestures
       ],
       "strip": {
         "surface": "reveal",
-        "items": ["? Help","T or / Quick Search","0 Home","F Files","U Up"]
+        "items": ["? Help","T or / Quick Search","0 Home","F Files"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "pressed": {
@@ -1125,8 +1125,8 @@ $ node tests/dom/key-reveal-session.js gestures
       "focusedRow": "README.md",
       "cost": {
         "publications": ["dispatch"],
-        "targetReads": 8,
-        "keycapsCreated": 6
+        "targetReads": 7,
+        "keycapsCreated": 5
       },
       "did": ["the tree opened README.md"]
     },
@@ -1167,7 +1167,7 @@ $ node tests/dom/key-reveal-session.js gestures
       ],
       "strip": {
         "surface": "reveal",
-        "items": ["? Help","T or / Quick Search","0 Home","F Files","U Up"]
+        "items": ["? Help","T or / Quick Search","0 Home","F Files"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "focusedRow": "docs",
@@ -1320,8 +1320,8 @@ $ node tests/dom/key-reveal-session.js gestures
       "sameAsBefore": true
     }
   ],
-  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","j","k","p","t","u"],
-  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder"]
+  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","i","j","k","p","t","u"],
+  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","i main-tabs.issues: Open Issues","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent"]
 }
 ? 0
 ```
@@ -1723,6 +1723,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["U","header.parent","Open Pull requests"],
         ["1–9","numbered",null]
       ],
       "numbers": ["Refresh"],
@@ -1736,7 +1737,12 @@ $ node tests/dom/key-reveal-session.js tabs
       "pressed": {
         "key": "Control-n",
         "handled": false
-      }
+      },
+      "upOnPull": true,
+      "upOnIssue": true,
+      "upBeforeNonRetainedEyebrow": false,
+      "upAfterNonRetainedEyebrow": true,
+      "did": ["opened route \"/pulls\"","opened route \"/issues\"","opened route \"/issues\""]
     },
     {
       "step": "a pull request in a stack lists Control-N or Control-P on the strip",
@@ -1750,6 +1756,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["U","header.parent","Open Pull requests"],
         ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
@@ -1761,6 +1768,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","Files tab"],
         ["P","Pulls tab"],
         ["H","Commits tab"],
+        ["U","beside, in view-header-eyebrow github-detail-eyebrow"],
         ["\\","beside, in preview-frame"]
       ],
       "strip": {
@@ -1781,6 +1789,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["U","header.parent","Open Pull requests"],
         ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
@@ -1810,6 +1819,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["U","header.parent","Open Pull requests"],
         ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
@@ -1839,6 +1849,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
+        ["U","header.parent","Open Pull requests"],
         ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
@@ -1869,6 +1880,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
+        ["L","view-tabs.l","Pulse tab"],
+        ["Y","view-tabs.y","Activity tab"],
+        ["C","view-tabs.c","Contributors tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["W","source.switch-ref","Branch: topic"],
         ["1–9","numbered",null]
@@ -1898,6 +1912,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
+        ["L","view-tabs.l","Pulse tab"],
+        ["Y","view-tabs.y","Activity tab"],
+        ["C","view-tabs.c","Contributors tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["W","source.switch-ref","Branch: topic"],
         ["1–9","numbered",null]
@@ -1911,6 +1928,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["3","File type"],
         ["W","Branch: topic"],
         ["O","Overview tab"],
+        ["L","Pulse tab"],
+        ["Y","Activity tab"],
+        ["C","Contributors tab"],
         ["M","Treemap tab"],
         ["\\","beside, in preview-frame"]
       ],
@@ -1937,9 +1957,32 @@ $ node tests/dom/key-reveal-session.js tabs
       ]
     }
   ],
-  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","control-n","control-p","f","h","j","k","p","t","u","w"],
-  "shellCommands": ["0 shell.home: Home","control-n pulls.stack.top: Next in stack","control-p pulls.stack.base: Previous in stack","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","j pulls.files.next: Next changed file","j pulls.next: Next pull request","j tree.next: Next item","k pulls.files.previous: Previous changed file","k pulls.previous: Previous pull request","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder","w source.switch-ref: Branch or tag"]
+  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","control-n","control-p","f","h","i","j","k","p","t","u","w"],
+  "shellCommands": ["0 shell.home: Home","control-n pulls.stack.top: Next in stack","control-p pulls.stack.base: Previous in stack","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","i main-tabs.issues: Open Issues","j pulls.files.next: Next changed file","j pulls.next: Next pull request","j tree.next: Next item","k pulls.files.previous: Previous changed file","k pulls.previous: Previous pull request","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent","w source.switch-ref: Branch or tag"]
 }
+? 0
+```
+
+## Native History Keys
+
+The macOS host advertises navigation history and supplies which directions are
+available. Bare brackets ask the host to traverse the available direction outside text
+fields and modal scopes.
+Holding Shift reports when badges appear and disappear.
+Each request is addressed to the current page, including after an in-page navigation or
+a keymap rebuild.
+
+```console
+$ node tests/dom/native-history-shortcuts.js
+OK native history keyboard bridge
+{"kind":"state","url":"http://127.0.0.1:8457/pull/927"}
+{"kind":"history","direction":"back","url":"http://127.0.0.1:8457/pull/927"}
+{"kind":"history","direction":"forward","url":"http://127.0.0.1:8457/view/README.md#readme"}
+{"kind":"reveal","visible":true,"url":"http://127.0.0.1:8457/view/README.md#readme"}
+{"kind":"reveal","visible":false,"url":"http://127.0.0.1:8457/view/README.md#readme"}
+{"kind":"reveal","visible":true,"url":"http://127.0.0.1:8457/view/README.md#readme"}
+{"kind":"reveal","visible":false,"url":"http://127.0.0.1:8457/view/README.md#readme"}
+{"kind":"state","url":"http://127.0.0.1:8457/view/README.md#readme"}
 ? 0
 ```
 

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser.cli.api_cli import (  # pyright: ignore[reportPrivateUsage]
     _emit_api_response,
@@ -18,9 +18,11 @@ from metabrowser.cli.api_cli import (  # pyright: ignore[reportPrivateUsage]
     read_bounded,
     run_api,
 )
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.asgi_client import ApiResponse
-from metabrowser.cli.main import _app
 from metabrowser.errors import CLIError
+
+_cli: Any = create_cli()
 
 
 @pytest.fixture
@@ -63,7 +65,9 @@ def test_api_renders_yaml_when_asked(root: Path, capsys: Any) -> None:
 def test_a_format_asked_for_is_that_document_alone(root: Path, fmt: str, load: Any) -> None:
     """A tool parses stdout, so nothing is printed above the envelope."""
 
-    result = CliRunner().invoke(_app, [str(root), "--api", "/api/tree?depth=1", "--format", fmt])
+    result = CliRunner().invoke(
+        _cli, ["api", "/api/tree?depth=1", "-C", str(root), "--format", fmt]
+    )
 
     assert result.exit_code == 0, result.output
     document = load(result.stdout)
@@ -74,7 +78,7 @@ def test_a_format_asked_for_is_that_document_alone(root: Path, fmt: str, load: A
 def test_no_format_asked_for_is_the_transcript(root: Path) -> None:
     """The form every golden pins: the route and the status come first."""
 
-    result = CliRunner().invoke(_app, [str(root), "--api", "/api/tree?depth=1"])
+    result = CliRunner().invoke(_cli, ["api", "/api/tree?depth=1", "-C", str(root)])
 
     assert result.exit_code == 0, result.output
     assert result.stdout.startswith("api: /api/tree?depth=1\nstatus: 200\n{")

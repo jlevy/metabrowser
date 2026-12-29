@@ -7,8 +7,21 @@
   const MAIN_TABS = [
     { id: "files", label: "Files", key: "f" },
     { id: "pulls", label: "Pulls", key: "p" },
+    { id: "issues", label: "Issues", key: "i" },
     { id: "git", label: "Commits", key: "h" },
   ];
+
+  /** @param {string} pathname */
+  function isIssueAddress(pathname) {
+    if (pathname === "/issues") {
+      return true;
+    }
+    const routes = window.MetabrowserIssueRoute;
+    if (routes) {
+      return routes.parseIssue(pathname) !== null;
+    }
+    return /^\/issue\/[1-9][0-9]{0,9}\/?$/.test(pathname);
+  }
 
   // The bare letter alone, as every shortcut is: Shift changes nothing.
   /** @param {string} key @returns {Parameters<Window["MetabrowserKeyboardShortcuts"]["describeBindings"]>[0]} */
@@ -43,6 +56,9 @@
     }
     if (how.routes.parseCommit(pathname)) {
       return "git";
+    }
+    if (isIssueAddress(pathname)) {
+      return "issues";
     }
     return how.isPullAddress(pathname) ? "pulls" : null;
   }
@@ -283,8 +299,10 @@
       tabTargets.delete(panelId);
       button?.remove();
       container?.remove();
-      // Its toolbar goes with it, or the hidden slot keeps the last tally.
+      // Its toolbar and metadata band go with it, or the orphaned band loses its hidden
+      // toolbar sibling and becomes permanently visible under every remaining tab.
       document.getElementById(`nav-toolbar-${panelId}`)?.remove();
+      document.getElementById(`nav-metadata-${panelId}`)?.remove();
       // Never leave the nav with no active tab: if the panel being removed
       // was the visible one, fall back to Files.
       if (wasActive) {
@@ -312,7 +330,7 @@
       // Git discovery can fail between saving a history entry and reloading it.
       const state = { ...window.history.state };
       delete state.gitLanding;
-      window.history.replaceState(state, "", "/view/");
+      window.history.replaceState(state, "", window.MetabrowserNavigationRoute.href({ path: "" }));
       await deps.restore();
     }
 
@@ -324,9 +342,41 @@
       });
     }
 
-    // Files and Pulls return to what they last showed. Commits keeps no destination: a
-    // switch to it always lands on the newest commit (openMainTab).
+    /** @param {string} panelId */
+    function overviewHrefFor(panelId) {
+      if (panelId === "pulls") {
+        return window.MetabrowserPullsNav?.overviewHref?.() ?? "/pulls";
+      }
+      if (panelId === "issues") {
+        return window.MetabrowserIssuesNav?.overviewHref?.() ?? "/issues";
+      }
+      return null;
+    }
+
+    function syncActiveTabTips() {
+      const { pathname } = window.location;
+      const pullsBtn = tabButton("pulls");
+      if (pullsBtn) {
+        if (activeNavPanelId === "pulls" && pathname !== "/pulls" && deps.isPullAddress(pathname)) {
+          pullsBtn.setAttribute?.("data-tip-text", "Show all pull requests");
+        } else {
+          pullsBtn.removeAttribute?.("data-tip-text");
+        }
+      }
+      const issuesBtn = tabButton("issues");
+      if (issuesBtn) {
+        if (activeNavPanelId === "issues" && pathname !== "/issues" && isIssueAddress(pathname)) {
+          issuesBtn.setAttribute?.("data-tip-text", "Show all issues");
+        } else {
+          issuesBtn.removeAttribute?.("data-tip-text");
+        }
+      }
+    }
+
+    // Files, Pulls, and Issues return to what they last showed. Commits keeps no destination:
+    // a switch to it always lands on the newest commit (openMainTab).
     function rememberMainTabAddress() {
+      window.MetabrowserPageLabels?.addressChanged();
       const panel = mainTabAtAddress();
       if (panel && panel !== "git") {
         const { pathname, search, hash } = window.location;
@@ -335,6 +385,7 @@
           state: window.history.state,
         });
       }
+      syncActiveTabTips();
     }
 
     /**
@@ -353,30 +404,70 @@
       filesLandingRoute =
         panelId === "files" ? (keepSaved ? "tab" : route === "tab" ? "open" : route) : null;
       activateNavPanel(panelId);
-      if (panelId === "pulls") {
+      if (panelId === "pulls" || panelId === "issues") {
         const scroller = document.getElementById("tree-content");
         const shown = scroller?.scrollTop;
-        window.MetabrowserPullsNav?.routeChanged({ preserveScroll: keepSaved });
+        if (panelId === "pulls") {
+          window.MetabrowserPullsNav?.routeChanged({ preserveScroll: keepSaved });
+        } else {
+          window.MetabrowserIssuesNav?.routeChanged({ preserveScroll: keepSaved });
+        }
         if (scroller && keepSaved && scroller.scrollTop !== shown) {
-          // Marking the selected PR can reveal its row over the panel's saved scroll, so a
-          // scroll the marking moved is put back. One it did not move is left alone: the
-          // saved scroll is already back (`activateNavPanel`), and the panel, shown, has kept
-          // the row a reveal placed in view from it (pulls-panel.js, `keptPlace`). Set again
-          // over that, it moved the list from under the row wherever the rows stood at other
-          // heights than when it was saved, as stacks read while the reader was away regroup
-          // them, and the panel, taking it for the reader's scroll, let the row go out of view.
           scroller.scrollTop = /** @type {number} */ (scroll);
         }
       }
     }
 
-    /** @param {string} panelId A click on one of the main navigation tabs. */
-    function openMainTab(panelId) {
+    function scrollPreviewTop() {
+      const preview = document.getElementById("preview-pane");
+      if (preview) {
+        preview.scrollTop = 0;
+      }
+    }
+
+    /**
+     * A click or shortcut on one of the main navigation tabs.
+     *
+     * @param {string} panelId
+     * @param {{fromClick?: boolean}} [options]
+     */
+    function openMainTab(panelId, options = {}) {
       // A press on another tab replaces a pending Commits press.
       if (panelId !== "git") {
         gitOpenPending = false;
       }
       if (panelId === activeNavPanelId) {
+        if (options.fromClick !== true || (panelId !== "pulls" && panelId !== "issues")) {
+          return;
+        }
+        const base = panelId === "pulls" ? "/pulls" : "/issues";
+        const { pathname, search, hash } = window.location;
+        const notifyOverview = () => {
+          if (panelId === "pulls") {
+            window.MetabrowserPullsNav?.routeChanged({ preserveScroll: true });
+          } else {
+            window.MetabrowserIssuesNav?.routeChanged({ preserveScroll: true });
+          }
+        };
+        if (pathname !== base) {
+          deps.flushPage();
+          const href = overviewHrefFor(panelId) ?? base;
+          land(panelId, href, null, () => {
+            notifyOverview();
+            scrollPreviewTop();
+          });
+          return;
+        }
+        const compact = new URLSearchParams(search).get("density") === "compact";
+        const cleanHref = compact ? `${base}?density=compact` : base;
+        if (`${pathname}${search}${hash}` === cleanHref) {
+          scrollPreviewTop();
+          return;
+        }
+        land(panelId, cleanHref, null, () => {
+          notifyOverview();
+          scrollPreviewTop();
+        });
         return;
       }
       // The server draws Commits for a repository before Git discovery registers it.
@@ -384,35 +475,25 @@
         gitOpenPending = true;
         return;
       }
-      deps.flushPull();
+      deps.flushPage();
       rememberMainTabAddress();
       const saved = mainTabDestinations.get(panelId);
       if (panelId === mainTabAtAddress()) {
         activateNavPanel(panelId);
         return;
       }
-      // A switch to Pulls that would land on the list, which shows no pull request, lands
-      // on the top pull request instead, as Commits lands on the newest commit: a pane that
-      // only said to choose one read as a page that had not loaded. While the list holds no
-      // pull request yet, it lands on the list with its entry marked as a landing, and the
-      // list replaces the entry with its top pull request once it draws one
-      // (pulls-panel.js, landOnTop).
-      const listed = saved?.href ?? (panelId === "pulls" ? "/pulls" : "/view/");
-      const onList = panelId === "pulls" && (listed === "/pulls" || listed.startsWith("/pulls?"));
-      const top = onList ? (window.MetabrowserPullsNav?.landingHref?.() ?? null) : null;
-      const href = top ?? listed;
+      // First visit (or first visit after Home) opens each tab's overview page (`/pulls`,
+      // `/issues`, or `/view/`). Returning from another tab restores the saved destination
+      // verbatim, including query parameters and detail pages.
+      const href =
+        saved?.href ??
+        overviewHrefFor(panelId) ??
+        window.MetabrowserNavigationRoute.href({ path: "" });
       // A switch to Commits names no commit, so it pushes the neutral history entry, which
       // has no route of its own, and the Git panel selects the newest commit there,
       // replacing the entry with that commit's address (git-panel.js, landOnNewestCommit).
       // The newest commit is the top row, so the panel starts from its top.
-      const state =
-        panelId === "git"
-          ? { gitLanding: true }
-          : top !== null
-            ? null
-            : onList
-              ? { pullsLanding: true }
-              : (saved?.state ?? null);
+      const state = panelId === "git" ? { gitLanding: true } : (saved?.state ?? null);
       if (panelId === "git") {
         navPanelScroll.delete("git");
       }
@@ -468,7 +549,13 @@
         pulls !== undefined &&
         (pulls.parsePull(pathname) ?? pulls.parseStack(pathname) ?? pulls.parsePulls(pathname)) !==
           null;
-      const opens = panelId === "git" ? hasGitPanel() : panelId === "pulls" && pullPage;
+      const issuePage = isIssueAddress(pathname);
+      const opens =
+        panelId === "git"
+          ? hasGitPanel()
+          : panelId === "pulls"
+            ? pullPage
+            : panelId === "issues" && issuePage;
       if (panelId === null || !opens || !tabButton(panelId)) {
         return false;
       }
@@ -477,9 +564,12 @@
         void revealAtAddress("open", { again: true }).catch((error) => {
           console.error("Could not reveal the opened address", error);
         });
+        if (hash) {
+          window.dispatchEvent(new Event("hashchange"));
+        }
         return true;
       }
-      deps.flushPull();
+      deps.flushPage();
       rememberMainTabAddress();
       land(panelId, `${pathname}${search}${hash}`, null, () => {
         void revealAtAddress("open").catch((error) => {
@@ -503,6 +593,13 @@
      * @param {() => void} show
      */
     function land(panelId, href, state, show) {
+      if (
+        (panelId === "pulls" || panelId === "issues") &&
+        window.METABROWSER_TREE_SOURCE !== undefined
+      ) {
+        window.location.assign(href);
+        return;
+      }
       if (panelId !== activeNavPanelId) {
         deps.cancelPreview();
       }
@@ -511,6 +608,9 @@
       show();
       if (panelId !== "pulls") {
         window.MetabrowserPullsNav?.routeChanged();
+      }
+      if (panelId !== "issues") {
+        window.MetabrowserIssuesNav?.routeChanged();
       }
       void deps.restore().catch((error) => {
         console.error("Could not restore main navigation tab", error);
@@ -585,6 +685,7 @@
         panel?.onFirstShow?.();
       }
       panel?.onShow?.();
+      syncActiveTabTips();
     }
 
     /**
@@ -605,7 +706,7 @@
      * @returns {Promise<unknown>}
      */
     function goHome() {
-      deps.flushPull();
+      deps.flushPage();
       gitOpenPending = false;
       mainTabDestinations.clear();
       navPanelScroll.clear();

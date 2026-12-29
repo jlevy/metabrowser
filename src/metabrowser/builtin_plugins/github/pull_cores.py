@@ -8,7 +8,7 @@ account for every member requested. A source runs one core job at a time: a ``vi
 batch preempts a ``background`` one that reads none of the members it still needs,
 revoking its window, cancelling its job, and waiting for it to unwind. A failed batch holds
 later ones with the same outcome until another attempt is eligible, and
-``cores.refresh.json`` keeps provider holds across restarts. A refresh asked to wait for a
+``repo_ops('cores_refresh')`` keeps provider holds across restarts. A refresh asked to wait for a
 core (``"wait_core": true``) waits at most ``CORE_WAIT_TIMEOUT_S``, and ``GET pull`` asked
 to wait for that preview's completion (``wait_full_after``) at most ``FULL_WAIT_TIMEOUT_S``,
 both in :mod:`.served_pull`, holding no network slot and starting nothing.
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sqlite3
 import time
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
@@ -28,15 +29,25 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_prefetch, pulls
 from metabrowser.builtin_plugins.github.gh import GhError, gh_graphql
-from metabrowser.builtin_plugins.github.gh_lists import READ_FAILURES, as_dict, asked_repository
+from metabrowser.builtin_plugins.github.gh_lists import (
+    READ_FAILURES,
+    as_dict,
+    asked_repository,
+    refresh_outcome_for_error,
+)
 from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_CATALOG_MEMBERS,
     CatalogMember,
     CatalogState,
+    NewerCatalogError,
+    UnknownCatalogError,
     catalog_members,
+    catalog_read_v5,
     read_catalog,
+    select_catalog_members,
 )
 from metabrowser.builtin_plugins.github.pull_core_cache import (
+    PULL_CORE_BLOB_KIND,
     read_cached_core,
     read_core_failure,
     write_cached_cores,
@@ -50,6 +61,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
 )
 from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key
 from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_BLOB_KIND,
     PullRecord,
     PullRefreshStamp,
     read_pull_record,
@@ -61,6 +73,7 @@ from metabrowser.cache.paths import (
     PULL_LIST_NAMES,
     PullListName,
 )
+from metabrowser.cache.provider_blobs import BlobMeta, select_blob_metas
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshCoordinator
 
@@ -236,9 +249,14 @@ def _record_missing(window: CoreWindow, number: int) -> bool:
     return _record_path_missing(window.publication.home, window.publication.slug, number)
 
 
-def _record_path_missing(home: Path, slug: str, number: int) -> bool:
+def _record_path_missing(
+    home: Path, slug: str, number: int, *, initial_meta: BlobMeta | None = None
+) -> bool:
     """Only a readable full record supplies coverage; invalid entries need a core."""
-    return not isinstance(read_pull_record(home, slug, number, shared="refuse"), PullRecord)
+    return not isinstance(
+        read_pull_record(home, slug, number, shared="refuse", initial_meta=initial_meta),
+        PullRecord,
+    )
 
 
 def _eligible(window: CoreWindow) -> tuple[CatalogState | None, dict[int, CatalogMember]]:
@@ -246,15 +264,17 @@ def _eligible(window: CoreWindow) -> tuple[CatalogState | None, dict[int, Catalo
     ask = window.ask
     catalog, members = catalog_members(home, slug, ask.state, ask.numbers)
     stamp = read_list_refresh(home, slug, "all")
+    now = pulls.utc_now()
     if (
         catalog is None
         or catalog.source != source
         or catalog.generation(ask.state) != ask.generation
         or members.keys() != set(ask.numbers)
+        or gh_budget.read_persisted_rate_hold(home, slug, now=now) is not None
         or (
             stamp is not None
             and stamp.reader in {None, catalog.reader}
-            and rate_limit_holds(stamp, now=pulls.utc_now())
+            and rate_limit_holds(stamp, now=now)
         )
     ):
         return None, {}
@@ -266,11 +286,35 @@ def cached_batch(
 ) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
     """Classify an exact catalog batch using local files only, before provider admission.
 
-    Each core is checked against the catalog snapshot read here, so the catalog is opened
-    once per batch rather than once per core.
+    Checkpoint, members, and ``blob_meta`` rows for both full records and cores are read
+    in one SQLite snapshot so the catalog is opened once per batch regardless of size.
     """
+    keys = tuple(str(number) for number in ask.numbers)
 
-    catalog, members = catalog_members(pulls_set.home, pulls_set.slug, ask.state, ask.numbers)
+    def query(
+        db: sqlite3.Connection,
+    ) -> tuple[
+        CatalogState | None, dict[int, CatalogMember], dict[str, BlobMeta], dict[str, BlobMeta]
+    ]:
+        catalog, members = select_catalog_members(db, ask.state, ask.numbers)
+        if catalog is None:
+            return None, {}, {}, {}
+        return (
+            catalog,
+            members,
+            select_blob_metas(db, PULL_RECORD_BLOB_KIND, keys),
+            select_blob_metas(db, PULL_CORE_BLOB_KIND, keys),
+        )
+
+    try:
+        catalog, members, record_metas, core_metas = catalog_read_v5(
+            pulls_set.home,
+            pulls_set.slug,
+            query,
+            default=(None, {}, {}, {}),
+        )
+    except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        return None
     if (
         catalog is None
         or catalog.source != pulls_set.source
@@ -282,15 +326,22 @@ def cached_batch(
     ready: list[int] = []
     skipped: list[int] = []
     for number in ask.numbers:
-        if not _record_path_missing(pulls_set.home, pulls_set.slug, number):
+        key = str(number)
+        record_meta = record_metas.get(key)
+        if record_meta is not None and not _record_path_missing(
+            pulls_set.home, pulls_set.slug, number, initial_meta=record_meta
+        ):
             skipped.append(number)
-        elif (
+            continue
+        core_meta = core_metas.get(key)
+        if core_meta is not None and (
             read_cached_core(
                 pulls_set.home,
                 pulls_set.slug,
                 number,
                 fresh_only=True,
                 snapshot=(catalog, members),
+                initial_meta=core_meta,
             )
             is not None
         ):
@@ -323,6 +374,8 @@ def failure_held(pulls_set: ServedPulls) -> bool:
     now = pulls.utc_now()
     if failure.outcome == "rate_limited" and failure.reset_at is not None:
         return now < parse_stamp(failure.reset_at)
+    if gh_budget.network_error_recovered(failure.outcome, failure.at):
+        return False
     return now < parse_stamp(failure.at) + timedelta(seconds=FRESHNESS_WINDOW_S)
 
 
@@ -337,7 +390,9 @@ def _backfill_first(
     The backfill reads :data:`~.pull_catalog.PAGE_SIZE` rows a point and the walk
     :data:`~.pull_catalog.MAX_CATALOG_MEMBERS`, and Quick Search across every state and the
     ref chooser's pull requests by branch are complete only once the backfill is
-    (``done["all"]``). With the two first come in speculative work's share, a cold catalog
+    (``done["all"]``), as a filter on a field an earlier projection's rows lack is answered
+    only once it has read them again (:attr:`~.pull_catalog.CatalogState.backfill_due`).
+    With the two first come in speculative work's share, a cold catalog
     of 5,000 rows read its backfill in about an hour in review A2's model of #761, and in
     73 s with the walk held. So while the backfill has pages, the walk waits. A budget
     that refuses the backfill (:func:`.pull_list_refresh.backfill_admitted`) refuses the
@@ -347,7 +402,7 @@ def _backfill_first(
     it no longer than the failure itself does (:func:`failure_held`).
     """
 
-    if catalog is None or catalog.done["all"]:
+    if catalog is None or not catalog.backfill_due:
         return False
     return (
         listed is None
@@ -401,7 +456,12 @@ async def _prepare(
             await asyncio.to_thread(_eligible, window) if eligible is None else eligible
         )
         slot = window.coordinator.slot()
-        if not owns() or catalog is None or pulls_set.foreground_pending(running) or slot.locked():
+        if (
+            not owns()
+            or catalog is None
+            or pulls_set.foreground_pending(running)
+            or slot.locked(kind="api")
+        ):
             return
         disk = await asyncio.to_thread(_cached_previews, window, admitted)
         if not owns():
@@ -428,6 +488,8 @@ async def _prepare(
         variables: dict[str, str | int] = {"owner": owner, "name": repo}
         variables.update({f"n{i}": number for i, number in enumerate(numbers)})
         # No await separates the locked check from acquiring the free permit.
+        if gh_budget.connectivity_defer(retry=False):
+            return
         async with slot:
             retry_at = time.monotonic() + FRESHNESS_WINDOW_S
             pulls_set.core_attempts.update(dict.fromkeys(attempts.values(), retry_at))
@@ -514,7 +576,7 @@ async def _prepare(
             if exc.state == "rate_limited" and reset_at is None:
                 reset_at = _rate_limit_retry_at(pulls.utc_now(), pulls_set.core_failure)
             window.failure = PullRefreshStamp(
-                outcome=exc.state,
+                outcome=refresh_outcome_for_error(exc),
                 message=str(exc)[:1000],
                 at=utc_stamp(pulls.utc_now()),
                 reset_at=reset_at,
@@ -523,8 +585,24 @@ async def _prepare(
             pulls_set.core_failure = window.failure
             if reset_at is not None:
                 pulls_set.core_hold_until = parse_stamp(reset_at)
+            if exc.state == "rate_limited":
+                await asyncio.to_thread(
+                    gh_budget.write_persisted_rate_hold,
+                    publication.home,
+                    publication.slug,
+                    resource="graphql",
+                    reset_at=reset_at,
+                    observed_at=window.failure.at,
+                    unknown_reset=exc.reset_at is None,
+                )
             if catalog is not None:
-                with suppress(OSError, PrivateStorageError):
+                with suppress(
+                    OSError,
+                    PrivateStorageError,
+                    sqlite3.Error,
+                    NewerCatalogError,
+                    UnknownCatalogError,
+                ):
                     await run_lock_section(
                         partial(
                             write_core_failure,
@@ -534,7 +612,15 @@ async def _prepare(
                             window.failure,
                         )
                     )
-    except (OSError, PrivateStorageError, *READ_FAILURES, ValueError) as exc:
+    except (
+        OSError,
+        PrivateStorageError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+        *READ_FAILURES,
+        ValueError,
+    ) as exc:
         if owns():
             from metabrowser.builtin_plugins.github.gh_lists import cache_unwritable, utc_stamp
 
@@ -545,7 +631,16 @@ async def _prepare(
                     source=window.source,
                     checkout=isinstance(publication, ListedRepository) and publication.checkout,
                 )
-                if isinstance(exc, (OSError, PrivateStorageError))
+                if isinstance(
+                    exc,
+                    (
+                        OSError,
+                        PrivateStorageError,
+                        sqlite3.Error,
+                        NewerCatalogError,
+                        UnknownCatalogError,
+                    ),
+                )
                 else None
             )
             window.failure = PullRefreshStamp(
@@ -558,7 +653,13 @@ async def _prepare(
             )
             pulls_set.core_failure = window.failure
             if catalog is not None:
-                with suppress(OSError, PrivateStorageError):
+                with suppress(
+                    OSError,
+                    PrivateStorageError,
+                    sqlite3.Error,
+                    NewerCatalogError,
+                    UnknownCatalogError,
+                ):
                     await run_lock_section(
                         partial(
                             write_core_failure,
@@ -604,9 +705,16 @@ async def request_preparation(
     ready, skipped = cached
     if len(ready) + len(skipped) == len(ask.numbers):
         return "ready"
-    persisted, listed = await asyncio.gather(
+    now_check = pulls.utc_now()
+    persisted, listed, shared_hold = await asyncio.gather(
         asyncio.to_thread(read_core_failure, pulls_set.home, pulls_set.slug),
         asyncio.to_thread(read_list_refresh, pulls_set.home, pulls_set.slug, "all"),
+        asyncio.to_thread(
+            gh_budget.read_persisted_rate_hold,
+            pulls_set.home,
+            pulls_set.slug,
+            now=now_check,
+        ),
     )
     for failure in (persisted, listed):
         if (
@@ -631,20 +739,27 @@ async def request_preparation(
             if current is not None and current.ask == ask and current.failure is not None
             else "held"
         )
+    if shared_hold is not None or gh_budget.connectivity_would_defer(retry=False):
+        return "held"
     now = pulls.utc_now()
     if ask.lane == "visible":
         # Rows on screen: the floor is a reserve for the reader, and these are what the
-        # reader is looking at, so only a rate-limit hold and the process's own ceiling
+        # reader is looking at, so only a rate-limit hold and the GraphQL self-ceiling
         # hold them (the owner's rule of 2026-11-22, in :mod:`.gh_budget`'s docstring).
-        held = gh_budget.held_until(now) is not None or gh_budget.over_ceiling(now)
+        held = gh_budget.held_until(now) is not None or gh_budget.over_ceiling(
+            now, resource="graphql"
+        )
     else:
-        # The walk past them prepares rows a reader may open: speculative work, held by the
-        # floor and by speculative work's share of the ceiling less what the prefetch keeps
-        # (:func:`.pull_prefetch.reserved`), so the prefetch goes first (:mod:`.gh_budget`),
-        # and behind the catalog's backfill, which Quick Search waits for.
+        # The walk past them prepares rows a reader may open: speculative GraphQL work,
+        # held by the floor and by speculative work's GraphQL share less what prefetch
+        # reserves for GraphQL status warming (:func:`.pull_prefetch.reserved`), and
+        # behind the catalog's backfill, which Quick Search waits for.
         held = _backfill_first(catalog, listed, coordinator, pulls_set.source) or (
             not gh_budget.admission(
-                ("graphql",), now=now, speculative=True, reserved=pull_prefetch.reserved(now)
+                ("graphql",),
+                now=now,
+                speculative=True,
+                reserved=pull_prefetch.reserved(now, resource="graphql"),
             ).admitted
         )
     if held:
@@ -670,7 +785,7 @@ async def request_preparation(
         )
 
     def busy() -> bool:
-        return held_back() or coordinator.running(key) or coordinator.slot().locked()
+        return held_back() or coordinator.running(key) or coordinator.slot().locked(kind="api")
 
     # A reader's rows do not wait for the walk's: a running background batch is preempted.
     # The slot it may hold is freed by preempting it, so only what else holds work back

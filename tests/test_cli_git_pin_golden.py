@@ -303,26 +303,43 @@ class _Pin:
         self.labels.origin(self.url, suffix, store="STORE_ID", source="SOURCE_ID")
 
     def _run(
-        self, mode: str, *args: str, fails: bool = False, repeats: str | None = None
+        self,
+        argv: list[str],
+        shown_argv: list[str],
+        key: str,
+        *,
+        fails: bool = False,
+        repeats: str | None = None,
     ) -> Invocation:
-        result = refused([self.url, mode, *args]) if fails else ok([self.url, mode, *args])
-        stdout = self.printed[args[0] if args else mode] = result.stdout
+        result = refused(argv) if fails else ok(argv)
+        stdout = self.printed[key] = result.stdout
         if repeats is not None:
             stdout = _name_the_repeat(stdout, self.printed[repeats], shown_by=quoted(repeats))
-        command = " ".join(["metab", self.shown, mode, *(quoted(arg) for arg in args)])
+        command = " ".join(["metab", *(quoted(arg) for arg in shown_argv)])
         self.blocks.append(block(command, result.exit_code, stdout, result.stderr))
         return result
 
     def show(self, selection: str, *options: str, fails: bool = False) -> Invocation:
-        return self._run("--show", selection, *options, fails=fails)
+        return self._run(
+            ["show", selection, "-C", self.url, *options],
+            ["show", selection, "-C", self.shown, *options],
+            selection,
+            fails=fails,
+        )
 
     def api(self, route: str, *, fails: bool = False, repeats: str | None = None) -> Invocation:
-        """``--api route``; *repeats* names an earlier route whose output this one repeats."""
+        """``api <route> -C <origin>``; *repeats* names an earlier route whose output this one repeats."""
 
-        return self._run("--api", route, fails=fails, repeats=repeats)
+        return self._run(
+            ["api", route, "-C", self.url],
+            ["api", route, "-C", self.shown],
+            route,
+            fails=fails,
+            repeats=repeats,
+        )
 
     def check_api(self) -> Invocation:
-        return self._run("--check-api")
+        return self._run(["check", self.url], ["check", self.shown], "check")
 
     def check(self, name: str) -> None:
         rendered = label_home(self.labels.apply("".join(self.blocks)), self.sandbox / "home")
@@ -382,7 +399,7 @@ def test_golden_pin_show(pin: _Pin) -> None:
     pin.show(f"/view/{_wire(b'g1-notes.md')}")
     pin.show(_wire(b"plain.md"))
     # The same answer as JSON, which is what a script reads.
-    pin.show("g1-data/x.md", "--format", "json")
+    pin.show("g1-data/x.md", "--json")
     pin.show("g1-absent.md", fails=True)
     pin.check("cli-git-pin-show.txt")
 

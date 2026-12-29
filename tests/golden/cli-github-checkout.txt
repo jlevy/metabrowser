@@ -1,5 +1,5 @@
 ## A read creates nothing: no home, no source, and no gh
-# metab checkout --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -27,11 +27,12 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
 --- gh ---
-# metab checkout --api '/api/plugin/github/pull?number=10'
+# metab api '/api/plugin/github/pull?number=10' -C checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=10
@@ -70,7 +71,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab checkout --api '/api/plugin/github/pull-files?number=7'
+# metab api '/api/plugin/github/pull-files?number=7' -C checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=7
@@ -103,7 +104,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## The list's first refresh publishes the source, with no store
-# metab checkout --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -133,6 +134,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 0,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -173,13 +175,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
@@ -190,7 +193,7 @@ gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-# metab checkout --api /api/cache/source/github-com-octo-demo-9vhngza0oa1
+# metab api /api/cache/source/github-com-octo-demo-9vhngza0oa1 -C checkout
 exit: 0
 --- stdout ---
 api: /api/cache/source/github-com-octo-demo-9vhngza0oa1
@@ -217,7 +220,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A record is read with gh alone, and has no comparison
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -273,7 +276,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af",
+  "record_revision": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -289,7 +292,7 @@ status: 200
   "size_route": null,
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -315,6 +318,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -428,27 +447,29 @@ gh api repos/octo/demo/pulls/10/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=10 cursor=start
-# metab checkout --show /pull/10
+# metab show /pull/10 -C checkout
 exit: 0
 --- stdout ---
 show: /pull/10
 route: /pull/10
+object: pull-request 10
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=current pull_state=draft fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=0 reviews=0 review_comments=0 checks=0 unavailable=comparison tab=conversation
 --- stderr ---
 --- gh ---
-# metab checkout --show /pulls
+# metab show /pulls -C checkout
 exit: 0
 --- stdout ---
 show: /pulls
 route: /pulls
+object: none
 kind: pull-request-list
 views: pull-request-list (default)
 model: pull-request list envelope; state=current list=open total=100 repository_total=102 catalog_fetched=102 fetched=100 complete=True truncated=False refreshing=False reader=gh:octo-reader fetched_at=2026-09-17T12:00:00Z
 --- stderr ---
 --- gh ---
-# metab checkout --api '/api/plugin/github/pull-markdown?number=10&part=body'
+# metab api '/api/plugin/github/pull-markdown?number=10&part=body' -C checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-markdown?number=10&part=body
@@ -456,7 +477,7 @@ status: 200
 {
   "number": 10,
   "fetched_at": "2026-09-17T12:00:00Z",
-  "record_revision": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af",
+  "record_revision": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475",
   "part": "body",
   "html": "\n<div><div><p>Not ready.</p></div></div>",
   "assets": {
@@ -587,7 +608,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab checkout --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -659,9 +680,8 @@ status: 200
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/7/files?per_page=100&page=1
-gh api user (If-None-Match)
 ## A subdirectory of the checkout, and an SSH remote, name the same repository
-# metab checkout/src --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C checkout/src
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -698,18 +718,19 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
 --- gh ---
-# metab ssh-checkout --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C ssh-checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -746,19 +767,20 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": [],
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 4,
-    "response_body_bytes": 90436
+    "response_body_bytes": 123766
   }
 }
 --- stderr ---
 --- gh ---
 ## On a fork, origin is the fork, and that is the repository listed
-# metab fork-checkout --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C fork-checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -786,11 +808,12 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
 --- gh ---
-# metab fork-checkout --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C fork-checkout --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -820,6 +843,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 0,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -856,6 +880,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
@@ -866,7 +891,7 @@ Error: the refresh ended with not_found_or_private
 gh api user
 gh api graphql catalog state=open cursor=start
 ## A remote the plugin's grammar refuses, and one that is not GitHub, list nothing
-# metab odd-checkout --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C odd-checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -894,11 +919,12 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
 --- gh ---
-# metab odd-checkout --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C odd-checkout --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -912,7 +938,7 @@ Error: /api/plugin/github/pulls-refresh returned HTTP 409
 --- body ---
 {"retry": true}
 --- gh ---
-# metab elsewhere --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C elsewhere
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -940,11 +966,12 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
 --- gh ---
-# metab elsewhere --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C elsewhere --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -959,7 +986,7 @@ Error: /api/plugin/github/pulls-refresh returned HTTP 409
 {"retry": true}
 --- gh ---
 ## A mirror opened later attaches its store to the same source, and a record written with no store is stale there whatever its age
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=10'
+# metab api '/api/plugin/github/pull?number=10' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=10
@@ -977,7 +1004,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af",
+  "record_revision": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -993,7 +1020,7 @@ status: 200
   "size_route": null,
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1019,6 +1046,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -1070,7 +1113,7 @@ cloned https://github.com/octo/demo in 0.0 s
 --- gh ---
 gh auth status
 gh api repos/octo/demo --jq .size
-# metab checkout --api /api/cache/source/github-com-octo-demo-9vhngza0oa1
+# metab api /api/cache/source/github-com-octo-demo-9vhngza0oa1 -C checkout
 exit: 0
 --- stdout ---
 api: /api/cache/source/github-com-octo-demo-9vhngza0oa1
@@ -1126,7 +1169,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -1146,7 +1189,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af",
+    "record_revision": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -1162,7 +1205,7 @@ status: 202
     "size_route": null,
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 10,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -1188,6 +1231,22 @@ status: 202
         "labels": [],
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [
+          {
+            "login": "maintainer",
+            "avatar_url": null,
+            "is_bot": false
+          }
+        ],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -1250,7 +1309,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+  "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1266,7 +1325,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=10&left=c691256511d05858850bc7684ae062fea0d41132&right=7a7d6596e515735d244dc1d942463c95851e139c&store=<STORE_TAG>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1292,6 +1351,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -1353,7 +1428,7 @@ gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=10 cursor=start
 ## The checkout's server offers no Files changed for that record: it has no store
-# metab checkout --api '/api/plugin/github/pull?number=10'
+# metab api '/api/plugin/github/pull?number=10' -C checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=10
@@ -1371,7 +1446,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+  "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1387,7 +1462,7 @@ status: 200
   "size_route": null,
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1413,6 +1488,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -1462,7 +1553,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A comparison request attaches the cached store without changing the folder
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -1482,7 +1573,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+    "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -1498,7 +1589,7 @@ status: 202
     "size_route": null,
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 10,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -1524,6 +1615,22 @@ status: 202
         "labels": [],
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [
+          {
+            "login": "maintainer",
+            "avatar_url": null,
+            "is_bot": false
+          }
+        ],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -1587,7 +1694,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+  "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1603,7 +1710,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=10&left=c691256511d05858850bc7684ae062fea0d41132&right=7a7d6596e515735d244dc1d942463c95851e139c&store=<STORE_TAG>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1629,6 +1736,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -1681,7 +1804,7 @@ status: 200
 --- body ---
 {"number": 10, "retry": true, "comparison": true}
 --- gh ---
-# metab checkout --api '/api/plugin/github/pull-comparison?number=10&left=c691256511d05858850bc7684ae062fea0d41132&right=7a7d6596e515735d244dc1d942463c95851e139c&base_policy=merge_base&build=<BUILD>&store=<STORE_TAG>'
+# metab api '/api/plugin/github/pull-comparison?number=10&left=c691256511d05858850bc7684ae062fea0d41132&right=7a7d6596e515735d244dc1d942463c95851e139c&base_policy=merge_base&build=<BUILD>&store=<STORE_TAG>' -C checkout
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-comparison?number=10&left=c691256511d05858850bc7684ae062fea0d41132&right=7a7d6596e515735d244dc1d942463c95851e139c&base_policy=merge_base&build=<BUILD>&store=<STORE_TAG>

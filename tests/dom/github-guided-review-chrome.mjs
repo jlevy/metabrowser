@@ -181,6 +181,7 @@ try {
   same("the tabs of a pull request with a guide", await evaluate(TABS), [
     "Guided Review",
     "Conversation",
+    "Commits",
     "Docs",
     "Changes",
     "Checks",
@@ -339,11 +340,49 @@ try {
   );
   await click("Previous step");
   await settled("Start with the count");
-  // The way on below a step names the next one.
+  // The way on below a step names the next one, and its button encloses wrapped text cleanly.
   same(
     "the way on below step 1",
     await evaluate(`document.querySelector(".github-pull-guide-pager-next").textContent`),
     "Step 2: Read the new guide",
+  );
+  const pagerGeometry = await evaluate(`(() => {
+    const pager = document.querySelector(".github-pull-guide-pager");
+    const next = pager.querySelector(".github-pull-guide-pager-next");
+    const label = next.querySelector(".github-pull-guide-arrow-label");
+    const saved = label.textContent;
+    const savedWidth = pager.style.maxWidth;
+    pager.style.maxWidth = "260px";
+    label.textContent = "Step 2: A deliberately long guided-review step title that wraps across multiple lines inside the pager button";
+    const br = next.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(next);
+    const cr = range.getBoundingClientRect();
+    const toolbar = document.querySelector(".github-pull-guide-references .diff-toolbar");
+    const toolbarEnd = toolbar?.querySelector(".diff-toolbar-end, .chip-group") ?? null;
+    const refCard = document.querySelector(".github-pull-guide-references .diff-file");
+    const toolbarPadding = toolbar ? getComputedStyle(toolbar).padding : null;
+    const toolbarRightDelta =
+      toolbarEnd && refCard
+        ? Math.abs(toolbarEnd.getBoundingClientRect().right - refCard.getBoundingClientRect().right)
+        : null;
+    label.textContent = saved;
+    pager.style.maxWidth = savedWidth;
+    return {
+      wrapped: br.height > 26,
+      enclosed: cr.top >= br.top && cr.bottom <= br.bottom && cr.left >= br.left && cr.right <= br.right,
+      toolbarPadding,
+      toolbarRightDelta,
+    };
+  })()`);
+  check(
+    "long pager step titles wrap inside the button border and diff toolbar aligns flush with cards",
+    pagerGeometry.wrapped &&
+      pagerGeometry.enclosed &&
+      pagerGeometry.toolbarPadding === "0px" &&
+      pagerGeometry.toolbarRightDelta !== null &&
+      pagerGeometry.toolbarRightDelta <= 1,
+    JSON.stringify(pagerGeometry),
   );
   await evaluate(`document.querySelector(".github-pull-guide-pager-next").click()`);
   await settled("Read the new guide");
@@ -363,6 +402,7 @@ try {
   );
   same("the tabs of a pull request with no guide", await evaluate(TABS), [
     "Conversation",
+    "Commits",
     "Docs",
     "Changes",
     "Checks",

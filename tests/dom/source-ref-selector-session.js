@@ -34,6 +34,44 @@ async function run() {
   const topicPage = { pin: branches.pin, ref: branches.ref };
   const onNotes = { view: recorded.views.notes };
 
+  for (const scenario of [
+    { name: "a qualified branch keeps an existing file", status: 200, suffix: "NOTES.md" },
+    { name: "a qualified branch without the file opens at its root", status: 404, suffix: "" },
+    {
+      name: "a qualified branch keeps Commits selected",
+      tab: "git",
+      suffix: ' {"gitLanding":true}',
+    },
+  ]) {
+    const root = "/tree/branch/feature/";
+    const view = "/tree/branch/topic/NOTES.md";
+    const qualified = createPage({ view, tab: scenario.tab });
+    const changed = selectorRuntime.createSelector(
+      {
+        ...qualified.deps,
+        qualifiedHref(ref, from) {
+          assert(ref === "refs/heads/feature", "chooser lost the named ref");
+          assert(from === null || from === view, "chooser lost the current view");
+          return from === null ? root : `${root}NOTES.md`;
+        },
+      },
+      { shown: topicPage, checkout: true },
+    );
+    const opening = changed.choose("refs/heads/feature");
+    if (scenario.status !== undefined) {
+      await qualified.answer({ status: scenario.status, body: null });
+    }
+    await opening;
+    const result = qualified.observe(scenario.name);
+    assert(
+      result.requests.every((request) => request.startsWith("HEAD /api/file?tree_view=")),
+      "qualified choice tried to change the shared pin",
+    );
+    assert(result.navigated?.[0] === root + scenario.suffix, "qualified choice landed elsewhere");
+    steps.push(result);
+    changed.dispose();
+  }
+
   // A page on topic, showing NOTES.md.
   let page = createPage(onNotes);
   let selector = selectorRuntime.createSelector(page.deps, { shown: topicPage });

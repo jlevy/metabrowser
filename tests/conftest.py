@@ -64,7 +64,12 @@ os.environ["METABROWSER_ORIGIN_STORE"] = "0"
 os.environ["METABROWSER_STATE_DIR"] = os.path.join(
     tempfile.gettempdir(), f"metabrowser-test-state-{os.getpid()}"
 )
-for _capability_env in ("METAB_UNTRUSTED", "METAB_ACTIVE_CONTENT", "METAB_ALLOW_EDITS"):
+for _capability_env in (
+    "METAB_UNTRUSTED",
+    "METAB_ACTIVE_CONTENT",
+    "METAB_ALLOW_EDITS",
+    "METABROWSER_OFFLINE",
+):
     os.environ.pop(_capability_env, None)
 # Where `--present` opens a target is the operator's preference; a test that reads one
 # sets it.
@@ -319,12 +324,13 @@ def pytest_runtestloop(session: pytest.Session) -> Generator[None, object, objec
         and any(item.get_closest_marker(suite_tiers.CHROME_MARKER) for item in session.items)
     ):
         basetemp = session.config._tmp_path_factory.getbasetemp()  # pyright: ignore[reportAttributeAccessIssue]
-        told = chrome_starts.warm_up(basetemp)
-        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
-        if isinstance(reporter, pytest.TerminalReporter):
-            for line in told:
-                reporter.write_line(line)
-            reporter.flush()
+        with chrome_starts.shared_session(basetemp) as told:
+            reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+            if isinstance(reporter, pytest.TerminalReporter):
+                for line in told:
+                    reporter.write_line(line)
+                reporter.flush()
+            return (yield)
     return (yield)
 
 
@@ -524,6 +530,82 @@ def _reset_label_sets() -> Generator[None, None, None]:  # pyright: ignore[repor
 
 
 @pytest.fixture(autouse=True)
+def _reset_repo_metadata() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
+    """Start every test with no unwritten repository-metadata outcome, as a new process.
+
+    ``repo_metadata`` keeps refused-write outcomes per process by home and source, and
+    the fixtures share one source, so a refusal one test remembered would reach the next.
+    A process that never imported it holds none, and is not made to import it here.
+    """
+
+    def forget() -> None:
+        loaded = sys.modules.get("metabrowser.builtin_plugins.github.repo_metadata")
+        if loaded is not None:
+            loaded.forget()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
+def _reset_contributors() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
+    """Start every test with no unwritten contributors outcome, as a new process.
+
+    ``contributors`` keeps refused-write outcomes per process by home and source, and the
+    fixtures share one source, so a refusal one test remembered would reach the next. A
+    process that never imported it holds none, and is not made to import it here.
+    """
+
+    def forget() -> None:
+        loaded = sys.modules.get("metabrowser.builtin_plugins.github.contributors")
+        if loaded is not None:
+            loaded.forget()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
+def _reset_repo_activity() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
+    """Start every test with no unwritten repository-activity outcome, as a new process.
+
+    ``activity`` keeps refused-write outcomes per process by home and source, and the
+    fixtures share one source, so a refusal one test remembered would reach the next. A
+    process that never imported it holds none, and is not made to import it here.
+    """
+
+    def forget() -> None:
+        loaded = sys.modules.get("metabrowser.builtin_plugins.github.activity")
+        if loaded is not None:
+            loaded.forget()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
+def _reset_repo_releases() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
+    """Start every test with no unwritten repository-releases outcome, as a new process.
+
+    ``releases`` keeps refused-write outcomes per process by home and source, and the
+    fixtures share one source, so a refusal one test remembered would reach the next. A
+    process that never imported it holds none, and is not made to import it here.
+    """
+
+    def forget() -> None:
+        loaded = sys.modules.get("metabrowser.builtin_plugins.github.releases")
+        if loaded is not None:
+            loaded.forget()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
 def _reset_probe_turns() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
     """Start every test with no probe in flight and none refused, as a new process.
 
@@ -648,6 +730,12 @@ def _reset_process_caches() -> Generator[None, None, None]:  # pyright: ignore[r
     from metabrowser.cache import probe
 
     home._HELD_DIRECTORIES.clear()  # pyright: ignore[reportPrivateUsage]
+    local_sqlite = sys.modules.get("metabrowser.cache.local_sqlite")
+    if local_sqlite is not None:
+        local_sqlite.LOCAL_SQLITE_POOL.close_all()
+    pull_catalog = sys.modules.get("metabrowser.builtin_plugins.github.pull_catalog")
+    if pull_catalog is not None:
+        pull_catalog.clear_warm_overlay()
     probe._RESULTS.clear()  # pyright: ignore[reportPrivateUsage]
     tree._IGNORE_CACHE.clear()  # pyright: ignore[reportPrivateUsage]
     events_route._CATALOG_BODY_CACHE.clear()  # pyright: ignore[reportPrivateUsage]

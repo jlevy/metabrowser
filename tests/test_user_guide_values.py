@@ -23,6 +23,8 @@ from typing import get_args
 import click
 from watchfiles import DefaultFilter
 
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError
+from metabrowser.builtin_plugins.github.gh_lists import cache_unwritable
 from metabrowser.builtin_plugins.github.gh_status import GH_MINIMUM_LABEL
 from metabrowser.cache.free_space import FREE_SPACE_RESERVE_ENV, FREE_SPACE_RESERVE_MB
 from metabrowser.cli.exit_codes import (
@@ -136,6 +138,15 @@ def _charted_agents() -> str:
     return _series(list(dict.fromkeys(names)))
 
 
+def _advice_once_in_use() -> str:
+    """The last sentence of a ``cache_unwritable`` whose write waited for data in use."""
+
+    waited = cache_unwritable(
+        "The list", CatalogBusyError(), source="https://github.com/octo/demo", checkout=False
+    )
+    return str(waited).rsplit(". ", 1)[-1]
+
+
 def stated_values() -> list[Stated]:
     """Every value a user guide restates, with what its source sets now."""
 
@@ -230,6 +241,12 @@ def stated_values() -> list[Stated]:
         ),
         Stated(
             "docs/reference-plugin-github.md",
+            "how a cache_unwritable ends that waited for data in use",
+            r"A message that ends “([^”]+)” means the saved data was in use",
+            (_advice_once_in_use(),),
+        ),
+        Stated(
+            "docs/reference-plugin-github.md",
             "the freshness window",
             r"current for (\d+) seconds after its fetch",
             (str(int(FRESHNESS_WINDOW_S)),),
@@ -254,26 +271,26 @@ def stated_values() -> list[Stated]:
         ),
         Stated(
             "docs/reference-cli.md",
-            "the --present refusal status",
-            r"^\| (\d+) \| `--present`: ROOT cannot be presented",
+            "the open refusal status",
+            r"^\| (\d+) \| `metab open`: TARGET cannot be presented",
             (str(PRESENT_REFUSED_EXIT_CODE),),
         ),
         Stated(
             "docs/reference-cli.md",
-            "the --present status when no app takes the target",
-            r"^\| (\d+) \| `--present`: no app takes the target",
+            "the open status when no app takes the target",
+            r"^\| (\d+) \| `metab open`: no app takes the target",
             (str(PRESENT_NO_APP_EXIT_CODE),),
         ),
         Stated(
             "docs/reference-cli.md",
-            "the --present status when LaunchServices is blocked",
-            r"^\| (\d+) \| `--present`: LaunchServices could not be asked",
+            "the open status when LaunchServices is blocked",
+            r"^\| (\d+) \| `metab open`: LaunchServices could not be asked",
             (str(PRESENT_BLOCKED_EXIT_CODE),),
         ),
         Stated(
             "docs/reference-cli.md",
-            "the variable that names the app --present looks for",
-            r"^\| `(\w+)` \| The app `--present` hands a target to",
+            "the variable that names the app open looks for",
+            r"^\| `(\w+)` \| The app `metab open` hands a target to",
             (BUNDLE_ID_ENV,),
         ),
         Stated(
@@ -512,7 +529,7 @@ def test_the_values_check_sees_what_it_must() -> None:
     assert _series(["a", "b"]) == "a and b"
 
 
-_PRESENT_SECTION = "Presenting a Target: `--present`"
+_PRESENT_SECTION = "Presenting a Target (`metab open`)"
 
 
 def test_the_present_guide_names_every_delivery_code_and_kind() -> None:
@@ -524,5 +541,5 @@ def test_the_present_guide_names_every_delivery_code_and_kind() -> None:
 
     assert table == list(get_args(DeliveryCode.__value__)), "update the guide's code table"
     assert kinds is not None
-    named = re.findall(r"`([a-z_]+)`", kinds.group(1))
+    named = re.findall(r"`([a-z][a-z0-9_-]*)`", kinds.group(1))
     assert sorted(named) == sorted(get_args(PresentKind.__value__)), "update the kind list"

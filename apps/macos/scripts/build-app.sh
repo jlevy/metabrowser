@@ -70,13 +70,23 @@ printf 'APPL????' >"$app/Contents/PkgInfo"
 # The variant's icon: the canary icon for dev, the published icon for release.
 [[ "${ICON:-1}" == 0 ]] || cp "$icon_source" "$app/Contents/Resources/AppIcon.icns"
 
-# A clean build ships the notice at its stamped commit. A development build can
-# ship a local edit with the -dirty stamp.
-if [[ -n "$commit" && "$commit" != *-dirty ]]; then
-  git cat-file blob "$commit:$app_glyph_license" >"$app/Contents/Resources/${app_glyph_license##*/}"
-else
-  cp "../../$app_glyph_license" "$app/Contents/Resources/"
-fi
+# A clean build ships bundle inputs from its stamped commit. A development build
+# can ship local edits with the -dirty stamp.
+copy_bundle_resource() {
+  local source="$1" destination="$2"
+  if [[ -n "$commit" && "$commit" != *-dirty ]]; then
+    git cat-file blob "$commit:$source" >"$destination"
+  else
+    cp "../../$source" "$destination"
+  fi
+}
+
+resources="$app/Contents/Resources"
+copy_bundle_resource "$app_glyph_license" "$resources/${app_glyph_license##*/}"
+mkdir -p "$resources/Fonts"
+for font_file in "${app_font_files[@]}"; do
+  copy_bundle_resource "$app_font_directory/$font_file" "$resources/Fonts/$font_file"
+done
 
 plutil -lint "$plist"
 

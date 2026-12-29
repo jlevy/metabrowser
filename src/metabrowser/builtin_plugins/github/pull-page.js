@@ -40,26 +40,84 @@
 // sets the rebuilt nodes in a KPress article of its own making, so a text reads as the
 // same Markdown in a file does.
 
+import { asksHeldUntil, nextAskAt, rateLimitLifts } from "./automatic-asks.js";
 import {
   comparisonKey,
   createComparisonPrefetch,
   diffComparisonLoader,
   documentComparisons,
+  documentPullSizes,
+  pullSizeLoader,
 } from "./comparison-prefetch.js";
+import {
+  extractSuggestionBlocks,
+  groupReviewThreads,
+  parseUnifiedTimelineProjection,
+  RENDERED_DESCRIPTION_CHARS,
+  RENDERED_DESCRIPTIONS,
+  RENDERED_PART_CHARS,
+  RENDERED_PARTS,
+  renderSuggestionPreview,
+  renderTimelineEventRow,
+  scrollToCommentFragment,
+  sharedRenderedTextCache,
+  wrapResolvedThread,
+} from "./conversation-view.js";
 import {
   rateLimitText,
   refreshFailureText,
+  refreshOutcomePolicy,
   refreshRefusedText,
+  savedDataCopy,
   setupHelp,
   unavailableText,
 } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
+import {
+  actionText,
+  actorSentence,
+  agesLine,
+  authorAssociationBadge,
+  authorLabel,
+  avatarUrl,
+  botBadge,
+  commitRef,
+  describeLabel,
+  detailEyebrow,
+  editedCue,
+  h,
+  holdLiftText,
+  isPlainClick,
+  knownLabels,
+  labelChip,
+  labelColorProperties,
+  minimizedDisclosure,
+  outside,
+  pageHeaderParts,
+  placeChildren,
+  pullAge,
+  reactionsBar,
+  relativeAge,
+  repoNameFromSource,
+  retellAges,
+  rowStrut,
+  safeInternalHref,
+  safeLink,
+  showNote,
+  stateBadge,
+  statusLine,
+  stickyHeaderBar,
+  tipWhenCut,
+  titleHeading,
+  widestNote,
+} from "./github-ui.js";
 import {
   GUIDE_DOCUMENT_HOLD_MS,
   GUIDE_INTRODUCTION_HOLD_MS,
   guideAsks,
   guideReads,
 } from "./guide-reads.js";
+import { renderMetadataRail } from "./metadata-rail.js";
 import { createOperationalRequests } from "./operational-requests.js";
 import { livePullChanges } from "./pull-live-changes.js";
 import {
@@ -67,7 +125,6 @@ import {
   readinessBadge,
   readinessForState,
   readinessIcon,
-  readinessSizers,
   requirementBadge,
   STATUS_ORDER,
   statusWord,
@@ -91,7 +148,6 @@ import {
   listedAnywhere,
   listedState,
   noteRecord,
-  PULL_STATES,
   pullStateIcon,
   withListedState,
 } from "./pull-state.js";
@@ -150,10 +206,38 @@ export const FIRST_SCREEN_AHEAD = 3;
 // 1 to 56 parts (median 5, p90 21). So the descriptions' bound holds 64 near p90 with their
 // texts, and the others' about 230 at the mean, some 25 conversations: at most 3 million
 // code units, 6 MB, in all.
-export const RENDERED_DESCRIPTIONS = 64;
-export const RENDERED_DESCRIPTION_CHARS = 1_000_000;
-export const RENDERED_PARTS = 256;
-export const RENDERED_PART_CHARS = 2_000_000;
+export {
+  actionText,
+  actorSentence,
+  agesLine,
+  authorLabel,
+  avatarUrl,
+  describeLabel,
+  detailEyebrow,
+  h,
+  holdLiftText,
+  isPlainClick,
+  labelChip,
+  labelColorProperties,
+  pageHeaderParts,
+  pullAge,
+  RENDERED_DESCRIPTION_CHARS,
+  RENDERED_DESCRIPTIONS,
+  RENDERED_PART_CHARS,
+  RENDERED_PARTS,
+  relativeAge,
+  repoNameFromSource,
+  retellAges,
+  rowStrut,
+  safeInternalHref,
+  safeLink,
+  showNote,
+  stateBadge,
+  statusLine,
+  tipWhenCut,
+  titleHeading,
+  widestNote,
+};
 // How long Changes keeps a comparison with rendered Markdown out of sight while its first
 // screen's Markdown files wait for Rendered, so they first show at the height they keep and
 // the files below them never move by themselves. A file still waiting at this bound shows
@@ -233,28 +317,6 @@ const CHANGES_KEY = "pullChanges";
 // How long an idle browser may take before Files changed is fetched anyway. A page rendering
 // its conversation is not idle, and the comparison should not wait for all of it.
 export const PREFETCH_IDLE_TIMEOUT_MS = 300;
-// Pull requests' sizes, by their size route, kept for the document: a route names two
-// immutable commits, so its size never changes. Bounded as a Pulls window's rows are; each
-// entry is two numbers.
-const KEPT_PULL_SIZES_LIMIT = 256;
-/** @type {Map<string, {pushed_bytes: number | null, diff_bytes: number | null}>} */
-const KEPT_PULL_SIZES = new Map();
-
-/**
- * @param {string} route
- * @param {{pushed_bytes: number | null, diff_bytes: number | null}} size
- */
-function keepPullSize(route, size) {
-  KEPT_PULL_SIZES.delete(route);
-  KEPT_PULL_SIZES.set(route, size);
-  while (KEPT_PULL_SIZES.size > KEPT_PULL_SIZES_LIMIT) {
-    const oldest = KEPT_PULL_SIZES.keys().next();
-    if (oldest.done) {
-      break;
-    }
-    KEPT_PULL_SIZES.delete(oldest.value);
-  }
-}
 
 /**
  * A comparison's file count, from the manifest of what was read of it, or null.
@@ -322,6 +384,9 @@ const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
 // 13–21 ms in Node. Both routes can answer with the capped record. Allow transfer
 // time and the server's intentional CORE_WAIT_TIMEOUT_S and FULL_WAIT_TIMEOUT_S.
 const RECORD_RESPONSE_TIMEOUT_MS = 30_000;
+// Bounded wait for Markdown body/comment renders (`pull-markdown`) so two hung
+// renders can never permanently exhaust `MARKDOWN_CONCURRENCY`.
+export const MARKDOWN_REQUEST_TIMEOUT_MS = 15_000;
 // The repository's list of pull requests, whose scan says which records GitHub changed.
 const CATALOG_REFRESH_ROUTE = "/api/plugin/github/pulls-refresh";
 const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
@@ -329,13 +394,23 @@ const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
 const VERIFIED_HEADER = "x-metabrowser-verified";
 const MARKDOWN_ROUTE = "/api/plugin/github/pull-markdown";
 const TIMELINE_ROUTE = "/api/plugin/github/pull-timeline";
+const TIMELINE_REFRESH_ROUTE = "/api/plugin/github/pull-timeline-refresh";
 // Give a transient queue or provider failure one chance to clear while the reader stays.
 export const TIMELINE_RETRY_MS = 1000;
-// The longest wait the server may name for a timeline its budget refused (`retry_after_s`,
-// HELD_RETRY_S in pull_timeline.py): the schema's own bound, an hour.
-const TIMELINE_HELD_MAX_S = 3600;
+// Bounded polling backoff while a coordinator timeline refresh job runs (`refreshing: true`).
+const TIMELINE_POLL_BASE_MS = 1000;
+const TIMELINE_POLL_CAP_MS = 8000;
+const MAX_TIMELINE_POLLS = 12;
 // Guided Review leads, when the description carries a guide: it is the author's reading order.
-export const TABS = Object.freeze(["guided", "", "conversation", "docs", "files", "checks"]);
+export const TABS = Object.freeze([
+  "guided",
+  "",
+  "conversation",
+  "commits",
+  "docs",
+  "files",
+  "checks",
+]);
 /** How far a title may overhang its two-line box and still be whole: its descenders. */
 const TITLE_OVERHANG_PX = 4;
 /**
@@ -349,6 +424,7 @@ const TITLE_OVERHANG_PX = 4;
 const PULL_TABS = Object.freeze([
   Object.freeze({ id: "guided", label: "Guided Review", key: "r" }),
   Object.freeze({ id: "", label: "Conversation", key: "c" }),
+  Object.freeze({ id: "commits", label: "Commits", key: "m" }),
   Object.freeze({ id: "docs", label: "Docs", key: "d" }),
   Object.freeze({ id: "files", label: "Changes", key: "g" }),
   Object.freeze({ id: "checks", label: "Checks", key: "e" }),
@@ -397,15 +473,27 @@ export function warmGuide(envelope) {
     return;
   }
   warmingDescriptions.add(key);
-  void fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`)
-    .then(async (response) => {
-      if (response.ok) {
-        const body = await response.json();
-        if (body.record_revision === revision) {
-          rememberRendered(source, number, "body", description, body);
-        }
+  const runWarm = async (/** @type {AbortSignal | undefined} */ signal) => {
+    const response = await fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`, {
+      cache: "no-store",
+      signal,
+    });
+    if (response.ok) {
+      const body = await response.json();
+      if (body.record_revision === revision) {
+        rememberRendered(source, number, "body", description, body);
       }
-    })
+    }
+  };
+  const deadline = globalThis.window?.MetabrowserRequestErrors?.withRequestDeadline;
+  const canDeadline =
+    typeof deadline === "function" &&
+    typeof AbortSignal === "function" &&
+    typeof AbortSignal.timeout === "function" &&
+    typeof AbortSignal.any === "function";
+  void (
+    canDeadline ? deadline(runWarm, { timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS }) : runWarm(undefined)
+  )
     .catch(() => {})
     .finally(() => warmingDescriptions.delete(key));
 }
@@ -529,6 +617,18 @@ const REFRESH_FAILURES = Object.freeze({
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
 const REFRESH_PROGRESS = "Refreshing…";
+/**
+ * Ambient connectivity and rate-limit outcomes: when a cached pull request is already
+ * displayed, these surface through the Cloud Status health provider rather than injecting
+ * an inline error banner into the header.
+ */
+export const AMBIENT_CONNECTIVITY_OUTCOMES = new Set([
+  "offline",
+  "network_error",
+  "rate_limited",
+  "github_unavailable",
+  "timeout",
+]);
 
 /**
  * A review's state, said by a chip after its heading where the verb does not say it
@@ -662,8 +762,8 @@ const TRUNCATED = Object.freeze({
 
 /**
  * @typedef {{kind: "commit", oid: string, subject: string, committed_at: string | null}} TimelineCommit
- * @typedef {{kind: "comment" | "review", id: string} | TimelineCommit} TimelineEvent
- * @typedef {{state: "complete" | "partial" | "unavailable", events: TimelineEvent[], retryable: boolean, heldMs: number | null}} TimelineProjection
+ * @typedef {import("./conversation-view.js").UnifiedTimelineEvent} TimelineEvent
+ * @typedef {import("./conversation-view.js").UnifiedTimelineProjection} TimelineProjection
  */
 
 /**
@@ -733,9 +833,12 @@ const TRUNCATED = Object.freeze({
  *   canFetchComparison: boolean,
  *   freshness: string | null,
  *   failure: string | null,
+ *   failureOutcome?: string | null,
  *   failureAt?: string | null,
  *   failureHelp?: "install" | "update",
+ *   failureAction?: "reset_data",
  *   failureHold?: true,
+ *   resetting?: true,
  *   refreshFailed: boolean,
  *   pull: null | {
  *     title: string, number: number, state: import("./pull-state.js").PullState, stateLabel: string, author: string,
@@ -765,69 +868,6 @@ const TRUNCATED = Object.freeze({
  * }} PullModel
  */
 
-/**
- * How long ago an ISO timestamp was, the way the freshness row says it.
- *
- * @param {string | null} iso
- * @param {number} nowMs
- */
-export function relativeAge(iso, nowMs) {
-  const at = iso === null ? Number.NaN : Date.parse(iso);
-  if (!Number.isFinite(at)) {
-    return "at an unknown time";
-  }
-  const seconds = Math.max(0, Math.floor((nowMs - at) / 1000));
-  if (seconds < 60) {
-    return "just now";
-  }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes} min ago`;
-  }
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
-}
-
-/**
- * A freshness note as wide as its age makes it: its age put at the widest `relativeAge`
- * says, "59 min ago", so the note's slot is that wide whatever the age reads (mb-ne91). An
- * age wider still, "at an unknown time", sizes its own note. Exported for
- * tests/dom/github-pull-page-mount-behavior.js, whose golden records what it gives.
- *
- * @param {string} note
- */
-export function widestNote(note) {
-  const widest = note.replace(/just now|\d+ (?:min|h|d) ago/, "59 min ago");
-  return widest.length >= note.length ? widest : note;
-}
-
-/**
- * When a rate limit's hold lifts, as the note says it in the freshness note's place: a time
- * of day in the locale's short form when it lifts today, "2:05 PM", and otherwise a short
- * date and time, "11/19/26, 2:05 PM" (B3 of review B on #506). The whole timestamp the page
- * prints elsewhere, "11/18/2026, 2:05:00 PM", left the hold 120 px wider than the age it
- * replaces, so it left the author's row from 640 px down. *locale* and *timeZone* default to
- * the reader's; a session passes its own so what it prints does not depend on the machine.
- *
- * @param {number} liftMs
- * @param {number} nowMs
- * @param {string} [locale]
- * @param {string} [timeZone]
- */
-export function holdLiftText(liftMs, nowMs, locale = undefined, timeZone = undefined) {
-  const day = new Intl.DateTimeFormat(locale, {
-    timeZone,
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  });
-  const today = day.format(liftMs) === day.format(nowMs);
-  return new Intl.DateTimeFormat(
-    locale,
-    today ? { timeZone, timeStyle: "short" } : { timeZone, dateStyle: "short", timeStyle: "short" },
-  ).format(liftMs);
-}
-
 /** @param {unknown} value */
 function text(value) {
   return typeof value === "string" ? value : "";
@@ -844,98 +884,9 @@ function who(login) {
 }
 
 /**
- * A label as the header draws it. `color` is GitHub's six hex digits, or null for a label
- * drawn neutral; `style` is the custom properties github/styles.css paints a colored chip
- * from; `tip` is the label's description, its chip's tooltip, or null for none.
- * @typedef {{name: string, color: string | null, style: string | null, tip: string | null}} PullLabel
+ * @typedef {import("./github-ui.js").PullLabel} PullLabel
+ * @typedef {import("./github-ui.js").RepositoryLabel} RepositoryLabel
  */
-
-/**
- * The custom properties github.com sets on a label for its stylesheet's formula: the
- * color's red, green, and blue, 0 to 255, and its hue in degrees and saturation and
- * lightness in percent, each rounded to a whole number as github.com rounds them: these are
- * the values github.com set on each of 112 colors of six public repositories' labels
- * (tests/fixtures/github-label-colors.json, read 2026-11-15). Null for anything but six hex
- * digits.
- *
- * @param {unknown} color
- * @returns {string | null}
- */
-export function labelColorProperties(color) {
-  if (typeof color !== "string" || !/^[0-9a-fA-F]{6}$/.test(color)) {
-    return null;
-  }
-  const [r, g, b] = [0, 2, 4].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
-  const [red, green, blue] = [r, g, b].map((channel) => channel / 255);
-  const max = Math.max(red, green, blue);
-  const min = Math.min(red, green, blue);
-  const chroma = max - min;
-  const lightness = (max + min) / 2;
-  let hue = 0;
-  let saturation = 0;
-  if (chroma > 0) {
-    saturation = chroma / (1 - Math.abs(2 * lightness - 1));
-    const sector =
-      max === red
-        ? ((green - blue) / chroma) % 6
-        : max === green
-          ? (blue - red) / chroma + 2
-          : (red - green) / chroma + 4;
-    hue = sector * 60;
-    if (hue < 0) {
-      hue += 360;
-    }
-  }
-  const [h, s, l] = [hue, saturation * 100, lightness * 100].map(Math.round);
-  return `--github-label-r:${r};--github-label-g:${g};--github-label-b:${b};--github-label-h:${h};--github-label-s:${s};--github-label-l:${l}`;
-}
-
-/**
- * A label's chip, our chip's size: a label with GitHub's color carries it, and the custom
- * properties github/styles.css paints it from, and one with a description has it as its
- * tooltip, which says what the name does not (docs/design-system.md, "Label Colors").
- *
- * @param {PullLabel} label
- */
-export function labelChip(label) {
-  /** @type {Record<string, string>} */
-  const attributes = { class: "github-pull-label" };
-  if (label.color !== null && label.style !== null) {
-    attributes["data-color"] = label.color;
-    attributes.style = label.style;
-  }
-  if (label.tip !== null) {
-    attributes["data-tip-text"] = label.tip;
-  }
-  return h("span", attributes, [label.name]);
-}
-
-/**
- * A label of the repository's set, as the pull envelope's `repository_labels` names it.
- * @typedef {{name: string, color: string | null, description: string | null}} RepositoryLabel
- */
-
-/**
- * The repository's labels the envelope carries, by name: those its record or core names
- * without a color, as one cached before label colors does (`mb-varu`).
- *
- * @param {unknown} entries
- * @returns {Map<string, RepositoryLabel>}
- */
-function knownLabels(entries) {
-  /** @type {Map<string, RepositoryLabel>} */
-  const known = new Map();
-  for (const entry of list(entries)) {
-    if (entry !== null && typeof entry === "object" && typeof entry.name === "string") {
-      known.set(entry.name, {
-        name: entry.name,
-        color: typeof entry.color === "string" ? entry.color : null,
-        description: typeof entry.description === "string" ? entry.description : null,
-      });
-    }
-  }
-  return known;
-}
 
 /**
  * Whether the record or core the envelope shows names a label without a usable color that
@@ -955,34 +906,6 @@ function labelsMissing(envelope) {
         : {};
     return labelColorProperties(label.color) === null && !known.has(text(label.name));
   });
-}
-
-/**
- * A label with its own color is drawn as it is; one named without a color takes the
- * repository's color and description for that name, so its chip is colored on first paint
- * whenever the repository's labels are cached.
- *
- * @param {unknown} value
- * @param {ReadonlyMap<string, RepositoryLabel>} [known]
- * @returns {PullLabel}
- */
-export function describeLabel(value, known = new Map()) {
-  const label =
-    value !== null && typeof value === "object"
-      ? /** @type {Record<string, unknown>} */ (value)
-      : {};
-  const name = text(label.name);
-  const own = labelColorProperties(label.color);
-  const repository = own === null ? known.get(name) : undefined;
-  const color = own !== null ? label.color : repository?.color;
-  const style = own ?? labelColorProperties(color);
-  const description = text(label.description) || text(repository?.description);
-  return {
-    name,
-    color: style === null ? null : text(color).toLowerCase(),
-    style,
-    tip: description.trim() ? description : null,
-  };
 }
 
 // The order `gh pr checks` lists a head's checks in (`pkg/cmd/pr/checks/output.go` in gh
@@ -1151,62 +1074,145 @@ function timeline(record) {
   );
 }
 
-/** @param {unknown} value @param {string} revision @returns {TimelineProjection | null} */
-function readTimelineProjection(value, revision) {
-  if (value === null || typeof value !== "object") {
+/**
+ * Pure projection of PR metadata rail inputs and per-card enrichment (role/bot badges,
+ * reactions, edited timestamps, minimized flags, closing issues, review thread resolution)
+ * from the cached `PullEnvelope` and optional `UnifiedTimelineProjection`.
+ *
+ * @param {PullEnvelope | null} envelope
+ * @param {import("./conversation-view.js").UnifiedTimelineProjection | null} [projection]
+ */
+export function describePullMetadata(envelope, projection = null) {
+  const record = envelope?.record ?? null;
+  const pull = record?.pull ?? null;
+  if (!record || !pull) {
     return null;
   }
-  const answer = /** @type {Record<string, unknown>} */ (value);
-  const state = answer.state;
-  if (
-    answer.record_revision !== revision ||
-    (state !== "complete" && state !== "partial" && state !== "unavailable") ||
-    !Array.isArray(answer.events)
-  ) {
-    return null;
-  }
-  /** @type {TimelineEvent[]} */
-  const events = [];
-  for (const event of answer.events) {
-    if (
-      event?.kind === "commit" &&
-      typeof event.oid === "string" &&
-      /^[a-f0-9]{40}$/.test(event.oid)
-    ) {
-      events.push({
-        kind: "commit",
-        oid: event.oid,
-        subject: text(event.subject),
-        committed_at: typeof event.committed_at === "string" ? event.committed_at : null,
+  const known = knownLabels(envelope?.repository_labels);
+  /** @type {Map<string, {login: string, avatar_url: string | null, state: string | null}>} */
+  const reviewerMap = new Map();
+  for (const rev of list(record.reviews)) {
+    const login = typeof rev?.author === "string" ? rev.author : "";
+    if (!login || login === pull.author) {
+      continue;
+    }
+    const st = typeof rev.state === "string" ? rev.state.toUpperCase() : "COMMENTED";
+    if (st !== "PENDING") {
+      reviewerMap.set(login, {
+        login,
+        avatar_url: avatarUrl(rev.author_avatar_url),
+        state: st,
       });
-    } else if (
-      (event?.kind === "comment" || event?.kind === "review") &&
-      typeof event.id === "string" &&
-      /^[1-9][0-9]*$/.test(event.id)
-    ) {
-      events.push({ kind: event.kind, id: event.id });
     }
   }
-  const retryable = state !== "complete" && answer.retryable === true;
-  const wait = answer.retry_after_s;
-  // The budget refused the read: the server says how long to wait before asking again.
-  const heldMs =
-    retryable &&
-    state === "unavailable" &&
-    typeof wait === "number" &&
-    Number.isInteger(wait) &&
-    wait >= 1 &&
-    wait <= TIMELINE_HELD_MAX_S
-      ? wait * 1000
+  for (const req of list(pull.requested_reviewers)) {
+    const login = typeof req?.login === "string" ? req.login : "";
+    if (login && !reviewerMap.has(login)) {
+      reviewerMap.set(login, {
+        login,
+        avatar_url: avatarUrl(req.avatar_url),
+        state: "PENDING",
+      });
+    }
+  }
+  const requestedTeams = list(pull.requested_teams)
+    .filter((t) => t && typeof t.slug === "string")
+    .map((t) => ({ slug: t.slug, name: typeof t.name === "string" ? t.name : null }));
+  const assignees = list(pull.assignees)
+    .filter((a) => a && typeof a.login === "string")
+    .map((a) => ({ login: a.login, avatar_url: avatarUrl(a.avatar_url) }));
+  const participants = list(pull.participants)
+    .filter((p) => p && typeof p.login === "string")
+    .map((p) => ({
+      login: p.login,
+      avatar_url: avatarUrl(p.avatar_url),
+      is_bot: p.is_bot === true,
+    }));
+  const milestone =
+    pull.milestone && typeof pull.milestone === "object" && typeof pull.milestone.title === "string"
+      ? {
+          number: typeof pull.milestone.number === "number" ? pull.milestone.number : null,
+          title: pull.milestone.title,
+          state: typeof pull.milestone.state === "string" ? pull.milestone.state : null,
+          open_issues:
+            typeof pull.milestone.open_issues === "number" ? pull.milestone.open_issues : null,
+          closed_issues:
+            typeof pull.milestone.closed_issues === "number" ? pull.milestone.closed_issues : null,
+        }
       : null;
-  return { state, events, retryable, heldMs };
+
+  /** @type {Map<string, {association: string, isBot: boolean, reactions: import("./github-ui.js").ReactionSummary[], editedAt: string | null, isMinimized: boolean, minimizedReason: string | null}>} */
+  const cardMeta = new Map();
+  const extraMeta = projection?.commentMeta ?? {};
+  const collectMeta = (
+    /** @type {string} */ key,
+    /** @type {Record<string, any>} */ entry,
+    /** @type {string} */ idKey,
+  ) => {
+    const enrich = extraMeta[idKey];
+    cardMeta.set(key, {
+      association: text(entry.author_association) || "none",
+      isBot: entry.author_is_bot === true,
+      reactions: list(entry.reactions)
+        .filter((r) => r && typeof r.content === "string" && typeof r.count === "number")
+        .map((r) => ({ content: r.content, count: r.count })),
+      editedAt:
+        enrich?.last_edited_at ??
+        (typeof entry.last_edited_at === "string" ? entry.last_edited_at : null),
+      isMinimized: enrich?.is_minimized === true || entry.is_minimized === true,
+      minimizedReason:
+        enrich?.minimized_reason ??
+        (typeof entry.minimized_reason === "string" ? entry.minimized_reason : null),
+    });
+  };
+  for (const comment of list(record.issue_comments)) {
+    const id = text(comment.timeline_id) || String(comment.id);
+    collectMeta(`comment/${id}`, comment, `comment:${id}`);
+  }
+  for (const review of list(record.reviews)) {
+    const id = text(review.timeline_id) || String(review.id);
+    collectMeta(`review/${id}`, review, `review:${id}`);
+  }
+  for (const rc of list(record.review_comments)) {
+    const id = String(rc.id);
+    collectMeta(`review_comment/${id}`, rc, `review_comment:${id}`);
+  }
+
+  return {
+    rail: /** @type {import("./metadata-rail.js").MetadataRailInput} */ ({
+      kind: "pull",
+      reviewers: [...reviewerMap.values()],
+      requestedTeams,
+      assignees,
+      milestone,
+      development:
+        projection === null || projection.state === "unavailable" ? null : projection.closingIssues,
+      participants,
+      locked: pull.locked === true,
+      activeLockReason:
+        typeof pull.active_lock_reason === "string" ? pull.active_lock_reason : null,
+    }),
+    description: {
+      association: text(pull.author_association) || "none",
+      isBot: pull.author_is_bot === true,
+      reactions: (() => {
+        const rest = list(pull.reactions)
+          .filter((r) => r && typeof r.content === "string" && typeof r.count === "number")
+          .map((r) => ({ content: r.content, count: r.count }));
+        return rest.length > 0 ? rest : list(projection?.descriptionReactions);
+      })(),
+      editedAt:
+        projection?.descriptionEditedAt ??
+        (typeof pull.last_edited_at === "string" ? pull.last_edited_at : null),
+    },
+    cardMeta,
+    knownLabels: known,
+  };
 }
 
-/** The exact PR's GitHub commit page, built from the held record's source. @param {string} source @param {number} number @param {string} oid */
-function timelineCommitHref(source, number, oid) {
-  return /^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(source)
-    ? `${source}/pull/${number}/commits/${oid}`
-    : null;
+/** @param {unknown} value @param {string} revision @returns {import("./conversation-view.js").UnifiedTimelineProjection | null} */
+function readTimelineProjection(value, revision) {
+  return parseUnifiedTimelineProjection(value, revision);
 }
 
 /**
@@ -1468,7 +1474,11 @@ function checkNotes(envelope, head) {
     return ["Only some checks are shown."];
   }
   return !shown && typeof envelope.status_unavailable === "string"
-    ? ["Checks could not be loaded."]
+    ? [
+        envelope.status_unavailable === "rate_limited"
+          ? rateLimitText(null)
+          : refreshFailureText(envelope.status_unavailable, {}, "Checks could not be loaded."),
+      ]
     : [];
 }
 
@@ -1769,10 +1779,11 @@ export function comparisonHeld(envelope, nowMs) {
  * that will settle on Changes owns it for display, since its address follows. Pure.
  *
  * @param {PullEnvelope | null} envelope
- * @param {{tab: string, nowMs: number, ownsChanges?: boolean, comparisonAttempted?: boolean}} page
+ * @param {{tab: string, nowMs: number, ownsChanges?: boolean, comparisonAttempted?: boolean, online?: boolean}} page
  */
 export function comparisonQueued(envelope, page) {
   return (
+    page.online !== false &&
     diffTab(page.tab) &&
     page.ownsChanges !== false &&
     page.comparisonAttempted !== true &&
@@ -1874,27 +1885,6 @@ function describeCore(pull, known = new Map()) {
 }
 
 /**
- * When GitHub's rate limit stops holding this pull request's automatic refresh, in ms, or NaN
- * when none holds it: not before `reset_at`, and not within a freshness window of the
- * attempt the limit refused, which the server's guard and the page's own once-a-window ask
- * both wait out. `last_refresh.at` is when that attempt ended, never before the server
- * counted it from, so the time this names is never earlier than the next check. Pure.
- *
- * @param {PullEnvelope | null} envelope
- */
-export function rateLimitLifts(envelope) {
-  const last = envelope?.last_refresh ?? null;
-  if (last === null || last.outcome !== "rate_limited") {
-    return Number.NaN;
-  }
-  const lifts = [
-    last.reset_at === null ? Number.NaN : Date.parse(last.reset_at),
-    Date.parse(last.at) + (envelope?.fresh_for_s ?? 0) * 1000,
-  ].filter(Number.isFinite);
-  return lifts.length === 0 ? Number.NaN : Math.max(...lifts);
-}
-
-/**
  * What the page shows for one answer of the pull route. Pure.
  *
  * @param {PullEnvelope | null} envelope
@@ -1907,9 +1897,8 @@ export function rateLimitLifts(envelope) {
  * `comparisonQueued`); *comparisonRefusal* is why the page's last comparison request
  * was refused, kept until it asks again. *refreshDue* is the page's own automatic refresh of
  * a stale record, scheduled or on its way, and *readerRefresh* a refresh the reader asked
- * for that the server is still running; *online* is false when the browser reports no
- * network, and *formatHold* says when a rate limit lifts, `holdLiftText` in the reader's
- * locale where it is not given.
+ * for that the server is still running; and *online* is false when the browser reports no
+ * network.
  *
  * Content already shown is never covered by progress: while a refresh runs or is about to,
  * `revalidating` says so, and the page breathes its progress text. A cached page can
@@ -1933,7 +1922,7 @@ export function rateLimitLifts(envelope) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -2009,18 +1998,26 @@ export function describePull(envelope, page) {
     // Held, not failed: the time named is the one the page next asks at. It begins and
     // lifts by itself and asks nothing of the reader, so it keeps the row to one line.
     model.failureHold = true;
+    model.failureOutcome = "rate_limited";
     model.failure = rateLimitText(
-      Number.isFinite(heldUntil) ? (page.formatHold ?? holdLiftText)(heldUntil, page.nowMs) : null,
+      Number.isFinite(heldUntil) ? new Date(heldUntil).toISOString() : null,
+      page.nowMs,
     );
   } else if (last !== null && last.outcome !== "succeeded" && !envelope.refreshing) {
     // The pull request shown stays, so the sentence says only what went wrong.
     model.failure = refreshFailureText(last.outcome, REFRESH_FAILURES, REFRESH_FAILED);
-    // When it ended, which the failure's Details reads the event log around (mb-9zp5).
+    model.failureOutcome = last.outcome;
     model.failureAt = last.at ?? null;
     const help = setupHelp(last.outcome);
     if (help !== undefined) {
       model.failureHelp = help;
     }
+    if (refreshOutcomePolicy(last.outcome)?.action === "reset_data") {
+      model.failureAction = "reset_data";
+    }
+  }
+  if (page.resetting === true) {
+    model.resetting = true;
   }
   // What Retry on the status row asks again for (mb-ablv): a refresh that failed, but not a
   // rate limit's hold, which lifts by itself, or a reader's refresh that was refused or
@@ -2064,7 +2061,8 @@ export function describePull(envelope, page) {
       envelope.state === "absent" &&
       envelope.reason !== "not_github" &&
       !envelope.refreshing &&
-      !page.fetching;
+      !page.fetching &&
+      !offline;
     // Only the selected fetch on its way, or still to be sent, prepares the record. A refused
     // or failed one leaves nothing running, which the navigation's Refresh then starts.
     model.changesPending =
@@ -2102,7 +2100,8 @@ export function describePull(envelope, page) {
       !fetching &&
       envelope.state === "absent" &&
       envelope.reason !== "not_github" &&
-      !envelope.refreshing;
+      !envelope.refreshing &&
+      !offline;
     return model;
   }
   model.recordRevision = envelope.record_revision;
@@ -2158,7 +2157,9 @@ export function describePull(envelope, page) {
   // The PR's head ref belongs to a mirror. A checkout can link to a PR
   // head that it is already serving.
   const canOpenHead = page.checkoutPin !== true || envelope.pin === head;
-  if (canOpenHead && envelope.pin !== null && head !== "") {
+  if (page.sourceRoutes === true && head !== "") {
+    model.browse = { kind: "link", at: head };
+  } else if (canOpenHead && envelope.pin !== null && head !== "") {
     model.browse = { kind: "link", at: envelope.pin };
     if (envelope.pin !== head) {
       // A branch, a tag, or another pull request. Nothing is wrong, so nothing is said:
@@ -2181,8 +2182,8 @@ export function describePull(envelope, page) {
     const queued = comparisonQueued(envelope, page);
     const failed = page.comparisonAttempted === true || comparisonHeld(envelope, page.nowMs);
     model.changesPending = model.refreshing || (queued && !page.error);
-    model.canRetryComparison = !model.changesPending && failed;
-    model.canFetchComparison = !model.changesPending && !failed && !queued;
+    model.canRetryComparison = !offline && !model.changesPending && failed;
+    model.canFetchComparison = !offline && !model.changesPending && !failed && !queued;
     model.canRefresh = false;
     if (model.changesPending) {
       model.filesUnavailable = "Fetching changes…";
@@ -2204,8 +2205,8 @@ export function describePull(envelope, page) {
       // shows that head. A diff of another commit has no branch it is on. A checkout can
       // open only the head it serves, and then under no ref of its own.
       branch:
-        canOpenHead && head !== "" && comparison.right === head
-          ? { ref: page.checkoutPin === true ? null : headRef }
+        (canOpenHead || page.sourceRoutes === true) && head !== "" && comparison.right === head
+          ? { ref: page.checkoutPin === true && page.sourceRoutes !== true ? null : headRef }
           : null,
     };
   }
@@ -2214,6 +2215,87 @@ export function describePull(envelope, page) {
     record.unavailable?.comparison === "no_store" &&
     (envelope.preparing_comparison === true || (diffTab(page.tab) && model.changesPending));
   return model;
+}
+
+/**
+ * Project a pull request page's model into a Cloud Status subsystem snapshot for
+ * `mb.objects.registerHealthProvider("github-pull", ...)`. Pure.
+ *
+ * @param {PullModel | null} model
+ * @param {PullEnvelope | null} [envelope]
+ * @param {boolean} [online]
+ */
+export function describePullHealth(model, envelope = null, online = true) {
+  if (model === null || model.status === "loading") {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: envelope?.fetched_at ?? null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.status === "absent" && model.message === ABSENCE.not_github) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const lastOkAt = envelope?.fetched_at ?? envelope?.record?.fetched_at ?? null;
+  const resetAt = envelope?.last_refresh?.reset_at ?? null;
+  if (!online) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("offline"),
+      summary: model.failure ?? "Offline.",
+      last_ok_at: lastOkAt,
+      refreshing: false,
+      reset_at: resetAt,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.failure !== null) {
+    const level =
+      model.failureOutcome === "network_error" || model.failureOutcome === "timeout"
+        ? "offline"
+        : "degraded";
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ (level),
+      summary: model.failure,
+      last_ok_at: lastOkAt,
+      refreshing: model.refreshing,
+      reset_at: resetAt,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.message !== null && (model.status === "unavailable" || model.retryRead === true)) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("degraded"),
+      summary: model.message,
+      last_ok_at: lastOkAt,
+      refreshing: model.refreshing,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  return Object.freeze({
+    id: "github-pull",
+    level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+    summary: "",
+    last_ok_at: lastOkAt,
+    refreshing: model.refreshing,
+    reset_at: null,
+    dependsOnRemote: true,
+  });
 }
 
 /**
@@ -2367,24 +2449,6 @@ export function textRefusalNote(code) {
  * @typedef {{entries: Map<string, {text: string, html: string, size: number}>, chars: number,
  *   maxEntries: number, maxChars: number}} RenderedPool
  */
-/** @type {RenderedPool} */
-const renderedDescriptions = {
-  entries: new Map(),
-  chars: 0,
-  maxEntries: RENDERED_DESCRIPTIONS,
-  maxChars: RENDERED_DESCRIPTION_CHARS,
-};
-/** @type {RenderedPool} */
-const renderedParts = {
-  entries: new Map(),
-  chars: 0,
-  maxEntries: RENDERED_PARTS,
-  maxChars: RENDERED_PART_CHARS,
-};
-/** The stylesheet manifest the last render named, the same for every text. @type {unknown} */
-let renderedAssets = null;
-/** @param {string} part */
-const poolFor = (part) => (part === "body" ? renderedDescriptions : renderedParts);
 // KPress's stylesheets for texts have loaded, or failed to, on some page of this document:
 // they are the same for every text, so a later page inserts a kept render at once.
 let kpressStylesSettled = false;
@@ -2396,23 +2460,11 @@ let kpressStylesSettled = false;
 /** @type {MetabrowserRepositoryLinksRuntime | null | undefined} */
 let repositoryLinksAnswer;
 
-/**
- * @param {string} source
- * @param {number} number
- * @param {string} part
- * @param {string} text
- */
-function renderedKey(source, number, part, text) {
-  // FNV-1a, to spread texts over the map; equality is the stored text's.
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
-  }
-  return `${source}\n${number}\n${part}\n${text.length}:${(hash >>> 0).toString(16)}`;
-}
+const renderedCache = sharedRenderedTextCache;
 
 /**
  * Keep a text's render for later pages, dropping the oldest past the bounds.
+ * Backed by `createRenderedTextCache` in `./conversation-view.js`.
  *
  * @param {string | null} source
  * @param {number} number
@@ -2421,32 +2473,7 @@ function renderedKey(source, number, part, text) {
  * @param {Record<string, any>} rendered
  */
 export function rememberRendered(source, number, part, text, rendered) {
-  if (source === null || typeof rendered.html !== "string") {
-    return;
-  }
-  if (rendered.assets !== undefined) {
-    renderedAssets = rendered.assets;
-  }
-  const pool = poolFor(part);
-  const key = renderedKey(source, number, part, text);
-  const previous = pool.entries.get(key);
-  if (previous !== undefined) {
-    pool.entries.delete(key);
-    pool.chars -= previous.size;
-  }
-  const size = rendered.html.length + text.length;
-  if (size > pool.maxChars) {
-    return;
-  }
-  pool.entries.set(key, { text, html: rendered.html, size });
-  pool.chars += size;
-  for (const [oldest, entry] of pool.entries) {
-    if (pool.entries.size <= pool.maxEntries && pool.chars <= pool.maxChars) {
-      break;
-    }
-    pool.entries.delete(oldest);
-    pool.chars -= entry.size;
-  }
+  renderedCache.remember(source, "pull", number, part, text, rendered);
 }
 
 /**
@@ -2459,18 +2486,7 @@ export function rememberRendered(source, number, part, text, rendered) {
  * @returns {Record<string, any> | null}
  */
 export function renderedText(source, number, part, text) {
-  if (source === null) {
-    return null;
-  }
-  const pool = poolFor(part);
-  const key = renderedKey(source, number, part, text);
-  const entry = pool.entries.get(key);
-  if (entry === undefined || entry.text !== text) {
-    return null;
-  }
-  pool.entries.delete(key);
-  pool.entries.set(key, entry);
-  return { html: entry.html, assets: renderedAssets };
+  return renderedCache.lookup(source, "pull", number, part, text);
 }
 
 /**
@@ -2542,27 +2558,24 @@ export function textRevision(envelope) {
 
 /** How much the kept renders hold, for tests of the bounds. */
 export function renderedTextsHeld() {
-  return {
-    descriptions: { texts: renderedDescriptions.entries.size, chars: renderedDescriptions.chars },
-    parts: { texts: renderedParts.entries.size, chars: renderedParts.chars },
-  };
+  return renderedCache.stats();
 }
 
 /**
  * @typedef {{status: number, etag: string | null, body: unknown, verified?: string | null}} PullResponse
  * @typedef {{
  *   errors: Pick<MetabrowserPublicSdk["errors"], "withRequestDeadline" | "waitForSignal">,
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "reset" | "subscribe">,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal?: AbortSignal}): Promise<PullResponse>,
  *   schedule(callback: () => void, delayMs: number, kind?: "ask"): unknown,
  *   cancel(handle: unknown): void,
  *   now(): number,
  *   isVisible(): boolean,
  *   isOnline?(): boolean,
- *   formatHold?(liftMs: number, nowMs: number): string,
  *   ownsChanges?(): boolean,
  *   ownsConversation?(): boolean,
  *   scheduleComparison?(callback: () => void): () => void,
- *   render(model: PullModel, identity: import("./pull-stacks.js").StackIdentity | null): void,
+ *   render(model: PullModel, identity: import("./pull-stacks.js").StackIdentity | null, envelope?: PullEnvelope | null): void,
  *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
  *   textUnavailable?(part: string, text: string, note?: string | null): void,
  *   listed?(source: string | null, number: number): {state: import("./pull-state.js").PullState, updatedAt: string} | null,
@@ -2591,11 +2604,13 @@ export function renderedTextsHeld() {
  *   } | null,
  *   checkoutHead?: string | null,
  *   checkoutPin?: boolean,
+ *   sourceRoutes?: boolean,
  * }} options
  */
 export function createPullController(deps, options) {
   const pullRoute = `${PULL_ROUTE}?number=${options.number}`;
   const owner = new AbortController();
+  const requests = createOperationalRequests(deps.errors);
   /** @param {string} route @param {Record<string, unknown>} body */
   function acknowledge(route, body) {
     const reply = deps.errors.withRequestDeadline(
@@ -2626,6 +2641,7 @@ export function createPullController(deps, options) {
   let readAgain = false;
   let hasPolled = false;
   let failedRead = 0;
+  let consecutiveReadErrors = 0;
   let inFlightRefreshes = 0;
   let disposed = false;
 
@@ -2712,6 +2728,7 @@ export function createPullController(deps, options) {
   /** Asked for by a reader's selection, and the ask is on its way. */
   let fetching = false;
   let refreshPending = false;
+  let resetting = false;
   // A refresh the reader asked for started, and no answer has said it ended: it is said
   // while it runs whatever it brings (`describePull`).
   let readerRefresh = false;
@@ -2806,7 +2823,7 @@ export function createPullController(deps, options) {
 
   /** The selected fetch `fetchForReader` has still to ask for, once the page can. */
   function fetchQueued() {
-    if (selectedFetchRequested || envelope === null) {
+    if (!online() || selectedFetchRequested || envelope === null) {
       return false;
     }
     if (promotablePrefetch()) {
@@ -2830,19 +2847,12 @@ export function createPullController(deps, options) {
     return deps.isOnline?.() !== false;
   }
 
-  /** GitHub's rate limit holds automatic refreshes until `rateLimitLifts`. */
-  function rateLimitHolds() {
-    return rateLimitLifts(envelope) > deps.now();
-  }
-
   /**
    * How long until the page's next automatic ask, or null when none is due without another
-   * read: visible, online, nothing on its way or running, and not held. A stale record is
-   * asked for, and so is a current one while the envelope names `probe_every_s`; a later ask
-   * for a current record waits that long after the last, and one for a stale record a
-   * freshness window. A failure the
-   * reader must fix (no gh, an old gh, signed out) waits for the reader's Refresh after the
-   * first ask.
+   * read: visible, online, nothing on its way or running, and not held (`asksHeldUntil`). A
+   * stale record is asked for, and so is a current one while the envelope names
+   * `probe_every_s`; a later ask for a current record waits that long after the last, and
+   * one for a stale record as `nextAskAt` says.
    *
    * @returns {number | null}
    */
@@ -2859,7 +2869,7 @@ export function createPullController(deps, options) {
       fetching ||
       autoAsk !== "none" ||
       askTimer !== null ||
-      rateLimitHolds() ||
+      asksHeldUntil(envelope, autoAskedAt) > deps.now() ||
       (envelope.record?.unavailable?.comparison === "no_store" &&
         (diffTab(shownTab()) ||
           (shownTab() === "" &&
@@ -2870,10 +2880,6 @@ export function createPullController(deps, options) {
     }
     if (autoAskedAt === null) {
       return 0;
-    }
-    const outcome = envelope.last_refresh?.outcome ?? "";
-    if (["gh_missing", "gh_too_old", "not_logged_in"].includes(outcome)) {
-      return null;
     }
     if (envelope.state === "current" && probeIntervalMs !== null) {
       return Math.max(
@@ -2886,9 +2892,7 @@ export function createPullController(deps, options) {
     // record (`staleAskedAt`), on the poll that finds it so: the server answers a probe ask
     // that finds a change, or a record past its full-read interval, with a refresh at once,
     // so a record still stale after such an ask is one whose refresh failed or was not due.
-    return staleAskedAt === null || deps.now() - staleAskedAt >= envelope.fresh_for_s * 1000
-      ? 0
-      : null;
+    return nextAskAt(envelope, staleAskedAt) <= deps.now() ? 0 : null;
   }
 
   /**
@@ -2915,6 +2919,10 @@ export function createPullController(deps, options) {
     autoAskStale = forStale;
     askAfter(async () => {
       autoAsk = "none";
+      if (!online()) {
+        render();
+        return;
+      }
       if (!forStale) {
         // A probe ask recurs, and what it waited for may have changed meanwhile: a refresh
         // started, the page fetched, or a limit took hold. Then it asks again when that is
@@ -2999,16 +3007,17 @@ export function createPullController(deps, options) {
       fetching: fetching || refreshPending,
       fetchQueued: fetchQueued(),
       refreshPending,
+      resetting,
       readerRefresh,
       refreshDue: autoAsk !== "none" && autoAskStale,
       online: online(),
-      ...(deps.formatHold === undefined ? {} : { formatHold: deps.formatHold }),
       ownsChanges: walkSettling || ownsChanges(),
       comparisonAttempted,
       comparisonRefusal,
       waitForReader: reader !== null && !readerAsked && envelope?.reason !== "not_github",
       checkoutHead: options.checkoutHead ?? null,
       checkoutPin: options.checkoutPin === true,
+      sourceRoutes: options.sourceRoutes === true,
       listed: deps.listed?.(envelope?.source ?? null, options.number) ?? null,
     };
   }
@@ -3016,7 +3025,7 @@ export function createPullController(deps, options) {
   function model() {
     const next = describePull(envelope, pageState());
     if (failedRead) {
-      next.canRefresh = !polling;
+      next.canRefresh = !polling && online();
       next.retryRead = true;
       next.revalidating = polling;
     }
@@ -3034,6 +3043,12 @@ export function createPullController(deps, options) {
       next.canRefresh = false;
       next.canRetryComparison = false;
       next.canFetchComparison = false;
+    }
+    if (resetting) {
+      next.canRefresh = false;
+      next.canRetryComparison = false;
+      next.canFetchComparison = false;
+      next.resetting = true;
     }
     return next;
   }
@@ -3063,7 +3078,7 @@ export function createPullController(deps, options) {
     const key = JSON.stringify([next, identity]);
     if (key !== painted) {
       painted = key;
-      deps.render(next, identity);
+      deps.render(next, identity, envelope);
     }
   }
 
@@ -3126,7 +3141,11 @@ export function createPullController(deps, options) {
     if (disposed || !deps.isVisible()) {
       return;
     }
-    const delay = pollsFast() ? fastDelay : SLOW_POLL_MS;
+    const baseDelay = pollsFast() ? fastDelay : SLOW_POLL_MS;
+    const delay =
+      consecutiveReadErrors > 0
+        ? Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveReadErrors))
+        : baseDelay;
     const lifts = untilHoldLifts();
     const next = lifts === null ? delay : Math.min(delay, lifts);
     timerDue = deps.now() + next;
@@ -3321,6 +3340,7 @@ export function createPullController(deps, options) {
     } catch {
       if (!disposed && request >= shownRequest) {
         failedRead = request;
+        consecutiveReadErrors += 1;
         catalogScanning = false;
         error = "The server did not answer.";
         errorFromComparison = false;
@@ -3364,6 +3384,7 @@ export function createPullController(deps, options) {
         etag = response.etag;
         catalogScanning = / scanning$/u.test(response.verified ?? "");
       }
+      consecutiveReadErrors = 0;
       error = null;
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3372,11 +3393,13 @@ export function createPullController(deps, options) {
         adoptVerified(response.verified);
         catalogScanning = / scanning$/u.test(response.verified ?? "");
       }
+      consecutiveReadErrors = 0;
       error = null;
       errorFromComparison = false;
       errorFromRefresh = false;
     } else {
       failedRead = request;
+      consecutiveReadErrors += 1;
       error = unavailableText("The pull request");
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3487,7 +3510,12 @@ export function createPullController(deps, options) {
     void (async () => {
       let started = false;
       try {
-        const response = await deps.request("POST", LABELS_REFRESH_ROUTE, { body: {} });
+        const response = await deps.errors.waitForSignal(
+          requests.acknowledge((signal) =>
+            deps.request("POST", LABELS_REFRESH_ROUTE, { body: {}, signal }),
+          ),
+          owner.signal,
+        );
         started = response.status === 202;
       } catch {
         // The chips keep their neutral color; the page's next visit asks again.
@@ -3506,6 +3534,7 @@ export function createPullController(deps, options) {
   function fetchForReader() {
     const promoting = promotablePrefetch();
     if (
+      !online() ||
       selectedFetchRequested ||
       (readerAsked && !promoting) ||
       envelope === null ||
@@ -3524,6 +3553,7 @@ export function createPullController(deps, options) {
     askAfter(() => {
       fetching = false;
       if (
+        !online() ||
         (reader === null && !directColdMiss()) ||
         (promoting &&
           (!deps.isVisible() || (!promotablePrefetch() && envelope?.state !== "absent")))
@@ -3598,6 +3628,7 @@ export function createPullController(deps, options) {
       ) {
         if (accept(pull, request)) {
           failedRead = 0;
+          consecutiveReadErrors = 0;
           readerRefresh = readerRefresh || (ask.retry === true && pull.refreshing);
           waitForFull =
             response.status === 202 &&
@@ -3704,6 +3735,87 @@ export function createPullController(deps, options) {
     }
   }
 
+  /** How many clears of the saved data this page has heard announced. */
+  let clearsHeard = 0;
+
+  /**
+   * Press the page's one reset of saved GitHub data (`deps.savedData`), when the
+   * record's failure offers it. A press on any surface clears for all of them, and this
+   * page reads again from its own announcement (`savedDataCleared`), so a press here has
+   * nothing more to do on success. A reset that did not clear says the reset's fixed
+   * sentence, never the server's words, and nothing reads again.
+   */
+  async function resetSavedData() {
+    const current = model();
+    if (
+      disposed ||
+      deps.savedData === undefined ||
+      resetting ||
+      !current.canRefresh ||
+      current.retryRead ||
+      current.failureAction !== "reset_data"
+    ) {
+      return;
+    }
+    resetting = true;
+    error = null;
+    errorFromComparison = false;
+    errorFromRefresh = false;
+    render();
+    const savedData = deps.savedData;
+    const heard = clearsHeard;
+    let cleared = false;
+    try {
+      // The page stops waiting when it goes or at the acknowledgement deadline, which says
+      // the reset failed; a clear that answers later still reaches it through its
+      // announcement.
+      cleared = await deps.errors.waitForSignal(
+        requests.acknowledge(() => savedData.reset()),
+        owner.signal,
+      );
+    } catch {
+      cleared = false;
+    } finally {
+      resetting = false;
+    }
+    if (disposed) {
+      return;
+    }
+    // A clear announced while the page waited did succeed, whatever the wait came to.
+    if (!cleared && clearsHeard === heard) {
+      error = savedDataCopy().failed;
+      errorFromComparison = false;
+      errorFromRefresh = true;
+    }
+    render();
+  }
+
+  /**
+   * The repository's saved GitHub data was cleared, from whichever surface: the envelope
+   * and its tag are from before, and so is any answer on its way, which the request
+   * number now outranks, so the page drops them and asks for the record again.
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    clearsHeard += 1;
+    cancelAsk();
+    shownRequest = ++sent;
+    envelope = null;
+    etag = null;
+    failedRead = 0;
+    consecutiveReadErrors = 0;
+    comparisonAttempted = false;
+    comparisonRefusal = null;
+    catalogBacked = false;
+    error = null;
+    errorFromComparison = false;
+    errorFromRefresh = false;
+    void askForRefresh({ number: options.number, retry: true, wait_core: true });
+  }
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
+
   function fetchComparison() {
     comparisonAttempted = true;
     comparisonRefusal = null;
@@ -3735,6 +3847,7 @@ export function createPullController(deps, options) {
    */
   function comparisonDue() {
     return (
+      online() &&
       error === null &&
       envelope !== null &&
       (envelope.preparing_comparison === true || !envelope.refreshing) &&
@@ -3763,6 +3876,7 @@ export function createPullController(deps, options) {
       disposed ||
       shownTab() !== "" ||
       !deps.isVisible() ||
+      !online() ||
       deps.ownsConversation?.() !== true ||
       !hasPolled ||
       polling ||
@@ -3806,6 +3920,7 @@ export function createPullController(deps, options) {
   async function requestComparison() {
     if (
       !disposed &&
+      online() &&
       diffTab(shownTab()) &&
       deps.isVisible() &&
       inFlightRefreshes === 0 &&
@@ -3902,11 +4017,15 @@ export function createPullController(deps, options) {
       const { text, revision } = asked.get(part) ?? { text: null, revision: null };
       const source = envelope?.source ?? null;
       inFlight += 1;
-      void deps
-        .request(
-          "GET",
-          `${MARKDOWN_ROUTE}?number=${options.number}&part=${encodeURIComponent(part)}`,
-          {},
+      void deps.errors
+        .withRequestDeadline(
+          (signal) =>
+            deps.request(
+              "GET",
+              `${MARKDOWN_ROUTE}?number=${options.number}&part=${encodeURIComponent(part)}`,
+              { signal },
+            ),
+          { owner: owner.signal, timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS },
         )
         .then((response) => {
           const body = /** @type {Record<string, any> | null} */ (response.body);
@@ -4105,20 +4224,38 @@ export function createPullController(deps, options) {
     return poll();
   }
 
-  /** The browser's network came or went: online, read and ask if due; offline, say so. */
+  /** The browser's network came or went: online resets latches and polls; offline cancels asks and idle work. */
   function onConnectivityChange() {
     if (disposed) {
       return;
     }
     if (online()) {
-      void poll();
-    } else {
-      render();
+      staleAskedAt = null;
+      catalogAskedAt = null;
+      labelsAsked = false;
+      selectedFetchRequested = false;
+      readerAsked = false;
+      comparisonAttempted = false;
+      comparisonRefusal = null;
+      idleAttemptedRevision = null;
+      consecutiveReadErrors = 0;
+      pollNow();
+      return;
     }
+    cancelAsk();
+    cancelIdleComparison();
+    if (fetching) {
+      fetching = false;
+      readerAsked = false;
+      selectedFetchRequested = false;
+    }
+    render();
+    deps.timelineStateChanged?.();
   }
 
   function dispose() {
     disposed = true;
+    unsubscribeSavedData();
     owner.abort();
     // The Pulls tab's read this page joined is its own now: a page that goes ends it.
     if (joining) {
@@ -4147,13 +4284,16 @@ export function createPullController(deps, options) {
     },
     poll: () => poll(),
     timelineAllowed: () =>
+      online() &&
       hasPolled &&
       !refreshAskWaiting() &&
       inFlightRefreshes === 0 &&
       (envelope?.refreshing === false || envelope?.preparing_comparison === true),
     fetchIdleChanges,
     requestRefresh,
+    resetSavedData,
     refreshDetail,
+    health: () => describePullHealth(model(), envelope, online()),
     requestComparison,
     browseCode,
     requestMarkdown,
@@ -4517,25 +4657,6 @@ export function gitPathWire(path) {
 }
 
 /**
- * The pull request's link, made safe to follow: absolute against its github.com page,
- * http(s) only. `null` for anything else, which paints as text.
- *
- * @param {string | null} href
- * @param {string} base
- */
-export function safeLink(href, base) {
-  if (href === null || href === "") {
-    return null;
-  }
-  try {
-    const url = new URL(href, base || undefined);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Whether *pathname* is this page's entry on *tab*. A selected file beneath
  * `/pull/<n>/files/<path>` also belongs to Changes. Pure.
  *
@@ -4554,6 +4675,58 @@ export function onPageRoute(pathname, number, tab) {
  */
 
 /**
+ * A comparison item carried through `window.metabrowser.transitionLiveComparison`.
+ *
+ * @typedef {ShownComparison & {key: string, branch?: {ref: string | null} | null}} PullComparisonItem
+ * @typedef {MetabrowserPublicLiveComparisonState<PullComparisonItem>} PullComparisonState
+ */
+
+/** @type {PullComparisonState} */
+export const NO_PULL_COMPARISON = Object.freeze({
+  drawn: null,
+  pinned: false,
+  followed: null,
+  offer: null,
+});
+
+/**
+ * Wrap a PR comparison with its stable identity key for `transitionLiveComparison`. Pure.
+ *
+ * @param {(ShownComparison & {branch?: {ref: string | null} | null}) | null | undefined} comparison
+ * @returns {PullComparisonItem | null}
+ */
+export function pullComparisonItem(comparison) {
+  if (comparison == null) {
+    return null;
+  }
+  const base = shownComparison(comparison);
+  if (base === null) {
+    return null;
+  }
+  return {
+    ...base,
+    ...(comparison.branch === undefined ? {} : { branch: comparison.branch }),
+    key: `${base.left}\0${base.right}\0${base.route ?? ""}`,
+  };
+}
+
+/**
+ * Advance a pull request's comparison state through the shared SDK transition. Pure.
+ *
+ * @param {PullComparisonState} state
+ * @param {MetabrowserPublicLiveComparisonEvent<PullComparisonItem>} event
+ * @param {Window["metabrowser"]["transitionLiveComparison"]} [transition]
+ * @returns {MetabrowserPublicLiveComparisonTransition<PullComparisonItem>}
+ */
+export function transitionPullComparison(
+  state,
+  event,
+  transition = window.metabrowser.transitionLiveComparison,
+) {
+  return transition(state, event);
+}
+
+/**
  * What Changes does with the record's comparison. Pure.
  *
  * Changes follows the pull request, as its served code follows the head (`follows_moves`
@@ -4565,23 +4738,32 @@ export function onPageRoute(pathname, number, tab) {
  * @param {{left: string, right: string, route?: string} | null} mounted The comparison the diff shows.
  * @param {{left: string, right: string, route?: string} | null} comparison The record's.
  * @param {boolean} [chosen] Whether the reader went back to the diff shown.
+ * @param {Window["metabrowser"]["resolveLiveComparison"]} [resolve]
  * @returns {"unavailable" | "mount" | "keep" | "follow" | "offer"}
  */
-export function filesAction(mounted, comparison, chosen = false) {
+export function filesAction(
+  mounted,
+  comparison,
+  chosen = false,
+  resolve = window.metabrowser.resolveLiveComparison,
+) {
   if (comparison === null) {
     return "unavailable";
   }
-  if (mounted === null) {
+  const key = (/** @type {{left: string, right: string, route?: string}} */ pair) =>
+    `${pair.left}\0${pair.right}\0${pair.route ?? ""}`;
+  const decision = resolve({
+    drawnKey: mounted === null ? null : key(mounted),
+    nextKey: key(comparison),
+    pinned: chosen,
+  });
+  if (decision === "show") {
     return "mount";
   }
-  if (
-    mounted.left === comparison.left &&
-    mounted.right === comparison.right &&
-    mounted.route === comparison.route
-  ) {
-    return "keep";
+  if (decision === "keep" || decision === "offer") {
+    return decision;
   }
-  return chosen ? "offer" : "follow";
+  return "follow";
 }
 
 /**
@@ -4740,57 +4922,6 @@ export function conversationAction(previous, next) {
  *
  * @param {Event} event
  */
-export function isPlainClick(event) {
-  return !(
-    event instanceof MouseEvent &&
-    (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-  );
-}
-
-/**
- * @param {string} tag
- * @param {Record<string, string>} [attributes]
- * @param {Array<Node | string | null>} [children]
- */
-export function h(tag, attributes = {}, children = []) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    element.setAttribute(name, value);
-  }
-  for (const child of children) {
-    if (child !== null) {
-      element.append(child);
-    }
-  }
-  return element;
-}
-
-/**
- * Give *parent* exactly *nodes*, in order, moving only what is out of place: a node that is
- * already where it belongs is not touched, so it keeps its hover, its focus, and a tooltip
- * anchored to it.
- *
- * @param {Element} parent
- * @param {Element[]} nodes
- */
-function placeChildren(parent, nodes) {
-  /** @type {Set<Node>} */
-  const wanted = new Set(nodes);
-  for (const node of [...parent.childNodes]) {
-    if (!wanted.has(node)) {
-      node.remove();
-    }
-  }
-  let cursor = parent.firstChild;
-  for (const node of nodes) {
-    if (node === cursor) {
-      cursor = cursor.nextSibling;
-    } else {
-      parent.insertBefore(node, cursor);
-    }
-  }
-}
-
 /** The shell's keyframes for refreshing text (static/styles.css, `.mb-refreshing`). */
 const REFRESHING = "mb-refreshing-text";
 
@@ -4826,119 +4957,6 @@ export function alignRefreshing(root) {
   }
 }
 
-/** Optional cached avatar URLs are revalidated before becoming browser requests.
- * @param {unknown} value
- * @returns {string | null}
- */
-export function avatarUrl(value) {
-  return typeof value === "string" &&
-    /^https:\/\/avatars\.githubusercontent\.com\/(?:u|in)\/[0-9]{1,20}\?s=40$/.test(value)
-    ? value
-    : null;
-}
-
-// How a pull request's page and a stack's tell an age, drawn and told again alike.
-const AGE_STYLE = Object.freeze({ style: /** @type {const} */ ("relative") });
-
-/**
- * An age on a pull request's page or a stack's, drawn by the SDK's one age builder,
- * `mb.ageLabel`, so it draws in its freshness ink (docs/design-system.md, "Age"), with the
- * exact time in its tooltip and its time in `data-age-at`, from which `retellAges` tells it
- * again as time passes where a page keeps the node. `also` is a time the row leaves out
- * because its age reads the same as this one; its exact time joins this tooltip, so leaving
- * the age out loses nothing.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {string} iso
- * @param {{label: string, iso: string} | null} [also]
- * @returns {HTMLElement}
- */
-export function pullAge(mb, iso, also = null) {
-  const at = Date.parse(iso);
-  if (!Number.isFinite(at)) {
-    return h("span", {}, [iso]);
-  }
-  /** @param {number} ms */
-  const exact = (ms) => mb.formatTimestamp(ms / 1000);
-  const alsoAt = also === null ? Number.NaN : Date.parse(also.iso);
-  const tip =
-    also !== null && Number.isFinite(alsoAt)
-      ? `${exact(at)} · ${also.label} ${exact(alsoAt)}`
-      : exact(at);
-  const element = mb.ageLabel(at / 1000, { ...AGE_STYLE, className: "github-pull-age", tip });
-  element.setAttribute("data-age-at", String(at));
-  return element;
-}
-
-/**
- * Tell *element*, an age `pullAge` drew, its age at *at* (ms) as of now, through the SDK's
- * one age builder (`mb.retellAge`): its words and its freshness class, its own class kept,
- * changing only what changed.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {Element} element
- * @param {number} at
- */
-function tellAge(mb, element, at) {
-  mb.retellAge(element, at / 1000, AGE_STYLE);
-}
-
-/**
- * Tell the ages in a kept node again, as of now (`tellAge`): a section kept across paints
- * keeps its node, and its ages would otherwise read as of when it was built.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {Element} node
- */
-export function retellAges(mb, node) {
-  for (const element of node.querySelectorAll(".github-pull-age")) {
-    const at = Number(element.getAttribute("data-age-at"));
-    if (Number.isFinite(at)) {
-      tellAge(mb, element, at);
-    }
-  }
-}
-
-/** An actor, as the shell draws every person (docs/design-system.md, "Actor Identity"): the
- * SDK's identity, the avatar's box and then the bold name, with GitHub's avatar in the box
- * where the record carries one that passes `avatarUrl`. The identity's caller supplies the accessible name when it shows the avatar alone.
- *
- * When the image loads is its placement's (docs/design-system.md, "A Repaint Keeps Its
- * Images"). Lazy, the default, leaves an avatar the reader has not scrolled to unasked, as
- * the conversation's are: its sections are kept across tabs and polls. A placement whose
- * avatar a repaint builds again passes `eager`, as the header does when its actor or avatar
- * changes: in WebKit, the macOS app's engine, a lazy image waits for layout and then asks
- * the network again, and when the header built its actor on every tab switch and poll the
- * unchanged avatar had no image for that round trip after each one.
- *
- * An author with no usable avatar keeps the box, holding the shell's person glyph, in the
- * header and on a Conversation card head: the name starts where it would beside an avatar,
- * as a commit's author's does on its page, and the timeline's line meets the head where an
- * avatar would be (docs/design-system.md, "Conversation Timeline"). Pulls rows keep the same fallback.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {string} name
- * @param {unknown} url
- * @param {string} [className]
- * @param {{loading?: "lazy" | "eager", placeholder?: boolean}} [options]
- * @returns {HTMLElement}
- */
-export function authorLabel(
-  mb,
-  name,
-  url,
-  className = "",
-  { loading = "lazy", placeholder = true } = {},
-) {
-  return mb.actorIdentity(name, {
-    avatar: avatarUrl(url),
-    loading,
-    placeholder,
-    className: "github-pull-identity",
-    nameClass: `github-pull-author${className ? ` ${className}` : ""}`,
-  });
-}
-
 /**
  * A stack member's author, as the stack menu and a stack's page draw it at the end of its
  * member row (`stackMemberRow`). The login stays visible when there is no avatar box.
@@ -4948,177 +4966,7 @@ export function authorLabel(
  */
 export function stackMemberIdentity(mb) {
   return (login, avatar) =>
-    authorLabel(mb, login, avatar, "github-pull-stack-member-author", { placeholder: false });
-}
-
-/**
- * Give *node* its own text as a tooltip whenever it is cut short, until *signal*, if any,
- * aborts.
- *
- * @template {HTMLElement} T
- * @param {T} node
- * @param {AbortSignal} [signal]
- * @returns {T}
- */
-export function tipWhenCut(node, signal) {
-  node.addEventListener(
-    "pointerenter",
-    () => {
-      if (node.scrollWidth > node.clientWidth) {
-        node.dataset.tipText = node.textContent ?? "";
-      } else {
-        delete node.dataset.tipText;
-      }
-    },
-    { signal },
-  );
-  return node;
-}
-
-/**
- * A page's title heading, a pull request's or a stack's: *icon* in the state icon's slot,
- * the title's *words*, and the number. The number is outside the clamped text, so a title
- * cut short keeps it.
- *
- * @param {Node} icon
- * @param {Array<Node | string>} words
- * @param {number} number
- */
-export function titleHeading(icon, words, number) {
-  const titleText = h("span", { class: "github-pull-title-text" }, words);
-  const heading = h(
-    "h1",
-    { class: "page-heading github-pull-title github-pull-title-with-state" },
-    [icon, titleText, " ", h("span", { class: "github-pull-number" }, [`#${number}`])],
-  );
-  return { heading, titleText };
-}
-
-/**
- * The header of a pull request's page or a stack's, and the lines both have, empty
- * (docs/design-system.md, "Page Headers"), in the order both put them under the title:
- *
- * - `opened`, the row of ages, which a state's badge leads: a pull request's one badge, a
- *   stack's tally of its members' states (`stateBadge`), then the ages (`agesLine`), and at
- *   its end a stack chip's slot, whose strut (`rowStrut`) holds it at a chip's height.
- * - `meta`, the author's row: its lead (`meta.lead`) holds the sentence (`meta.details`), the
- *   actor and the action, then the freshness note (`meta.note`), a muted dot (`meta.sep`) and
- *   the note's words (`meta.line`) in a slot as wide as its widest age (`meta.sizer`), so the
- *   age ticking from "just now" to "12 min ago" changes its width not at all (mb-ne91). The
- *   sentence and the note share the lead, which the note leaves whole, dot and all, where it
- *   cannot be whole beside the sentence, so the sentence never gives up width to it; alone on
- *   the row it is cut short with its text as a tooltip. The row is its lead alone, a line
- *   tall. `showNote` writes the note.
- * - `branches`, the head and base branches, on a line of their own, a line tall while there
- *   are none to show.
- * - `labels`, the row of labels (`labels.list`, `labelChip`), there only while there are
- *   labels or they are not known yet.
- * - `status`, the status line (`statusLine`), there only while it has something to say.
- * - `size`, the change set's size line, and `summary`, its Diff summary, whose class carries
- *   the diff plugin's styles for a summary.
- *
- * Each page fills them and puts them in its header.
- */
-export function pageHeaderParts() {
-  const line = tipWhenCut(h("span", { class: "github-pull-freshness mb-refreshing-muted" }));
-  const sizer = h("span", { class: "github-pull-freshness-sizer", "aria-hidden": "true" });
-  const sep = h("span", { class: "github-pull-note-sep", "aria-hidden": "true" }, ["·"]);
-  const note = h("span", { class: "github-pull-note" }, [
-    sep,
-    h("span", { class: "github-pull-freshness-slot" }, [line, sizer]),
-  ]);
-  const details = h("span", { class: "github-pull-meta-details" });
-  const lead = h("span", { class: "github-pull-meta-lead" }, [details, note]);
-  const list = h("div", { class: "github-pull-label-list" });
-  return {
-    header: h("div", { class: "github-pull-header page-header page-reading-column" }),
-    opened: h("div", { class: "github-pull-opened page-header-line inline-text-row" }),
-    meta: {
-      row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),
-      lead,
-      details,
-      note,
-      sep,
-      line,
-      sizer,
-    },
-    branches: h("div", { class: "github-pull-branches page-header-line" }),
-    labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },
-    status: h("div", { class: "github-pull-status page-header-line" }),
-    size: h("div", { class: "github-pull-size page-header-line page-header-size" }),
-    summary: h("div", { class: "github-pull-summary metabrowser-diff-host page-header-line" }),
-  };
-}
-
-/**
- * Write *text* in an author's row's freshness note (`pageHeaderParts`'s `meta`), or take the
- * note away with null; *sized* holds its slot as wide as its widest age (`widestNote`), for
- * a note that says an age. The dot is there only after a sentence (*after*). Writes only
- * what changed, so the age's breathing while a refresh runs is one animation.
- *
- * @param {ReturnType<typeof pageHeaderParts>["meta"]} meta
- * @param {string | null} text
- * @param {{sized: boolean, after: boolean}} how
- */
-export function showNote(meta, text, { sized, after }) {
-  meta.note.hidden = text === null;
-  meta.sep.hidden = !after;
-  if (meta.line.textContent !== (text ?? "")) {
-    meta.line.textContent = text ?? "";
-  }
-  const width = text !== null && sized ? widestNote(text) : "";
-  if (meta.sizer.textContent !== width) {
-    meta.sizer.textContent = width;
-  }
-}
-
-/**
- * A state's badge, as a pull request's header leads its row of ages with it: *label* in the
- * state's ink and edge (`data-state`, github/styles.css), its first letter a capital. A
- * pull request's says its state, "Merged", and a stack's tally one state's members, "2 Pulls
- * Merged". *kind* is another badge's, a review's. A check's is a status chip (`checkBadge` in
- * pull-readiness.js).
- *
- * @param {string} state
- * @param {string} label
- * @param {string} [kind]
- */
-export function stateBadge(state, label, kind = "state") {
-  return h(
-    "span",
-    { class: `file-header-badge github-pull-badge github-pull-${kind}`, "data-state": state },
-    [`${label.charAt(0).toUpperCase()}${label.slice(1)}`],
-  );
-}
-
-/**
- * The row of ages' words (`pageHeaderParts`'s `opened`): the ages, muted, given way first,
- * cut short at their end, and the links after them whole (`.github-pull-ages-links`).
- *
- * @param {Array<Node | string>} ages
- * @param {Array<Node | string>} [links]
- */
-export function agesLine(ages, links = []) {
-  return h("div", { class: "github-pull-quiet inline-text-anchor" }, [
-    h("span", { class: "github-pull-ages" }, ages),
-    ...(links.length === 0 ? [] : [h("span", { class: "github-pull-ages-links" }, links)]),
-  ]);
-}
-
-/**
- * A hidden chip of no width, which gives a row a chip's height whatever else it holds: the
- * row of ages ends in one where it has no stack chip, on a pull request's page and a stack's
- * alike, so the two rows are one height.
- */
-export function rowStrut() {
-  return h(
-    "span",
-    {
-      class: "btn github-pull-stack-trigger github-pull-stack-strut inline-text-box",
-      "aria-hidden": "true",
-    },
-    [h("span", { class: "github-pull-stack-icon" }), " "],
-  );
+    authorLabel(mb, login, avatar, "github-pull-stack-member-author", { placeholder: true });
 }
 
 /**
@@ -5138,38 +4986,6 @@ export function paintSizeLine(mb, row, counts) {
     row.dataset.sizeKey = key;
     row.replaceChildren(...mb.changeSizeLineNodes(line));
   }
-}
-
-/**
- * The author's row's sentence (`pageHeaderParts`'s `meta.details`): each actor, the shell's
- * actor identity (`authorLabel`), then the action (`actionText`), "wants to merge 1 commit";
- * with no actor, the action alone. A stack's names each of its authors once, a comma after
- * each but the last. `identity` draws one actor and *action* is the action's node, so a page
- * may keep both across paints.
- *
- * @param {Array<{login: string, avatar: string | null}>} actors
- * @param {(actor: {login: string, avatar: string | null}) => HTMLElement} identity
- * @param {HTMLElement} action
- * @returns {HTMLElement[]}
- */
-export function actorSentence(actors, identity, action) {
-  return [
-    ...actors.flatMap((actor, at) => [
-      identity(actor),
-      ...(at < actors.length - 1 ? [h("span", { class: "github-pull-actor-sep" }, [","])] : []),
-    ]),
-    action,
-  ];
-}
-
-/**
- * The sentence's action, after its actor with a space.
- *
- * @param {string} action
- * @param {boolean} afterActor
- */
-export function actionText(action, afterActor) {
-  return h("span", { class: "github-pull-action" }, [`${afterActor ? " " : ""}${action}`]);
 }
 
 /**
@@ -5196,53 +5012,6 @@ export function summaryPlaceholders() {
     ]),
   };
 }
-
-/**
- * The parts of a header's status line (docs/design-system.md, "The Pull Request Page"),
- * a pull request's and a stack's: a message muted, a failure in the warning's ink and cut
- * short with its text as a tooltip, and at the line's end what it asks of the reader, its
- * text actions and offers, so a message or failure changing its width moves nothing after
- * it. `failed` marks a line whose failure may wrap, since it carries its remedy.
- */
-export const statusLine = Object.freeze({
-  /** @param {string} text */
-  message: (text) => h("span", { class: "github-pull-message" }, [text]),
-  /**
-   * @param {string} text
-   * @param {AbortSignal} [signal]
-   */
-  failure: (text, signal) =>
-    tipWhenCut(h("span", { class: "github-pull-failure" }, [text]), signal),
-  /** The line's end, which holds its actions and offers. */
-  end: () => h("span", { class: "github-pull-status-end" }),
-  /**
-   * A text action, such as Retry or Fetch: a text action, as the line's offers are links,
-   * so the line is no taller than its text.
-   *
-   * @param {string} label
-   */
-  action: (label) =>
-    h("button", { type: "button", class: "github-pull-text-action github-pull-remedy" }, [label]),
-  /**
-   * An offer: its sentence is cut short before its control is, so a narrow pane still
-   * shows the control inside the header (styles.css, "The offers").
-   *
-   * @param {Array<Node | string>} sentence
-   * @param {HTMLElement} control
-   * @param {AbortSignal} [signal]
-   */
-  offer: (sentence, control, signal) =>
-    h("span", { class: "github-pull-offer" }, [
-      tipWhenCut(h("span", { class: "github-pull-offer-text" }, sentence), signal),
-      " ",
-      control,
-    ]),
-  /**
-   * @param {HTMLElement} line
-   * @param {boolean} failed
-   */
-  failed: (line, failed) => line.classList.toggle("github-pull-status-failed", failed),
-});
 
 /**
  * Docs or Changes held as a pull request's page holds them, in *body*: the diff's host,
@@ -5356,34 +5125,6 @@ export function decoratePullLink(anchor, pull, mb) {
   return mb.decorateExternalLink(
     anchor,
     known ? { icon: pullStateIcon(pull.state, { named: false }) } : {},
-  );
-}
-
-/**
- * An outside link: new tab, no opener, no referrer. Text when the URL is not http(s).
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {string | null} href
- * @param {string} base
- * @param {Array<Node | string | null>} children
- * @param {string} [className]
- */
-function outside(mb, href, base, children, className = "") {
-  const safe = safeLink(href, base);
-  if (safe === null) {
-    return h("span", className ? { class: className } : {}, children);
-  }
-  return mb.decorateExternalLink(
-    h(
-      "a",
-      {
-        href: safe,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        ...(className ? { class: className } : {}),
-      },
-      children,
-    ),
   );
 }
 
@@ -5911,6 +5652,9 @@ const CHECKS_SEPARATOR = Object.freeze({ separator: "·", spoken: ", " });
  */
 export function mountPullPage(container, ctx, mb) {
   const requests = createOperationalRequests(mb.errors);
+  // Disposing a page ends its work: a superseded page's requests are cancelled, whatever
+  // answer they were waiting for, and its listeners go with them.
+  const listening = new AbortController();
   const number = typeof ctx.number === "number" ? ctx.number : 0;
   const checkoutPin = window.METABROWSER_SOURCE_CHECKOUT?.working_tree === false;
   const open = typeof ctx.open === "function" ? ctx.open : () => {};
@@ -5951,12 +5695,10 @@ export function mountPullPage(container, ctx, mb) {
   const stackStrut = rowStrut();
   const stackColumn = h("div", { class: "github-pull-stacks inline-text-box" }, [stackStrut]);
   const stateSlot = h("span", { class: "github-pull-state-slot" });
-  // An open pull request's readiness follows its state's badge (`paintReadiness`): a slot of
-  // its own, as wide as its widest label, so a verdict that changes as checks finish moves
-  // nothing in the row. A closed or merged pull request, and a page with no readiness yet,
-  // has no slot.
+  // An open pull request's readiness follows its state's badge (`paintReadiness`), sized
+  // naturally to its own label and glyph. A closed or merged pull request, and a page with
+  // no readiness yet, has no slot.
   const readinessSlot = h("span", { class: "github-pull-readiness-slot" });
-  const readinessSlotSizers = readinessSizers();
   // Keep the author's line in place while the first record is coming. The existing
   // freshness line remains available for the age and connectivity notices.
   const authorPending = mb.createLoadingProgress("missing", "Loading the pull request");
@@ -5977,28 +5719,8 @@ export function mountPullPage(container, ctx, mb) {
   // (docs/design-system.md, "Change Size Line"): "2 commits · 36 files changed · 1.8 MB
   // compressed (6.2 MB raw diff)". It is there whenever the summary's row is, holding the
   // same pending placeholder while the summary waits, so neither row moves the tabs
-  // (`sizeRow`).
-  // A wait for the summary still running at the event log's late threshold says so in the
-  // placeholder's place, with Details (mb-9zp5): a placeholder that only pulsed left the
-  // reader no way to tell slow from stuck, nor anyone a record of it. A line tall, as the
-  // placeholder is, so it moves nothing.
-  const summaryLateText = h("span", { class: "github-pull-summary-late-text" });
-  const summaryLate = h("span", { class: "github-pull-summary-late", role: "status" }, [
-    summaryLateText,
-  ]);
-  let summaryLateShown = false;
-  // The Details a failure or a late wait offers: the event log's records for it, read when
-  // the reader asks (static/event-reports.js, showDetails), as the header's last row while
-  // open. One panel, for the control that opened it last.
-  const detailsId = `github-pull-details-${number}`;
-  const detailsPanel = h("div", {
-    class: "event-log-details github-pull-details",
-    id: detailsId,
-    role: "region",
-    "aria-label": "Event log details",
-  });
-  /** @type {{button: HTMLElement, reading: AbortController} | null} */
-  let detailsOpen = null;
+  // (`sizeRow`). Slow summary waits report into `/api/event-log` and surface in the Cloud
+  // Status popover rather than injecting an inline late banner.
   header.append(stateRow);
   // The status line: what the page has to say beyond the note, a failure and its remedy, a
   // message, and the offers, one of the header's metadata lines, a line tall as the author's
@@ -6057,11 +5779,22 @@ export function mountPullPage(container, ctx, mb) {
     state: listedState(stackIdentity?.source ?? null, target)?.state ?? null,
   });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
+  const stickySlot = h("div", { class: "github-sticky-slot" });
+  const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
+  body.classList.add("github-detail-main");
+  const detailLayout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
+  const eyebrow = detailEyebrow({ entity: "pull", mb, signal: listening.signal });
   // Follow the reading column at every width; Files changed keeps the full pane.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  container.replaceChildren(header, body, live);
+  container.replaceChildren(eyebrow.element, header, stickySlot, detailLayout, live);
 
+  /** @type {PullEnvelope | null} */
+  let latestEnvelope = null;
+  /** @type {ReturnType<typeof stickyHeaderBar> | null} */
+  let sticky = null;
+  /** @type {number | null} */
+  let knownFilesCount = null;
   /** @type {PullModel | null} */
   let shown = null;
   /** The conversation actually drawn, while a replacement may still await Markdown.
@@ -6124,7 +5857,7 @@ export function mountPullPage(container, ctx, mb) {
   let firstPaint = null;
   let firstPaintSpent = false;
   /** What the body last painted: another tab's content is never held on screen. */
-  /** @type {"none" | "loading" | "conversation" | "checks" | "files" | "guided"} */
+  /** @type {"none" | "loading" | "conversation" | "commits" | "checks" | "files" | "guided"} */
   let bodyShows = "none";
   /**
    * The Guided Review tab while it shows: the guide's view once its module loads, and the
@@ -6137,9 +5870,10 @@ export function mountPullPage(container, ctx, mb) {
   let guided = null;
   let active = false;
   /** @type {{revision: string, source: string, projection: TimelineProjection | null,
-   *   settled: boolean, cacheMiss: boolean, retryPending: boolean, heldUntil: number | null,
-   *   heldMs: number,
-   *   read: {cachedOnly: boolean, abort: AbortController} | null} | null} */
+   *   etag: string | null, settled: boolean, cacheChecked: boolean, refreshRequested: boolean,
+   *   retryPending: boolean, transientRetrySpent: boolean, polling: boolean, pollAttempts: number,
+   *   heldUntil: number | null, heldMs: number,
+   *   read: {kind: "cache" | "refresh" | "poll", abort: AbortController} | null} | null} */
   let commitTimeline = null;
   // The allowlist a text's Markdown passes through before it is inserted, and what its links
   // open (`inertProse`); a text stays plain if the allowlist cannot load, and keeps its
@@ -6881,6 +6615,10 @@ export function mountPullPage(container, ctx, mb) {
     if (browse === null) {
       return {};
     }
+    if (window.METABROWSER_SOURCE_ROUTES === true) {
+      const detail = `Open ${what} on this pull request’s head`;
+      return { "data-tip-text": detail, "aria-label": `${label}: ${detail}` };
+    }
     const at = mb.shortCommit(browse.at);
     const detail =
       browse.kind === "link"
@@ -6899,6 +6637,20 @@ export function mountPullPage(container, ctx, mb) {
    * @param {BrowseCode | null} browse
    */
   function fileLink(path, line, browse) {
+    if (browse !== null && path && window.METABROWSER_SOURCE_ROUTES === true) {
+      const href = mb.navigation.treeHref?.(
+        "pull",
+        String(number),
+        path,
+        line === null ? undefined : `L${line}`,
+      );
+      if (href) {
+        const label = line === null ? path : `${path}:${line}`;
+        return h("a", { href, class: "github-pull-file", ...opensAt(label, path, browse) }, [
+          label,
+        ]);
+      }
+    }
     const wire = mb.sourceKind() === "git_revision" && path !== "" ? gitPathWire(path) : null;
     if (wire === null || (checkoutPin && browse === null)) {
       return h("span", { class: "github-pull-file" }, [path]);
@@ -6932,7 +6684,8 @@ export function mountPullPage(container, ctx, mb) {
    * @param {BrowseCode} browse
    */
   function browseControl(browse) {
-    const root = mb.navigation.href({ path: "" });
+    const root =
+      mb.navigation.treeHref?.("pull", String(number)) ?? mb.navigation.href({ path: "" });
     const tip = opensAt("Browse code", "the code", browse);
     if (browse.kind === "link") {
       return h("a", { href: root, ...tip }, ["Browse code"]);
@@ -7051,9 +6804,10 @@ export function mountPullPage(container, ctx, mb) {
   /** Only shell-owned icon constants enter this parser, never pull-request content.
    * @param {"layers"} name
    */
-  const registryIcon = (name) =>
-    new DOMParser().parseFromString(mb.icons[name] || "", "text/html").body.firstElementChild;
-  const stackSvg = registryIcon("layers");
+  const onDemandGlyph = (name) =>
+    new DOMParser().parseFromString(mb.pulseGlyph?.(name) || "", "text/html").body
+      .firstElementChild;
+  const stackSvg = onDemandGlyph("layers");
 
   /** One link per tab, kept across paints so a poll does not take focus from one. */
   const tabLinks = PULL_TABS.map(({ id, label }) => {
@@ -7229,20 +6983,6 @@ export function mountPullPage(container, ctx, mb) {
     return titleHeading(pullStateIcon(state, { named: false }), mb.titleNodes(title), number);
   }
 
-  // A sizer of every state's label, each a badge's box of no height, after the badge: the
-  // slot is as wide as the widest, so a stale record that turns out merged does not widen
-  // the badge under the reader (github/styles.css, `.github-pull-state-slot`).
-  const badgeSizers = Object.values(PULL_STATES).map(({ label }) =>
-    h(
-      "span",
-      {
-        class: "file-header-badge github-pull-badge github-pull-badge-sizer",
-        "aria-hidden": "true",
-      },
-      [label],
-    ),
-  );
-
   /**
    * The readiness slot's badge (`readinessBadge`): a link to the Checks tab, which the Merge
    * status section opens, named by the server's label and auto-merge's sentence while it is
@@ -7274,7 +7014,6 @@ export function mountPullPage(container, ctx, mb) {
         }
         return link;
       }),
-      ...readinessSlotSizers,
     ]);
     return true;
   }
@@ -7288,7 +7027,6 @@ export function mountPullPage(container, ctx, mb) {
       headerPart("badge", [pull.state, pull.stateLabel], () =>
         stateBadge(pull.state, pull.stateLabel),
       ),
-      ...badgeSizers,
     ]);
     // A narrow row gives way in its sentence first: the action is cut short before the
     // author is (styles.css, "One line"). The branches have the line below to themselves.
@@ -7344,7 +7082,7 @@ export function mountPullPage(container, ctx, mb) {
               repository: pull.baseRepository,
               ref: baseRef,
             },
-            { kind: "remote" },
+            { kind: "remote", size: "standard" },
           );
         },
       ),
@@ -7387,6 +7125,18 @@ export function mountPullPage(container, ctx, mb) {
     await controller.requestRefresh(
       displayed === null ? undefined : { base: displayed.left, head: displayed.right },
     );
+  }
+
+  /**
+   * Reset saved repository GitHub data when the current failure policy asks for it.
+   *
+   * @returns {Promise<void>}
+   */
+  async function resetSaved() {
+    if (listening.signal.aborted || shown?.failureAction !== "reset_data") {
+      return;
+    }
+    await controller.resetSavedData();
   }
 
   /**
@@ -7463,16 +7213,18 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  // The header's corner, which holds the View on GitHub button every page with a github.com
-  // counterpart has (docs/design-system.md, "View on GitHub"): a view header's corner, right
-  // after the title in the reading order, placed in the page's upper right
-  // (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
+  // The slot beside the title that holds the View on GitHub button every page with a github.com
+  // counterpart has (docs/design-system.md, "View on GitHub"), right after the title and its
+  // number (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
   // counterpart, so the button follows the page's address: the SDK asks once per address.
-  const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const counterpartSlot = h("span", { class: "view-header-end", "data-counterpart": "" });
+  // The title's row, one node for the page's life: a new one each paint would take the button
+  // out of the page and back, closing its menu and dropping its focus.
+  const titleRow = h("div", { class: "github-pull-title-row" });
   /** Ask for the button of the address the page is at now. */
   function followCounterpart() {
     if (typeof mb.mountCounterpart === "function") {
-      void mb.mountCounterpart(counterpartCorner, window.location.pathname);
+      void mb.mountCounterpart(counterpartSlot, window.location.pathname);
     }
   }
 
@@ -7494,6 +7246,10 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @param {PullModel} model @param {Set<string>} [changes] */
   function paintHeader(model, changes = new Set()) {
+    const repo = model.pull?.baseRepository ?? repoNameFromSource(latestEnvelope?.source ?? null);
+    if (repo !== null) {
+      eyebrow.setRepo(repo);
+    }
     holdColdPage(model);
     /** @type {Element[]} */
     const children = [];
@@ -7570,10 +7326,12 @@ export function mountPullPage(container, ctx, mb) {
       );
       retellAges(mb, opened.row);
       if (opened.browse !== null) {
+        const href = mb.navigation.treeHref?.("pull", String(number));
         numbered.set("browse", {
           element: opened.browse,
-          run:
-            model.browse?.kind === "link"
+          run: href
+            ? () => window.location.assign(href)
+            : model.browse?.kind === "link"
               ? () => mb.navigation.open({ path: "" })
               : () => controller.browseCode(root),
         });
@@ -7584,7 +7342,23 @@ export function mountPullPage(container, ctx, mb) {
         opened.row,
         stackColumn,
       ]);
-      children.push(title, counterpartCorner, openedRow, paintStateRow(pull), branchesRow);
+      placeChildren(titleRow, [title, counterpartSlot]);
+      children.push(titleRow, openedRow);
+      // The labels sit right below the status/ages row (`[ Open ]`, mb-fj2i) and take no
+      // row or gap if absent. They come with the record or core, so the row is decided
+      // with the record's first paint; a label's color and tooltip, which the repository's
+      // set may bring later, change no chip's box.
+      if (pull.labels.length > 0) {
+        placeChildren(
+          labelList,
+          headerPart("labels", pull.labels, () => pull.labels.map((label) => labelChip(label))),
+        );
+        children.push(labelsRow);
+        if (changes.has("labels")) {
+          highlightShownChange(labelsRow);
+        }
+      }
+      children.push(paintStateRow(pull), branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
         ["branches", branchesRow],
@@ -7594,27 +7368,13 @@ export function mountPullPage(container, ctx, mb) {
           highlightShownChange(node);
         }
       }
-      // The labels follow the branches and take no row or gap if absent. They come
-      // with its record or core, so the row is decided with the record's first paint; a
-      // label's color and tooltip, which the repository's set may bring later, change no
-      // chip's box.
-      if (pull.labels.length > 0) {
-        placeChildren(
-          labelList,
-          headerPart("labels", pull.labels, () => pull.labels.map(labelChip)),
-        );
-        children.push(labelsRow);
-        if (changes.has("labels")) {
-          highlightShownChange(labelsRow);
-        }
-      }
     } else {
       if (coldSeed === undefined) {
         const listed = listedAnywhere(model.number);
         coldSeed = listed?.title ? { state: listed.state, title: listed.title } : null;
       }
       const seed = coldSeed;
-      children.push(
+      placeChildren(titleRow, [
         headerPart("loading title", [model.number, seed], () =>
           seed === null
             ? h("h1", { class: "page-heading github-pull-title" }, [
@@ -7622,8 +7382,9 @@ export function mountPullPage(container, ctx, mb) {
               ])
             : pullTitle(seed.state, seed.title, model.number).heading,
         ),
-        counterpartCorner,
-      );
+        counterpartSlot,
+      ]);
+      children.push(titleRow);
       // While the record is on its way the header keeps the rows it will have, empty, at
       // their heights, and its title the Pulls tab's row's or two lines held (`coldSeed`,
       // `holdColdPage`), so the record lands without moving the tab bar. The labels row is
@@ -7644,12 +7405,17 @@ export function mountPullPage(container, ctx, mb) {
           stackColumn,
         ]);
         placeChildren(labelList, []);
-        children.push(openedRow, stateRow, branchesRow, labelsRow);
+        children.push(openedRow, labelsRow, stateRow, branchesRow);
       }
     }
+    // Tier 1: when a cached pull request is already visible, ambient connectivity failures
+    // surface through Cloud Status (`github-pull` health provider) rather than an inline banner.
+    const ambientCachedFailure =
+      pull !== null &&
+      model.failure !== null &&
+      model.failureHold !== true &&
+      AMBIENT_CONNECTIVITY_OUTCOMES.has(model.failureOutcome ?? "");
     status.dataset.status = model.status;
-    // A failure is the one text the row lets wrap: it carries its remedy.
-    statusLine.failed(status, model.failure !== null && model.failureHold !== true);
     // The author's row can end in a progress or connectivity note. A rate limit's hold
     // begins and lifts by itself and asks nothing of the reader, so it
     // changes no row: on the status line it added one, moving the tab bar 27 px as it began
@@ -7670,7 +7436,10 @@ export function mountPullPage(container, ctx, mb) {
           ? model.message
           : null;
     const message = noteRow && pull === null && noteText !== null ? null : model.message;
-    const failure = hold !== null && noteText === hold ? null : model.failure;
+    const failure =
+      ambientCachedFailure || (hold !== null && noteText === hold) ? null : model.failure;
+    // A failure is the one text the row lets wrap: it carries its remedy.
+    statusLine.failed(status, failure !== null && model.failureHold !== true);
     // A hold is cut short with its text as a tooltip where it cannot be whole, rather than
     // leave the line as an age does, so the page always says why nothing refreshes (B3 of
     // review B on #506).
@@ -7690,13 +7459,13 @@ export function mountPullPage(container, ctx, mb) {
       authorPending.remove();
     }
     paintRefreshing(model);
-    const failureHelp = model.failureHelp;
+    const failureHelp = ambientCachedFailure ? undefined : model.failureHelp;
     // Offers end the status line, so a message or failure changing its width moves nothing
     // after it: the freshness text before them once moved an offer by 100 px.
     /** @type {Element[]} */
     const ending = [];
     // What the status row's sentence asks of the reader, first among its offers (mb-ablv):
-    // Retry after a refresh that failed or was refused (`refreshFailed`), and Fetch, before a
+    // Retry after an actionable refresh failure (`refreshFailed`), and Fetch, before a
     // record, after the word that the pull request has not been fetched. The Pulls tab's
     // Refresh does the same and refreshes the list too; this one is beside the sentence that
     // names its cause, so a reader with the navigation pane hidden, where the Pulls tab's keys
@@ -7705,21 +7474,38 @@ export function mountPullPage(container, ctx, mb) {
       model.retryRead ||
       (pull === null
         ? (failure !== null && model.failureHold !== true) || message !== null
-        : model.refreshFailed);
-    const remedyLabel = model.status === "absent" && !model.retryRead ? "Fetch" : "Retry";
-    const remedy = headerPart("remedy", remedyLabel, () => {
+        : model.refreshFailed && !ambientCachedFailure);
+    const resetData = !model.retryRead && model.failureAction === "reset_data";
+    const remedyLabel = resetData
+      ? savedDataCopy().label
+      : model.status === "absent" && !model.retryRead
+        ? "Fetch"
+        : "Retry";
+    const runRemedy = resetData ? resetSaved : refreshShown;
+    const remedy = headerPart("remedy", true, () => {
       const button = statusLine.action(remedyLabel);
       // Held until a paint offers it, so a refresh already running as the page mounts shows
       // no waiting Retry that nothing had offered.
       button.hidden = true;
-      button.addEventListener("click", refreshShown);
+      button.addEventListener("click", () => {
+        if (shown !== null && !shown.retryRead && shown.failureAction === "reset_data") {
+          void resetSaved();
+        } else {
+          void refreshShown();
+        }
+      });
       return button;
     });
+    if (remedy.textContent !== remedyLabel) {
+      remedy.textContent = remedyLabel;
+    }
     // A Retry that shows waits while the refresh it asked for has not yet started: its
     // failure stays until one runs, and a press does nothing, as its click does
     // (`refreshShown`). Shown and muted, `aria-disabled`, it keeps its number, so the offer
     // after it keeps its own (B2 of review B on #506).
-    const waiting = asks && !model.canRefresh && !remedy.hidden && model.revalidating;
+    const waiting =
+      asks &&
+      ((!model.canRefresh && !remedy.hidden && model.revalidating) || model.resetting === true);
     const remedyShown = asks && (model.canRefresh || waiting);
     if (remedy.hidden !== !remedyShown) {
       remedy.hidden = !remedyShown;
@@ -7729,8 +7515,13 @@ export function mountPullPage(container, ctx, mb) {
     } else {
       remedy.removeAttribute("aria-disabled");
     }
+    if (model.resetting === true) {
+      remedy.setAttribute("aria-busy", "true");
+    } else {
+      remedy.removeAttribute("aria-busy");
+    }
     if (remedyShown) {
-      numbered.set("remedy", { element: remedy, run: refreshShown });
+      numbered.set("remedy", { element: remedy, run: runRemedy });
       ending.push(remedy);
     }
     const checkoutAtHead = model.checkoutAtHead;
@@ -7749,29 +7540,42 @@ export function mountPullPage(container, ctx, mb) {
     const end = headerPart("status end", null, () => statusLine.end());
     const agesRow = children.includes(openedRow);
     placeChildren(end, ending);
+    const resetFailed = message === savedDataCopy().failed;
     /** @type {Element[]} */
-    const statusText = [
-      ...(message === null
-        ? []
-        : [headerPart("message", message, () => statusLine.message(message))]),
-      ...(failure === null
-        ? []
-        : [headerPart("failure", failure, () => statusLine.failure(failure))]),
-      // What the event log holds of the failure: its cause, the address, and the timings
-      // (mb-9zp5). Not for a rate limit's hold, which is not a failure.
-      ...(failure === null || model.failureHold === true
-        ? []
-        : [headerPart("failure details", failure, () => detailsToggle("failure", failureQuery))]),
-      ...(failureHelp === undefined
-        ? []
-        : [
-            headerPart("failure help", failureHelp, () =>
-              outside(mb, "https://cli.github.com/", "", [
-                failureHelp === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
-              ]),
-            ),
+    const statusText = [];
+    if (pull === null) {
+      // Tier 2 unfetched/empty state: one unified calm sentence, never stacked spans or inline Details.
+      const unified = resetFailed
+        ? message
+        : resetData && failure !== null
+          ? failure
+          : message !== null && failure !== null
+            ? `${message} ${failure}`
+            : (failure ?? message);
+      if (unified !== null) {
+        statusText.push(
+          failure !== null || resetFailed
+            ? headerPart("failure", unified, () => statusLine.failure(unified))
+            : headerPart("message", unified, () => statusLine.message(unified)),
+        );
+      }
+    } else {
+      if (message !== null) {
+        statusText.push(headerPart("message", message, () => statusLine.message(message)));
+      }
+      if (failure !== null) {
+        statusText.push(headerPart("failure", failure, () => statusLine.failure(failure)));
+      }
+    }
+    if (failureHelp !== undefined) {
+      statusText.push(
+        headerPart("failure help", failureHelp, () =>
+          outside(mb, "https://cli.github.com/", "", [
+            failureHelp === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
           ]),
-    ];
+        ),
+      );
+    }
     placeChildren(status, [...statusText, end]);
     // The line is there only while it has something to say, from what this paint put on it:
     // the note says the rest. With no row of ages it holds the page’s message, so it is
@@ -7782,18 +7586,49 @@ export function mountPullPage(container, ctx, mb) {
       children.push(sizeRow, summaryRow);
     }
     paintSummaryWait(model);
-    if (detailsOpen !== null) {
-      children.push(detailsPanel);
-    }
     placeChildren(header, children);
-    // A control that is gone, as a failure's when a refresh succeeds, closes its panel.
-    if (detailsOpen !== null && !detailsOpen.button.isConnected) {
-      closeDetails();
-    }
     followCounterpart();
+    if (model.pull !== null) {
+      const pull = model.pull;
+      const subtitle = pull.head && pull.base ? `${pull.head} → ${pull.base}` : null;
+      if (sticky === null) {
+        sticky = stickyHeaderBar({
+          headerEl: header,
+          paneEl: pane,
+          stateIcon: pullStateIcon(pull.state, { named: false }),
+          titleNodes: mb.titleNodes(pull.title),
+          number: pull.number,
+          subtitle,
+          signal: listening.signal,
+        });
+        stickySlot.replaceChildren(sticky.element);
+      } else {
+        sticky.update({
+          stateIcon: pullStateIcon(pull.state, { named: false }),
+          titleNodes: mb.titleNodes(pull.title),
+          number: pull.number,
+          subtitle,
+        });
+      }
+    }
     if (model.pull === null && model.status === "unavailable") {
       tabColumn.remove();
     } else {
+      const convCount = model.corePreview
+        ? null
+        : model.timeline.length + model.reviewComments.length;
+      const checksCount = model.checks ? model.checks.items.length : null;
+      const tabCounts = /** @type {Record<string, number | null>} */ ({
+        "": convCount && convCount > 0 ? convCount : null,
+        commits:
+          model.pull?.commits !== null &&
+          model.pull?.commits !== undefined &&
+          model.pull.commits > 0
+            ? model.pull.commits
+            : null,
+        files: knownFilesCount !== null && knownFilesCount > 0 ? knownFilesCount : null,
+        checks: checksCount !== null && checksCount > 0 ? checksCount : null,
+      });
       for (const [at, { id, link, route }] of tabLinks.entries()) {
         if (id === "" || id === "guided") {
           route.tab = routeForTab(id, model.pull?.text ?? null);
@@ -7806,6 +7641,16 @@ export function mountPullPage(container, ctx, mb) {
             tabBar.insertBefore(link, tabLinks[at + 1].link);
             tabKeys[at]?.retarget(link);
           }
+        }
+        const count = tabCounts[id] ?? null;
+        if (count !== null) {
+          const formatted = mb.formatInteger(count);
+          link.setAttribute("data-count", formatted);
+          const label = PULL_TABS.find((t) => t.id === id)?.label ?? id;
+          link.setAttribute("aria-label", `${label} (${formatted})`);
+        } else {
+          link.removeAttribute("data-count");
+          link.removeAttribute("aria-label");
         }
         link.classList.toggle("active", model.tab === id);
         link.setAttribute("aria-selected", String(model.tab === id));
@@ -7821,7 +7666,7 @@ export function mountPullPage(container, ctx, mb) {
         });
       }
     }
-    const said = [model.message, model.failure].filter(Boolean).join(" ");
+    const said = [message, failure].filter(Boolean).join(" ");
     // Said again only when it changes: a live region announces each change of its text.
     if (live.textContent !== said) {
       live.textContent = said;
@@ -7851,29 +7696,74 @@ export function mountPullPage(container, ctx, mb) {
    * @param {Map<string, HTMLElement>} shownRows
    * @returns {HTMLElement | null}
    */
-  function commitRow(event, source, shownRows) {
-    const shownRow = shownRows.get(event.oid);
-    if (shownRow !== undefined) {
+  /**
+   * @param {{
+   *   kind: "commit",
+   *   oid: string,
+   *   subject: string,
+   *   committed_at: string | null,
+   *   author?: string | null,
+   *   author_avatar_url?: string | null,
+   * }} event
+   * @param {string} _source
+   * @param {Map<string, HTMLElement>} shownRows
+   */
+  function commitRow(event, _source, shownRows) {
+    const oid = event.oid.toLowerCase();
+    const actorName = typeof event.author === "string" && event.author ? event.author : "";
+    const actorAvatar = actorName ? avatarUrl(event.author_avatar_url) : null;
+    const rowSig = JSON.stringify([oid, actorName, actorAvatar ?? "", event.subject]);
+    const shownRow = shownRows.get(event.oid) ?? shownRows.get(oid);
+    if (shownRow !== undefined && shownRow.dataset?.mbCommitSig === rowSig) {
       retellAges(mb, shownRow);
       return shownRow;
     }
-    const href = timelineCommitHref(source, number, event.oid);
-    if (href === null) {
-      return null;
-    }
+    const href = `/pull/${number}/commits/${encodeURIComponent(oid)}`;
+    const navigateToCommit = () => {
+      wantedCommit = oid;
+      void open({ number, tab: "commits", file: oid });
+    };
+    const openCommitInApp = (/** @type {Event} */ clickEvent) => {
+      if (isPlainClick(clickEvent)) {
+        clickEvent.preventDefault();
+        navigateToCommit();
+      }
+    };
+    // Attribute strictly to the commit's own author; never substitute the PR opener when
+    // `event.author` is absent.
+    const actorChip = actorName
+      ? h("span", { class: "github-pull-commit-actor", "data-tip-text": actorName }, [
+          authorLabel(mb, actorName, actorAvatar),
+        ])
+      : null;
+    const subjectLink = h(
+      "a",
+      { href, class: "github-pull-commit-subject" },
+      mb.titleNodes(event.subject || "Commit"),
+    );
+    subjectLink.addEventListener("click", openCommitInApp);
+    const shaLink = commitRef({
+      oid,
+      href,
+      onOpen: navigateToCommit,
+      mb,
+    });
     // An event on the Conversation's timeline, said as a card head says a comment: the
-    // subject where the author is, then when, in the head's type (docs/design-system.md,
-    // "Conversation Timeline").
-    return h("div", { class: "github-pull-commit github-pull-event" }, [
-      h("span", { class: "github-pull-commit-subject" }, mb.titleNodes(event.subject || "Commit")),
+    // commit author's avatar (when attributed), the subject linking in-app to
+    // `/pull/<n>/commits/<oid>`, when, and the 7-character short commit ID
+    // (docs/design-system.md, "Conversation Timeline").
+    const row = h("div", { class: "github-pull-commit github-pull-event" }, [
+      actorChip,
+      subjectLink,
       event.committed_at !== null && Number.isFinite(Date.parse(event.committed_at))
         ? h("span", {}, ["committed ", age(event.committed_at)])
         : null,
-      mb.decorateExternalLink(
-        outside(mb, href, "", [mb.shortCommit(event.oid)], "github-pull-commit-id git-commit-sha"),
-        { icon: "github" },
-      ),
+      shaLink,
     ]);
+    if (row.dataset) {
+      row.dataset.mbCommitSig = rowSig;
+    }
+    return row;
   }
 
   /** Remove the commit rows a superseded record's projection placed. */
@@ -7888,6 +7778,83 @@ export function mountPullPage(container, ctx, mb) {
     discussion.projection = null;
   }
 
+  /** @type {{key: string, node: HTMLElement | null}} */
+  let railCache = { key: "", node: null };
+  /** @type {string} */
+  let lastTimelineEnrichmentKey = "";
+
+  /**
+   * Open a validated same-origin internal route, scrolling in place when targeting a
+   * comment fragment on the currently open page.
+   *
+   * @param {string} href
+   */
+  function openSafeRoute(href) {
+    const safe = safeInternalHref(href);
+    if (safe === null) {
+      return;
+    }
+    const hashIdx = safe.indexOf("#");
+    if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
+      window.history?.pushState?.(window.history.state, "", safe);
+      scrollToCommentFragment(body, mb, listening.signal);
+      return;
+    }
+    if (typeof mb.navigation?.openRoute === "function") {
+      void mb.navigation.openRoute(safe);
+    } else {
+      window.location.assign(safe);
+    }
+  }
+
+  /**
+   * Paint or update the responsive 15 rem right-hand metadata rail beside Conversation,
+   * reusing the rendered rail node across tab switches and unchanged polls so avatar images
+   * are never rebuilt needlessly.
+   *
+   * @param {PullModel} model
+   */
+  function paintMetadataRail(model) {
+    if (model.tab !== "" || model.pull === null || model.corePreview) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      return;
+    }
+    const meta = describePullMetadata(latestEnvelope, commitTimeline?.projection ?? null);
+    if (!meta) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      railCache = { key: "", node: null };
+      return;
+    }
+    const key = JSON.stringify(meta.rail);
+    if (railCache.key !== key) {
+      railCache = {
+        key,
+        node: renderMetadataRail(meta.rail, {
+          mb,
+          onOpenRoute: openSafeRoute,
+        }),
+      };
+    }
+    const railNode = railCache.node;
+    if (railNode === null) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      return;
+    }
+    railSlot.hidden = false;
+    if (railSlot.firstChild !== railNode) {
+      railSlot.replaceChildren(railNode);
+    }
+  }
+
   /**
    * Install the provider order around the existing cards. Keep the focused card in
    * place and move its neighbors around it, so even a reordered review keeps focus.
@@ -7898,7 +7865,7 @@ export function mountPullPage(container, ctx, mb) {
    * projection leaves what is shown, so a refreshed record keeps its rows until its own
    * projection replaces them.
    *
-   * @param {TimelineProjection | null} projection
+   * @param {import("./conversation-view.js").UnifiedTimelineProjection | null} projection
    * @param {string} source
    */
   function paintTimeline(projection, source) {
@@ -7915,17 +7882,63 @@ export function mountPullPage(container, ctx, mb) {
     const inserts = new Map();
     discussion.projection = projection;
     discussion.inserts = inserts;
+    const sameRepo = mb.repository ? `${mb.repository.owner}/${mb.repository.name}` : null;
+    const known = knownLabels(latestEnvelope?.repository_labels);
+    const buildNonCardRow = (
+      /** @type {import("./conversation-view.js").UnifiedTimelineEvent} */ ev,
+      /** @type {number} */ idx,
+    ) => {
+      if (ev.kind === "commit" && typeof ev.oid === "string") {
+        if (inserts.has(ev.oid)) {
+          return null;
+        }
+        const row = commitRow(
+          {
+            kind: "commit",
+            oid: ev.oid,
+            subject: text(ev.subject),
+            committed_at: typeof ev.committed_at === "string" ? ev.committed_at : null,
+            author: typeof ev.author === "string" ? ev.author : null,
+            author_avatar_url:
+              typeof ev.author_avatar_url === "string" ? ev.author_avatar_url : null,
+          },
+          source,
+          previousInserts,
+        );
+        return row ? { key: ev.oid, row } : null;
+      }
+      const key = `ev:${ev.kind}:${ev.id ?? idx}`;
+      if (inserts.has(key)) {
+        return null;
+      }
+      const prev = previousInserts.get(key);
+      if (prev) {
+        retellAges(mb, prev);
+        return { key, row: prev };
+      }
+      const row = renderTimelineEventRow(ev, {
+        mb,
+        knownLabels: known,
+        onOpenRoute: openSafeRoute,
+        sameRepo,
+      });
+      return row ? { key, row } : null;
+    };
     if (!discussion.fresh) {
-      for (const event of projection.events) {
-        if (event.kind !== "commit" || inserts.has(event.oid)) {
+      for (const [idx, event] of projection.events.entries()) {
+        if (event.kind === "comment" || event.kind === "review") {
           continue;
         }
-        const row = commitRow(event, source, previousInserts);
-        if (row !== null) {
-          if (!previousInserts.has(event.oid)) {
-            body.append(row);
+        const built = buildNonCardRow(event, idx);
+        if (built !== null) {
+          const prevNode = previousInserts.get(built.key);
+          if (prevNode === undefined) {
+            body.append(built.row);
+          } else if (prevNode !== built.row) {
+            body.insertBefore(built.row, prevNode);
+            prevNode.remove();
           }
-          inserts.set(event.oid, row);
+          inserts.set(built.key, built.row);
         }
       }
       if (projection.state === "partial") {
@@ -7942,13 +7955,16 @@ export function mountPullPage(container, ctx, mb) {
           node.remove();
         }
       }
+      if (shown !== null) {
+        paintMetadataRail(shown);
+      }
       return;
     }
     const unmatched = new Map(cards);
     /** @type {HTMLElement[]} */
     const ordered = [];
-    for (const event of projection.events) {
-      if (event.kind !== "commit") {
+    for (const [idx, event] of projection.events.entries()) {
+      if (event.kind === "comment" || event.kind === "review") {
         const key = `${event.kind}/${event.id}`;
         const card = unmatched.get(key);
         if (card !== undefined && !card.pending) {
@@ -7957,15 +7973,12 @@ export function mountPullPage(container, ctx, mb) {
         }
         continue;
       }
-      if (inserts.has(event.oid)) {
+      const built = buildNonCardRow(event, idx);
+      if (built === null) {
         continue;
       }
-      const row = commitRow(event, source, previousInserts);
-      if (row === null) {
-        continue;
-      }
-      ordered.push(row);
-      inserts.set(event.oid, row);
+      ordered.push(built.row);
+      inserts.set(built.key, built.row);
     }
     for (const { node } of unmatched.values()) {
       ordered.push(node);
@@ -7999,6 +8012,9 @@ export function mountPullPage(container, ctx, mb) {
         body.insertBefore(node, previous.nextElementSibling);
       }
       previous = node;
+    }
+    if (shown !== null) {
+      paintMetadataRail(shown);
     }
   }
 
@@ -8041,6 +8057,23 @@ export function mountPullPage(container, ctx, mb) {
       textElements.push(...(sectionTexts.get(node) ?? []));
       return node;
     };
+    const activeProjection = commitTimeline?.projection ?? null;
+    const pullMeta = describePullMetadata(latestEnvelope, activeProjection);
+    lastTimelineEnrichmentKey = JSON.stringify([
+      activeProjection?.descriptionEditedAt ?? null,
+      activeProjection?.descriptionReactions ?? [],
+      activeProjection?.commentMeta ?? null,
+      activeProjection?.reviewThreads ?? [],
+    ]);
+    const rawDescMeta = pullMeta?.description ?? null;
+    const descMetaKey =
+      rawDescMeta &&
+      (rawDescMeta.association !== "none" ||
+        rawDescMeta.isBot ||
+        rawDescMeta.reactions.length > 0 ||
+        rawDescMeta.editedAt !== null)
+        ? rawDescMeta
+        : null;
     const description = section(
       // A rendered text's links to this pull request show its state, so the state is named.
       [
@@ -8051,6 +8084,7 @@ export function mountPullPage(container, ctx, mb) {
         pull.created,
         pull.text,
         pull.truncated,
+        descMetaKey,
       ],
       () =>
         descriptionCard(pull, textBlock("body", pull.text, pull.truncated), [
@@ -8076,26 +8110,84 @@ export function mountPullPage(container, ctx, mb) {
       );
     }
     for (const item of model.corePreview ? [] : model.timeline) {
-      const card = section(["card", pull.state, item], () => {
+      const metaEntry = pullMeta?.cardMeta.get(`${item.kind}/${item.id}`) ?? null;
+      const anchorId =
+        item.kind === "comment" ? `issuecomment-${item.id}` : `pullrequestreview-${item.id}`;
+      const card = section(["card", pull.state, item, metaEntry], () => {
         const head = h("div", { class: "github-pull-card-head" }, [
           authorLabel(mb, item.author, item.avatar),
         ]);
+        const bot = botBadge(metaEntry?.isBot);
+        if (bot) {
+          head.append(" ", bot);
+        }
+        const role = authorAssociationBadge(metaEntry?.association);
+        if (role) {
+          head.append(" ", role);
+        }
+        if (item.author === pull.author) {
+          const op = authorAssociationBadge("author");
+          if (op) {
+            head.append(" ", op);
+          }
+        }
         // Every event's heading reads alike: the author, a plain verb, and the age, and a
         // review's chip after them only for a state its verb does not say (mb-novh).
-        head.append(
-          item.review === null ? " commented " : " reviewed ",
-          item.at === null ? "(pending)" : age(item.at),
-        );
+        head.append(item.review === null ? " commented " : " reviewed ");
+        if (item.at === null) {
+          head.append("(pending)");
+        } else {
+          const link = h(
+            "a",
+            {
+              href: `#${anchorId}`,
+              class: "github-comment-permalink",
+              "data-tip-text": "Link to comment",
+            },
+            [age(item.at)],
+          );
+          link.addEventListener("click", (event) => {
+            if (isPlainClick(event)) {
+              event.preventDefault();
+              window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
+              scrollToCommentFragment(body, mb, listening.signal);
+            }
+          });
+          head.append(link);
+        }
+        const edited = editedCue(metaEntry?.editedAt, mb);
+        if (edited) {
+          head.append(" · ", edited);
+        }
         if (item.review !== null && item.review.label !== null) {
           head.append(" ", stateBadge(item.review.state, item.review.label, "review"));
         }
         const built = h(
           "section",
-          { class: `page-card github-pull-card github-pull-${item.kind} github-pull-event` },
+          {
+            id: anchorId,
+            class: `page-card github-pull-card github-pull-${item.kind} github-pull-event`,
+          },
           [head],
         );
+        /** @type {HTMLElement[]} */
+        const inner = [];
         if (item.text.trim() !== "" || item.kind === "comment") {
-          built.append(textBlock(item.part, item.text, item.truncated));
+          inner.push(textBlock(item.part, item.text, item.truncated));
+        }
+        const rx = reactionsBar(metaEntry?.reactions, mb);
+        if (rx) {
+          inner.push(rx);
+        }
+        if (metaEntry?.isMinimized) {
+          built.append(
+            minimizedDisclosure(
+              metaEntry.minimizedReason,
+              h("div", { class: "github-minimized-card-content" }, inner),
+            ),
+          );
+        } else {
+          built.append(...inner);
         }
         return built;
       });
@@ -8108,8 +8200,17 @@ export function mountPullPage(container, ctx, mb) {
       }
     }
     if (!model.corePreview && model.reviewComments.length > 0) {
-      section(["threads", pull.state, model.reviewComments, model.browse], () =>
-        reviewThreads(model, changes),
+      const threadMeta = model.reviewComments.map((c) => pullMeta?.cardMeta.get(c.part) ?? null);
+      section(
+        [
+          "threads",
+          pull.state,
+          model.reviewComments,
+          model.browse,
+          activeProjection?.reviewThreads ?? [],
+          threadMeta,
+        ],
+        () => reviewThreads(model, changes),
       );
     }
     for (const [index, note] of (model.corePreview ? [] : model.notes).entries()) {
@@ -8176,6 +8277,8 @@ export function mountPullPage(container, ctx, mb) {
       }
     });
     askForTexts(textElements);
+    paintMetadataRail(model);
+    scrollToCommentFragment(body, mb, listening.signal);
   }
 
   /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
@@ -8196,19 +8299,39 @@ export function mountPullPage(container, ctx, mb) {
         ]),
       ]),
     ]);
-    for (const comment of model.reviewComments) {
+    const pullMeta = describePullMetadata(latestEnvelope, commitTimeline?.projection ?? null);
+    const grouped = groupReviewThreads(
+      model.reviewComments,
+      commitTimeline?.projection?.reviewThreads ?? [],
+    );
+    /** @param {ReviewCommentItem} comment */
+    const buildCommentCard = (comment) => {
+      const metaEntry = pullMeta?.cardMeta.get(comment.part) ?? null;
+      const anchorId = `discussion_r${comment.id}`;
+      const bot = botBadge(metaEntry?.isBot);
+      const role = authorAssociationBadge(metaEntry?.association);
+      const edited = editedCue(metaEntry?.editedAt, mb);
       const head = h("div", { class: "github-pull-card-head" }, [
         fileLink(comment.path, comment.line, model.browse),
         comment.outdated ? " " : "",
         comment.outdated ? stateBadge("outdated", "outdated", "review") : null,
         " ",
         authorLabel(mb, comment.author, comment.avatar),
+        bot ? " " : null,
+        bot,
+        role ? " " : null,
+        role,
         ` ${comment.reply ? "replied" : "commented"} `,
         age(comment.at),
+        edited ? " · " : null,
+        edited,
       ]);
       const card = h(
         "div",
-        { class: `page-card github-pull-card${comment.reply ? " github-pull-reply" : ""}` },
+        {
+          id: anchorId,
+          class: `page-card github-pull-card${comment.reply ? " github-pull-reply" : ""}`,
+        },
         [head],
       );
       if (!comment.reply && comment.hunk !== null) {
@@ -8237,9 +8360,44 @@ export function mountPullPage(container, ctx, mb) {
         }
       }
       card.append(textBlock(comment.part, comment.text, comment.truncated));
-      threads.append(card);
+      const suggestions = extractSuggestionBlocks(comment.text);
+      if (suggestions.length > 0) {
+        for (const suggestion of suggestions) {
+          const originalTail =
+            !comment.reply &&
+            !suggestion.includes("\n") &&
+            comment.hunk &&
+            comment.hunk.shown.length > 0
+              ? comment.hunk.shown[comment.hunk.shown.length - 1].text
+              : null;
+          card.append(renderSuggestionPreview(suggestion, originalTail));
+        }
+      }
+      const rx = reactionsBar(metaEntry?.reactions, mb);
+      if (rx) {
+        card.append(rx);
+      }
       if (changes.threads.has(comment.part)) {
         highlightShownChange(card);
+      }
+      return card;
+    };
+    for (const thread of grouped) {
+      const cards = [buildCommentCard(thread.root), ...thread.replies.map(buildCommentCard)];
+      if (thread.resolved) {
+        threads.append(
+          wrapResolvedThread({
+            path: thread.root.path,
+            resolvedBy: thread.resolvedBy,
+            replyCount: thread.replies.length,
+            bodyNode: h("div", { class: "github-resolved-thread-body" }, cards),
+            mb,
+          }),
+        );
+      } else {
+        for (const card of cards) {
+          threads.append(card);
+        }
       }
     }
     return threads;
@@ -8284,13 +8442,14 @@ export function mountPullPage(container, ctx, mb) {
       checkRows = summary.items.map((item) =>
         h("li", {}, [
           checkBadge(item),
-          " ",
-          h("span", {}, [item.name]),
-          // A rule on the base branch requires it: the compact outlined tag, muted, after the
-          // name it qualifies (docs/design-system.md, "Chip Sizes").
-          item.required ? h("span", { class: "github-pull-required" }, ["Required"]) : null,
-          item.action === null ? null : checkLink(item.action),
-          item.detail ? h("span", { class: "github-pull-quiet" }, [item.detail]) : null,
+          h("span", { class: "github-pull-check-said" }, [
+            h("span", {}, [item.name]),
+            // A rule on the base branch requires it: the compact outlined tag, muted, after the
+            // name it qualifies (docs/design-system.md, "Chip Sizes").
+            item.required ? h("span", { class: "github-pull-required" }, ["Required"]) : null,
+            item.action === null ? null : checkLink(item.action),
+            item.detail ? h("span", { class: "github-pull-quiet" }, [item.detail]) : null,
+          ]),
         ]),
       );
       if (checkRows.length > 0) {
@@ -8414,16 +8573,11 @@ export function mountPullPage(container, ctx, mb) {
    * @type {{left: string, right: string, route?: string} | null}
    */
   let filesRefresh = null;
-  /** The comparison Changes last showed on this page, mounted or not (`followedFrom`).
-   * @type {ShownComparison | null}
-   */
-  let changesShown = null;
-  /** The diff that the one shown replaced by itself, which its note names.
-   * @type {ShownComparison | null}
-   */
-  let changesFrom = null;
-  /** Whether the reader went back to the diff shown, which then stays (`filesAction`). */
-  let changesChosen = false;
+  /** Unified live-comparison state for Changes and Docs (`transitionLiveComparison`).
+   * @type {PullComparisonState} */
+  let changesState = NO_PULL_COMPARISON;
+  const transitionComparison =
+    mb.transitionLiveComparison ?? window.metabrowser.transitionLiveComparison;
   /** Whether the keeper holds the place of a diff the one mounting replaces. */
   let keptThrough = false;
 
@@ -8563,8 +8717,7 @@ export function mountPullPage(container, ctx, mb) {
    * read of it starts again (mb-pb35, mb-onr2).
    */
   let summaryFailed = "";
-  /** The size routes asked for and not yet answered. */
-  const sizeAsked = new Set();
+  const loadPullSize = pullSizeLoader();
   /** The file count of the Diff summary drawn, by its comparison, for the size line. */
   let summaryFiles = { key: "", files: /** @type {number | null} */ (null) };
   /**
@@ -8736,39 +8889,21 @@ export function mountPullPage(container, ctx, mb) {
   let refreshWait = null;
 
   /**
-   * The Diff summary's row holds its placeholder, or the line that says it is late: the
-   * reader is waiting, and the event log hears of it if the wait runs late. It ends when
+   * The Diff summary's row holds its placeholder while the reader is waiting; the event log
+   * hears of it if the wait runs late (surfacing in the Cloud Status popover). It ends when
    * the row holds anything else: the summary (`ok`), nothing after a read that drew none
    * (`failed`), or the brief line or nothing because nothing is coming (`cancelled`).
    */
   function noteSummaryWait() {
     const held = summaryRow.firstChild;
-    const waiting = held === summaryPending || held === summaryLate;
+    const waiting = held === summaryPending;
     if (waiting && summaryWait === null && !listening.signal.aborted) {
-      summaryWait = reportedWait("githubPull:diffSummary", {
-        onLate: (ms) => {
-          summaryLateShown = true;
-          summaryLateText.textContent = `The summary of changes has not arrived after ${Math.round(ms / 1000)} s.`;
-          if (summaryLate.childNodes.length === 1) {
-            summaryLate.append(
-              " ",
-              detailsToggle("summary details", () => ({ client: mb.eventReports?.page })),
-            );
-          }
-          if (summaryRow.firstChild === summaryPending) {
-            summaryRow.replaceChildren(summaryLate);
-          }
-        },
-      });
+      summaryWait = reportedWait("githubPull:diffSummary");
     } else if (!waiting && summaryWait !== null) {
       summaryWait.end(
         summaryShown.handle !== null ? "ok" : summaryFailed !== "" ? "failed" : "cancelled",
       );
       summaryWait = null;
-      summaryLateShown = false;
-      if (detailsOpen !== null && !detailsOpen.button.isConnected) {
-        closeDetails();
-      }
     }
   }
 
@@ -8785,99 +8920,6 @@ export function mountPullPage(container, ctx, mb) {
       refreshWait.end(model.failure !== null && model.failureHold !== true ? "failed" : "ok");
       refreshWait = null;
     }
-  }
-
-  /** @param {number} ms */
-  const utcSecond = (ms) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
-
-  /**
-   * The records behind the failure shown: the failures in the window before the refresh
-   * ended, to a minute after it, for the records written as it ended (its job's end, and the
-   * probe that explains it), and this page's own.
-   *
-   * @returns {MetabrowserEventDetailsQuery}
-   */
-  function failureQuery() {
-    const at = Date.parse(shown?.failureAt ?? "");
-    const reports = mb.eventReports;
-    const windowMs = (reports?.failureWindowS ?? 3600) * 1000;
-    return {
-      client: reports?.page,
-      ...(Number.isFinite(at)
-        ? { since: utcSecond(at - windowMs), until: utcSecond(at + 60_000) }
-        : {}),
-    };
-  }
-
-  /**
-   * A text action that opens the Details panel on *query*'s records, and closes it.
-   *
-   * @param {string} name
-   * @param {() => MetabrowserEventDetailsQuery} query
-   */
-  function detailsToggle(name, query) {
-    const button = h(
-      "button",
-      {
-        type: "button",
-        class: "github-pull-text-action github-pull-details-toggle",
-        "aria-expanded": "false",
-        "aria-controls": detailsId,
-        "data-details": name,
-      },
-      ["Details"],
-    );
-    button.addEventListener("click", () => {
-      const opening = detailsOpen?.button !== button;
-      closeDetails();
-      if (opening) {
-        openDetails(button, query);
-      }
-    });
-    return button;
-  }
-
-  function closeDetails() {
-    if (detailsOpen === null) {
-      return;
-    }
-    detailsOpen.reading.abort();
-    detailsOpen.button.setAttribute("aria-expanded", "false");
-    detailsOpen = null;
-    detailsPanel.remove();
-  }
-
-  /**
-   * @param {HTMLElement} button
-   * @param {() => MetabrowserEventDetailsQuery} query
-   */
-  function openDetails(button, query) {
-    const reading = new AbortController();
-    detailsOpen = { button, reading };
-    button.setAttribute("aria-expanded", "true");
-    detailsPanel.replaceChildren(mb.createLoadingProgress("missing", "Reading the event log"));
-    header.append(detailsPanel);
-    loadEventReports()
-      .then(() => {
-        if (reading.signal.aborted) {
-          return;
-        }
-        const reports = mb.eventReports;
-        if (reports === undefined) {
-          detailsPanel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log is not available here."]),
-          );
-          return;
-        }
-        return reports.showDetails(detailsPanel, query(), { signal: reading.signal });
-      })
-      .catch(() => {
-        if (!reading.signal.aborted) {
-          detailsPanel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log could not be read."]),
-          );
-        }
-      });
   }
 
   /**
@@ -8906,14 +8948,13 @@ export function mountPullPage(container, ctx, mb) {
     // The cached list's line for the head the page knows takes the placeholder's place, and
     // stays when the wait ends with no summary; another head's is never shown.
     const brief = briefFor(model);
-    const holds = brief ?? (waits ? (summaryLateShown ? summaryLate : summaryPending) : null);
+    const holds = brief ?? (waits ? summaryPending : null);
     if (holds !== null) {
       if (summaryRow.firstChild !== holds || summaryRow.childNodes.length !== 1) {
         summaryRow.replaceChildren(holds);
       }
     } else {
       summaryPending.remove();
-      summaryLate.remove();
       briefShown.node?.remove();
     }
     paintSize(model);
@@ -8964,36 +9005,29 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   /**
-   * The size *route* answered, kept for the document, or null while it is on its way or
-   * failed; a request is sent once, and an answer repaints the size line for the page shown.
+   * The size *route* answered, kept across the document in `documentPullSizes` (shared with
+   * Pulls panel warming), or null while it is on its way or failed; concurrent callers join
+   * one fetch and a measured answer repaints the size line for the page shown.
    *
    * @param {string} route
    * @param {PullModel | null} model
    * @returns {{pushed_bytes: number | null, diff_bytes: number | null} | null}
    */
   function pullSize(route, model) {
-    const kept = KEPT_PULL_SIZES.get(route);
+    const kept = documentPullSizes.held(route);
     if (kept !== undefined) {
       return kept;
     }
-    if (!sizeAsked.has(route)) {
-      sizeAsked.add(route);
-      void (async () => {
-        try {
-          const response = await fetch(route, { signal: listening.signal });
-          const body = await response.json().catch(() => null);
-          const size = response.ok ? body?.size : null;
-          if (size?.state === "measured") {
-            keepPullSize(route, { pushed_bytes: size.pushed_bytes, diff_bytes: size.diff_bytes });
-            paintSize(shown ?? model);
-          }
-        } catch {
-          // The line says its counts without a size; the next page asks again.
-        } finally {
-          sizeAsked.delete(route);
+    void documentPullSizes
+      .read(route, (signal) => loadPullSize(route, signal), listening.signal)
+      .then((size) => {
+        if (size !== null && !listening.signal.aborted) {
+          paintSize(shown ?? model);
         }
-      })();
-    }
+      })
+      .catch(() => {
+        // The line says its counts without a size; the next page asks again.
+      });
     return null;
   }
 
@@ -9198,7 +9232,7 @@ export function mountPullPage(container, ctx, mb) {
   /** What this history entry remembers of its diff, for a page first mounting one on it. */
   function entryMemory() {
     // The entry's memory is kept with its place: by a page in the pane that scrolls.
-    return changesShown === null && pane !== null
+    return changesState.drawn === null && pane !== null
       ? rememberedChanges(window.history.state?.[CHANGES_KEY])
       : null;
   }
@@ -9219,56 +9253,42 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  /**
-   * Mount the record's comparison in Changes or Docs. One that replaces another diff, the
-   * one shown or the one this history entry showed when the page was last loaded, is noted
-   * (`followedNote`). *keep* holds the reader's place through the replacement.
-   *
-   * @param {NonNullable<PullModel["comparison"]>} comparison
-   * @param {boolean} keep
-   */
-  function showChanges(comparison, keep) {
-    const memory = entryMemory();
-    changesFrom = followedFrom(
-      changesShown ?? memory?.shown ?? null,
-      changesFrom ?? memory?.from ?? null,
-      comparison,
-    );
-    changesChosen = false;
-    if (keep) {
-      keepPlaceThrough();
-    }
-    diffMounted = mountDiff(comparison);
-  }
-
   /** The way back a followed diff's note offers: the diff it replaced, which then stays. */
   function showEarlier() {
-    const earlier = changesFrom;
-    if (earlier === null || listening.signal.aborted) {
+    if (changesState.followed === null || listening.signal.aborted) {
       return;
     }
-    changesFrom = null;
-    changesChosen = true;
+    const latest =
+      shown?.comparison != null ? pullComparisonItem(shown.comparison) : changesState.drawn;
+    const next = transitionComparison(changesState, { type: "goBack", offer: latest });
+    if ((next.action !== "goBack" && next.action !== "follow") || next.drawn === null) {
+      return;
+    }
+    changesState = next;
     // An explicit choice of the earlier diff ends an older repair's hold on Changes.
     filesRefresh = null;
     keepPlaceThrough();
-    diffMounted = mountDiff(earlier);
+    diffMounted = mountDiff(next.drawn);
   }
 
-  /**
-   * On a page loaded again on its entry: the earlier diff the reader had gone back to,
-   * mounted in place of the record's, so the choice outlives the reload each later push
-   * makes on a repository URL (`chosenEarlier`). The landing holds the place.
-   *
-   * @param {NonNullable<PullModel["comparison"]>} comparison
+  /** Adopt the latest offered comparison, clearing the pin and offer.
+   * @param {PullComparisonItem} offered
    */
-  function restoreChosen(comparison) {
-    const earlier = chosenEarlier(entryMemory(), comparison);
-    if (earlier !== null) {
-      changesFrom = null;
-      changesChosen = true;
-      diffMounted = mountDiff(earlier);
+  function takeLatestChanges(offered) {
+    const next = transitionComparison(changesState, {
+      type: "takeLatest",
+      target: offered,
+      keepEarlier: true,
+    });
+    changesState = next;
+    if (next.action === "takeLatest" && next.drawn !== null) {
+      keepPlaceThrough();
+      diffMounted = mountDiff(next.drawn);
+    } else {
+      rememberChanges();
     }
+    body.querySelector(".github-pull-newer-offer")?.remove();
+    paintFollowed();
   }
 
   /** Whether the address is this page's entry on a tab that shows the diff (`diffTab`). */
@@ -9286,7 +9306,11 @@ export function mountPullPage(container, ctx, mb) {
     if (pane === null || !onDiffRoute()) {
       return;
     }
-    const memory = { shown: changesShown, from: changesFrom, chosen: changesChosen };
+    const memory = {
+      shown: shownComparison(changesState.drawn),
+      from: shownComparison(changesState.followed),
+      chosen: changesState.pinned,
+    };
     // An entry that already holds it is not written again: the host lands the page more
     // often than the memory changes, and Safari limits how often `replaceState` may run.
     if (JSON.stringify(window.history.state?.[CHANGES_KEY]) !== JSON.stringify(memory)) {
@@ -9330,7 +9354,6 @@ export function mountPullPage(container, ctx, mb) {
     const { host, loading } = held;
     diffHost = host;
     diffFor = comparison;
-    changesShown = shownComparison(comparison);
     rememberChanges();
     diffShows = docs ? "docs" : "files";
     if (docs) {
@@ -9502,6 +9525,89 @@ export function mountPullPage(container, ctx, mb) {
   /** The changed file an address or the Pulls tab asked to see, until the diff can show it. */
   /** @type {string | null} */
   let wantedFile = null;
+  /** The PR commit hash `/pull/<n>/commits/<sha>` asked to show, or "" for the commit list. */
+  let wantedCommit = (() => {
+    const match =
+      typeof window !== "undefined" && typeof window.location?.pathname === "string"
+        ? window.location.pathname.match(
+            /^\/pull\/([1-9][0-9]{0,9})\/commits\/([0-9a-f]{7,64})\/?$/i,
+          )
+        : null;
+    return match && Number(match[1]) === number ? match[2].toLowerCase() : "";
+  })();
+  /** @type {{view: ReturnType<typeof import("./pull-commits-view.js").mountPullCommitsView> | null, claim: number, headSha: string}} */
+  const commitsMount = { view: null, claim: 0, headSha: "" };
+
+  function disposeCommitsView() {
+    commitsMount.claim += 1;
+    commitsMount.view?.dispose();
+    commitsMount.view = null;
+    commitsMount.headSha = "";
+  }
+
+  /**
+   * Lazily mount `pull-commits-view.js` for `/pull/<n>/commits` and `/pull/<n>/commits/<sha>`.
+   *
+   * @param {PullModel} model
+   */
+  function paintCommits(model) {
+    const nextHeadSha = model.pull?.headSha ?? "";
+    if (commitsMount.view !== null) {
+      const headChanged = commitsMount.headSha !== "" && nextHeadSha !== commitsMount.headSha;
+      commitsMount.headSha = nextHeadSha;
+      commitsMount.view.showCommit(wantedCommit);
+      if (headChanged) {
+        void commitsMount.view.reload();
+      }
+      return;
+    }
+    commitsMount.headSha = nextHeadSha;
+    const claim = ++commitsMount.claim;
+    const host = h("div", { class: "github-pull-commits-host" });
+    body.replaceChildren(host);
+    void import("./pull-commits-view.js").then(
+      ({ mountPullCommitsView }) => {
+        if (listening.signal.aborted || commitsMount.claim !== claim || shown?.tab !== "commits") {
+          return;
+        }
+        commitsMount.view = mountPullCommitsView(host, {
+          number,
+          mb,
+          signal: listening.signal,
+          initialCommitSha: wantedCommit,
+          onOpenCommit: (sha) => {
+            wantedCommit = sha;
+            void open({ number, tab: "commits", file: sha });
+          },
+          onBackToList: () => {
+            wantedCommit = "";
+            void open({ number, tab: "commits" });
+          },
+          onOpenAllChanges: () => {
+            void open({ number, tab: "files" });
+          },
+          getPullRoutes: () =>
+            shown?.comparison
+              ? {
+                  image_route: shown.comparison.image_route,
+                  rendered_route: shown.comparison.rendered_route,
+                }
+              : null,
+          changesDrawing: CHANGES_DRAWING,
+        });
+      },
+      () => {
+        if (!listening.signal.aborted && commitsMount.claim === claim) {
+          host.replaceChildren(
+            h("p", { class: "github-pull-quiet", role: "status" }, [
+              "Could not load the commits view.",
+            ]),
+          );
+        }
+      },
+    );
+    void model;
+  }
 
   /**
    * Go to a file of the mounted diff. docs/project/architecture/arch-diff-pipeline.md,
@@ -9548,7 +9654,7 @@ export function mountPullPage(container, ctx, mb) {
       }
       filesRefresh = null;
       // A refresh that found another head is followed below, not repaired first.
-      const follows = filesAction(displayed, model.comparison, changesChosen) === "follow";
+      const follows = filesAction(displayed, model.comparison, changesState.pinned) === "follow";
       if (
         !follows &&
         (diffFor === null ||
@@ -9571,12 +9677,10 @@ export function mountPullPage(container, ctx, mb) {
       // Let the current route render normally instead of restoring the older repair.
     }
     const comparison = model.comparison;
-    if (diffFor === null && comparison !== null) {
-      restoreChosen(comparison);
-    }
-    const action = filesAction(diffFor, comparison, changesChosen);
-    if (comparison === null || action === "unavailable") {
+    const nextItem = pullComparisonItem(comparison);
+    if (comparison === null || nextItem === null) {
       disposeDiff();
+      changesState = transitionComparison(changesState, { type: "reset" });
       // The header was painted while the diff was mounted: its summary waited on that read.
       paintSummaryWait(model);
       if (model.changesPending) {
@@ -9612,14 +9716,66 @@ export function mountPullPage(container, ctx, mb) {
       body.replaceChildren(message);
       return;
     }
-    if (action === "mount" || action === "follow") {
-      showChanges(comparison, action === "follow");
-    } else if (diffFor !== null && diffShows !== model.tab) {
-      // Changes and Docs are two drawings of one comparison: moving between them draws it
-      // again, the record's as it is now, or an earlier one the reader chose (mb-825n).
-      diffMounted = mountDiff(action === "offer" ? diffFor : comparison, model.tab);
+    const hadDiff = diffFor !== null;
+    if (!hadDiff) {
+      const memory = entryMemory();
+      const earlier = chosenEarlier(memory, comparison);
+      if (earlier !== null) {
+        const earlierItem = pullComparisonItem(earlier);
+        changesState = transitionComparison(NO_PULL_COMPARISON, {
+          type: "goBack",
+          target: earlierItem,
+          offer: nextItem,
+        });
+        diffMounted = mountDiff(earlier);
+      } else if (memory !== null) {
+        const rememberedShown = pullComparisonItem(memory.shown);
+        if (rememberedShown !== null && rememberedShown.key !== nextItem.key) {
+          changesState = {
+            drawn: rememberedShown,
+            pinned: false,
+            followed: pullComparisonItem(memory.from),
+            offer: null,
+          };
+        } else {
+          const rememberedFrom = memory.chosen
+            ? null
+            : followedFrom(memory.shown, memory.from, comparison);
+          changesState = {
+            drawn: nextItem,
+            pinned: false,
+            followed: pullComparisonItem(rememberedFrom),
+            offer: null,
+          };
+          diffMounted = mountDiff(comparison);
+        }
+      }
     }
-    if (action === "offer") {
+    const transition = transitionComparison(changesState, {
+      type: "answer",
+      next: nextItem,
+    });
+    changesState = transition;
+    if (transition.action === "show" || transition.action === "follow") {
+      if (transition.action === "follow" && hadDiff) {
+        keepPlaceThrough();
+      }
+      diffMounted = mountDiff(comparison);
+    } else if (diffFor === null || diffShows !== model.tab) {
+      // Returning from another tab, or switching between Changes and Docs: draw the
+      // comparison again, the record's as it is now, or an earlier one the reader chose (mb-825n).
+      diffMounted = mountDiff(
+        changesState.offer !== null ? (changesState.drawn ?? comparison) : comparison,
+        model.tab,
+      );
+    } else {
+      // A keep transition can clear an obsolete pin when upstream reverts to the drawn head;
+      // keep history state in sync on every answer.
+      rememberChanges();
+    }
+    body.querySelector(".github-pull-newer-offer")?.remove();
+    if (changesState.offer !== null) {
+      const offered = changesState.offer;
       const offer = h("button", { type: "button", class: "btn github-pull-newer" }, [
         "Show the newer changes",
       ]);
@@ -9627,13 +9783,11 @@ export function mountPullPage(container, ctx, mb) {
         // A reader's explicit newer selection ends the older repair's UI ownership.
         filesRefresh = null;
         // What `whenFilesReady` waits for is the diff last asked for, this one included.
-        showChanges(comparison, true);
-        paintFollowed();
+        takeLatestChanges(offered);
       });
-      body.querySelector(".github-pull-newer-offer")?.remove();
       // The heads are on the record and the diff's own header, never in the sentence.
       const said = notice(null, [
-        diffFor?.right === comparison.right
+        changesState.drawn?.right === offered.right
           ? "The comparison has changed. "
           : "This pull request has newer commits. ",
         offer,
@@ -9645,7 +9799,7 @@ export function mountPullPage(container, ctx, mb) {
     // The repository's list says the head moved before the record was read again: the diff
     // shown stays until the refresh brings the newer one, which Changes then follows.
     body.querySelector(".github-pull-new-commits")?.remove();
-    if (model.newCommits !== null && action !== "offer") {
+    if (model.newCommits !== null && changesState.offer === null) {
       const said = notice(null, [model.newCommits]);
       said.classList.add("github-pull-new-commits");
       body.prepend(said);
@@ -9666,13 +9820,28 @@ export function mountPullPage(container, ctx, mb) {
    * @param {HTMLElement[]} after
    */
   function descriptionCard(pull, text, after) {
+    const descMeta = describePullMetadata(
+      latestEnvelope,
+      commitTimeline?.projection ?? null,
+    )?.description;
+    const bot = botBadge(descMeta?.isBot);
+    const role = authorAssociationBadge(descMeta?.association);
+    const edited = editedCue(descMeta?.editedAt, mb);
+    const rx = reactionsBar(descMeta?.reactions, mb);
     return h("section", { class: "page-card github-pull-card github-pull-event" }, [
       h("div", { class: "github-pull-card-head" }, [
         authorLabel(mb, pull.author, pull.avatar),
+        bot ? " " : null,
+        bot,
+        role ? " " : null,
+        role,
         " opened ",
         age(pull.created),
+        edited ? " · " : null,
+        edited,
       ]),
       text,
+      rx,
       ...after,
     ]);
   }
@@ -9912,7 +10081,7 @@ export function mountPullPage(container, ctx, mb) {
           stackGlyph: () => (stackSvg === null ? null : document.importNode(stackSvg, true)),
           identity: (login, avatar) =>
             authorLabel(mb, login, avatar, "github-pull-stack-member-author", {
-              placeholder: false,
+              placeholder: true,
             }),
           loadStyles: (assets) =>
             Promise.all([
@@ -10020,7 +10189,8 @@ export function mountPullPage(container, ctx, mb) {
    * Kept as painted while it says the same, so focus on its button survives a repaint.
    */
   function paintFollowed() {
-    const note = diffFor === null || changesChosen ? null : followedNote(changesFrom, diffFor);
+    const note =
+      diffFor === null || changesState.pinned ? null : followedNote(changesState.followed, diffFor);
     const key = JSON.stringify(note);
     const painted = /** @type {HTMLElement | null} */ (body.querySelector(".github-pull-followed"));
     if (painted !== null && painted.dataset.note === key) {
@@ -10064,6 +10234,12 @@ export function mountPullPage(container, ctx, mb) {
     if (model.tab !== "guided" || model.pull === null) {
       disposeGuided();
     }
+    if (model.tab !== "commits" || model.pull === null) {
+      disposeCommitsView();
+    }
+    if (model.tab !== "commits") {
+      wantedCommit = "";
+    }
     if (model.tab !== "files") {
       wantedFile = null;
     }
@@ -10090,6 +10266,7 @@ export function mountPullPage(container, ctx, mb) {
     // Conversation, Guided Review, and Checks use the reading column. Changes and Docs use the
     // full pane.
     body.classList.toggle("page-reading-column", model.pull === null || !diffTab(model.tab));
+    paintMetadataRail(model);
     if (model.pull === null) {
       disposeDiff();
       paintSummaryWait(model);
@@ -10133,6 +10310,18 @@ export function mountPullPage(container, ctx, mb) {
       texts.clear();
       observer?.disconnect();
       paintGuided(model);
+      return;
+    }
+    if (model.tab === "commits") {
+      const key = JSON.stringify(["commits", model.number, model.pull.headSha ?? "", wantedCommit]);
+      if (key !== bodyKey) {
+        bodyKey = key;
+        bodyShows = "commits";
+        discussion = null;
+        texts.clear();
+        observer?.disconnect();
+        paintCommits(model);
+      }
       return;
     }
     if (model.tab === "checks") {
@@ -10193,7 +10382,12 @@ export function mountPullPage(container, ctx, mb) {
     if (firstPaintSpent || model.textRevision === null || pull === null) {
       return null;
     }
-    if (bodyShows === "files" || bodyShows === "checks" || bodyShows === "guided") {
+    if (
+      bodyShows === "files" ||
+      bodyShows === "commits" ||
+      bodyShows === "checks" ||
+      bodyShows === "guided"
+    ) {
       // A reader's own tab switch, from content that is not the conversation: paint now.
       firstPaintSpent = true;
       return null;
@@ -10409,9 +10603,14 @@ export function mountPullPage(container, ctx, mb) {
               revision,
               source,
               projection: null,
+              etag: null,
               settled: false,
-              cacheMiss: false,
+              cacheChecked: false,
+              refreshRequested: false,
               retryPending: false,
+              transientRetrySpent: false,
+              polling: false,
+              pollAttempts: 0,
               // When the wait the server named for a read its budget refused ends, in
               // `Date.now()` time; null for a transient failure's one retry. The wait
               // itself, which bounds what is left of it when the clock steps back.
@@ -10434,65 +10633,46 @@ export function mountPullPage(container, ctx, mb) {
       cancelTimeline();
       return;
     }
-    const providerAllowed = controller.timelineAllowed();
-    if (held.read && (held.read.cachedOnly || providerAllowed)) {
+    if (held.settled) {
+      cancelTimeline();
+      return;
+    }
+    const isBrowserOnline =
+      globalThis.navigator?.onLine !== false &&
+      /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
+    const providerAllowed = isBrowserOnline && controller.timelineAllowed();
+    /** @type {"cache" | "refresh" | "poll" | null} */
+    let wantedKind = null;
+    if (!held.cacheChecked) {
+      // Cache-only GET is a Plane A local read: safe offline and while stale.
+      wantedKind = "cache";
+    } else if (held.polling) {
+      if (!isBrowserOnline || held.pollAttempts >= MAX_TIMELINE_POLLS) {
+        held.polling = false;
+        if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
+          held.settled = true;
+        }
+        cancelTimeline();
+        return;
+      }
+      wantedKind = "poll";
+    } else if (providerAllowed) {
+      wantedKind = "refresh";
+    }
+    if (wantedKind === null) {
+      cancelTimeline();
+      return;
+    }
+    if (held.read?.kind === wantedKind) {
       return;
     }
     cancelTimeline();
-    const retrying = held.retryPending;
-    // A wait the server's budget asked for is not the transient failure's one retry.
-    const afterHold = retrying && held.heldUntil !== null;
-    if (held.settled || (retrying && !providerAllowed)) {
-      return;
-    }
-    // A held projection can paint during a stale metadata refresh. A cache miss waits
-    // for settlement before it asks the provider.
-    const cachedOnly = !providerAllowed;
-    if (cachedOnly && (held.cacheMiss || (shown?.status !== "stale" && !shown?.refreshing))) {
-      return;
-    }
-    const read = { cachedOnly, abort: new AbortController() };
+    const kind = wantedKind;
+    const retrying = kind === "refresh" && held.retryPending;
+    const read = { kind, abort: new AbortController() };
     held.read = read;
     const owns = () => commitTimeline === held && held.read === read && addressShows("");
-    const load = async () => {
-      if (!owns()) {
-        return;
-      }
-      if (!cachedOnly && !controller.timelineAllowed()) {
-        followTimeline();
-        return;
-      }
-      if (retrying) {
-        // The retry budget is spent when the provider request starts, even if it is aborted.
-        // A read the server's budget held spent none: it is asked for until it is read.
-        held.retryPending = false;
-        held.settled = held.heldUntil === null;
-        held.heldUntil = null;
-      }
-      /** @type {TimelineProjection | null} */
-      let projection = null;
-      try {
-        const response = await fetch(TIMELINE_ROUTE, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          cache: "no-store",
-          body: JSON.stringify({
-            number,
-            record_revision: held.revision,
-            ...(cachedOnly ? { cached_only: true } : {}),
-          }),
-          signal: read.abort.signal,
-        });
-        if (response.status === 200 && owns()) {
-          projection = readTimelineProjection(await response.json(), held.revision);
-        }
-      } catch {
-        // The held discussion is already readable when the optional projection fails.
-      }
-      if (!owns()) {
-        return;
-      }
-      held.read = null;
+    const adoptProjection = (/** @type {TimelineProjection | null} */ projection) => {
       if (
         projection !== null &&
         projection.state !== "unavailable" &&
@@ -10503,6 +10683,26 @@ export function mountPullPage(container, ctx, mb) {
         const first = held.projection === null;
         const next = projection;
         held.projection = next;
+        const nextEnrichmentKey = JSON.stringify([
+          next.descriptionEditedAt ?? null,
+          next.descriptionReactions ?? [],
+          next.commentMeta ?? null,
+          next.reviewThreads ?? [],
+        ]);
+        if (
+          shown !== null &&
+          shown.tab === "" &&
+          shown.pull !== null &&
+          !shown.corePreview &&
+          nextEnrichmentKey !== lastTimelineEnrichmentKey
+        ) {
+          const wasFresh = discussion?.fresh ?? false;
+          paintConversation(shown, livePullChanges(null, shown));
+          if (discussion !== null) {
+            discussion.fresh = wasFresh;
+            discussion.projection = null;
+          }
+        }
         mb.perf.measure("githubPull:timelinePaint", () => paintTimeline(next, held.source), {
           number,
         });
@@ -10510,29 +10710,232 @@ export function mountPullPage(container, ctx, mb) {
           mb.perf.measure("githubPull:timelineReady", () => {}, { number });
         }
       }
-      if (cachedOnly && held.projection === null) {
-        held.cacheMiss = true;
+    };
+    const timelineGetUrl = () =>
+      `${TIMELINE_ROUTE}?number=${encodeURIComponent(String(number))}&record_revision=${encodeURIComponent(held.revision)}`;
+    const load = async () => {
+      if (!owns()) {
+        return;
+      }
+      if (kind === "cache") {
+        /** @type {TimelineProjection | null} */
+        let projection = null;
+        let ok = false;
+        try {
+          const response = await fetch(timelineGetUrl(), {
+            method: "GET",
+            headers: held.etag ? { "if-none-match": held.etag } : {},
+            cache: "no-store",
+            signal: read.abort.signal,
+          });
+          if (response.status === 200 && owns()) {
+            held.etag = response.headers.get("etag") ?? held.etag;
+            projection = readTimelineProjection(await response.json(), held.revision);
+            ok = projection !== null;
+          }
+        } catch {
+          // The held discussion is already readable when the optional projection fails.
+        }
+        if (!owns()) {
+          return;
+        }
+        held.read = null;
+        held.cacheChecked = true;
+        adoptProjection(projection);
+        if (!ok) {
+          held.settled = true;
+          if (held.projection === null) {
+            retireRows();
+          }
+          return;
+        }
+        if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
+          held.settled = true;
+          return;
+        }
+        if (projection?.refreshing) {
+          held.polling = true;
+          held.pollAttempts = 0;
+          followTimeline();
+          return;
+        }
+        if (projection?.retryable && projection.heldMs !== null) {
+          held.retryPending = true;
+          held.heldMs = projection.heldMs;
+          held.heldUntil = Date.now() + projection.heldMs;
+        }
         followTimeline();
-      } else if (!cachedOnly && projection?.retryable && projection.heldMs !== null) {
-        // The server's budget refused the read, at no cost to GitHub: ask again when it
-        // says, for as long as it refuses and this record's page stays.
+        return;
+      }
+      if (kind === "poll") {
+        let status = 0;
+        /** @type {TimelineProjection | null} */
+        let projection = null;
+        try {
+          const response = await fetch(timelineGetUrl(), {
+            method: "GET",
+            headers: held.etag ? { "if-none-match": held.etag } : {},
+            cache: "no-store",
+            signal: read.abort.signal,
+          });
+          status = response.status;
+          if (status === 200 && owns()) {
+            held.etag = response.headers.get("etag") ?? held.etag;
+            projection = readTimelineProjection(await response.json(), held.revision);
+          }
+        } catch {
+          // Back off on transient transport errors while polling.
+        }
+        if (!owns()) {
+          return;
+        }
+        held.read = null;
+        if (status === 304) {
+          held.pollAttempts += 1;
+          followTimeline();
+          return;
+        }
+        if (status !== 200 || projection === null) {
+          held.pollAttempts += 1;
+          if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
+            held.polling = false;
+            held.settled = true;
+            if (held.projection === null) {
+              retireRows();
+            }
+          } else {
+            followTimeline();
+          }
+          return;
+        }
+        adoptProjection(projection);
+        if (projection.refreshing) {
+          held.pollAttempts += 1;
+          followTimeline();
+          return;
+        }
+        held.polling = false;
+        held.pollAttempts = 0;
+        if (projection.state !== "unavailable" && !projection.retryable) {
+          held.settled = true;
+          return;
+        }
+        if (projection.retryable && projection.heldMs !== null) {
+          held.settled = false;
+          held.retryPending = true;
+          held.heldMs = projection.heldMs;
+          held.heldUntil = Date.now() + projection.heldMs;
+          followTimeline();
+          return;
+        }
+        if (projection.retryable && !held.transientRetrySpent) {
+          held.settled = false;
+          held.retryPending = true;
+          held.heldUntil = null;
+          held.heldMs = 0;
+          followTimeline();
+          return;
+        }
+        if (projection.state === "unavailable" && !held.refreshRequested) {
+          // If an earlier in-flight job ended without publishing for this revision (e.g.
+          // cancelled or superseded), issue one refresh request for this revision before
+          // settling.
+          followTimeline();
+          return;
+        }
+        held.settled = true;
+        if (held.projection === null) {
+          retireRows();
+        }
+        return;
+      }
+      // kind === "refresh": coordinator-managed POST pull-timeline-refresh (Plane B upstream).
+      if (
+        !controller.timelineAllowed() ||
+        navigator.onLine === false ||
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline === true
+      ) {
+        held.read = null;
+        followTimeline();
+        return;
+      }
+      if (retrying) {
+        // The transient retry budget is spent when the provider request starts, even if aborted.
+        // A read the server's budget held spent none: it is asked for until it is read.
+        const afterHold = held.heldUntil !== null;
+        held.retryPending = false;
+        held.heldUntil = null;
+        if (!afterHold) {
+          held.transientRetrySpent = true;
+        }
+      }
+      held.refreshRequested = true;
+      let status = 0;
+      /** @type {TimelineProjection | null} */
+      let projection = null;
+      try {
+        const response = await fetch(TIMELINE_REFRESH_ROUTE, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ number, record_revision: held.revision }),
+          signal: read.abort.signal,
+        });
+        status = response.status;
+        if ((status === 200 || status === 202) && owns()) {
+          const decoded = await response.json();
+          const rawTimeline =
+            decoded !== null && typeof decoded === "object" && "timeline" in decoded
+              ? decoded.timeline
+              : decoded;
+          projection = readTimelineProjection(rawTimeline, held.revision);
+        }
+      } catch {
+        // The held discussion is already readable when the optional refresh fails.
+      }
+      if (!owns()) {
+        return;
+      }
+      held.read = null;
+      adoptProjection(projection);
+      if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
+        held.settled = true;
+        return;
+      }
+      if (status === 202 || projection?.refreshing) {
+        held.polling = true;
+        held.pollAttempts = 0;
+        followTimeline();
+        return;
+      }
+      if (projection?.retryable && projection.heldMs !== null) {
+        // The server's budget or rate limit refused the read: ask again when it says.
         held.settled = false;
         held.retryPending = true;
         held.heldMs = projection.heldMs;
         held.heldUntil = Date.now() + projection.heldMs;
         followTimeline();
-      } else if (!cachedOnly && (!retrying || afterHold) && projection?.retryable) {
+        return;
+      }
+      if (projection?.retryable && !held.transientRetrySpent) {
+        held.settled = false;
         held.retryPending = true;
+        held.heldUntil = null;
+        held.heldMs = 0;
         followTimeline();
-      } else {
-        held.settled = true;
-        if (held.projection === null) {
-          // This record has no projection, so the rows an earlier one placed are not its own.
-          retireRows();
-        }
+        return;
+      }
+      held.settled = true;
+      if (held.projection === null) {
+        // This record has no projection, so the rows an earlier one placed are not its own.
+        retireRows();
       }
     };
-    if (retrying) {
+    if (kind === "poll") {
+      const delay = Math.min(TIMELINE_POLL_CAP_MS, TIMELINE_POLL_BASE_MS * 2 ** held.pollAttempts);
+      const timer = window.setTimeout(() => void load(), delay);
+      read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+    } else if (retrying) {
       // A paint during a refresh ask cancels the wait (`timelineAllowed`), and the next one
       // waits only what is left of it, so the server's minute is a period, not a minimum
       // that each refresh ask starts again (review B3 of #737), and never more than the
@@ -10584,9 +10987,6 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  // Disposing a page ends its work: a superseded page's requests are cancelled, whatever
-  // answer they were waiting for, and its listeners go with them.
-  const listening = new AbortController();
   window.addEventListener?.(
     "metabrowser:pin-changed",
     () => {
@@ -10614,6 +11014,7 @@ export function mountPullPage(container, ctx, mb) {
   const controller = createPullController(
     {
       errors: mb.errors,
+      savedData: mb.savedGitHubData,
       async request(method, route, options) {
         /** @type {Record<string, string>} */
         const headers = {};
@@ -10623,37 +11024,46 @@ export function mountPullPage(container, ctx, mb) {
         if (method === "POST") {
           headers["content-type"] = "application/json";
         }
-        const response = await fetch(route, {
-          method,
-          headers,
-          cache: "no-store",
-          body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: options.signal ?? listening.signal,
-        });
-        let decoded = null;
-        if (response.status !== 304) {
-          try {
-            decoded = await mb.perf.measureAsync("githubPull:decode", () => response.json(), {
-              route: route.split("?")[0],
-            });
-          } catch {
-            decoded = null;
+        const send = async (/** @type {AbortSignal} */ requestSignal) => {
+          const response = await fetch(route, {
+            method,
+            headers,
+            cache: "no-store",
+            body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+            signal: requestSignal,
+          });
+          let decoded = null;
+          if (response.status !== 304) {
+            try {
+              decoded = await mb.perf.measureAsync("githubPull:decode", () => response.json(), {
+                route: route.split("?")[0],
+              });
+            } catch {
+              decoded = null;
+            }
           }
-        }
-        return {
-          status: response.status,
-          etag: response.headers.get("etag"),
-          body: decoded,
-          verified: response.headers.get(VERIFIED_HEADER),
+          return {
+            status: response.status,
+            etag: response.headers.get("etag"),
+            body: decoded,
+            verified: response.headers.get(VERIFIED_HEADER),
+          };
         };
+        if (options.signal) {
+          return send(options.signal);
+        }
+        return mb.errors.withRequestDeadline(send, {
+          owner: listening.signal,
+          timeoutMs: MARKDOWN_REQUEST_TIMEOUT_MS,
+        });
       },
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => navigator.onLine !== false,
-      // A hold's lift time as the reader's clock says it, short (`holdLiftText`).
-      formatHold: (liftMs, nowMs) => holdLiftText(liftMs, nowMs),
+      isOnline: () =>
+        globalThis.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       ownsChanges: () => onDiffRoute(),
       ownsConversation: () => active && mb.sourceKind() === "filesystem" && addressShows(""),
       scheduleComparison(callback) {
@@ -10668,8 +11078,15 @@ export function mountPullPage(container, ctx, mb) {
           cancelIdle?.();
         };
       },
-      render(model, identity) {
+      render(model, identity, rawEnvelope) {
         stackIdentity = identity;
+        if (rawEnvelope !== undefined) {
+          latestEnvelope = rawEnvelope;
+          const fileCount = manifestFiles(rawEnvelope?.record?.comparison);
+          if (fileCount !== null) {
+            knownFilesCount = fileCount;
+          }
+        }
         mb.perf.measure("githubPull:render", () => paint(model), { number });
         painted(model);
       },
@@ -10730,8 +11147,11 @@ export function mountPullPage(container, ctx, mb) {
       reader: ctx.reader ?? null,
       checkoutHead: mb.sourceKind() === "filesystem" ? (mb.repository?.revision ?? null) : null,
       checkoutPin,
+      sourceRoutes: window.METABROWSER_SOURCE_ROUTES === true,
     },
   );
+  const releaseHealth =
+    mb.objects?.registerHealthProvider?.("github-pull", () => controller.health()) ?? (() => {});
   document.addEventListener(
     "visibilitychange",
     () => {
@@ -10752,11 +11172,71 @@ export function mountPullPage(container, ctx, mb) {
     { signal: listening.signal },
   );
   // The browserless sessions' window has no event target; a browser's always does.
+  const handleConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (listening.signal.aborted) {
+      return;
+    }
+    if (!nowOnline) {
+      cancelTimeline();
+      if (commitTimeline !== null) {
+        commitTimeline.polling = false;
+      }
+      controller.onConnectivityChange();
+      return;
+    }
+    if (docsChanged === null) {
+      docsFor = "";
+    }
+    if (
+      commitTimeline !== null &&
+      (commitTimeline.projection === null || commitTimeline.projection.retryable)
+    ) {
+      commitTimeline.settled = false;
+      commitTimeline.refreshRequested = false;
+      commitTimeline.retryPending = false;
+      commitTimeline.transientRetrySpent = false;
+      commitTimeline.heldUntil = null;
+      commitTimeline.heldMs = 0;
+      commitTimeline.polling = false;
+      commitTimeline.pollAttempts = 0;
+    }
+    controller.onConnectivityChange();
+    if (shown !== null) {
+      askDocs(shown);
+    }
+    followTimeline();
+  };
   for (const type of ["online", "offline"]) {
-    window.addEventListener?.(type, () => controller.onConnectivityChange(), {
-      signal: listening.signal,
-    });
+    window.addEventListener?.(
+      type,
+      () => {
+        handleConnectivity(
+          type === "online" &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+        );
+      },
+      { signal: listening.signal },
+    );
   }
+  window.addEventListener?.(
+    "metabrowser:connectivity",
+    () => {
+      handleConnectivity(
+        navigator.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      );
+    },
+    { signal: listening.signal },
+  );
+  window.addEventListener?.(
+    "hashchange",
+    () => {
+      if (shown?.tab === "") {
+        scrollToCommentFragment(body, mb, listening.signal);
+      }
+    },
+    { signal: listening.signal },
+  );
   const stacks = watchStacks(
     (index) => {
       stackIndex = index;
@@ -10802,6 +11282,8 @@ export function mountPullPage(container, ctx, mb) {
     resolveReady();
     filesRefresh = null;
     wantedFile = null;
+    wantedCommit = "";
+    disposeCommitsView();
     listening.abort();
     refreshDetailListeners.clear();
     // The handoff keeps the texts on screen, but their links' cards are this page's.
@@ -10819,6 +11301,8 @@ export function mountPullPage(container, ctx, mb) {
       disposeTextDiagrams(text);
     }
     cancelTimeline();
+    sticky?.dispose();
+    sticky = null;
     body.querySelector(".github-pull-diff-loading")?.remove();
     observer?.disconnect();
     place?.dispose();
@@ -10834,7 +11318,7 @@ export function mountPullPage(container, ctx, mb) {
     summaryWait = null;
     refreshWait?.end("never_completed");
     refreshWait = null;
-    closeDetails();
+    releaseHealth();
     stacks.dispose();
     for (const menu of stackMenus.values()) {
       menu.dispose();
@@ -10885,12 +11369,23 @@ export function mountPullPage(container, ctx, mb) {
         }
         return;
       }
+      const clearedCommit = next === "commits" && wantedCommit !== "";
+      if (next === "commits") {
+        wantedCommit = "";
+      }
       const changed = controller.snapshot().tab !== shownTabFor(next, shown?.pull?.text ?? null);
       controller.setTab(next);
-      if (changed) {
+      if (clearedCommit) {
+        bodyKey = "";
+        commitsMount.view?.showCommit("");
+      }
+      if (changed || clearedCommit) {
         place?.keeper.land();
       }
       rememberLanded();
+      if (shown?.tab === "" && window.location.hash) {
+        scrollToCommentFragment(body, mb, listening.signal);
+      }
     },
     /**
      * History arrived at this route. Its saved position takes priority over a file start,
@@ -10898,11 +11393,36 @@ export function mountPullPage(container, ctx, mb) {
      * @param {{tab: string, file?: string}} route
      */
     land(route) {
+      if (route.tab === "commits") {
+        wantedCommit = (route.file ?? "").trim().toLowerCase();
+      } else {
+        wantedCommit = "";
+      }
       controller.setTab(route.tab);
+      if (route.tab === "commits" && commitsMount.view !== null) {
+        commitsMount.view.showCommit(wantedCommit);
+      }
       place?.keeper.land();
-      wantedFile = place?.keeper.snapshot().holding ? null : (route.file ?? null);
+      wantedFile =
+        route.tab === "files" && !place?.keeper.snapshot().holding ? (route.file ?? null) : null;
       landFile();
       rememberLanded();
+      if (shown?.tab === "" && window.location.hash) {
+        scrollToCommentFragment(body, mb, listening.signal);
+      }
+    },
+    /**
+     * Show one commit of this pull request (`/pull/<n>/commits/<sha>`), or the commit list
+     * when *sha* is empty.
+     *
+     * @param {string} sha
+     */
+    showCommit(sha) {
+      wantedCommit = (sha ?? "").trim().toLowerCase();
+      controller.setTab("commits");
+      if (commitsMount.view !== null) {
+        commitsMount.view.showCommit(wantedCommit);
+      }
     },
     /** History is about to leave this entry: write its place now. */
     flush() {
@@ -11020,7 +11540,7 @@ export function mountPullPage(container, ctx, mb) {
  *   says, so a place there is its file's whichever diff shows it (`PanePlace`). *sectionOf*
  *   answers null for a file the diff lacks and undefined while no diff can say.
  */
-function keepPlace(pane, body, owns, files) {
+export function keepPlace(pane, body, owns, files) {
   /** @type {Element[] | null} */
   let cachedBlocks = null;
   const mutations =
@@ -11062,11 +11582,11 @@ function keepPlace(pane, body, owns, files) {
     return file === null ? at : { ...at, file };
   };
   const keeper = createScrollKeeper({
-    read: () => window.history.state?.[PLACE_KEY],
+    read: () => window.history?.state?.[PLACE_KEY],
     write(place) {
       // History can move on before this page is told: the entry is written only while
       // it is still this page's.
-      if (owns()) {
+      if (owns() && typeof window.history?.replaceState === "function") {
         window.history.replaceState({ ...window.history.state, [PLACE_KEY]: place }, "");
       }
     },

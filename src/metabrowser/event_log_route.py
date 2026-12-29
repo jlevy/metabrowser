@@ -43,13 +43,15 @@ the page saw of a failure the server's records name, so they are listed apart, u
 from __future__ import annotations
 
 import asyncio
+import json
 import math
+import os
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 from urllib.parse import urlencode
 
 from starlette.requests import Request
@@ -220,14 +222,20 @@ def read_log(query: Query, *, state: Path, directory: Path) -> tuple[int, dict[s
 
     from metabrowser import home
 
+    health = event_log.health()
     writing = event_log.current_file()
-    writing_name = writing.name if writing is not None and writing.parent == directory else None
+    writing_name = (
+        health.segment
+        if health.writer == "recording" and writing is not None and writing.parent == directory
+        else None
+    )
     files = event_log.list_files(directory)
     answer: dict[str, Any] = {
         "schema_version": event_log.SCHEMA_VERSION,
         "directory": str(directory),
         "state": "present" if directory.is_dir() else "absent",
         "writing": writing_name,
+        "health": health.to_dict(),
         "bounds": {
             "max_file_bytes": event_log.MAX_FILE_BYTES,
             "max_total_bytes": event_log.MAX_TOTAL_BYTES,
@@ -254,7 +262,7 @@ def read_log(query: Query, *, state: Path, directory: Path) -> tuple[int, dict[s
     chosen = query.file or current or (files[0].name if files else None)
     answer["file"] = chosen
     if chosen is None:
-        answer.update(scanned=0, matched=0, events=[])
+        answer.update(scanned=0, matched=0, skipped_other_version=0, foreign_versions={}, events=[])
     elif chosen not in listed:
         return 404, {"error": f"no segment named {chosen}", "code": "event_log_file_missing"}
     else:
@@ -272,13 +280,20 @@ def read_log(query: Query, *, state: Path, directory: Path) -> tuple[int, dict[s
                 "error": f"the segment cannot be read: {exc}",
                 "code": "event_log_unreadable",
             }
-        records = list(event_log.parse_lines(data))
+        parsed = event_log.parse_lines_with_stats(data)
+        records = parsed.records
         matched = [record for record in records if query.matches(record)]
         if query.sort == "duration":
             matched.sort(key=lambda r: r.get("dur_ms") or 0, reverse=True)
         else:
             matched.reverse()
-        answer.update(scanned=len(records), matched=len(matched), events=matched[: query.limit])
+        answer.update(
+            scanned=len(records),
+            matched=len(matched),
+            skipped_other_version=parsed.skipped_other_version,
+            foreign_versions=parsed.foreign_versions,
+            events=matched[: query.limit],
+        )
     answer["open"] = [
         {
             "span": s.span,
@@ -313,8 +328,9 @@ async def api_event_log(request: Request) -> JSONResponse:
 
 # The outcomes a failure summary counts: work that failed or gave up. ``abandoned`` (a
 # server that stopped) and ``cancelled`` (a client that left) are not failures of the
-# work.
-FAILURE_OUTCOMES: Final = ("failed", "timeout", "never_completed")
+# work. Defined once in :mod:`metabrowser.event_log` so ``ActivityMeter`` and failure
+# views agree by construction.
+FAILURE_OUTCOMES: Final = event_log.FAILURE_OUTCOMES
 # The most segments a summary reads: every segment the directory can hold at
 # event_log.MAX_TOTAL_BYTES, segments of event_log.MAX_FILE_BYTES each.
 _MAX_SEGMENTS: Final = event_log.MAX_TOTAL_BYTES // event_log.MAX_FILE_BYTES
@@ -610,9 +626,15 @@ def summarize_failures(
     tally = FailureTally(kinds=kinds)
     read: list[str] = []
     scanned = 0
+    skipped_other_version = 0
+    foreign_versions: dict[str, int] = {}
     for name, data in window_segments(state=state, directory=directory, since=since):
         read.append(name)
-        for record in event_log.parse_lines(data):
+        parsed = event_log.parse_lines_with_stats(data)
+        skipped_other_version += parsed.skipped_other_version
+        for version, count in parsed.foreign_versions.items():
+            foreign_versions[version] = foreign_versions.get(version, 0) + count
+        for record in parsed.records:
             scanned += 1
             moment = record_time(record)
             if moment is None or moment < since or (until is not None and moment > until):
@@ -622,11 +644,14 @@ def summarize_failures(
         "schema_version": event_log.SCHEMA_VERSION,
         "directory": str(directory),
         "state": "present" if directory.is_dir() else "absent",
+        "health": event_log.health().to_dict(),
         "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "until": until.strftime("%Y-%m-%dT%H:%M:%SZ") if until is not None else None,
         "kinds": list(kinds),
         "files": read,
         "scanned": scanned,
+        "skipped_other_version": skipped_other_version,
+        "foreign_versions": dict(sorted(foreign_versions.items())),
         "failures": tally.total,
         "causes": tally.causes(),
         "probe": tally.probe,
@@ -659,9 +684,265 @@ async def api_event_log_failures(request: Request) -> JSONResponse:
     return JSONResponse(answer)
 
 
+# ── Live event-log views (/api/event-log/view/{timeline,slowest,kinds,errors}) ──
+
+LIVE_VIEW_DEFAULT_LIMIT: Final = 40
+LIVE_VIEW_FILTERS: Final[tuple[str, ...]] = ("network", "all")
+LiveViewName = Literal["timeline", "slowest", "kinds", "errors"]
+_LIVE_VIEW_COMMON_PARAMS: Final[frozenset[str]] = frozenset(
+    {
+        "filter",
+        "traffic",
+        "limit",
+        "kind",
+        "outcome",
+        "name",
+        "q",
+        "client",
+        "cause",
+        "min_ms",
+        "file",
+    }
+)
+_LIVE_VIEW_TIMELINE_PARAMS: Final[frozenset[str]] = _LIVE_VIEW_COMMON_PARAMS | frozenset(
+    {"parent", "offset", "order", "focus"}
+)
+_LIVE_VIEW_UNREADABLE: Final = (ValueError, OverflowError, RecursionError)
+
+
+def _open_span_lines() -> bytes:
+    """Encode this process's live in-memory open spans as synthetic ``open`` JSONL records."""
+
+    spans = [
+        s for s in event_log.open_spans() if s.kind != "loop" or s.age_ms >= event_log.OPEN_AFTER_MS
+    ]
+    if not spans:
+        return b""
+    now_iso = datetime.now(UTC).isoformat(timespec="milliseconds")[:-6] + "Z"
+    pid = os.getpid()
+    encoded: list[bytes] = []
+    for s in spans:
+        rec: dict[str, Any] = {
+            "v": event_log.SCHEMA_VERSION,
+            "ts": now_iso,
+            "event": "open",
+            "kind": s.kind,
+            "name": s.name,
+            "span": s.span,
+            "dur_ms": s.age_ms,
+            "pid": pid,
+        }
+        if s.parent is not None:
+            rec["parent"] = s.parent
+        if s.client is not None:
+            rec["client"] = s.client
+        if s.attrs:
+            rec["attrs"] = dict(s.attrs)
+        encoded.append(
+            json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str).encode(
+                "utf-8", errors="backslashreplace"
+            )
+            + b"\n"
+        )
+    return b"".join(encoded)
+
+
+def read_live_view(
+    view: LiveViewName,
+    params: dict[str, str],
+    *,
+    state: Path,
+    directory: Path,
+) -> tuple[int, dict[str, Any]]:
+    """Build one live event-log view from the active segment plus live in-memory open spans.
+
+    Blocking and bounded to one segment (``MAX_FILE_BYTES + MAX_LINE_BYTES``).
+    """
+
+    from metabrowser import event_log_views as views
+    from metabrowser import home
+
+    allowed = _LIVE_VIEW_TIMELINE_PARAMS if view == "timeline" else _LIVE_VIEW_COMMON_PARAMS
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        return 400, {
+            "error": f"unknown parameter {', '.join(unknown)}",
+            "code": "invalid_query",
+        }
+    filter_mode = params.get("filter") or "all"
+    if filter_mode not in LIVE_VIEW_FILTERS:
+        return 400, {
+            "error": f"filter must be among {', '.join(LIVE_VIEW_FILTERS)}; not {filter_mode}",
+            "code": "invalid_query",
+        }
+    requested_file = params.get("file") or None
+    if requested_file is not None and event_log.parse_file_name(requested_file) is None:
+        return 400, {
+            "error": "This file name is not an event log file.",
+            "code": "invalid_query",
+        }
+
+    filter_params = dict(params)
+    if filter_params.get("q") and not filter_params.get("name"):
+        filter_params["name"] = filter_params["q"]
+
+    try:
+        query = views.parse_filter(filter_params)
+        traffic_filter = views.parse_traffic(params.get("traffic"))
+        offset, limit = views.parse_page(params, default_limit=LIVE_VIEW_DEFAULT_LIMIT)
+        order = views.parse_order(params.get("order")) if view == "timeline" else "oldest"
+    except views.ViewError as exc:
+        return exc.status, {
+            "error": str(exc),
+            "code": exc.code,
+            **({"detail": exc.detail} if exc.detail else {}),
+        }
+
+    health = event_log.health()
+    writing = event_log.current_file()
+    writing_name = (
+        health.segment
+        if health.writer == "recording" and writing is not None and writing.parent == directory
+        else None
+    )
+    files = event_log.list_files(directory)
+    listed = {f.name for f in files}
+    current = writing_name if writing_name in listed else None
+    # In served mode with logging turned off or unavailable, never fall back to an earlier
+    # server's segment on disk unless explicitly asked via `?file=`; one-shot `metab api`
+    # continues inspecting the latest segment on disk.
+    fallback = files[0].name if files and health.role == "one_shot" else None
+    chosen = requested_file or current or fallback
+
+    data = b""
+    if chosen is not None:
+        if chosen not in listed:
+            return 404, {
+                "error": "This log file was not found.",
+                "code": "event_log_file_missing",
+            }
+        try:
+            data = home.read_private_file_bounded(
+                state,
+                f"{event_log.EVENTS_DIRECTORY}/{chosen}",
+                max_bytes=event_log.MAX_FILE_BYTES + event_log.MAX_LINE_BYTES,
+                shared="refuse",
+            )
+        except FileNotFoundError:
+            return 404, {
+                "error": "This log file was not found.",
+                "code": "event_log_file_missing",
+            }
+        except (home.PrivateStorageError, home.PrivateFileTooLargeError, OSError) as exc:
+            return 409, {
+                "error": "This log could not be read.",
+                "code": "event_log_unreadable",
+                "detail": str(exc),
+            }
+
+    include_open = requested_file is None or requested_file == writing_name
+    extra = _open_span_lines() if include_open else b""
+    if extra:
+        combined = data + (b"\n" if data and not data.endswith(b"\n") else b"") + extra
+    else:
+        combined = data
+
+    try:
+        table = views.build_table(combined)
+        if filter_mode == "network":
+            table = views.filter_network(table)
+        if traffic_filter:
+            table = views.filter_traffic(table, traffic_filter)
+        if view == "timeline":
+            answer = views.timeline(
+                table,
+                query,
+                parent=params.get("parent") or None,
+                offset=offset,
+                limit=limit,
+                order=order,
+                focus=params.get("focus") or None,
+            )
+        elif view == "slowest":
+            answer = views.slowest(table, query, limit=limit)
+        elif view == "kinds":
+            answer = views.by_kind(table, query)
+        else:
+            answer = views.errors(table, query.kinds)
+    except views.ViewError as exc:
+        return exc.status, {
+            "error": str(exc),
+            "code": exc.code,
+            **({"detail": exc.detail} if exc.detail else {}),
+        }
+    except _LIVE_VIEW_UNREADABLE as exc:
+        return 422, {
+            "error": "This log could not be read.",
+            "code": "unreadable_event_log",
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
+
+    answer["log"]["continues"] = False
+    answer["file"] = chosen
+    answer["filter"] = filter_mode
+    if traffic_filter:
+        answer["traffic"] = list(traffic_filter)
+    return 200, answer
+
+
+async def _api_event_log_view(request: Request, view: LiveViewName) -> JSONResponse:
+    try:
+        state, directory = event_log.log_directory()
+    except ValueError as exc:
+        return JSONResponse(
+            {
+                "error": "The activity log directory is not configured.",
+                "code": "event_log_unconfigured",
+                "detail": str(exc),
+            },
+            status_code=409,
+        )
+    status, answer = await asyncio.to_thread(
+        read_live_view,
+        view,
+        dict(request.query_params),
+        state=state,
+        directory=directory,
+    )
+    return JSONResponse(answer, status_code=status)
+
+
+async def api_event_log_view_timeline(request: Request) -> JSONResponse:
+    """Live Timeline view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "timeline")
+
+
+async def api_event_log_view_slowest(request: Request) -> JSONResponse:
+    """Live Latency view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "slowest")
+
+
+async def api_event_log_view_kinds(request: Request) -> JSONResponse:
+    """Live By kind view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "kinds")
+
+
+async def api_event_log_view_errors(request: Request) -> JSONResponse:
+    """Live Errors view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "errors")
+
+
 EVENT_LOG_ROUTES = [
     Route("/api/event-log", api_event_log),
     Route("/api/event-log/failures", api_event_log_failures),
+    Route("/api/event-log/view/timeline", api_event_log_view_timeline),
+    Route("/api/event-log/view/slowest", api_event_log_view_slowest),
+    Route("/api/event-log/view/kinds", api_event_log_view_kinds),
+    Route("/api/event-log/view/errors", api_event_log_view_errors),
     # What a page saw: its slow and pending requests, freezes, and late waits. Spelled out,
     # as devtools/check_parity.py reads registrations; it is event_log_reports.REPORT_ROUTE,
     # which tests/test_event_log_reports.py posts to through the application.
@@ -673,15 +954,23 @@ __all__ = [
     "DEFAULT_LIMIT",
     "EVENT_LOG_ROUTES",
     "FAILURE_OUTCOMES",
+    "LIVE_VIEW_DEFAULT_LIMIT",
+    "LIVE_VIEW_FILTERS",
     "MAX_LIMIT",
     "FailureTally",
+    "LiveViewName",
     "Query",
     "QueryError",
     "choices",
     "api_event_log",
     "api_event_log_failures",
+    "api_event_log_view_errors",
+    "api_event_log_view_kinds",
+    "api_event_log_view_slowest",
+    "api_event_log_view_timeline",
     "parse_moment",
     "parse_query",
+    "read_live_view",
     "read_log",
     "record_time",
     "summarize_failures",

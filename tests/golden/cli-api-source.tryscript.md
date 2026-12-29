@@ -38,7 +38,7 @@ Each command is its own process, so a pin switch lasts for that command only.
 refresh moves the ref.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/status
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/status -C file://$PWD/origin.git
 api: /api/source/status
 status: 200
 {
@@ -86,7 +86,7 @@ reader’s is, with `~`. The origin is outside it and stays as given.
 The store’s key is derived from the origin’s address, which is the sandbox’s.
 
 ```console
-$ HOME=$PWD/home METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/status
+$ HOME=$PWD/home METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/status -C file://$PWD/origin.git
 api: /api/source/status
 status: 200
 {
@@ -129,7 +129,7 @@ A `file://` origin is its path, absolute here because the sandbox is outside the
 directory.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/identity
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/identity -C file://$PWD/origin.git
 api: /api/identity
 status: 200
 {
@@ -147,7 +147,7 @@ status: 200
 With the home directory set to the sandbox the origin is under it, and has it as `~`.
 
 ```console
-$ HOME=$PWD METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/identity
+$ HOME=$PWD METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/identity -C file://$PWD/origin.git
 api: /api/identity
 status: 200
 {
@@ -168,7 +168,7 @@ The branch resolves in the mirror, the served subject is replaced, and the gener
 moves.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-feature.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-feature.json
 api: /api/source/pin
 status: 200
 {
@@ -209,7 +209,7 @@ status: 200
 ## Test: pinning an annotated tag serves the commit it names
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-tag.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-tag.json
 api: /api/source/pin
 status: 200
 {
@@ -253,7 +253,7 @@ A commit pinned by ID that is not the tip of the ref served has no ref, so there
 `latest` to compare with.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-oid.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-oid.json
 api: /api/source/pin
 status: 200
 {
@@ -299,7 +299,7 @@ came back by ID is on the branch again, with a `latest` to compare with.
 Here the ID is the served branch’s own tip, so nothing changes.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-tip-oid.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-tip-oid.json
 api: /api/source/pin
 status: 200
 {
@@ -340,7 +340,7 @@ status: 200
 ## Test: pinning what is already served changes nothing
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-same.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-same.json
 api: /api/source/pin
 status: 200
 {
@@ -381,7 +381,7 @@ status: 200
 ## Test: a name the mirror does not have is not found
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-missing.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-missing.json
 api: /api/source/pin
 status: 404
 {
@@ -400,7 +400,7 @@ starts no fetch, and a served page asks for one itself through
 `POST /api/source/refresh`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/git/commit/0123456789abcdef0123456789abcdef01234567
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/git/commit/0123456789abcdef0123456789abcdef01234567 -C file://$PWD/origin.git
 api: /api/git/commit/0123456789abcdef0123456789abcdef01234567
 status: 404
 {
@@ -417,7 +417,7 @@ Error: /api/git/commit/0123456789abcdef0123456789abcdef01234567 returned HTTP 40
 and not a commit ID, so it never reaches Git.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-syntax.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-syntax.json
 api: /api/source/pin
 status: 400
 {
@@ -435,7 +435,7 @@ count. The default branch lists first, then the rest newest first by their commi
 dates, the dates each row shows as an age; `current` marks the ref the server serves.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/refs
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/refs -C file://$PWD/origin.git
 api: /api/source/refs
 status: 200
 {
@@ -489,7 +489,7 @@ status: 200
 ## Test: tags list newest first, peeled to the commit they name
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api "/api/source/refs?kind=tag"
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api "/api/source/refs?kind=tag" -C file://$PWD/origin.git
 api: /api/source/refs?kind=tag
 status: 200
 {
@@ -536,7 +536,7 @@ status: 200
 `FEAT` matches `feature` alone.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api "/api/source/refs?q=FEAT"
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api "/api/source/refs?q=FEAT" -C file://$PWD/origin.git
 api: /api/source/refs?q=FEAT
 status: 200
 {
@@ -581,7 +581,7 @@ status: 200
 ## Test: an unknown kind is refused
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api "/api/source/refs?kind=commit"
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api "/api/source/refs?kind=commit" -C file://$PWD/origin.git
 api: /api/source/refs?kind=commit
 status: 400
 {
@@ -599,7 +599,7 @@ is where the page goes.
 `README.md` is on `feature`, so the page stays on it.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-feature-view.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-feature-view.json
 api: /api/source/pin
 status: 200
 {
@@ -643,7 +643,7 @@ status: 200
 `NOTES.md` arrived in `second`, which `feature` does not contain.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-feature-away.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-feature-away.json
 api: /api/source/pin
 status: 200
 {
@@ -695,7 +695,7 @@ in-process in `cli-git-refresh.txt`, because a transcript has to pass on a Git b
 floor a fetch requires.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/refresh -C file://$PWD/origin.git --data refresh.json
 api: /api/source/refresh
 status: 202
 {
@@ -774,7 +774,7 @@ when its last fetch is older than the freshness window, as this one’s is: the 
 The fetch lock is still held, so the fetch that started reports `refreshing_elsewhere`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/refresh --data commit-fetch.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/refresh -C file://$PWD/origin.git --data commit-fetch.json
 api: /api/source/refresh
 status: 202
 {
@@ -858,7 +858,7 @@ $ printf '%s\n' '{"for":"refs"}' > refs-fetch.json
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/refresh --data refs-fetch.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/refresh -C file://$PWD/origin.git --data refs-fetch.json
 api: /api/source/refresh
 status: 202
 {
@@ -930,7 +930,7 @@ status: 200
 ## Test: a refresh request that names anything else is refused
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/refresh --data refresh-branch.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/refresh -C file://$PWD/origin.git --data refresh-branch.json
 api: /api/source/refresh
 status: 400
 {

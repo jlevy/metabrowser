@@ -459,14 +459,16 @@ def _serve_on(
     if recent_targets.serve_records():
         # Asked first, so a server told not to record does not resolve its root either.
         if mode == "folder":
-            recent_targets.record_quietly(
+            recent_notice = recent_targets.record_quietly(
                 mode,
                 recent_targets.recorded_path(Path(served)),
                 target=None if place is None else recent_targets.recorded_path(place),
                 git=is_checkout_root(Path(served)),
             )
         else:
-            recent_targets.record_quietly(mode, served)
+            recent_notice = recent_targets.record_quietly(mode, served)
+        if recent_notice is not None:
+            typer.echo(f"Warning: {recent_notice}", err=True)
 
     # A checkout says so here too. This is the line someone reads while
     # deciding which build they are looking at — during a side-by-side

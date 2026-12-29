@@ -135,9 +135,69 @@
     return decoded.join("/");
   }
 
+  /** @param {string} path */
+  function urlPath(path) {
+    const segments = path.split("/");
+    return segments
+      .map((token, index) => {
+        if (!token && index === segments.length - 1) {
+          return "";
+        }
+        const bytes = isGitPathToken(token) ? decodeGitPathAtom(token.slice(3)) : null;
+        if (bytes === null) {
+          throw new TypeError("qualified Git route requires a GitPath");
+        }
+        return Array.from(bytes, (byte) => {
+          const ch = String.fromCharCode(byte);
+          return /[A-Za-z0-9._~-]/.test(ch)
+            ? ch
+            : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+        }).join("");
+      })
+      .join("/");
+  }
+
+  /** @param {string} path */
+  function wireFromUrl(path) {
+    const encoder = new TextEncoder();
+    const segments = path.split("/");
+    return segments
+      .map((segment, index) => {
+        if (!segment && index === segments.length - 1) {
+          return "";
+        }
+        const raw = [];
+        for (const match of segment.matchAll(/%[0-9A-Fa-f]{2}|[^%]|%/gu)) {
+          if (match[0] === "%") {
+            throw new URIError("This file address is invalid.");
+          }
+          if (match[0].startsWith("%")) {
+            raw.push(Number.parseInt(match[0].slice(1), 16));
+          } else {
+            raw.push(...encoder.encode(match[0]));
+          }
+        }
+        if (
+          raw.includes(0) ||
+          raw.includes(47) ||
+          (raw.length <= 2 && raw.every((byte) => byte === 46))
+        ) {
+          throw new URIError("This file address is invalid.");
+        }
+        const wire = gitPathWire(Uint8Array.from(raw));
+        if (wire === null) {
+          throw new URIError("This file address is invalid.");
+        }
+        return wire;
+      })
+      .join("/");
+  }
+
   window.MetabrowserGitPath = Object.freeze({
     display: displayGitPathWire,
     text: textGitPathWire,
+    urlPath,
     wire: gitPathWire,
+    wireFromUrl,
   });
 })();

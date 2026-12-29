@@ -1392,7 +1392,6 @@ $ node tests/dom/table-view-session.js live
       "watch live.csv at G1"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [],
     "announced": "5 rows",
     "status": "5 rows",
@@ -1413,7 +1412,6 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&path=live.csv"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [
       "2",
       "6"
@@ -1461,7 +1459,6 @@ $ node tests/dom/table-view-session.js live
   "live: back to the table, which was read again behind the record": {
     "requests": [],
     "pill": "Live",
-    "offer": null,
     "flashing": [
       "1",
       "2",
@@ -1495,7 +1492,6 @@ $ node tests/dom/table-view-session.js live
     "scrollTop": 66,
     "requests": [],
     "pill": "Paused · 2 changes",
-    "offer": null,
     "flashing": [],
     "announced": "Paused",
     "status": "7 rows",
@@ -1517,48 +1513,17 @@ $ node tests/dom/table-view-session.js live
       "tabStops": 1
     }
   },
-  "live: resumed: the row that sorts above the reader's place offered, the one below drawn, the focus kept": {
-    "scrollTop": 66,
+  "live: resumed: rows above and below drawn automatically, scrollTop compensated, focus kept": {
+    "scrollTop": 98,
     "requests": [
       "rows?limit=200&order=desc&path=live.csv&sort=qty"
     ],
     "pill": "Live",
-    "offer": "1 new row",
     "flashing": [
+      "8",
       "9"
     ],
-    "announced": "1 new row",
-    "status": "9 rows",
-    "notes": [],
-    "address": "sort=qty&order=desc",
-    "rows": [
-      "3 | b | 20 [num]",
-      "1 | z | 9 [num]",
-      "7 | f | 6 [num]",
-      "6 | e | 5 [num]",
-      "5 | d | 4 [num]",
-      "4 | c | 3 [num]",
-      "2 | a | 1 [num]",
-      "9 | h | 0 [num]"
-    ],
-    "focus": {
-      "on": "tr",
-      "row": "3",
-      "text": "6e5",
-      "tabStops": 1
-    }
-  },
-  "live: the offer taken: the new row drawn, the view at it, and the keyboard on it": {
-    "scrollTop": 0,
-    "requests": [
-      "rows?limit=200&order=desc&path=live.csv&sort=qty"
-    ],
-    "pill": "Live",
-    "offer": null,
-    "flashing": [
-      "8"
-    ],
-    "announced": "1 new row",
+    "announced": "Live",
     "status": "9 rows",
     "notes": [],
     "address": "sort=qty&order=desc",
@@ -1575,8 +1540,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "focus": {
       "on": "tr",
-      "row": "0",
-      "text": "8g100",
+      "row": "4",
+      "text": "6e5",
       "tabStops": 1
     }
   },
@@ -1585,7 +1550,8 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&order=desc&path=live.csv&sort=qty"
     ],
     "flashing": [
-      "8"
+      "8",
+      "9"
     ],
     "focus": {
       "on": "tr",
@@ -1659,7 +1625,6 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&path=live.csv"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [],
     "announced": "9 rows",
     "status": "9 rows",
@@ -1688,7 +1653,6 @@ $ node tests/dom/table-view-session.js live
       "schema?path=live.csv"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [],
     "announced": "This file is no longer there, so these are the rows last read.",
     "status": "9 rows",

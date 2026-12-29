@@ -46,14 +46,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, overload
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github.gh_lists import PullDataError, PullDataState
+from metabrowser.builtin_plugins.github.gh_lists import (
+    PullDataError,
+    PullDataState,
+    newer_cache,
+    refresh_outcome_for_error,
+)
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.mirror_refresh import MAX_PULL_JOBS, PullJobStart, StoreTurn, mirror_session
 from metabrowser.source import get_source_session
 from metabrowser.storage_lease import bound_cache_worker, cache_use_epoch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncGenerator, Callable
 
     from metabrowser.builtin_plugins.github.pull_record import PullRecord, RecordAbsence
     from metabrowser.builtin_plugins.github.served_pull import ServedPull, ServedPulls
@@ -154,7 +159,7 @@ def _resolve(root: Path, home: Path) -> CheckoutRepository | None:
         f"https://github.com/{context['owner']}/{context['name']}", reducers=(GithubUrlReducer(),)
     )
     if not isinstance(classified, GitSource) or (
-        classified.selection is not None and classified.selection.kind != "repository"
+        classified.selection is not None and not classified.selection.is_root
     ):
         return None
     parsed = parse_repository_url(classified.normalized)
@@ -200,7 +205,7 @@ def resolve_served_checkout(app: Any) -> CheckoutRepository | None:
     key = _served_key(app)
     if key is None:
         return None
-    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError
+    from metabrowser.cache.layout import LayoutError
     from metabrowser.home import PrivateStorageError, StorageDirectoryError
 
     remembered, resolved = _remembered_checkout(key)
@@ -209,7 +214,6 @@ def resolve_served_checkout(app: Any) -> CheckoutRepository | None:
     try:
         resolved = _resolve(Path(key[0]), Path(key[1]))
     except (
-        FutureLayoutFormatError,
         LayoutError,
         PrivateStorageError,
         StorageDirectoryError,
@@ -252,7 +256,7 @@ def _cached_store(source: GitSource, home: Path) -> PublishedSource | None:
     from metabrowser.cache.acquire import AcquisitionError, cached_source
     from metabrowser.cache.atomic import RecordError
     from metabrowser.cache.identity import SlugCollisionError, StoreKeyCollisionError
-    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError
+    from metabrowser.cache.layout import LayoutError
     from metabrowser.home import PrivateStorageError, StorageDirectoryError
 
     try:
@@ -263,7 +267,6 @@ def _cached_store(source: GitSource, home: Path) -> PublishedSource | None:
         SlugCollisionError,
         StoreKeyCollisionError,
         LayoutError,
-        FutureLayoutFormatError,
         PrivateStorageError,
         StorageDirectoryError,
         OSError,
@@ -323,7 +326,8 @@ async def claim_source(repository: ListedRepository) -> ListedRepository:
 
     The filesystem operation runs in a worker. A disambiguated slug is adopted by every
     checkout of this source without replacing held records or an active acquisition.
-    A read never calls this operation. Cache refusals become safe ``cache_unwritable``.
+    A read never calls this operation. Cache refusals become safe ``cache_unwritable``,
+    except future-format refusals which become ``newer_cache``.
     """
     if not isinstance(repository, CheckoutRepository):
         return repository
@@ -368,12 +372,24 @@ def _claim_source(repository: CheckoutRepository) -> CheckoutRepository:
 
     try:
         home, slug = publish_unattached_source(repository.git_source, repository.home)
+    except FutureLayoutFormatError as exc:
+        if exc.storage == "configuration":
+            raise PullDataError(
+                "newer_cache",
+                f"configuration uses format {exc.found}, supported up to {exc.supported}; "
+                "Upgrade Metabrowser or set METABROWSER_CONFIG_DIR to a separate directory",
+            ) from exc
+        raise newer_cache(
+            "cache layout",
+            f"format {exc.found}, supported up to {exc.supported}",
+            source=repository.source,
+            checkout=repository.checkout,
+        ) from exc
     except (
         OSError,
         PrivateStorageError,
         StorageDirectoryError,
         LayoutError,
-        FutureLayoutFormatError,
         RecordError,
         LockBusyError,
         SlugCollisionError,
@@ -724,8 +740,14 @@ async def _keep_comparison_failure(
     idle work records nothing. This server reports the failure whether or not the stamp
     is kept; the stamp is refused when another observation replaced *expected*.
     """
+    import sqlite3
+
     from metabrowser.builtin_plugins.github import pulls
     from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
+    from metabrowser.builtin_plugins.github.pull_catalog import (
+        NewerCatalogError,
+        UnknownCatalogError,
+    )
     from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, write_pull_refresh
     from metabrowser.builtin_plugins.github.served_pull import PullRefreshOutcome
     from metabrowser.cache.locks import run_lock_section
@@ -734,8 +756,9 @@ async def _keep_comparison_failure(
     at = utc_stamp(pulls.utc_now())
     message = str(error)[:1000]
     companion.outcome_on_disk = False
+    outcome = refresh_outcome_for_error(error)
     companion.last = PullRefreshOutcome(
-        outcome=error.state, message=message, reset_at=error.reset_at, at=at
+        outcome=outcome, message=message, reset_at=error.reset_at, at=at
     )
     try:
         claimed = await claim_source(repository)
@@ -746,12 +769,22 @@ async def _keep_comparison_failure(
                 claimed.slug,
                 companion.number,
                 PullRefreshStamp(
-                    outcome=error.state, message=message, reset_at=error.reset_at, at=at
+                    outcome=outcome,
+                    message=message,
+                    reset_at=error.reset_at,
+                    at=at,
                 ),
                 expected=expected,
             )
         )
-    except (PullDataError, PrivateStorageError, OSError):
+    except (
+        PullDataError,
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+    ):
         log.debug("could not record checkout comparison failure", exc_info=True)
 
 
@@ -859,23 +892,96 @@ async def _idle_phase(
 type _Prepared = Literal["done", "refresh_metadata"]
 
 
+# Bounded retry attempts when another process claims the source reservation in the
+# narrow race window between waiting outside StoreTurn and acquiring StoreTurn (R10).
+_RESERVATION_RACE_ATTEMPTS: Final = 3
+
+
+def _reservation_held_elsewhere(source: GitSource, home: Path) -> bool:
+    """Non-blocking probe of whether another process currently holds *source*'s reservation."""
+
+    from metabrowser.cache.identity import source_identity
+    from metabrowser.cache.layout import retain_cache_for_read
+    from metabrowser.cache.locks import (
+        LockBusyError,
+        source_acquisition_lock,
+        source_acquisition_lock_name,
+    )
+    from metabrowser.home import PrivateStorageError, StorageDirectoryError
+
+    source_id = source_identity(source.transport, source.normalized)
+    try:
+        if (
+            not retain_cache_for_read(home)
+            or not (home / source_acquisition_lock_name(source_id)).exists()
+        ):
+            return False
+        lock = source_acquisition_lock(home, source_id)
+    except LockBusyError:
+        return True
+    except (PrivateStorageError, StorageDirectoryError, OSError):
+        return False
+    lock.release()
+    return False
+
+
 async def _attach_store(
     coordinator: RefreshCoordinator,
     state: _CheckoutPulls,
     repository: CheckoutRepository,
     companion: ServedPull,
+    *,
+    goes_first: Callable[[], bool] = lambda: True,
+    background: Callable[[], bool] = lambda: False,
+    preempt: Callable[[], object] | None = None,
 ) -> bool:
     """Attach a store for a reader's comparison; ``False`` when that failed, and why is kept.
 
-    Another process's cold open of the same source is waited out first, holding no network
-    slot; the acquisition itself holds one.
+    Another process's cold open of the same source is waited out OUTSIDE :class:`StoreTurn`
+    and holding no network slot (R10); the acquisition itself enters :class:`StoreTurn`
+    with ``acquisition=True`` so :meth:`StoreTurn.read_during_acquisition` stays enabled
+    and re-checks ``state.pulls.git_dir`` / cached store before taking a network slot.
     """
     from metabrowser.builtin_plugins.github.pull_record import read_pull_record
 
     try:
-        await _wait_for_cold_open(repository)
-        async with coordinator.slot():
-            state.pulls.bind(await _acquire_comparison(repository))
+        for attempt in range(_RESERVATION_RACE_ATTEMPTS):
+            if state.pulls.git_dir is not None:
+                return True
+            await _wait_for_cold_open(repository)
+            if state.pulls.git_dir is not None:
+                return True
+            async with state.turn(
+                goes_first,
+                background=background,
+                preempt=preempt,
+                acquisition=True,
+            ):
+                if state.pulls.git_dir is not None:
+                    return True
+                cached = await asyncio.to_thread(
+                    _cached_store, repository.git_source, repository.home
+                )
+                if cached is not None:
+                    state.pulls.active = companion
+                    try:
+                        state.pulls.bind(cached)
+                    finally:
+                        state.pulls.active = None
+                    return True
+                if attempt + 1 < _RESERVATION_RACE_ATTEMPTS and await asyncio.to_thread(
+                    _reservation_held_elsewhere, repository.git_source, repository.home
+                ):
+                    # Another process grabbed the reservation in the narrow race window;
+                    # release StoreTurn before waiting again.
+                    continue
+                state.pulls.active = companion
+                try:
+                    async with coordinator.selected_git_slot():
+                        state.pulls.bind(await _acquire_comparison(repository))
+                finally:
+                    state.pulls.active = None
+                return True
     except PullDataError as exc:
         # Read after the failure, which may have waited long: the stamp describes the
         # record on disk now.
@@ -887,14 +993,25 @@ async def _attach_store(
     return True
 
 
-def checkout_store_turn(
+@contextlib.asynccontextmanager
+async def checkout_store_turn(
     repository: CheckoutRepository, preempt: Callable[[], object]
-) -> contextlib.AbstractAsyncContextManager[None]:
+) -> AsyncGenerator[None]:
     """The checkout's store turn for background work outside a pull request's job, the
-    prefetch's: it goes when no other job waits, and *preempt* is called when one starts
+    prefetch's: waits out another process's cold open OUTSIDE :class:`StoreTurn` (R10),
+    then takes the turn when no other job waits, with *preempt* called when one starts
     waiting (:class:`StoreTurn`)."""
+    from metabrowser.checkout_store import origin_store_wanted
 
-    return _checkout_state(repository).turn(lambda: False, background=lambda: True, preempt=preempt)
+    state = _checkout_state(repository)
+    if state.pulls.git_dir is None and origin_store_wanted():
+        try:
+            async with asyncio.timeout(ATTACH_WAIT_S):
+                await _wait_for_cold_open(repository)
+        except (PullDataError, TimeoutError) as exc:
+            log.debug("the prefetch could not wait for another cold open: %r", exc)
+    async with state.turn(lambda: False, background=lambda: True, preempt=preempt):
+        yield
 
 
 # How long the prefetch waits for another process's cold open of the checkout's source
@@ -923,11 +1040,11 @@ async def attach_store_for_lists(repository: CheckoutRepository) -> PublishedSou
     store of the checkout's origin is to be kept
     (:func:`~metabrowser.checkout_store.origin_store_wanted`).
 
-    The caller holds the checkout's store turn (:func:`checkout_store_turn`), as a reader's
-    comparison does when it attaches the same store (:func:`_attach_store`), so the two
-    never bind at once. This one is background work: it holds no network slot, gives up
-    after :data:`ATTACH_WAIT_S`, and a failure is only logged, since each list then goes to
-    GitHub as it would have, and a reader's comparison reports its own.
+    The caller holds the checkout's store turn (:func:`checkout_store_turn`), which already
+    waited out any cross-process cold open outside the turn (R10). This one is background
+    work: it holds no network slot, never blocks on a reservation inside ``StoreTurn``,
+    gives up after :data:`ATTACH_WAIT_S`, and a failure is only logged, since each list
+    then goes to GitHub as it would have, and a reader's comparison reports its own.
     """
     from metabrowser.checkout_store import origin_store_wanted
 
@@ -938,17 +1055,26 @@ async def attach_store_for_lists(repository: CheckoutRepository) -> PublishedSou
         return None
     state = _checkout_state(repository)
     if state.pulls.git_dir is None:
-        try:
-            async with asyncio.timeout(ATTACH_WAIT_S):
-                await _wait_for_cold_open(repository)
-                acquired = await _acquire_comparison(repository)
-        except (PullDataError, TimeoutError) as exc:
-            log.debug("the prefetch could not attach the checkout's store: %r", exc)
+        cached = await asyncio.to_thread(_cached_store, repository.git_source, repository.home)
+        if cached is not None:
+            if state.pulls.git_dir is None:
+                state.pulls.bind(cached)
+        elif await asyncio.to_thread(
+            _reservation_held_elsewhere, repository.git_source, repository.home
+        ):
+            log.debug("the prefetch skipped store attach: another process holds the reservation")
             return None
-        # Another attach may have bound one meanwhile; a second bind would drop the
-        # previews it kept.
-        if state.pulls.git_dir is None:
-            state.pulls.bind(acquired)
+        else:
+            try:
+                async with asyncio.timeout(ATTACH_WAIT_S):
+                    acquired = await _acquire_comparison(repository)
+            except (PullDataError, TimeoutError) as exc:
+                log.debug("the prefetch could not attach the checkout's store: %r", exc)
+                return None
+            # Another attach may have bound one meanwhile; a second bind would drop the
+            # previews it kept.
+            if state.pulls.git_dir is None:
+                state.pulls.bind(acquired)
     published = state.pulls.published
     return None if isinstance(published, ListedRepository) else published
 
@@ -959,7 +1085,7 @@ async def _prepare_foreground(
     repository: CheckoutRepository,
     companion: ServedPull,
 ) -> _Prepared:
-    """Attach a store if there is none, then prepare the comparison from the cached record.
+    """Prepare the comparison from the cached record in an already-attached store.
 
     The cached record serves only while
     :func:`~metabrowser.builtin_plugins.github.served_pull.cached_comparison_record` admits
@@ -973,10 +1099,6 @@ async def _prepare_foreground(
         written_without_store,
     )
 
-    if state.pulls.git_dir is None and not await _attach_store(
-        coordinator, state, repository, companion
-    ):
-        return "done"
     published = state.pulls.published
     if isinstance(published, ListedRepository):
         return "refresh_metadata"
@@ -992,8 +1114,9 @@ async def _prepare_foreground(
         # The request raced an idle job's publication, or another server's.
         return "done"
     try:
-        async with coordinator.slot():
-            prepared = await pulls.prepare_pull_comparison(published, record)
+        prepared = await pulls.prepare_pull_comparison(
+            published, record, slot_factory=coordinator.selected_git_slot
+        )
     except pulls.PullObservationSuperseded as exc:
         _adopt(companion, exc.current)
         return "done" if exc.current.comparison is not None else "refresh_metadata"
@@ -1015,16 +1138,21 @@ async def _run_foreground(
     companion: ServedPull,
     key: str,
     idle: _IdleFailure | None,
-) -> None:
+) -> bool:
     """A reader's own work: the comparison when one was asked for, then any metadata read.
 
-    Each step takes a network slot only for its own network work. *idle* is how an idle
-    phase this reader promoted failed: a failure the reader's comparison would only repeat
-    becomes the reader's, and an uncertain base goes on to be deepened.
+    Returns ``True`` if a comparison request arrived while the checkout still has no store,
+    signaling :func:`_pull_job` to release :class:`StoreTurn` and run :func:`_attach_store`
+    outside the turn (R10). Each step takes a network slot only for its own network work.
+    *idle* is how an idle phase this reader promoted failed: a failure the reader's
+    comparison would only repeat becomes the reader's, and an uncertain base goes on to be
+    deepened.
     """
     while True:
         prepared: _Prepared = "refresh_metadata"
         if key in _COMPARISON_WANTED:
+            if state.pulls.git_dir is None:
+                return True
             _COMPARISON_WANTED.discard(key)
             if idle is not None and idle.error is not None:
                 await _keep_comparison_failure(
@@ -1035,13 +1163,13 @@ async def _run_foreground(
                 prepared = await _prepare_foreground(coordinator, state, repository, companion)
             idle = None
         if prepared == "done" and not companion.recovery_pending:
-            return
-        # A background refresh takes no network slot; a promoted one is a reader's.
-        slot = contextlib.nullcontext() if key in state.background else coordinator.slot()
-        async with slot:
-            await companion.refresh(coordinator.asks(key))
-        if key not in _COMPARISON_WANTED or state.pulls.git_dir is not None:
-            return
+            return False
+        # A background refresh takes no network slot; a promoted foreground one acquires
+        # a selected slot per network call via ``slot_factory`` so cross-process flock waits
+        # stay slot-free and background work cannot overtake visible reads.
+        slot_factory = None if key in state.background else coordinator.selected_slot
+        await companion.refresh_with_slot(coordinator.asks(key), slot_factory)
+        return key in _COMPARISON_WANTED and state.pulls.git_dir is None
 
 
 async def _read_selection_during_acquisition(
@@ -1086,22 +1214,43 @@ async def _pull_job(
         # store keeps none either. Promotion moves an idle job's place in the store queue
         # without starting another producer. A background job gives way to any other,
         # an idle one included, and is cancelled when one waits.
-        async with state.turn(
-            lambda: eager is None or eager.mode == "foreground",
-            background=lambda: key in state.background,
-            preempt=partial(coordinator.cancel, key),
-        ):
-            companion = await state.pulls.companion(number)
-            state.pulls.active = companion
-            try:
-                idle = None
-                if eager is not None and eager.mode == "idle":
-                    idle = await _idle_phase(state, companion, eager)
-                    if eager.mode == "idle":
+        goes_first = lambda: eager is None or eager.mode == "foreground"
+        is_background = lambda: key in state.background
+        preempt = partial(coordinator.cancel, key)
+        while True:
+            if key in _COMPARISON_WANTED and state.pulls.git_dir is None:
+                companion = await state.pulls.companion(number)
+                attached = await _attach_store(
+                    coordinator,
+                    state,
+                    repository,
+                    companion,
+                    goes_first=goes_first,
+                    background=is_background,
+                    preempt=preempt,
+                )
+                if not attached:
+                    _COMPARISON_WANTED.discard(key)
+                    if not companion.recovery_pending:
                         return
-                await _run_foreground(coordinator, state, repository, companion, key, idle)
-            finally:
-                state.pulls.active = None
+            async with state.turn(goes_first, background=is_background, preempt=preempt):
+                companion = await state.pulls.companion(number)
+                state.pulls.active = companion
+                try:
+                    idle = None
+                    if eager is not None and eager.mode == "idle":
+                        idle = await _idle_phase(state, companion, eager)
+                        if eager.mode == "idle":
+                            return
+                    if key in _COMPARISON_WANTED and state.pulls.git_dir is None:
+                        continue
+                    need_attach = await _run_foreground(
+                        coordinator, state, repository, companion, key, idle
+                    )
+                finally:
+                    state.pulls.active = None
+            if not need_attach:
+                return
     finally:
         # A comparison a reader asked for after the job was told to stop is the restart's.
         if not coordinator.restarting(key):

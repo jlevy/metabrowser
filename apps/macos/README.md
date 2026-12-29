@@ -76,7 +76,7 @@ Both are named Metabrowser:
 | Bundle | `build/dev/Metabrowser.app` | `build/release/Metabrowser.app` |
 | Bundle identifier | `io.github.jlevy.metabrowser.dev` | `io.github.jlevy.metabrowser` |
 | Icon | `Resources/AppIcon-Dev.icns`, the canary icon with a gold rim | `Resources/AppIcon.icns`, the published icon |
-| About box | “Version VERSION-dev (BUILD · COMMIT)” | “Version VERSION (BUILD · COMMIT)” |
+| About box | “Version VERSION-dev (BUILD · COMMIT)” (plus `metab CLI v…` when connected) | “Version VERSION (BUILD · COMMIT)” (plus `metab CLI v…` when connected) |
 | Server logs | `~/Library/Logs/Metabrowser/` | the same folder |
 | App data (the saved session) | `~/Library/Application Support/Metabrowser/` | the same folder |
 | Settings | user defaults `io.github.jlevy.metabrowser.dev` | the same, for `io.github.jlevy.metabrowser` |
@@ -590,7 +590,7 @@ which this one does not repeat.
 ### Release Notes
 
 Keep one approved note per app release under `apps/macos/release-notes/`, named by the
-app version. Use the [0.1.0 draft](release-notes/0.1.0.md) as the first-release example.
+app version: [0.2.0](release-notes/0.2.0.md), [0.1.0](release-notes/0.1.0.md).
 
 Review the [native fragments](changelog.d/README.md) and the delta from the previous
 `macos-v` tag. State the app’s OS and hardware requirements and the CLI version it
@@ -696,6 +696,9 @@ it strictly (`webkit-gate/tsconfig.json`, and `probe.js` under the root
 The app follows tbd’s language-neutral guidelines (tbd has no Swift guideline): general
 coding and comment rules, error handling, testing and TDD, filesystem rules, release
 engineering, supply-chain hardening, and backward compatibility.
+For native UI rules (selectable informational text, anchored loading chrome, title-bar
+drag space, and Settings typography), follow
+[Native macOS App](../../docs/design-system.md#native-macos-app).
 Decision logic lives in `ShellCore` with tests, and the app target only connects it to
 AppKit and WebKit. What is left as it is, on purpose:
 

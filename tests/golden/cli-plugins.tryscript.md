@@ -26,34 +26,34 @@ The setup checks that end the report depend on the host, so they are elided here
 ## Test: --plugins lists every discovered plugin
 
 ```console
-$ metab --plugins
+$ metab plugins list
 NAME           SOURCE   KINDS                   REQUIRES                 VIEWS  HOOKS
--------------  -------  ----------------------  -----------------------  -----  -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,live
-binary         builtin  -                       -                        1      chunk
-delimited      builtin  delimited               table                    2      -
-diff           builtin  diff                    structured,pdf,markdown  1      document,children,comparison
-event-log      builtin  event-log               agents                   5      timeline,slowest,kinds,errors
-folder         builtin  -                       markdown                 2      -
-fsqlite        builtin  sqlite-store            sqlite,table             3      info,schema,children
-github         builtin  -                       markdown,diff            3      pull,pull-refresh,pull-cores-prepare,pull-comparison,pull-image,pull-rendered-diff,pull-size,pull-timeline,pull-markdown,guided-review,pulls,pulls-refresh,stacks,stacks-refresh,stack-change,stack,stack-comparison,labels,labels-refresh,pull-files,pull-files-summary,pull-statuses,pull-files-refresh,pulls-prefetch,cache-clear,status,gh-requests
-html           builtin  html                    -                        2      -
-image          builtin  -                       -                        1      -
-markdown       builtin  markdown,mermaid        pdf                      4      -
-pdf            builtin  pdf                     -                        1      preview,preview-image
-softschema     builtin  -                       structured,table         1      collection
-sqlite         builtin  sqlite                  table                    3      info,schema,children
-structured     builtin  structured              table                    3      parsed
-table          builtin  -                       -                        0      tables,schema,rows,record,card
-text           builtin  -                       -                        1      -
-unknown-jsonl  builtin  -                       agents                   2      -
+-------------  -------  ----------------------  -----------------------  -----  -----
+agents         builtin  agent-log,agent-thread  structured                   8      6
+binary         builtin  -                       -                            1      1
+delimited      builtin  delimited               table                        2      -
+diff           builtin  diff                    structured,pdf,markdown      1      3
+event-log      builtin  event-log               agents                       5      4
+folder         builtin  -                       markdown                     5      -
+fsqlite        builtin  sqlite-store            sqlite,table                 3      3
+github         builtin  -                       markdown,diff                5     47
+html           builtin  html                    -                            2      -
+image          builtin  -                       -                            1      -
+markdown       builtin  markdown,mermaid        pdf                          4      -
+pdf            builtin  pdf                     -                            1      2
+softschema     builtin  -                       structured,table             1      1
+sqlite         builtin  sqlite                  table                        3      3
+structured     builtin  structured              table                        3      1
+table          builtin  -                       -                            0      5
+text           builtin  -                       -                            1      -
+unknown-jsonl  builtin  -                       agents                       2      -
 ? 0
 ```
 
 ## Test: --plugins --json
 
 ```console
-$ metab --plugins --json
+$ metab plugins list --json
 {
   "plugins": [
     {
@@ -208,9 +208,12 @@ $ metab --plugins --json
       "python_requires": [],
       "views": [
         "overview",
+        "pulse",
+        "activity",
+        "contributors",
         "treemap"
       ],
-      "view_count": 2,
+      "view_count": 5,
       "data_hooks": [],
       "disabled_data_hooks": []
     },
@@ -263,9 +266,11 @@ $ metab --plugins --json
       "views": [
         "pull-request",
         "pull-stack",
-        "pull-request-list"
+        "pull-request-list",
+        "issue-list",
+        "issue"
       ],
-      "view_count": 3,
+      "view_count": 5,
       "data_hooks": [
         "pull",
         "pull-refresh",
@@ -275,10 +280,18 @@ $ metab --plugins --json
         "pull-rendered-diff",
         "pull-size",
         "pull-timeline",
+        "pull-timeline-refresh",
         "pull-markdown",
         "guided-review",
         "pulls",
         "pulls-refresh",
+        "issues",
+        "issues-refresh",
+        "issue",
+        "issue-refresh",
+        "issue-markdown",
+        "issue-timeline",
+        "issues-prefetch",
         "stacks",
         "stacks-refresh",
         "stack-change",
@@ -286,10 +299,22 @@ $ metab --plugins --json
         "stack-comparison",
         "labels",
         "labels-refresh",
+        "repo-metadata",
+        "repo-metadata-refresh",
+        "contributors",
+        "contributors-refresh",
+        "activity",
+        "activity-refresh",
+        "release-markdown",
+        "releases",
+        "releases-refresh",
         "pull-files",
         "pull-files-summary",
         "pull-statuses",
         "pull-files-refresh",
+        "pull-commits",
+        "pull-commits-refresh",
+        "pull-commit-comparison",
         "pulls-prefetch",
         "cache-clear",
         "status",
@@ -529,11 +554,11 @@ $ metab --plugins --json
 ## Test: --plugin markdown shows one manifest
 
 ```console
-$ metab --plugin markdown
+$ metab plugins show markdown
 name:            markdown
 display_name:    Markdown
 version:         0.0.1
-sdk_version:     0.8
+sdk_version:     0.9
 source:          builtin
 static_root:     [BUILTIN]/markdown
 requires:        pdf
@@ -592,13 +617,13 @@ assets in static_root:
 ## Test: --plugin markdown --json
 
 ```console
-$ metab --plugin markdown --json
+$ metab plugins show markdown --json
 {
   "plugin": {
     "name": "markdown",
     "display_name": "Markdown",
     "version": "0.0.1",
-    "sdk_version": "0.8",
+    "sdk_version": "0.9",
     "source": "builtin",
     "static_root": "[BUILTIN]/markdown",
     "requires": [
@@ -720,9 +745,9 @@ tryscript matches stdout and stderr as one text, so each stream of a clean run i
 recorded on its own: the answer is on stdout, and stderr is empty.
 
 ```console
-$ metab --doctor 2>/dev/null
-metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 18 plugin(s) OK
+$ metab doctor 2>/dev/null
+metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -747,14 +772,14 @@ github: ok: GitHub CLI is signed in to github.com as octo-reader.
 ## Test: --doctor writes nothing to stderr when nothing is wrong
 
 ```console
-$ metab --doctor >/dev/null
+$ metab doctor >/dev/null
 ? 0
 ```
 
 ## Test: --doctor --json
 
 ```console
-$ metab --doctor --json 2>/dev/null
+$ metab doctor --json 2>/dev/null
 {
   "ok": true,
   "plugin_count": 18,
@@ -791,7 +816,7 @@ $ metab --doctor --json 2>/dev/null
 ## Test: --doctor --json writes nothing to stderr when nothing is wrong
 
 ```console
-$ metab --doctor --json >/dev/null
+$ metab doctor --json >/dev/null
 ? 0
 ```
 

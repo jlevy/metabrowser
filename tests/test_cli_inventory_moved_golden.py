@@ -67,20 +67,20 @@ _RUNS: tuple[tuple[str, ReadFault, tuple[tuple[str, ...], ...]], ...] = (
         "movedroot",
         _MOVED,
         (
-            ("--api", "/api/tree?depth=2"),
-            ("--api", "/api/catalog"),
-            ("--api", "/api/rollup"),
-            ("--walk", "--format", "json"),
+            ("api", "/api/tree?depth=2", "-C", "{root}"),
+            ("api", "/api/catalog", "-C", "{root}"),
+            ("api", "/api/rollup", "-C", "{root}"),
+            ("walk", "{root}", "--json"),
         ),
     ),
     (
         "closedroot",
         _CLOSED,
         (
-            ("--api", "/api/file?path=docs"),
-            ("--show", "docs"),
-            ("--api", "/api/recent"),
-            ("--walk", "--format", "json"),
+            ("api", "/api/file?path=docs", "-C", "{root}"),
+            ("show", "docs", "-C", "{root}"),
+            ("api", "/api/recent", "-C", "{root}"),
+            ("walk", "{root}", "--json"),
         ),
     ),
 )
@@ -95,12 +95,15 @@ def test_golden_inventory_moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         root = build_moved_fixture(tmp_path / name)
         switch.fault = fault
         for arguments in commands:
-            result = run_metab([str(root), *arguments])
+            argv = [argument.format(root=str(root)) for argument in arguments]
+            result = run_metab(argv)
             assert result.exit_code == 1, result.stdout + result.stderr
-            shown = " ".join(quoted(argument) for argument in arguments)
+            shown = " ".join(
+                quoted(argument.format(root=f"<ROOT>/{name}")) for argument in arguments
+            )
             blocks.append(
                 block(
-                    f"metab <ROOT>/{name} {shown}",
+                    f"metab {shown}",
                     result.exit_code,
                     normalize_console(result.stdout, tmp_path),
                     normalize_console(result.stderr, tmp_path),

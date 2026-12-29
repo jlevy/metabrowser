@@ -266,7 +266,15 @@ def test_overview_labels_start_on_the_tab_label_at_every_width(
     with log.open("w", encoding="utf-8") as output:
         # --exit-on-eof: closing stdin stops the server however this test ends.
         server = subprocess.Popen(
-            [str(_METAB), str(root), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            [
+                str(_METAB),
+                "serve",
+                str(root),
+                "--no-open",
+                "--port",
+                str(_free_port()),
+                "--exit-on-eof",
+            ],
             stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.STDOUT,

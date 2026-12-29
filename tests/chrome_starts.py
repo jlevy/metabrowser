@@ -34,17 +34,25 @@ often a start fails, measured on every run. The performance loop's ``launchBrows
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import subprocess
+import threading
+import time
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from tests.process_group import GROUP_STOP_S, owned_profile, run_in_own_group
+from tests.process_group import GROUP_STOP_S, owned_profile, run_in_own_group, stop_group
 from tests.required_tools import find_chrome, require_node
 
 STARTS_ENV = "METABROWSER_CHROME_STARTS"
+SHARED_URL_ENV = "METABROWSER_SHARED_CHROME_URL"
+SHARED_BIN_ENV = "METABROWSER_SHARED_CHROME_BIN"
+ISOLATED_ENV = "METABROWSER_ISOLATED_CHROME"
 LOG_NAME = "chrome-starts.jsonl"
 # Under pytest-xdist each worker's base is ``popen-gw<N>`` in the run's.
 _LOG_PATTERNS = (LOG_NAME, f"popen-gw*/{LOG_NAME}")
@@ -52,6 +60,7 @@ _LOG_PATTERNS = (LOG_NAME, f"popen-gw*/{LOG_NAME}")
 TAIL_LINES = 12
 
 WARM_UP = Path(__file__).resolve().parent / "dom" / "chrome-warm-up.mjs"
+SHARED_DAEMON = Path(__file__).resolve().parent / "dom" / "chrome-shared-daemon.mjs"
 # The warm-up's one start: more than the longest start measured above, the 67 s more than
 # warm that one took after a start cut off at the bound, while a Chrome job's longest part
 # (4.4 minutes, ci.yml's note) with this added still ends inside the job's timeout-minutes.
@@ -117,6 +126,148 @@ def warm_up(basetemp: Path) -> list[str]:
         elif run.returncode != 0 and len(_warm_up_records(log)) == before:
             _note(log, f"exited ({run.returncode}) without noting a start", run.stderr)
     return [line for record in _warm_up_records(log)[before:] for line in _told(record)]
+
+
+@contextlib.contextmanager
+def shared_session(basetemp: Path) -> Generator[list[str], None, None]:
+    """Start one warm headless Chrome daemon for the duration of a pytest session's Chrome tests.
+
+    Exports ``METABROWSER_SHARED_CHROME_URL`` and ``METABROWSER_SHARED_CHROME_BIN`` so
+    standard Chrome tests attach in fresh incognito ``BrowserContext`` instances instead
+    of spawning a separate browser per test. Records its start in ``chrome-starts.jsonl``
+    under ``WARM_UP_LABEL`` and stops its process group cleanly on exit. If startup fails,
+    records the failure identically to ``warm_up`` and yields with no shared URL so tests
+    keep their own isolated launch bounds.
+    """
+
+    chrome = find_chrome()
+    if chrome is None:
+        yield []
+        return
+    try:
+        node = require_node()
+    except pytest.skip.Exception:
+        yield []
+        return
+
+    log = log_path(basetemp)
+    before = len(_warm_up_records(log))
+    previous_url = os.environ.get(SHARED_URL_ENV)
+    previous_bin = os.environ.get(SHARED_BIN_ENV)
+    ws_url: str | None = None
+    process: subprocess.Popen[str] | None = None
+    stderr_chunks: list[str] = []
+
+    def _stop_daemon(proc: subprocess.Popen[str]) -> None:
+        with contextlib.suppress(OSError, ValueError):
+            if proc.stdin is not None:
+                proc.stdin.close()
+        deadline = time.monotonic() + GROUP_STOP_S
+        with contextlib.suppress(Exception):
+            stop_group(proc, deadline=deadline)
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=max(0.5, deadline - time.monotonic()))
+        with contextlib.suppress(OSError, ValueError):
+            if proc.stdout is not None:
+                proc.stdout.close()
+        with contextlib.suppress(OSError, ValueError):
+            if proc.stderr is not None:
+                proc.stderr.close()
+
+    with contextlib.ExitStack() as stack:
+        try:
+            profile = stack.enter_context(owned_profile("metab-chrome-shared-"))
+            env = {
+                **os.environ,
+                "CHROME_BIN": chrome,
+                "CHROME_PROFILES": str(profile),
+                STARTS_ENV: str(log),
+                "PYTEST_CURRENT_TEST": WARM_UP_LABEL,
+            }
+            env.pop(SHARED_URL_ENV, None)
+            env.pop(SHARED_BIN_ENV, None)
+            process = subprocess.Popen(
+                [node, str(SHARED_DAEMON), str(int(WARM_UP_BOUND_S * 1000))],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+                start_new_session=True,
+            )
+            stdout_lines: list[str] = []
+            ready = threading.Event()
+
+            def _read_first_line() -> None:
+                assert process is not None and process.stdout is not None
+                line = process.stdout.readline()
+                if line:
+                    stdout_lines.append(line)
+                ready.set()
+
+            def _drain_stderr() -> None:
+                assert process is not None and process.stderr is not None
+                stderr_chunks.append(process.stderr.read())
+
+            reader = threading.Thread(target=_read_first_line, daemon=True)
+            err_reader = threading.Thread(target=_drain_stderr, daemon=True)
+            reader.start()
+            err_reader.start()
+
+            limit = WARM_UP_BOUND_S + WARM_UP_CLOSE_S
+            if not ready.wait(timeout=limit):
+                _stop_daemon(process)
+                process = None
+                err_reader.join(timeout=1.0)
+                _note(
+                    log,
+                    f"ran past {limit + GROUP_STOP_S:g} s and was stopped",
+                    "".join(stderr_chunks),
+                )
+            elif stdout_lines:
+                payload = cast(dict[str, Any], json.loads(stdout_lines[0]))
+                raw_url = payload.get("wsUrl")
+                if isinstance(raw_url, str) and raw_url.startswith("ws://"):
+                    ws_url = raw_url
+                else:
+                    _stop_daemon(process)
+                    process = None
+                    err_reader.join(timeout=1.0)
+                    if len(_warm_up_records(log)) == before:
+                        _note(
+                            log, "printed invalid shared browser descriptor", "".join(stderr_chunks)
+                        )
+            else:
+                _stop_daemon(process)
+                rc = process.returncode
+                process = None
+                err_reader.join(timeout=1.0)
+                if len(_warm_up_records(log)) == before:
+                    _note(log, f"exited ({rc}) without noting a start", "".join(stderr_chunks))
+        except Exception as error:
+            if process is not None:
+                _stop_daemon(process)
+                process = None
+            if len(_warm_up_records(log)) == before:
+                _note(log, f"could not be run: {error!r}", "".join(stderr_chunks))
+
+        if ws_url is not None:
+            os.environ[SHARED_URL_ENV] = ws_url
+            os.environ[SHARED_BIN_ENV] = chrome
+        told = [line for record in _warm_up_records(log)[before:] for line in _told(record)]
+        try:
+            yield told
+        finally:
+            if previous_url is None:
+                os.environ.pop(SHARED_URL_ENV, None)
+            else:
+                os.environ[SHARED_URL_ENV] = previous_url
+            if previous_bin is None:
+                os.environ.pop(SHARED_BIN_ENV, None)
+            else:
+                os.environ[SHARED_BIN_ENV] = previous_bin
+            if process is not None:
+                _stop_daemon(process)
 
 
 def _note(log: Path, failure: str, tail: str) -> None:

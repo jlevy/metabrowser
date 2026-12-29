@@ -1,5 +1,5 @@
 ## A cache-only read; a refresh asks GitHub for the set, one page.
-# metab https://github.com/octo/demo --api /api/plugin/github/labels
+# metab api /api/plugin/github/labels -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels
@@ -23,7 +23,7 @@ cloned https://github.com/octo/demo in 0.0 s
 --- gh ---
 gh auth status
 gh api repos/octo/demo --jq .size
-# metab https://github.com/octo/demo --api /api/plugin/github/labels-refresh --data request.json
+# metab api /api/plugin/github/labels-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels-refresh
@@ -88,7 +88,7 @@ status: 200
 gh api user
 gh api repos/octo/demo/labels?per_page=100&page=1
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/labels
+# metab api /api/plugin/github/labels -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels
@@ -129,7 +129,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/labels-refresh --data request.json
+# metab api /api/plugin/github/labels-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels-refresh
@@ -178,7 +178,7 @@ status: 200
 --- gh ---
 ## A record cached before label colors names its labels alone; the pull envelope
 ## carries the set's entry for each, and a colored record needs none.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -233,7 +233,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": true,
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -249,7 +249,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 7,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -281,6 +281,27 @@ status: 200
       ],
       "author": "forker",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "forker",
+          "avatar_url": null,
+          "is_bot": false
+        },
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -302,8 +323,12 @@ status: 200
         "id": 3341937855,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Thanks. CI is green; one question inline.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:34:17Z",
         "updated_at": "2026-09-16T17:35:33Z"
       }
@@ -314,8 +339,11 @@ status: 200
         "state": "COMMENTED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T12:32:50Z",
         "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
       },
@@ -324,8 +352,11 @@ status: 200
         "state": "APPROVED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Looks right.",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T17:36:02Z",
         "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
       }
@@ -347,8 +378,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Why does this line change?",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T12:32:50Z",
         "updated_at": "2026-09-16T12:32:50Z"
       },
@@ -368,8 +403,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "It no longer does; the second line is new.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:30:11Z",
         "updated_at": "2026-09-16T17:30:11Z"
       }
@@ -519,7 +558,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -537,7 +576,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": true,
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -553,7 +592,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 7,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -585,6 +624,27 @@ status: 200
       ],
       "author": "forker",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "forker",
+          "avatar_url": null,
+          "is_bot": false
+        },
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -606,8 +666,12 @@ status: 200
         "id": 3341937855,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Thanks. CI is green; one question inline.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:34:17Z",
         "updated_at": "2026-09-16T17:35:33Z"
       }
@@ -618,8 +682,11 @@ status: 200
         "state": "COMMENTED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T12:32:50Z",
         "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
       },
@@ -628,8 +695,11 @@ status: 200
         "state": "APPROVED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Looks right.",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T17:36:02Z",
         "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
       }
@@ -651,8 +721,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Why does this line change?",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T12:32:50Z",
         "updated_at": "2026-09-16T12:32:50Z"
       },
@@ -672,8 +746,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "It no longer does; the second line is new.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:30:11Z",
         "updated_at": "2026-09-16T17:30:11Z"
       }
@@ -709,7 +787,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -727,7 +805,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": true,
-  "record_revision": "c7af53089cf8c3d91bc20881015c78f0b1b85cc5855354c3a0ecc212631a40b2",
+  "record_revision": "a837e73d88f36247ddd51a7339654977b198482ce90de76723a4d6c7d299bded",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -780,6 +858,27 @@ status: 200
       ],
       "author": "forker",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "forker",
+          "avatar_url": null,
+          "is_bot": false
+        },
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -801,8 +900,12 @@ status: 200
         "id": 3341937855,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Thanks. CI is green; one question inline.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:34:17Z",
         "updated_at": "2026-09-16T17:35:33Z"
       }
@@ -813,8 +916,11 @@ status: 200
         "state": "COMMENTED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T12:32:50Z",
         "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
       },
@@ -823,8 +929,11 @@ status: 200
         "state": "APPROVED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Looks right.",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T17:36:02Z",
         "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
       }
@@ -846,8 +955,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Why does this line change?",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T12:32:50Z",
         "updated_at": "2026-09-16T12:32:50Z"
       },
@@ -867,8 +980,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "It no longer does; the second line is new.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:30:11Z",
         "updated_at": "2026-09-16T17:30:11Z"
       }
@@ -904,7 +1021,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A due refresh asks again with the page's ETag; a 304 keeps the set.
-# metab https://github.com/octo/demo --api /api/plugin/github/labels-refresh --data request.json
+# metab api /api/plugin/github/labels-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels-refresh
@@ -990,7 +1107,7 @@ status: 200
 gh api user
 gh api repos/octo/demo/labels?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/labels
+# metab api /api/plugin/github/labels -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels

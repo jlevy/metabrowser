@@ -91,6 +91,15 @@ public nonisolated struct CloneQuestions: Equatable, Sendable {
         return waiting.removeValue(forKey: repository)?.link
     }
 
+    /// The cache lookup cannot proceed (for example, the cache format is newer than this
+    /// `metab` supports). Drops waiting links without declining them and returns how many
+    /// links were waiting.
+    public mutating func cancelLookup(_ repository: SessionRoot) -> Int {
+        unasked.removeAll { $0 == repository }
+        if asking == repository { asking = nil }
+        return waiting.removeValue(forKey: repository)?.count ?? 0
+    }
+
     /// The cache does not hold it, or could not say: it waits for its question.
     public mutating func ask(_ repository: SessionRoot) {
         guard waiting[repository] != nil, asking != repository, !unasked.contains(repository) else { return }

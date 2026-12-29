@@ -189,6 +189,21 @@ class FakeElement {
       diffHost.className = "git-commit-diff";
       this.appendChild(diffHost);
     }
+    if (this._html.includes('<div class="git-commit-byline ')) {
+      const byline = new FakeElement("div", this.ownerDocument);
+      byline.className = "git-commit-byline page-header-line";
+      const identitySpan = new FakeElement("span", this.ownerDocument);
+      identitySpan.className = "actor-identity";
+      const authorEl = new FakeElement("strong", this.ownerDocument);
+      authorEl.className = "actor-name git-commit-author";
+      const authorMatch = this._html.match(
+        /<strong class="actor-name git-commit-author">([^<]*)<\/strong>/,
+      );
+      authorEl.textContent = authorMatch ? authorMatch[1] : "";
+      identitySpan.appendChild(authorEl);
+      byline.appendChild(identitySpan);
+      this.appendChild(byline);
+    }
     // The full summary's identity group and its refs, so a test can watch the refs of a
     // summary on screen replaced in place.
     if (this._html.includes('<span class="git-commit-identity">')) {
@@ -280,6 +295,34 @@ class FakeElement {
       }
     }
   }
+  prepend(...nodes) {
+    const first = this.children[0] ?? null;
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        const text = new FakeElement("#text", this.ownerDocument);
+        text.textContent = node;
+        this.insertBefore(text, first);
+      } else {
+        this.insertBefore(node, first);
+      }
+    }
+  }
+  replaceWith(...nodes) {
+    const parent = this.parentNode;
+    if (!parent) {
+      return;
+    }
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        const text = new FakeElement("#text", this.ownerDocument);
+        text.textContent = node;
+        parent.insertBefore(text, this);
+      } else {
+        parent.insertBefore(node, this);
+      }
+    }
+    this.remove();
+  }
   replaceChildren(...nodes) {
     for (const child of this.children) {
       child.parentNode = null;
@@ -350,14 +393,34 @@ class FakeElement {
   }
   matchesSelector(selector) {
     // Only the selector forms the panel actually uses.
-    if (/^[a-z][a-z0-9-]*$/i.test(selector)) {
-      return this.tagName === selector.toUpperCase();
+    if (selector.includes(" > ")) {
+      const parts = selector.split(" > ").map((part) => part.trim());
+      if (!this.matchesSelector(parts.at(-1))) {
+        return false;
+      }
+      return Boolean(this.parentNode?.matchesSelector(parts.slice(0, -1).join(" > ")));
     }
-    const classMatch = selector.match(/^\.([a-z0-9-]+)/i);
-    if (classMatch && !this.classNames.has(classMatch[1])) {
-      return false;
+    let rest = selector.trim();
+    const tagMatch = rest.match(/^([a-z][a-z0-9-]*)/i);
+    if (tagMatch) {
+      if (this.tagName !== tagMatch[1].toUpperCase()) {
+        return false;
+      }
+      rest = rest.slice(tagMatch[0].length);
     }
-    const attrMatch = selector.match(/\[data-([a-z-]+)(?:="([^"]*)")?\]/);
+    let matchedAny = Boolean(tagMatch);
+    while (rest.startsWith(".")) {
+      const classMatch = rest.match(/^\.([a-z0-9-]+)/i);
+      if (!classMatch) {
+        break;
+      }
+      if (!this.classNames.has(classMatch[1])) {
+        return false;
+      }
+      matchedAny = true;
+      rest = rest.slice(classMatch[0].length);
+    }
+    const attrMatch = rest.match(/\[data-([a-z-]+)(?:="([^"]*)")?\]/);
     if (attrMatch) {
       const key = attrMatch[1].replace(/-([a-z])/g, (_m, c) => c.toUpperCase());
       if (this.dataset[key] === undefined) {
@@ -366,8 +429,9 @@ class FakeElement {
       if (attrMatch[2] !== undefined && this.dataset[key] !== attrMatch[2]) {
         return false;
       }
+      matchedAny = true;
     }
-    return Boolean(classMatch || attrMatch);
+    return matchedAny;
   }
 }
 
@@ -1821,6 +1885,70 @@ async function run() {
     rows = container.querySelectorAll(".git-graph-row");
     assertEqual("virtual panel: scrolled window remains bounded", rows.length, 3);
     assertEqual("virtual panel: scrolled window advances ordinals", rows[0].dataset.ordinal, "2");
+
+    // WebKit can clamp the outer scroller to 0 during window DOM updates unless height is
+    // held and scrollTop is restored. Verify both the min-height hold and scrollTop restore
+    // on recycled in-place window updates and on full list replaceChildren rebuilds.
+    const list = container.querySelector(".git-graph-list");
+    const windowHost = list.querySelector(".git-history-window");
+    const origReplaceChildren = list.replaceChildren.bind(list);
+    const origInsertBefore = windowHost.insertBefore.bind(windowHost);
+    let replaceCalls = 0;
+    let insertCalls = 0;
+    let minHeightDuringRecycle = "";
+    let minHeightDuringReplace = "";
+    list.replaceChildren = (...nodes) => {
+      replaceCalls += 1;
+      minHeightDuringReplace = list.style.minHeight || "";
+      container.scrollTop = 0;
+      return origReplaceChildren(...nodes);
+    };
+    windowHost.insertBefore = (child, before) => {
+      insertCalls += 1;
+      minHeightDuringRecycle = list.style.minHeight || "";
+      container.scrollTop = 0;
+      return origInsertBefore(child, before);
+    };
+    try {
+      container.scrollTop = 22;
+      internals.renderVirtualRows();
+      assertEqual(
+        "virtual panel: scrolling into a new range recycles host without replacing list",
+        replaceCalls,
+        0,
+      );
+      assertTrue("virtual panel: scrolling into a new range inserts entered rows", insertCalls > 0);
+      assertTrue(
+        "virtual panel: holds a non-zero min-height while recycling window children",
+        Number.parseFloat(minHeightDuringRecycle) > 0,
+      );
+      assertEqual(
+        "virtual panel: restores scroller scrollTop when window mutation clamps it",
+        container.scrollTop,
+        22,
+      );
+      origReplaceChildren();
+      internals.renderVirtualRows(true);
+      assertEqual(
+        "virtual panel: rebuilding detached parts calls replaceChildren",
+        replaceCalls,
+        1,
+      );
+      assertTrue(
+        "virtual panel: holds a non-zero min-height while replacing list children",
+        Number.parseFloat(minHeightDuringReplace) > 0,
+      );
+      assertEqual(
+        "virtual panel: restores scroller scrollTop when replaceChildren clamps it",
+        container.scrollTop,
+        22,
+      );
+    } finally {
+      windowHost.insertBefore = origInsertBefore;
+      list.replaceChildren = origReplaceChildren;
+      container.scrollTop = 66;
+      internals.renderVirtualRows(true);
+    }
 
     rows = container.querySelectorAll(".git-graph-row");
     assertTrue(
@@ -5455,9 +5583,9 @@ async function run() {
     await recovering;
     serveDetail(at(4));
 
-    // D1: Refresh after the refs moved, and the repository request fails, with a
-    // 500 and with a rejection. The summary shows none of the old session's refs, its
-    // diff stays, and the refresh that succeeds confirms the refs.
+    // D1: Automatic in-place refresh after the refs moved, when the repository request fails,
+    // with a 500 and with a rejection. The summary shows none of the old session's refs, its
+    // diff stays, and the retry that succeeds confirms the refs.
     for (const failure of ["500", "rejection"]) {
       await freshSession();
       await internals.selectCommit(at(0));
@@ -5468,16 +5596,6 @@ async function run() {
       );
       diffRenders = renderedDiffRevisions.length;
       comparisons = comparisonFetches.length;
-      // The next page says the history changed, which offers Refresh.
-      responses.set("/api/git/log", {
-        httpStatus: 409,
-        body: { error: "git history changed; refresh required", code: "history_stale" },
-      });
-      await internals.loadNextPage(false);
-      const reload = container
-        .querySelector(".git-history-stale")
-        ?.querySelector(".git-history-refresh");
-      assertTrue(`D1 ${failure}: Refresh is offered`, reload);
       moved = true;
       responses.set(
         "/api/git/repo",
@@ -5487,11 +5605,16 @@ async function run() {
               throw new Error("the network went away");
             },
       );
-      reload?.dispatch("click");
+      // The next page says the history changed, which triggers an automatic in-place refresh.
+      responses.set("/api/git/log", {
+        httpStatus: 409,
+        body: { error: "git history changed; refresh required", code: "history_stale" },
+      });
+      await internals.loadNextPage(false);
       for (let attempt = 0; attempt < 20 && !internals.stateForTests().failed; attempt += 1) {
         await tick();
       }
-      assertTrue(`D1 ${failure}: the refresh failed`, internals.stateForTests().failed);
+      assertTrue(`D1 ${failure}: the automatic refresh failed`, internals.stateForTests().failed);
       assertEqual(`D1 ${failure}: the summary shows no refs`, mountedRefs(), "");
       assertEqual(
         `D1 ${failure}: the diff is not drawn again`,
@@ -5558,13 +5681,15 @@ async function run() {
     await tick();
   }
 
-  // ── A stale cursor is a typed state with a reload action ───
+  // ── A stale cursor automatically refreshes in place (bounded) ──
   //
   // `history_stale` means the refs the walk was fingerprinted by moved, as
-  // a mirror refresh or a pin switch in another tab does. The panel keeps
-  // the rows it has, says the history changed, stops paging, and reloads
-  // only when asked; it neither replays a different walk silently nor
-  // reports a failure.
+  // a mirror refresh or a branch update does. The panel clears kept
+  // comparisons and starts a fresh in-place walk automatically, preserving
+  // the selected commit without asking the reader to click Refresh. If the
+  // repository keeps churning past MAX_STALE_AUTO_REFRESHES consecutive
+  // stale responses, it falls back to a retryable page failure rather than
+  // looping unboundedly.
   {
     responses.set("/api/git/repo", {
       is_repo: true,
@@ -5575,13 +5700,17 @@ async function run() {
     let staleCalls = 0;
     responses.set("/api/git/log", () => {
       staleCalls += 1;
-      return {
-        httpStatus: 409,
-        body: { error: "git history changed; refresh required", code: "history_stale" },
-      };
+      if (staleCalls === 1) {
+        return {
+          httpStatus: 409,
+          body: { error: "git history changed; refresh required", code: "history_stale" },
+        };
+      }
+      return historyPage(0, [commit(SHA_B, [], "reloaded automatically")], 1, SHA_A);
     });
     const open = internals.emptyState();
     open.headRevision = SHA_A;
+    open.selectedId = SHA_B;
     internals.setStateForTests(open);
     appendTestPage([commit(SHA_A, [SHA_B], "on screen")], "history:1");
     const before = internals.stateForTests();
@@ -5597,36 +5726,280 @@ async function run() {
       internals.comparisonCacheStats().entries,
       0,
     );
-    const stale = internals.stateForTests();
-    assertEqual("stale: one request, no silent replay", staleCalls, 1);
-    assertTrue("stale: the state is typed stale", stale.stale);
-    assertTrue("stale: a stale walk is not a failure", !stale.failed);
-    assertEqual("stale: rows on screen are kept", stale.rowCount, 1);
-    internals.renderVirtualRows();
-    assertEqual("stale: scrolling does not page past a stale walk", staleCalls, 1);
-    const panelNode = document.getElementById("tab-git");
-    const notice = panelNode.querySelector(".git-history-stale");
-    assertTrue("stale: the panel says the history changed", notice);
-    assertContains(
-      "stale: the notice text",
-      notice?.textContent ?? "",
-      "History changed since this list loaded.",
+    const reloaded = internals.stateForTests();
+    assertEqual("stale: automatic in-place refresh re-read the walk", staleCalls, 2);
+    assertTrue("stale: automatic refresh succeeded without failure", !reloaded.failed);
+    assertEqual("stale: the new walk has its own rows", reloaded.commits[0]?.id, SHA_B);
+    assertEqual(
+      "stale: selected commit is preserved across auto-refresh",
+      reloaded.selectedId,
+      SHA_B,
     );
-    const reload = notice?.querySelector(".git-history-refresh");
-    assertTrue("stale: the notice offers Refresh", reload);
-    responses.set("/api/git/log", historyPage(0, [commit(SHA_B, [], "reloaded")], 1, SHA_A));
-    reload?.dispatch("click");
-    for (let tick = 0; tick < 50 && internals.stateForTests().commits.length === 0; tick += 1) {
+    const panelNode = document.getElementById("tab-git");
+    assertEqual(
+      "stale: no manual stale-history notice is shown",
+      panelNode.querySelector(".git-history-stale"),
+      null,
+    );
+
+    // Continuous churn (A1): real server returns 200 for initial page 0 (no cursor) and
+    // 409 history_stale for continuation cursors. Page-0 success must not reset
+    // staleAutoRefreshes, so auto-refreshes stop at MAX_STALE_AUTO_REFRESHES (2) and
+    // surface a retryable failure with retryStaleRefresh = true.
+    let churnPage0Calls = 0;
+    let churnContCalls = 0;
+    responses.set("/api/git/log", (url) => {
+      const parsed = new URL(url, "http://localhost");
+      if (!parsed.searchParams.get("cursor")) {
+        churnPage0Calls += 1;
+        return {
+          ...historyPage(0, [commit(SHA_A, [SHA_B], `churn-${churnPage0Calls}`)], 2, SHA_A),
+          cursor: `history:${churnPage0Calls}`,
+        };
+      }
+      churnContCalls += 1;
+      return {
+        httpStatus: 409,
+        body: { error: "git history changed; refresh required", code: "history_stale" },
+      };
+    });
+    const churning = internals.emptyState();
+    churning.headRevision = SHA_A;
+    internals.setStateForTests(churning);
+    appendTestPage([commit(SHA_A, [SHA_B], "churning")], "history:0");
+    // Stale hit 1 -> auto-refresh 1 (page 0 succeeds, counter stays 1).
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 1st hit triggers 1st auto-refresh", churnPage0Calls, 1);
+    assertTrue("stale churn: 1st hit does not fail", !internals.stateForTests().failed);
+    // Stale hit 2 -> auto-refresh 2 (page 0 succeeds, counter stays 2).
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 2nd hit triggers 2nd auto-refresh", churnPage0Calls, 2);
+    assertTrue("stale churn: 2nd hit does not fail", !internals.stateForTests().failed);
+    // Stale hit 3 -> budget exhausted (MAX_STALE_AUTO_REFRESHES = 2), stops with Retry.
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 3rd hit does not start a 3rd auto-refresh", churnPage0Calls, 2);
+    assertEqual("stale churn: 3 continuation attempts observed", churnContCalls, 3);
+    assertTrue(
+      "stale churn: stops with retryable failure instead of looping",
+      internals.stateForTests().failed,
+    );
+    assertTrue(
+      "stale churn: flags retryStaleRefresh so Retry starts a fresh walk",
+      internals.stateForTests().retryStaleRefresh,
+    );
+    responses.set("/api/git/log", historyPage(0, [commit(SHA_B, [], "after retry")], 1, SHA_A));
+    const retry =
+      panelNode.querySelector(".git-history-retry") ?? panelNode.querySelector(".git-panel-retry");
+    assertTrue("stale churn: Retry control is available", retry);
+    retry?.dispatch("click");
+    for (let tick = 0; tick < 50 && internals.stateForTests().commits[0]?.id !== SHA_B; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     for (let tick = 0; tick < 50 && internals.stateForTests().loading; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    const reloaded = internals.stateForTests();
-    assertTrue("stale: reload starts a new walk", !reloaded.stale);
-    assertEqual("stale: the new walk has its own rows", reloaded.commits[0]?.id, SHA_B);
-    // The reloaded walk reached its end; later checks start from an open one.
+    assertEqual(
+      "stale churn: Retry recovers the walk",
+      internals.stateForTests().commits[0]?.id,
+      SHA_B,
+    );
+    assertTrue(
+      "stale churn: Retry clears retryStaleRefresh",
+      !internals.stateForTests().retryStaleRefresh,
+    );
+
+    // B1: loadPage finally must not call renderPanel -> scheduleRangeLoad before handing
+    // off to refreshHistory({ supersede: true }), or an evicted-page replay issues a
+    // duplicate stale cursor request and drops the auto-refresh.
+    let staleReplayCalls = 0;
+    let freshWalkCalls = 0;
+    responses.set("/api/git/log", (url) => {
+      const parsed = new URL(url, "http://localhost");
+      const cursor = parsed.searchParams.get("cursor");
+      if (cursor) {
+        staleReplayCalls += 1;
+        return {
+          httpStatus: 409,
+          body: { error: "git history changed; refresh required", code: "history_stale" },
+        };
+      }
+      freshWalkCalls += 1;
+      return historyPage(0, [commit(SHA_B, [], "recovered")], 1, SHA_A);
+    });
+    const reentrant = internals.emptyState();
+    reentrant.headRevision = SHA_A;
+    internals.setStateForTests(reentrant);
+    appendTestPage([commit(SHA_A, [SHA_B], "p0")], "history:1");
+    appendTestPage([commit(SHA_B, [], "p1")], null);
+    // Evict cached pages while keeping rowCount and cursorByPage so renderVirtualRows sees
+    // mounted < visible and would synchronously call scheduleRangeLoad if loadPage's finally
+    // called renderPanel before handing off to refreshHistory.
+    const cur = internals.stateForTests();
+    cur.pageCache.clear();
+    cur.cursorByPage.set(0, "history:0");
+    cur.failed = true;
+    cur.failedPage = 0;
+    cur.retryCursor = "history:0";
+    cur.retryInitial = false;
+    internals.setStateForTests(cur);
+    await internals.retryFailedPage();
+    assertEqual(
+      "stale handoff (B1): stale cursor requested once, no duplicate from finally renderPanel",
+      staleReplayCalls,
+      1,
+    );
+    assertEqual("stale handoff (B1): refreshHistory runs and completes", freshWalkCalls, 1);
+    assertTrue(
+      "stale handoff (B1): walk recovered without failure",
+      !internals.stateForTests().failed,
+    );
     internals.setStateForTests(internals.emptyState());
+
+    // D1: multi-page stale replay with the production 8-page cache and 2 rows/page.
+    // Rows 4-5 are visible (pages 0, 1, 2 loaded), row 4 is selected, and page 3 goes
+    // stale. Each replay gets pages 0 and 1 (an intermediate continuation succeeds), then
+    // hits 409 history_stale on page 2. The successful page 1 must NOT replenish the
+    // retry budget: auto-refresh must stop after exactly MAX_STALE_AUTO_REFRESHES (2)
+    // restarts, release paint with a working Retry button, and preserve selection.
+    {
+      const savedPanel = sandbox.MetabrowserGitPanel;
+      const savedCachePages = sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES;
+      const savedRegisteredPanel = registeredPanel;
+      const scroller = document.getElementById("tab-git");
+      const savedClientHeight = scroller.clientHeight;
+      const savedScrollTop = scroller.scrollTop;
+      sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES = 8;
+      try {
+        const gitPanelSource = fs.readFileSync(
+          path.join(repoRoot, "src/metabrowser/static", "git-panel.js"),
+          "utf-8",
+        );
+        vm.runInContext(gitPanelSource, sandbox, { filename: "git-panel.js" });
+        const deepPanel = sandbox.MetabrowserGitPanel;
+        const deepInternals = deepPanel._internals;
+        let deepRestarts = 0;
+        let deepPage1Hits = 0;
+        let deepPage2Hits = 0;
+        let allowPage2 = false;
+        const pageCommits = [
+          [commit(SHA_A, [SHA_B], "d1-0"), commit(SHA_B, [SHA_C], "d1-1")],
+          [commit(SHA_C, [SHA_D], "d1-2"), commit(SHA_D, [SHA_E], "d1-3")],
+          [commit(SHA_E, [SHA_F], "d1-4"), commit(SHA_F, [], "d1-5")],
+        ];
+        responses.set("/api/git/log", (url) => {
+          const parsed = new URL(url, "http://localhost");
+          const cursor = parsed.searchParams.get("cursor");
+          if (!cursor) {
+            deepRestarts += 1;
+            return {
+              ...historyPage(0, pageCommits[0], 8, SHA_A),
+              cursor: `d1-walk-${deepRestarts}:p1`,
+            };
+          }
+          if (cursor.endsWith(":p1")) {
+            deepPage1Hits += 1;
+            return {
+              ...historyPage(1, pageCommits[1], 8, SHA_A),
+              cursor: cursor.replace(":p1", ":p2"),
+            };
+          }
+          if (cursor.endsWith(":p2")) {
+            deepPage2Hits += 1;
+            if (allowPage2) {
+              return {
+                ...historyPage(2, pageCommits[2], 6, SHA_A),
+                cursor: null,
+              };
+            }
+            return {
+              httpStatus: 409,
+              body: { error: "git history changed; refresh required", code: "history_stale" },
+            };
+          }
+          // Initial page 3 request goes stale.
+          return {
+            httpStatus: 409,
+            body: { error: "git history changed; refresh required", code: "history_stale" },
+          };
+        });
+        await deepPanel.init();
+        const deepState = deepInternals.emptyState();
+        deepState.headRevision = SHA_A;
+        deepState.selectedId = SHA_E;
+        deepInternals.setStateForTests(deepState);
+        for (let pageIndex = 0; pageIndex < 3; pageIndex += 1) {
+          deepInternals.appendPage(
+            pageCommits[pageIndex],
+            pageIndex === 2 ? "initial:p3" : `initial:p${pageIndex + 1}`,
+            historyPage(pageIndex, pageCommits[pageIndex], 8, SHA_A),
+          );
+        }
+        // Scroll so rows 4-5 are visible on screen (`visibleEnd = 6` -> target place `through = 6`).
+        const rowPitch = sandbox.MetabrowserGitGraph.SWIMLANE_HEIGHT;
+        scroller.clientHeight = rowPitch * 2;
+        scroller.scrollTop = rowPitch * 4;
+        deepInternals.renderPanel();
+        await deepInternals.loadNextPage(false);
+        assertEqual(
+          "D1 multi-page churn: exactly 2 restarts despite page 1 succeeding on each replay",
+          deepRestarts,
+          2,
+        );
+        assertEqual(
+          "D1 multi-page churn: intermediate page 1 succeeded on both replays",
+          deepPage1Hits,
+          2,
+        );
+        assertEqual("D1 multi-page churn: page 2 hit stale on both replays", deepPage2Hits, 2);
+        assertTrue(
+          "D1 multi-page churn: surfaces retryable failure after budget exhausted",
+          deepInternals.stateForTests().failed && deepInternals.stateForTests().retryStaleRefresh,
+        );
+        assertEqual(
+          "D1 multi-page churn: preserves selected row across bounded restarts",
+          deepInternals.stateForTests().selectedId,
+          SHA_E,
+        );
+        const deepRetry =
+          panelNode.querySelector(".git-history-retry") ??
+          panelNode.querySelector(".git-panel-retry");
+        assertTrue(
+          "D1 multi-page churn: releases paint and exposes working Retry button",
+          Boolean(deepRetry),
+        );
+        allowPage2 = true;
+        deepRetry?.dispatch("click");
+        for (
+          let tick = 0;
+          tick < 50 &&
+          (deepInternals.stateForTests().loading || deepInternals.stateForTests().rowCount < 6);
+          tick += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        assertEqual(
+          "D1 multi-page churn: Retry recovers all 6 rows to the saved place",
+          deepInternals.stateForTests().rowCount,
+          6,
+        );
+        assertTrue(
+          "D1 multi-page churn: Retry clears failed and retryStaleRefresh",
+          !deepInternals.stateForTests().failed && !deepInternals.stateForTests().retryStaleRefresh,
+        );
+        assertEqual(
+          "D1 multi-page churn: Retry preserves selected row",
+          deepInternals.stateForTests().selectedId,
+          SHA_E,
+        );
+        deepInternals.setStateForTests(deepInternals.emptyState());
+      } finally {
+        scroller.clientHeight = savedClientHeight;
+        scroller.scrollTop = savedScrollTop;
+        registeredPanel = savedRegisteredPanel;
+        sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES = savedCachePages;
+        sandbox.MetabrowserGitPanel = savedPanel;
+      }
+    }
   }
 
   // ── Teardown restores the shared scroller ──────────────────
@@ -6823,6 +7196,710 @@ async function run() {
     scroller.remove();
     delete container.clientHeight;
     container.scrollTop = 0;
+  }
+
+  // Offline GitHub contributor identity enrichment via `commit.author.contributor_id`
+  // (`mb-1flp`): strictly offline read-only `GET /api/plugin/github/contributors` (zero
+  // `POST` refresh calls, zero requests on non-GitHub repos, zero raw email leakage, and
+  // graceful local-Git fallback when unattributed or offline).
+  {
+    const SHA_ALICE = "a1".repeat(20);
+    const SHA_UNLINKED = "b2".repeat(20);
+    const ghRequests = [];
+    const origFetch = sandbox.fetch;
+    const origRepoCtx = sandbox.METABROWSER_REPOSITORY_CONTEXT;
+    const aliceCommit = {
+      id: SHA_ALICE,
+      short_id: SHA_ALICE.slice(0, 7),
+      parent_ids: [],
+      author: {
+        name: "alice-laptop",
+        email: "secret-alice@private.example",
+        contributor_id: "git:aaaaaaaaaaaa",
+      },
+      authored_at: 1700000000,
+      committed_at: 1700000000,
+      subject: "feat: normalize commit author",
+      refs: [],
+    };
+    const unlinkedCommit = {
+      id: SHA_UNLINKED,
+      short_id: SHA_UNLINKED.slice(0, 7),
+      parent_ids: [SHA_ALICE],
+      author: {
+        name: "Local Maintainer",
+        contributor_id: "git:999999999999",
+      },
+      authored_at: 1700000100,
+      committed_at: 1700000100,
+      subject: "chore: local commit",
+      refs: [],
+    };
+
+    try {
+      // 1. Non-GitHub repository makes ZERO `/api/plugin/github/contributors` requests.
+      sandbox.METABROWSER_REPOSITORY_CONTEXT = null;
+      internals.resetContributorIdentities();
+      sandbox.fetch = async (url, init = {}) => {
+        const u = String(url);
+        if (u.includes("/api/plugin/github/")) {
+          ghRequests.push(`${init.method ?? "GET"} ${u}`);
+        }
+        return origFetch(url, init);
+      };
+      await internals.loadContributorIdentities();
+      assertEqual(
+        "contributor identity: non-GitHub repo makes zero GitHub requests",
+        ghRequests.length,
+        0,
+      );
+      assertEqual(
+        "contributor identity: non-GitHub falls back to local Git author name",
+        internals.resolveCommitAuthor(aliceCommit).name,
+        "alice-laptop",
+      );
+
+      // 2. GitHub repository issues ONE strictly offline GET (0 POSTs) and honors `attributions_by_git_id`
+      //    precedence over `attributions_by_oid`.
+      sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+        host: "github.com",
+        owner: "octo",
+        name: "demo",
+        served_prefix: "",
+        branch: "main",
+        revision: SHA_UNLINKED,
+      };
+      sandbox.fetch = async (url, init = {}) => {
+        const u = String(url);
+        const method = init.method ?? "GET";
+        if (u.includes("/api/plugin/github/")) {
+          ghRequests.push(`${method} ${u}`);
+          if (u === "/api/plugin/github/contributors" && method === "GET") {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                state: "current",
+                attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+                attributions_by_oid: { [SHA_ALICE]: "StaleOidUser" },
+                profiles: {
+                  OctoAlice: {
+                    login: "OctoAlice",
+                    name: "Alice Octocat",
+                    avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+                  },
+                  StaleOidUser: {
+                    login: "StaleOidUser",
+                    name: "Stale Name",
+                    avatar_url: "https://avatars.githubusercontent.com/u/99?s=40",
+                  },
+                },
+              }),
+            };
+          }
+          throw new Error(`Unexpected GitHub call: ${method} ${u}`);
+        }
+        return origFetch(url, init);
+      };
+
+      await internals.loadContributorIdentities();
+      await internals.loadContributorIdentities();
+      assertEqual(
+        "contributor identity: GitHub repo issues exactly one offline GET and zero POSTs",
+        ghRequests,
+        ["GET /api/plugin/github/contributors"],
+      );
+      assertEqual(
+        "contributor identity: contributor_id alias beats oid attribution",
+        internals.resolveCommitAuthor(aliceCommit),
+        {
+          name: "Alice Octocat",
+          login: "OctoAlice",
+          avatarUrl: "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+      );
+      assertEqual(
+        "contributor identity: unattributed commit falls back gracefully to local Git author",
+        internals.resolveCommitAuthor(unlinkedCommit),
+        { name: "Local Maintainer", login: null, avatarUrl: null },
+      );
+
+      // 3. Commits list row, compact hover tooltip, commitSummary, and commit detail byline all
+      //    display canonical GitHub identity with zero raw email leakage.
+      const st = internals.emptyState();
+      st.headRevision = SHA_UNLINKED;
+      internals.setStateForTests(st);
+      internals.appendPage([unlinkedCommit, aliceCommit], null, {
+        is_repo: true,
+        page: 0,
+        scope_fingerprint: "gh-identity-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_UNLINKED,
+          scope_fingerprint: "gh-identity-fp",
+        },
+      });
+      internals.renderPanel();
+      const aliceRowEl = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+      const aliceRowIdentity = aliceRowEl?.querySelector(".git-graph-meta > .actor-identity");
+      assertEqual(
+        "contributor identity: Commits list row renders icon-only author identity (no .actor-name)",
+        {
+          iconOnly: aliceRowIdentity?.classList.contains("actor-identity-icon-only") ?? false,
+          role: aliceRowIdentity?.getAttribute("role") ?? null,
+          ariaLabel: aliceRowIdentity?.getAttribute("aria-label") ?? null,
+          title: aliceRowIdentity?.getAttribute("title") ?? null,
+          tip: aliceRowIdentity?.getAttribute("data-tip-text") ?? null,
+          actorName: aliceRowEl?.querySelector(".actor-name") ?? null,
+          avatarSrc:
+            aliceRowIdentity?.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? null,
+          hasAge: Boolean(aliceRowEl?.querySelector(".git-graph-age")?.textContent),
+        },
+        {
+          iconOnly: true,
+          role: "img",
+          ariaLabel: "Alice Octocat",
+          title: null,
+          tip: null,
+          actorName: null,
+          avatarSrc: "https://avatars.githubusercontent.com/u/1?s=40",
+          hasAge: true,
+        },
+      );
+      const unlinkedRowEl = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_UNLINKED}"]`);
+      const unlinkedIdentity = unlinkedRowEl?.querySelector(".git-graph-meta > .actor-identity");
+      assertEqual(
+        "contributor identity: unattributed Commits list row renders icon-only glyph with accessible local name",
+        {
+          iconOnly: unlinkedIdentity?.classList.contains("actor-identity-icon-only") ?? false,
+          ariaLabel: unlinkedIdentity?.getAttribute("aria-label") ?? null,
+          actorName: unlinkedRowEl?.querySelector(".actor-name") ?? null,
+          avatarImg: unlinkedIdentity?.querySelector("img") ?? null,
+          hasGlyph: (unlinkedIdentity?.querySelector(".actor-avatar")?.innerHTML ?? "").includes(
+            "<svg",
+          ),
+        },
+        {
+          iconOnly: true,
+          ariaLabel: "Local Maintainer",
+          actorName: null,
+          avatarImg: null,
+          hasGlyph: true,
+        },
+      );
+      assertNotContains(
+        "contributor identity: Commits list row never leaks raw email",
+        aliceRowEl?.innerHTML ?? "",
+        "secret-alice@private.example",
+      );
+
+      const aliceDetail = {
+        is_repo: true,
+        commit: aliceCommit,
+        body: "",
+        stats: { files_changed: 1, additions: 2, deletions: 0 },
+        files: [],
+        files_truncated: false,
+      };
+      const tooltipHtml = internals.renderCommitTooltip(aliceDetail);
+      assertContains(
+        "contributor identity: hover tooltip shows canonical GitHub display name",
+        tooltipHtml,
+        "Alice Octocat",
+      );
+      assertNotContains(
+        "contributor identity: hover tooltip never leaks raw email",
+        tooltipHtml,
+        "secret-alice@private.example",
+      );
+
+      responses.set(`/api/git/commit/${SHA_ALICE}`, aliceDetail);
+      const linkSummary = await panel.commitSummary(SHA_ALICE);
+      assertEqual(
+        "contributor identity: commitSummary returns canonical GitHub display name",
+        linkSummary?.author,
+        "Alice Octocat",
+      );
+
+      await internals.selectCommit(SHA_ALICE);
+      const detailByline = document
+        .getElementById("preview-pane")
+        ?.querySelector(".git-commit-byline");
+      assertEqual(
+        "contributor identity: commit detail byline renders canonical display name",
+        detailByline?.querySelector(".git-commit-author")?.textContent ?? null,
+        "Alice Octocat",
+      );
+      assertEqual(
+        "contributor identity: commit detail byline renders avatar img from cached profile",
+        detailByline?.querySelector("img")?.getAttribute("src") ?? null,
+        "https://avatars.githubusercontent.com/u/1?s=40",
+      );
+      assertEqual(
+        "contributor identity: commit detail byline renders muted @login handle",
+        detailByline?.querySelector(".git-commit-author-login")?.textContent ?? null,
+        "@OctoAlice",
+      );
+      assertNotContains(
+        "contributor identity: commit detail page never leaks raw email",
+        previewHtml,
+        "secret-alice@private.example",
+      );
+
+      // 4. `teardown()` clears cached GitHub contributor identities cleanly.
+      internals.teardown();
+      assertEqual(
+        "contributor identity: teardown clears cached attributions",
+        internals.resolveCommitAuthor(aliceCommit).name,
+        "alice-laptop",
+      );
+
+      // 5. Cold empty GET (`state: "absent"`, empty maps) must NOT permanently latch `loaded = true`:
+      //    a subsequent call revalidates with `If-None-Match`, handles `304`, and repaints rows +
+      //    mounted commit detail byline automatically once hydration returns canonical identities.
+      const coldHeadersSeen = [];
+      let coldStep = 0;
+      sandbox.fetch = async (url, init = {}) => {
+        const u = String(url);
+        const method = init.method ?? "GET";
+        if (u === "/api/plugin/github/contributors" && method === "GET") {
+          coldStep += 1;
+          coldHeadersSeen.push(init.headers?.["If-None-Match"] ?? null);
+          if (coldStep === 1) {
+            return {
+              ok: true,
+              status: 200,
+              headers: new Headers({ etag: '"cold-empty-1"' }),
+              json: async () => ({
+                state: "absent",
+                attributions_by_git_id: {},
+                attributions_by_oid: {},
+                profiles: {},
+              }),
+            };
+          }
+          if (coldStep === 2) {
+            return {
+              ok: false,
+              status: 304,
+              headers: new Headers({ etag: '"cold-empty-1"' }),
+              json: async () => {
+                throw new Error("304 must not read JSON body");
+              },
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ etag: '"hydrated-2"' }),
+            json: async () => ({
+              state: "current",
+              attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+              attributions_by_oid: {},
+              profiles: {
+                OctoAlice: {
+                  login: "OctoAlice",
+                  name: "Alice Octocat",
+                  avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+                },
+              },
+            }),
+          };
+        }
+        return origFetch(url, init);
+      };
+
+      const coldState = internals.emptyState();
+      coldState.headRevision = SHA_UNLINKED;
+      internals.setStateForTests(coldState);
+      internals.appendPage([unlinkedCommit, aliceCommit], null, {
+        is_repo: true,
+        page: 0,
+        scope_fingerprint: "gh-cold-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_UNLINKED,
+          scope_fingerprint: "gh-cold-fp",
+        },
+      });
+      internals.renderPanel();
+      responses.set(`/api/git/commit/${SHA_ALICE}`, aliceDetail);
+      await internals.selectCommit(SHA_ALICE);
+      const coldRowBefore = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+      assertEqual(
+        "contributor identity: cold empty GET leaves icon-only local Git author label before hydration",
+        {
+          ariaLabel:
+            coldRowBefore
+              ?.querySelector(".git-graph-meta > .actor-identity")
+              ?.getAttribute("aria-label") ?? null,
+          actorName: coldRowBefore?.querySelector(".actor-name") ?? null,
+          avatarImg: coldRowBefore?.querySelector("img") ?? null,
+        },
+        { ariaLabel: "alice-laptop", actorName: null, avatarImg: null },
+      );
+      // Second call (304) still revalidates with cached ETag and does not latch empty.
+      await internals.loadContributorIdentities();
+      // Third call picks up hydrated identities and repaints BOTH list row and mounted byline.
+      await internals.loadContributorIdentities();
+      // Fourth call is latched now that hydrated identities loaded (no extra GET without force).
+      await internals.loadContributorIdentities();
+      assertEqual(
+        "contributor identity: cold empty GET revalidates with If-None-Match until hydrated",
+        coldHeadersSeen,
+        [null, '"cold-empty-1"', '"cold-empty-1"'],
+      );
+      const coldRowAfter = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+      assertEqual(
+        "contributor identity: list row repaints icon-only avatar and label after cold-to-hydrated transition",
+        {
+          ariaLabel:
+            coldRowAfter
+              ?.querySelector(".git-graph-meta > .actor-identity")
+              ?.getAttribute("aria-label") ?? null,
+          actorName: coldRowAfter?.querySelector(".actor-name") ?? null,
+          avatarSrc:
+            coldRowAfter?.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? null,
+          hasAge: Boolean(coldRowAfter?.querySelector(".git-graph-age")?.textContent),
+        },
+        {
+          ariaLabel: "Alice Octocat",
+          actorName: null,
+          avatarSrc: "https://avatars.githubusercontent.com/u/1?s=40",
+          hasAge: true,
+        },
+      );
+      const coldByline = document
+        .getElementById("preview-pane")
+        ?.querySelector(".git-commit-byline");
+      assertEqual(
+        "contributor identity: mounted detail byline repaints after cold-to-hydrated transition",
+        coldByline?.querySelector(".git-commit-author")?.textContent ?? null,
+        "Alice Octocat",
+      );
+      assertEqual(
+        "contributor identity: mounted detail byline paints @login after cold-to-hydrated transition",
+        coldByline?.querySelector(".git-commit-author-login")?.textContent ?? null,
+        "@OctoAlice",
+      );
+      internals.teardown();
+
+      // 6. Live `sdk().objects.projection({ name: "github-contributors" })` subscription repaints
+      //    commits automatically on projection updates and cleans up on `teardown()`.
+      const origObjects = sandbox.metabrowser.objects;
+      const projListeners = new Set();
+      let projValue = {
+        state: "absent",
+        attributions_by_git_id: {},
+        attributions_by_oid: {},
+        profiles: {},
+      };
+      let projAcquires = 0;
+      let projReleases = 0;
+      sandbox.metabrowser.objects = {
+        projection(ref) {
+          if (ref?.name !== "github-contributors") {
+            throw new Error(`unexpected projection ${ref?.name}`);
+          }
+          projAcquires += 1;
+          return {
+            ref,
+            get: () => projValue,
+            freshness: () => "current",
+            error: () => null,
+            refresh: async () => projValue,
+            subscribe(fn) {
+              projListeners.add(fn);
+              return () => {
+                projListeners.delete(fn);
+              };
+            },
+            release() {
+              projReleases += 1;
+            },
+          };
+        },
+      };
+      try {
+        const projState = internals.emptyState();
+        projState.headRevision = SHA_UNLINKED;
+        internals.setStateForTests(projState);
+        internals.appendPage([unlinkedCommit, aliceCommit], null, {
+          is_repo: true,
+          page: 0,
+          scope_fingerprint: "gh-proj-fp",
+          graph_checkpoint: {
+            version: 1,
+            prior_swimlanes: [],
+            color_index: 0,
+            head_revision: SHA_UNLINKED,
+            scope_fingerprint: "gh-proj-fp",
+          },
+        });
+        internals.renderPanel();
+        const aliceRowBefore = document
+          .getElementById("tab-git")
+          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+        await internals.loadContributorIdentities();
+        assertEqual("contributor identity: projection acquired once", projAcquires, 1);
+        assertEqual("contributor identity: projection subscriber attached", projListeners.size, 1);
+        projValue = {
+          state: "current",
+          attributions_by_git_id: {
+            "git:aaaaaaaaaaaa": "OctoAlice",
+            "git:999999999999": "EvilHost",
+          },
+          attributions_by_oid: {},
+          profiles: {
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+            },
+            EvilHost: {
+              login: "EvilHost",
+              name: "Evil Host",
+              avatar_url: "https://evil.example/tracker.png",
+            },
+          },
+        };
+        for (const fn of [...projListeners]) {
+          fn();
+        }
+        const aliceRowAfter = document
+          .getElementById("tab-git")
+          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+        assertEqual(
+          "contributor identity: projection update patches row in place without tearing it down",
+          aliceRowAfter === aliceRowBefore,
+          true,
+        );
+        const aliceImgAfter = aliceRowAfter?.querySelector("img.actor-avatar-image") ?? null;
+        assertEqual(
+          "contributor identity: projection update repaints Commits row as icon-only avatar automatically",
+          {
+            ariaLabel:
+              aliceRowAfter
+                ?.querySelector(".git-graph-meta > .actor-identity")
+                ?.getAttribute("aria-label") ?? null,
+            actorName: aliceRowAfter?.querySelector(".actor-name") ?? null,
+            avatarSrc: aliceImgAfter?.getAttribute("src") ?? null,
+            hasAge: Boolean(aliceRowAfter?.querySelector(".git-graph-age")?.textContent),
+          },
+          {
+            ariaLabel: "Alice Octocat",
+            actorName: null,
+            avatarSrc: "https://avatars.githubusercontent.com/u/1?s=40",
+            hasAge: true,
+          },
+        );
+        // A later display-name change with the same avatar URL updates aria-label without
+        // replacing the mounted avatar <img> node.
+        projValue = {
+          ...projValue,
+          profiles: {
+            ...projValue.profiles,
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice M. Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+            },
+          },
+        };
+        for (const fn of [...projListeners]) {
+          fn();
+        }
+        assertEqual(
+          "contributor identity: name-only update preserves avatar img node and updates aria-label",
+          {
+            sameImg: aliceRowAfter?.querySelector("img.actor-avatar-image") === aliceImgAfter,
+            ariaLabel:
+              aliceRowAfter
+                ?.querySelector(".git-graph-meta > .actor-identity")
+                ?.getAttribute("aria-label") ?? null,
+            actorName: aliceRowAfter?.querySelector(".actor-name") ?? null,
+          },
+          {
+            sameImg: true,
+            ariaLabel: "Alice M. Octocat",
+            actorName: null,
+          },
+        );
+        // Arbitrary external avatar hosts are rejected while GitHub avatars render in tooltips.
+        assertEqual(
+          "contributor identity: non-GitHub avatar host is rejected",
+          internals.resolveCommitAuthor(unlinkedCommit).avatarUrl,
+          null,
+        );
+        assertContains(
+          "contributor identity: commit hover tooltip renders cached GitHub avatar",
+          internals.renderCommitTooltip(aliceDetail),
+          'src="https://avatars.githubusercontent.com/u/1?s=40"',
+        );
+        internals.teardown();
+        assertEqual(
+          "contributor identity: teardown unsubscribes projection",
+          projListeners.size,
+          0,
+        );
+        assertEqual("contributor identity: teardown releases projection handle", projReleases, 1);
+      } finally {
+        sandbox.metabrowser.objects = origObjects;
+      }
+    } finally {
+      sandbox.fetch = origFetch;
+      sandbox.METABROWSER_REPOSITORY_CONTEXT = origRepoCtx;
+      internals.teardown();
+    }
+  }
+
+  // ── Tight-space nav row compaction vs full-length summary & hover ──
+  {
+    const SHA_C1 = "1".repeat(40);
+    const SHA_C2 = "2".repeat(40);
+    const SHA_C3 = "3".repeat(40);
+    const refCleanup = {
+      id: "refs/remotes/origin/consolidation/phase1-storage-cleanup",
+      name: "origin/consolidation/phase1-storage-cleanup",
+      kind: "remote",
+      revision: SHA_C1,
+    };
+    const refCache = {
+      id: "refs/remotes/origin/consolidation/phase1-query-cache",
+      name: "origin/consolidation/phase1-query-cache",
+      kind: "remote",
+      revision: SHA_C2,
+    };
+    const refMigrations = {
+      id: "refs/remotes/origin/consolidation/phase2-migrations",
+      name: "origin/consolidation/phase2-migrations",
+      kind: "remote",
+      revision: SHA_C3,
+    };
+    const refMain = {
+      id: "refs/heads/main",
+      name: "main",
+      kind: "branch",
+      revision: SHA_C1,
+      is_head: true,
+    };
+    const commits = [
+      {
+        id: SHA_C1,
+        parent_ids: [SHA_C2],
+        subject: "Clean up phase1 storage",
+        author: { name: "Ada" },
+        committed_at: 1700000300,
+        refs: [refMain, refCleanup],
+      },
+      {
+        id: SHA_C2,
+        parent_ids: [SHA_C3],
+        subject: "Add phase1 query cache",
+        author: { name: "Ada" },
+        committed_at: 1700000200,
+        refs: [refCache],
+      },
+      {
+        id: SHA_C3,
+        parent_ids: [],
+        subject: "Prepare phase2 migrations",
+        author: { name: "Ada" },
+        committed_at: 1700000100,
+        refs: [refMigrations],
+      },
+    ];
+    const nextState = internals.emptyState();
+    nextState.headRevision = SHA_C1;
+    internals.setStateForTests(nextState);
+    internals.appendPage(commits, null, {
+      is_repo: true,
+      page: 0,
+      scope_fingerprint: "compact-ref-fp",
+      graph_checkpoint: {
+        version: 1,
+        prior_swimlanes: [],
+        color_index: 0,
+        head_revision: SHA_C1,
+        scope_fingerprint: "compact-ref-fp",
+      },
+    });
+    const firstMap = internals.compactNavRefLabels();
+    const secondMap = internals.compactNavRefLabels();
+    assertTrue(
+      "compact nav refs: memoized map reused when corpus is unchanged",
+      firstMap !== null && firstMap === secondMap,
+    );
+    const panel = document.getElementById("tab-git") ?? document.createElement("div");
+    if (!panel.id) {
+      panel.id = "tab-git";
+      document.register("tab-git", panel);
+    }
+    internals.renderPanel();
+    const navHtml = panel.innerHTML;
+    // Commits nav rows render compacted <=18-char labels while preserving full names in
+    // data-tip-text and data-ref-menu.
+    for (const ref of [refCleanup, refCache, refMigrations]) {
+      const compacted = firstMap.get(ref.name);
+      assertTrue(
+        `compact nav row: ${ref.name} compacted to <=18 chars`,
+        typeof compacted === "string" &&
+          Array.from(compacted).length <= sandbox.metabrowser.DEFAULT_COMPACT_REF_MAX_CHARS &&
+          compacted.includes("…"),
+      );
+      assertContains(
+        `compact nav row: visible label is compacted for ${ref.name}`,
+        navHtml,
+        `<span class="git-ref-label" aria-hidden="true">${compacted}</span><span class="sr-only">${ref.name}</span>`,
+      );
+      assertContains(
+        `compact nav row: data-tip-text keeps full name for ${ref.name}`,
+        navHtml,
+        `data-tip-text="${ref.name}"`,
+      );
+      assertContains(
+        `compact nav row: data-ref-menu keeps full name for ${ref.name}`,
+        navHtml,
+        `&quot;label&quot;:&quot;${ref.name}&quot;`,
+      );
+    }
+    assertContains(
+      "compact nav row: short ref main stays untouched",
+      navHtml,
+      '<span class="git-ref-label">main</span>',
+    );
+    // Commit summary header and commit hover tooltip MUST keep full untruncated labels.
+    const detail = {
+      is_repo: true,
+      commit: commits[0],
+      body: "",
+      stats: { files_changed: 1, insertions: 2, deletions: 1 },
+    };
+    const fullSummaryHtml = internals.renderCommitSummary(detail);
+    assertContains(
+      "commit summary page: keeps full untruncated ref label",
+      fullSummaryHtml,
+      `<span class="git-ref-label">${refCleanup.name}</span>`,
+    );
+    const hoverTooltipHtml = internals.renderCommitTooltip(detail);
+    assertContains(
+      "commit hover tooltip: keeps full untruncated ref label",
+      hoverTooltipHtml,
+      `<span class="git-ref-label">${refCleanup.name}</span>`,
+    );
+    internals.teardown();
   }
 
   if (failures.length > 0) {

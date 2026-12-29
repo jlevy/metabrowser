@@ -41,9 +41,10 @@ def _write_repository(root: Path) -> None:
     (root / ".node-version").write_text("24.18.0\n", encoding="utf-8")
     (root / "uv.toml").write_text('exclude-newer = "14 days"\n', encoding="utf-8")
     (root / ".github" / "workflows" / "publish.yml").write_text(
-        "on:\n  release:\n    types: [published]\n"
-        "jobs:\n  publish:\n    environment: pypi\n"
-        "    permissions:\n      id-token: write\n"
+        "on:\n  push:\n    tags:\n      - 'v*'\n"
+        "permissions:\n  contents: read\n"
+        "jobs:\n  publish-pypi:\n    environment: pypi\n"
+        "    permissions:\n      id-token: write\n      contents: read\n"
         "    steps:\n      - uses: actions/checkout@"
         + "a" * 40
         + "\n      - uses: docker://example/image@sha256:"
@@ -132,7 +133,7 @@ def test_reports_uv_action_and_publish_errors(tmp_path: Path) -> None:
     assert "docker://example/image:latest" in message
     assert "publish workflow requires uv trusted publishing" in message
     assert "publish workflow must not allow workflow_dispatch" in message
-    assert "trusted publishing must run only for published releases" in message
+    assert "trusted publishing trigger must be push with tags ['v*'] only" in message
     assert "trusted publishing requires id-token: write" in message
     assert "trusted publishing requires an environment" in message
 

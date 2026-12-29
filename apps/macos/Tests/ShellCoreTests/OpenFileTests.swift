@@ -185,7 +185,7 @@ import UniformTypeIdentifiers
         defer { remove(folders) }
         #expect(refusal(OpenFilePlan.resolve(try request("docs"), in: .folder(folders.root)))?.reason == "it is not a file")
         #expect(refusal(OpenFilePlan.resolve(try request("docs/gone.pdf"), in: .folder(folders.root)))?.reason
-            == "it is not in this folder any more")
+            == "it is no longer in this folder")
     }
 
     /// A type the app does not open is refused, and the file is offered to Finder.
@@ -196,7 +196,7 @@ import UniformTypeIdentifiers
             let failure = try #require(refusal(OpenFilePlan.resolve(try request(name), in: .folder(folders.root))))
             #expect(failure.reason == OpenFileTypes.refusal)
             #expect(failure.reveal == folders.root.appending(path: name))
-            #expect(failure.message == "Could not open “\(name)”: \(OpenFileTypes.refusal).")
+            #expect(failure.message == "Could not open “\(name)” because \(OpenFileTypes.refusal).")
         }
     }
 
@@ -388,7 +388,8 @@ import UniformTypeIdentifiers
         }
         #expect(throws: OpenFileFailure(
             name: "untitled.pdf",
-            reason: "no app on this Mac opens it, and Downloads already holds a file of every name it could be saved under"
+            reason: "no app on this Mac opens it, and Downloads already holds too many copies of that name. "
+                + "Move or rename them and try again"
         )) { try OpenFileSaves.save(file, into: downloads, attempts: 2) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: downloads.path).sorted()
             == ["untitled 2.pdf", "untitled.pdf"])
@@ -446,7 +447,7 @@ import UniformTypeIdentifiers
         try pdf.write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: downloads.path)
         #expect(throws: OpenFileFailure(
-            name: "clip.mkv", reason: "no app on this Mac opens it, and it could not be saved to Downloads (Permission denied)"
+            name: "clip.mkv", reason: "no app on this Mac opens it, and a copy could not be saved to Downloads"
         )) { try OpenFileSaves.save(file, into: downloads) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: downloads.path).isEmpty)
     }
@@ -455,7 +456,7 @@ import UniformTypeIdentifiers
     /// to allow it, and nothing more.
     @Test func aPrivacyRefusalSaysWhereToAllowIt() {
         let failure = OpenFileSaves.failure("clip.mkv", EPERM)
-        #expect(failure.message == "Could not open “clip.mkv”: no app on this Mac opens it, and Metabrowser is not "
+        #expect(failure.message == "Could not open “clip.mkv” because no app on this Mac opens it, and Metabrowser is not "
             + "allowed to save to Downloads. Allow it in System Settings > Privacy & Security > Files & Folders.")
         #expect(failure.reveal == nil)
     }

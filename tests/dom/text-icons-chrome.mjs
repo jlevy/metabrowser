@@ -100,61 +100,88 @@ try {
   if (process.argv.includes("--measure")) {
     process.exitCode = 0;
   } else {
-    const close = (a, b) => assert(Math.abs(a - b) < 0.1, `${a} differs from ${b}`);
-    for (const pair of measured.pairs) {
-      close(pair.nav.height, pair.inline.height);
-      close(pair.slot.width, measured.pairs[0].slot.width);
-      assert.equal(pair.navInk, pair.inlineInk);
-      close(pair.inlineCenterFromBaseline, -pair.inlineCapHeight / 2);
-      if (pair.size === "default" && pair.name === "README.md") {
-        assert(pair.inlineInkBottomFromBaseline > 0, "tall document ink crosses the baseline");
-        assert(pair.navInkDeltaToCapCenter < 1, "row glyph sits close to the capital band");
+    const close = (a, b, tol = 0.1) => assert(Math.abs(a - b) <= tol, `${a} differs from ${b}`);
+    let passCount = 0;
+    for (const theme of ["light", "dark"]) {
+      for (const appFont of ["clean", "system"]) {
+        for (const proseFont of ["serif", "sans"]) {
+          await chrome.evaluate(`(() => {
+            document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+            document.documentElement.dataset.appFont = ${JSON.stringify(appFont)};
+            document.documentElement.dataset.proseFont = ${JSON.stringify(proseFont)};
+            return document.fonts.ready.then(() => true);
+          })()`);
+          const m = await chrome.evaluate(read);
+          const ctx = `${theme}/${appFont}/${proseFont}`;
+          assert.equal(m.offset, "", `${ctx}: --text-icon-offset-y must be retired`);
+          assert.equal(m.navLift, "", `${ctx}: --nav-icon-lift must be retired`);
+          for (const mark of m.marks) {
+            assert.equal(mark.translate, "none", `${ctx}: SVG mark carries non-none translate`);
+          }
+          assert(
+            Math.abs(m.standaloneInkErr) <= 0.25,
+            `${ctx}: standalone icon-btn ink err ${m.standaloneInkErr}px exceeds 0.25px`,
+          );
+          assert(
+            Math.abs(m.folderChevron.deltaToCap) <= 0.5,
+            `${ctx}: folder chevron vs capMid ${m.folderChevron.deltaToCap}px exceeds 0.5px`,
+          );
+          for (const pair of m.pairs) {
+            close(pair.nav.height, pair.inline.height);
+            close(pair.slot.width, m.pairs[0].slot.width);
+            assert.equal(pair.navInk, pair.inlineInk);
+            assert(
+              Math.abs(pair.inlineInkDeltaToExCenter) <= 0.5,
+              `${ctx} ${pair.name} (${pair.size}): inline ink vs exMid ${pair.inlineInkDeltaToExCenter}px`,
+            );
+            if (pair.size === "default") {
+              assert(
+                Math.abs(pair.navInkDeltaToCapCenter) <= 0.5,
+                `${ctx} ${pair.name}: nav ink vs capMid ${pair.navInkDeltaToCapCenter}px`,
+              );
+              assert(
+                Math.abs(pair.navInkDeltaToRowMid - m.folderChevron.deltaToRowMid) <= 0.35,
+                `${ctx} ${pair.name}: nav icon vs folder chevron step ${Math.abs(pair.navInkDeltaToRowMid - m.folderChevron.deltaToRowMid).toFixed(2)}px`,
+              );
+              if (pair.name === "README.md") {
+                assert(
+                  pair.inlineInkBottomFromBaseline > 0,
+                  `${ctx}: tall document ink crosses baseline`,
+                );
+              }
+            }
+            assert(pair.iconGap > 0, `${ctx}: inline has a thin-space padding gap`);
+            assert.equal(
+              pair.afterContent,
+              "none",
+              `${ctx}: inline uses padding, not generated glyph`,
+            );
+            assert(
+              Math.abs(pair.inlineSlot.width - pair.inline.width - pair.iconGap) < 0.1,
+              `${ctx}: inline has only its natural glyph and thin-space padding gap`,
+            );
+          }
+          for (const row of m.outsideRows) {
+            assert(
+              Math.abs(row.delta) <= 0.5,
+              `${ctx} ${row.name}: svgInkMid vs capMid ${row.delta}px exceeds 0.5px`,
+            );
+          }
+          close(m.wide.width, 2 * m.wide.height);
+          assert(
+            m.wideSlot.width > m.wide.width,
+            `${ctx}: the inline gap follows the intrinsic width`,
+          );
+          assert(
+            Math.abs(m.githubInkHeight - m.issueInkHeight) <= 1.5,
+            `${ctx}: github ink height ${m.githubInkHeight}px differs from issue ${m.issueInkHeight}px`,
+          );
+          passCount += 1;
+        }
       }
-      assert(
-        Math.abs(pair.inlineSlot.width - pair.inline.width - pair.thinSpace) < 0.1,
-        "inline has only its natural glyph and thin space",
-      );
-    }
-    close(measured.wide.width, 2 * measured.wide.height);
-    assert(
-      measured.wideSlot.width > measured.wide.width,
-      "the inline gap follows the intrinsic width",
-    );
-    assert(Number.parseFloat(measured.offset) < 0, "text-adjacent icons have an optical lift");
-    await chrome.evaluate(
-      `document.documentElement.style.setProperty('--text-icon-offset-y','0px')`,
-    );
-    const neutral = await chrome.evaluate(read);
-    measured.marks.forEach((mark, i) => {
-      const without = neutral.marks[i];
-      assert.deepEqual(
-        mark.slot,
-        without.slot,
-        "optical adjustment keeps slots and hit targets fixed",
-      );
-      assert.equal(mark.ink, without.ink);
-      close(
-        mark.box.y - without.box.y,
-        mark.usesCenteredLift ? Number.parseFloat(measured.offset) : 0,
-      );
-    });
-    assert.deepEqual(measured.text, neutral.text, "the optical adjustment does not reflow text");
-    await chrome.evaluate(`document.documentElement.style.setProperty('--nav-icon-lift','0px')`);
-    const withoutSidebarLift = await chrome.evaluate(read);
-    neutral.pairs.forEach((pair, i) => {
-      const flat = withoutSidebarLift.pairs[i];
-      assert(pair.nav.y < flat.nav.y, "a Files row lifts only its drawing");
-      assert.deepEqual(pair.slot, flat.slot);
-      assert.deepEqual(pair.inline, flat.inline);
-    });
-    await chrome.evaluate(`document.documentElement.dataset.proseFont = 'sans'`);
-    await chrome.evaluate("document.fonts.ready.then(() => true)");
-    const sans = await chrome.evaluate(read);
-    for (const pair of sans.pairs) {
-      close(pair.inlineCenterFromBaseline, -pair.inlineCapHeight / 2);
     }
     console.log(
-      `text icons in Chrome: ${measured.pairs.length} file pairs and ${measured.marks.length} glyphs checked`,
+      `text icons in Chrome: ${measured.pairs.length} file pairs and ${measured.marks.length} glyphs checked across ${passCount} passes`,
     );
   }
 } finally {

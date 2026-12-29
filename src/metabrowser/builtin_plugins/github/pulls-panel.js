@@ -42,18 +42,27 @@
 // from GitHub reaches a class, a style, or markup. The only markup parsed is the shell's own
 // chip group and icons.
 
-import { createComparisonWarmer, diffComparisonLoader } from "./comparison-prefetch.js";
+import {
+  createComparisonWarmer,
+  diffComparisonLoader,
+  pullSizeLoader,
+} from "./comparison-prefetch.js";
 import {
   rateLimitText,
   refreshFailureText,
+  refreshOutcomePolicy,
   refreshRefusedText,
+  savedDataCopy,
   setupHelp,
+  shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
+import { renderListNavTotalLine } from "./github-list-chrome.js";
 import {
   browserRequests,
   VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
   createOperationalRequests,
+  routeStatus,
 } from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
@@ -90,11 +99,18 @@ import { displayState, noteListed, PULL_STATES } from "./pull-state.js";
 import { createPullsWindow } from "./pulls-window.js";
 import {
   createRowLines,
+  documentRowLines,
   PULL_FILES_SUMMARY_ROUTE,
   rowLineHint,
   rowLineInput,
+  rowLineKey,
 } from "./row-lines.js";
-import { createRowReadiness, PULL_STATUSES_ROUTE } from "./row-readiness.js";
+import {
+  createRowReadiness,
+  documentReadiness,
+  PULL_STATUSES_ROUTE,
+  readinessKey,
+} from "./row-readiness.js";
 import { createStackFileList } from "./stack-files.js";
 import { createStackLines, STACK_CHANGE_ROUTE, stackLineInput } from "./stack-lines.js";
 import { PULLS_RUN, stackMemberRow } from "./stack-member-row.js";
@@ -253,8 +269,21 @@ const FAILURES = Object.freeze({
   not_found_or_private: "GitHub could not find this repository or grant access to it.",
 });
 const REFRESH_FAILED = "Could not refresh the list.";
-const WATCH_PAUSED = new Set(["gh_missing", "gh_too_old", "not_logged_in", "not_found_or_private"]);
+/** What a failure adds while rows stay on screen under it. */
+export const LAST_LOADED = " Showing the pull requests last loaded.";
 const WATCH_SETUP_RETRY_MS = 120_000;
+/**
+ * Ambient connectivity and rate-limit outcomes: when cached pull requests are already
+ * displayed, these are suppressed from the inline operational banner and surfaced via
+ * `mb.objects.registerHealthProvider("github-pulls", ...)`.
+ */
+export const AMBIENT_PULLS_OUTCOMES = new Set([
+  "offline",
+  "network_error",
+  "rate_limited",
+  "github_unavailable",
+  "timeout",
+]);
 
 const NO_GITHUB = "This server serves no GitHub repository.";
 // A checkout's tab is drawn for an `origin` on github.com that the plugin's grammar may still
@@ -284,11 +313,14 @@ const CHECKOUT_NOT_LISTED =
  *   total: number | null,
  *   repository_total: number | null,
  *   filter_totals: PullFilterTotals | null,
+ *   facets?: import("./github-list-chrome.js").ListFacets | null,
  *   catalog_fetched: number,
  *   generation: string | null,
  *   count_at: string | null,
  *   limit: number,
  *   next_after: number | null,
+ *   matched?: number | null,
+ *   unknown?: string[],
  *   position?: number | null,
  *   rows: Record<string, any>[],
  * }} PullsEnvelope
@@ -324,12 +356,16 @@ const CHECKOUT_NOT_LISTED =
  *   countSummary: {total: MetabrowserCountParts, scope: MetabrowserCountParts | null} | null,
  *   catalogReady: boolean,
  *   connection: {state: "working" | "connected" | "paused" | "unavailable", text: string,
- *     canRefresh: boolean, retrying?: true, refreshing?: true, help?: "install" | "update"} | null,
+ *     summary?: string, outcome?: string | null,
+ *     canRefresh: boolean, retrying?: true, refreshing?: true, help: "install" | "update" | null,
+ *     action?: RefreshOutcomePolicy["action"], failureAt: string | null} | null,
  *   operation: MetabrowserOperationalStatus | null,
  *   advisory: string | null,
  *   refreshingRows?: number[],
  *   empty: string | null,
  *   progress: { count: string | null } | null,
+ *   canLoadMore: boolean,
+ *   loadingMore: boolean,
  *   github: string | null,
  *   live: string,
  *   stacks: StackGrouping,
@@ -374,20 +410,25 @@ export function repositoryName(source) {
  */
 export function describeRow(row) {
   const state = displayState(row);
-  const author = text(row.author) || "ghost";
+  const actor = row.actor && typeof row.actor === "object" ? row.actor : null;
+  const author = text(actor?.login ?? actor?.name) || "ghost";
+  const headSha =
+    row.head && typeof row.head === "object" && typeof row.head.sha === "string"
+      ? row.head.sha
+      : null;
   return {
     number: row.number,
-    href: `/pull/${row.number}`,
+    href: typeof row.href === "string" ? row.href : `/pull/${row.number}`,
     state,
     stateLabel: PULL_STATES[state].label,
     title: text(row.title),
     author,
-    avatar: avatarUrl(row.author_avatar_url),
+    avatar: avatarUrl(actor?.avatar_url),
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
     meta: `${author} · #${row.number}`,
     // The head commit the catalog reported, which the row's change line (row-lines.js) and
     // its stack's (stack-lines.js) are read again for when it moves; it is not shown.
-    head: typeof row.head_oid === "string" ? row.head_oid : null,
+    head: headSha,
   };
 }
 
@@ -404,12 +445,15 @@ function pullsCount(count, formatCount) {
 /**
  * What a list's last refresh failure says to a reader. Paging checks the settled
  * state, while the operational status can keep showing it during a recovery attempt.
+ * A rate limit names when it lifts on *nowMs*'s clock.
  * @param {PullsEnvelope} envelope
- * @param {(iso: string) => string} formatTime
- * @param {{includeWhileRefreshing?: boolean}} [options]
- * @returns {{text: string, help?: "install" | "update"} | null}
+ * @param {{includeWhileRefreshing?: boolean, nowMs?: number}} [options]
+ * @returns {{text: string, help: "install" | "update" | null, action: RefreshOutcomePolicy["action"], outcome: string, at: string | null} | null}
  */
-export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = false } = {}) {
+export function refreshFailure(
+  envelope,
+  { includeWhileRefreshing = false, nowMs = Date.now() } = {},
+) {
   const last = envelope.last_refresh;
   if (
     last === null ||
@@ -420,12 +464,17 @@ export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = 
   }
   if (last.outcome === "rate_limited") {
     return {
-      text: rateLimitText(last.reset_at === null ? null : formatTime(last.reset_at)),
+      text: rateLimitText(last.reset_at ?? null, nowMs),
+      help: null,
+      action: refreshOutcomePolicy(last.outcome)?.action ?? "retry",
+      outcome: last.outcome,
+      at: last.at ?? null,
     };
   }
   const text = refreshFailureText(last.outcome, FAILURES, REFRESH_FAILED);
-  const help = setupHelp(last.outcome);
-  return { text, ...(help === undefined ? {} : { help }) };
+  const help = setupHelp(last.outcome) ?? null;
+  const action = refreshOutcomePolicy(last.outcome)?.action ?? "none";
+  return { text, help, action, outcome: last.outcome, at: last.at ?? null };
 }
 
 /** @param {PullsEnvelope | null} envelope @param {number} nowMs */
@@ -443,12 +492,23 @@ function rateHoldMs(envelope, nowMs) {
 
 /** @param {PullsEnvelope | null} envelope */
 function watchPaused(envelope) {
-  return WATCH_PAUSED.has(envelope?.last_refresh?.outcome ?? "");
+  return shouldPauseRefreshWatch(envelope?.last_refresh?.outcome ?? "");
+}
+
+/**
+ * Whether the list's last refresh failed or waits out a limit, whichever place says so: the
+ * operational status, or Cloud Status alone (`describeOperationalStatus`).
+ *
+ * @param {PullsModel["connection"]} connection
+ */
+export function isFailing(connection) {
+  return connection?.state === "paused" || connection?.state === "unavailable";
 }
 
 /**
  * Typed operational state for the shared navigation surface. Content advisories never
- * enter it, and a healthy refresh clears it without clearing the list.
+ * enter it, ambient connectivity/rate-limit issues over cached rows belong to Cloud Status
+ * (`describePullsHealth`), and a healthy refresh clears it without clearing the list.
  * @param {PullsModel["connection"]} connection
  * @param {boolean} holding
  * @returns {MetabrowserOperationalStatus | null}
@@ -463,8 +523,14 @@ export function describeOperationalStatus(connection, holding) {
   ) {
     return null;
   }
+  // Tier 1: when cached pull requests are already visible, ambient connectivity or
+  // rate-limit degradation surfaces in Cloud Status instead of an inline error banner.
+  if (holding && AMBIENT_PULLS_OUTCOMES.has(connection.outcome ?? "")) {
+    return null;
+  }
   const busy = connection.retrying === true || connection.refreshing === true;
   const help = connection.help;
+  const reset = connection.action === "reset_data";
   return {
     state: holding
       ? "degraded"
@@ -473,21 +539,91 @@ export function describeOperationalStatus(connection, holding) {
         : "failed",
     text: connection.text,
     busy,
-    ...(connection.retrying ? { retrying: true } : {}),
+    retrying: connection.retrying === true,
     action:
-      help !== undefined
+      help === "install" || help === "update"
         ? {
+            kind: "link",
             label: help === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
             href: "https://cli.github.com/",
-            disabled: false,
           }
-        : connection.canRefresh || busy
+        : reset
           ? {
-              label: "Retry",
+              kind: "activate",
+              label: savedDataCopy().label,
               disabled: !connection.canRefresh,
             }
-          : null,
+          : connection.canRefresh || busy
+            ? {
+                kind: "activate",
+                label: "Retry",
+                disabled: !connection.canRefresh,
+              }
+            : null,
+    details: null,
   };
+}
+
+/**
+ * Project a Pulls list model into a Cloud Status subsystem snapshot for
+ * `mb.objects.registerHealthProvider("github-pulls", ...)`. Pure.
+ *
+ * @param {PullsModel | null} model
+ * @param {PullsEnvelope | null} [envelope]
+ */
+export function describePullsHealth(model, envelope = null) {
+  if (model === null) {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.empty === NO_GITHUB || model.empty === CHECKOUT_NOT_LISTED) {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const conn = model.connection;
+  const lastOkAt = envelope?.fetched_at ?? null;
+  const resetAt = envelope?.last_refresh?.reset_at ?? null;
+  const refreshing =
+    conn?.refreshing === true || conn?.retrying === true || conn?.state === "working";
+  if (conn === null || conn.state === "connected" || conn.state === "working") {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  const outcome = conn.outcome ?? null;
+  const level =
+    outcome === "offline" || outcome === "network_error" || outcome === "timeout"
+      ? "offline"
+      : "degraded";
+  return Object.freeze({
+    id: "github-pulls",
+    level: /** @type {"online" | "degraded" | "offline"} */ (level),
+    summary: conn.summary ?? conn.text,
+    last_ok_at: lastOkAt,
+    refreshing,
+    reset_at: resetAt,
+    dependsOnRemote: true,
+  });
 }
 
 /**
@@ -512,9 +648,9 @@ export function describeOperationalStatus(connection, holding) {
  *   rowsVersion: number,
  *   filterTotals?: PullFilterTotals | null,
  *   nowMs: number,
- *   formatTime: (iso: string) => string,
  *   formatCount: (count: number) => string,
  *   more: boolean,
+ *   displayLimit?: number,
  *   error: string | null,
  *   checkout?: boolean,
  *   online?: boolean,
@@ -544,6 +680,8 @@ export function describePulls(envelope, page) {
     advisory: envelope?.truncated ? "Some pull requests are not listed." : null,
     empty: null,
     progress: null,
+    canLoadMore: false,
+    loadingMore: Boolean(page.more),
     github: null,
     live: "",
     stacks: page.stacks ?? NO_GROUPING,
@@ -581,13 +719,17 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: online ? (working ? "working" : "unavailable") : "paused",
       text: online ? (working ? FETCHING : (page.error ?? "")) : "Offline.",
+      summary: online ? (working ? "" : (page.error ?? "")) : "Offline.",
+      outcome: online ? null : "offline",
       canRefresh: online && !working,
+      help: null,
+      failureAt: null,
     };
     model.live = model.connection.text;
     model.operation = describeOperationalStatus(model.connection, false);
     return model;
   }
-  const failure = refreshFailure(envelope, page.formatTime, { includeWhileRefreshing: true });
+  const failure = refreshFailure(envelope, { includeWhileRefreshing: true, nowMs: page.nowMs });
   const holding =
     envelope.fetched > 0 ||
     page.rows.length > 0 ||
@@ -602,42 +744,74 @@ export function describePulls(envelope, page) {
   if (known && (envelope.total === 0 || (envelope.fetched === 0 && envelope.complete))) {
     model.empty = page.filter === "all" ? "No pull requests." : `No ${page.filter} pull requests.`;
   }
-  const cached = holding ? " Showing the pull requests last loaded." : "";
+  const cached = holding ? LAST_LOADED : "";
   const heldByRate = rateHoldMs(envelope, page.nowMs) > 0;
   const asking = page.requesting === true || envelope.refreshing;
   const working = asking || envelope.state === "pending" || envelope.state === "absent";
   if (!online) {
-    model.connection = { state: "paused", text: `Offline.${cached}`, canRefresh: false };
+    model.connection = {
+      state: "paused",
+      text: `Offline.${cached}`,
+      summary: "Offline.",
+      outcome: "offline",
+      canRefresh: false,
+      help: null,
+      failureAt: null,
+    };
   } else if (page.error !== null) {
     model.connection = {
       state: "unavailable",
       text: page.error + cached,
+      summary: page.error,
+      outcome: null,
       canRefresh: !heldByRate && !asking,
+      help: null,
+      failureAt: failure?.action === "reset_data" ? failure.at : null,
+      ...(failure?.action === "reset_data" ? { action: failure.action } : {}),
       ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
   } else if (failure !== null) {
     model.connection = {
-      ...failure,
       state: "paused",
       text: failure.text + cached,
+      summary: failure.text,
+      outcome: failure.outcome,
       canRefresh: !heldByRate && !asking,
+      help: failure.help,
+      action: failure.action,
+      failureAt: failure.at,
       ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
   } else if ((working || page.more) && !holding) {
-    model.connection = { state: "working", text: FETCHING, canRefresh: false };
+    model.connection = {
+      state: "working",
+      text: FETCHING,
+      summary: "",
+      outcome: null,
+      canRefresh: false,
+      help: null,
+      failureAt: null,
+    };
   } else {
     model.connection = {
       state: "connected",
       text: "",
+      summary: "",
+      outcome: null,
       canRefresh: !working,
+      help: null,
+      failureAt: null,
       ...(working ? { refreshing: true } : {}),
     };
   }
   if (page.refreshingRows !== undefined && page.refreshingRows.length > 0) {
     model.refreshingRows = page.refreshingRows;
   }
-  model.live = model.connection.state === "connected" ? model.listName : model.connection.text;
   model.operation = describeOperationalStatus(model.connection, holding);
+  model.live =
+    model.connection.state === "connected" || (holding && model.operation === null)
+      ? model.listName
+      : model.connection.text;
   const belowTotal = envelope.total === null || page.rows.length < envelope.total;
   const providerMayHaveMore =
     !envelope.complete &&
@@ -662,6 +836,22 @@ export function describePulls(envelope, page) {
           : null,
     };
   }
+  // Mirror `extendDisplay`'s exact admission bound so "Load more" is shown iff clicking it
+  // extends past `displayLimit` (A5).
+  const displayLimit = page.displayLimit ?? DISPLAY_ROWS;
+  const loadFailure = envelope.refreshing ? null : failure;
+  const cacheOnly =
+    envelope.complete || !online || watchPaused(envelope) || heldByRate || loadFailure !== null;
+  const nextLimit = Math.min(
+    displayLimit + WINDOW_ROWS,
+    envelope.total ?? Number.POSITIVE_INFINITY,
+    cacheOnly ? envelope.fetched : Number.POSITIVE_INFINITY,
+  );
+  model.canLoadMore =
+    page.error === null &&
+    !page.more &&
+    page.rows.length >= displayLimit &&
+    nextLimit > page.rows.length;
   return model;
 }
 
@@ -669,7 +859,7 @@ export function describePulls(envelope, page) {
  * @param {unknown} value
  * @returns {value is PullsEnvelope}
  */
-function isEnvelope(value) {
+export function isEnvelope(value) {
   if (value === null || typeof value !== "object") {
     return false;
   }
@@ -737,7 +927,7 @@ export function markedRow(marked, previous, next) {
  *
  * @param {PullsResponse} response
  */
-function pinChanged(response) {
+export function pinChanged(response) {
   const body = /** @type {Record<string, unknown> | null} */ (
     response.body !== null && typeof response.body === "object" ? response.body : null
   );
@@ -751,6 +941,8 @@ function pinChanged(response) {
  * A row's record as one read answered it, and when that answer landed, by `now()`.
  * @typedef {{etag: string | null, body: unknown, verified: string | null, at: number}} RecordAnswer
  * @typedef {{
+ *   objects?: MetabrowserObjectsApi | null,
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "reset" | "subscribe">,
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
@@ -762,14 +954,12 @@ function pinChanged(response) {
  *   now(): number,
  *   isVisible(): boolean,
  *   isOnline?(): boolean,
- *   formatTime(iso: string): string,
  *   formatCount(count: number): string,
  *   render(model: PullsModel, identity: import("./pull-stacks.js").StackIdentity | null, arrivals: number[]): void,
  *   markCurrent(previous: number | null, next: number | null): void,
  *   markAnchor(previous: number | null, next: number | null, focus: boolean): void,
  *   reveal(number: number): void,
  *   openStack?(number: number, replace: boolean): void,
- *   landing?(): boolean,
  *   markOutside?(text: string | null): void,
  *   focusPlace?(): "list" | "body" | "elsewhere",
  *   open(route: {
@@ -848,6 +1038,31 @@ function contentOf(envelope) {
 }
 
 /**
+ * What an answer to a filter depends on, as a list's *envelope* tells it: the rows saved,
+ * by their content (`contentOf`), their number in this list and in all, and when GitHub was
+ * last read for them, whether any are still to come, and whether they hold every field a
+ * filter reads, which only its *facets* say (`null`, catalog_query.py). Two reads of a
+ * filter between which this stayed the same answer the same, so a filtered window is read
+ * again when it moves (filtered-pulls.js). `generation` alone does not say it: older pages
+ * append rows without moving it.
+ *
+ * @param {PullsEnvelope} envelope
+ * @param {import("./github-list-chrome.js").ListFacets | null} facets
+ */
+export function catalogKey(envelope, facets) {
+  return JSON.stringify([
+    contentOf(envelope),
+    envelope.fetched,
+    envelope.total,
+    envelope.catalog_fetched,
+    envelope.fetched_at,
+    envelope.complete,
+    facets?.assignees === null,
+    facets?.milestones === null,
+  ]);
+}
+
+/**
  * The filters, windows, polling, and selection of one panel.
  *
  * Its rows are grouped by stack (`groupByStack` in pull-stacks.js) once the stacks are known
@@ -868,8 +1083,70 @@ function contentOf(envelope) {
  * @param {{filter?: string, current?: number | null, checkout?: boolean}} [options]
  */
 export function createPullsController(deps, options = {}) {
+  const objects = deps.objects ?? null;
   const requests = deps.requests ?? browserRequests;
   const checkout = options.checkout === true;
+  /** Canonical pull-request object summaries keyed by PR number.
+   * @type {Map<number, Record<string, any>>} */
+  const objectsByNumber = new Map();
+  /** Subscribers notified whenever the controller renders a new model or arrivals.
+   * @type {Set<() => void>} */
+  const listeners = new Set();
+  /** Extra mounted surfaces (such as `/pulls`) keeping polling live while the Pulls tab is hidden. */
+  let extraHolders = 0;
+
+  /**
+   * Store canonical `pull-request` object summaries in memory and in `mb.objects`, seeding
+   * any already-cached `changes` or `readiness` facets for the same repository source and
+   * scoping feed names per filter so independent per-filter generations never collide.
+   *
+   * @param {readonly Record<string, any>[]} rawRows
+   * @param {string} feedName
+   * @param {string | null} generation
+   * @param {string | null} source
+   */
+  function ingestObjects(rawRows, feedName, generation, source) {
+    /** @type {number[]} */
+    const numbers = [];
+    for (const raw of rawRows) {
+      if (raw && typeof raw === "object" && typeof raw.number === "number") {
+        objectsByNumber.set(raw.number, raw);
+        numbers.push(raw.number);
+        if (objects && raw.type === "pull-request" && typeof raw.id === "string") {
+          try {
+            objects.put(/** @type {MetabrowserObjectRecord} */ (raw), {
+              feed: feedName,
+              ...(generation !== null ? { generation } : {}),
+            });
+          } catch {
+            // Leave store untouched on unexpected malformed rows.
+          }
+        }
+      }
+    }
+    if (objects && numbers.length > 0) {
+      publishPullFacets(objects, source, numbers, (number) => objectsByNumber.get(number) ?? null);
+    }
+  }
+
+  /** Evict stale PR numbers from `objectsByNumber` once no held list or stack extra cites them. */
+  function pruneObjectsByNumber() {
+    if (objectsByNumber.size === 0) {
+      return;
+    }
+    for (const number of objectsByNumber.keys()) {
+      let referenced = false;
+      for (const entry of lists.values()) {
+        if (entry.keys.has(number)) {
+          referenced = true;
+          break;
+        }
+      }
+      if (!referenced && !grouped?.extra.has(number)) {
+        objectsByNumber.delete(number);
+      }
+    }
+  }
   /** @type {Map<string, HeldList>} */
   const lists = new Map(LISTS.map((name) => [name, emptyList()]));
   let filter = LISTS.includes(options.filter ?? "")
@@ -966,6 +1243,9 @@ export function createPullsController(deps, options = {}) {
   const refreshReads = new Set();
   /** @type {string | null} */
   let painted = null;
+  /** The catalog subscribers last heard of (`catalogHeld`). */
+  /** @type {string | null | undefined} */
+  let told;
 
   /** The opening a key held down is waiting for, and the row it is for. */
   /** @type {unknown} */
@@ -1008,6 +1288,8 @@ export function createPullsController(deps, options = {}) {
   let primeHeldCores = false;
   let warming = false;
   let warmPaused = false;
+  /** Wall-clock deadline while a source-wide outage or rate hold pauses viewport core sends. */
+  let warmHoldUntil = 0;
   /** Last settled catalog row, retained across browser suspension. @type {number | null} */
   let warmAfter = null;
   /** @type {string | null} */
@@ -1028,6 +1310,8 @@ export function createPullsController(deps, options = {}) {
   // Counts describe the repository, so switching filters keeps the last accepted tallies.
   /** @type {PullFilterTotals | null} */
   let filterTotals = null;
+  /** @type {import("./github-list-chrome.js").ListFacets | null} */
+  let lastFacets = null;
   // Background prefetch (`PREFETCH_ROUTE`): the scan it last asked after, by the list's
   // `fetched_at`, and whether a request is on its way. An ask made meanwhile waits as the
   // one pending ask, sent when that request answers and built from the panel as it is then,
@@ -1042,6 +1326,7 @@ export function createPullsController(deps, options = {}) {
   // The lane's report is followed while it works, for the lists it makes and its holds.
   /** @type {unknown} */
   let prefetchTimer = null;
+  let prefetchWatching = false;
   /** The lane's files outcomes already passed on, to the stack lines and the rows' change
    * lines, by number and time. @type {Set<string>} */
   const listedSeen = new Set();
@@ -1132,6 +1417,7 @@ export function createPullsController(deps, options = {}) {
     if (partial && through) {
       for (const row of stackLeaders(stackIndex, identity, filter, through, listUpdatedAt)) {
         if (!list.keys.has(row.number)) {
+          ingestObjects([row], "pulls-stacks", null, identity?.source ?? null);
           extra.set(row.number, describeRow(row));
         }
       }
@@ -1191,18 +1477,20 @@ export function createPullsController(deps, options = {}) {
 
   const visible = () => !parked && deps.isVisible();
   const online = () => deps.isOnline?.() !== false;
+  const active = () => shown || extraHolders > 0;
 
   function live() {
-    return shown && !disposed && visible();
+    return active() && !disposed && visible();
   }
 
   function wake() {
     if (live() || ((warming || warmIdentity !== null) && visible() && !disposed)) {
-      readAhead = readAhead || (!shown && warming);
+      readAhead = readAhead || (!active() && warming);
       warmPaused = false;
+      warmHoldUntil = 0;
       probeOnWake = true;
       render();
-      void poll(!shown);
+      void poll(!active());
     }
   }
 
@@ -1249,7 +1537,12 @@ export function createPullsController(deps, options = {}) {
   function pauseCoreQueue(failure) {
     warmPaused = true;
     cancelWarmTimer();
-    if (!coreLive() || WATCH_PAUSED.has(failure?.outcome ?? "")) {
+    if (shouldPauseRefreshWatch(failure?.outcome ?? "")) {
+      warmHoldUntil = Number.POSITIVE_INFINITY;
+      return;
+    }
+    if (!coreLive()) {
+      warmHoldUntil = failure != null ? Number.POSITIVE_INFINITY : 0;
       return;
     }
     const reset = typeof failure?.reset_at === "string" ? Date.parse(failure.reset_at) : NaN;
@@ -1261,9 +1554,11 @@ export function createPullsController(deps, options = {}) {
         ? Math.max(CORE_BUSY_RETRY_MS, reset - deps.now())
         : warmRetryDelay;
     warmRetryDelay = Math.min(warmRetryDelay * 2, SLOW_POLL_MS);
+    warmHoldUntil = failure != null ? deps.now() + delay : 0;
     warmTimer = deps.schedule(() => {
       warmTimer = null;
       warmPaused = false;
+      warmHoldUntil = 0;
       // Refresh the held generation before retrying revoked or failed demand.
       // This reads local metadata; askIfDue retains provider freshness admission.
       readAhead = readAhead || (!shown && warming);
@@ -1281,6 +1576,7 @@ export function createPullsController(deps, options = {}) {
     passedOverUntil = null;
     warming = true;
     warmPaused = false;
+    warmHoldUntil = 0;
     visibleCoreKey = "";
     visibleCores = [];
     visibleCoreAt = 0;
@@ -1372,7 +1668,7 @@ export function createPullsController(deps, options = {}) {
       warmGeneration = envelope.generation;
       if (
         envelope.reason === "not_github" ||
-        refreshFailure(envelope, deps.formatTime) !== null ||
+        refreshFailure(envelope) !== null ||
         rateHoldMs(envelope, deps.now()) > 0
       ) {
         pauseCoreQueue(envelope.last_refresh);
@@ -1769,7 +2065,20 @@ export function createPullsController(deps, options = {}) {
     visibleCoreKey = key;
     visibleCores = rows;
     visibleCoreAt = 0;
+    // Respect active rate-limit and GitHub outage holds so scrolling does not trigger
+    // `pull-cores-prepare` storms; the updated viewport runs once the hold lifts.
+    const sourceHeld =
+      (warmPaused && deps.now() < warmHoldUntil) ||
+      rateHoldMs(list.envelope, deps.now()) > 0 ||
+      shouldPauseRefreshWatch(list.envelope?.last_refresh?.outcome ?? "");
+    if (sourceHeld) {
+      if (rows.length === 0) {
+        clearCoreWindow();
+      }
+      return;
+    }
     warmPaused = false;
+    warmHoldUntil = 0;
     if (rows.length === 0) {
       clearCoreWindow();
       queueCores();
@@ -1788,9 +2097,9 @@ export function createPullsController(deps, options = {}) {
       rowsVersion: list.version,
       filterTotals,
       nowMs: deps.now(),
-      formatTime: deps.formatTime,
       formatCount: deps.formatCount,
       more: list.more,
+      displayLimit: list.displayLimit,
       error: list.error,
       checkout,
       online: online(),
@@ -1799,8 +2108,21 @@ export function createPullsController(deps, options = {}) {
     });
   }
 
+  /**
+   * The shown list's `catalogKey`: undefined before its first answer, and null while the
+   * server does not give one. The facets are the last read's, since an ask's answer has none.
+   */
+  function catalogHeld() {
+    const { envelope, error } = held();
+    if (error !== null) {
+      return null;
+    }
+    return envelope === null ? undefined : catalogKey(envelope, lastFacets);
+  }
+
   // Compared without its rows, which their version stands for: an unchanged list costs a
-  // string of its envelope, and not of its thousand rows.
+  // string of its envelope, and not of its thousand rows. Subscribers also hear of a catalog
+  // that moved with nothing to paint here, as older pages arrive past the rows held.
   /** @param {number[]} [arrivals] One paint only, never stored in a held list. */
   function render(arrivals = []) {
     if (disposed) {
@@ -1815,23 +2137,30 @@ export function createPullsController(deps, options = {}) {
       identity,
       held().content,
     ]);
-    if (key !== painted || arrivals.length > 0) {
+    const repaint = key !== painted || arrivals.length > 0;
+    if (repaint) {
       painted = key;
       deps.render(next, identity, arrivals);
     } else {
       deps.retellAges?.();
     }
+    const catalog = catalogHeld();
+    if (repaint || catalog !== told) {
+      told = catalog;
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch (error) {
+          console.error("pulls controller subscriber error", error);
+        }
+      }
+    }
     noteOutside();
-    landOnTop();
     if (!shown) {
-      // The landing may be another row now.
+      // Keep the top pull request warmed for fast opening from `/pulls` or the sidebar.
       warmAhead();
     }
   }
-
-  /** The pull request a landing is opening (`landOnTop`), until the landing ends. */
-  /** @type {number | null} */
-  let landingTo = null;
 
   /** The first pull request row the list draws, under its filter and grouping, or null. */
   function topPull() {
@@ -1839,27 +2168,6 @@ export function createPullsController(deps, options = {}) {
       return null;
     }
     return grouping().keys.find((key) => key > 0) ?? null;
-  }
-
-  /**
-   * A switch to the tab made before the list held a pull request landed on the list
-   * (main-tabs.js, `openMainTab`), marked as a landing; the first paint with a pull request
-   * in it lands on that one, replacing the list's entry, as Commits replaces its landing
-   * with the newest commit. Replacing ends the landing, and so does any open of the reader's.
-   */
-  function landOnTop() {
-    if (deps.landing?.() !== true) {
-      landingTo = null;
-      return;
-    }
-    const top = topPull();
-    // A paint before the open replaces the address asks for the same landing again.
-    if (top === null || top === landingTo) {
-      return;
-    }
-    landingTo = top;
-    // Opened as a row is, so the page joins the record read the list already has.
-    void openRow(top, 0, true);
   }
 
   function clearTimer() {
@@ -1950,11 +2258,14 @@ export function createPullsController(deps, options = {}) {
    * @param {HeldList} list
    * @param {Record<string, any>[]} rows
    * @param {string | null} source
+   * @param {string} name
+   * @param {string | null} generation
    */
-  function holdRows(list, rows, source) {
+  function holdRows(list, rows, source, name, generation) {
+    ingestObjects(rows, `pulls-list:${name}`, generation, source);
     const next = rows.map((row) => describeRow(row));
     if (source !== null) {
-      noteListed(source, filter, next);
+      noteListed(source, name, next);
     }
     const same =
       next.length === list.rows.length &&
@@ -1962,9 +2273,13 @@ export function createPullsController(deps, options = {}) {
     if (same) {
       return;
     }
+    const hadRows = list.rows.length > 0;
     list.rows = next;
     list.keys = new Map(next.map((row, index) => [row.number, index]));
     list.version += 1;
+    if (hadRows) {
+      pruneObjectsByNumber();
+    }
   }
 
   /**
@@ -2001,6 +2316,9 @@ export function createPullsController(deps, options = {}) {
     list.error = null;
     shownRequest = request;
     filterTotals = envelope.filter_totals ?? null;
+    if (envelope.facets && typeof envelope.facets === "object") {
+      lastFacets = /** @type {import("./github-list-chrome.js").ListFacets} */ (envelope.facets);
+    }
   }
 
   /**
@@ -2464,7 +2782,7 @@ export function createPullsController(deps, options = {}) {
       return false;
     }
     const previousIdentity = list.envelope === null ? null : coreCatalogIdentity(list.envelope);
-    holdRows(list, rows, top.source);
+    holdRows(list, rows, top.source, name, top.generation ?? null);
     list.nextAfter = after;
     list.content = content;
     peeked.clear();
@@ -2675,10 +2993,11 @@ export function createPullsController(deps, options = {}) {
     if (
       warmPaused &&
       list.envelope !== null &&
-      refreshFailure(list.envelope, deps.formatTime) === null &&
+      refreshFailure(list.envelope) === null &&
       rateHoldMs(list.envelope, deps.now()) === 0
     ) {
       warmPaused = false;
+      warmHoldUntil = 0;
     }
     queueCores();
     recheckTail();
@@ -2702,7 +3021,8 @@ export function createPullsController(deps, options = {}) {
   function askWhenDue(probing) {
     const list = held();
     const envelope = list.envelope;
-    const wanted = shown || readAhead;
+    const isActive = active();
+    const wanted = isActive || readAhead;
     readAhead = false;
     if (
       !wanted ||
@@ -2716,7 +3036,7 @@ export function createPullsController(deps, options = {}) {
     ) {
       return false;
     }
-    const priority = shown && prioritizeFilter;
+    const priority = isActive && prioritizeFilter;
     prioritizeFilter = false;
     if (rateHoldMs(envelope, deps.now()) > 0) {
       return false;
@@ -2746,7 +3066,7 @@ export function createPullsController(deps, options = {}) {
     // running. Its asks keep the probe's interval, not the window.
     const probeIntervalMs =
       probing &&
-      shown &&
+      isActive &&
       typeof envelope.probe_every_s === "number" &&
       envelope.probe_every_s > 0 &&
       !envelope.refreshing &&
@@ -2782,6 +3102,91 @@ export function createPullsController(deps, options = {}) {
     });
     return true;
   }
+
+  function resetHeldLists() {
+    for (const [name, list] of lists) {
+      const next = emptyList();
+      next.version = list.version + 1;
+      lists.set(name, next);
+    }
+    filterTotals = null;
+    lastFacets = null;
+    arrivalBaseline = null;
+    warmIdentity = null;
+    warmGeneration = null;
+    restartCorePass(true);
+    objectsByNumber.clear();
+  }
+
+  /**
+   * Press the page's one reset of saved GitHub data (`deps.savedData`), when the list's
+   * failure offers it. A press on any surface clears for all of them, and this list reads
+   * again from its own announcement (`savedDataCleared`), so a press here has nothing more
+   * to do on success. A reset that did not clear says the reset's fixed sentence, never the
+   * server's words, and nothing reads again.
+   */
+  async function resetSavedData() {
+    const current = model();
+    if (
+      disposed ||
+      deps.savedData === undefined ||
+      !visible() ||
+      !online() ||
+      current.connection?.canRefresh !== true ||
+      current.connection.action !== "reset_data" ||
+      refreshReads.size > 0
+    ) {
+      return;
+    }
+    const name = filter;
+    const list = /** @type {HeldList} */ (lists.get(name));
+    const epoch = requestEpoch;
+    const controller = new AbortController();
+    refreshReads.add(controller);
+    list.error = null;
+    render();
+    const savedData = deps.savedData;
+    let cleared = false;
+    try {
+      // The list stops waiting at the acknowledgement deadline and says the reset failed; a
+      // clear that answers later still reaches this list through its announcement.
+      cleared = await requests.acknowledge(() => savedData.reset());
+    } catch {
+      cleared = false;
+    } finally {
+      refreshReads.delete(controller);
+    }
+    if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
+      return;
+    }
+    if (!cleared) {
+      list.error = savedDataCopy().failed;
+    }
+    if (name === filter) {
+      render();
+    }
+  }
+
+  /**
+   * The repository's saved GitHub data was cleared, from whichever surface: what this list
+   * holds and every read on its way are from before, so they go, and a list a reader is
+   * looking at asks for its refresh as a reader's Retry does. A list out of sight reads
+   * when it is next shown.
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    cancelReads();
+    shownRequest = sent;
+    resetHeldLists();
+    if (live() && online()) {
+      void ask({ state: filter, target: held().displayLimit, retry: true });
+    } else {
+      render();
+    }
+  }
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
   /**
    * Send a refresh and take the envelope it answers with. The answer has no rows.
@@ -2896,7 +3301,6 @@ export function createPullsController(deps, options = {}) {
     const list = held();
     if (
       deps.warmComparisons === undefined ||
-      !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
       list.rows.length === 0
@@ -2904,15 +3308,12 @@ export function createPullsController(deps, options = {}) {
       return;
     }
     if (!live()) {
-      // Hidden, the tab warms what a switch to it opens first: its landing (`topPull`), and
-      // a pull request picked in Quick Search. Only while it reads ahead (`coreLive`).
-      if (coreLive()) {
-        const landing = topPull();
+      // Hidden, the tab warms the top pull request (`topPull`) and a pull request picked
+      // in Quick Search. Local comparison warming stays active offline.
+      if (!disposed && visible() && warming) {
+        const top = topPull();
         deps.warmComparisons([
-          ...new Set([
-            ...(landing === null ? [] : [landing]),
-            ...(picked === null ? [] : [picked]),
-          ]),
+          ...new Set([...(top === null ? [] : [top]), ...(picked === null ? [] : [picked])]),
         ]);
       }
       return;
@@ -3182,7 +3583,7 @@ export function createPullsController(deps, options = {}) {
   }
 
   /**
-   * A panel that is hidden, parked, or offline warms nothing more: its queue is emptied, and
+   * A panel that is hidden or parked warms nothing more: its queue is emptied, and
    * only the warm being read goes on.
    */
   function stopWarming() {
@@ -3273,6 +3674,7 @@ export function createPullsController(deps, options = {}) {
         // them on its change line.
         if (response.status === 202) {
           filesHeldUntil = null;
+          prefetchWatching = true;
           deps.listingFiles?.(files);
           watchPrefetch();
         } else if (
@@ -3330,7 +3732,7 @@ export function createPullsController(deps, options = {}) {
    * ahead of the tab is followed too, so the lines it lists are read again.
    */
   async function readPrefetch() {
-    if (!coreLive()) {
+    if ((!live() && !coreLive()) || !online()) {
       return;
     }
     /** @type {{running?: {kind?: string, number?: number} | null, queued?: unknown[], recent?: {kind?: string, number?: number, outcome?: string, at?: string}[], governor?: {admits?: unknown}, files?: {per_hour?: unknown, hour_used?: unknown}} | null} */
@@ -3375,8 +3777,15 @@ export function createPullsController(deps, options = {}) {
       holdFiles();
     }
     const busy = running !== null || (Array.isArray(report?.queued) && report.queued.length > 0);
-    // Idle, every row still waiting for the lane reads its line again.
-    if (report !== null && (listed.length > 0 || !busy)) {
+    // Idle or failed report: every row still waiting for the lane reads its line again so
+    // placeholders never stay stuck when the watch ends.
+    if (report === null) {
+      prefetchWatching = false;
+      deps.listedFiles?.([], true);
+    } else if (listed.length > 0 || !busy) {
+      if (!busy) {
+        prefetchWatching = false;
+      }
       deps.listedFiles?.(listed, !busy);
     }
     if (busy) {
@@ -3396,6 +3805,12 @@ export function createPullsController(deps, options = {}) {
     }
     // The rows in view are measured again when the panel next paints them.
     viewRows = [];
+    if (prefetchWatching) {
+      prefetchWatching = false;
+      if (!disposed) {
+        deps.listedFiles?.([], true);
+      }
+    }
   }
 
   /** The server admits no background work, or no more lists this hour: files asks wait. */
@@ -3536,6 +3951,12 @@ export function createPullsController(deps, options = {}) {
           }
           return;
         }
+        ingestObjects(
+          response.body.rows,
+          `pulls-list:${name}`,
+          response.body.generation ?? list.envelope?.generation ?? null,
+          response.body.source,
+        );
         const fresh = response.body.rows
           .map((row) => describeRow(row))
           .filter((row) => !list.keys.has(row.number))
@@ -3639,7 +4060,7 @@ export function createPullsController(deps, options = {}) {
       !online() ||
       watchPaused(envelope) ||
       rateHoldMs(envelope, deps.now()) > 0 ||
-      refreshFailure(envelope, deps.formatTime) !== null;
+      refreshFailure(envelope) !== null;
     const limit = Math.min(
       list.displayLimit + WINDOW_ROWS,
       envelope.total ?? Number.POSITIVE_INFINITY,
@@ -3886,7 +4307,7 @@ export function createPullsController(deps, options = {}) {
     cancelReads();
     filter = name;
     landed = true;
-    prioritizeFilter = shown;
+    prioritizeFilter = active();
     settleAnchor(true);
     painted = null;
     render();
@@ -4068,10 +4489,11 @@ export function createPullsController(deps, options = {}) {
   }
 
   return Object.freeze({
+    /** Active sidebar state filter (`open`, `closed`, or `all`). */
+    currentFilter: () => filter,
     /**
-     * The pull request a switch to the tab lands on (main-tabs.js, `openMainTab`): the
-     * first pull request row the list draws, under its filter and grouping, or null while
-     * the list holds none.
+     * The first pull request row the list draws, under its filter and grouping, or null while
+     * the list holds none; used for hidden idle comparison warming (`warmAhead`).
      *
      * @returns {number | null}
      */
@@ -4084,11 +4506,12 @@ export function createPullsController(deps, options = {}) {
      */
     start(how = {}) {
       shown = how.shown === true;
-      prioritizeFilter = shown;
+      prioritizeFilter = active();
       readAhead = how.refreshAhead === true;
       warming = readAhead;
       primeHeldCores = warming;
       warmPaused = false;
+      warmHoldUntil = 0;
       render();
       return poll(true);
     },
@@ -4098,11 +4521,13 @@ export function createPullsController(deps, options = {}) {
         return;
       }
       shown = visible;
-      prioritizeFilter = visible;
+      prioritizeFilter = active();
       if (!visible) {
-        clearTimer();
-        clearProbeTimer();
-        cancelReads();
+        if (!live()) {
+          clearTimer();
+          clearProbeTimer();
+          cancelReads();
+        }
         queueCores();
         stopWarming();
         return;
@@ -4138,11 +4563,22 @@ export function createPullsController(deps, options = {}) {
      * Home (static/main-tabs.js, `goHome`): the rows as a fresh load of `/view/` draws them,
      * from the rows held and with no read. Every stack opens, and the Tab stop goes to the
      * first row as no reader chose it. The address Home opens names no pull request, which
-     * `setCurrent` hears next and which keeps that row.
+     * `setCurrent` hears next and which keeps that row. When `resetFilter` is true (passed by
+     * `pulls-nav.js` `goHome`), also return `filter` to `"open"` with no read so the next
+     * switch back to Pulls lands on `/pulls`.
+     *
+     * @param {{resetFilter?: boolean}} [options]
      */
-    home() {
+    home(options = {}) {
       if (disposed) {
         return;
+      }
+      if (options.resetFilter === true && filter !== "open") {
+        seek(null);
+        cancelReads();
+        filter = "open";
+        prioritizeFilter = active();
+        painted = null;
       }
       closedStacks.clear();
       anchorChosen = false;
@@ -4342,6 +4778,8 @@ export function createPullsController(deps, options = {}) {
       held().error = null;
       return ask({ state: filter, target: held().displayLimit, retry: true });
     },
+    /** Press the page's one reset of saved GitHub data, which every surface answers. */
+    resetSavedData,
     refreshDetail() {
       const envelope = held().envelope;
       const identity = envelope === null ? null : coreCatalogIdentity(envelope);
@@ -4375,6 +4813,7 @@ export function createPullsController(deps, options = {}) {
     onFocus: wake,
     onOnline() {
       warmPaused = false;
+      warmHoldUntil = 0;
       queueCores();
       arrivalBaseline = null;
       reconnectOnWake = true;
@@ -4382,7 +4821,6 @@ export function createPullsController(deps, options = {}) {
     },
     onOffline() {
       cancelWarmTimer();
-      stopWarming();
       cancelCoreRetry();
       stopPrefetchWatch();
       warmRead?.abort();
@@ -4404,6 +4842,7 @@ export function createPullsController(deps, options = {}) {
         return;
       }
       warmPaused = false;
+      warmHoldUntil = 0;
       queueCores();
       wake();
     },
@@ -4420,6 +4859,7 @@ export function createPullsController(deps, options = {}) {
     },
     dispose() {
       disposed = true;
+      unsubscribeSavedData();
       clearTimer();
       clearProbeTimer();
       clearWalk();
@@ -4428,6 +4868,170 @@ export function createPullsController(deps, options = {}) {
       warmedReads.clear();
       seek(null);
       peeked.clear();
+      listeners.clear();
+      objectsByNumber.clear();
+    },
+    /**
+     * Read the latest canonical `pull-request` object (with any merged `readiness` and
+     * `changes` facets from `mb.objects`) for *number*.
+     *
+     * @param {number} number
+     * @returns {Record<string, any> | null}
+     */
+    object(number) {
+      const stored = objects?.get({ type: "pull-request", id: String(number) });
+      if (stored !== undefined) {
+        return stored;
+      }
+      return objectsByNumber.get(number) ?? null;
+    },
+    /**
+     * Ordered canonical `pull-request` objects for *name* (defaults to the active filter).
+     *
+     * @param {string} [name]
+     * @returns {Record<string, any>[]}
+     */
+    objects(name = filter) {
+      const list = lists.get(name);
+      if (!list) {
+        return [];
+      }
+      return list.rows.flatMap((row) => {
+        const stored = objects?.get({ type: "pull-request", id: String(row.number) });
+        const found = stored ?? objectsByNumber.get(row.number);
+        return found ? [found] : [];
+      });
+    },
+    /**
+     * Per-filter status snapshot for *name* (defaults to the active filter) so
+     * parameterized `mb.objects` collection handles report their own list's freshness
+     * instead of borrowing the active filter's `model()`.
+     *
+     * @param {string} [name]
+     * @returns {{
+     *   filter: string,
+     *   active: boolean,
+     *   known: boolean,
+     *   status: "absent" | "loading" | "pending" | "current" | "stale" | "unavailable",
+     *   rowsCount: number,
+     *   refreshing: boolean,
+     * }}
+     */
+    listStatus(name = filter) {
+      const list = lists.get(name);
+      if (!list) {
+        return {
+          filter: name,
+          active: false,
+          known: false,
+          status: "absent",
+          rowsCount: 0,
+          refreshing: false,
+        };
+      }
+      const isActive = name === filter;
+      const envelope = list.envelope;
+      if (envelope === null) {
+        if (!isActive) {
+          return {
+            filter: name,
+            active: false,
+            known: false,
+            status: list.error === null ? "absent" : "unavailable",
+            rowsCount: list.rows.length,
+            refreshing: false,
+          };
+        }
+        const working = online() && (list.error === null || refreshReads.size > 0);
+        return {
+          filter: name,
+          active: true,
+          known: false,
+          status: list.error === null ? "loading" : "unavailable",
+          rowsCount: list.rows.length,
+          refreshing: working,
+        };
+      }
+      const unhydratedRows = list.rows.length === 0 && envelope.fetched > 0;
+      const requesting = isActive && refreshReads.size > 0;
+      const hasFailure = refreshFailure(envelope, { includeWhileRefreshing: true }) !== null;
+      const paused = hasFailure || watchPaused(envelope) || rateHoldMs(envelope, deps.now()) > 0;
+      // Whether what is saved is about to change, so that no row may be a list not read yet:
+      // a job reads it, or an ask for one is on its way, or is next, as it is for a stale
+      // list not asked for yet. An ask for a current list is its probe, every
+      // `probe_every_s`, and starts a job only when GitHub has something new.
+      const due =
+        isActive &&
+        !paused &&
+        envelope.reason !== "not_github" &&
+        (envelope.state === "pending" ||
+          envelope.state === "absent" ||
+          (envelope.state === "stale" && list.askedAt === null));
+      const refreshing =
+        online() && (envelope.refreshing || (requesting && envelope.state !== "current") || due);
+      /** @type {"absent" | "loading" | "pending" | "current" | "stale" | "unavailable"} */
+      const status =
+        list.error !== null || (hasFailure && envelope.state === "absent")
+          ? "unavailable"
+          : unhydratedRows
+            ? isActive
+              ? "pending"
+              : "absent"
+            : envelope.state;
+      return {
+        filter: name,
+        active: isActive,
+        known: true,
+        status,
+        rowsCount: list.rows.length,
+        refreshing,
+      };
+    },
+    /** Current controller model snapshot (totals, filter, refreshing, operational state). */
+    model,
+    /** Canonical GitHub repository URL (`https://github.com/owner/repo`) from the active envelope. */
+    source: () => held().envelope?.source ?? null,
+    /** Latest cached filter facets from the active envelope, or null. */
+    facets: () => lastFacets,
+    /** What an answer to a filter depends on now, as far as it is known (`catalogHeld`). */
+    catalog: catalogHeld,
+    /**
+     * Subscribe to controller model and row updates.
+     *
+     * @param {() => void} listener
+     * @returns {() => void}
+     */
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /**
+     * Keep the shared controller live while another surface (such as `/pulls`) is mounted,
+     * even when the Pulls sidebar tab is hidden.
+     *
+     * @returns {() => void}
+     */
+    attachSurface() {
+      let active = true;
+      const wasLive = live();
+      extraHolders += 1;
+      if (!wasLive && live()) {
+        wake();
+      }
+      return () => {
+        if (!active) {
+          return;
+        }
+        active = false;
+        extraHolders = Math.max(0, extraHolders - 1);
+        if (!live()) {
+          clearTimer();
+          clearProbeTimer();
+          cancelReads();
+        }
+      };
     },
     /**
      * The envelope of *number*'s record as a peek read it, waiting for one on its way, or
@@ -4448,6 +5052,8 @@ export function createPullsController(deps, options = {}) {
     },
     /** A returning tab restores its status even when its unchanged model needs no paint. */
     operation: () => (disposed ? null : model().operation),
+    /** Cloud Status subsystem snapshot for `registerHealthProvider("github-pulls", ...)`. */
+    health: () => describePullsHealth(disposed ? null : model(), disposed ? null : held().envelope),
     snapshot: () => ({
       filter,
       current,
@@ -4520,14 +5126,15 @@ async function request(perf, method, route, options) {
       invalidCode = error instanceof SyntaxError ? "invalid_response" : "transport_failed";
     }
   }
-  if (response.status >= 200 && response.status < 300 && listOperation) {
+  const status = routeStatus(response, decoded);
+  if (status >= 200 && status < 300 && listOperation) {
     const envelope = route.split("?")[0] === PULLS_ROUTE ? decoded : decoded?.pulls;
     if (!isEnvelope(envelope)) {
       reportFailure(response, invalidCode);
     }
   }
   return {
-    status: response.status,
+    status,
     etag: response.headers.get("etag"),
     body: decoded,
     // A record read for a selection is the opening page's first read, catalog verdict and all.
@@ -4594,7 +5201,11 @@ export function mountPullsPanel(container, ctx, mb) {
   const operational = mb.mountOperationalStatus(nav.operationalStatus ?? null, {
     scope: "github.pulls",
     activate: () => {
-      void controller.refresh();
+      if (controller.model().connection?.action === "reset_data") {
+        void controller.resetSavedData();
+      } else {
+        void controller.refresh();
+      }
     },
     restoreFocus() {
       if (!panelShown || windowDisposed) {
@@ -4790,8 +5401,8 @@ export function mountPullsPanel(container, ctx, mb) {
   const chevronSvg = new DOMParser().parseFromString(mb.icons?.toggle || "", "text/html").body
     .firstElementChild;
   const chevron = () => (chevronSvg === null ? null : document.importNode(chevronSvg, true));
-  const stackSvg = new DOMParser().parseFromString(mb.icons?.layers || "", "text/html").body
-    .firstElementChild;
+  const stackSvg = new DOMParser().parseFromString(mb.pulseGlyph?.("layers") || "", "text/html")
+    .body.firstElementChild;
   const layersGlyph = () => (stackSvg === null ? null : document.importNode(stackSvg, true));
   // Narrowed once, for the functions below that run later.
   const tab = nav;
@@ -5022,7 +5633,6 @@ export function mountPullsPanel(container, ctx, mb) {
                 `Changed files of ${stackLabel(stack)}`,
               ),
             }),
-        formatTime: (iso) => mb.formatTimestamp(Date.parse(iso) / 1000),
         // A stack's page is no pull request's: a walk of its files opens each at its address.
         page: () =>
           stack === null
@@ -5043,7 +5653,6 @@ export function mountPullsPanel(container, ctx, mb) {
           }
           focusedTree = number;
         },
-        lastInput: () => lastInputAt,
         held: (hold, heldMs, outcome) =>
           mb.perf.measure(`githubPulls:${hold}Hold`, () => {}, { number, heldMs, outcome }),
         tree: loadChangedFiles,
@@ -6284,17 +6893,7 @@ export function mountPullsPanel(container, ctx, mb) {
     list.setAttribute("aria-label", model.listName);
     list.hidden = model.rows.length === 0;
     // Keep the count's space while it loads; operational status never enters this band.
-    const summary = model.countSummary;
-    status.replaceChildren(
-      summary === null
-        ? "\u00a0"
-        : h("span", { class: "github-pulls-total-line" }, [
-            h("span", { class: "github-pulls-total-lead" }, mb.countPartsNodes(summary.total)),
-            summary.scope === null
-              ? null
-              : h("span", { class: "github-pulls-total-scope" }, mb.countPartsNodes(summary.scope)),
-          ]),
-    );
+    renderListNavTotalLine(status, model.countSummary, mb, status.ownerDocument);
     const listMissing = model.connection?.state === "working";
     operational.update(panelShown ? model.operation : null);
     if (model.advisory === null) {
@@ -6380,6 +6979,8 @@ export function mountPullsPanel(container, ctx, mb) {
 
   const controller = createPullsController(
     {
+      objects: mb.objects ?? null,
+      savedData: mb.savedGitHubData,
       requests,
       request: (method, route, options) =>
         request(mb.perf, method, route, {
@@ -6398,8 +6999,9 @@ export function mountPullsPanel(container, ctx, mb) {
       },
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => window.navigator?.onLine !== false,
-      formatTime: (iso) => mb.formatTimestamp(Date.parse(iso) / 1000),
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       formatCount: (count) => mb.formatInteger(count),
       retellAges: tellAges,
       refreshDetailChanged: updateRefreshTooltip,
@@ -6488,7 +7090,6 @@ export function mountPullsPanel(container, ctx, mb) {
         return list.contains(active) ? "list" : "elsewhere";
       },
       open: (route) => nav.open(route),
-      landing: () => nav.landing?.() === true,
       openStack: (number, replace) => nav.open({ number, tab: "", stack: true, replace }),
       filterChanged: (state) => nav.filterChanged(state),
       warmComparisons: (numbers) => warmer?.want(numbers),
@@ -6551,6 +7152,7 @@ export function mountPullsPanel(container, ctx, mb) {
             };
           },
           load: diffComparisonLoader(mb),
+          loadSize: pullSizeLoader(),
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           isVisible: () => document.visibilityState === "visible",
@@ -6612,7 +7214,14 @@ export function mountPullsPanel(container, ctx, mb) {
           settle: settleWindow,
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
-          changed: () => queueWindow(),
+          changed(numbers) {
+            if (mb.objects) {
+              const source = controller.source();
+              const targets = numbers ?? controller.model().rows.map((row) => row.number);
+              publishPullFacets(mb.objects, source, targets, (number) => controller.object(number));
+            }
+            queueWindow();
+          },
         });
 
   // Each open row's readiness, the server's verdict on its operational status
@@ -6635,7 +7244,14 @@ export function mountPullsPanel(container, ctx, mb) {
           settle: settleWindow,
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
-          changed: () => queueWindow(),
+          changed(numbers) {
+            if (mb.objects) {
+              const source = controller.source();
+              const targets = numbers ?? controller.model().rows.map((row) => row.number);
+              publishPullFacets(mb.objects, source, targets, (number) => controller.object(number));
+            }
+            queueWindow();
+          },
         });
 
   const unbindFilters = controls.bind(filters, {
@@ -6656,9 +7272,17 @@ export function mountPullsPanel(container, ctx, mb) {
       const page = refreshPage();
       return page?.canRefresh?.() === true ? page.refresh?.() : undefined;
     }),
-    refreshParts?.provide("pulls", () => controller.refresh()),
+    refreshParts?.provide("pulls", () => {
+      if (!panelStarted) {
+        return startPanelWork(panelShown).then(() =>
+          windowDisposed ? undefined : controller.refresh(),
+        );
+      }
+      return controller.refresh();
+    }),
     refreshParts?.provideTooltip?.("page", () => refreshPage()?.refreshDetail?.() ?? null),
     refreshParts?.provideTooltip?.("pulls", controller.refreshDetail),
+    mb.objects?.registerHealthProvider?.("github-pulls", () => controller.health()),
   ];
   // The state chips are situational: through the SDK's shortcut surface each takes a number,
   // 1 to 9, from its place among the screen's numbered controls, so the panel picks no digit,
@@ -6859,18 +7483,6 @@ export function mountPullsPanel(container, ctx, mb) {
   );
   /** @type {number | undefined} */
   let peekTimer;
-  // The reader's last press or key anywhere, which a tree's late rows wait for.
-  /** @type {number | null} */
-  let lastInputAt = null;
-  for (const type of ["pointerdown", "keydown"]) {
-    document.addEventListener(
-      type,
-      () => {
-        lastInputAt = Date.now();
-      },
-      { capture: true, signal },
-    );
-  }
   list.addEventListener(
     "pointerover",
     (event) => {
@@ -6901,8 +7513,6 @@ export function mountPullsPanel(container, ctx, mb) {
   );
 
   window.addEventListener("focus", controller.onFocus, { signal });
-  window.addEventListener("online", controller.onOnline, { signal });
-  window.addEventListener("offline", controller.onOffline, { signal });
   window.addEventListener(
     "pagehide",
     () => {
@@ -6956,31 +7566,188 @@ export function mountPullsPanel(container, ctx, mb) {
   /** The tree a file row with focus is in. */
   const focused = () => (focusedTree === null ? undefined : trees.get(focusedTree)?.controller);
 
-  const stacks = watchStacks(
-    (index) => {
-      const hadMembership = stackIndex.byPull.size > 0;
-      stackIndex = index;
-      controller.setStacks(index);
-      if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
-        queueWindow();
-      }
+  // Measured in cold-load Chrome traces: launching the hidden Pulls panel's background
+  // burst (`pulls-refresh`, `pulls-prefetch`, `stack-change`, `pull-files-summary`, and
+  // 1 Hz `pull-cores-prepare`) while Overview is still loading stretched Overview's
+  // `git-pulse` from 1.35 s to 5.09–5.61 s. While hidden on non-Pulls routes, defer starting
+  // the panel until Overview's primary projections settle (capped at 1.5 s) and release
+  // immediately if the Pulls tab becomes visible, a pull/stack route opens, or Quick Search
+  // / Refresh needs it.
+  const HIDDEN_PREFETCH_CEILING_MS = 1500;
+  const refreshAhead = nav.refreshAhead === true;
+  /** @type {ReturnType<typeof watchStacks> | null} */
+  let activeStacks = null;
+  let panelStarted = false;
+  /** @type {Promise<unknown> | null} */
+  let initialStartPromise = null;
+  /** @type {number | null} */
+  let hiddenStartTimer = null;
+  /** @type {(() => void) | null} */
+  let detachOverviewSettled = null;
+
+  const stacks = Object.freeze({
+    /** @param {boolean} visible */
+    setShown(visible) {
+      activeStacks?.setShown(visible);
     },
-    nav.shown,
-    nav.refreshAhead === true,
-    requests,
+    dispose() {
+      activeStacks?.dispose();
+      activeStacks = null;
+    },
+  });
+
+  function clearHiddenStartWait() {
+    if (hiddenStartTimer !== null) {
+      window.clearTimeout(hiddenStartTimer);
+      hiddenStartTimer = null;
+    }
+    if (detachOverviewSettled !== null) {
+      detachOverviewSettled();
+      detachOverviewSettled = null;
+    }
+  }
+
+  /** @returns {boolean} */
+  function isOverviewPrimarySettled() {
+    const store = mb.objects;
+    if (!store || typeof store.peekProjection !== "function") {
+      return false;
+    }
+    const pulseSnap = store.peekProjection({
+      name: "git-pulse",
+      params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+    });
+    if (!pulseSnap || typeof pulseSnap !== "object") {
+      return false;
+    }
+    const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
+    if (pulseRec.is_repo === false) {
+      return true;
+    }
+    const progress =
+      pulseRec.progress && typeof pulseRec.progress === "object"
+        ? /** @type {Record<string, unknown>} */ (pulseRec.progress)
+        : null;
+    if (progress?.state !== "ready") {
+      return false;
+    }
+    const updatesSnap = store.peekProjection({
+      name: "updates",
+      params: { window: "30d", scope: "default" },
+    });
+    return Boolean(updatesSnap && typeof updatesSnap === "object");
+  }
+
+  /**
+   * @param {boolean} visibleNow
+   * @returns {Promise<unknown>}
+   */
+  function startPanelWork(visibleNow) {
+    if (panelStarted || windowDisposed) {
+      return initialStartPromise ?? Promise.resolve();
+    }
+    panelStarted = true;
+    clearHiddenStartWait();
+    activeStacks = watchStacks(
+      (index) => {
+        const hadMembership = stackIndex.byPull.size > 0;
+        stackIndex = index;
+        controller.setStacks(index);
+        if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
+          queueWindow();
+        }
+      },
+      visibleNow,
+      refreshAhead,
+      requests,
+    );
+    initialStartPromise = controller.start({ shown: visibleNow, refreshAhead });
+    return initialStartPromise;
+  }
+
+  const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
+  const isPullsRoute =
+    pathname === "/pulls" || pathname.startsWith("/pull/") || pathname.startsWith("/stack/");
+  const shouldDeferHiddenStart = !nav.shown && refreshAhead && !isPullsRoute;
+
+  if (!shouldDeferHiddenStart || isOverviewPrimarySettled()) {
+    startPanelWork(nav.shown);
+  } else {
+    const onOverviewSettled = () => {
+      startPanelWork(panelShown);
+    };
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("metabrowser:overview-primary-settled", onOverviewSettled, {
+        once: true,
+      });
+      detachOverviewSettled = () => {
+        window.removeEventListener("metabrowser:overview-primary-settled", onOverviewSettled);
+      };
+    }
+    hiddenStartTimer = window.setTimeout(() => {
+      hiddenStartTimer = null;
+      startPanelWork(panelShown);
+    }, HIDDEN_PREFETCH_CEILING_MS);
+  }
+  const notifyPanelConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (nowOnline) {
+      controller.onOnline();
+    } else {
+      controller.onOffline();
+    }
+    for (const tree of trees.values()) {
+      tree.controller.onConnectivityChange?.();
+    }
+  };
+  window.addEventListener(
+    "online",
+    () =>
+      notifyPanelConnectivity(
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
+    { signal },
   );
-  void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
+  window.addEventListener("offline", () => notifyPanelConnectivity(false), { signal });
+  window.addEventListener(
+    "metabrowser:connectivity",
+    () =>
+      notifyPanelConnectivity(
+        window.navigator?.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
+    { signal },
+  );
   showFileOwner(nav.current, nav.file ?? null);
   const unwatchPage = tab.onPageChange(followCurrentFile);
   followCurrentFile();
 
+  /** @type {ActivePullsPanel} */
+  const sharedSession = Object.freeze({
+    controller,
+    rowLines,
+    rowReadiness,
+    stacks,
+    requests,
+    open: tab.open,
+    ensureStarted: () => startPanelWork(panelShown),
+  });
+  setActivePullsPanel(sharedSession);
+
   return Object.freeze({
-    topPull: () => controller.topPull(),
+    currentFilter: () => controller.currentFilter(),
     /** Quick Search selected this pull request (`pick`). @param {number} number */
-    pick: (number) => controller.pick(number),
+    pick: (number) => {
+      if (!panelStarted) {
+        startPanelWork(panelShown);
+      }
+      return controller.pick(number);
+    },
     /** @param {boolean} visible */
     setShown(visible) {
       panelShown = visible;
+      if (visible && !panelStarted) {
+        startPanelWork(true);
+      }
       if (!visible) {
         operational.update(null);
       }
@@ -6995,7 +7762,9 @@ export function mountPullsPanel(container, ctx, mb) {
         revealedPlace.scrollTop = tab.scrollRoot.scrollTop;
       }
       stacks.setShown(visible);
-      controller.setShown(visible);
+      if (panelStarted) {
+        controller.setShown(visible);
+      }
       if (visible) {
         operational.update(controller.operation());
         queueWindow();
@@ -7019,6 +7788,9 @@ export function mountPullsPanel(container, ctx, mb) {
      * @param {{preserveScroll?: boolean, again?: boolean, stack?: number | null}} [options]
      */
     setCurrent(number, file = null, options) {
+      if ((number !== null || (options?.stack ?? null) !== null) && !panelStarted) {
+        startPanelWork(panelShown);
+      }
       if (currentRow !== null && currentRow !== number) {
         trees.get(currentRow)?.controller.cancelWalk();
       }
@@ -7136,16 +7908,21 @@ export function mountPullsPanel(container, ctx, mb) {
      * already read stay held, as the rows do, so a row opened again opens at once, with
      * the folders in it as the reader left them.
      */
-    home() {
+    /** @param {{resetFilter?: boolean}} [options] */
+    home(options = {}) {
       for (const key of Object.keys(expansion.snapshot())) {
         const number = Number(key);
         expansion.collapse(number);
         setExpanded(number, false);
       }
-      controller.home();
+      controller.home(options);
     },
     dispose() {
+      if (activePullsPanel === sharedSession) {
+        setActivePullsPanel(null);
+      }
       windowDisposed = true;
+      clearHiddenStartWait();
       cancelCoreSample();
       if (windowFrame !== null) {
         window.cancelAnimationFrame(windowFrame);
@@ -7187,8 +7964,170 @@ export function mountPullsPanel(container, ctx, mb) {
   });
 }
 
-/** @param {HTMLElement} container */
-export function mountPullsLanding(container) {
-  container.setAttribute("data-preview-empty", "");
-  container.replaceChildren(h("div", { class: "preview-empty" }, ["Select a pull request."]));
+/**
+ * Active Pulls tab session shared with `/pulls` (`pulls-page.js`) so both surfaces reuse one
+ * live controller, filter state, `mb.objects` store, and readiness/changes facet lanes.
+ *
+ * @typedef {{
+ *   readonly controller: ReturnType<typeof createPullsController>,
+ *   readonly rowLines: ReturnType<typeof createRowLines> | null,
+ *   readonly rowReadiness: ReturnType<typeof createRowReadiness> | null,
+ *   readonly stacks: ReturnType<typeof watchStacks>,
+ *   readonly requests: import("./operational-requests.js").OperationalRequests,
+ *   readonly open: PullsDependencies["open"],
+ *   readonly ensureStarted?: () => void,
+ * }} ActivePullsPanel
+ */
+
+/** @type {ActivePullsPanel | null} */
+let activePullsPanel = null;
+/** @type {Set<(session: ActivePullsPanel | null) => void>} */
+const activePanelListeners = new Set();
+
+/** @param {ActivePullsPanel | null} next */
+function setActivePullsPanel(next) {
+  activePullsPanel = next;
+  for (const listener of [...activePanelListeners]) {
+    try {
+      listener(next);
+    } catch (error) {
+      console.error("pulls active-panel listener error", error);
+    }
+  }
+}
+
+/** Return the mounted Pulls tab session, if any. */
+export function getActivePullsPanel() {
+  return activePullsPanel;
+}
+
+/**
+ * Watch for the Pulls tab mounting or unmounting so `/pulls` seamlessly shares its live session.
+ *
+ * @param {(session: ActivePullsPanel | null) => void} listener
+ * @returns {() => void}
+ */
+export function subscribeActivePullsPanel(listener) {
+  activePanelListeners.add(listener);
+  return () => {
+    activePanelListeners.delete(listener);
+  };
+}
+
+/** Shared authenticated JSON request helper for GitHub plugin list/facet endpoints. */
+export const pullsRequest = request;
+
+/**
+ * Publish cached `changes` (`documentRowLines`) and `readiness` (`documentReadiness`) facets
+ * into `mb.objects` as atomic keyed facet lanes without overwriting pull-request summary fields.
+ *
+ * @param {MetabrowserObjectsApi} objects
+ * @param {string | null} source
+ * @param {readonly number[]} numbers
+ * @param {(number: number) => Record<string, any> | null} [fallbackObject]
+ */
+export function publishPullFacets(objects, source, numbers, fallbackObject) {
+  for (const number of numbers) {
+    const existing =
+      objects.get({ type: "pull-request", id: String(number) }) ?? fallbackObject?.(number) ?? null;
+    if (existing?.type !== "pull-request") {
+      continue;
+    }
+    /** @type {Record<string, unknown>} */
+    const facets = {};
+    /** @type {Record<string, string>} */
+    const facetRevisions = {};
+    const head =
+      existing.head && typeof existing.head === "object" && typeof existing.head.sha === "string"
+        ? existing.head.sha
+        : null;
+    const state = typeof existing.state === "string" ? existing.state : null;
+    const isJudgedState = state === "open" || state === "draft";
+
+    const lineOutcome = documentRowLines.get(rowLineKey(source, number));
+    if (
+      lineOutcome !== undefined &&
+      lineOutcome.summary !== null &&
+      lineOutcome.summary.state === "listed" &&
+      (head === null || lineOutcome.head === head)
+    ) {
+      const s = lineOutcome.summary;
+      facets.changes = {
+        files: s.files,
+        additions: s.additions,
+        deletions: s.deletions,
+        exact: s.exact,
+        statuses: s.statuses,
+        head: lineOutcome.head ?? head,
+      };
+      facetRevisions.changes = `${lineOutcome.head ?? s.head ?? ""}:${s.generation ?? ""}`;
+    } else if (existing.changes !== null && existing.changes !== undefined) {
+      const prevChangesHead =
+        typeof existing.changes === "object" && typeof existing.changes.head === "string"
+          ? existing.changes.head
+          : null;
+      const changesStale =
+        (head !== null && prevChangesHead !== null && prevChangesHead !== head) ||
+        (lineOutcome !== undefined &&
+          (lineOutcome.summary === null ||
+            lineOutcome.summary.state !== "listed" ||
+            (head !== null && lineOutcome.head !== head)));
+      if (changesStale) {
+        facets.changes = null;
+        facetRevisions.changes = `cleared:${head ?? ""}:${lineOutcome?.head ?? ""}`;
+      }
+    }
+
+    const readyOutcome = documentReadiness.get(readinessKey(source, number));
+    if (
+      isJudgedState &&
+      readyOutcome !== undefined &&
+      readyOutcome.readiness !== null &&
+      (head === null || readyOutcome.head === head) &&
+      (readyOutcome.lifecycle === null || readyOutcome.lifecycle === state)
+    ) {
+      const lifecycle = readyOutcome.lifecycle ?? state;
+      facets.readiness = {
+        verdict: readyOutcome.readiness.verdict,
+        tone: readyOutcome.readiness.tone,
+        label: readyOutcome.readiness.label,
+        head: readyOutcome.head ?? head,
+        lifecycle,
+      };
+      facetRevisions.readiness = `${readyOutcome.head ?? head ?? ""}:${lifecycle ?? ""}:${readyOutcome.readiness.verdict}:${readyOutcome.readiness.tone}:${readyOutcome.readiness.label}`;
+    } else if (existing.readiness !== null && existing.readiness !== undefined) {
+      const prevReadyHead =
+        typeof existing.readiness === "object" && typeof existing.readiness.head === "string"
+          ? existing.readiness.head
+          : null;
+      const prevLifecycle =
+        typeof existing.readiness === "object" && typeof existing.readiness.lifecycle === "string"
+          ? existing.readiness.lifecycle
+          : null;
+      const readinessStale =
+        !isJudgedState ||
+        (head !== null && prevReadyHead !== null && prevReadyHead !== head) ||
+        (state !== null && prevLifecycle !== null && prevLifecycle !== state) ||
+        (readyOutcome !== undefined &&
+          (readyOutcome.readiness === null ||
+            (head !== null && readyOutcome.head !== head) ||
+            (readyOutcome.lifecycle !== null && readyOutcome.lifecycle !== state)));
+      if (readinessStale) {
+        facets.readiness = null;
+        facetRevisions.readiness = `cleared:${head ?? ""}:${state ?? ""}`;
+      }
+    }
+
+    if (Object.keys(facets).length > 0) {
+      try {
+        objects.put(/** @type {MetabrowserObjectRecord} */ (existing), {
+          facetsOnly: true,
+          facets,
+          facetRevisions,
+        });
+      } catch {
+        // Ignore facet writes for objects not yet normalized into the store.
+      }
+    }
+  }
 }

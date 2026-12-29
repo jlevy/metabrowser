@@ -1,17 +1,17 @@
 # Feature: Rebuild the Swappable Inventory Backend on fdu
 
-**Date:** 2026-12-01 (last updated 2026-12-02)
+**Date:** 2026-12-01 (last updated 2026-12-27)
 
 **Author:** Drafted with LLM assistance (Claude Opus 5.5) for the maintainer’s review
 
-**Status:** Draft, for the maintainer’s review.
-Phase 0 has started: step 0.1 is in draft pull request #1006 (`mb-afth`), and steps 0.2
-(`mb-1q35`) and 0.7 (`mb-iyu7`) are in progress.
-Its steps need nothing from fdu, except the last, vendoring, which waits for fdu’s stack
-#228 to merge.
-Phase 1 waits for one fdu release carrying the items named under it, Phase
-2 closes one difference per fdu item as each lands, and Phase 3 is a decision.
-The epic is `mb-14ro`.
+**Status:** Active under epic `mb-14ro` (parent `mb-8127`; decisions 1–6 settled).
+Phase 0 steps 0.1 (`mb-afth`, merged in pull request #1006) and 0.2 (`mb-1q35`, merged
+in pull request #1009) are on `main`; step 0.7 (`mb-iyu7`) is in progress, and steps
+0.3–0.6 and 0.8 (`mb-r6b0`, `mb-pxgs`, `mb-ta8h`, `mb-bxty`, `mb-gkaf`) remain open.
+Step 0.8 (vendoring) waits for fdu’s stack #228 to merge.
+Phase 1 (`mb-8ujo`) waits for one fdu release carrying the items named under it, Phase 2
+(`mb-9umv`) closes one difference per fdu item as each lands, and Phase 3 (`mb-gnqu`) is
+a decision.
 
 This plan supersedes
 [Inventory Provider Refactor and fdu Adoption](../archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md)
@@ -430,19 +430,20 @@ On top of 0.5 instead, 0.6 would wait for three steps it does not need.
 0.1 and 0.8 each start from `main`. Bead `mb-n6ih`’s step beads carry exactly these
 dependencies.
 
-- [ ] **0.1 An inventory error answers a typed 503** (`mb-afth`, draft pull request
+- [x] **0.1 An inventory error answers a typed 503** (`mb-afth`, merged in pull request
   #1006). Port `claude/mb-groundwork-5-typed-503` (`614d4eff2`) onto `main`, with its
   changelog fragment, its golden `cli-api-inventory-moved.txt`, and its documentation:
   [A Failed Root](#a-failed-root) says what it answers.
   It adds none of #976’s other outcomes, no re-probe hint, and no browser retry machine.
 
-- [ ] **0.2 Conformance asserts semantics** (`mb-1q35`). Python-exact values move to
-  `tests/test_python_inventory_provider.py`; the registry asserts meaning and bounds
-  (#508’s idea, rebuilt), and its registration check runs in both directions, which
-  registers the age-band case that was never registered (from `f3b17e199`). This comes
-  before 0.3, 0.6, and 0.7, so each rule they add or change lands once, as a semantic
-  case. The goldens’ provider name waits for step 1.5, the first step a second provider
-  can fail.
+- [x] **0.2 Conformance asserts semantics** (`mb-1q35`, merged in pull request #1009).
+  Python-exact values move to `tests/test_python_inventory_provider.py`; the registry
+  asserts meaning and bounds (#508’s idea, rebuilt), and its registration check runs in
+  both directions, which registers the age-band case that was never registered (from
+  `f3b17e199`). This comes before 0.3, 0.6, and 0.7, so each rule they add or change
+  lands once, as a semantic case.
+  The goldens’ provider name waits for step 1.5, the first step a second provider can
+  fail.
 
 - [ ] **0.3 Filtered and grouped trees are complete or limited, and the contract owns
   the filter’s rules** (`mb-r6b0`). Port `claude/mb-groundwork-3-contract-filters`

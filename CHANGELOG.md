@@ -6,6 +6,909 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
+## 0.19.0
+
+- **CLI-first Cloud Status and Event Log rows:** Remote-scoped live views
+  (`filter=network` and remote-only `traffic=` queries) now promote actual `gh` and
+  upstream `git` CLI invocations directly to top-level rows with plain domain semantics
+  instead of hiding them under internal Python job wrappers like `pull_cores._prepare`,
+  while revealing full caller provenance (job label, Python job name, parent request,
+  and slot wait) inside each row’s expanded details
+  ([CLI-First Event Log Rows](docs/design-system.md#cli-first-event-log-rows)).
+
+- **Full untruncated CLI arguments with secret-only redaction:** Event log recording for
+  `gh` and `git` subprocesses now preserves non-secret fields, headers, `--jq` filters,
+  and full GraphQL queries (raising `MAX_LINE_BYTES` to fit the largest batched GraphQL
+  queries without `…` truncation) while continuing to redact tokens, URL credentials,
+  and sensitive headers or fields such as `Authorization`, `Cookie`, `X-Api-Key`,
+  `token`, `password`, and `secret` (`mb-0zg8`).
+
+- Cloud Status & Activity polish (`mb-d924`): eliminate activity meter aliasing on both
+  the compact header ticker (pure contiguous `2 px` stacked slices with `0 px` slice
+  gaps, device-pixel-snapped glide, tighter `2 px` bar-to-cloud spacing, and remote-only
+  `Git Sync` + `API` + `Errors` focus skipping `Local`) and the full-size popover chart
+  (`3 px` uniform bricks, `2 px` white-space gaps, integer vertical header line-heights,
+  integer-pixel-snapped horizontal glide, zero thin `1 px` overflow slivers, and a
+  monotonic high-water-mark max stack size starting at `12` slices that steps up
+  consistently in `4`-slice increments up to `24` slices when larger bursts arrive so
+  stacks are never cut off); tighten the popover header by hiding the redundant
+  `"Connected and up to date."` line while healthy, placing the `Idle`/`active` badge in
+  the upper right alongside the status badge and **Work offline** toggle, and placing
+  the unified interactive `API`, `Git Sync`, and `Local` category choosers directly
+  above the chart (`Local` off by default) so toggling any category instantly updates
+  the chart, rolling counts, and every Event Log tab together; order upload (`↑`) before
+  download (`↓`) consistently across rolling byte totals, live transfer speeds, and bar
+  tooltips; stack slices in chronological arrival order inside the popover’s current
+  live bar and canonicalize into grouped bottom-to-top order
+  (`Git Sync → API → Errors → Local`, anchoring heavier/darker remote and error slices
+  at the bottom with lighter gray Local slices on top) as each bar slides left into
+  history; re-palette activity meter bars and badges to three distinct in-gamut cool
+  non-error hues far from error red (lighter cool gray Local well separated from the
+  green Cloud icon, cobalt blue API, royal purple Git Sync, and red Errors) across both
+  light and dark themes; add a shared OKLCH latency color spectrum (`< 50 ms` lighter
+  green through `>= 1 s` bold darker golden yellow via `metabrowser.latencyClass()`)
+  across Event Log and Cloud Status latencies; style active running rows (unfinished
+  spans and open browser reports) with the standard neutral gray progress spinner and
+  matching muted gray non-bold text (with warm orange-ish yellow `--status-running` for
+  unfinished timeline bars); add vertical padding in Cloud Status popover event rows so
+  dividers never touch event-type chips while preserving `--ui-row-height` in the
+  full-page Event Log; and align the navigation header source mark, Info (`i`), and
+  Settings gear icons on one centerline.
+
+- Reordered the navigation column header to group `[Repo name] [i] [gear]` on the left
+  and right-align `[refresh] [cloud status]` on the right, keeping header controls
+  non-overlapping down to the 180 px minimum sidebar width and floating the Metabrowser
+  menu on the document body anchored under the gear button so it never clips at narrow
+  sidebars or detaches at wide sidebars.
+
+- Unified the frameless chrome hover treatment (`--chrome-rest-border` and
+  `--chrome-hover-*` tokens: transparent resting border raising a hairline hover border,
+  hover surface, and matching corner radius with zero layout shift, with distinct
+  `Canvas` / `Highlight` borders in `forced-colors: active` mode) across the navigation
+  Home link (`.header-path`), header icon buttons and their open-menu states, eyebrow
+  folder crumbs, object-list disclosures, GitHub list search-clear icon button, and
+  table header/chip chrome controls.
+
+- Standardized all data-series, chart, and legend color swatches across Overview, Pulse,
+  Treemap, and the Cloud Status activity meter to square swatches through shared
+  `--swatch-radius` and `--swatch-size` tokens
+  ([Color Swatches](docs/design-system.md#color-swatches)), keeping `--radius-circle`
+  strictly for avatars, commit-graph vertices, spinners, and circular controls.
+
+- Unified `/pulls` and `/issues` list-page chrome through
+  `builtin_plugins/github/github-list-chrome.js` (`createListPageShell`,
+  `renderListPageEmpty`, `renderListHeaderLine`, `renderListNavTotalLine`, and a two-row
+  `mountListToolbar`) so both pages share identical `.mb-object-empty` alignment
+  (respecting `--reading-inset`), omit redundant unfiltered totals from
+  `.view-header-line` in favor of the canonical `Open / Closed / All` tab counts while
+  keeping bold filtered matching counts, and maintain a fixed toolbar height across
+  filter states and facet arrival
+  ([Cross-Tab Visual Stability and Shared List Pages](docs/design-system.md#cross-tab-visual-stability-and-shared-list-pages)).
+
+- Eliminated blank frames, redundant `/issues` refetches, transient `"Refreshing…"`
+  flashes, and header/toolbar layout shifts when switching between Pulls, Issues, Files,
+  and Commits by staging list-page mounts in `.preview-file-stage` until `ready`,
+  retaining outgoing list DOM via `cancelPending()`, sharing the live Issues sidebar
+  controller with `/issues`, and gating transient refresh copy with
+  `.mb-delayed-loading`.
+
+- Unified Cloud Status activity bars, legend swatches, live popover filters, and
+  event-log row badges around one provider-agnostic traffic taxonomy (`classify_traffic`
+  in `event_log.py`) separating traffic category (`API`, `Git Sync`, `Local`, and
+  `Link`) from outcome (`Errors`). MenuMeters bars stack Local (teal), Git Sync (blue),
+  API (purple), and Errors (red) as additive fixed-height `2px` request bricks separated
+  by `1px` surface gaps (`ACTIVITY_METER_CONFIG.barSliceMode = "fixed"`, with exact
+  integer `--meter-bar-width` columns across all 24 popover bars); saturated bursts keep
+  every brick subdivided across all present categories with a top overflow hairline
+  (`data-overflow="true"`) rather than collapsing into solid slabs, and
+  `/api/event-log/view/*` and `/api/plugin/event-log/*` emit semantic `traffic` and
+  `provider` fields with multi-category `traffic=` filtering.
+
+- Streamlined and layout-stabilized the compact Cloud Status popover across all five
+  tabs (`Timeline`, `Errors`, `By kind`, `Latency`, and `GitHub API`): replaced raw
+  engineering filters with one row of color-coded multi-select category chips (`API`,
+  `Git Sync`, `Local`, defaulting to `API` + `Git Sync`), added semantic traffic row
+  badges without noisy `"ok"` labels on healthy rows, made static status displays
+  (`.network-status-inflight`, `.network-status-badge`) square (`--radius-chrome`) per
+  the design system, locked `.network-status-badge` to a fixed `.file-header-badge-slot`
+  width with concise state labels (`Online`, `Degraded`, `Offline`, `No server`,
+  `Reconnecting`) so clicking **Work offline** never shifts neighboring controls, locked
+  fixed 4-column grids on the summary and GitHub API stat strips (`mb-6mh1`), reserved
+  `scrollbar-gutter: stable`, non-wrapping tabular meter/bandwidth readouts, fixed
+  narrow-row duration/outcome columns, and `table-layout: fixed` numeric columns on
+  `By kind` and `GitHub API` tables so live updates and tab switches never shift layout,
+  while full-page event logs retain engineering filters with human-readable `Status`
+  labels ([Design System](docs/design-system.md#operational-status)).
+
+- Fixed pull request merge readiness and `GET /api/plugin/github/pull-statuses`
+  reporting `Checks failing` when a superseded cancelled GitHub Actions workflow run
+  (including unexpanded `${{ matrix.* }}` placeholder jobs) sits beside a newer passing
+  run on the same commit: both `PullStatuses` and `PullStatus` now read GitHub’s
+  authoritative bare `statusCheckRollup { state }` alias, reconcile rollup counts
+  against it, and drop check runs belonging to superseded cancelled workflow runs in
+  `latest_of_each` while preserving genuinely cancelled latest runs and other failing or
+  cancelled workflows.
+
+- When the server fails while it reads a pull request’s guide, Guided Review now says
+  that the guide could not be loaded.
+  It used to say that the pull request had updated.
+
+- When an issue’s events, such as its labels and its closing, cannot be read from
+  GitHub, its page keeps those it shows and asks for them again.
+
+- When an issue cannot be read, because the server has stopped, answers with an error,
+  or never answers, its page says so and offers Retry, and checks again by itself at a
+  widening interval.
+
+- A filtered `/issues` page no longer says “0 matching issues” or that no issue matches
+  while the issues of that state are not all saved, as when the closed ones are still
+  being fetched. It counts what has matched so far as a lower bound,
+  `3+ matching issues`, says that none fetched so far match, or that none are saved yet,
+  and says that none match only once every issue GitHub counts is saved.
+
+- When a refresh of the Issues list fails, `/issues` and the Issues tab try again by
+  themselves, once a minute until the list is current.
+  A rate limit is waited out, and a failure that trying again would not mend, such as
+  being signed out of GitHub CLI, waits for the reader’s Refresh.
+
+- The Activity feed no longer says “No matching activity for the current filters.”
+  or “No activity in this time window.”
+  while one of its sources, such as GitHub’s Issues list, has not loaded.
+  The feed and its coverage bar name each source not loaded yet and each that could not
+  be loaded.
+
+- When the Issues list cannot be read, because the server has stopped, answers with an
+  error, or never answers, `/issues` and the Issues tab say so and offer Retry.
+  `Load more` that fails says so as well, keeps the rows, and can be tried again.
+
+- Fixed two reads of one repository’s saved GitHub data disturbing each other when a
+  server that had not written that data since it started made them at the same time,
+  beside another Metabrowser process that had the same data open.
+  One read’s look at the catalog’s files dropped the file locks of the other, so the
+  other process could move pages under it: a pull-request list could show the rows of a
+  later refresh with the counts of an earlier one until it was next read, and in a
+  stress test the reading process crashed when the other process was killed and
+  replaced. Such reads now take turns within a process.
+  A list of pull requests or issues that cannot be read within a few seconds says it
+  could not be loaded and is read again: it is not shown as a repository with nothing
+  saved, and GitHub is not asked for it.
+  A refresh that waited for saved data in use by an earlier version or by another read
+  says to retry in a moment, and does not name the command that clears the cache
+  (`mb-4esl`).
+
+- Fixed **Reset saved data** damaging a repository’s saved GitHub data while a second
+  Metabrowser was using the same cache.
+  While a reset waited to close the server’s connections to the saved data, pages that
+  read it meanwhile opened and closed its files beside those connections, which dropped
+  the file locks SQLite relies on, and a reset that could not finish could leave the
+  data without its write-ahead log.
+  Saved rows could then go missing without a word, or the data be damaged so that no
+  refresh could write it until it was reset again.
+  Only data fetched from GitHub is kept there, and it is fetched again.
+  A server now lets nothing else open the saved data’s files until its connections to
+  them are closed, and a reset removes the database before anything else.
+  Saved data that could not be read is replaced the same way, so another Metabrowser
+  that opens it just then no longer damages the empty data that takes its place.
+  If another program makes a file in its place just then, the refresh says so and names
+  the command that clears the cache.
+
+- **Reset saved data** no longer waits without end for a page of the same server that is
+  still reading the saved data.
+  It gives up in time to say that the data could not be reset, removes nothing, and can
+  be pressed again; `POST /api/plugin/github/cache-clear` answers `409 cache_busy`. A
+  refresh that waited for the same reason says to retry in a moment, and does not name
+  the command that clears the cache.
+  A reset that another Metabrowser keeps from the saved data’s lock all that time
+  answers `409 cache_busy` too, where it answered `409 cache_unwritable`.
+
+- When one of the Issues list’s checks on a running refresh fails, the list checks
+  again, at a widening interval, and shows what the refresh brought.
+
+- An issue’s page left open after its refresh failed tries again by itself, once a
+  minute until it succeeds.
+  A rate limit is waited out, and a failure that trying again would not mend, such as
+  being signed out of GitHub CLI, waits for the reader’s Refresh.
+
+- A refresh of an issue that could not be started offers Retry beside its message.
+
+- The pull requests an earlier version saved hold no milestone, assignee, review
+  decision, or comment and reaction count.
+  After an upgrade, a filter or sort on one of those through
+  `GET /api/plugin/github/pulls` or `metab api` is answered as not known
+  (`"matched": null`, with the parameters named in `unknown`) until the next refresh has
+  read the list again, and no longer as if no pull request had one.
+  The rest of the saved list is answered meanwhile.
+
+- When the list of a pull request’s commits cannot be read, or GitHub cannot be asked
+  for it, the pull request’s `Commits` tab says so and offers Retry, within a minute
+  even if the server never answers.
+  The tab goes on checking, at a widening interval, and shows the list once the server
+  can answer. A fetch that takes minutes is waited for until it ends.
+
+- In **Work offline**, the Issues list and issue pages start no refresh, so they say
+  what is saved, or that nothing is yet, and not that GitHub could not be reached.
+
+- A filtered or sorted Pull requests page no longer says “0 matching pull requests”
+  while the list is loading or being read again after an upgrade.
+  It reads its rows again whenever the list changes, counts what has matched so far as a
+  lower bound, `34+ matching pull requests`, and says that none match only once the
+  whole list has been read.
+  When Metabrowser’s server does not answer for a filter, the page says so, with
+  **Retry**, also while the list shows a failure of its own.
+
+- Pulse writes the pull requests and issues opened, merged, or closed in its window as a
+  lower bound, `200+ opened`, while only part of the list has been fetched.
+  Quick Search then says that none of those fetched match, and not that there are none.
+
+- Fixed the application cache failing to open in a process that already had more than
+  about a thousand files open.
+  The check of a cache directory’s file locks waited for its second process with
+  `select`, which raised `ValueError: filedescriptor out of range in select()` there,
+  and every later use of the cache in that process failed the same way.
+  It now waits with `poll`, which has no such ceiling.
+
+- Fixed SQLite database views failing in a server that already had more than about a
+  thousand files open.
+  The wait for the process that reads a database raised the same `ValueError` on every
+  read, and it waits with `poll` now too.
+
+- Add a header **Cloud Status** control (`#nav-network-btn`, beside **Refresh**) with a
+  WCAG-verified connectivity indicator (online, degraded, offline, and server
+  disconnected), a live MenuMeters-style network activity meter fed by memory-only
+  ETag-validated `GET /api/health` and `ActivityMeter`, and a scrollable popover
+  (`#network-status-panel`) offering **Work offline**, subsystem health summaries,
+  GitHub API telemetry, and an embedded live JSONL event-log minibrowser over
+  `GET /api/event-log/view/{timeline,slowest,kinds,errors}` with a published
+  `event-log-record-v1.schema.yaml` schema and **Open full logs** overlay
+  ([Operational Status](docs/design-system.md#operational-status),
+  [Real-Time Debugging](docs/dev-realtime-debugging.md#browsing-the-log)).
+
+- Unify inline error presentation around a two-tier grammar (`mb.renderInlineNotice` and
+  `mb.objects.registerHealthProvider`): retire fragmented inline **Details** and
+  late-wait injections in favor of the Cloud Status popover, suppress noisy inline
+  GitHub degradation banners over healthy local Git and cached views in Overview, Pulse,
+  Activity, Contributors, Pulls, and pull request pages, and preserve honest inline
+  recovery notices when views have no saved content or saved GitHub data requires
+  **Reset saved data**
+  ([Reader Messages](docs/design-system-messages.md#where-the-detail-goes)).
+
+- Split GitHub API self-ceilings and prefetch reserves cleanly between REST (`core`) and
+  GraphQL (`graphql`), refund zero-point and `304 Not Modified` prefetch runs, schedule
+  `NetworkSlots` by lane priority with separate Git transfer and interactive API pools,
+  warm pull-request status/checks, visible stack members, and repository labels online
+  for offline reading, remove redundant per-page account checks during pull-request file
+  pagination, and skip redundant `state.yml` rewrites and noisy startup fetches while
+  offline.
+
+- Add trust-profile-safe conditional `ETag` / `304 Not Modified` validation across
+  pinned Git revision content routes, `GET /api/kpress/render`, and rendered GitHub
+  pull-request assets; split pull-request conversation timelines into cache-only
+  `GET /api/plugin/github/pull-timeline` and coordinator-managed
+  `POST /api/plugin/github/pull-timeline-refresh` with incremental partial-page
+  persistence; unify client keeps (`view=types`, `pull-size`, stack comparisons, and
+  hover prefetch ETags); and fall back gracefully offline for external avatars, broken
+  inert images, print preview, link cards, and guided reviews.
+
+- **App contract:** `GET /api/cache/sources` now accepts repeatable bounded `url` query
+  parameters (up to `MAX_URL_FILTERS`, rejecting excess or invalid values with HTTP
+  `400`) for O(1) repository cache lookups without scanning the cache directory, the
+  macOS app now posts reachability and wake hints to `POST /api/source/connectivity`,
+  and Check Setup treats `network_error` doctor status as neutral informational state.
+
+- Serving a GitHub pull-request URL on an already-cached mirror (`metab serve` /
+  `metab open`) no longer blocks CLI startup waiting on a network pull-request fetch:
+  cached pull requests open immediately and uncached pull requests bind on the cached
+  mirror so the browser loads or reports offline status asynchronously.
+
+- In the Cloud Status popover, **Open full logs** delegates to the native macOS Event
+  Log window when hosted inside the macOS app’s WebKit bridge, while keeping the
+  in-browser overlay modal unchanged in standalone browsers.
+
+- **App contract:** `POST /api/source/link` now includes `"outcome"` on its responses
+  and returns HTTP `502` with `code: "selection_fetch_failed"` when the refresh a
+  pending link waited for could not reach the origin, instead of misreporting offline
+  failures as `404`. Mirror link resolution also compares against the canonical origin
+  URL for `file://` mirrors under the home directory, cross-process refresh followers
+  enter the failure hold after another process’s failed refresh, and missing-commit
+  lookups report companion pull-request fetch failures honestly.
+
+- **Offline mode and connectivity recovery:** Added `--offline` (and the
+  `METABROWSER_OFFLINE` environment variable) to `metab serve`, `metab open`,
+  `metab show`, `metab api`, `metab doctor`, and `metab check` for guaranteed zero
+  outbound network access against local folders and cached mirrors (while rejecting
+  `metab fetch --offline` and `metab remote --offline`). Added
+  `POST /api/source/connectivity` to report browser/native online, offline, constrained,
+  or manual-offline hints, backed by an app-scoped connectivity coordinator with bounded
+  pre-connect reachability probes, sleep/wake recovery, shared cross-surface rate-limit
+  holds, SSE heartbeat watchdogs, and automatic browser projection recovery.
+
+- Harmonize right-hand companion rails across Markdown documents (`TOC`), Folder
+  `Overview` (`Repo Summary` About rail, `Files Summary` legend, `README` `TOC`), and
+  GitHub Pull Request and Issue pages under one shared `Companion Rails` design-system
+  contract (`--companion-rail-*` tokens, `@container kpress-doc (width >= 70rem)`,
+  uppercase `.companion-rail-heading` labels, zero inter-section horizontal rules,
+  omitted empty read-only sections, no wide-band `TOC` fade-in animation, in-flow
+  `Files Summary` legend track, wide `--doc-max-chars` overflow cap, `--reading-unit`
+  centering, and borderless top narrow-pane disclosure), fix short PR/Issue vertical row
+  stretching, and tighten vertical margins and heading proximity around tables and block
+  elements in prose (`mb-wkd4`).
+
+- Make horizontal padding in [The Tab Bar](docs/design-system.md#the-tab-bar) adapt
+  contextually to the host pane’s width via a shared `tab-host` container query
+  (`--tab-compact-padding-x` up to `--file-tab-padding-x`), keeping left-navigation tabs
+  compact in default and narrow sidebars while preserving full padding in wide panes and
+  main views (`mb-2fw9`).
+
+- When a refresh of the repository header, Activity, Releases, or a contributor’s GitHub
+  profile starts and the page then sees it fail, the page asks again by itself each time
+  the wait that failure left ends, until GitHub answers.
+  It used to keep the failure until Retry was pressed or the page was reloaded.
+  Either, or a lost connection that comes back, is still needed after a failure to reach
+  GitHub at all, which leaves no such wait, and after one the page did not see before
+  that wait ended, because the reader was on another page or had this one in the
+  background meanwhile, or the refresh ran on after the page stopped following it.
+
+- When the server never answers a request for the repository header, Activity, Releases,
+  or Contributors, the page now stops waiting after half a minute and takes the refresh
+  as failed: a view with nothing else to show says so, with Retry, and **Cloud Status**
+  says it for the others.
+  It used to show the refresh as running until the page was reloaded, and a **Reset
+  saved data** that met such a request kept every Reset button disabled.
+
+- **Contributors:** refreshing the Contributors tab now has it ask GitHub again about a
+  contributor further down a long list than one request can name, so one whose commit
+  was pushed since the tab last asked gets their account.
+  Such a row used to stay without one until the tab was left and opened again.
+  GitHub’s answer that it has no such commit is kept for a minute, so a refresh sooner
+  than that leaves the row as it was.
+
+- A contributor whose newest commit is not on GitHub yet no longer costs a GitHub
+  request each time a page looks, or makes the other contributors on the Contributors
+  tab wait behind it. GitHub’s answer that it has no such commit is remembered for a
+  short time, so a commit pushed since is still found soon after.
+
+- The Contributors tab and Overview ask for contributors’ GitHub accounts as the page a
+  reader is looking at while they are the tab in view, and from the background share
+  only while kept behind another tab.
+  A tab opened after the background share ran out no longer stays without accounts.
+  Each return to the tab asks again for what its rows lack, so a commit pushed in the
+  meantime gets its account without a reload.
+
+- `POST /api/plugin/github/contributors-refresh` takes `selected` to say a reader chose
+  one contributor, as opening a contributor’s profile does.
+  A request that names one login and nothing else is no longer taken for that choice:
+  without `selected` it is an ordinary batch, which waits for every hold an automatic
+  request waits for.
+
+- **Plugin SDK:** a projection handle’s `refreshRun(options)` refreshes as
+  `refresh(options)` does and answers how that run ended: `applied` with the answer the
+  projection took, `failed` with the error, `superseded` when another refresh overtook
+  it, or `aborted` when its request was aborted with nothing in its place or the handle
+  had been released
+  ([Browser Object Store](docs/project/architecture/arch-object-model.md#browser-object-store-mbobjects)).
+  It never rejects, and it tells a failed request from an overtaken one, which
+  `refresh()` does not.
+  The method is additive, so `PLUGIN_SDK_VERSION` is unchanged.
+
+- After a failed request for contributors’ GitHub accounts, the Contributors tab and
+  Overview’s Top Contributors ask again once GitHub may be asked again.
+  They used to stay without accounts until the page was reloaded.
+
+- A request for contributors’ GitHub accounts that arrives while another page’s request
+  is running is no longer dropped: it is sent again when that request finishes.
+
+- The Contributors tab no longer calls a contributor “Unlinked” before GitHub has
+  answered. A row reads Unlinked only when GitHub has the contributor’s commit and links
+  its author to no account, and the contributor’s profile says “unlinked” of their Git
+  author identities only then.
+  Until GitHub answers, the row says nothing, and one small mark at the end of the
+  heading’s line shows while GitHub is being asked.
+
+- While the Contributors tab waits on GitHub with no account to show, it says why and
+  offers Retry, as Pulse and Activity do: after a failed request, and while background
+  GitHub updates are paused.
+
+- **Pull Request `Commits` tab and single-commit view:** Added the `Commits` (`M`) tab
+  at `/pull/<n>/commits` with day-grouped commit rows, inline message and trailer
+  disclosure, head check status, and 7-character copyable commit hashes, plus
+  `/pull/<n>/commits/<sha>` single-commit diff views with `Prev` / `Next` navigation
+  served from local mirror or checkout overlay stores (`GET pull-commits`,
+  `POST pull-commits-refresh`, `GET pull-commit-comparison`).
+
+- **Unified commit vocabulary and user avatar icons:** PR Conversation commit rows now
+  link in-app to `/pull/<n>/commits/<sha>` with commit author avatars, and user avatar
+  icons (`actorIdentity` with cached GitHub contributor avatars and `circle-user-round`
+  fallback) now appear consistently across Commits sidebar rows, commit hover cards,
+  commit detail first paint, PR Conversation commits, PR Commits, stack menus, and Pulse
+  activity rows, alongside unified inline-code title rendering (`titleNodes`), leading
+  7-character commit hashes, and bold `#N` entity numbers.
+
+- Added read-only `/issue/<n>` detail pages with shared Conversation rendering,
+  right-hand metadata rail, sticky scroll header, comment permalinks, reactions,
+  minimized disclosures, full issue and pull-request timelines, chronologically nested
+  pull-request review threads with suggestion previews, `#N` / `GH-N` / `owner/repo#N`
+  autolinking, issue hover previews, in-app `Activity` issue links, and `Contributors`
+  issue metrics and recent issues.
+
+- **App contract:** Added `"issue"` to `PresentKind`
+  (`metab open <url> --dry-run --json`) and `SelectionKind`, and reduced GitHub
+  `/issues`, `/issues/<n>[#issuecomment-<id>]`, and `/pulls` URLs to `/issues`,
+  `/issue/<n>[#issuecomment-<id>]`, and `/pulls`.
+
+- Added GitHub Issues catalog browsing for GitHub repositories and checkouts: a new
+  `Issues` (`I`) navigation tab beside `Pulls`, the `/issues` wide-row collection page,
+  offline WAL-cached SQLite storage (`CATALOG_SCHEMA = 9` with `issues`, `issues_fts`,
+  and bounded newest-first closed-issue backfill), unified Quick Search (`#`) lookup
+  across pull requests and issues, in-app `/issues` KPI links on Overview and Pulse,
+  SQLite-backed `issue_velocity`, and an `issues` source in `GET /api/updates`.
+
+- Upgraded `/pulls` and `/issues` with shared faceted filtering (`Author`, `Labels`,
+  `Assignees`, `Milestones`, `Type` or `Reviews`, and `Sort`), debounced search,
+  Comfortable and Compact density toggle, URL query synchronization, bold titles and
+  `#N` identifiers, `+N` label overflow, stacked assignee avatars, milestone pills,
+  comment counts, and review-decision badges; reassigned SQLite’s `Info` view shortcut
+  key from `i` to `d` to reserve `I` globally for `Issues`.
+
+- Each version of Metabrowser now keeps a repository’s GitHub data (the pull-request
+  list and records, changed files, statuses, repository metadata, contributors,
+  activity, and releases) in a provider store of its own,
+  `sources/<slug>/provider/<format-id>/`, where every version used to share the source’s
+  `pulls/` directory. The format id names every shape the build saves, so versions that
+  save different shapes never open the same files: a build no longer answers
+  `newer_cache` because a newer build used the same cache, two builds no longer replace
+  each other’s catalogs, and **Reset saved data** and `cache-clear` clear only what the
+  running version saved.
+  What earlier versions saved in `pulls/` is left exactly as it is (`mb-9oao`).
+
+- A version that opens a repository for the first time begins with what the version
+  before it saved: the first read copies that version’s pull-request list, statuses,
+  repository metadata, contributors, activity, and releases into its own store, with no
+  request to GitHub, so they are shown at once and offline, at the age they were
+  fetched, and the next refresh asks GitHub only for what changed since.
+  The pull requests opened most recently come with their records, changed files, and
+  timelines; in a repository where some hundreds were opened, the older ones are fetched
+  again when they are next opened, and are not available offline until then.
+  The earlier version’s files are only read.
+  A list saved before the last **Reset saved data** is not brought back, by this version
+  or a later one. A **Reset saved data** in one version does not clear what another
+  version has already copied into its own store: each version clears its own.
+  While the copy cannot be made, in a cache directory that cannot be written or on a
+  disk with no room, the earlier version’s list of pull requests is shown from where
+  that version keeps it, but not the pull-request pages it saved: a pull request’s own
+  page and its changed files read as not cached until the copy can be made, where the
+  earlier version went on showing them.
+  A refresh of the list in that time ends `cache_unwritable` without asking GitHub for
+  the list. Until old stores are collected, each version that opened a repository keeps
+  its own copy of that repository’s GitHub data.
+
+- A pull-request catalog that is well formed but is not the shape its version names is
+  no longer replaced with an empty one: it is kept, the refresh ends `unknown_cache`,
+  and **Reset saved data** clears it.
+  Only a file SQLite cannot read as a database is replaced and fetched again.
+
+- `metab doctor` and `metab cache list` check the pull-request catalog of the running
+  version’s own store, as it stands, and no longer report one another version keeps.
+  The remedy `metab doctor` gives for a catalog it cannot read is **Reset saved data**
+  or the `cache-clear` command, which clear that store alone, in place of
+  `metab cache clean --source`, which removes the whole source.
+
+- The root header’s repository standing and the Pulse panel no longer show a loading
+  placeholder forever while GitHub holds background updates (a rate limit, the
+  background budget floor, the hourly ceiling, or a wait after a failure).
+  The header shows nothing, and the panel says why, with when the next attempt is due
+  and Retry; once that time passes, the page asks again by itself.
+  The repository metadata, activity, releases, and contributors routes name the hold
+  their page’s own background update would meet in a new `hold` field, which replaces
+  the releases route’s `rate_limit_reset_at`
+  ([Refresh Holds](docs/project/architecture/arch-plugin-github.md#refresh-holds)).
+
+- Activity no longer says “Showing local Git activity while GitHub activity refreshes.”
+  when GitHub activity is held rather than refreshing: it says why instead, and
+  `/api/updates` reports the held `github-activity` source as `held` with the hold’s
+  reason, not `pending`.
+
+- A contributor’s Git author identities list shows its loading placeholder only while
+  the identities are on their way, and says they are unavailable when the request fails
+  or the history cannot be read, instead of keeping the placeholder beside the error.
+
+- GitHub notices that say when the next attempt is due give the time as your clock reads
+  it, a time of day when it is today and a short date and time otherwise.
+  The Pulse panel, Pulse, Activity, and Contributors printed an ISO timestamp, and the
+  Pulls list and a pull request’s changed files the full date and time.
+  For plugins, `metabrowser.rateLimitText` now takes the envelope’s ISO stamp and
+  formats it itself, and the new `metabrowser.refreshHoldText` says what an envelope’s
+  `hold` means, with the same time
+  ([Refresh Holds](docs/project/architecture/arch-plugin-github.md#refresh-holds)).
+
+- Align the `/pulls` operational status bar and advisory banner with the main pane
+  content gutter (`--content-padding-x` plus `--reading-inset`) instead of sidebar
+  padding, stop rendering breathing loading skeletons or an empty-filter message when
+  saved GitHub data fails with `newer_cache` or another refresh failure, and expose the
+  **Reset saved data** recovery action on Overview, Pulse, Activity, and Contributors
+  notices. One press of **Reset saved data** now recovers every view: Overview, Pulse,
+  Activity, Contributors, the Pulls tab, `/pulls`, the pull request page, and the stack
+  page all fetch again, where before only the view pressed did (`mb-qh1j`).
+
+- Change the **View on GitHub** split button to a compact icon-only muted GitHub mark
+  next to the dropdown chevron (`[logo | v]`), keeping `aria-label`, tooltip, Copy Link,
+  and Open in Browser unchanged, and place it directly to the right of the repository,
+  folder, file, commit, or stack title (or beside the `#number` on pull request pages)
+  with its menu kept inside the main view, clear of the navigation pane, at every width.
+
+- Stop a page’s header moving 1px as its View on GitHub button arrives.
+
+- Style only the duration in relative ages (`45m ago`, `in 2h`) with freshness color,
+  recent bold weight, and tabular numerals, leaving repeated affixes (` ago`, `in `)
+  muted and regular everywhere to match compact ages (`45m`).
+
+- Use the shared `.content-body` outer gutter consistently across Pulse, Activity,
+  Contributors, and Treemap (with `--content-wide-max-width` on wide dashboards), flush
+  Overview section headers, and tighter leading padding on notched tag chips.
+
+- Use a compact branch/tag chip inside the Files-tab chooser trigger and replace the
+  duplicated current-ref row at the top of the opened chooser menu with a single muted
+  mode heading (`Local mode`, `Local mode · read-only revision`, `Cloud mirror mode`, or
+  `Local mirror mode`).
+
+- Replace generated `U+2009` thin-space pseudo-elements on inline link destination icons
+  with CSS inline padding (`--link-icon-gap`) so serif webfonts never render
+  missing-glyph boxes between link icons and text.
+
+- Rename Overview headings to `Repo Summary` and `Files Summary`, unify Overview preview
+  lists (`Top Contributors`, `Recent Branches`, `Releases`, and `Recent Activity`) on
+  `OVERVIEW_PREVIEW_LIMIT` with `Total` qualifiers on sliced heading tallies, remove
+  interior horizontal rules around sub-sections inside `Repo Summary`, promote
+  `Releases` to the sub-section heading register, and drop duplicate latest-release and
+  CI status items from the root standing line.
+
+- Align leading icons and disclosure toggles on multiline Activity and `mountList` rows
+  to the first line.
+
+- Lower Markdown automatic table-of-contents thresholds (`TOC_MIN_HEADINGS` and
+  `TOC_MIN_WORDS`) so repository READMEs and medium-length guides display a table of
+  contents while short notes remain uncluttered.
+
+- Sharpened the left notch angle on tag chips (`--git-ref-tag-notch: 6px` compact, `8px`
+  standard) so tags separate clearly from branches at a glance.
+
+- Expanded the branch chooser dropdown to fill available viewport height while clamping
+  it strictly inside the viewport and re-measuring on window resize.
+
+- Aligned upstream Activity, Pulse, and Contributors surfaces with the badge and icon
+  system: replaced the Activity contributor filter chip’s Unicode `×` with the shared
+  Lucide `x` SVG (`ACTIVITY_REMOVE_GLYPH`), updated `.folder-activity-feed-pill` to the
+  compact square tag tokens, and converted raw `file-header-badge` spans in Activity,
+  Pulse Releases, and Contributors profile headers to `mb.statusBadge(...)`.
+
+- Softened light-theme branch chip colors (`--git-ref-local` to `oklch(0.5 0.065 205)`,
+  `--git-ref-remote` to `oklch(0.5 0.08 259.52)`), preserving WCAG AA contrast against
+  `--git-ref-bg`.
+
+- Unified box header and tab bar heights onto a 3-step vertical rhythm using the new
+  `--section-bar-height: 30px` token across tab bars, plain and Markdown diff file
+  headers, pull request card headers, and guided review outline headers.
+
+- Switched clickable button-like badges (`Checks failing`, the pull request stack
+  trigger, clickable table references, and image fallback chips) to full pills
+  (`--radius-pill`), while keeping static badges square (`--radius-chrome`) and branch
+  chips softly rounded (`--radius-tag`).
+
+- Separated compact (`16px`, `11.05px`, `0 4px` padding) and standard (`20px`, `13px`,
+  `0 6px` padding) branch chip tiers, retired `--tag-height`, and kept branch chips
+  compact inside the branch chooser menu while leaving the top-level Files-tab trigger
+  at standard size.
+
+- Tokenized the remaining literal-pixel SVG sizes (`--menu-seg-icon-size`,
+  `--toggle-chevron-size`), removed the literal-pixel SVG allowlist, aligned the section
+  disclosure chevron stroke weight to `2.5` to match other compact disclosures, padded
+  the GitHub Octicon viewBox so its visual ink coverage matches Lucide glyphs, and added
+  automated stroke-weight, ink-bounds, and Chrome ink-height checks.
+
+- Replaced the page-shaped PR “Status unavailable” badge glyph with Lucide
+  `circle-question-mark`, moved `layers` and `print` out of the eager startup icon
+  registry into on-demand modules, switched `serif`/`sans` reading-font icons to vector
+  paths matching KPress, added missing linecaps on the issue link glyph, and replaced
+  ad-hoc `☰` and `×` control characters with Lucide `list` and `x` SVGs.
+
+- Made clickable internal badges (such as the pull-request Checks readiness link) and
+  the pull-request stack trigger use rounded corners (`--radius-tag`), while static
+  badges, PR labels, `Required`, topics, and chooser tags stay square
+  (`--radius-chrome`). Branch/ref chips keep `--radius-tag` as an explicit exception.
+
+- Switched branch and tag chips (`.git-ref`) to use the solid-inverse fill everywhere
+  instead of only on trunk, keeping `.git-ref-head` as an additive outer outline ring.
+
+- Split the branch action menu header onto two lines with the muted ref kind above the
+  primary-ink branch or tag name.
+
+- Sized pull-request state (`Open`) and readiness (`Checks failing`) badges naturally to
+  their label and glyph by removing invisible sizer elements.
+
+- Added explicit compact (`16px`) and standard (`18px` branch/tag, `20px` status/PR
+  badge, `24px` filter pill) CSS size tokens and shared `mb.statusBadge` SDK helper.
+
+- Unified `.file-header-badge` (`22px` → `20px`, plus `.file-header-badge-compact`
+  `16px`), `.counterpart-group` (`22px` → `24px`), and `.table-live-pill` (`26px` →
+  `24px` pill).
+
+- Added `{ size: "standard" }` (`18px` `.git-ref-standard`) for prominent branch chips
+  including the Files-tab top-level branch chooser, pull-request and stack headers,
+  `/pulls` wide rows, and commit page headers while keeping compact `16px` chips in
+  history rows, dropdown lists, and dense tables.
+
+- Right-sized the pull-request stack trigger chip to match status badges (`20px`) with a
+  `12px` layers icon and centered optical alignment.
+
+- Aligned pull-request Checks rows into a CSS subgrid so status badges share one column
+  width and check details start on one edge with safe wrapping.
+
+- Restored inline-block optical centering on diff file-status letters
+  (`.diff-file-kind`) and scoped card-header badge spacing so leading Guided Review
+  badges stay flush.
+
+- Fixed an Activity tab mount race where preloaded GitHub activity settled during
+  Overview could leave the Activity feed showing local-Git-only items until manual
+  refresh, and ensured clicking **Load more** recovers cleanly after a background feed
+  generation shift (`409 updates_stale`).
+
+- The file API accepts a source-qualified checkout address.
+  A read can follow a branch or pull head, open a fixed revision, or read the working
+  tree while other requests keep using their own source.
+
+- Code addresses name the working tree, branch, tag, revision, or pull request head.
+  Open a copied address or revisit it with Back or Forward to return to that source.
+  Browsing one source leaves other windows on theirs.
+
+- Browser tab titles use the current page’s name.
+
+- **App contract:** the optional navigation history bridge shares direction
+  availability, shortcut requests, Shift hints, and page labels with the native app.
+
+- **Faster repository Pulse, Activity, and Contributors loading with zero loading
+  flicker:** Eliminate breathing-box recreation strobes and stylesheet height jumps on
+  `Pulse` (`L`), `Activity` (`Y`), `Contributors` (`C`), and Overview panels; decouple
+  Overview’s `Recent Activity` feed from `git-pulse` indexing and eliminate duplicate
+  `/api/updates` refreshes; defer hidden sidebar Pulls prefetching until Overview
+  settles; add conditional `304 Not Modified` polling for GitHub activity and releases;
+  and pre-warm sibling repository tabs and assets during idle time on Git and GitHub
+  repository roots while keeping plain folders and subfolders quiet.
+
+- **Dedicated `Pulse` (`L`) and streamlined `Activity` (`Y`) root tabs:** Split
+  repository telemetry and the chronological feed into two focused Git-root folder tabs
+  in the order **Overview (`O`) · Pulse (`L`) · Activity (`Y`) · Contributors (`C`) ·
+  Treemap (`M`)**
+  ([Pulse Tab](docs/project/architecture/arch-interface-files.md#pulse-tab),
+  [Activity Tab](docs/project/architecture/arch-interface-files.md#activity-tab)).
+  `Pulse` (`L`) owns the period-selectable KPI strip, pull-request and issue velocity
+  bars, stacked per-commit or bucketed commit timeline, Mon–Sun weekday chart,
+  standalone GitHub **Releases** (`#pulse-releases`), and two-column **Branches and
+  Tags** (`#pulse-refs`); `Activity` (`Y`) opens directly on the day-grouped
+  chronological feed with zero telemetry bands above it; and **View on GitHub** maps
+  `Pulse` to `/pulse` and `Activity` to `/activity`.
+
+- **Overview two-section split (`Pulse Overview` and `Recent Activity`):** Replaced the
+  single Repository Pulse block above **File Overview** and **README** with two
+  independently collapsible, persisted sibling summary sections sharing `mb.objects`
+  projections with zero duplicate fetches: **Pulse Overview**
+  (`data-section="pulse-overview"`, **Full pulse** → `#pulse`) projecting `Pulse` (`L`)
+  with the About strip and 15 rem wide-pane rail (homepage, topics, the last several
+  releases with relative ages, and community files), shared KPI strip, compact commit
+  timeline, and concise Top Contributors (with aligned share bars) and Branches cues,
+  and **Recent Activity** (`data-section="recent-activity"`, **All activity** →
+  `#activity`) projecting `Activity` (`Y`)’s top recent changes with zero README layout
+  shift
+  ([Folder Overview Is a Panel Stack](docs/project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack)).
+
+- **Repository Pulse shared visual polish, paginated GitHub releases, unified
+  identities, and per-commit stacked bars:** Aligned `Overview`, `Pulse`, `Activity`,
+  and `Contributors` onto shared borderless `.section-heading` titles, calm hairline KPI
+  boxes, explicit timeframe/unit timeline captions with responsive X-axis ticks
+  (`pulse-timeline-chart.js`), host merged-purple tokens (`--status-merged` and
+  `--chart-series-merge`), and design-system hover rules
+  (`--viz-data-mark-hover-filter`, never scaling vertical bars); added cached paginated
+  GitHub **Releases** routes (`GET/POST /api/plugin/github/releases{-refresh}`) backing
+  Pulse’s GitHub-only **Releases** band alongside the two-column **Branches and Tags**
+  band; added `contributor_aliases` in `config.yml` with opaque in-memory hashing and
+  unified GitHub contributor identity normalization across `Overview`, `Pulse`,
+  `Activity`, `Contributors`, `/api/updates`, and `Commits`; and added measurement-gated
+  per-commit stacked green addition, red deletion, and purple merge bars
+  (`GET /api/git/pulse/commits`, `PULSE_COMMIT_BARS_MAX_COMMITS`) with hierarchical
+  pull-request and stack grouping brackets (`commit_groups` on
+  `GET /api/plugin/github/activity`) that degrade cleanly to bucketed cadence bars over
+  cap or on shallow histories.
+
+- Added the unified `/api/updates` and `/api/updates/item` activity composer and the
+  **Activity** (`Y`) chronological news feed on Git repository roots, with kind filter
+  chips, honest source coverage, inline clumped-update disclosure, contributor filtering
+  (`View all in Activity`), and keyset `Load more` pagination
+  ([Activity Tab](docs/project/architecture/arch-interface-files.md#activity-tab)).
+
+- Added cached GitHub repository activity, event, and offline KPress-sanitized release
+  notes routes (`GET/POST /api/plugin/github/activity{-refresh}`,
+  `GET /api/plugin/github/release-markdown`) alongside incoming and outgoing GitHub
+  `/pulse`, `/activity`, and `/graphs/contributors` counterpart routing.
+
+- Fixed vertical alignment of inline badge icons, category icons, narrow pull-request
+  readiness icons, and bordered card/bar header text (`.github-pull-card-head`,
+  `.github-pull-guide-card-head`, `.diff-file-bar`) across Clean and System fonts.
+
+- Fixed immediate badge and chip defects: `.github-pull-required` and
+  `.repo-pulse-topic` sizing, `overflow: clip` baseline preservation on stack tallies
+  and wide-row labels, `.file-header-badge` explicit sans font and line-height,
+  `.event-log-kind` content width, contributor `Bot`/`Unlinked` badge spacing, visible
+  fills on five `--viz-surface` badges, `.badge-live` AA contrast and reduced-motion
+  stop, `.compression-badge` box height, `.table-stored-mark` and `.table-chip-remove`
+  centering, `/pulls` remote branch chip styling, and `.tree-container-badge` width for
+  two-character SQLite badges.
+
+- Added systematic `--format text|json|yaml` output handling (with `--json` and `--yaml`
+  shorthands) across every structured `metab` command, backed by a shared serializer in
+  `cli/core/output.py` that lazy-imports PyYAML only when YAML is requested, rejects
+  conflicting format flags with exit `2`, and disables ANSI color for structured output.
+  See [Command Line](docs/reference-cli.md#the-shape-of-a-command).
+
+- Redesigned `metab plugins list` to display a right-aligned `HOOKS` count instead of a
+  wide comma-separated route list so the table fits cleanly within 88 columns with no
+  trailing whitespace, added `-v`/`--verbose` for wrapped hook route names, and applied
+  semantic ANSI colorization (TTY / `--color always` only) via a shared, sanitized table
+  renderer across CLI text outputs.
+
+- Added a `VersionedStore` compatibility registry covering `config.yml`,
+  `recent-targets.yml`, `layout.yml`, and each source’s pull-request catalog.
+  `metab doctor` now detects newer `recent-targets.yml` files and newer or unknown
+  pull-request catalogs with their remedies without modifying them, and
+  `metab cache list` reports per-source catalog compatibility diagnostics without
+  blocking `cache clean --source <slug> --apply`.
+
+- **App contract:** the macOS app now reads `code`, `found`, `supported`, and `error`
+  from `cache-sources` (`metab api '/api/cache/sources?...' --root <folder> --json`) so
+  HTTP 409 `future_format` responses report the newer cache format and advise upgrading
+  `metab` via `Help > Check Setup…` instead of prompting to clone.
+
+- **App contract:** Redesigned the `metab` CLI around explicit subcommands (`open`,
+  `serve`, `remote`, `fetch`, `show`, `api`, `walk`, `diff`, `check`, `config`, `cache`,
+  `recent`, `plugins`, `logs`, `doctor`, `docs`, and `help`) with lazy command loading,
+  standardized `--json` and `--color` global options (plus `--format yaml` on `api` and
+  `walk`), and an updated macOS app CLI contract (`apps/macos/metab-contract.toml`,
+  version probe `metab --color never --version`). Removed legacy flat-flag modes and
+  bare `metab TARGET` invocation.
+
+- **App contract:** `metab --doctor --json` adds `policy` and `scope` / `not recorded`
+  detail rows to the `event_log` check so callers can distinguish environment policy
+  from live server recording without claiming a running server is active.
+
+- Report truthful event-log writer health (`event_log.HealthSnapshot`) in
+  `/api/event-log`, `/api/event-log/failures`, and `METABROWSER_SETTINGS.EVENT_REPORTS`,
+  separating process role, effective policy and source, live writer state (`recording`,
+  `paused`, `unavailable`, `not_started`), current segment, and interruption errors.
+  Have Details fetch live health on open instead of freezing at bootstrap settings, and
+  update `metab --doctor` to report environment policy and saved storage without
+  claiming a live server is recording.
+
+- Replace the non-functional Retry action on `newer_cache` and `unknown_cache` GitHub
+  refresh failures with a **Reset saved data** action across the Pulls panel, `/pulls`
+  page, and pull-request page, calling `POST /api/plugin/github/cache-clear` for the
+  current repository and starting a fresh fetch on success.
+
+- Unify GitHub refresh failure copy and background watch pausing behind a single
+  `REFRESH_OUTCOME_POLICIES` table on `window.metabrowser`, covering all canonical
+  `PullRefreshStamp.outcome` codes including `newer_cache`, `unknown_cache`, and
+  `cache_unwritable`.
+
+- Unify `GhServerError` refresh stamps to `github_unavailable` across Pulls, files,
+  status, core, snapshot, and checkout paths, and stop Repo Pulse and Contributors from
+  showing raw server `last_refresh.message` strings in reader notices.
+
+- **Breaking (`PLUGIN_SDK_VERSION` `0.9`):** Tighten `OperationalStatus`,
+  `OperationalAction` (`kind: "activate" | "link"`), `OperationalDetails`,
+  `MetabrowserEventDetailsQuery`, `MetabrowserEventDetails`, and GitHub refresh-failure
+  models to remove optional fields, and build expandable event-log `Details` directly
+  into `window.metabrowser.mountOperationalStatus`.
+
+- Render operational status (including `Details` and `Retry`) and content advisories on
+  the `/pulls` wide-row page, add `Details` and shared cache-compatibility copy on
+  `/stack/<n>`, add ARIA `role` on pull-files notices, track `scan.outcome` in
+  `row-readiness.js`, and surface shared outcome copy for `status_unavailable` on pull
+  request checks.
+
+- Added the **Contributors** (`C`) folder tab on Git repository roots, pairing an
+  aggregate commit timeline with a ranked contributor directory, shared-axis
+  per-contributor sparklines, server-side pagination, and an in-app Contributor Profile
+  panel showing GitHub facts, collapsible merged Git identities, top touched areas,
+  recent commits, and recent pull requests
+  ([Contributors Tab](docs/project/architecture/arch-interface-files.md#contributors-tab)).
+
+- Upgraded Overview’s **Repository Pulse** Top Contributors section to merge multi-email
+  Git authors onto canonical GitHub identities, link each row directly to that
+  contributor’s profile in the **Contributors** tab, add an **All contributors** link,
+  and point the header’s **View on GitHub** counterpart link to `/graphs/contributors`
+  while **Contributors** is active.
+
+- **Repository Pulse Overview and root standing line:** GitHub repository roots now
+  display a reserved-height standing line in `.view-header` (visibility, archived,
+  template, and fork badges; compact stars, forks, and watchers counters with exact
+  tooltips; license link; latest release; and default-branch CI status) backed by a
+  shared `mb.objects` `"repo-metadata"` projection with quiet background refresh and
+  zero layout shift. Git roots also show a collapsible **Repository Pulse** panel above
+  **File Overview** and **README** with commit cadence, repository counts, an aligned
+  wide-band About rail (homepage, topics, release, community files), Top Contributors,
+  and Recent Activity, powered by shared `"git-pulse"` and `"repo-metadata"` projections
+  while plain folders remain untouched with zero Git or GitHub requests.
+
+- Add the browser object store (`window.metabrowser.objects`), shared view-header frame
+  helper (`window.metabrowser.mountViewHeaderFrame`), and on-demand virtualized object
+  list host (`static/object-list.js`) with typed objects, monotonic facet lanes,
+  collections, and ref-counted projections.
+
+- **App contract:** Align `--present` target kinds and `SelectionKind` to canonical
+  object-model type tokens (`folder`, `file`, `commit`, `pull-request`) with an explicit
+  `is_root` boolean distinguishing served roots and bare repository URLs from subfolders
+  and named trees, raising the macOS app’s minimum `metab` floor to `0.19.0`.
+
+- Add shared object-model primitives in `metabrowser.objects` (`ObjectHeader`,
+  `Reference`, `CollectionRef`, `Actor`, `ChangeTotals`, `BranchSide`, `FolderTotals`,
+  `Label`, UTC-second timestamps, and four-valued pull-request state derivation) and
+  report canonical `object: <type> <id>` identity in `metab --show`.
+
+- Project GitHub pull-request catalog rows and stack leaders to canonical `pull-request`
+  object summaries, share live `changes` and `readiness` facets through `mb.objects`,
+  and replace the `/pulls` placeholder with a full wide-row pull-request list page
+  featuring live Open / Closed / All filter tabs, branch merge badges, labels, diff
+  stats, and readiness badges.
+
+- Speed up GitHub pull-request Quick Search, ref-chooser branch lookups, and repeated
+  catalog reads while reclaiming backfill disk bloat by upgrading `catalog.sqlite3` in
+  place to `CATALOG_SCHEMA = 6` (`pull_catalog.py`): extracted scalar columns (`title`,
+  `author`, `head_repository`, `head_ref`, `draft`, `merged_at`), secondary indexes
+  (`pulls_head_repo_number`, `pulls_author_number`), and an external-content `pulls_fts`
+  FTS5 index replace `json_extract` and Python UDF scans in `catalog_heads` and
+  `catalog_search` (with escaped FTS5 token-prefix matching and a bounded scalar
+  `pulls.title` fallback for mid-word or Unicode casefold substrings); a bounded
+  process-local `(epoch, revision)` warm RAM overlay serves repeated `catalog_window`,
+  `catalog_heads`, and `catalog_search` `GET` reads with zero filesystem side effects;
+  and a one-shot post-backfill `VACUUM` with `TRUNCATE` checkpoint runs under the
+  source’s maintenance `DirLock` once bulk backfill completes above
+  `POST_BACKFILL_VACUUM_MIN_ROWS`, reclaiming ~41% of descending-insert B-tree bloat.
+
+## 0.18.0
+
+### Features
+
+- Live and refreshed views now update automatically in place across the pull request
+  changed-files tree, Stack Overview comparisons, the Commits tab, and Live Data Tables,
+  preserving scroll position, selection, and focus instead of withholding ready updates
+  behind manual offer buttons (such as “Show N more files” or “N new rows”). Added
+  additive `window.metabrowser` SDK helpers (`resolveLiveComparison`,
+  `preserveScrollAnchor`, and `anchoredScrollTop`), hardened multi-page replay, mount
+  claim, stack auto-follow, and pause lifecycles, and documented the policy in
+  [Automatic Live Updates](docs/design-system.md#automatic-live-updates).
+- Aligned rendered YAML and JSON diffs with the shared Values grid used by the main
+  structured file view and Markdown diff frontmatter, unwrapping an expanded single root
+  container under `Field | Value` or `Index | Value` headers while sharing branch
+  disclosure toggles, paging controls, scalar formatting, and change gutters and
+  preserving incremental subtree redraws and row budgets.
+- Eliminated multi-server SQLite and GitHub cache lock contention by running
+  Metabrowser-owned SQLite caches (the GitHub pull-request catalog and SoftSchema
+  collection index) in WAL mode through a shared connection pool with explicit
+  `BEGIN IMMEDIATE` write retries, FD-free per-call privacy checks, and zero-side-effect
+  read-only `GET` access, and by storing GitHub operational sidecars in WAL and Tier 2
+  JSON blobs in a content-addressed write-ahead blob store with grace-period orphan
+  cleanup. Existing pull-request catalogs upgrade in place without refetching from
+  GitHub.
+
+### Fixes
+
+- Fixed expanded disclosure chevrons in structured YAML/JSON Tree and diff views
+  pointing left (180°) instead of down (90°) so every disclosure chevron rotates solely
+  via the shared core rule (0° right when collapsed, 90° down when expanded).
+- Fixed clicking **Rendered** | **Source** on a diff file bar collapsing or expanding
+  the file card instead of only switching views across Changes, Docs, Guided Review, and
+  Stack views, whether the card is open or collapsed.
+- Cache cleanup accepts ordinary Finder `.DS_Store` files at the cache root and in
+  `sources/` and `repos/`, preserving complete inventory, alias checks, and unversioned
+  legacy admission. Their bytes count toward cache totals; links, foreign ownership,
+  unsafe modes, nested placements, and shared ACLs remain refused.
+
 ## 0.17.0
 
 ### Features

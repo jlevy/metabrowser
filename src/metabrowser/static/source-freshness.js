@@ -64,6 +64,15 @@
   // Refresh outcomes that are not failures: the fetch ran, or another process's is running.
   const QUIET_OUTCOMES = new Set(["succeeded", "default_branch_unknown", "refreshing_elsewhere"]);
 
+  // Refresh outcomes caused by upstream connectivity loss: reported as `offline` to Cloud Status.
+  const OFFLINE_OUTCOMES = new Set([
+    "network_unreachable",
+    "origin_unavailable",
+    "connection_interrupted",
+    "timed_out",
+    "tls_failed",
+  ]);
+
   /** @type {Readonly<Record<string, string>>} */
   const OUTCOME_DETAIL = Object.freeze({
     origin_unavailable: "The origin could not be read.",
@@ -185,6 +194,7 @@
       offer: null,
       error,
       follow: null,
+      details: null,
     };
     if (status === null || (status.subject !== "git_revision" && !folder)) {
       return hidden;
@@ -208,6 +218,7 @@
           offer: null,
           error,
           follow: null,
+          details: null,
         };
       }
       if (error === null) {
@@ -222,6 +233,7 @@
         offer: null,
         error,
         follow: null,
+        details: null,
       };
     }
     const age = relativeAge(status.last_fetch_at, page.nowMs);
@@ -243,18 +255,16 @@
       OUTCOME_DETAIL.failed;
     let label = "";
     let detail = "";
+    // Ambient mirror/origin refresh failures surface in Cloud Status (`describeHealth`)
+    // rather than injecting a noisy inline banner over already-visible local content.
     if (refreshing) {
       tone = "refreshing";
       label = "Refreshing…";
       detail = `Fetching from the origin, last fetched ${age}.`;
-    } else if (failed) {
-      tone = "warning";
-      label = folder ? `Refresh failed · origin fetched ${age}` : `Refresh failed · fetched ${age}`;
-      detail = why(outcome.outcome);
-    } else if (outcome !== null && outcome.outcome === "refreshing_elsewhere") {
+    } else if (!failed && outcome !== null && outcome.outcome === "refreshing_elsewhere") {
       label = "Refreshing elsewhere";
       detail = why("refreshing_elsewhere");
-    } else if (outcome !== null && outcome.outcome === "default_branch_unknown") {
+    } else if (!failed && outcome !== null && outcome.outcome === "default_branch_unknown") {
       label = "Default branch unknown";
       detail = why("default_branch_unknown");
     }
@@ -325,7 +335,82 @@
     if (label === "" && offer === null && error === null) {
       return hidden;
     }
-    return { visible: true, tone, label, detail, offer, error, follow: null };
+    return { visible: true, tone, label, detail, offer, error, follow: null, details: null };
+  }
+
+  /**
+   * Project source freshness status into a Cloud Status subsystem snapshot for
+   * `metabrowser.objects.registerHealthProvider("source-freshness", ...)`. Pure.
+   *
+   * @param {MetabrowserSourceStatus | null} status
+   * @param {{shown?: MetabrowserSourcePage | null, nowMs?: number, error?: string | null, checkout?: boolean}} [page]
+   * @returns {MetabrowserSourceHealthSnapshot}
+   */
+  function describeHealth(status, page = {}) {
+    const error = page.error ?? null;
+    const folder = page.checkout === true;
+    const dependsOnRemote = status !== null && status.refreshable === true;
+    const lastOkAt = status?.last_fetch_at ?? null;
+    const refreshing = loudlyRefreshing(status);
+    if (status === null) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: error !== null ? "degraded" : "online",
+        summary: error ?? "",
+        last_ok_at: null,
+        refreshing: false,
+        dependsOnRemote: false,
+      });
+    }
+    /** @param {string} code */
+    const why = (code) =>
+      (folder ? FOLDER_OUTCOME_DETAIL[code] : undefined) ??
+      OUTCOME_DETAIL[code] ??
+      OUTCOME_DETAIL.failed;
+    const outcome = status.last_outcome;
+    const failed =
+      dependsOnRemote &&
+      outcome !== null &&
+      outcome.operation === "refresh" &&
+      !QUIET_OUTCOMES.has(outcome.outcome);
+    if (error !== null) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: "degraded",
+        summary: error,
+        last_ok_at: lastOkAt,
+        refreshing,
+        dependsOnRemote,
+      });
+    }
+    if (failed) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: OFFLINE_OUTCOMES.has(outcome.outcome) ? "offline" : "degraded",
+        summary: why(outcome.outcome),
+        last_ok_at: lastOkAt,
+        refreshing,
+        dependsOnRemote: true,
+      });
+    }
+    if (dependsOnRemote && status.selection_state === "fetch_failed" && !refreshing) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: "degraded",
+        summary: SELECTION_DETAIL.fetch_failed,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    return Object.freeze({
+      id: "source-freshness",
+      level: "online",
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      dependsOnRemote,
+    });
   }
 
   /**
@@ -379,6 +464,7 @@
       offer: null,
       error: null,
       follow,
+      details: null,
     };
   }
 
@@ -712,13 +798,17 @@
       });
     }
 
-    function render() {
-      const model = describe(status, {
+    function currentModel() {
+      return describe(status, {
         shown,
         nowMs: deps.now(),
         error: error ?? followError,
         checkout,
       });
+    }
+
+    function render() {
+      const model = currentModel();
       if (model.follow !== null && !following && !disposed) {
         following = true;
         void follow(model.follow.ref);
@@ -793,8 +883,10 @@
       return deps.operations.waitForSignal(reply, lifetime.signal);
     }
 
-    async function poll() {
-      if (disposed || polling || !deps.isVisible()) {
+    const qualifiedRef = Boolean(deps.qualifiedHref && shown?.ref);
+
+    async function poll(presented = false) {
+      if (disposed || polling || (!deps.isVisible() && !(presented && qualifiedRef))) {
         return;
       }
       polling = true;
@@ -810,6 +902,18 @@
           accept(response.body);
           etag = response.etag;
           error = null;
+        } else if (
+          qualifiedRef &&
+          response.status === 404 &&
+          /** @type {{code?: unknown} | null} */ (response.body)?.code === "selection_not_found"
+        ) {
+          // The named ref disappeared. Reopen this address for its missing-source page.
+          if (!following) {
+            following = true;
+            deps.reload();
+          }
+          notifyChange();
+          return;
         } else if (response.status === 304) {
           error = null;
         } else {
@@ -824,6 +928,13 @@
         polling = false;
       }
       if (disposed) {
+        return;
+      }
+      if (!deps.isVisible()) {
+        // A presented WKWebView can still be occluded. Follow local ref changes once;
+        // probing the origin and scheduling the next check wait for a visible page.
+        render();
+        notifyChange();
         return;
       }
       if (error === null && status?.stale && !status.refreshing && !refreshAskedWhileVisible) {
@@ -936,10 +1047,27 @@
      * @returns {Promise<boolean | null>}
      */
     async function goWith(ref) {
+      if (deps.qualifiedHref) {
+        const href = deps.qualifiedHref(ref);
+        if (href === null) {
+          return false;
+        }
+        if (ref === shown?.ref) {
+          deps.reload();
+        } else {
+          deps.navigate(href);
+        }
+        return true;
+      }
       const view = deps.address();
-      const response = await deps.request("POST", PIN_ROUTE, {
-        body: view === null ? { ref } : { ref, view },
-      });
+      const response = await deps.operations.withRequestDeadline(
+        (signal) =>
+          deps.request("POST", PIN_ROUTE, {
+            body: view === null ? { ref } : { ref, view },
+            signal,
+          }),
+        { owner: lifetime.signal, timeoutMs: deps.timeoutMs },
+      );
       if (disposed) {
         return null;
       }
@@ -1113,6 +1241,24 @@
      * @returns {Promise<void>}
      */
     async function refreshNow() {
+      // The first status may still be on its way, or an earlier initial poll may have failed.
+      if (!disposed && status === null && error !== null && deps.isVisible()) {
+        if (polling) {
+          await nextChange();
+        } else {
+          await poll();
+        }
+      }
+      while (!disposed && status === null && error === null) {
+        if (polling || !deps.isVisible()) {
+          await nextChange();
+        } else {
+          await poll();
+        }
+      }
+      if (disposed || status === null) {
+        return;
+      }
       if ((await requestRefresh()) === null) {
         return;
       }
@@ -1122,7 +1268,7 @@
     }
 
     async function acceptOffer() {
-      const model = describe(status, { shown, nowMs: deps.now(), error: followError });
+      const model = currentModel();
       const offer = model.offer;
       if (disposed || switching || offer === null) {
         return;
@@ -1176,13 +1322,20 @@
     }
 
     return Object.freeze({
-      start: () => poll(),
+      start: () => poll(true),
       poll,
       requestRefresh,
       refreshNow,
       fetchMissing,
       acceptOffer,
       onVisibilityChange,
+      health: () =>
+        describeHealth(status, {
+          shown,
+          nowMs: deps.now(),
+          error: error ?? followError,
+          checkout,
+        }),
       dispose,
       snapshot: () => ({
         status,
@@ -1285,7 +1438,7 @@
     element.replaceChildren(...children, live);
     if (refocus) {
       const target = element.querySelector(`.${refocus}`);
-      if (target instanceof HTMLElement) {
+      if (target instanceof HTMLElement && !target.hidden) {
         target.focus();
       }
     }
@@ -1305,9 +1458,10 @@
     const live = document.createElement("span");
     live.className = "sr-only";
     live.setAttribute("aria-live", "polite");
+    let disposed = false;
     // A refresh the row shows running is a wait the event log hears of if it runs late, and
     // how it ended (static/event-reports.js, mb-9zp5). The reporter is an on-demand bundle,
-    // so it is told when the wait began.
+    // so it is told when the wait began; late waits surface in the Cloud Status popover.
     /** @type {{handle: MetabrowserEventWait | null, ended: boolean} | null} */
     let refreshWait = null;
     /** @param {MetabrowserSourceFreshnessModel} model */
@@ -1317,18 +1471,31 @@
         /** @type {{handle: MetabrowserEventWait | null, ended: boolean}} */
         const wait = { handle: null, ended: false };
         refreshWait = wait;
-        window.MetabrowserAssets?.ensureAsset("event-reports").then(
+        const ready =
+          typeof window.MetabrowserAssets?.ensureAsset === "function"
+            ? window.MetabrowserAssets.ensureAsset("event-reports")
+            : Promise.resolve();
+        ready.then(
           () => {
-            if (!wait.ended) {
+            if (!wait.ended && !disposed) {
               wait.handle =
-                window.metabrowser?.eventReports?.wait("source:refresh", { startedAt }) ?? null;
+                window.metabrowser?.eventReports?.wait("source:refresh", {
+                  startedAt,
+                }) ?? null;
             }
           },
           () => {},
         );
       } else if (model.tone !== "refreshing" && refreshWait !== null) {
         refreshWait.ended = true;
-        refreshWait.handle?.end(model.tone === "warning" ? "failed" : "ok");
+        const outcome = controller?.snapshot().status?.last_outcome ?? null;
+        const failedOutcome =
+          outcome !== null &&
+          outcome.operation === "refresh" &&
+          !QUIET_OUTCOMES.has(outcome.outcome);
+        refreshWait.handle?.end(
+          model.tone === "warning" || failedOutcome || model.error !== null ? "failed" : "ok",
+        );
         refreshWait = null;
       }
     };
@@ -1356,6 +1523,19 @@
           if (response.status !== 304) {
             try {
               body = await response.json();
+              if (
+                method === "POST" &&
+                route === REFRESH_ROUTE &&
+                window.METABROWSER_TREE_SOURCE !== undefined &&
+                body?.status
+              ) {
+                // The refresh is for the repository. Read its effect for this document's URL.
+                const scoped = await fetch(STATUS_ROUTE, {
+                  cache: "no-store",
+                  signal: options.signal,
+                });
+                body.status = scoped.ok ? await scoped.json() : null;
+              }
             } catch {
               body = null;
             }
@@ -1375,10 +1555,21 @@
         },
         render: (model) => {
           noteRefresh(model);
-          paint(element, model, actions, live);
+          if (!disposed) {
+            paint(element, model, actions, live);
+          }
         },
         reload: () => window.location.reload(),
         navigate: (href) => window.location.assign(href),
+        qualifiedHref:
+          window.METABROWSER_TREE_SOURCE !== undefined
+            ? (ref) =>
+                window.MetabrowserSourceRoutes?.refHref(
+                  ref,
+                  Boolean(window.METABROWSER_SOURCE_CHECKOUT),
+                  window.MetabrowserSourceRoutes.encodedPath(window.location.pathname),
+                ) ?? null
+            : undefined,
         address: () =>
           window.location.pathname.startsWith("/view/") ? window.location.pathname : null,
       },
@@ -1391,18 +1582,48 @@
     document.addEventListener("visibilitychange", controller.onVisibilityChange, {
       signal: listening.signal,
     });
-    // A data request refused as pin_changed: ask the status route now, not at the next
-    // slow poll, so the reload offer appears while the refusal is on screen.
     const polled = controller;
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.persisted) {
+          void polled.start();
+        }
+      },
+      { signal: listening.signal },
+    );
+    // Ask for an updated offer immediately when a data request reports pin_changed.
     window.addEventListener("metabrowser:pin-changed", () => void polled.poll(), {
       signal: listening.signal,
     });
-    void controller.start();
+    window.addEventListener(
+      "pagehide",
+      (event) => {
+        if (!(/** @type {PageTransitionEvent} */ (event).persisted) && refreshWait !== null) {
+          refreshWait.ended = true;
+          refreshWait.handle?.end("cancelled");
+          refreshWait = null;
+        }
+      },
+      { signal: listening.signal },
+    );
     const mounted = controller;
+    const releaseHealth =
+      window.metabrowser?.objects?.registerHealthProvider?.("source-freshness", () =>
+        mounted.health(),
+      ) ?? (() => {});
+    void controller.start();
     return Object.freeze({
       ...mounted,
       dispose() {
+        disposed = true;
+        releaseHealth();
         listening.abort();
+        if (refreshWait !== null) {
+          refreshWait.ended = true;
+          refreshWait.handle?.end("cancelled");
+          refreshWait = null;
+        }
         mounted.dispose();
       },
     });
@@ -1413,6 +1634,7 @@
     SLOW_POLL_MS,
     createController,
     describe,
+    describeHealth,
     describeMissingCommit,
     mount,
     openMissingCommit,

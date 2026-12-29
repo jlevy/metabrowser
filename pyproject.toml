@@ -143,6 +143,8 @@ exclude = [
     "/attic/",
     "/dist/",
     "/node_modules/",
+    # vidtk, a submodule for co-developing demo videos (docs/dev-workflow.md, "Demo Videos").
+    "/vendor/",
     # The native macOS app (Swift) builds separately and never ships in the Python package.
     "/apps/",
 ]
@@ -232,6 +234,13 @@ ignore = [
     "ISC002", # https://docs.astral.sh/ruff/rules/multi-line-implicit-string-concatenation/
 ]
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# A new descriptor takes the lowest number that is free, and `select.select` raises
+# ValueError for a number of FD_SETSIZE or more. A process with that many files open,
+# as a server can have, so failed wherever it waited that way on something it had just
+# opened: the cache probe and the SQLite readers did. `select.poll` has no such ceiling.
+"select.select".msg = "It raises ValueError for a descriptor past FD_SETSIZE, which a process with many files open has. Wait with select.poll."
+
 [tool.basedpyright]
 # BasedPyright currently seems like the best type checker option, much faster
 # than mypy and with a good extension for VSCode/Cursor.
@@ -268,15 +277,15 @@ ignore-words-list = "browseable,fo,rouge,ue,unparseable"
 # their identifiers are not prose to spell-check. attic/ holds read-only
 # third-party checkouts kept for research (gitignored, never shipped); this
 # guard covers a direct codespell run, since devtools/lint.py already asks
-# git for the doc set and git honors .gitignore.
-skip = "*/static/vendor/*,./attic/*"
+# git for the doc set and git honors .gitignore. vendor/ holds the vidtk
+# submodule, a repository with its own checks.
+skip = "*/static/vendor/*,./attic/*,./vendor/*"
 
 [tool.pytest.ini_options]
-python_files = ["*.py"]
+python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 testpaths = [
-    "src",
     "tests",
 ]
 pythonpath = ["."]

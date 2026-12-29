@@ -1,0 +1,838 @@
+/* Contributors (`C`) folder view and in-app Contributor Profile panel.
+   Loaded lazily on demand via `ensureContributorsStyles` in `contributors-view.js`
+   (zero bytes on startup or on folders/tabs that never open Contributors). */
+
+.preview-pane:has(> .folder-contributors-host[data-active-view="true"]) > * {
+  --reading-unit: var(--content-wide-max-width);
+}
+
+.folder-contributors {
+  container-type: inline-size;
+  container-name: contributors-pane;
+  --contributors-profile-avatar-size: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: var(--content-wide-max-width);
+  min-width: 0;
+  padding-block-end: calc(var(--content-padding-y) * 1.5);
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  color: var(--text);
+}
+
+/* ── Toolbar ─────────────────────────────────────────────────────────── */
+
+.folder-contributors-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block-end: 12px;
+  border-bottom: 1px solid var(--viz-border-subtle);
+  min-width: 0;
+}
+
+.folder-contributors-toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-contributors-toolbar-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+/* Align the toolbar search field with the adjacent `.chip` / `.chip-menu-trigger` filter
+   controls (`--ui-small-font-size` and `--chip-height`) while inheriting border, fill, and
+   focus ring from `.field`. */
+.folder-contributors-search {
+  width: 14rem;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-height);
+  padding-block: var(--chip-padding-y);
+  padding-inline: 8px;
+  font-family: inherit;
+  font-size: var(--ui-small-font-size);
+  line-height: 1.5;
+}
+
+.folder-contributors-sort {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.folder-contributors-freshness {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-contributors-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-contributors-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 5);
+  margin: 0;
+}
+
+.folder-contributors-empty {
+  margin: 0;
+  padding-block: 16px;
+  color: var(--muted);
+}
+
+/* ── Split layout: Directory + Timeline (left) | Profile panel (right) ── */
+/* Container-responsive wide-pane horizontal spread: stacks Directory above Contributor Profile
+   below `56rem`, and opens a `minmax(0, 1fr) | 22rem` two-column split at `width >= 56rem` so
+   both the aligned sparkline directory and the profile panel fit side by side on `--bg`
+   (`docs/design-system.md`, "Container-Responsive Horizontal Spread"). */
+.folder-contributors-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-content: start;
+  min-width: 0;
+}
+
+@container contributors-pane (width >= 56rem) {
+  .folder-contributors-layout {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    align-items: start;
+  }
+}
+
+/* Establish the `pulse-timeline` container on the shared column wrapping BOTH the aggregate
+   timeline and the ranked directory so X-axis ticks and per-row vertical sparkline guides
+   always switch density breakpoints (`28rem` / `44rem`) in lockstep. */
+.folder-contributors-main {
+  container-type: inline-size;
+  container-name: pulse-timeline;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ── Band 1: Aggregate Activity Timeline ─────────────────────────────── */
+
+.folder-contributors-timeline-band {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block-end: 10px;
+  border-bottom: 1px solid var(--viz-border-subtle);
+  min-width: 0;
+}
+
+.folder-contributors-summary-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-contributors-summary-head {
+  position: relative;
+  min-width: 0;
+}
+
+/* The tab's status slot: at the far end of the heading's line, above its rule and out of
+   the flow, so the mark for GitHub identities on their way moves nothing when it comes. */
+.folder-contributors-identity-status {
+  position: absolute;
+  inset-block: 0 var(--section-heading-divider-gap);
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+}
+
+.folder-contributors-heading {
+  margin: 0;
+  display: flex;
+  align-items: center;
+}
+
+.folder-contributors-summary-stats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+}
+
+/* Semantic warning badge fill stays distinct from `--bg` in both light and dark themes. */
+.folder-contributors-shallow-badge {
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
+}
+
+/* Identical horizontal inset (`padding-inline: 10px`, zero horizontal borders) on both
+   `.folder-contributors-timeline-body` and `.folder-contributors-row` guarantees bucket `i`
+   in the aggregate chart and every contributor sparkline align vertically by construction. */
+.folder-contributors-timeline-body {
+  box-sizing: border-box;
+  padding-inline: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.folder-contributors-timeline-chart {
+  display: grid;
+  grid-template-columns: repeat(var(--axis-buckets, 1), minmax(0, 1fr));
+  column-gap: 2px;
+  align-items: end;
+  height: 56px;
+  padding-block-start: 4px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-contributors-bucket-slot {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+/* Vertical timeline bars encode commit volume in height, so hover lifts only the hovered
+   bar's color via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y
+   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). `z-index: 1` keeps
+   bars crisp above subtle aligned vertical guide hairlines on per-row sparklines. */
+.folder-contributors-bar {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: var(--bar-height, 0%);
+  border-radius: var(--radius-chrome);
+  background: var(--chart-series-info);
+  transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
+}
+
+.folder-contributors-bar-zero {
+  height: 2px;
+  background: var(--border);
+}
+
+.folder-contributors-bucket-slot:hover > .folder-contributors-bar-active {
+  filter: var(--viz-data-mark-hover-filter);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-contributors-bar {
+    transition: none;
+  }
+}
+
+/* Responsive increment ticks inherit `.pulse-timeline-axis` from `pulse.css`; identical
+   horizontal insets on `.folder-contributors-timeline-body` and `.folder-contributors-row`
+   keep every tick aligned directly above the per-row sparkline guide hairlines below. */
+.folder-contributors-axis-labels {
+  min-width: 0;
+}
+
+/* ── Band 2: Ranked Contributor Directory ────────────────────────────── */
+
+.folder-contributors-directory {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-contributors-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-contributors-item {
+  min-width: 0;
+  border-bottom: 1px solid var(--viz-border-subtle);
+}
+
+.folder-contributors-row {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 8px;
+  padding-inline: 10px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.folder-contributors-row:hover {
+  background: var(--hover-bg);
+}
+
+.folder-contributors-row[aria-current="true"] {
+  background: var(--highlight-bg);
+  box-shadow: inset 3px 0 0 var(--highlight-bar);
+}
+
+.folder-contributors-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.folder-contributors-row-identity {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-contributors-rank {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-contributors-login-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.folder-contributors-login-wrap:empty {
+  display: none;
+}
+
+.folder-contributors-login {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Semantic neutral badge fill stays distinct from `--bg` in both light and dark themes. */
+.folder-contributors-badge {
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
+}
+
+.folder-contributors-row-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-contributors-row-commits {
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.folder-contributors-row-pulls {
+  white-space: nowrap;
+}
+
+.folder-contributors-row-span {
+  white-space: nowrap;
+}
+
+.folder-contributors-row-age {
+  white-space: nowrap;
+}
+
+.folder-contributors-row-sparkline {
+  display: grid;
+  grid-template-columns: repeat(var(--axis-buckets, 1), minmax(0, 1fr));
+  column-gap: 2px;
+  align-items: end;
+  height: 20px;
+  border-bottom: 1px solid var(--viz-border-subtle);
+  min-width: 0;
+}
+
+/* Subtle vertical guide hairlines rendered via `::before` inside the exact CSS Grid bucket
+   columns matching the aggregate X-axis ticks above — zero extra DOM nodes per row and
+   subpixel-exact horizontal alignment at every viewport width (`pulse-timeline` container). */
+.folder-contributors-row-sparkline .folder-contributors-bucket-slot[data-guide-densities]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--viz-border-subtle);
+  pointer-events: none;
+  z-index: 0;
+  display: none;
+}
+
+.folder-contributors-row-sparkline
+  .folder-contributors-bucket-slot[data-guide-align="start"]::before {
+  left: 0;
+}
+
+.folder-contributors-row-sparkline
+  .folder-contributors-bucket-slot[data-guide-align="end"]::before {
+  left: auto;
+  right: 0;
+}
+
+/* Lockstep responsive guide visibility across `pulse-timeline` container breakpoints:
+   mirrors `.pulse-timeline-tick` in `pulse.css` (< 28rem narrow, 28rem..44rem medium,
+   >= 44rem wide) so per-row sparkline vertical guides never drift from the aggregate axis. */
+.folder-contributors-row-sparkline
+.folder-contributors-bucket-slot[data-guide-densities~="narrow"]::before {
+  display: block;
+}
+
+@container pulse-timeline (width >= 28rem) and (width < 44rem) {
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities~="medium"]::before {
+    display: block;
+  }
+
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities]:not(
+      [data-guide-densities~="medium"]
+    )::before {
+    display: none;
+  }
+}
+
+@container pulse-timeline (width >= 44rem) {
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities~="wide"]::before {
+    display: block;
+  }
+
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities]:not(
+      [data-guide-densities~="wide"]
+    )::before {
+    display: none;
+  }
+}
+
+.folder-contributors-axis-dense .folder-contributors-timeline-chart,
+.folder-contributors-axis-dense .folder-contributors-row-sparkline {
+  column-gap: 1px;
+}
+
+.folder-contributors-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-start: 4px;
+  color: var(--muted);
+}
+
+/* ── In-App Contributor Profile Detail Panel ─────────────────────────── */
+/* Sits directly on `--bg` separated by a calm hairline (horizontal when stacked narrow,
+   vertical at wide container widths below) rather than a shaded bordered card. */
+.folder-contributors-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-block-start: 16px;
+  border-top: 1px solid var(--viz-border-subtle);
+  min-width: 0;
+}
+
+/* Source order matters: `@container` adds no specificity, so this wide-pane reset must
+   follow the base `.folder-contributors-profile` rule above. */
+@container contributors-pane (width >= 56rem) {
+  .folder-contributors-profile {
+    padding-block-start: 0;
+    padding-inline-start: 20px;
+    border-top: 0;
+    border-inline-start: 1px solid var(--viz-border-subtle);
+  }
+}
+
+.folder-contributors-profile-heading,
+.folder-contributors-identities-heading {
+  margin: 0;
+}
+
+.folder-contributors-identities-toggle {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.folder-contributors-profile-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-identity-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-identity {
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-identity > .actor-avatar {
+  width: var(--contributors-profile-avatar-size);
+  height: var(--contributors-profile-avatar-size);
+}
+
+.folder-contributors-profile-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.folder-contributors-github-link {
+  align-self: flex-start;
+  color: var(--link);
+  text-decoration: none;
+}
+
+.folder-contributors-github-link:hover {
+  text-decoration: underline;
+}
+
+.folder-contributors-github-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-bio {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.folder-contributors-facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-contributors-fact-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-contributors-fact-label {
+  color: var(--muted);
+}
+
+.folder-contributors-fact-value {
+  color: var(--text);
+}
+
+.folder-contributors-fact-link {
+  color: var(--link);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.folder-contributors-fact-link:hover {
+  text-decoration: underline;
+}
+
+.folder-contributors-fact-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-profile-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block-start: 4px;
+  min-width: 0;
+}
+
+.folder-contributors-identities-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-contributors-identity-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Two-column contribution metrics grid inside the 22rem right rail or stacked profile;
+   drops to one column on ultra-narrow panes (< 24rem) so multi-part PR counts never wrap tightly. */
+.folder-contributors-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+@container contributors-pane (width < 24rem) {
+  .folder-contributors-metrics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.folder-contributors-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.folder-contributors-metric-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+.folder-contributors-metric-value {
+  color: var(--text);
+}
+
+/* Shared 3-track grid aligns every area row's 56px share bar and percentage into
+   vertical columns across varying share widths (`mb-rq3c`). */
+.folder-contributors-areas-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px auto;
+  column-gap: 8px;
+  row-gap: 6px;
+  min-width: 0;
+}
+
+.folder-contributors-area-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-width: 0;
+}
+
+.folder-contributors-area-path {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-contributors-area-track {
+  display: block;
+  height: 4px;
+  width: 100%;
+  background: var(--viz-surface-sunken);
+  border-radius: var(--radius-chrome);
+  overflow: hidden;
+}
+
+.folder-contributors-area-fill {
+  display: block;
+  height: 100%;
+  width: var(--area-width, 0%);
+  background: var(--chart-series-info);
+}
+
+.folder-contributors-area-count {
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: end;
+}
+
+.folder-contributors-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.folder-contributors-links-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.folder-contributors-link-item {
+  min-width: 0;
+}
+
+/* Shared digest link rows (`renderDigestLinkRow` in `pulse-digest-rows.js`) for Recent Commits
+   and Recent Pull Requests, keeping `.git-commit-sha` / PR state flush left, ellipsized title
+   in the middle, and right-aligned `mb.ageLabel` at the row end ("Ages End the Row"). */
+.folder-contributors-commit-row,
+.folder-contributors-pr-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.folder-contributors-commit-row:hover,
+.folder-contributors-pr-row:hover {
+  background: var(--hover-bg);
+}
+
+.folder-contributors-commit-row:focus-visible,
+.folder-contributors-pr-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-commit-title,
+.folder-contributors-pr-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-contributors-commit-age,
+.folder-contributors-pr-age {
+  flex: none;
+  white-space: nowrap;
+}
+
+.folder-contributors-pr-number {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-contributors-pr-state {
+  white-space: nowrap;
+}
+
+.folder-contributors-pr-state-open {
+  color: var(--status-success-text);
+}
+
+/* Merged pull requests use the host merged purple ink (hue 296), never blue `--status-info-text`. */
+.folder-contributors-pr-state-merged {
+  color: var(--status-merged-text);
+}
+
+.folder-contributors-pr-state-closed {
+  color: var(--status-error-text);
+}
+
+.folder-contributors-pr-state-draft {
+  color: var(--muted);
+}
+
+.folder-contributors-issue-state {
+  white-space: nowrap;
+}
+
+.folder-contributors-issue-state-open {
+  color: var(--status-success-text);
+}
+
+.folder-contributors-issue-state-completed {
+  color: var(--status-merged-text);
+}
+
+.folder-contributors-issue-state-not_planned {
+  color: var(--muted);
+}
+
+.folder-contributors-readiness {
+  white-space: nowrap;
+}
+
+.folder-contributors-readiness-success {
+  color: var(--status-success-text);
+}
+
+.folder-contributors-readiness-attention,
+.folder-contributors-readiness-severe {
+  color: var(--status-warning-text);
+}
+
+.folder-contributors-readiness-danger {
+  color: var(--status-error-text);
+}
+
+.folder-contributors-profile-actions {
+  align-items: flex-start;
+  padding-block-start: 12px;
+  border-top: 1px solid var(--viz-border-subtle);
+}
+
+.folder-contributors-activity-link {
+  text-decoration: none;
+}
+
+/* Explicit `[hidden]` rule beats author `display: flex|grid` on every conditional slot. */
+.folder-contributors [hidden] {
+  display: none;
+}

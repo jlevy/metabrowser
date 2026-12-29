@@ -2,7 +2,7 @@
 name = "github"
 display_name = "GitHub"
 version = "0.0.1"
-sdk_version = "0.8"
+sdk_version = "0.9"
 python_requires = ["markdown-it-py", "pydantic", "softschema", "starlette"]
 # A text's Mermaid diagrams are drawn by the Markdown plugin's diagram host, and Guided Review's
 # excerpts by the diff plugin's file renderer (`mountFilePatch`).
@@ -56,10 +56,18 @@ route = "pull-size"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_size_handler"
 methods = ["GET"]
 
-# A selected PR's bounded Conversation projection, held separately from discussion.
+# A selected PR's cached Conversation timeline projection. Reads strictly from disk and
+# memory with zero gh calls; only pull-timeline-refresh contacts GitHub.
 [[data_hook]]
 route = "pull-timeline"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_timeline_handler"
+methods = ["GET"]
+
+# Start or join a coordinator-managed background refresh for a pull request's Conversation
+# timeline. Same-origin POST returns at once and names status_route.
+[[data_hook]]
+route = "pull-timeline-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_timeline_refresh_handler"
 methods = ["POST"]
 
 # One text of a pull request's cached record -- its description or one comment or
@@ -89,6 +97,54 @@ methods = ["GET"]
 route = "pulls-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pulls_refresh_handler"
 methods = ["POST"]
+
+# A filtered, sorted window of the repository's GitHub Issues catalog (open, closed, or
+# all) with facets, exact remote totals, and typed freshness, or Quick Search completions.
+# GET is strictly offline and runs no Git; catalog background work is started separately.
+[[data_hook]]
+route = "issues"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issues_handler"
+methods = ["GET"]
+
+# Start or join resumable Issues catalog warming (all open issues plus bounded newest-first
+# closed backfill), sharing the conditional /issues?per_page=1 probe with Pulls.
+[[data_hook]]
+route = "issues-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issues_refresh_handler"
+methods = ["POST"]
+
+# One GitHub issue's cached record, by number, with typed absent/pending/current/stale
+# state, labels lookup, and pull-request redirect hint. Strictly offline; never calls gh.
+[[data_hook]]
+route = "issue"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_handler"
+methods = ["GET"]
+
+# Start or join one issue's conditional REST + optional 1-point GraphQL enrichment refresh.
+[[data_hook]]
+route = "issue-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_refresh_handler"
+methods = ["POST"]
+
+# One text of a cached issue record (body or issue_comment/<id>) rendered offline as inert
+# HTML through KPress in the server's Markdown child. Never calls gh.
+[[data_hook]]
+route = "issue-markdown"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_markdown_handler"
+methods = ["GET"]
+
+# A selected issue's bounded Conversation timeline projection, cached in ProviderBlobStore
+# separately from the discussion record and sharing timeline event models with pull-timeline.
+[[data_hook]]
+route = "issue-timeline"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_timeline_handler"
+methods = ["POST"]
+
+# Background issue prefetch: reports or replaces the visible-first speculative issue queue.
+[[data_hook]]
+route = "issues-prefetch"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issues_prefetch_handler"
+methods = ["GET", "POST"]
 
 # Optional native stack membership. Reads never discover tooling or contact GitHub.
 [[data_hook]]
@@ -136,6 +192,66 @@ route = "labels-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:labels_refresh_handler"
 methods = ["POST"]
 
+# Cached repository standing metadata (stars, forks, watchers, visibility, license, topics,
+# exact open issue/PR counts, default-branch CI state) and recent release summaries. Reads
+# strictly from catalog.sqlite3 and never contacts GitHub; only repo-metadata-refresh fetches.
+[[data_hook]]
+route = "repo-metadata"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:repo_metadata_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "repo-metadata-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:repo_metadata_refresh_handler"
+methods = ["POST"]
+
+# Cached GitHub contributor commit-to-login attributions, user profiles, and SQLite PR
+# counts/recent pull requests. Reads strictly from catalog.sqlite3 and never contacts
+# GitHub; only contributors-refresh fetches batched 1-point GraphQL profiles.
+[[data_hook]]
+route = "contributors"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:contributors_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "contributors-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:contributors_refresh_handler"
+methods = ["POST"]
+
+# Cached GitHub repository activity (/activity + bounded /events), PR and issue velocity
+# KPIs, releases, and optional linked pull-request chips for named branches. Reads strictly
+# from catalog.sqlite3 with zero filesystem side effects and never contacts GitHub; only
+# activity-refresh fetches conditional-ETag REST pages.
+[[data_hook]]
+route = "activity"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:activity_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "activity-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:activity_refresh_handler"
+methods = ["POST"]
+
+# One cached GitHub release's Markdown notes (inline excerpt or ProviderBlobStore spillover)
+# rendered offline as sanitized inert HTML through KPress. Never contacts GitHub.
+[[data_hook]]
+route = "release-markdown"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:release_markdown_handler"
+methods = ["GET"]
+
+# Cached paginated GitHub releases stored in ProviderBlobStore and repo_ops (falling back
+# to repo_metadata's cached 10-release preview when absent, and never impersonating plain
+# Git tags). Strictly offline; only releases-refresh fetches REST pages.
+[[data_hook]]
+route = "releases"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:releases_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "releases-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:releases_refresh_handler"
+methods = ["POST"]
+
 # One pull request's changed files, from the local comparison or GitHub's list, with a
 # typed absent, pending, current, or stale state and an honest count while it fills.
 # Answers from the cache alone; only a refresh lists them.
@@ -165,6 +281,27 @@ methods = ["GET"]
 route = "pull-files-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_files_refresh_handler"
 methods = ["POST"]
+
+# One pull request's ordered commit list, from the local repository store over
+# comparison.base..comparison.head or cached GitHub REST pulls/<n>/commits blobs.
+# Offline-only; never calls gh or fetches Git.
+[[data_hook]]
+route = "pull-commits"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_commits_handler"
+methods = ["GET"]
+
+# Start or join one pull request's commit list refresh (local Git first, REST fallback).
+[[data_hook]]
+route = "pull-commits-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_commits_refresh_handler"
+methods = ["POST"]
+
+# First-parent File Diff Format comparison of one commit admitted in PR #n's comparison,
+# served from the PR's mirror or checkout overlay store. Never fetches on GET.
+[[data_hook]]
+route = "pull-commit-comparison"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_commit_comparison_handler"
+methods = ["GET"]
 
 # Background prefetch: a visible page names what the reader is likely to open next, and
 # one lane per repository refreshes it behind every reader's request, within caps and the
@@ -226,4 +363,24 @@ kind = "pull-request-list"
 id = "pull-request-list"
 label = "Pull requests"
 default = true
+render_runtime = "client"
+
+# The repository's issues, in the Issues tab and at /issues. No file is ever this kind:
+# the shell mounts it for that tab and that route, in a host of its own, so it names no
+# container class.
+[[view]]
+kind = "issue-list"
+id = "issue-list"
+label = "Issues"
+default = true
+render_runtime = "client"
+
+# A GitHub issue's page at /issue/<n>. No file is ever this kind: the shell selects it
+# for the issue route and mounts this view there.
+[[view]]
+kind = "issue"
+id = "issue"
+label = "Issue"
+default = true
+container_class = "content-body github-pull-host"
 render_runtime = "client"

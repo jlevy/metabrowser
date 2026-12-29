@@ -260,7 +260,6 @@ function rig({
       now: () => now,
       isVisible: () => true,
       isOnline: () => true,
-      formatTime: (at) => at,
       formatCount: (count) => count.toLocaleString("en-US"),
       render() {},
       markCurrent() {},
@@ -296,7 +295,6 @@ function rig({
           cancel: (id) => timers.delete(id),
           now: () => now,
           isVisible: () => true,
-          formatTime: (at) => at,
           formatCount: (count) => count.toLocaleString("en-US"),
           render(model) {
             tree.model = model;
@@ -484,8 +482,10 @@ const stories = {
       next_after: after,
       rows: Array.from({ length: count }, (_, i) => ({
         ...rows[0],
+        id: String(from - i),
+        href: `/pull/${from - i}`,
         number: from - i,
-        head_oid: String(from - i).padStart(40, "a"),
+        head: { ...rows[0].head, sha: String(from - i).padStart(40, "a") },
       })),
     });
     const gets = [];
@@ -876,8 +876,8 @@ const stories = {
       inView[15],
       inView[12],
     ]);
-    // Hidden, parked, or offline, the panel empties the warmer's queue with an empty ask, and
-    // a hidden one names nothing more.
+    // Hidden or parked, the panel empties the warmer's queue with an empty ask, and a hidden
+    // one names nothing more. Going offline preserves local comparison warming.
     const stops = {};
     for (const [why, stop] of [
       ["hidden", () => controller.setShown(false)],
@@ -893,7 +893,7 @@ const stories = {
       stops[why] = seen.warmAsks.slice(before);
     }
     facts.warmStops = stops;
-    assert.deepEqual(facts.warmStops, { hidden: [[]], parked: [[]], offline: [[]] });
+    assert.deepEqual(facts.warmStops, { hidden: [[]], parked: [[]], offline: [] });
     controller.dispose();
     // A tab hidden but reading ahead warms what a switch to it opens first: its landing,
     // the list's top row, and then a pull request picked in Quick Search.

@@ -37,7 +37,7 @@ this build supports, and the two index routes report crawl state.
 ## Test: the file catalog
 
 ```console
-$ metab shellroot --api /api/catalog
+$ metab api /api/catalog -C shellroot
 api: /api/catalog
 status: 200
 {
@@ -75,7 +75,7 @@ they are elided here and driven properly in `tests/test_browser_watch_backends.p
 Everything around them is pinned.
 
 ```console
-$ metab shellroot --api /api/capabilities
+$ metab api /api/capabilities -C shellroot
 api: /api/capabilities
 status: 200
 {
@@ -115,7 +115,7 @@ a mirror; its envelope, refresh, and pin switching are in `cli-api-source.tryscr
 and, where a fetch runs, `cli-git-refresh.txt`.
 
 ```console
-$ metab shellroot --api /api/source/status
+$ metab api /api/source/status -C shellroot
 api: /api/source/status
 status: 200
 {
@@ -155,7 +155,7 @@ read `shellroot • Metabrowser`. The sandbox is outside the home directory, so 
 is absolute, and `--api` prints the served root as `<ROOT>`.
 
 ```console
-$ metab shellroot --api /api/identity
+$ metab api /api/identity -C shellroot
 api: /api/identity
 status: 200
 {
@@ -173,7 +173,7 @@ status: 200
 Under the home directory the path has it as `~`, and the home directory itself is `~`.
 
 ```console
-$ HOME=$PWD metab shellroot --api /api/identity
+$ HOME=$PWD metab api /api/identity -C shellroot
 api: /api/identity
 status: 200
 {
@@ -189,7 +189,7 @@ status: 200
 ```
 
 ```console
-$ HOME=$PWD/shellroot metab shellroot --api /api/identity
+$ HOME=$PWD/shellroot metab api /api/identity -C shellroot
 api: /api/identity
 status: 200
 {
@@ -209,7 +209,7 @@ This folder’s name holds U+202E RIGHT-TO-LEFT OVERRIDE, which would reverse wh
 shows after it, so the name and the path show U+FFFD in its place.
 
 ```console
-$ HOME=$PWD metab "$(printf 'odd\342\200\256name')" --api /api/identity
+$ HOME=$PWD metab api /api/identity -C "$(printf 'odd\342\200\256name')"
 api: /api/identity
 status: 200
 {
@@ -236,7 +236,7 @@ cannot disagree (`tests/test_root_identity.py`). `metab shellroot --api /api/ide
 above is the plain folder, and a mirror’s is in `cli-api-source.tryscript.md`.
 
 ```console
-$ metab gitroot --api /api/identity
+$ metab api /api/identity -C gitroot
 api: /api/identity
 status: 200
 {
@@ -256,7 +256,7 @@ repository’s root, and the folder has no Git features of its own.
 It still belongs to the repository its checkout’s `origin` names.
 
 ```console
-$ metab gitroot/docs --api /api/identity
+$ metab api /api/identity -C gitroot/docs
 api: /api/identity
 status: 200
 {
@@ -276,7 +276,7 @@ status: 200
 Each route answers a typed `unsupported_for_subject` naming what the folder lacks.
 
 ```console
-$ metab shellroot --api /api/source/refresh --data refresh.json
+$ metab api /api/source/refresh -C shellroot --data refresh.json
 api: /api/source/refresh
 status: 409
 {
@@ -290,7 +290,7 @@ Error: /api/source/refresh returned HTTP 409
 ```
 
 ```console
-$ metab shellroot --api /api/source/pin --data pin.json
+$ metab api /api/source/pin -C shellroot --data pin.json
 api: /api/source/pin
 status: 409
 {
@@ -304,7 +304,7 @@ Error: /api/source/pin returned HTTP 409
 ```
 
 ```console
-$ metab shellroot --api /api/source/refs
+$ metab api /api/source/refs -C shellroot
 api: /api/source/refs
 status: 409
 {
@@ -323,7 +323,7 @@ Starting network work and changing the pin are POST routes with a JSON body, so 
 or an image inside untrusted content cannot reach them.
 
 ```console
-$ metab shellroot --api /api/source/refresh
+$ metab api /api/source/refresh -C shellroot
 api: /api/source/refresh
 status: 405
 Method Not Allowed
@@ -332,7 +332,7 @@ Error: /api/source/refresh returned HTTP 405
 ```
 
 ```console
-$ metab shellroot --api /api/source/pin
+$ metab api /api/source/pin -C shellroot
 api: /api/source/pin
 status: 405
 Method Not Allowed
@@ -348,7 +348,7 @@ Progress is read live from the browser while a scan is running, which is where t
 in-progress values mean something.
 
 ```console
-$ metab shellroot --api /api/index/progress
+$ metab api /api/index/progress -C shellroot
 api: /api/index/progress
 status: 200
 {
@@ -372,7 +372,7 @@ here too.
 exactly what a second implementation changes.
 
 ```console
-$ metab shellroot --api /api/index/meta
+$ metab api /api/index/meta -C shellroot
 api: /api/index/meta
 status: 200
 {
@@ -410,7 +410,7 @@ status: 200
 inventory routes are included and the answer cannot drift from what is mounted.
 
 ```console
-$ metab shellroot --api /api/routes
+$ metab api /api/routes -C shellroot
 api: /api/routes
 status: 200
 {
@@ -510,6 +510,38 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/event-log/view/errors",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/event-log/view/kinds",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/event-log/view/slowest",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/event-log/view/timeline",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/events",
       "methods": [
         "GET",
@@ -557,7 +589,39 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/git/contributor",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/git/contributors",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/git/log",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/git/pulse",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/git/pulse/commits",
       "methods": [
         "GET",
         "HEAD"
@@ -582,6 +646,14 @@ status: 200
     },
     {
       "path": "/api/git/summary",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/health",
       "methods": [
         "GET",
         "HEAD"
@@ -765,7 +837,37 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/github/activity",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/activity-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/github/cache-clear",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/contributors",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/contributors-refresh",
       "methods": [
         "POST"
       ],
@@ -784,6 +886,60 @@ status: 200
       "methods": [
         "GET",
         "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issue",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issue-markdown",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issue-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issue-timeline",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issues",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issues-prefetch",
+      "methods": [
+        "GET",
+        "HEAD",
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issues-refresh",
+      "methods": [
+        "POST"
       ],
       "kind": "api"
     },
@@ -807,6 +963,29 @@ status: 200
       "methods": [
         "GET",
         "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/pull-commit-comparison",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/pull-commits",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/pull-commits-refresh",
+      "methods": [
+        "POST"
       ],
       "kind": "api"
     },
@@ -898,6 +1077,14 @@ status: 200
     {
       "path": "/api/plugin/github/pull-timeline",
       "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/pull-timeline-refresh",
+      "methods": [
         "POST"
       ],
       "kind": "api"
@@ -921,6 +1108,44 @@ status: 200
     },
     {
       "path": "/api/plugin/github/pulls-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/release-markdown",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/releases",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/releases-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/repo-metadata",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/repo-metadata-refresh",
       "methods": [
         "POST"
       ],
@@ -1093,6 +1318,13 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/source/connectivity",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/source/link",
       "methods": [
         "POST"
@@ -1146,6 +1378,22 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/updates",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/updates/item",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/kpress-static/{path:path}",
       "methods": [
         "GET",
@@ -1163,6 +1411,14 @@ status: 200
     },
     {
       "path": "/raw",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "asset"
+    },
+    {
+      "path": "/raw-worktree/{path:path}",
       "methods": [
         "GET",
         "HEAD"
@@ -1199,6 +1455,22 @@ status: 200
       "kind": "browser"
     },
     {
+      "path": "/issue/{rest:path}",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "browser"
+    },
+    {
+      "path": "/issues",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "browser"
+    },
+    {
       "path": "/pull/{rest:path}",
       "methods": [
         "GET",
@@ -1216,6 +1488,14 @@ status: 200
     },
     {
       "path": "/stack/{rest:path}",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "browser"
+    },
+    {
+      "path": "/tree/{rest:path}",
       "methods": [
         "GET",
         "HEAD"
@@ -1247,7 +1527,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 106
+  "count": 142
 }
 ? 0
 ```
@@ -1263,7 +1543,7 @@ server’s snapshot, after the wall-clock time the logger writes, which is match
 time of day. Everything else in the line and the envelope is pinned exactly.
 
 ```console
-$ metab shellroot --api /api/diagnostics/pending-tallies --data shellroot/diag.json
+$ metab api /api/diagnostics/pending-tallies -C shellroot --data shellroot/diag.json
 [CLOCK] metabrowser.events_route | pending folder tallies diagnostic id=pending-tally-unknown client={"pending":[],"reason":"golden"} server={"diagnostic_id":"pending-tally-unknown","events":{"bus_started":true,"connections":0,"latest_event_id":0},"inventory":{"contract":"inventory-provider-v1","provider":"python","requested_paths":[],"status":"done","version":[COUNT],"walker_task":"done"}}
 api: /api/diagnostics/pending-tallies
 status: 200
@@ -1289,7 +1569,7 @@ status: 200
 ## Test: the diagnostic refuses a GET
 
 ```console
-$ metab shellroot --api /api/diagnostics/pending-tallies
+$ metab api /api/diagnostics/pending-tallies -C shellroot
 api: /api/diagnostics/pending-tallies
 status: 405
 Method Not Allowed
@@ -1305,7 +1585,7 @@ Its contents are elided; the `<article>` after it, which is the render of this d
 is pinned, and so is the asset manifest and the rest of the envelope.
 
 ```console
-$ metab shellroot --api '/api/kpress/render?path=README.md&view=document'
+$ metab api '/api/kpress/render?path=README.md&view=document' -C shellroot
 api: /api/kpress/render?path=README.md&view=document
 status: 200
 {
@@ -1448,270 +1728,7 @@ status: 200
         "entry_point": false,
         "loading": "resource"
       },
-      {
-        "id": "fonts/pt-serif-latin-700-normal.woff2",
-        "kind": "package",
-        "path": "fonts/pt-serif-latin-700-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "bf23a7a4eebedbb8",
-        "output_path": "fonts/pt-serif-latin-700-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/pt-serif-latin-700-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/pt-serif-latin-400-italic.woff2",
-        "kind": "package",
-        "path": "fonts/pt-serif-latin-400-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "cb373bde18855c82",
-        "output_path": "fonts/pt-serif-latin-400-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/pt-serif-latin-400-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/pt-serif-latin-700-italic.woff2",
-        "kind": "package",
-        "path": "fonts/pt-serif-latin-700-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "3cb3cfab3c562cbb",
-        "output_path": "fonts/pt-serif-latin-700-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/pt-serif-latin-700-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/source-sans-3-latin-wght-normal.woff2",
-        "kind": "package",
-        "path": "fonts/source-sans-3-latin-wght-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "7a19a7027e125257",
-        "output_path": "fonts/source-sans-3-latin-wght-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/source-sans-3-latin-wght-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/source-sans-3-latin-wght-italic.woff2",
-        "kind": "package",
-        "path": "fonts/source-sans-3-latin-wght-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "9a15dafc2c2b2414",
-        "output_path": "fonts/source-sans-3-latin-wght-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/source-sans-3-latin-wght-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-quotes.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-quotes.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "c1b4e25238045596",
-        "output_path": "fonts/kpress-quotes.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-quotes.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-370-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-370-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "f41033bac2496b3b",
-        "output_path": "fonts/kpress-print-sans-latin-370-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-370-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-400-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-400-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "a957bd8de97e31da",
-        "output_path": "fonts/kpress-print-sans-latin-400-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-400-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-410-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-410-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "bf059edc7dd4843b",
-        "output_path": "fonts/kpress-print-sans-latin-410-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-410-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-550-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-550-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "050256481eaa7d24",
-        "output_path": "fonts/kpress-print-sans-latin-550-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-550-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-600-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-600-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "900df4999e4dc354",
-        "output_path": "fonts/kpress-print-sans-latin-600-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-600-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-650-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-650-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "8cd1aee8d860fe72",
-        "output_path": "fonts/kpress-print-sans-latin-650-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-650-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-370-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-370-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "4d839c9d54c57ab0",
-        "output_path": "fonts/kpress-print-sans-latin-370-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-370-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-400-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-400-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "bd1f2a046978c67d",
-        "output_path": "fonts/kpress-print-sans-latin-400-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-400-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-410-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-410-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "298817be3c07f0d3",
-        "output_path": "fonts/kpress-print-sans-latin-410-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-410-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-550-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-550-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "05c33c4d0b64b915",
-        "output_path": "fonts/kpress-print-sans-latin-550-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-550-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-600-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-600-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "90ee17afac862425",
-        "output_path": "fonts/kpress-print-sans-latin-600-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-600-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-650-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-650-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "ff519fb1358fa12a",
-        "output_path": "fonts/kpress-print-sans-latin-650-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-650-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "0ecd530d8bdc55cc",
-        "output_path": "fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "5b01f48d9a28b265",
-        "output_path": "fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "079d54b75f6d5822",
-        "output_path": "fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "4665ca22f8e64518",
-        "output_path": "fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      }
+...
     ],
     "import_map": {}
   },
@@ -1742,7 +1759,7 @@ The asset manifest is the one pinned in full by the test above, so its lines are
 here.
 
 ```console
-$ metab shellroot --api /api/kpress/render --data shellroot/render.json
+$ metab api /api/kpress/render -C shellroot --data shellroot/render.json
 api: /api/kpress/render
 status: 200
 {
@@ -1765,53 +1782,6 @@ status: 200
   },
   "sanitizer_diagnostics": [],
   "raw_versions": {}
-}
-? 0
-```
-
-## Test: export refuses a GET
-
-```console
-$ metab shellroot --api /api/kpress/export
-api: /api/kpress/export
-status: 405
-Method Not Allowed
-Error: /api/kpress/export returned HTTP 405
-? 1
-```
-
-## Test: exporting a document writes it and reports the build
-
-This is the one golden that writes.
-The tryscript sandbox is created per run and discarded after it, the report’s paths
-normalize to `<ROOT>`, and the content hash is stable across runs and across sandbox
-paths -- so the write is deterministic evidence rather than a source of churn.
-It runs last so no earlier test sees the written file.
-
-```console
-$ metab shellroot --api /api/kpress/export --data shellroot/export.json
-api: /api/kpress/export
-status: 200
-{
-  "type": "kpress-export-report",
-  "report": {
-    "schema_version": "kpress-build-manifest-v2",
-    "output_dir": "<ROOT>",
-    "files": [
-      {
-        "path": "out.html",
-        "kind": "html",
-        "content_hash": "8692e29b2f14ad92",
-        "size": 10902,
-        "applied_pipeline": []
-      }
-    ],
-    "assets": [],
-    "routes": {},
-    "diagnostics": [],
-    "pipeline": []
-  },
-  "destination": "<ROOT>/out.html"
 }
 ? 0
 ```

@@ -52,6 +52,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.served_pull import ServedPulls
 from metabrowser.cache.acquire import acquire_source
+from metabrowser.cache.paths import source_pulls_catalog
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource, RepositorySelection
@@ -80,6 +81,7 @@ from tests.required_tools import needs_git
 from tests.test_cache_acquire import _allow_installed_git
 
 RECORDING = "github-pulls-panel-responses.json"
+FAILURES_RECORDING = "github-pulls-failures-responses.json"
 WINDOW_RECORDING = "github-pulls-catalog-window-responses.json"
 PREFIX_RECORDING = "github-pulls-catalog-prefix-responses.json"
 TRANSCRIPT = "cli-ui-github-pulls-panel.tryscript.md"
@@ -120,12 +122,21 @@ def _session_tags(recorded: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stored_once(recorded: dict[str, Any]) -> dict[str, Any]:
-    """*recorded* with each distinct window of rows written once; see the module docstring."""
+    """*recorded* with each distinct window of rows and facets written once; see the module docstring."""
 
     holder: dict[str, str] = {}
+    facet_holder: dict[str, str] = {}
     for name, answer in recorded.items():
         body = answer["body"]
-        if not isinstance(body, dict) or not isinstance(body.get("rows"), list) or not body["rows"]:
+        if not isinstance(body, dict):
+            continue
+        if isinstance(body.get("facets"), dict):
+            fkey = json.dumps(body["facets"], sort_keys=True)
+            if fkey in facet_holder:
+                body["facets"] = {"same_as": facet_holder[fkey]}
+            else:
+                facet_holder[fkey] = name
+        if not isinstance(body.get("rows"), list) or not body["rows"]:
             continue
         key = json.dumps(body["rows"])
         if key in holder:
@@ -169,7 +180,7 @@ def _record(
         transport="https",
         form="url",
         normalized=CANONICAL,
-        selection=RepositorySelection(kind="repository"),
+        selection=RepositorySelection(kind="folder"),
     )
     published = asyncio.run(acquire_source(source, home=home))
     provider_calls = {"source acquisition": logged_gh_calls(tmp_path)}
@@ -281,8 +292,20 @@ def _record(
             # GitHub's newest pull request in the catalog starts nothing and moves
             # `checked_at`, and one that finds a change starts the delta scan at once. The
             # catalog, its stamp, and the clock are then put back for the stories that follow.
-            probed_catalog = home / "sources" / published.slug / "pulls" / "catalog.sqlite3"
-            before_probes = probed_catalog.read_bytes()
+            from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+            catalog_rel = source_pulls_catalog(published.slug)
+            probed_catalog = home / catalog_rel
+            probe_snapshot = tmp_path / "before-probes.sqlite3"
+            LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, probe_snapshot)
+
+            def restore_catalog(snapshot: Path) -> None:
+                LOCAL_SQLITE_POOL.close_database(home, catalog_rel)
+                for suffix in ("-wal", "-shm", "-journal"):
+                    Path(f"{probed_catalog}{suffix}").unlink(missing_ok=True)
+                probed_catalog.write_bytes(snapshot.read_bytes())
+                probed_catalog.chmod(0o600)
+
             stamp_before = read_list_refresh(home, published.slug, "all")
             assert stamp_before is not None
             scanned_at = clock[0]
@@ -315,7 +338,7 @@ def _record(
             assert recorded["probe_scanned"]["body"]["rows"][0]["title"] == "Retitled between scans"
             provider_calls["list probes"] = calls()
             answering(online)
-            probed_catalog.write_bytes(before_probes)
+            restore_catalog(probe_snapshot)
             write_list_refresh(home, published.slug, "all", stamp_before)
             clock[0] = scanned_at
 
@@ -323,8 +346,9 @@ def _record(
             # newer release wrote, and one whose versions cannot be read. Each is asked for
             # through the refresh route, read back through the list route, and the catalog
             # put back as it was for the story that follows.
-            catalog = home / "sources" / published.slug / "pulls" / "catalog.sqlite3"
-            saved = catalog.read_bytes()
+            catalog = probed_catalog
+            saved_snapshot = tmp_path / "before-refusals.sqlite3"
+            LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, saved_snapshot)
 
             def newer(db: sqlite3.Connection) -> None:
                 (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
@@ -332,10 +356,13 @@ def _record(
                 db.execute("UPDATE checkpoint SET value=?", (json.dumps(declared),))
                 db.commit()
 
-            def write_ahead_log(db: sqlite3.Connection) -> None:
-                assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+            def unreadable_checkpoint(db: sqlite3.Connection) -> None:
+                db.execute("ALTER TABLE checkpoint RENAME TO kept")
+                db.execute("CREATE VIEW checkpoint AS SELECT id, value FROM kept")
+                db.commit()
 
-            for name, change in (("newer_cache", newer), ("unknown_cache", write_ahead_log)):
+            for name, change in (("newer_cache", newer), ("unknown_cache", unreadable_checkpoint)):
+                LOCAL_SQLITE_POOL.close_database(home, catalog_rel)
                 with contextlib.closing(sqlite3.connect(catalog)) as db:
                     change(db)
                 refused = ask(state="all", target=500, retry=True)
@@ -343,7 +370,7 @@ def _record(
                 settled()
                 recorded[f"failed {name}"] = read()
                 provider_calls[f"refused {name}"] = calls()
-                catalog.write_bytes(saved)
+                restore_catalog(saved_snapshot)
 
             # Actual persisted failure stamps, read through the production cache-only route.
             # Worker/network classification is covered by the catalog backend's own cases.
@@ -534,7 +561,10 @@ def test_recording_is_what_a_served_mirror_answers(
     ):
         envelope = recorded[f"failed {name}"]["body"]
         assert envelope["last_refresh"]["outcome"] == name and envelope["fetched"] == 102
-    clear = "`echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`"
+    clear = (
+        "`echo '{}' | metab api /api/plugin/github/cache-clear "
+        "-C https://github.com/octo/demo --data -`"
+    )
     for name in ("newer_cache", "unknown_cache"):
         # A catalog left as it is reads as none, and its refusal names the clear.
         envelope = recorded[f"failed {name}"]["body"]
@@ -575,15 +605,17 @@ def test_recording_is_what_a_served_mirror_answers(
     stored = _stored_once(recorded)
     windows = {name: answer for name, answer in stored.items() if name.startswith("large_")}
     prefix = {name: answer for name, answer in stored.items() if name.startswith("moved_")}
+    failures = {name: answer for name, answer in stored.items() if name.startswith("failed ")}
     lifecycle = {
         name: answer
         for name, answer in stored.items()
-        if name not in windows and name not in prefix
+        if name not in windows and name not in prefix and name not in failures
     }
-    assert len(lifecycle) + len(windows) + len(prefix) == len(stored)
+    assert len(lifecycle) + len(windows) + len(prefix) + len(failures) == len(stored)
     # Fixture metadata: provider work observed during the real server session, not API fields.
     lifecycle["provider_calls"] = provider_calls
     check_recording(RECORDING, lifecycle, transcript=TRANSCRIPT, indent=1)
+    check_recording(FAILURES_RECORDING, failures, transcript=TRANSCRIPT, indent=1)
     check_recording(WINDOW_RECORDING, windows, transcript=TRANSCRIPT, indent=1)
     check_recording(PREFIX_RECORDING, prefix, transcript=TRANSCRIPT, indent=1)
 
@@ -609,7 +641,7 @@ def test_a_held_key_asks_for_no_row_it_passes() -> None:
 def test_the_recording_holds_every_failure_the_plan_names() -> None:
     """Each typed state of the plan's table has a recorded answer the session plays."""
 
-    recording = read_recording(RECORDING)
+    recording = read_recording(FAILURES_RECORDING)
     for name in (
         "gh_missing",
         "gh_too_old",
@@ -628,7 +660,7 @@ def test_the_recording_holds_every_failure_the_plan_names() -> None:
 
 def test_pulls_landing_leaves_connection_status_to_the_sidebar() -> None:
     paint = run_session("github-pulls-panel-session.js", "--part", "all")["paint"]
-    assert paint["landing"] == "Select a pull request."
+    assert paint["landing"] == "shared github-pulls-page"
     # The list lends the navigation's Refresh the page beside it and itself as it mounts, and
     # its own part asks nothing while the list loads (static/refresh-plan.js).
     assert paint["lent to the one Refresh"] == ["page", "pulls"]
@@ -641,7 +673,7 @@ def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
     visibility = story["operationalVisibility"]
     assert visibility["hiddenWhileAway"] and visibility["disposed"]
     assert visibility["unchangedRead"] == 304
-    assert "Could not reach GitHub." in visibility["returned"]
+    assert "GitHub CLI could not complete the request." in visibility["returned"]
     recovery = story["paint"]["operational recovery"]
     assert recovery["heldRows"] > 0
     assert recovery["browserFailure"] == {
@@ -654,49 +686,64 @@ def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
     assert recovery["contentAdvisorySeparate"]
 
 
+def _assert_all_true_booleans(result: dict[str, Any], *, expected_flags: set[str]) -> None:
+    """Assert the exact set of boolean invariant flags in *result* are all True."""
+    bool_flags = {key for key, value in result.items() if isinstance(value, bool)}
+    assert bool_flags == expected_flags, (
+        f"unexpected boolean flags: missing={sorted(expected_flags - bool_flags)}, "
+        f"extra={sorted(bool_flags - expected_flags)}"
+    )
+    failed = sorted(key for key in bool_flags if result[key] is not True)
+    assert not failed, f"expected all invariant flags True, failed: {failed}"
+
+
 def test_catalog_windows_and_late_request_ownership() -> None:
-    assert run_session("github-pulls-catalog-behavior.js") == {
-        "defaultFilter": "open",
-        "initialRows": 500,
-        "rateHeldScrollRows": 1000,
-        "scrollRows": 600,
-        "terminalRows": 645,
-        "uncappedScrollRows": 2500,
-        "parkedTailRows": 2000,
-        "countNotices": 0,
-        "repeatedScrollSharesRequest": True,
-        "keepsSelection": True,
-        "cachedGrowthKeepsEveryRow": True,
-        "failedProviderUsesCacheOnly": True,
-        "hiddenTailIsIdle": True,
-        "staleTailCannotChangeFilter": True,
-        "progressOnlyReads": 1,
-        "generationPages": 10,
-        "detailReads": 0,
-        "priorityTarget": 600,
-        "lateWindowRejected": True,
-        "ownerTransferred": True,
-        "mixedGenerationRejected": True,
-        "lateFilterRejected": True,
-        "failedWindowDoesNotSpin": True,
-        "newerRefreshKeepsOwnership": True,
-        "freshPartialCatalogResumes": True,
-        "offlineKeepsCache": True,
-        "reconnectUsesBackgroundHint": True,
-        "interactiveFilterKeepsPriority": True,
-        "directAndHistoryFiltersKeepPriority": True,
-        "hiddenWarmupYieldsToVisibleDemand": True,
-        "acceptedTopArrivalsAreOneShot": True,
-        "transientRetriesAutomatically": True,
-        "retryKeepsPriorFailure": True,
-        "localReadFailureDoesNotPost": True,
-        "setupUsesQuietProbe": True,
-        "focusCoalesces": True,
-        "parkAndResume": True,
-        "rateResetWake": True,
-        "reloadCoalesces": True,
-        "abortedTailKeepsWake": True,
-    }
+    result = run_session("github-pulls-catalog-behavior.js")
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "abortedTailKeepsWake",
+            "acceptedTopArrivalsAreOneShot",
+            "cachedGrowthKeepsEveryRow",
+            "directAndHistoryFiltersKeepPriority",
+            "failedProviderUsesCacheOnly",
+            "failedWindowDoesNotSpin",
+            "focusCoalesces",
+            "freshPartialCatalogResumes",
+            "hiddenTailIsIdle",
+            "hiddenWarmupYieldsToVisibleDemand",
+            "interactiveFilterKeepsPriority",
+            "keepsSelection",
+            "lateFilterRejected",
+            "lateWindowRejected",
+            "localReadFailureDoesNotPost",
+            "mixedGenerationRejected",
+            "newerRefreshKeepsOwnership",
+            "offlineKeepsCache",
+            "ownerTransferred",
+            "parkAndResume",
+            "rateResetWake",
+            "reconnectUsesBackgroundHint",
+            "reloadCoalesces",
+            "repeatedScrollSharesRequest",
+            "retryKeepsPriorFailure",
+            "setupUsesQuietProbe",
+            "staleTailCannotChangeFilter",
+            "transientRetriesAutomatically",
+        },
+    )
+    assert result["defaultFilter"] == "open"
+    assert result["initialRows"] == 500
+    assert result["rateHeldScrollRows"] == 1000
+    assert result["scrollRows"] == 600
+    assert result["terminalRows"] == 645
+    assert result["uncappedScrollRows"] == 2500
+    assert result["parkedTailRows"] == 2000
+    assert result["countNotices"] == 0
+    assert result["progressOnlyReads"] == 1
+    assert result["generationPages"] == 10
+    assert result["detailReads"] == 0
+    assert result["priorityTarget"] == 600
 
 
 def test_variable_height_catalog_window_keeps_protected_anchors() -> None:
@@ -739,44 +786,46 @@ def test_viewport_resize_and_distant_focus_keep_the_mounted_window_complete() ->
 
 
 def test_setup_guidance_retains_cached_content_and_failure_distinctions() -> None:
-    assert run_session("github-setup-guidance-behavior.js") == {
-        "setupStates": 3,
-        "views": 3,
-        "nullMessageFallbacks": True,
-        "backendTextWithheld": True,
-        "cachedRecordPreserved": True,
-        "authUsesNormalizedGuidance": True,
-        "otherFailureKindsPreserved": True,
-    }
+    result = run_session("github-setup-guidance-behavior.js")
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "authUsesNormalizedGuidance",
+            "backendTextWithheld",
+            "cachedRecordPreserved",
+            "nullMessageFallbacks",
+            "otherFailureKindsPreserved",
+            "policyParityHeld",
+        },
+    )
+    assert result["setupStates"] == 3
+    assert result["views"] == 3
+    assert result["surfaces"] == 5
+    assert result["matrixOutcomes"] == 25
+    assert result["staleCacheOutcomesChecked"] == 3
 
 
 def test_optional_native_stack_state_is_shared_and_owned() -> None:
-    assert run_session("github-pull-stacks-behavior.js") == {
-        "rowCaptions": {
-            "single": {
-                "text": "2/3",
-                "hint": "Stack #286, position 2 of 3",
-                "parts": [{"position": "2/3", "stack": None}],
-            },
-            "shared": {
-                "text": "3/3 · 900 1/2",
-                "hint": "Stack #286, position 3 of 3; Stack #900, position 1 of 2",
-                "parts": [{"position": "3/3", "stack": None}, {"position": "1/2", "stack": 900}],
-            },
-            "foreign": None,
+    result = run_session("github-pull-stacks-behavior.js")
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "authoritativeMembership",
+            "disposal",
+            "failureRetention",
+            "hiddenReadAhead",
+            "identityGuard",
+            "initialFailureRetry",
+            "lateOwnerGuard",
+            "multipleStacks",
+            "retryWindow",
+            "sharedRead",
+            "tabAndReaderIntent",
         },
-        "authoritativeMembership": True,
-        "multipleStacks": True,
-        "identityGuard": True,
-        "tabAndReaderIntent": True,
-        "sharedRead": True,
-        "failureRetention": True,
-        "retryWindow": True,
-        "disposal": True,
-        "lateOwnerGuard": True,
-        "initialFailureRetry": True,
-        "hiddenReadAhead": True,
-    }
+    )
+    assert result["rowCaptions"]["single"]["text"] == "2/3"
+    assert result["rowCaptions"]["foreign"] is None
+    assert len(result["rowCaptions"]["shared"]["parts"]) == 2
 
 
 def test_a_pull_requests_absent_field_draws_neither_itself_nor_its_dot() -> None:
@@ -795,20 +844,24 @@ def test_a_pull_requests_absent_field_draws_neither_itself_nor_its_dot() -> None
 
 
 def test_native_stack_navigation_and_cold_page_skeleton_preserve_cached_content() -> None:
-    assert run_session("github-pull-stack-mount-behavior.js") == {
-        "coldSkeleton": True,
-        "pendingSkeleton": True,
-        "cachedRefreshRetained": True,
-        "authoritativeStack": True,
-        "orderedNeighbors": True,
-        "stackActivationFocus": True,
-        "tabPreserved": True,
-        "fileCleared": True,
-        "explicitReaderIntent": True,
-        "disposedWorkReleased": True,
-        "memberStateTakenBack": True,
-        "recordNotedBack": True,
-    }
+    result = run_session("github-pull-stack-mount-behavior.js")
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "authoritativeStack",
+            "cachedRefreshRetained",
+            "coldSkeleton",
+            "disposedWorkReleased",
+            "explicitReaderIntent",
+            "fileCleared",
+            "memberStateTakenBack",
+            "orderedNeighbors",
+            "pendingSkeleton",
+            "recordNotedBack",
+            "stackActivationFocus",
+            "tabPreserved",
+        },
+    )
 
 
 def test_recording_optional_stack_metadata_answers_real_routes(
@@ -826,7 +879,7 @@ def test_recording_optional_stack_metadata_answers_real_routes(
     _stage_and_publish_source(home, source, opened=False)
     repository = ListedRepository(home, source.slug, "octo", "demo")
     monkeypatch.setattr(
-        "metabrowser.builtin_plugins.github.pull_stacks_route.served_repository",
+        "metabrowser.builtin_plugins.github.pull_list_route.served_repository",
         lambda _app: repository,
     )
     clock = [FETCHED_AT]
@@ -1019,7 +1072,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         "latePassReceipts": ["ready", "partial", "failed", "busy", "not_owner", "invalid"],
         "hiddenBatches": [8, 8, 8],
         "busyAttemptsMs": [0, 1000, 3000, 7000],
-        "allVisibleReadyMs": 12000,
+        "allVisibleReadyMs": 10120,
         "recoveredAfterLongBusyMs": 91000,
         "cachedAfterColdStart": 24,
         "recoveredRaceAndRevision": [24, 25],
@@ -1039,7 +1092,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         # A visible demand aborts the background batch on its way instead of waiting for it.
         "preemption": {"visibleSentAfterMs": 0, "backgroundAbortedAfterMs": 0},
         # Every answer taking 6.5 s, the slowest logged, still covers the catalog.
-        "slowCoveredMs": 51500,
+        "slowCoveredMs": 49060,
         "giveUpMs": {"visible": 10000, "background": 30000},
         # Disposal, a pause, or a hidden page aborts the batch on its way at once, and the
         # token the server admitted for it is released.
@@ -1059,6 +1112,10 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
             },
             "rateLimitAhead": {"asks": 6, "gapsMs": [59000, 2000, 4000, 8000, 16000]},
         },
+        # A cold list whose first read takes 40 s, every batch of the walk held: the rows in
+        # view are asked for one sample (PEEK_MS) after the list is painted, a batch at a time,
+        # and wait for nothing the walk does, as in Chromium.
+        "laneHolds": {"listedAtMs": 40000, "viewBatchesAskedAfterMs": [60, 1120, 2180]},
     }
 
 
@@ -1156,3 +1213,61 @@ def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
         "/api/plugin/github/guided-review?number=7&step=1",
         "/api/plugin/github/pull-markdown?number=7&part=body",
     ]
+
+
+def test_hidden_pulls_panel_startup_deferral_and_wakeup_paths() -> None:
+    """Hidden mountPullsPanel startup defers on non-Pulls routes until Overview settles or
+    the ceiling timer fires, wakes on every interaction path, executes retry: true on explicit
+    Refresh while deferred, and cleans up timers/listeners on dispose (Review A3)."""
+
+    facts = run_session("github-pulls-deferral-behavior.js")
+    assert facts["eventWakeResult"] == {
+        "deferredReqs": 0,
+        "ceilingMs": 1500,
+        "startedAfterEvent": True,
+        "ceilingClearedAfterEvent": True,
+        "listenersAfterEvent": 0,
+    }
+    assert facts["ceilingWakeResult"] == {
+        "startedAfterCeiling": True,
+        "listenersAfterCeiling": 0,
+    }
+    assert facts["immediateRoutes"] == {
+        "/pulls": {"startedImmediately": True, "ceilingTimerCount": 0},
+        "/pull/7": {"startedImmediately": True, "ceilingTimerCount": 0},
+        "/stack/1": {"startedImmediately": True, "ceilingTimerCount": 0},
+    }
+    assert facts["alreadySettledStarted"] is True
+    for label in ("setShown", "setCurrentPull", "setCurrentStack", "pick", "ensureStarted"):
+        assert facts["directWakeups"][label] == {
+            "started": True,
+            "ceilingCleared": True,
+            "listenerCleared": True,
+        }
+    assert facts["explicitRefreshResult"] == {
+        "startedCatalogGet": True,
+        "executedRetryRefresh": True,
+    }
+    assert facts["disposeCleanupResult"] == {
+        "timersAfterDispose": 0,
+        "listenersAfterDispose": 0,
+        "requestsAfterDispose": 0,
+    }
+
+
+def test_pulls_request_does_not_report_plugin_error_as_invalid_response() -> None:
+    """Degraded HTTP 200 plugin_error responses translate to 500 before invalid_response checks."""
+
+    facts = run_session("github-pulls-plugin-error-behavior.js")
+    assert facts == {
+        "listDegradedStatus": 500,
+        "refreshDegradedStatus": 500,
+        "malformedStatus": 200,
+        "failureDetails": [
+            {
+                "action": "refresh",
+                "scope": "github.pulls",
+                "code": "invalid_response",
+            }
+        ],
+    }

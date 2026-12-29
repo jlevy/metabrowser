@@ -56,7 +56,7 @@ running_pids() {
 }
 
 server_pids() {
-  pgrep -f -- "metab $folder" || true
+  pgrep -f -- "metab serve $folder" || true
 }
 
 cleanup() {

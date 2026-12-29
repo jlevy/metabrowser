@@ -30,6 +30,12 @@ or order the code spells out doubles every change and still passes when both cop
 wrong. [Correct by Construction](docs/dev-workflow.md#correct-by-construction) has the
 rules.
 
+After fixing any concurrency, ordering, or timing race, review the mechanism or contract
+that allowed the interleaving rather than stopping at a point guard, audit sibling
+callers, and close the class or file a bead naming the structural fix.
+[After Fixing a Race Bug](docs/dev-workflow.md#after-fixing-a-race-bug) holds the
+procedure and recurring constructions.
+
 ## CLI and Functional UI Parity
 
 Every route, kind, and model the browser consumes, and every state the system persists,
@@ -187,31 +193,23 @@ completion. Keep Linear current as [Linear](docs/dev-workflow.md#linear) describ
 work’s bead sits under its effort epic, the pull request is recorded on that epic, and
 the epic is `in_progress` while the work is open.
 
-Merge into `main` by `main`’s state.
-`ci-ok` cannot see a pull request whose run went green before `main` turned red, or a
-`main` run that has not completed, and its verdict line names the head that was red when
-its run was planned, so it is current only while that is the head of `main`’s newest
-run.
+Never stop, ask for routine confirmation, or hand off while CI is failing, cancelled, or
+conflicting with `main` on any pull request or stack you own, because unresolved CI
+leaves the user policing mechanical recovery that the agent can finish directly.
+Diagnose the failure, fix or rebase on the owning layer (cascading upstack for stacks),
+push, and watch `ci-ok` to green, continuing the active tbd workflow to its requested
+end state; stop only for an explicit user stop condition, a genuine design decision, a
+missing policy grant, or an external failure you cannot resolve.
+See [Pull Requests](docs/dev-workflow.md#pull-requests) for recovery steps.
 
-- Merge only when the latest attempt of the newest `ci.yml` push run on `main` has
-  completed (`gh run list`).
-- If it is not green, merge only a pull request whose latest `ci-ok` passed and wrote
-  `main-red run=<id> head=<sha> tested=yes` with the head SHA of that `main` run.
-  Read the line in the `ci-ok` job’s own log (`gh run view --job <ci-ok job id> --log`),
-  since any job can print one.
-  When the pull request, or a layer below it in its stack, changes `ci.yml`,
-  `devtools/ci_plan.sh`, or `devtools/ci_verdict.sh`, which write it, confirm
-  `tested=yes` yourself: the Chrome tier ran on every interpreter, and the tested merge
-  commit contains that head.
-- A stacked pull request qualifies the same way: its run reads `main`’s state when the
-  commit it tests contains `main`’s head, as a formal GitHub stack’s does.
-  `gh stack merge` lands every layer below its target, so each must qualify.
-- A rerun never changes the commit a run tested.
-  To get a qualifying run, update the branch from `main` or push to it.
-- When a `main` run fails, rerun it once if a bead names the failure as a known flake;
-  give any other failure a bead and a fix or a revert.
-- Never arm auto-merge: a merge it makes later does not pass these rules.
-  Merge directly.
+Merge into `main` only when `main` is green and the pull request’s latest `ci-ok`
+passed.
+
+- Check the newest `ci.yml` push run on `main` (`gh run list`): wait for an in-progress
+  run to complete before merging.
+- If `main` is red, do not merge unrelated pull requests onto it: rerun once if a bead
+  names the failure as a known flake, or open a bead and land a fix or revert directly.
+- Never arm auto-merge: merge directly once `ci-ok` is green and `main` is green.
 
 <!-- BEGIN TBD INTEGRATION format=f100 surface=agents-md -->
 ## tbd

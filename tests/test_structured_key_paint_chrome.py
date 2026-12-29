@@ -81,6 +81,7 @@ def test_structured_key_paint_in_chrome(tmp_path: Path, chrome_profile: Path) ->
 
     command = [
         str(Path(sys.executable).with_name("metab")),
+        "serve",
         str(root),
         "--no-open",
         "--port",

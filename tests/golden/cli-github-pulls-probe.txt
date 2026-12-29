@@ -1,4 +1,4 @@
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started
@@ -16,7 +16,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 ## The clock moves on 20 s, to 2026-09-17T12:00:20Z.
 ## An automatic ask finds nothing due and probes: one conditional read of the issue or pull request updated last, with no account check. The catalog holds that row, so the list starts nothing, and `checked_at` says when GitHub confirmed the list. The first scan of the open pull requests' statuses starts beside it.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -55,13 +55,14 @@ status: 200
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 2,
     "rows": [],
     "refresh_timing": {
       "finished_at": "2026-09-17T12:00:00Z",
       "duration_ms": 300,
       "provider": "github_cli",
       "request_count": 3,
-      "response_body_bytes": 3569
+      "response_body_bytes": 4755
     }
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -76,7 +77,7 @@ gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 gh api graphql statuses cursor=start
 ## The clock moves on 10 s, to 2026-09-17T12:00:30Z.
 ## GitHub retitles #10. The next ask's probe finds a row the catalog lacks and starts the delta scan at once, 30 s into a 60 s window.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started
@@ -88,7 +89,7 @@ status: 200 succeeded, 2 cached PRs
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 gh api user
 gh api graphql catalog state=updated cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=all&limit=1'
+# metab api '/api/plugin/github/pulls?state=all&limit=1' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=all&limit=1
@@ -125,38 +126,77 @@ status: 200
   "truncated": false,
   "limit": 1,
   "next_after": 10,
+  "matched": 4,
   "rows": [
     {
-      "number": 10,
+      "type": "pull-request",
+      "id": "10",
+      "href": "/pull/10",
       "title": "Retitled between scans",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-17T12:00:30Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 10,
+      "state": "draft",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "wip",
+        "sha": "7a7d6596e515735d244dc1d942463c95851e139c",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
   ],
+  "facets": {
+    "authors": [
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  },
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:30Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 2266
+    "response_body_bytes": 3043
   }
 }
 --- stderr ---
 --- gh ---
 ## A reader's Refresh never probes: it scans.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started

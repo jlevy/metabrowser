@@ -80,7 +80,7 @@ commit message has no page it could resolve against (`link_base`). The trailers 
 split off as written, for the page to show as their own lines.
 
 ```console
-$ metab gitroot --api /api/git/commit-markdown/672d1c8eb2fba8e3206539e22505446a83e4a02a
+$ metab api /api/git/commit-markdown/672d1c8eb2fba8e3206539e22505446a83e4a02a -C gitroot
 api: /api/git/commit-markdown/672d1c8eb2fba8e3206539e22505446a83e4a02a
 status: 200
 {
@@ -101,7 +101,7 @@ status: 200
 Nothing is rendered; the trailers are the whole body.
 
 ```console
-$ metab gitroot --api /api/git/commit-markdown/763a2e3f2e226b4fe326b3bdc40d6d3485ce7f12
+$ metab api /api/git/commit-markdown/763a2e3f2e226b4fe326b3bdc40d6d3485ce7f12 -C gitroot
 api: /api/git/commit-markdown/763a2e3f2e226b4fe326b3bdc40d6d3485ce7f12
 status: 200
 {
@@ -123,7 +123,7 @@ Git would read the title as a trailer, but no trailer uses its token, so it rend
 the body’s paragraph and there are no trailers.
 
 ```console
-$ metab gitroot --api /api/git/commit-markdown/b8dcb03b7035e571a46c2ff29f398886c4f39a67
+$ metab api /api/git/commit-markdown/b8dcb03b7035e571a46c2ff29f398886c4f39a67 -C gitroot
 api: /api/git/commit-markdown/b8dcb03b7035e571a46c2ff29f398886c4f39a67
 status: 200
 {
@@ -142,7 +142,7 @@ status: 200
 ## Test: a commit the repository lacks, and a short ID
 
 ```console
-$ metab gitroot --api /api/git/commit-markdown/0000000000000000000000000000000000000000
+$ metab api /api/git/commit-markdown/0000000000000000000000000000000000000000 -C gitroot
 api: /api/git/commit-markdown/0000000000000000000000000000000000000000
 status: 404
 {
@@ -154,7 +154,7 @@ Error: /api/git/commit-markdown/0000000000000000000000000000000000000000 returne
 ```
 
 ```console
-$ metab gitroot --api /api/git/commit-markdown/abc1234
+$ metab api /api/git/commit-markdown/abc1234 -C gitroot
 api: /api/git/commit-markdown/abc1234
 status: 400
 {

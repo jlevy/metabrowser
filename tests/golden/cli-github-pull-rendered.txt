@@ -1,11 +1,11 @@
-# metab <PATH>/pull/7 --no-serve
+# metab fetch <PATH>/pull/7
 exit: 0
 --- stdout ---
 acquired: <PATH>
 slug: <SLUG>
 store: <STORE>
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -21,7 +21,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab <PATH>/pull/7 --api /api/plugin/github/pull-refresh --data reader.json
+# metab api /api/plugin/github/pull-refresh -C <PATH>/pull/7 --data reader.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -41,7 +41,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": true,
-    "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+    "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -57,7 +57,7 @@ status: 202
     "size_route": "/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>",
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "<PATH>",
       "number": 7,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -89,6 +89,27 @@ status: 202
         ],
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [
+          {
+            "login": "forker",
+            "avatar_url": null,
+            "is_bot": false
+          },
+          {
+            "login": "maintainer",
+            "avatar_url": null,
+            "is_bot": false
+          }
+        ],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -110,8 +131,12 @@ status: 202
           "id": 3341937855,
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "Thanks. CI is green; one question inline.",
           "body_truncated": false,
+          "reactions": [],
+          "html_url": null,
           "created_at": "2026-09-16T17:34:17Z",
           "updated_at": "2026-09-16T17:35:33Z"
         }
@@ -122,8 +147,11 @@ status: 202
           "state": "COMMENTED",
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "",
           "body_truncated": false,
+          "html_url": null,
           "submitted_at": "2026-09-16T12:32:50Z",
           "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
         },
@@ -132,8 +160,11 @@ status: 202
           "state": "APPROVED",
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "Looks right.",
           "body_truncated": false,
+          "html_url": null,
           "submitted_at": "2026-09-16T17:36:02Z",
           "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
         }
@@ -155,8 +186,12 @@ status: 202
           "diff_hunk_truncated": false,
           "author": "maintainer",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "Why does this line change?",
           "body_truncated": false,
+          "reactions": [],
+          "html_url": null,
           "created_at": "2026-09-16T12:32:50Z",
           "updated_at": "2026-09-16T12:32:50Z"
         },
@@ -176,8 +211,12 @@ status: 202
           "diff_hunk_truncated": false,
           "author": "forker",
           "author_avatar_url": null,
+          "author_association": "none",
+          "author_is_bot": false,
           "body": "It no longer does; the second line is new.",
           "body_truncated": false,
+          "reactions": [],
+          "html_url": null,
           "created_at": "2026-09-16T17:30:11Z",
           "updated_at": "2026-09-16T17:30:11Z"
         }
@@ -333,7 +372,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "524beae982af64ec8678165aec54dfe6068b958aa363409fc420b531a072defb",
+  "record_revision": "e151a8694cdbf677920aa21769a8c939335bfe8f6e63572f2151749f1d338c62",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -349,7 +388,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "<PATH>",
     "number": 7,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -381,6 +420,27 @@ status: 200
       ],
       "author": "forker",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "forker",
+          "avatar_url": null,
+          "is_bot": false
+        },
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -402,8 +462,12 @@ status: 200
         "id": 3341937855,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Thanks. CI is green; one question inline.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:34:17Z",
         "updated_at": "2026-09-16T17:35:33Z"
       }
@@ -414,8 +478,11 @@ status: 200
         "state": "COMMENTED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T12:32:50Z",
         "commit_id": "f7c5a9918657080d6aeb455902615b6e17df760a"
       },
@@ -424,8 +491,11 @@ status: 200
         "state": "APPROVED",
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Looks right.",
         "body_truncated": false,
+        "html_url": null,
         "submitted_at": "2026-09-16T17:36:02Z",
         "commit_id": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a"
       }
@@ -447,8 +517,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "Why does this line change?",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T12:32:50Z",
         "updated_at": "2026-09-16T12:32:50Z"
       },
@@ -468,8 +542,12 @@ status: 200
         "diff_hunk_truncated": false,
         "author": "forker",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
         "body": "It no longer does; the second line is new.",
         "body_truncated": false,
+        "reactions": [],
+        "html_url": null,
         "created_at": "2026-09-16T17:30:11Z",
         "updated_at": "2026-09-16T17:30:11Z"
       }
@@ -513,7 +591,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -524,7 +602,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f11'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f11' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f11
@@ -677,11 +755,11 @@ status: 200
   "folds": []
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f14'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f14' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f14
@@ -828,11 +906,11 @@ status: 200
   "folds": []
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f1'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f1' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f1
@@ -1003,11 +1081,11 @@ status: 200
   "folds": []
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f18'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f18' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f18
@@ -1172,11 +1250,11 @@ status: 200
   "folds": []
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f17'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f17' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f17
@@ -1335,11 +1413,11 @@ status: 200
   "folds": []
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f20'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f20' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f20
@@ -1492,11 +1570,11 @@ status: 200
   "folds": []
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f12'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f12' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f12
@@ -1508,11 +1586,11 @@ status: 200
   "source_only": false
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f13'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f13' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f13
@@ -1525,11 +1603,11 @@ status: 200
   "reason": "no_changes"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f15'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f15' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=905f369f455a2258ad9db5f8aa160a5a393756c2&right=1fbe7f21adea41e790684a50c64f81ea949b9b45&store=<STORE>&file=f15
@@ -1691,7 +1769,7 @@ status: 200
   "folds": []
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 1fbe7f21adea41e790684a50c64f81ea949b9b45 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---

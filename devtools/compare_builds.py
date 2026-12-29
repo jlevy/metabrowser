@@ -230,7 +230,7 @@ def run_once(command: list[str], tree: str, poll: float, deadline_s: float) -> d
     """One server lifetime. Times are relative to the first accepted connection."""
     port = free_port()
     process = subprocess.Popen(
-        [*command, tree, "--port", str(port), "--no-open"],
+        [*command, "serve", tree, "--port", str(port), "--no-open"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         cwd="/tmp",

@@ -339,7 +339,7 @@ async function tabsStory() {
     cancelPreview: () => told.push("the pane given up"),
     filesShown() {},
     filesHidden() {},
-    flushPull() {},
+    flushPage() {},
     focusFilesRow: () => false,
     isGitHistoryLanding: () => false,
     isPullAddress: (pathname) => pathname.startsWith("/pull/") || pathname === "/pulls",
@@ -527,62 +527,225 @@ async function tabsStory() {
  * `restoreCommitLanding`, the one Back runs), and what the Pulls tab's view was told.
  */
 /**
- * A switch to Pulls that would land on the list lands on the top pull request instead, as
- * Commits lands on the newest commit (main-tabs.js, `openMainTab`): a pane that only said
- * to choose one read as a page that had not loaded. While the list holds no pull request,
- * it lands on the list.
+ * Symmetric Pulls and Issues overview-first navigation state machine (main-tabs.js,
+ * `openMainTab`): both tabs open on `/pulls` and `/issues` on first visit and after Home,
+ * restore saved detail or filtered overview destinations on cross-tab switches, return to
+ * overview (or reset filtered overviews / scroll clean overviews to top with zero history
+ * push) on active-tab re-click (`{ fromClick: true }`), keep the current page on `P` / `I`
+ * shortcut presses while active, and show active-tab tooltip cues only on detail pages.
  */
 async function landingStory() {
-  /** @param {() => string | null} landingHref */
-  const switchToPulls = async (landingHref) => {
-    const document = new FakeDocument();
-    const context = createContext(document, "/view/README.md", [
-      "navigation.js",
-      "pull-route.js",
-      "main-tabs.js",
-    ]);
-    navigationPane(document);
-    const mainTabs = context.MetabrowserMainTabs.create({
-      cancelPreview() {},
-      filesShown() {},
-      filesHidden() {},
-      flushPull() {},
-      focusFilesRow: () => false,
-      isGitHistoryLanding: () => false,
-      isPullAddress: (pathname) => pathname.startsWith("/pull/") || pathname === "/pulls",
-      openHome: () => Promise.resolve(),
-      restore: () => Promise.resolve(),
-      async revealFile() {},
-      scrollShadow() {},
-    });
-    context.MetabrowserPullsNav = Object.freeze({ routeChanged() {}, landingHref });
-    mainTabs.register({ id: "pulls", label: "Pulls", onFirstShow: null, reveal() {} });
-    await settle();
-    mainTabs.open("pulls");
-    await settle();
-    return {
-      address: context.location.pathname + context.location.search,
-      tab: mainTabs.active(),
-      // The list's entry is marked as a landing, which the list replaces with its top pull
-      // request once it draws one (pulls-panel.js, landOnTop).
-      landing: context.history.state?.pullsLanding === true,
-    };
+  const document = new FakeDocument();
+  const context = createContext(document, "/view/README.md", [
+    "navigation.js",
+    "pull-route.js",
+    "issue-route.js",
+    "main-tabs.js",
+  ]);
+  navigationPane(document);
+  // Add Issues tab and panel beside Pulls so both tabs exercise identical transitions.
+  const navBar = document.querySelector(".nav-tab-bar");
+  const gitBtn = navBar.querySelector('.tab-btn[data-tab="git"]');
+  navBar.insertBefore(
+    element(
+      document,
+      "button",
+      { class: "tab-btn", "data-tab": "issues", role: "tab", type: "button" },
+      "Issues",
+    ),
+    gitBtn,
+  );
+  document
+    .getElementById("tree-content")
+    .append(element(document, "div", { id: "tab-issues", "data-tab-content": "issues" }));
+
+  let pushed = 0;
+  const origPush = context.history.pushState;
+  context.history.pushState = (state, title, href) => {
+    pushed += 1;
+    origPush(state, title, href);
   };
-  const story = {
-    "the list holds pull requests: the top one's page": await switchToPulls(() => "/pull/9"),
-    "the list holds none yet: the list": await switchToPulls(() => null),
+  let pullsSidebarFilter = "open";
+  let issuesSidebarFilter = "open";
+  const flushes = [];
+  const preview = document.getElementById("preview-pane");
+  const mainTabs = context.MetabrowserMainTabs.create({
+    cancelPreview() {},
+    filesShown() {},
+    filesHidden() {},
+    flushPage() {
+      flushes.push(context.location.pathname);
+    },
+    focusFilesRow: () => false,
+    isGitHistoryLanding: () => false,
+    isPullAddress: (pathname) => /^\/(pull|stack)\//.test(pathname) || pathname === "/pulls",
+    openHome: () => {
+      context.history.pushState(null, "", "/view/");
+      mainTabs.activate("files");
+      mainTabs.remember();
+      return Promise.resolve();
+    },
+    resetFiles() {},
+    restore: () => Promise.resolve(),
+    async revealFile() {},
+    scrollShadow() {},
+  });
+  context.MetabrowserPullsNav = Object.freeze({
+    routeChanged() {},
+    overviewHref: () =>
+      pullsSidebarFilter === "open" ? "/pulls" : `/pulls?state=${pullsSidebarFilter}`,
+  });
+  context.MetabrowserIssuesNav = Object.freeze({
+    routeChanged() {},
+    overviewHref: () =>
+      issuesSidebarFilter === "open" ? "/issues" : `/issues?state=${issuesSidebarFilter}`,
+  });
+  mainTabs.register({
+    id: "pulls",
+    label: "Pulls",
+    onFirstShow: null,
+    reveal() {},
+    home() {
+      pullsSidebarFilter = "open";
+    },
+  });
+  mainTabs.register({
+    id: "issues",
+    label: "Issues",
+    onFirstShow: null,
+    reveal() {},
+    home() {
+      issuesSidebarFilter = "open";
+    },
+  });
+  await settle();
+
+  const snap = () => ({
+    address: context.location.pathname + context.location.search,
+    tab: mainTabs.active(),
+    state: context.history.state,
+    pullsTip: navBar.querySelector('.tab-btn[data-tab="pulls"]').getAttribute("data-tip-text"),
+    issuesTip: navBar.querySelector('.tab-btn[data-tab="issues"]').getAttribute("data-tip-text"),
+    pushed,
+    scrollTop: preview.scrollTop ?? 0,
+  });
+
+  // 1. First visit to Pulls lands on `/pulls` (never auto-redirects, no pullsLanding state).
+  mainTabs.open("pulls", { fromClick: true });
+  await settle();
+  const firstPulls = snap();
+  assert.equal(firstPulls.address, "/pulls");
+  assert.equal(firstPulls.state, null);
+  assert.equal(firstPulls.pullsTip, null);
+
+  // 2. Filtered `/pulls?author=ada` survives cross-tab switch to Files and back to Pulls.
+  context.history.pushState(null, "", "/pulls?author=ada");
+  mainTabs.remember();
+  mainTabs.open("files", { fromClick: true });
+  await settle();
+  mainTabs.open("pulls", { fromClick: true });
+  await settle();
+  const restoredFilteredPulls = snap();
+  assert.equal(restoredFilteredPulls.address, "/pulls?author=ada");
+
+  // 3. Re-clicking active Pulls tab on filtered overview resets to clean `/pulls` and scrolls top.
+  preview.scrollTop = 240;
+  mainTabs.open("pulls", { fromClick: true });
+  await settle();
+  const resetFilteredPulls = snap();
+  assert.equal(resetFilteredPulls.address, "/pulls");
+  assert.equal(resetFilteredPulls.scrollTop, 0);
+
+  // 4. Re-clicking active Pulls tab on clean `/pulls` scrolls top with zero history push.
+  const pushesBeforeCleanClick = pushed;
+  preview.scrollTop = 180;
+  mainTabs.open("pulls", { fromClick: true });
+  await settle();
+  const cleanPullsScroll = snap();
+  assert.equal(cleanPullsScroll.pushed, pushesBeforeCleanClick);
+  assert.equal(cleanPullsScroll.scrollTop, 0);
+
+  // 5. From `/pull/9`, pressing `P` (non-click) stays on `/pull/9`, while active-tab click
+  //    returns to `/pulls?state=closed` when the sidebar shows Closed.
+  mainTabs.openRoute("/pull/9");
+  await settle();
+  const onPullDetail = snap();
+  assert.equal(onPullDetail.pullsTip, "Show all pull requests");
+  mainTabs.open("pulls");
+  await settle();
+  assert.equal(context.location.pathname, "/pull/9");
+  pullsSidebarFilter = "closed";
+  mainTabs.open("pulls", { fromClick: true });
+  await settle();
+  const backFromPullDetail = snap();
+  assert.equal(backFromPullDetail.address, "/pulls?state=closed");
+  assert.equal(backFromPullDetail.pullsTip, null);
+
+  // 6. Symmetric flow on Issues: first visit -> `/issues`, detail -> cross-tab restore ->
+  //    active-tab click -> filtered compact reset -> clean scroll top.
+  mainTabs.open("issues", { fromClick: true });
+  await settle();
+  const firstIssues = snap();
+  assert.equal(firstIssues.address, "/issues");
+  mainTabs.openRoute("/issue/42");
+  await settle();
+  const onIssueDetail = snap();
+  assert.equal(onIssueDetail.issuesTip, "Show all issues");
+  mainTabs.open("files", { fromClick: true });
+  await settle();
+  assert.equal(
+    navBar.querySelector('.tab-btn[data-tab="issues"]').getAttribute("data-tip-text"),
+    null,
+  );
+  mainTabs.open("issues", { fromClick: true });
+  await settle();
+  assert.equal(context.location.pathname, "/issue/42");
+  mainTabs.open("issues");
+  await settle();
+  assert.equal(context.location.pathname, "/issue/42");
+  mainTabs.open("issues", { fromClick: true });
+  await settle();
+  const backFromIssueDetail = snap();
+  assert.equal(backFromIssueDetail.address, "/issues");
+  assert.equal(backFromIssueDetail.issuesTip, null);
+
+  context.history.pushState(null, "", "/issues?state=closed&label=bug&density=compact");
+  mainTabs.remember();
+  preview.scrollTop = 300;
+  mainTabs.open("issues", { fromClick: true });
+  await settle();
+  const resetCompactIssues = snap();
+  assert.equal(resetCompactIssues.address, "/issues?density=compact");
+  assert.equal(resetCompactIssues.scrollTop, 0);
+
+  const pushesBeforeCompactClick = pushed;
+  preview.scrollTop = 120;
+  mainTabs.open("issues", { fromClick: true });
+  await settle();
+  assert.equal(pushed, pushesBeforeCompactClick);
+  assert.equal(preview.scrollTop, 0);
+
+  // 7. Home (`0`) clears destinations and resets sidebar filters so next visit lands on `/pulls`.
+  await mainTabs.home();
+  mainTabs.open("pulls", { fromClick: true });
+  await settle();
+  const pullsAfterHome = snap();
+  assert.equal(pullsAfterHome.address, "/pulls");
+
+  return {
+    firstPulls,
+    restoredFilteredPulls,
+    resetFilteredPulls,
+    cleanPullsScroll,
+    onPullDetail,
+    backFromPullDetail,
+    firstIssues,
+    onIssueDetail,
+    backFromIssueDetail,
+    resetCompactIssues,
+    pullsAfterHome,
+    flushes,
   };
-  assert.deepEqual(story["the list holds pull requests: the top one's page"], {
-    address: "/pull/9",
-    tab: "pulls",
-    landing: false,
-  });
-  assert.deepEqual(story["the list holds none yet: the list"], {
-    address: "/pulls",
-    tab: "pulls",
-    landing: true,
-  });
-  return story;
 }
 
 async function linksStory() {
@@ -667,8 +830,8 @@ async function linksStory() {
     cancelPreview: () => told.push("the pane given up"),
     filesShown() {},
     filesHidden() {},
-    // app.js's flushPull: only a pull request's page holding the pane has a place to write.
-    flushPull() {
+    // app.js's flushPage: only a pull request's page holding the pane has a place to write.
+    flushPage() {
       const page = routes.parsePull(context.location.pathname);
       if (page !== null) {
         told.push(`#${page.number}'s page writes its place into its entry`);
@@ -1251,7 +1414,6 @@ async function recordedPullsController(deps, options) {
       cancel() {},
       now: () => Date.parse("2026-09-17T12:00:30Z"),
       isVisible: () => true,
-      formatTime: (iso) => iso,
       formatCount: (count) => count.toLocaleString("en-US"),
       render() {},
       markCurrent() {},
@@ -1441,7 +1603,6 @@ async function pullsDepthController(catalog, filter) {
       cancel: (handle) => pending.delete(handle),
       now: () => Date.parse("2026-09-17T12:00:30Z"),
       isVisible: () => true,
-      formatTime: (iso) => iso,
       formatCount: (count) => count.toLocaleString("en-US"),
       render() {},
       markCurrent() {},

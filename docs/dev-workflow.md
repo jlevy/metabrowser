@@ -83,10 +83,13 @@ make golden-update
 make golden-update ONLY='tests/golden/cli-doctor.tryscript.md tests/test_cli_golden.py'
 
 # Exercise the full navigation API scenario in process.
-uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --check-api
+uv --config-file uv.toml run --frozen metab check ./tests/manual-fixtures
 
 # Start the development server with the manual browser corpus.
-uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --no-open
+uv --config-file uv.toml run --frozen metab serve ./tests/manual-fixtures --no-open
+
+# Launch the interactive Design System Playground (fonts, numeric weights, tokens, diffs, docs).
+make playground
 ```
 
 [End-to-End Testing](dev-e2e-testing.md) covers the test layers, the four parts of
@@ -96,10 +99,13 @@ uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --no-open
 [Transient Output](dev-e2e-testing.md#transient-output) says where a run’s temporary
 files live and when they are removed.
 `tests/golden/cli-check-api.tryscript.md` pins a normalized transcript of the
-`--check-api` sequence against a small fixture.
+`metab check` sequence against a small fixture.
 
-The quality, test, audit, and build targets install both locked environments first, and
-Make keeps the stages ordered under parallel jobs.
+The quality, test, audit, and build targets depend on a file-backed environment stamp
+(`.venv/.metab-env.stamp`) that runs `uv sync --all-groups --locked` and `npm ci` when a
+Python or npm lockfile changes or `node_modules` is absent, and Make keeps the stages
+ordered under parallel jobs.
+Run `make install` to force a fresh install unconditionally.
 `make lint` applies the ordinary auto-fixes and then runs the repository’s own checks
 (public hygiene, file-type colors, tooltips, supply chain, CI workflow coverage,
 artifact contracts, parity, the macOS app’s contract, goldens, and changelog fragments);
@@ -129,7 +135,7 @@ Confirm the affected page loads from the restarted server before handing it over
 The build step inspects the wheel and rejects local environments, build trees, and
 repository-only metadata, then runs an isolated installed-wheel smoke test of the
 `metab` command and the `metabrowser` alias, packaged assets, built-in plugin discovery,
-KPress rendering, the in-process navigation API check, and `metab --doctor`. The last
+KPress rendering, the in-process navigation API check, and `metab doctor`. The last
 makes the release gate validate the plugin diagnostics a user sees rather than only
 importing plugin internals.
 
@@ -270,22 +276,24 @@ The scenarios, the target map, the corpus and demo home a take serves, and the l
 demos are Metabrowser’s own, in
 [explorations/gui-demo](../explorations/gui-demo/README.md).
 
-The demo targets use the `vidtk` executable from the exact `vidtk-cli` dev dependency in
-the root npm lockfile.
+The demo targets use the `vidtk` executable built from the pinned Git submodule at
+`vendor/vidtk`.
 
 ```shell
 # Check every demo's scenario, and the README's demo block against its declaration,
-# offline through vidtk; CI's demo job runs this.
+# offline through vidtk; CI's demo job runs this alongside `make demo-audit`.
 make demo-check
-# Audit the locked development dependencies, including vidtk.
-make audit
+# Audit the runtime packages vidtk runs.
+make demo-audit
 # Make one demo into attic/gui-demo/NAME; without DEMO, list the demos.
 make demo DEMO=quick-macos-frame
+# Re-render and re-verify an existing take without re-filming.
+make demo-render DEMO=quick-macos-frame
 # Prepare a made demo for publishing ("Publishing a Demo From a Release" below).
 make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
 ```
 
-The demo targets install the locked npm dependencies on first use.
+The demo targets initialize and build `vendor/vidtk` on first use.
 For a vidtk command such as `doctor`, run
 `node explorations/gui-demo/demo.mjs --vidtk doctor`.
 
@@ -319,11 +327,14 @@ how to interpret the frame observations.
 
 ### Testing a vidtk Change
 
-To test an upstream change before its release, build vidtk in its own checkout and set
-`VIDTK_CLI` to the absolute path of its built `dist/src/cli/bin.cjs`. Run the relevant
-demo checks through the adapter.
-To adopt a release, update the exact `vidtk-cli` pin and npm lockfile, then check the
-scenarios with `make demo-check`.
+Edit directly inside `vendor/vidtk` on a feature branch; `make vidtk` builds whatever
+commit or working tree is checked out there without moving it.
+Open a linked pull request on `jlevy/vidtk` and pin `vendor/vidtk` to that branch’s
+commit in the Metabrowser pull request (because `jlevy/vidtk` uses merge commits rather
+than squash merges, the pinned commit stays valid when the upstream PR merges).
+Set `VIDTK_CLI` to override the executable path with an external checkout’s built
+`dist/src/cli/bin.cjs`. Run `make demo-check` and `make demo-audit` after updating the
+submodule.
 
 ### Publishing a Demo From a Release
 
@@ -492,17 +503,16 @@ Three of those are data and need no screen.
 The view is not one indivisible exemption either: view code mixes deterministic product
 behavior with paint and platform behavior, and only the latter needs a browser.
 
-**Model parity is not wire parity.** `--walk` and `--diff` reach their models through
-the library, so they prove the model and not the route: a route can accept a parameter
-the library never sees, or drop an envelope key, with those transcripts still green.
-`--api` closes that gap by issuing the request the browser would issue.
+**Model parity is not wire parity.** `metab walk` and `metab diff` reach their models
+through the library, so they prove the model and not the route: a route can accept a
+parameter the library never sees, or drop an envelope key, with those transcripts still
+green. `metab api` closes that gap by issuing the request the browser would issue.
 So a golden counts as evidence for a route only when a `$ metab` command names it, or
-names a mode that resolves it internally, as `--show` resolves `/api/file` and
-`--check-api` resolves `/api/tree`. `--api` is never such a mode, because it always
-names its route.
-The same check requires each kind a built-in manifest declares to appear
-as exact `kind: <id>` output in a golden’s console block; a prose mention does not
-count.
+names a command that resolves it internally, as `metab show` resolves `/api/file` and
+`metab check` resolves `/api/tree`. `metab api` is never such a command, because it
+always names its route.
+The same check requires each kind a built-in manifest declares to appear as exact
+`kind: <id>` output in a golden’s console block; a prose mention does not count.
 
 **What counts as evidence.** A command is evidence for a route when it exits 0, in a
 tryscript transcript or in an in-process `.txt` golden, whose `# command` and `exit:`
@@ -521,14 +531,14 @@ Those are read through `/api/cache/*` like any other model rather than through a
 inspection command, which is the practical reason to prefer a route to a CLI mode.
 `tests/golden/cli-api-cache.tryscript.md` pins them against homes that
 `tests/cache_home_fixture.py` builds with the production writers.
-`--no-serve`, the one command that writes the cache, runs in process with the
+`metab fetch`, the one command that writes the cache, runs in process with the
 acquisition floor substituted and the clock fixed, because a transcript must pass on
 whatever Git the machine has.
 
 **The exempt rows are the honest boundary.** A server-sent-event response has no
-terminating envelope, so `--api` bounds the request and fails rather than hanging; that
-is behavior worth having, not a model a transcript can assert, and `tests/dom/` and the
-event tests cover the content instead.
+terminating envelope, so `metab api` bounds the request and fails rather than hanging;
+that is behavior worth having, not a model a transcript can assert, and `tests/dom/` and
+the event tests cover the content instead.
 A covered row can also pin less than the others: `/api/activity` marks a file active
 only after two polls, which a one-shot process never reaches, so its transcript pins the
 envelope and `tests/test_browser_active_tracker.py` asserts the nonempty case.
@@ -550,12 +560,12 @@ For an interaction row it runs the session under V8 coverage and credits an owne
 when the session executed that production file and one named function in it, so a
 transitive import, a stdout claim, or a relabeled snippet is not evidence.
 The **Data inputs** column states provenance: a data row declares `owned-route`, or
-`owned-model` for the model of a mode no route can honestly serve, such as `--present`,
-which must start no server; a paint-exempt row `local-only`, and an interaction row
-names registered, parity-covered routes, `local-only`, or `transport-exempt:/api/events`
-for the event stream whose snapshot its data routes already own.
-The check cannot infer an undeclared behavior from source code, so review requires a row
-whenever a change adds or alters an observable contract.
+`owned-model` for the model of a command no route can honestly serve, such as
+`metab open`, which must start no server; a paint-exempt row `local-only`, and an
+interaction row names registered, parity-covered routes, `local-only`, or
+`transport-exempt:/api/events` for the event stream whose snapshot its data routes
+already own. The check cannot infer an undeclared behavior from source code, so review
+requires a row whenever a change adds or alters an observable contract.
 
 **Why goldens.** `tbd guidelines golden-testing-guidelines` makes the case: capture a
 broad, stable slice of what the system does, keep it in the repository, and read the
@@ -673,6 +683,52 @@ same way.
 
 When a change makes an existing test purely duplicative, delete that test in the same
 change and say so in the pull request.
+
+### After Fixing a Race Bug
+
+A point fix for a concurrency, ordering, or timing race (an extra guard at one call
+site, a wider timeout, or a boolean flag around one transition) repairs only the one
+interleaving that happened to fail.
+The underlying API shape, ownership boundary, or split state stays open to every sibling
+caller and every future change.
+
+After fixing a race bug, review what made the race possible before closing the work and
+close the class at the mechanism or contract level:
+
+- **Reconcile from current state, not only transition edges.** When a consumer depends
+  on one or more reactive sources (such as shared `mb.objects` projections or cached
+  snapshots), reconcile against current state on bind or encode cross-source
+  invalidation inside the store rather than relying solely on future subscription
+  callbacks. An edge-triggered listener misses any source that settled before the
+  consumer mounted.
+- **Return explicit outcomes instead of forcing state inference.** When an asynchronous
+  operation can complete, restart, or be superseded (such as a paginated projection
+  refresh racing a bare refresh or a stale-cursor reset), absorb the retry under one
+  owner token inside the mechanism or return a typed outcome.
+  Callers should not guess what happened by inspecting `undefined` or comparing shared
+  mutable fields.
+- **Scope lifetimes and cancellation explicitly.** Separate request-scoped, detached, or
+  view-scoped work from shared mutable state (such as process-global counters or task
+  maps), never cache request-owned handles or leases across requests, and bind
+  background tasks, timers, and `finally` cleanup to an explicit scope or owner token
+  torn down on exit. Unscoped work outlives its owner and cancels, clobbers, or leaks
+  into a later request or view.
+- **Encode multi-phase ordering in pure state machines with synchronous handoffs.** Keep
+  phase and direction invariants (such as gesture tracking, scroll probes, or transient
+  UI transitions) in a pure state machine where illegal combinations are
+  unrepresentable, and perform order-sensitive dispatch synchronously before yielding to
+  competing event handlers.
+
+Finish the post-fix review with these actions:
+
+1. Audit sibling surfaces that share the same primitive, store, or lifecycle boundary
+   for the same interleaving.
+2. Land the structural hardening when it is local and clear, or file a tracked bead
+   naming the construction when changing the underlying API belongs in its own focused
+   change.
+3. When a race exposes a recurring pattern not yet covered here, add the construction to
+   this list; prune a codebase example once its mechanism can no longer produce that
+   race, and delete a bullet if its rule no longer holds.
 
 ## Python
 
@@ -899,9 +955,15 @@ linked: it overwrites Linear-side edits that a full sync would merge.
 
 Several agents and worktrees often work this repository at once, so files can appear
 modified that the current session never touched.
-The Lefthook pre-push gate runs over the working tree, not the commit being pushed, so
-another session’s uncommitted file can block a push, and a tree that verifies green can
-still push a commit that fails CI.
+The Lefthook pre-push gate (`devtools/pre_push.py`) inspects the union of pushed-commit
+changes and uncommitted working-tree changes, so another session’s dirty file can
+escalate or block a push, and a tree that verifies green can still push a commit that
+fails CI. For non-`main` branches, documentation-only changes run a fast docs gate
+(Flowmark, codespell, public hygiene, changelog checks, conditional architecture, demo,
+and supply-chain checks, and the documentation pytest modules), while code changes run
+`make lint-check test-parallel test-serial test-goldens` (leaving the serial Chrome tier
+to CI’s sharded Chrome jobs and explicit `make verify` or `make test-chrome`). Pushes to
+`main`, non-branch refs, and ambiguous diffs fail closed to `make lint-check test`.
 
 - Check `git status` before committing and stage only your own hunks.
 - Never commit a file you did not write because it shows as modified: half of another
@@ -909,24 +971,36 @@ still push a commit that fails CI.
 - When the gate fails, first check whether the failing file is yours.
 - Lefthook cannot run from a worktree created outside the repository, so a clean
   temporary worktree elsewhere is not a way around a dirty one.
-- A new worktree has no `node_modules`, and `make lint-check`, `make test`, and
-  `make format` run `make install` first every time, which runs `npm ci` and replaces
-  `node_modules` even when it is present.
-  Copy `node_modules` from a checkout with the same `package-lock.json` (`cp -cR`, a
-  cheap clone on APFS) so hooks and `node_modules/.bin` tools work, and run those
-  targets as `make -o install lint-check`; never symlink it, because `npm ci` then
-  deletes the other checkout’s copy.
+- A new worktree has no `node_modules`. Copy `node_modules` from a checkout with the
+  same `package-lock.json` (`cp -cR`, a cheap clone on APFS) so hooks and
+  `node_modules/.bin` tools work immediately; quality and test targets gate dependency
+  installation on `.venv/.metab-env.stamp` and `node_modules/.package-lock.json`, so
+  unchanged lockfiles skip `npm ci`. Never symlink `node_modules`, because an explicit
+  `make install` or a lockfile update runs `npm ci` and deletes the symlink target’s
+  copy.
 
 Experiment and campaign files follow the
 [durable storage](../explorations/performance-loop/README.md#durable-storage) rules.
 
 ## Pull Requests
 
-[Git](../AGENTS.md#git) in `AGENTS.md` lists the handoff steps.
-Start from current `main` on a focused branch, add the failing test before a regression
-fix where practical, keep implementation, documentation, and public-hygiene changes
-together when they describe one contract, and review the wheel contents as well as the
-diff for unintended files or private residue.
+[Git](../AGENTS.md#git) in `AGENTS.md` lists the handoff steps and the rule against
+stopping on red CI. Start from current `main` on a focused branch, add the failing test
+before a regression fix where practical, keep implementation, documentation, and
+public-hygiene changes together when they describe one contract, and review the wheel
+contents as well as the diff for unintended files or private residue.
+
+**Recovering failing, cancelled, or conflicting CI.** When a pull request or stack you
+own has a failing check, a cancelled run, or a conflict against `main`:
+
+- For a failing check, inspect the failing job logs (`gh run view --log-failed` or the
+  job log API) and identify the root cause rather than guessing.
+- For a cancelled run, check whether a newer push superseded it (`cancel-in-progress`
+  cancels prior PR runs); if the current head’s run was cancelled without a replacement,
+  rerun it under `github-workflows`.
+- Land code or conflict fixes on the layer that owns the change, update stacks with
+  `gh stack sync` or `gh stack rebase --upstack` so every upper layer picks up the fix,
+  push, and watch `ci-ok` to green across every layer.
 
 **Changelog entries are fragments.** Put user-visible changes in the
 [CLI queue](../changelog.d/README.md) or
@@ -962,7 +1036,8 @@ both, the goldens that build repositories, and every fixture that runs `git init
 
 **`npm` refuses to install.** npm enforces the `before` and `minimum-release-age`
 settings and errors when a shell environment sets both.
-Pushes run `make install` through the pre-push gate, so this shows as a failing push.
+`make install` and stamp-triggered dependency syncs run `npm ci`, so this shows as a
+failing install or push.
 Select the pinned Node first, and unset the conflicting variable for the invocation
 rather than weakening the repository’s cool-off.
 

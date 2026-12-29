@@ -103,11 +103,13 @@ def test_session_replays_the_recording() -> None:
     config = files["config/app.yaml"]
     assert config["chooser"] == "YAML diff format: *Rendered | Source"
     assert config["shows"] == "rendered"
-    assert "  removed leaf version: 3" in config["rows"]
-    assert "  added leaf version: 4" in config["rows"]
-    assert '  context closed flags: ["fast", "safe"]' in config["rows"]
+    assert config["rows"][0] == "headers: Field | Value"
+    assert "removed leaf version: 3" in config["rows"]
+    assert "added leaf version: 4" in config["rows"]
+    assert 'context closed flags: ["fast", "safe"] (2 items)' in config["rows"]
     assert files["package.json"]["chooser"] == "JSON diff format: *Rendered | Source"
-    assert files["data/swap.json"]["rows"][0].startswith("removed open")
+    assert files["data/swap.json"]["rows"][0] == "headers: Index | Value"
+    assert files["data/swap.json"]["rows"][1].startswith("removed open")
     assert files["deploy/anchors.yaml"]["shows"] == "rendered"
     assert files["deploy/duplicate.yaml"] == {
         "chooser": "YAML diff format: Rendered | *Source",
@@ -115,7 +117,8 @@ def test_session_replays_the_recording() -> None:
     }
     comments = files["config/comments.yaml"]["rows"]
     assert comments[0] == "note: The tree shows no change. Source shows what changed in the text."
-    assert comments[1].startswith("context closed ")
+    assert comments[1] == "headers: Field | Value"
+    assert comments[2].startswith("context closed ")
     dates = files["config/dates.yaml"]["rows"]
     assert dates[0] == "note: Source shows a change the tree draws as unchanged."
     by_step = {step["step"]: step for step in transcript["steps"]}

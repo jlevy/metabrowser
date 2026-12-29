@@ -18,13 +18,13 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 import pytest
+from click.testing import CliRunner
 from starlette.testclient import TestClient
-from typer.testing import CliRunner
 
 from metabrowser import server
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.present import Presentable, resolve_target
 from metabrowser.git.tree_source import GitPath
 from metabrowser.mirror_refresh import RefreshResult
@@ -46,6 +46,7 @@ pytestmark = [
 REPO = "https://github.com/octo/demo"
 _JSON_HEADERS = {"content-type": "application/json"}
 runner = CliRunner()
+_cli: Any = create_cli()
 _GH_LOOKUPS = (
     "metabrowser.builtin_plugins.github.provider",
     "metabrowser.builtin_plugins.github.gh",
@@ -103,7 +104,7 @@ def _serve(url: str) -> Any:
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, [url, "--no-open"])
+        result = runner.invoke(_cli, ["serve", url, "--no-open"])
     if result.exit_code == 0:
         assert server_class.call_args.args[0].app is server.app
     return result
@@ -121,7 +122,7 @@ def test_a_blob_url_serves_its_branch_and_opens_at_the_file_and_lines(origin: Pa
         f"Serving {REPO} at http://127.0.0.1:8411/view/{wire}#L1-L2"
     )
     assert f"Revision: {SECOND_COMMIT} (release/v1)\n" in result.stdout
-    assert "Selection: blob docs/v1.md#L1-L2\n" in result.stdout
+    assert "Selection: file docs/v1.md#L1-L2\n" in result.stdout
     with TestClient(server.app) as client:
         status = client.get("/api/source/status").json()
         assert (status["pin"], status["ref_name"]) == (SECOND_COMMIT, "release/v1")
@@ -191,14 +192,17 @@ def test_a_pull_request_it_cannot_open_serves_the_default_branch_and_says_why(
 @pytest.mark.parametrize(
     ("tail", "href", "selection"),
     [
-        ("", "/pull/7", "Selection: pull_request\n"),
-        ("/files", "/pull/7/files", "Selection: pull_request files\n"),
-        ("/files/", "/pull/7/files", "Selection: pull_request files\n"),
-        ("/checks?check_run_id=987", "/pull/7/checks", "Selection: pull_request checks\n"),
-        # The page has no Commits tab, so GitHub's opens the page itself.
-        ("/commits", "/pull/7", "Selection: pull_request\n"),
-        # A commit opens at its page, by the full ID the mirror resolved the short one to.
-        (f"/commits/{SECOND_COMMIT[:7]}", f"/commit/{SECOND_COMMIT}", "Selection: commit\n"),
+        ("", "/pull/7", "Selection: pull-request\n"),
+        ("/files", "/pull/7/files", "Selection: pull-request files\n"),
+        ("/files/", "/pull/7/files", "Selection: pull-request files\n"),
+        ("/checks?check_run_id=987", "/pull/7/checks", "Selection: pull-request checks\n"),
+        # The Commits tab and single-commit PR view open directly at their in-app addresses.
+        ("/commits", "/pull/7/commits", "Selection: pull-request commits\n"),
+        (
+            f"/commits/{SECOND_COMMIT[:7]}",
+            f"/pull/7/commits/{SECOND_COMMIT}",
+            "Selection: commit\n",
+        ),
     ],
 )
 @pytest.mark.usefixtures("offline_gh")
@@ -263,7 +267,7 @@ def test_the_banner_displays_a_ref_name_as_the_pin_line_does(
     assert not {"\u009b", "\u200b"} & set(served.output)
 
     reset_source_session()
-    printed = runner.invoke(_app, [url, "--no-serve"])
+    printed = runner.invoke(_cli, ["fetch", url])
     assert printed.exit_code == 0, printed.output
     assert f"pin: {commit} (branch {shown})\n" in printed.stdout
 
@@ -293,7 +297,7 @@ def test_a_selection_the_mirror_lacks_is_fetched_once_then_served(
     result = _serve(f"{REPO}/tree/later/docs")
     assert result.exit_code == 0, result.output
     assert f"Revision: {FIRST_COMMIT} (topic)\n" in result.stdout
-    assert "Selection: tree not in the mirror yet" in result.stdout
+    assert "Selection: folder not in the mirror yet" in result.stdout
     with TestClient(server.app) as client:
         waiting = client.get("/api/source/status").json()
         assert (waiting["selection_state"], waiting["pin"]) == ("pending", FIRST_COMMIT)
@@ -326,7 +330,7 @@ def test_a_selection_no_fetch_brings_is_reported_not_found(origin: Path) -> None
 
 
 def test_one_shot_modes_still_refuse_a_missing_selection(origin: Path) -> None:
-    result = runner.invoke(_app, [f"{REPO}/tree/never", "--api", "/api/source/status"])
+    result = runner.invoke(_cli, ["api", "/api/source/status", "-C", f"{REPO}/tree/never"])
     assert result.exit_code == 1
     assert "(ref_not_found)" in str(result.exception)
 
@@ -462,3 +466,100 @@ def test_a_miss_is_judged_by_the_fetches_since_it_not_by_the_last_one(
         assert (first.status_code, first.json()["code"]) == (404, "selection_not_found")
         second = _pin(client, {"ref": "second-miss"})
         assert (second.status_code, second.json()["code"]) == (502, "selection_fetch_failed")
+
+
+def test_source_link_reports_fetch_failed_when_its_refresh_fails_offline(
+    origin: Path, tmp_path: Path
+) -> None:
+    """``POST /api/source/link`` reports ``502 selection_fetch_failed`` when the refresh a
+    pending link waited for could not reach the origin, while preserving direct
+    ``{"fetch": false}`` 404s and misses whose fetch succeeded before a later failure."""
+
+    assert _serve(REPO).exit_code == 0
+    reset_source_session()
+    assert _serve(REPO).exit_code == 0
+    away = tmp_path / "origin-away.git"
+    with TestClient(server.app) as client:
+        settle(client)
+        # Direct fetch=False with no prior pending miss stays 404.
+        direct = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/never/docs", "fetch": False},
+            headers=_JSON_HEADERS,
+        )
+        assert direct.status_code == 404
+        assert direct.json()["code"] == "ref_not_found"
+        assert direct.json()["outcome"] is None
+
+        # A miss whose fetch succeeded before the origin later went offline stays 404.
+        ok_pending = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/absent-online/docs", "fetch": True},
+            headers=_JSON_HEADERS,
+        )
+        assert ok_pending.status_code == 202
+        settle(client)
+
+        origin.rename(away)
+        # Still a direct fetch=False without a pending miss stays 404 even while offline.
+        direct_offline = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/direct-offline/docs", "fetch": False},
+            headers=_JSON_HEADERS,
+        )
+        assert direct_offline.status_code == 404
+        assert direct_offline.json()["code"] == "ref_not_found"
+
+        # Pending link while offline -> 202 -> refresh fails -> fetch=False -> 502.
+        pending = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/later/docs", "fetch": True},
+            headers=_JSON_HEADERS,
+        )
+        assert pending.status_code == 202
+        assert pending.json()["code"] == "selection_pending"
+        assert pending.json()["outcome"] is None
+        failed_status = settle(client)
+        assert failed_status["last_outcome"]["outcome"] == "origin_unavailable"
+
+        # The earlier online miss had a successful fetch since it was recorded, so it is 404.
+        earlier = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/absent-online/docs", "fetch": False},
+            headers=_JSON_HEADERS,
+        )
+        assert earlier.status_code == 404
+        assert earlier.json()["code"] == "ref_not_found"
+
+        # The offline miss had no fetch succeed since it was recorded, so it is 502.
+        failed = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/later/docs", "fetch": False},
+            headers=_JSON_HEADERS,
+        )
+        assert failed.status_code == 502
+        body = failed.json()
+        assert body["href"] is None
+        assert body["code"] == "selection_fetch_failed"
+        assert body["outcome"] == "origin_unavailable"
+        assert "origin_unavailable" not in body["error"]
+
+        # Once the origin returns and the branch is pushed, the link resolves cleanly.
+        away.rename(origin)
+        _push_branch(origin, tmp_path, "later")
+        retry = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/later/docs", "fetch": True},
+            headers=_JSON_HEADERS,
+        )
+        assert retry.status_code == 202
+        settle(client)
+        resolved = client.post(
+            "/api/source/link",
+            json={"link": f"{REPO}/tree/later/docs", "fetch": False},
+            headers=_JSON_HEADERS,
+        )
+        assert resolved.status_code == 200
+        assert resolved.json()["code"] is None
+        assert resolved.json()["outcome"] is None
+        assert resolved.json()["status"]["ref_name"] == "later"

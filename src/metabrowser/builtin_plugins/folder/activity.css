@@ -1,0 +1,337 @@
+/* Activity (`Y`) root folder view: dedicated chronological Activity Feed.
+   Loaded lazily on demand via `ensureActivityStyles` in `activity-view.js`
+   (zero bytes on startup or on folders/tabs that never open Activity). */
+
+.preview-pane:has(> .folder-activity-host[data-active-view="true"]) > * {
+  --reading-unit: var(--content-wide-max-width);
+}
+
+.folder-activity {
+  container-type: inline-size;
+  container-name: activity-pane;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: var(--content-wide-max-width);
+  min-width: 0;
+  padding-block-end: calc(var(--content-padding-y) * 1.5);
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  color: var(--text);
+}
+
+/* ── Toolbar ─────────────────────────────────────────────────────────── */
+
+.folder-activity-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block-end: 12px;
+  border-bottom: 1px solid var(--viz-border-subtle);
+  min-width: 0;
+}
+
+.folder-activity-toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-activity-toolbar-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.folder-activity-freshness {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-activity-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-activity-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 5);
+  margin: 0;
+}
+
+.folder-activity-empty {
+  margin: 0;
+  padding-block: 16px;
+  color: var(--muted);
+}
+
+.folder-activity-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ── Dedicated Chronological Activity Feed (`mb.objects.mountList`) ──── */
+
+.folder-activity-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.folder-activity-feed-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-activity-feed-heading {
+  margin: 0;
+}
+
+.folder-activity-coverage {
+  color: var(--muted);
+}
+
+.folder-activity-kind-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-activity-actor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.folder-activity-actor-chip > span:not(.folder-activity-chip-remove) {
+  text-box: var(--text-box-trim);
+}
+
+.folder-activity-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+  flex: none;
+}
+
+.folder-activity-chip-remove > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.folder-activity-feed-list-host {
+  min-width: 0;
+}
+
+.folder-activity-feed-list-host .mb-object-section-heading {
+  padding-inline: 0;
+}
+
+.folder-activity-feed-list-host .mb-object-row--wide-row {
+  padding-inline: 8px;
+}
+
+.folder-activity-feed-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  color: var(--muted);
+}
+
+.folder-activity-feed-icon > svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Semantic tones mapped strictly to host OKLCH status and badge tokens so every badge keeps
+   AA contrast on its own pill fill in both light and dark themes. */
+.folder-activity-tone-success {
+  color: var(--status-success-text);
+}
+
+.folder-activity-tone-warning {
+  color: var(--status-warning-text);
+}
+
+.folder-activity-tone-danger {
+  color: var(--status-error-text);
+}
+
+.folder-activity-tone-info {
+  color: var(--status-info-text);
+}
+
+.folder-activity-tone-merged {
+  color: var(--status-merged-text);
+}
+
+.folder-activity-badge-neutral {
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
+}
+
+.folder-activity-badge-success {
+  background: var(--badge-completed-bg);
+  color: var(--badge-completed-text);
+}
+
+.folder-activity-badge-warning {
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
+}
+
+.folder-activity-badge-danger {
+  background: var(--badge-failed-bg);
+  color: var(--badge-failed-text);
+}
+
+.folder-activity-badge-info {
+  background: var(--badge-adapter-bg);
+  color: var(--badge-adapter-text);
+}
+
+.folder-activity-badge-merged {
+  background: var(--badge-merged-bg);
+  color: var(--badge-merged-text);
+}
+
+.folder-activity-feed-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-activity-feed-ref,
+.folder-activity-feed-sha {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.folder-activity-feed-pill {
+  flex: none;
+  display: inline-block;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--viz-border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface);
+  color: var(--muted);
+  font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-normal);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  align-content: center;
+  text-box: var(--text-box-trim);
+  white-space: nowrap;
+}
+
+.folder-activity-feed-actor-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.folder-activity-feed-detail {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Expanded clumped activity member rows (`buildActivityMemberList` in `pulse-digest-rows.js`)
+   show `.git-commit-sha`, ellipsized title, normalized `mb.actorIdentity` (with avatar and
+   muted `@login`), and right-aligned `mb.ageLabel`. */
+.folder-activity-children-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.folder-activity-child-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: var(--ui-row-height);
+  padding-inline: 6px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+}
+
+a.folder-activity-child-row:hover {
+  background: var(--hover-bg);
+}
+
+a.folder-activity-child-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-activity-child-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-activity-child-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.folder-activity-child-age {
+  flex: none;
+  white-space: nowrap;
+  text-align: end;
+}
+
+.folder-activity-child-empty,
+.folder-activity-child-note {
+  margin: 4px 6px 8px;
+  color: var(--muted);
+}
+
+.folder-activity-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-start: 4px;
+  color: var(--muted);
+}
+
+/* Explicit `[hidden]` override beats author `display: flex|grid|inline-flex` on every
+   conditional slot inside `.folder-activity`. */
+.folder-activity [hidden] {
+  display: none;
+}

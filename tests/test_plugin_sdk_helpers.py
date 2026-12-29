@@ -484,3 +484,67 @@ def test_external_link_destination_session() -> None:
     )
     assert observed["knownStates"] == ["open", "draft", "closed", "merged"]
     assert len(observed["sanitizedConversation"]) == 6
+
+
+def test_latency_class_maps_boundaries_and_invalid_inputs() -> None:
+    """``window.metabrowser.latencyClass`` handles tier cutoffs and invalid inputs cleanly."""
+    script = f"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const sandbox = {{
+  metabrowser: {{ registerView() {{}} }},
+  setTimeout,
+  clearTimeout,
+  window: null,
+  globalThis: null,
+}};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+vm.runInNewContext(fs.readFileSync({json.dumps(str(STATIC / "plugin-sdk-views.js"))}, "utf8"), sandbox);
+const fn = sandbox.metabrowser.latencyClass;
+const cases = [
+  ["null", null],
+  ["undefined", undefined],
+  ["nan", Number.NaN],
+  ["neg", -1],
+  ["negFrac", -0.01],
+  ["inf", Number.POSITIVE_INFINITY],
+  ["negInf", Number.NEGATIVE_INFINITY],
+  ["string", "100"],
+  ["zero", 0],
+  ["justBelow50", 49.9],
+  ["at50", 50],
+  ["justBelow250", 249.9],
+  ["at250", 250],
+  ["justBelow1000", 999.9],
+  ["at1000", 1000],
+  ["slow", 12500],
+];
+process.stdout.write(JSON.stringify(Object.fromEntries(cases.map(([k, v]) => [k, fn(v)]))));
+"""
+    result = subprocess.run(
+        [require_node(), "-e", script],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "null": "",
+        "undefined": "",
+        "nan": "",
+        "neg": "",
+        "negFrac": "",
+        "inf": "",
+        "negInf": "",
+        "string": "",
+        "zero": "latency-fast",
+        "justBelow50": "latency-fast",
+        "at50": "latency-normal",
+        "justBelow250": "latency-normal",
+        "at250": "latency-moderate",
+        "justBelow1000": "latency-moderate",
+        "at1000": "latency-slow",
+        "slow": "latency-slow",
+    }

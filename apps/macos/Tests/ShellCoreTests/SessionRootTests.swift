@@ -21,9 +21,9 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
     /// so they share one key and one session.
     @Test func everyLinkIntoARepositoryFindsItsOneSession() throws {
         let answers = [
-            #"{"kind": "pull_request", "root": "https://github.com/jlevy/tbd", "page": "/pull/12", "handoff": ["https://github.com/jlevy/tbd/pull/12"], "refusal": null}"#,
-            #"{"kind": "file", "root": "https://github.com/jlevy/tbd", "page": null, "handoff": ["https://github.com/jlevy/tbd/blob/a/b/README.md"], "refusal": null}"#,
-            #"{"kind": "tree", "root": "https://github.com/jlevy/tbd", "page": "/view/", "handoff": ["https://github.com/jlevy/tbd/tree/main"], "refusal": null}"#,
+            #"{"kind": "pull-request", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": "/pull/12", "handoff": ["https://github.com/jlevy/tbd/pull/12"], "refusal": null}"#,
+            #"{"kind": "file", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": null, "handoff": ["https://github.com/jlevy/tbd/blob/a/b/README.md"], "refusal": null}"#,
+            #"{"kind": "folder", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": "/view/", "handoff": ["https://github.com/jlevy/tbd/tree/main"], "refusal": null}"#,
         ]
         var keys = Set<String>()
         for json in answers {
@@ -47,16 +47,39 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
     }
 
     /// One value gives a session its gate and its port walk (A12), and the lanes' walks
-    /// never meet, nor does the repositories' reach 8443 (B7).
+    /// never meet, nor does any repository lane reach 8443 (B7). Cold clones take a lane of
+    /// their own (`cloningRepositories`) so they never block already-cached mirrors.
     @Test func aRepositoryWalksPortsNoFolderWalks() {
-        #expect(!LaunchLane.folders.ports.overlaps(LaunchLane.repositories.ports))
+        let lanes = LaunchLane.allCases
+        #expect(lanes == [.folders, .repositories, .cloningRepositories])
+        for (i, first) in lanes.enumerated() {
+            for second in lanes[(i + 1)...] {
+                #expect(!first.ports.overlaps(second.ports), "\(first) overlaps \(second)")
+            }
+        }
         #expect(LaunchLane.folders.ports == 8411..<8443)
         #expect(LaunchLane.repositories.ports == 8475..<8507)
+        #expect(LaunchLane.cloningRepositories.ports == 8507..<8539)
         #expect(!LaunchLane.repositories.ports.contains(8443))
-        #expect(SessionRoot.folder(URL(filePath: "/tmp/notes")).lane == .folders)
-        #expect(SessionRoot.repository(repository).lane == .repositories)
+        #expect(!LaunchLane.cloningRepositories.ports.contains(8443))
+        let folder = SessionRoot.folder(URL(filePath: "/tmp/notes"))
+        let repo = SessionRoot.repository(repository)
+        #expect(folder.lane == .folders)
+        #expect(folder.lane(cloning: true) == .folders)
+        #expect(repo.lane == .repositories)
+        #expect(repo.lane(cloning: false) == .repositories)
+        #expect(repo.lane(cloning: true) == .cloningRepositories)
         #expect(LaunchLane.folders.basePort == CLIServeLaunch.defaultBasePort)
         #expect(LaunchLane.repositories.basePort == CLIServeLaunch.repositoryBasePort)
+        #expect(LaunchLane.cloningRepositories.basePort == CLIServeLaunch.cloningRepositoryBasePort)
+    }
+
+    @Test func savedRootKeysRoundTripToSessionRoot() {
+        #expect(SessionRoot.fromSavedRoot("/tmp/notes") == .folder(URL(filePath: "/tmp/notes", directoryHint: .isDirectory)))
+        #expect(SessionRoot.fromSavedRoot(repository.absoluteString) == .repository(repository))
+        #expect(SessionRoot.fromSavedRoot("https://github.com/jlevy/tbd/pull/12") == nil)
+        #expect(SessionRoot.fromSavedRoot("https://example.com/jlevy/tbd") == nil)
+        #expect(SessionRoot.fromSavedRoot("relative/path") == nil)
     }
 
     @Test func aRepositoryLogNeverSharesAFoldersName() {
@@ -82,7 +105,7 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
         let launch = CLIServeLaunch(basePort: root.lane.basePort)
         let spec = launch.spec(serving: root.url, with: setup, inherited: [:], logURL: nil, home: "/tmp/account")
         #expect(spec.arguments == [
-            repository.absoluteString, "--no-open", "--exit-on-eof", "--host", "127.0.0.1",
+            "serve", repository.absoluteString, "--no-open", "--exit-on-eof", "--host", "127.0.0.1",
             "--port", String(CLIServeLaunch.repositoryBasePort),
         ])
         #expect(spec.workingDirectory == "/tmp/account")
@@ -91,7 +114,7 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
     @Test func aFolderServerIsUnchanged() {
         let spec = CLIServeLaunch().spec(
             serving: URL(filePath: "/tmp/notes/"), with: setup, inherited: [:], logURL: nil, home: "/tmp/account")
-        #expect(spec.arguments.first == "/tmp/notes/")
+        #expect(Array(spec.arguments.prefix(2)) == ["serve", "/tmp/notes/"])
         #expect(spec.workingDirectory == "/tmp/notes/")
     }
 

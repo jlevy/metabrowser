@@ -62,11 +62,27 @@ DESCRIPTION = "\n\n".join(
         ),
     ]
 )
-# A comment and a review opening with the other two levels.
+# A comment and a review opening with the other two levels, plus a table-heavy comment
+# covering heading+table proximity (h2..h4) and compact table vertical rhythm (mb-tysg).
+TABLE_COMMENT = "\n\n".join(
+    [
+        "## Summary Table",
+        "| Key | Value |\n| --- | --- |\n| Alpha | 1 |\n| Beta | 2 |",
+        "A paragraph between tables.",
+        "| Col A | Col B |\n| --- | --- |\n| X | Y |",
+        "### Findings Table",
+        "| Finding | Severity |\n| --- | --- |\n| A1 | High |",
+        "#### Nested Details Table",
+        "| Item | State |\n| --- | --- |\n| Done | Pass |",
+        "A paragraph before blockquote.",
+        "> | Quoted | Cell |\n> | --- | --- |\n> | 1 | 2 |",
+    ]
+)
 TEXTS = {
     "body": DESCRIPTION,
     "issue_comment/1": "# Opens a comment\n\nA paragraph.",
     "review/2": "### Opens a review\n\nA paragraph.",
+    "issue_comment/3": TABLE_COMMENT,
 }
 
 

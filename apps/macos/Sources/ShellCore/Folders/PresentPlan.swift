@@ -60,7 +60,7 @@ public nonisolated enum GitHubLink {
 /// What `metab LINK --present --dry-run --format json` resolved a link to: the repository
 /// to serve, and the canonical link to serve it with. Resolving clones and fetches nothing.
 ///
-///     {"kind": "pull_request", "root": "https://github.com/jlevy/tbd", "page": "/pull/12",
+///     {"kind": "pull-request", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": "/pull/12",
 ///      "handoff": ["https://github.com/jlevy/tbd/pull/12"], "refusal": null}
 ///
 /// `root` is the repository's canonical URL, which keys its session (`SessionRoot`).
@@ -73,23 +73,29 @@ public nonisolated enum GitHubLink {
 /// link against its mirror and announces the page itself, which a dry run cannot always
 /// know (it is null where a ref may hold a `/`), so a window shows the server's entry page.
 public nonisolated struct PresentPlan: Equatable, Sendable {
-    /// The kinds a GitHub link resolves to. `folder` is a local kind, which no link gives.
+    /// The canonical object kinds a GitHub link resolves to. `folder` covers both the
+    /// repository root (`isRoot == true`) and a named tree (`isRoot == false`); `root`
+    /// being a canonical GitHub repository URL keeps local folders out.
     public enum Kind: String, CaseIterable, Equatable, Sendable {
-        case repository
-        case pullRequest = "pull_request"
+        case folder
+        case pullRequest = "pull-request"
+        case issue
         case commit
-        case tree
         case file
     }
 
     public var kind: Kind
+    /// True when the link names the repository root itself rather than a named tree or
+    /// item inside it.
+    public var isRoot: Bool
     /// The repository's canonical URL, `https://github.com/<owner>/<repo>`.
     public var repository: URL
     /// What the repository's server is started with (`handoff`).
     public var link: URL
 
-    public init(kind: Kind, repository: URL, link: URL) {
+    public init(kind: Kind, repository: URL, link: URL, isRoot: Bool = false) {
         self.kind = kind
+        self.isRoot = isRoot
         self.repository = repository
         self.link = link
     }
@@ -135,7 +141,7 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
     /// review D3 on #539).
     public enum Links: Equatable, Sendable {
         /// Links that were not opened: one refused, unreadable, or not a GitHub link, one
-        /// whose repository has nothing it names (`linkNotFound`), or those a decline
+        /// whose repository has nothing it names (`linkFailure`), or those a decline
         /// turned away.
         case notOpened(Int)
     }
@@ -160,6 +166,30 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
         LinkAlert(
             message: "Metabrowser did not clone \(name)",
             detail: "\(count) more \(count == 1 ? "link" : "links") into \(name) \(count == 1 ? "was" : "were") not opened, since you declined to clone it. Sending a link to it again asks again.",
+            links: .notOpened(count))
+    }
+
+    /// What the app says when `metab` refuses to read the cache because it uses a format
+    /// newer than the selected `metab` supports (`RepositoryCache.Answer.futureFormat`).
+    public static func futureCacheFormat(
+        _ name: String, found: String?, supported: String?, message: String, count: Int = 1
+    ) -> LinkAlert {
+        let versions: String
+        switch (found, supported) {
+        case (let found?, let supported?):
+            versions = "Your cache uses format \(found), and this metab supports up to \(supported)."
+        case (let found?, nil):
+            versions = "Your cache uses format \(found), which is newer than this metab supports."
+        default:
+            versions = "Your cache uses a format newer than this metab supports."
+        }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = trimmed.isEmpty
+            ? "\(versions) Upgrade metab, then try again."
+            : trimmed
+        return LinkAlert(
+            message: "Upgrade metab to open \(name)",
+            detail: "\(body) Open Help > Check Setup… to inspect your metab installation.",
             links: .notOpened(count))
     }
 }
@@ -261,19 +291,18 @@ public nonisolated enum PresentAnswer: Equatable, Sendable {
     }
 }
 
-/// Asks `metab` what a link opens: `metab LINK --present --dry-run --format json`, a short
+/// Asks `metab` what a link opens: `metab open LINK --dry-run --json`, a short
 /// command that clones, fetches, and shows nothing.
 ///
 /// Exit 0 prints a plan with a null `refusal`; a refusal exits nonzero and prints
-/// `{"kind": null, "root": null, "page": null, "handoff": null, "refusal": {"code": …,
-/// "message": …}}`. The command's stdout and stderr share one pipe (`CommandRunner`), so
+/// `{"kind": null, "is_root": null, "root": null, "page": null, "handoff": null, "refusal":
+/// {"code": …, "message": …}}`. The command's stdout and stderr share one pipe (`CommandRunner`), so
 /// the answer is the one JSON object among the lines it printed (`JSONAnswer`).
 ///
-/// `RuntimeDiscovery.validate` refuses a `metab` without `--present` at setup, so every
-/// runtime the app runs has it.
+/// `RuntimeDiscovery.validate` refuses pre-redesign `metab` builds at setup, so every
+/// runtime the app runs supports `metab open`.
 public nonisolated enum PresentDryRun {
-    public static let flag = "--present"
-    /// `--present` is a client mode that imports no server, so it answers about as fast as
+    /// `metab open --dry-run` is a client command that imports no server, so it answers about as fast as
     /// `metab --version`: 0.32 to 0.33 s for a link, measured 2026-11-18 on an Apple
     /// silicon Mac. The bound is `--version`'s, for a first run after an install, which
     /// compiles bytecode.
@@ -284,7 +313,7 @@ public nonisolated enum PresentDryRun {
     static let quotedKindLength = 40
 
     public static func arguments(for link: URL) -> [String] {
-        [link.absoluteString, flag, "--dry-run", "--format", "json"]
+        ["open", link.absoluteString, "--dry-run", "--json"]
     }
 
     /// The command, in a server's environment and working directory.
@@ -331,15 +360,30 @@ public nonisolated enum PresentDryRun {
     /// read (`PresentPlan`).
     private struct Wire: Decodable {
         var kind: String?
+        var isRoot: Bool?
         var root: String?
         var handoff: [String]?
         var refusal: PresentRefusal?
+
+        private enum CodingKeys: String, CodingKey {
+            case kind
+            case isRoot = "is_root"
+            case root
+            case handoff
+            case refusal
+        }
     }
 
     private static func plan(_ wire: Wire) -> Result<PresentPlan, JSONAnswer.Problem> {
         guard let kindText = wire.kind, let kind = PresentPlan.Kind(rawValue: kindText) else {
             let quoted = wire.kind.map { "\"\(GitHubLink.shortened($0, to: quotedKindLength))\"" } ?? "null"
             return .failure(JSONAnswer.Problem("the kind \(quoted) for a link"))
+        }
+        guard let isRoot = wire.isRoot else {
+            return .failure(JSONAnswer.Problem("a missing is_root flag for a link"))
+        }
+        if isRoot && kind != .folder {
+            return .failure(JSONAnswer.Problem("is_root true for non-folder kind \"\(kind.rawValue)\""))
         }
         guard let text = wire.root, let repository = PresentPlan.repositoryURL(text) else {
             return .failure(JSONAnswer.Problem("a root that is not a GitHub repository"))
@@ -349,7 +393,7 @@ public nonisolated enum PresentDryRun {
         else {
             return .failure(JSONAnswer.Problem("a handoff that is not one link into its repository"))
         }
-        return .success(PresentPlan(kind: kind, repository: repository, link: link))
+        return .success(PresentPlan(kind: kind, repository: repository, link: link, isRoot: isRoot))
     }
 }
 

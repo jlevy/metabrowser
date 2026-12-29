@@ -1,13 +1,16 @@
 # Plan for Opening Anything from the CLI, the Skill, and the macOS App
 
-**Date:** 2026-11-17
+**Date:** 2026-11-17 (last updated 2026-12-27)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** `metab --present` and desktop handoff are implemented.
+**Status:** Desktop handoff (`metab open` / `metab present`, formerly
+`metab --present`), the GitHub status check (`mb-si2g`, #581), port-hold serve binding
+(`mb-afxa`, `b86e83725`), cached mirror session restore (`mb-twfd`, #1244), and GitHub
+Issues and Pulls URL reduction (`mb-if04`, `b6bb7a521`) are implemented.
 Native application discovery checks the resolved app’s location and capability marker.
-The remaining root registry, reuse, and command-catalog work stays active under
-`mb-jl8o`. See [Progress](#progress) for what landed.
+The remaining root registry, reuse, app-side GitHub status reading, and command-catalog
+work stays active under `mb-jl8o`. See [Progress](#progress) for what landed.
 
 The plan sets the path for one invocation that opens any folder, file, or GitHub URL in
 the native app or a browser, whichever applies.
@@ -17,9 +20,12 @@ phase where it is. [Open Questions](#open-questions) lists the owner’s decisio
 
 ## Progress
 
-As of 2026-11-18. Background and Design below record the code and the intent as of
-2026-11-17; where what shipped differs, this section and the architecture documents it
-links describe what was built.
+As of 2026-12-27 (initial ledger recorded 2026-11-18). Background and Design below
+record the code and the intent as of 2026-11-17; where what shipped differs, this
+section and the architecture documents it links describe what was built.
+The subcommand CLI redesign (#1169 and #1170) later moved the flat flags below to
+subcommands (`metab open`, `metab present`, `metab doctor`, `metab recent`, and
+`metab config`).
 
 ### Landed
 
@@ -41,9 +47,8 @@ links describe what was built.
   folder’s path or a repository’s canonical URL, never by the pin.
   A link into a repository that has a window switches that window to the link’s
   revision, and a repository the cache does not hold asks before it clones.
-  Repository tabs stay out of the saved session.
-  The app’s setup refuses a `metab` without `--present`
-  (`MetabRequirement.requiredFlags`).
+  Cached mirror session restore later landed in #1244 (`mb-twfd`, `e69b738fa`). The
+  app’s setup refuses a `metab` without `--present` (`MetabRequirement.requiredFlags`).
   [GitHub Links](../../architecture/arch-macos-app.md#github-links) describes it.
 - **File > Open URL…** (jlevy/metabrowser#560), on Command-L, is the plan’s Open
   Location…. It accepts GitHub URLs, including URLs without `https://` (bead `mb-nl0c`),
@@ -103,19 +108,27 @@ links describe what was built.
     `gh auth login`, and `gh auth refresh --scopes repo` as its steps.
     Reading the status check instead, and telling those apart, is `mb-1rl3`, after
     `mb-si2g`.
+- **GitHub status check** (jlevy/metabrowser#581, `mb-si2g` closed): `doctor` section,
+  route, pre-clone and pull-request checks, and token-scope reporting landed on `main`
+  (follow-ups `mb-1mw0`, `mb-1rl3`, and `mb-29nb` remain open).
+- **Serve port-bind race fix** (`b86e83725`, `mb-afxa`):
+  `listen_on_available_local_port` binds and listens before printing `Serving`, pinned
+  by `tests/test_serve_holds_port.py`.
+- **Cached mirror session restore and Issues/Pulls URL reduction:** cached mirror
+  windows persist in `session.json` and restore asynchronously without cold clones
+  (#1244, `e69b738fa`, `mb-twfd`), and `urls.py` reduces GitHub Issues and Pulls
+  collection and detail URLs (`b6bb7a521`, `mb-if04`).
 
 ### Remaining
 
-- The GitHub status check, its `--doctor` section and route, the check before a first
-  clone or pull request read, and token scopes (`mb-si2g`).
 - The app reading the GitHub status check: sign-in, scope, and access failures told
   apart, and a recheck on activation that re-reads the status instead of restarting the
-  start (`mb-1rl3`, after `mb-si2g`).
-- Saved tabs for repository windows (`mb-682q`).
-- Outside this epic, on the same path: the walk-up resolver that `--present` and the app
-  will resolve through (`mb-2wfk`), Open URL…’s offer of a known checkout (`mb-bkk2`),
-  and a mirror entry’s target in the recent list, so that Open Recent can reopen a pull
-  request (`mb-8bds`).
+  start (`mb-1rl3`, plus `mb-1mw0` and `mb-29nb`).
+- Saved tabs for repository windows beyond canonical cached-mirror restore (`mb-682q`).
+- Outside this epic, on the same path: the walk-up resolver that `metab present` and the
+  app will resolve through (`mb-2wfk`), Open URL…’s offer of a known checkout
+  (`mb-bkk2`), and a mirror entry’s target in the recent list, so that Open Recent can
+  reopen a pull request (`mb-8bds`).
 
 ## Overview
 
@@ -423,9 +436,10 @@ transport.
 - [x] App detection through LaunchServices, and delivery by `open -b`, with the blocked
   and missing-app outcomes.
   Landed in jlevy/metabrowser#540, release identifier first and then dev.
-- [ ] GitHub status: the check, its `--doctor` section and route, the check before a
+- [x] GitHub status: the check, its `--doctor` section and route, the check before a
   first clone or pull request read, and token scopes.
-  Remaining (`mb-si2g`).
+  Landed in jlevy/metabrowser#581 (`mb-si2g` closed; follow-ups `mb-1mw0`, `mb-1rl3`,
+  and `mb-29nb` remain open).
 - [x] Map `/pull/N/files#diff-<hash>` to `/pull/<n>/files/<path>`, and open a commit URL
   at `/commit/<sha>`. The commit URL landed in jlevy/metabrowser#540, and the anchor in
   jlevy/metabrowser#574.
@@ -442,8 +456,9 @@ transport.
   Landed in jlevy/metabrowser#571; the recheck runs the start again, for a not-found
   failure only, until the status check lets it re-read the sign-in (`mb-1rl3`).
 - [ ] App: saved tabs and a recents section for source roots.
-  Recents landed in jlevy/metabrowser#546 as `metab`’s recent targets.
-  Remaining: saved tabs (`mb-682q`).
+  Recents landed in jlevy/metabrowser#546 as `metab`’s recent targets, and cached mirror
+  window restore landed in #1244 (`e69b738fa`, `mb-twfd`). Remaining: pin-preserving
+  saved-tab restore review (`mb-682q`).
 - [x] Skill: “Hand the User a Page” becomes `--present`, keeping the `--no-open` server
   for when it reports a browser fallback is not wanted; document the sandbox settings
   (Claude Code `excludedCommands`, Codex prefix approval).

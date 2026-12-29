@@ -7,11 +7,52 @@
 // interaction runs in a browserless session (tests/dom/event-log-view-session.js).
 
 /**
+ * @typedef {"api" | "git_sync" | "local" | "link"} TrafficCategory
+ * @typedef {"api" | "git_sync" | "local"} TrafficFilterCategory
+ */
+
+/**
+ * @typedef {Object} EventRowCaller Nearest enclosing job/request provenance for a span.
+ * @property {string} [job]
+ * @property {string} [job_label]
+ * @property {string} [job_key]
+ * @property {string} [request]
+ * @property {string} [request_query]
+ * @property {number} [queued_ms]
+ */
+
+/**
+ * @typedef {Object} EventRowParams Structured parameters parsed from a CLI subprocess span.
+ * @property {string} [endpoint]
+ * @property {string} [method]
+ * @property {string} [hostname]
+ * @property {Record<string, string>} [headers]
+ * @property {string} [operation]
+ * @property {Record<string, string>} [variables]
+ * @property {Record<string, string>} [fields]
+ * @property {string} [query]
+ * @property {string} [jq]
+ * @property {string} [template]
+ * @property {string} [input]
+ * @property {string} [subcommand]
+ * @property {string[]} [flags]
+ * @property {string[]} [operands]
+ * @property {string[]} [args]
+ */
+
+/**
  * @typedef {Object} EventRow One item of the log as the server answers it.
  * @property {"span" | "mark" | "report"} type
  * @property {string} key `<pid>:<span>` for a span, else `<pid>@<record>`.
  * @property {string} kind
+ * @property {TrafficCategory} [traffic] Provider-agnostic traffic category (`api`, `git_sync`, `local`, `link`).
+ * @property {string} [provider] Optional service/tool provider (`github`, `gitlab`, `git`).
  * @property {string} name
+ * @property {string} [cli] Concise single-line CLI command for subprocess rows (`gh ...`, `git ...`).
+ * @property {string} [summary] Plain domain-language semantics for the row.
+ * @property {string} [command] Complete shell-quoted untruncated CLI command.
+ * @property {EventRowParams} [params] Structured CLI parameters, headers, variables, and query.
+ * @property {EventRowCaller} [caller] Internal job/request provenance preserved across unwrapping.
  * @property {number} start_ms Milliseconds after the log's first record.
  * @property {number | null} dur_ms How long it took, once it ended.
  * @property {number | null} elapsed_ms `dur_ms`, or an unfinished span's age at the log's end.
@@ -412,13 +453,23 @@ export function flatten(state) {
 }
 
 /**
+ * Whether *row* is still actively running: an unfinished span or an open browser report.
+ *
+ * @param {EventRow} row
+ * @returns {boolean}
+ */
+export function isRowRunning(row) {
+  return row.state === "unfinished" || (row.type === "report" && row.event === "open");
+}
+
+/**
  * The paint of an outcome: the word a row's mark is named by.
  *
  * @param {EventRow} row
  * @returns {"ok" | "failed" | "quiet" | "unfinished" | "none"}
  */
 export function outcomeTone(row) {
-  if (row.state === "unfinished") {
+  if (isRowRunning(row)) {
     return "unfinished";
   }
   switch (row.outcome) {
@@ -449,4 +500,374 @@ export function outcomeLabel(row) {
     return "still waiting";
   }
   return row.outcome === null ? "" : row.outcome.replace(/_/g, " ");
+}
+
+/** @type {ReadonlyArray<TrafficFilterCategory>} */
+export const TRAFFIC_FILTER_CATEGORIES = Object.freeze(["api", "git_sync", "local"]);
+
+/** @type {ReadonlyArray<TrafficFilterCategory>} */
+export const DEFAULT_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync"]);
+
+/**
+ * Normalize a list of traffic filter categories into canonical order, never empty.
+ *
+ * @param {ReadonlyArray<string> | null | undefined} categories
+ * @param {ReadonlyArray<TrafficFilterCategory>} [fallback]
+ * @returns {TrafficFilterCategory[]}
+ */
+export function normalizeTrafficCategories(categories, fallback = DEFAULT_TRAFFIC_CATEGORIES) {
+  if (!Array.isArray(categories)) {
+    return [...fallback];
+  }
+  const set = new Set(categories);
+  const ordered = TRAFFIC_FILTER_CATEGORIES.filter((cat) => set.has(cat));
+  return ordered.length > 0 ? ordered : [...fallback];
+}
+
+/**
+ * Toggle one category chip in the compact multi-select bar. Never allows 0 active
+ * categories: clicking the sole remaining active chip keeps it selected.
+ *
+ * @param {ReadonlyArray<TrafficFilterCategory>} current
+ * @param {TrafficFilterCategory} category
+ * @returns {TrafficFilterCategory[]}
+ */
+export function toggleTrafficCategory(current, category) {
+  const normalized = normalizeTrafficCategories(current);
+  if (normalized.includes(category)) {
+    if (normalized.length <= 1) {
+      return normalized;
+    }
+    return normalized.filter((item) => item !== category);
+  }
+  return normalizeTrafficCategories([...normalized, category]);
+}
+
+/**
+ * Map active traffic category chips to `/api/event-log/view/*` query parameters:
+ * - `["api", "git_sync"]` -> `{ filter: "network" }` (default: remote API + Git Sync + Link + failures/unfinished)
+ * - `["api", "git_sync", "local"]` -> `{ filter: "all" }`
+ * - any other subset -> `{ traffic: "<csv>" }`
+ *
+ * @param {ReadonlyArray<TrafficFilterCategory>} categories
+ * @returns {Record<string, string>}
+ */
+export function trafficQueryParams(categories) {
+  const normalized = normalizeTrafficCategories(categories);
+  if (normalized.length === TRAFFIC_FILTER_CATEGORIES.length) {
+    return { filter: "all" };
+  }
+  if (normalized.length === 2 && normalized[0] === "api" && normalized[1] === "git_sync") {
+    return { filter: "network" };
+  }
+  return { traffic: normalized.join(",") };
+}
+
+/**
+ * Derive a row's provider-agnostic traffic category from its server-emitted `traffic` field,
+ * with a lightweight fallback for synthetic test rows that omit `traffic`.
+ *
+ * @param {EventRow} row
+ * @returns {TrafficCategory}
+ */
+export function classifyRowTraffic(row) {
+  if (
+    row.traffic === "api" ||
+    row.traffic === "git_sync" ||
+    row.traffic === "local" ||
+    row.traffic === "link"
+  ) {
+    return row.traffic;
+  }
+  if (row.kind === "probe" || row.kind === "connectivity") {
+    return "link";
+  }
+  const attrs = row.attrs && typeof row.attrs === "object" ? row.attrs : {};
+  const explicit = attrs.traffic;
+  if (
+    explicit === "api" ||
+    explicit === "git_sync" ||
+    explicit === "local" ||
+    explicit === "link"
+  ) {
+    return explicit;
+  }
+  if (typeof attrs.service === "string" && attrs.service) {
+    return "api";
+  }
+  if (row.kind === "subprocess") {
+    if (
+      row.name === "git fetch" ||
+      row.name === "git ls-remote" ||
+      row.name === "git clone" ||
+      row.name === "git pull" ||
+      row.name === "git push"
+    ) {
+      return "git_sync";
+    }
+    if (
+      row.name === "gh" ||
+      row.name.startsWith("gh ") ||
+      row.name === "glab" ||
+      row.name.startsWith("glab ")
+    ) {
+      return "api";
+    }
+  }
+  if (row.kind === "job") {
+    if (
+      row.name === "git.fetch_into_store" ||
+      row.name.endsWith("._refresh_job") ||
+      row.name.endsWith("._acquire_job") ||
+      row.name.endsWith("._follow") ||
+      (row.name.startsWith("git.") && Object.hasOwn(attrs, "network"))
+    ) {
+      return "git_sync";
+    }
+    if (
+      attrs.network === true ||
+      (Object.hasOwn(attrs, "network") && !row.name.endsWith(".observe")) ||
+      (typeof attrs.host === "string" && attrs.host)
+    ) {
+      return "api";
+    }
+  }
+  return "local";
+}
+
+/**
+ * Semantic category badge text for compact popover rows (never raw `subprocess`).
+ *
+ * @param {TrafficCategory} traffic
+ * @returns {string}
+ */
+export function trafficLabel(traffic) {
+  switch (traffic) {
+    case "api":
+      return "api";
+    case "git_sync":
+      return "git sync";
+    case "link":
+      return "link";
+    default:
+      return "local";
+  }
+}
+
+/**
+ * Human-readable Status filter chip labels for the full-page Event Log filter bar.
+ *
+ * @param {string} outcome
+ * @returns {string}
+ */
+export function statusFilterLabel(outcome) {
+  switch (outcome) {
+    case "ok":
+      return "Succeeded";
+    case "failed":
+      return "Failed";
+    case "timeout":
+      return "Timed out";
+    case "cancelled":
+      return "Cancelled";
+    case "abandoned":
+      return "Abandoned";
+    case "never_completed":
+      return "Never completed";
+    case "in_progress":
+      return "In progress";
+    default:
+      return outcome.replace(/_/g, " ");
+  }
+}
+
+/**
+ * Compact popover outcome label: omits noisy `"ok"` on healthy rows and surfaces only
+ * actionable non-ok states (`failed`, `timeout`, `cancelled`, `abandoned`, `running`).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function compactOutcomeLabel(row) {
+  if (isRowRunning(row)) {
+    return "running";
+  }
+  if (row.outcome === null || row.outcome === "ok") {
+    return "";
+  }
+  return row.outcome.replace(/_/g, " ");
+}
+
+/**
+ * Primary row headline: real CLI command (`gh ...` / `git ...`) for subprocess rows,
+ * plain domain semantics for unwrapped jobs in compact mode, else the raw span name.
+ *
+ * @param {EventRow} row
+ * @param {boolean} [compact]
+ * @returns {{ text: string, prose: boolean }}
+ */
+export function rowHeadline(row, compact = false) {
+  if (typeof row.cli === "string" && row.cli) {
+    return { text: row.cli, prose: false };
+  }
+  if (compact && row.kind === "job" && typeof row.summary === "string" && row.summary) {
+    return { text: row.summary, prose: true };
+  }
+  return { text: row.name, prose: false };
+}
+
+/**
+ * Secondary human-readable semantic line shown beside the badge in compact/narrow rows.
+ *
+ * @param {EventRow} row
+ * @param {boolean} [compact]
+ * @returns {string}
+ */
+export function rowSubtitle(row, compact = false) {
+  if (compact && row.kind === "job" && typeof row.summary === "string" && row.summary) {
+    return "";
+  }
+  const base = typeof row.summary === "string" ? row.summary : "";
+  const status = row.attrs && typeof row.attrs === "object" ? row.attrs.http_status : null;
+  if (typeof status === "number" && Number.isFinite(status)) {
+    const cue = status === 304 ? "304 unchanged" : status >= 400 ? `status ${status}` : "";
+    if (cue) {
+      return base ? `${base} · ${cue}` : cue;
+    }
+  }
+  return base;
+}
+
+const SHELL_SAFE_TOKEN = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/**
+ * POSIX shell-quote *token* identically to Python's `shlex.quote`.
+ *
+ * @param {string} token
+ * @returns {string}
+ */
+function shellQuote(token) {
+  if (!token) {
+    return "''";
+  }
+  if (SHELL_SAFE_TOKEN.test(token)) {
+    return token;
+  }
+  return `'${token.replace(/'/g, "'\"'\"'")}'`;
+}
+
+/**
+ * Reconstruct the complete, shell-quoted, untruncated CLI invocation for a subprocess
+ * row from its single-source `attrs.args` (falling back to `row.command` if present).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function rowCommand(row) {
+  if (typeof row.command === "string" && row.command) {
+    return row.command;
+  }
+  if (row.kind !== "subprocess") {
+    return "";
+  }
+  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
+  if (!Array.isArray(rawArgs) || rawArgs.length === 0) {
+    return "";
+  }
+  const args = rawArgs.filter((item) => typeof item === "string" && item !== "…");
+  if (args.length === 0) {
+    return "";
+  }
+  const program = typeof row.name === "string" ? row.name.split(" ")[0] || "" : "";
+  if (!program) {
+    return "";
+  }
+  const normalized = args[0] === program ? args.slice(1) : args;
+  return [program, ...normalized].map(shellQuote).join(" ");
+}
+
+const FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
+const GH_API_NON_FIELD_VALUED_FLAGS = new Set([
+  "-H",
+  "--header",
+  "--hostname",
+  "-X",
+  "--method",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "--cache",
+  "-p",
+  "--preview",
+]);
+
+/**
+ * Extract the complete, untruncated GraphQL `query=` document from a `gh api graphql`
+ * row's single-source `attrs.args` (falling back to `row.params.query` if present).
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function rowGraphqlQuery(row) {
+  if (typeof row.params?.query === "string" && row.params.query) {
+    return row.params.query;
+  }
+  if (row.kind !== "subprocess") {
+    return "";
+  }
+  const program = typeof row.name === "string" ? row.name.split(" ")[0] || "" : "";
+  if (program !== "gh") {
+    return "";
+  }
+  const rawArgs = row.attrs && typeof row.attrs === "object" ? row.attrs.args : null;
+  if (!Array.isArray(rawArgs) || rawArgs.length === 0) {
+    return "";
+  }
+  const args = rawArgs[0] === "gh" ? rawArgs.slice(1) : rawArgs;
+  if (args[0] !== "api") {
+    return "";
+  }
+  let endpoint = typeof row.params?.endpoint === "string" ? row.params.endpoint : "";
+  let queryDoc = "";
+  for (let i = 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (typeof arg !== "string" || arg === "…") {
+      continue;
+    }
+    if (GH_API_NON_FIELD_VALUED_FLAGS.has(arg)) {
+      i += 1;
+      continue;
+    }
+    let fieldVal = null;
+    if (FIELD_FLAGS.has(arg)) {
+      const next = args[i + 1];
+      if (typeof next === "string") {
+        fieldVal = next;
+        i += 1;
+      }
+    } else if (arg.startsWith("--field=")) {
+      fieldVal = arg.slice(8);
+    } else if (arg.startsWith("--raw-field=")) {
+      fieldVal = arg.slice(12);
+    } else if (arg.startsWith("-f=") || arg.startsWith("-F=")) {
+      fieldVal = arg.slice(3);
+    } else if (
+      (arg.startsWith("-f") || arg.startsWith("-F")) &&
+      arg.length > 2 &&
+      arg.slice(2).includes("=")
+    ) {
+      fieldVal = arg.slice(2);
+    } else if (!arg.startsWith("-") && !endpoint) {
+      endpoint = arg;
+    }
+    if (fieldVal?.startsWith("query=")) {
+      const doc = fieldVal.slice(6);
+      if (doc && doc !== "…") {
+        queryDoc = doc;
+      }
+    }
+  }
+  return endpoint === "graphql" ? queryDoc : "";
 }

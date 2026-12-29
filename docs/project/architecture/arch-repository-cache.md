@@ -14,7 +14,9 @@ Clearing it loses offline reading and fetched metadata, never configuration.
 How a store is filled and kept current is in
 [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md); the GitHub
 plugin’s records are in [GitHub Pull Requests](arch-plugin-github.md); what a pinned
-revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md).
+revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md); and
+the end-to-end map of all storage roots, SQLite schemas, blobs, and data flows is in
+[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md).
 
 ## Cache and Configuration Directories
 
@@ -65,7 +67,9 @@ Its module docstring states each rule and the threat it answers; in short:
 - the root and every entry below it have no group or other permissions and no ACL entry
   for another principal, and a regular file has one link;
 - entries are reached by directory descriptor with `O_NOFOLLOW` and judged again on the
-  opened descriptor, on every call;
+  opened descriptor, on every call (with `PrivateDirectory.verify_entry` providing an
+  FD-free `os.stat` and macOS link-ACL check for live SQLite WAL connections whose POSIX
+  locks would drop on any extra `open()` or `close()`);
 - an entry the user owns that has become shared is tightened, with a warning, except
   where a caller must change nothing: the read routes ask for `shared="refuse"` and are
   refused instead; and
@@ -77,7 +81,12 @@ another `METABROWSER_CACHE_DIR`, and never a path, because it can reach a job st
 an API envelope; the path stays on the exception for the CLI to print.
 A malformed environment override and a layout from a newer release are refused with
 remedies of their own.
-A root other users can read refuses cache hits as well as new acquisitions.
+`cache/compatibility.py` registers versioned stores (`VersionedStore`) so `metab doctor`
+and `metab cache list` report incompatible stores without mutating them, a provider
+catalog only in the store of the running build’s own format, and plugin data hooks
+surface `FutureLayoutFormatError` as HTTP 409 with code `future_format`
+(`plugin_loader/static_assets.py`). A root other users can read refuses cache hits as
+well as new acquisitions.
 A root the current user cannot write can still serve cached sources by opening the
 existing use lease without writing.
 It refuses acquisitions that need to write.
@@ -102,7 +111,11 @@ It refuses acquisitions that need to write.
     source.yml
     state.yml
     store-alias.yml
-    pulls/                      provider records
+    provider/<format id>/       this version's provider store: SQLite WAL catalog and blobs/
+      catalog.sqlite3           catalog, pull_status, pull_ops, repo_ops, blob_meta, repo_metadata, commit_attributions, contributor_profiles
+      blobs/<h[0:2]>/<h>.json   Model 3 content-addressed Tier 2 JSON blobs
+      format.json               the record that a Reset emptied the store
+    pulls/                      the same, as versions before provider stores keep it; only read
   repos/<store key>/            one per Git database
     repository.git/
     store.yml
@@ -207,7 +220,7 @@ empty; a source left under its old name stays in `sources/`, listed among its
 unrecognised entries.
 A pull request’s file list is computed again the first time it is opened after the move,
 because a kept pull request manifest names its store by absolute path and no longer
-matches; `change-sizes/` and a source’s `pulls/` records hold no path and are kept
+matches; `change-sizes/` and a source’s provider records hold no path and are kept
 (`mb-u0n3`).
 
 The migration is the first write to the home after an upgrade, so that first open needs
@@ -391,11 +404,20 @@ processes.
 
 ### Provider Records
 
-The files under `sources/<slug>/pulls/`, a store’s `github-pull-manifests/`, and its
-`github-pull-manifest-<slot>.epoch` files belong to the GitHub plugin and are not
-SoftSchema contracts.
-Nothing in the cache enumerates them, so the layout, probe, sweep, and `/api/cache/`
-projections leave them alone.
+A source’s provider stores, `sources/<slug>/provider/<format-id>/` (`catalog.sqlite3`,
+`blobs/`, and the Reset record `format.json`, one store for each provider format,
+[Provider Stores](arch-storage-and-data-flow.md#provider-stores)), a store’s
+`github-pull-manifests/`, and its `github-pull-manifest-<slot>.epoch` files belong to
+the GitHub plugin and are not SoftSchema contracts.
+`cache/provider_blobs.py` implements the reusable Model 3 (Write-Ahead Blob,
+Pointer-Last) `ProviderBlobStore` used for Tier 2 blobs: Step 1 stages content-addressed
+private `0600` blobs lock-free outside SQLite with no-replace rename and an ABA
+`utimensat` dedup guard; Step 2 commits `blob_meta` pointers and caller CAS
+preconditions inside a short WAL `BEGIN IMMEDIATE` transaction; Step 3 performs
+best-effort unlink of replaced unreferenced blobs, backed by explicit grace-period
+orphan GC (`ORPHAN_GRACE_S`, `GC_MAX_UNLINKS_PER_SWEEP`) on write/maintenance paths and
+zero disk mutations on `GET`. Nothing in the core repository cache enumerates provider
+records, so the layout, probe, sweep, and `/api/cache/` projections leave them alone.
 [GitHub Pull Requests](arch-plugin-github.md#files-beside-a-source) lists them and how
 each is written.
 
@@ -487,6 +509,22 @@ A read-only hit opens the existing lease and writes nothing.
 `f04` records admission to this protocol.
 Stop older clients before changing the cache and use separate roots for builds that lack
 the lease.
+
+Local SQLite caches owned by Metabrowser (`cache/local_sqlite.py`, used by the GitHub
+pull-request catalog, operational sidecar tables, `blob_meta`, and SoftSchema’s
+collection index) run in WAL mode through `LocalSqlitePool` rather than holding
+`cache/locks.py` `flock` around ordinary reads and writes.
+Each database keeps at most one pooled writer and one pooled reader per process, runs
+writes in explicit `BEGIN IMMEDIATE` transactions with bounded `SQLITE_BUSY` retry, and
+tears down cleanly with `PRAGMA optimize` when `cache_use_scope` exits.
+Tier 2 provider JSON blobs pair `blob_meta` with `ProviderBlobStore`
+(`cache/provider_blobs.py`), eliminating `source_alias_lock` from the GitHub plugin
+completely. Coarse maintenance (`VACUUM`, catalog initialization or replacement,
+`clear_pulls`, and passive checkpoints on SQLite builds older than
+`AUTOCHECKPOINT_MIN_LIBRARY`) serializes through `DirLock`, an atomic `mkdir` directory
+lock carrying an `owner.json` lease with host, boot ID, PID, PID start time, heartbeat,
+and release token. Core Git store locks (`home.lock`, source-alias, store, fetch,
+staging, and `use.lock`) remain kernel `flock`.
 
 `tests/fixtures/repository-cache/state-machines.json` freezes the hierarchy, the side
 locks, the lock sequences, and the startup sweep’s machine.

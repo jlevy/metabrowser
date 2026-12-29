@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api '/api/tree?group_by=type&depth=1'
+# metab api '/api/tree?group_by=type&depth=1' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?group_by=type&depth=1
@@ -174,7 +174,7 @@ status: 200
   "tally_cache_max_files": 1000000
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?group=type:docs&depth=2'
+# metab api '/api/tree?group=type:docs&depth=2' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?group=type:docs&depth=2
@@ -479,7 +479,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?group_by=age&depth=0'
+# metab api '/api/tree?group_by=age&depth=0' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/tree?group_by=age&depth=0
@@ -492,7 +492,7 @@ status: 409
 }
 --- stderr ---
 Error: /api/tree?group_by=age&depth=0 returned HTTP 409
-# metab file://<ORIGIN> --api '/api/tree?group=age:live&depth=1'
+# metab api '/api/tree?group=age:live&depth=1' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/tree?group=age:live&depth=1

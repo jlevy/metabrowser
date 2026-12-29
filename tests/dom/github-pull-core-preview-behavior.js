@@ -947,7 +947,7 @@ async function run() {
   );
   assert.deepEqual(
     [unread.checks, unread.checkNotes, unread.readiness],
-    [null, ["Checks could not be loaded."], null],
+    [null, ["GitHub CLI could not complete the request."], null],
   );
   // Checks of another head are none of this one's.
   const other = page.describePull(

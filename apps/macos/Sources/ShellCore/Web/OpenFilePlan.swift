@@ -1,6 +1,11 @@
 import Darwin
 import Foundation
 import UniformTypeIdentifiers
+import os
+
+nonisolated enum WebLog {
+    static let app = Logger(subsystem: AppIdentity.current.bundleIdentifier, category: "app")
+}
 
 /// Why a page's Open link opened nothing.
 public nonisolated struct OpenFileFailure: Error, Equatable, Sendable {
@@ -17,10 +22,11 @@ public nonisolated struct OpenFileFailure: Error, Equatable, Sendable {
         self.reveal = reveal
     }
 
-    /// One sentence for an alert, as `DownloadFailure.message` words a download's.
+    /// One sentence for an alert, or two when the reason adds a remedy, as
+    /// `DownloadFailure.message` words a download's.
     public var message: String {
         let because = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
-        return "Could not open “\(name)”: \(because)."
+        return "Could not open “\(name)” because \(because)."
     }
 }
 
@@ -68,7 +74,7 @@ public nonisolated enum OpenFilePlan: Equatable, Sendable {
         let root = FileChecks.canonicalPath(folder.path(percentEncoded: false))
         let real = FileChecks.canonicalPath(root + (root.hasSuffix("/") ? "" : "/") + relative)
         var info = stat()
-        guard stat(real, &info) == 0 else { return refuse("it is not in this folder any more") }
+        guard stat(real, &info) == 0 else { return refuse("it is no longer in this folder") }
         guard OpenTarget.contains(root, real) else { return refuse("it is a link to a file outside this folder") }
         let file = URL(filePath: real, directoryHint: .notDirectory)
         guard info.st_mode & S_IFMT == S_IFREG else { return refuse("it is not a file") }

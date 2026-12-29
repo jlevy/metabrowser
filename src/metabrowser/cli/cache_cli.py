@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -19,6 +18,8 @@ from metabrowser.cli.cache_maintenance import (
     cache_cleanup,
     cache_inventory,
 )
+from metabrowser.cli.core.context import CommandContext
+from metabrowser.cli.core.output import OutputManager, sanitize_terminal_text
 from metabrowser.cli.walk_cli import parse_min_size
 from metabrowser.errors import CLIError
 from metabrowser.home import PrivateStorageError, StorageDirectoryError, application_cache
@@ -66,62 +67,70 @@ def _metric(summary: SizeResult) -> str:
     return "unknown allocation" if allocated is None else f"{allocated:,} bytes allocated"
 
 
-def _echo_relationships(row: EntryResult) -> None:
+def _echo_relationships(row: EntryResult, output: OutputManager) -> None:
     if row["kind"] == "source" and row["store_key"]:
-        typer.echo(f"  Store: {row['store_key']}")
+        output.text(f"  Store: {sanitize_terminal_text(row['store_key'])}")
     if row["source_slugs"]:
-        typer.echo(f"  Sources: {', '.join(row['source_slugs'])}")
+        slugs = ", ".join(sanitize_terminal_text(slug) for slug in row["source_slugs"])
+        output.text(f"  Sources: {slugs}")
 
 
-def _echo_cache_report(report: CacheResult, *, cleanup: CleanupResult | None) -> None:
-    typer.echo(f"Cache: {report['cache_root']}")
-    typer.echo(f"Status: {report['status']}")
-    typer.echo(f"Layout: {report['layout'] or 'none'} ({report['admission']})")
-    typer.echo(f"Total: {_metric(report['total'])}")
-    typer.echo(f"Matching: {_metric(report['matching'])}")
-    typer.echo(f"Staging: {_metric(report['staging'])}")
-    typer.echo(f"Plugins: {_metric(report['plugins'])}")
-    typer.echo(f"Pending cleanup: {_metric(report['pending_cleanup'])}")
+def _echo_cache_report(
+    report: CacheResult,
+    *,
+    cleanup: CleanupResult | None,
+    output: OutputManager,
+) -> None:
+    p = output.stdout_palette
+    safe = sanitize_terminal_text
+    output.text(f"{p.title('Cache:')} {safe(report['cache_root'])}")
+    output.text(f"{p.dim('Status:')} {report['status']}")
+    output.text(f"{p.dim('Layout:')} {report['layout'] or 'none'} ({report['admission']})")
+    output.text(f"{p.dim('Total:')} {_metric(report['total'])}")
+    output.text(f"{p.dim('Matching:')} {_metric(report['matching'])}")
+    output.text(f"{p.dim('Staging:')} {_metric(report['staging'])}")
+    output.text(f"{p.dim('Plugins:')} {_metric(report['plugins'])}")
+    output.text(f"{p.dim('Pending cleanup:')} {_metric(report['pending_cleanup'])}")
     if cleanup is None:
         for row in report["entries"]:
             timestamp = row["timestamp"] or "unknown activity"
             basis = f" ({row['timestamp_basis']})" if row["timestamp_basis"] else ""
-            typer.echo(
-                f"{row['kind']} {row['key']}  {_metric(row)}  {timestamp}{basis}"
+            output.text(
+                f"{p.command(row['kind'])} {safe(row['key'])}  {_metric(row)}  {timestamp}{basis}"
                 f"  {row['health']}, {row['attachment']}"
             )
             if row["display_url"]:
-                typer.echo(f"  {row['display_url']}")
-            _echo_relationships(row)
+                output.text(f"  {safe(row['display_url'])}")
+            _echo_relationships(row, output)
             for detail in row["diagnostics"]:
-                typer.echo(f"  {detail}")
+                output.text(f"  {safe(detail)}")
     else:
         entries: dict[tuple[str, str], EntryResult] = {
             (row["kind"], row["key"]): row for row in report["entries"]
         }
         for target in cleanup["selected"]:
-            typer.echo(f"Selected: {target['kind']} {target['key']}  {_metric(target)}")
+            output.text(f"Selected: {target['kind']} {safe(target['key'])}  {_metric(target)}")
             entry = entries.get((target["kind"], target["key"]))
             if entry is not None and not target["detached"]:
-                _echo_relationships(entry)
+                _echo_relationships(entry, output)
         for rows, label in (
             (cleanup["excluded"], "Excluded"),
             (cleanup["removed"], "Removed"),
             (cleanup["remaining"], "Remaining"),
         ):
             for row in rows:
-                typer.echo(f"{label}: {row['kind']} {row['key']}  {_metric(row)}")
+                output.text(f"{label}: {row['kind']} {safe(row['key'])}  {_metric(row)}")
         for consequence in cleanup["consequences"]:
-            typer.echo(consequence)
+            output.text(safe(consequence))
         if cleanup["error"]:
             prefix = "Apply blocked" if report["status"] == "preview" else "Error"
-            typer.echo(f"{prefix}: {cleanup['error']}")
+            output.text(f"{prefix}: {safe(cleanup['error'])}")
         elif report["status"] == "preview":
-            typer.echo("Preview only. Use --apply to permanently remove the selection.")
+            output.text("Preview only. Use --apply to permanently remove the selection.")
     for diagnostic in report["diagnostics"]:
-        typer.echo(diagnostic)
+        output.text(safe(diagnostic))
     if report["incomplete"]:
-        typer.echo("Some cache information could not be verified.")
+        output.text("Some cache information could not be verified.")
 
 
 def run_cache_command(
@@ -135,7 +144,7 @@ def run_cache_command(
     all_entries: bool,
     apply: bool,
     admit_legacy: bool,
-    as_json: bool,
+    output: OutputManager | None = None,
 ) -> None:
     if min_size is not None and not min_size.strip():
         ctx.fail("--min-size requires bytes or a k/m/g suffix")
@@ -169,9 +178,7 @@ def run_cache_command(
             result = cache_inventory(application_cache(), cutoff=cutoff, min_size=minimum)
     except (CacheMaintenanceError, PrivateStorageError, StorageDirectoryError) as error:
         raise CLIError(str(error)) from error
-    if as_json:
-        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        _echo_cache_report(result, cleanup=cleanup)
+    out = output if output is not None else OutputManager(CommandContext())
+    out.data(result, lambda: _echo_cache_report(result, cleanup=cleanup, output=out))
     if result["status"] == "incomplete":
         raise typer.Exit(1)

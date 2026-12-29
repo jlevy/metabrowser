@@ -124,22 +124,47 @@ for (const name of [
   const { ageLabel, ageLabelHtml } = sandbox.MetabrowserFormatters;
   const sdk = createSdkSandbox();
   sdk.Date = sandbox.Date;
-  const { retellAge } = sdk.metabrowser;
   const element = () => {
     const attributes = new Map();
-    return {
-      textContent: "",
+    let children = [];
+    let text = "";
+    const node = {
+      get textContent() {
+        return children.length > 0 ? children.map((child) => child.textContent).join("") : text;
+      },
+      set textContent(value) {
+        children = [];
+        text = String(value);
+      },
+      get children() {
+        return children.filter((child) => child.nodeType === 1);
+      },
+      get firstElementChild() {
+        return this.children[0] ?? null;
+      },
+      nodeType: 1,
       getAttribute: (name) => attributes.get(name) ?? null,
       setAttribute: (name, value) => attributes.set(name, String(value)),
+      replaceChildren: (...next) => {
+        children = next;
+        text = "";
+      },
     };
+    return node;
   };
-  const doc = { createElement: element };
+  const doc = {
+    createElement: element,
+    createTextNode: (value) => ({ nodeType: 3, textContent: String(value) }),
+  };
+  sdk.document = doc;
+  const { retellAge } = sdk.metabrowser;
   const hourAgo = now / 1000 - 7200;
   const drawn = ageLabel(doc, hourAgo, { className: "row-age", tip: "exact" });
   check(
     "a drawn age carries the primitive's class after the call site's",
     drawn.getAttribute("class") === `row-age ${age(hourAgo).className}` &&
       drawn.textContent === age(hourAgo).label &&
+      drawn.firstElementChild === null &&
       drawn.getAttribute("data-tip-text") === "exact",
     drawn.getAttribute("class"),
   );
@@ -161,6 +186,62 @@ for (const name of [
     ageLabelHtml(hourAgo, { className: "row-age", tip: '<"x">' }) ===
       `<span class="row-age ${age(hourAgo).className}" data-tip-text="&lt;&quot;x&quot;&gt;">${age(hourAgo).label}</span>` &&
       ageLabelHtml(0, { className: "row-age" }) === "",
+  );
+  const relPast = ageLabel(doc, hourAgo, { className: "row-age", style: "relative" });
+  check(
+    "relative past age wraps only the duration in [data-age-value]",
+    relPast.textContent === "2h ago" &&
+      relPast.firstElementChild?.getAttribute("data-age-value") === "" &&
+      relPast.firstElementChild?.textContent === "2h" &&
+      ageLabelHtml(hourAgo, { className: "row-age", style: "relative" }) ===
+        `<span class="row-age ${age(hourAgo).className}"><span data-age-value>2h</span> ago</span>`,
+    relPast.textContent,
+  );
+  const relFuture = ageLabel(doc, now / 1000 + 7200, { className: "row-age", style: "relative" });
+  check(
+    "relative future age wraps only the duration in [data-age-value]",
+    relFuture.textContent === "in 2h" &&
+      relFuture.firstElementChild?.getAttribute("data-age-value") === "" &&
+      relFuture.firstElementChild?.textContent === "2h" &&
+      ageLabelHtml(now / 1000 + 7200, { className: "row-age", style: "relative" }) ===
+        `<span class="row-age ${age(now / 1000 + 7200).className}">in <span data-age-value>2h</span></span>`,
+    relFuture.textContent,
+  );
+  const relNow = ageLabel(doc, now / 1000 - 5, { className: "row-age", style: "relative" });
+  check(
+    "relative just now has no [data-age-value] wrapper",
+    relNow.textContent === "just now" &&
+      relNow.firstElementChild === null &&
+      ageLabelHtml(now / 1000 - 5, { className: "row-age", style: "relative" }) ===
+        `<span class="row-age age-sec">just now</span>`,
+    relNow.textContent,
+  );
+  retellAge(relNow, now / 1000 - 60, { style: "relative" });
+  check(
+    "retellAge transitions just now -> 1m ago with [data-age-value]",
+    relNow.textContent === "1m ago" &&
+      relNow.getAttribute("class") === "row-age age-min" &&
+      relNow.firstElementChild?.textContent === "1m",
+    relNow.textContent,
+  );
+  const kept = relNow.firstElementChild;
+  retellAge(relNow, now / 1000 - 61, { style: "relative" });
+  check("an age retold unchanged keeps its nodes", relNow.firstElementChild === kept);
+  retellAge(relNow, now / 1000 - 30 * 86400, { style: "relative" });
+  check(
+    "retellAge transitions 1m ago -> 1mo ago with [data-age-value]",
+    relNow.textContent === "1mo ago" &&
+      relNow.getAttribute("class") === "row-age age-old" &&
+      relNow.firstElementChild?.textContent === "1mo",
+    relNow.textContent,
+  );
+  retellAge(relNow, null, { style: "relative" });
+  check(
+    "retellAge clears relative age cleanly",
+    relNow.textContent === "" &&
+      relNow.firstElementChild === null &&
+      relNow.getAttribute("class") === "row-age",
+    relNow.getAttribute("class"),
   );
   check(
     "an age is told as of the time it is given",
@@ -373,6 +454,356 @@ for (const name of [
   unsubscribeActive();
   unsubscribeActive();
   store.dispose();
+
+  // Live-update SDK primitives: comparison resolution, transition state machine, mount claim,
+  // virtualized scroll anchor, and DOM scroll anchor.
+  const {
+    createMountClaim,
+    resolveLiveComparison,
+    transitionLiveComparison,
+    anchoredScrollTop,
+    preserveScrollAnchor,
+  } = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
+  check(
+    "live comparison waits with neither drawn nor next",
+    resolveLiveComparison({ drawnKey: null, nextKey: null }) === "wait",
+  );
+  check(
+    "live comparison shows first arrival",
+    resolveLiveComparison({ drawnKey: null, nextKey: "a" }) === "show",
+  );
+  check(
+    "live comparison keeps drawn when next absent or unchanged",
+    resolveLiveComparison({ drawnKey: "a", nextKey: null }) === "keep" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "a" }) === "keep",
+  );
+  check(
+    "live comparison keeps equivalent pair when retained and follows when evicted",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", equivalent: true, kept: true }) ===
+      "keep" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", equivalent: true, kept: false }) ===
+        "follow",
+  );
+  check(
+    "live comparison holds only while pending and retained, and follows when settled or evicted",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: true, kept: true }) === "hold" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: true, kept: false }) ===
+        "follow" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: false, kept: true }) ===
+        "follow",
+  );
+  check(
+    "live comparison offers strictly when explicitly pinned",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: true }) === "offer" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: false }) === "follow",
+  );
+  // createMountClaim: stale completions dispose immediately; replacement & invalidate dispose once.
+  {
+    const disposed = [];
+    const makeHandle = (id) => ({
+      id,
+      dispose() {
+        disposed.push(id);
+      },
+    });
+    const mount = createMountClaim();
+    const tA1 = mount.claim();
+    const tB = mount.claim();
+    check(
+      "createMountClaim invalidates superseded token",
+      !mount.isCurrent(tA1) && mount.isCurrent(tB),
+    );
+    const hB = makeHandle("B");
+    check(
+      "createMountClaim commits active token",
+      mount.commit(tB, hB) === true && mount.currentHandle() === hB,
+    );
+    const tA2 = mount.claim();
+    const hA2 = makeHandle("A2");
+    check("createMountClaim replaces previous active handle once", mount.commit(tA2, hA2) === true);
+    check(
+      "createMountClaim disposed replaced handle B once",
+      disposed.join(",") === "B",
+      disposed.join(","),
+    );
+    const hA1 = makeHandle("A1");
+    check(
+      "createMountClaim rejects stale A1 and disposes it centrally",
+      mount.commit(tA1, hA1) === false,
+    );
+    check(
+      "createMountClaim kept A2 active and disposed stale A1",
+      mount.currentHandle() === hA2 && disposed.join(",") === "B,A1",
+      disposed.join(","),
+    );
+    mount.invalidate();
+    mount.invalidate();
+    check(
+      "createMountClaim invalidate disposes active A2 exactly once",
+      mount.currentHandle() === null && disposed.join(",") === "B,A1,A2",
+      disposed.join(","),
+    );
+
+    // B3: commit() is re-entrancy-safe under invalidate(), claim()+commit(), and throwing dispose().
+    const m1 = createMountClaim();
+    const log1 = [];
+    const r1 = m1.claim();
+    m1.commit(r1, {
+      dispose() {
+        log1.push("H1");
+        m1.invalidate();
+      },
+    });
+    const r2 = m1.claim();
+    const ok1 = m1.commit(r2, {
+      dispose() {
+        log1.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant invalidate without double-dispose or stale install",
+      ok1 === false && m1.currentHandle() === null && log1.join(",") === "H1,H2",
+      `${ok1} ${log1.join(",")}`,
+    );
+
+    const m2 = createMountClaim();
+    const log2 = [];
+    const h3 = {
+      id: "H3",
+      dispose() {
+        log2.push("H3");
+      },
+    };
+    const s1 = m2.claim();
+    m2.commit(s1, {
+      dispose() {
+        log2.push("H1");
+        const s3 = m2.claim();
+        m2.commit(s3, h3);
+      },
+    });
+    const s2 = m2.claim();
+    const ok2 = m2.commit(s2, {
+      dispose() {
+        log2.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant claim+commit without leaking H3",
+      ok2 === false && m2.currentHandle() === h3 && log2.join(",") === "H1,H2",
+      `${ok2} ${m2.currentHandle()?.id} ${log2.join(",")}`,
+    );
+
+    const m3 = createMountClaim();
+    const log3 = [];
+    const e1 = m3.claim();
+    m3.commit(e1, {
+      dispose() {
+        log3.push("H1");
+        throw new Error("boom");
+      },
+    });
+    const e2 = m3.claim();
+    let threw = false;
+    try {
+      m3.commit(e2, {
+        dispose() {
+          log3.push("H2");
+        },
+      });
+    } catch {
+      threw = true;
+    }
+    check(
+      "createMountClaim commit clears active and disposes incoming handle when previous dispose throws",
+      threw && m3.currentHandle() === null && log3.join(",") === "H1,H2",
+      `${threw} ${log3.join(",")}`,
+    );
+  }
+  // transitionLiveComparison: unified view/history/offer invariants (D6, D8).
+  {
+    const A = { key: "A" };
+    const B = { key: "B" };
+    const C = { key: "C" };
+    let st = { drawn: null, pinned: false, followed: null, offer: null };
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison shows first comparison unpinned without offer",
+      st.action === "show" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: B });
+    check(
+      "transitionLiveComparison auto-follows B and records earlier A without offer",
+      st.action === "follow" &&
+        st.drawn === B &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack" });
+    check(
+      "transitionLiveComparison goBack is the sole creator of pinned state and offers B",
+      st.action === "goBack" &&
+        st.drawn === A &&
+        st.pinned &&
+        st.followed === null &&
+        st.offer === B,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison offer always targets latest comparison C while pinned at A",
+      st.action === "offer" && st.drawn === A && st.pinned && st.offer === C,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison clears pin and obsolete offer when upstream reverts to A",
+      st.action === "keep" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison auto-follows next push C after reversion cleared pin",
+      st.action === "follow" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "retireEarlier" });
+    check(
+      "transitionLiveComparison retireEarlier clears dead earlier link while keeping drawn C",
+      st.action === "retireEarlier" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack", target: A, offer: C });
+    st = transitionLiveComparison(st, { type: "takeLatest" });
+    check(
+      "transitionLiveComparison takeLatest adopts latest C and clears pin and offer",
+      st.action === "takeLatest" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "reset" });
+    check(
+      "transitionLiveComparison reset clears all state",
+      st.action === "reset" &&
+        st.drawn === null &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    // B4: goBack with candidateOffer matching earlier while drawn differs returns "follow", never "keep".
+    const revertedGoBack = transitionLiveComparison(
+      { drawn: B, pinned: false, followed: A, offer: null },
+      { type: "goBack", offer: A },
+    );
+    check(
+      "transitionLiveComparison goBack returns follow when offer already reverted to earlier",
+      revertedGoBack.action === "follow" &&
+        revertedGoBack.drawn === A &&
+        !revertedGoBack.pinned &&
+        revertedGoBack.followed === null &&
+        revertedGoBack.offer === null,
+      JSON.stringify(revertedGoBack),
+    );
+  }
+  check(
+    "anchoredScrollTop preserves virtual row offset and clamps at 0",
+    anchoredScrollTop({ anchorIndex: 12, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 294 &&
+      anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 50 &&
+      anchoredScrollTop({ anchorIndex: 0, rowHeight: 24, offset: -10, fallbackTop: 50 }) === 0,
+  );
+  check(
+    "anchoredScrollTop rejects non-finite inputs with a finite fallback",
+    anchoredScrollTop({ anchorIndex: Number.NaN, rowHeight: 24, offset: 0, fallbackTop: 50 }) ===
+      50 &&
+      anchoredScrollTop({
+        anchorIndex: 2,
+        rowHeight: Number.POSITIVE_INFINITY,
+        offset: 0,
+        fallbackTop: 50,
+      }) === 50 &&
+      anchoredScrollTop({ anchorIndex: 2, rowHeight: 24, offset: Number.NaN, fallbackTop: 50 }) ===
+        50 &&
+      anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 0, fallbackTop: Number.NaN }) ===
+        0 &&
+      anchoredScrollTop({
+        anchorIndex: -1,
+        rowHeight: 24,
+        offset: 0,
+        fallbackTop: Number.POSITIVE_INFINITY,
+      }) === 0 &&
+      anchoredScrollTop({ anchorIndex: 1e308, rowHeight: 10, offset: 0, fallbackTop: 40 }) === 40,
+  );
+  let anchorTop = 100;
+  const scroller = {
+    scrollTop: 240,
+    getBoundingClientRect: () => ({ top: 20 }),
+  };
+  const anchorNode = {
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: anchorTop }),
+  };
+  preserveScrollAnchor(
+    scroller,
+    () => anchorNode,
+    () => {
+      anchorTop += 72;
+    },
+  );
+  check(
+    "preserveScrollAnchor compensates scrollTop when content inserts above anchor",
+    scroller.scrollTop === 312,
+    String(scroller.scrollTop),
+  );
+  const topScroller = {
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 20 }),
+  };
+  preserveScrollAnchor(
+    topScroller,
+    () => anchorNode,
+    () => {
+      anchorTop += 48;
+    },
+  );
+  check(
+    "preserveScrollAnchor leaves scrollTop at 0 when reader is already at top",
+    topScroller.scrollTop === 0,
+    String(topScroller.scrollTop),
+  );
+  const detachedScroller = {
+    scrollTop: 200,
+    getBoundingClientRect: () => ({ top: 0 }),
+  };
+  let detachedMutated = false;
+  preserveScrollAnchor(
+    detachedScroller,
+    () => ({
+      element: { isConnected: false, getBoundingClientRect: () => ({ top: 0 }) },
+      resolve: () => ({ isConnected: true, getBoundingClientRect: () => ({ top: 320 }) }),
+    }),
+    () => {
+      detachedMutated = true;
+    },
+  );
+  check(
+    "preserveScrollAnchor skips scroll adjustment when before anchor is disconnected",
+    detachedMutated && detachedScroller.scrollTop === 200,
+    String(detachedScroller.scrollTop),
+  );
 
   if (failures.length) {
     console.error(`browser primitives FAILURES:\n- ${failures.join("\n- ")}`);

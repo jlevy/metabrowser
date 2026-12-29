@@ -110,6 +110,7 @@ globalThis.window = {
   // shell's own formatter.
   metabrowser: {
     shortCommit: require("./changed-files-tree-fixture.js").shellPainters().shortCommit,
+    ...require("./changed-files-tree-fixture.js").liveUpdateSdk(),
   },
 };
 
@@ -457,9 +458,6 @@ function createPage(runtime, options) {
     },
     now: () => clock.now,
     isVisible: () => visible,
-    // A hold's lift as the page says it, in en-US and UTC so the golden is the same on every
-    // machine (`holdLiftText`).
-    formatHold: (liftMs, nowMs) => runtime.holdLiftText(liftMs, nowMs, "en-US", "UTC"),
     render(model) {
       paints.push(model);
       lastModel = model;
@@ -1575,7 +1573,11 @@ async function main() {
   held.clock.now = refusedAt + 10_000;
   held.server.pull = { status: 200, etag: '"rate limited"', body: limited };
   const holding = await held.step("GitHub's rate limit refused it", async () => held.fire());
-  const named = runtime.holdLiftText(refusedAt + 60_000, held.clock.now, "en-US", "UTC");
+  // The lift falls today, so the page names its time of day as the reader's clock says it,
+  // en-US in UTC here (`tests/dom/sdk-sandbox.js`).
+  const named = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", timeStyle: "short" }).format(
+    refusedAt + 60_000,
+  );
   assert(
     holding.paint.canRefresh === false &&
       holding.paint.failure === `GitHub rate limit reached. Next attempt after ${named}.`,
@@ -1654,6 +1656,24 @@ async function main() {
       failing.controller.requestRefresh(),
     ),
   );
+  // That attempt ends in failure 40 seconds after the page's own last ask, and the server
+  // starts no other within a window of it, so the page's next waits for that too. Asserted
+  // rather than printed: the page's transcript is at its review budget.
+  const ended = new Date(failing.clock.now + 40_000).toISOString();
+  failing.server.pull = {
+    ...recorded.failed,
+    etag: `${recorded.failed.etag}-readers`,
+    body: {
+      ...recorded.failed.body,
+      last_refresh: { ...recorded.failed.body.last_refresh, at: ended },
+    },
+  };
+  failing.clock.now += 60_000;
+  await failing.step("a window after its own ask it reads", async () => failing.fire());
+  assert(failing.askDelay() === null, "it asked within a window of the reader's attempt");
+  failing.clock.now += 40_000;
+  await failing.step("a window after the attempt it reads", async () => failing.fire());
+  assert(failing.askDelay() === 0, "it did not ask once that window had passed");
 
   // Served an older head of this pull request when a refresh found a newer one: the server
   // followed the head, as it follows a branch, so the page is on it and offers nothing.
@@ -1703,7 +1723,7 @@ async function main() {
   // A tab the page does not have, which the route's grammar never sends: taken, it would
   // select neither tab above the conversation it shows. Asked for at the start or later,
   // the page stays on a tab it has.
-  const unknownTab = createPage(runtime, { number: 7, tab: "commits" });
+  const unknownTab = createPage(runtime, { number: 7, tab: "unknown" });
   unknownTab.server.pull = recorded.absent;
   steps.push(
     await unknownTab.step("a page opened on a tab it does not have shows the conversation", () =>
@@ -1712,7 +1732,7 @@ async function main() {
   );
   steps.push(
     await unknownTab.step("a tab it does not have is not taken later", async () =>
-      unknownTab.controller.setTab("commits"),
+      unknownTab.controller.setTab("unknown"),
     ),
   );
 

@@ -83,6 +83,18 @@ class FakeElement {
     this.parentNode = null;
     this.attributes = new Map();
     this.listeners = new Map();
+    this.style = {
+      _props: new Map(),
+      setProperty(k, v) {
+        this._props.set(k, String(v));
+      },
+      getPropertyValue(k) {
+        return this._props.get(k) ?? "";
+      },
+      removeProperty(k) {
+        this._props.delete(k);
+      },
+    };
     this.classList = new FakeClassList(this);
   }
 
@@ -118,6 +130,10 @@ class FakeElement {
     return siblings[siblings.indexOf(this) + 1] ?? null;
   }
 
+  get isConnected() {
+    return this.parentNode !== null;
+  }
+
   remove() {
     if (this.parentNode) {
       this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
@@ -151,16 +167,27 @@ class FakeElement {
   }
 
   dispatch(type) {
-    // Bubbles like the real event: handlers up the ancestor chain all
-    // see the original target, and any of them can stop it.
+    // Bubbles like the real event: the path is snapshotted before any listener
+    // runs (exposed as `composedPath()`), so a child that replaces its markup on
+    // click still propagates to ancestors with the original path intact.
+    const path = [];
+    for (let node = this; node; node = node.parentNode) {
+      path.push(node);
+    }
     let stopped = false;
     const event = {
       target: this,
+      composedPath() {
+        return path.slice();
+      },
       stopPropagation() {
         stopped = true;
       },
     };
-    for (let node = this; node && !stopped; node = node.parentNode) {
+    for (const node of path) {
+      if (stopped) {
+        break;
+      }
       for (const handler of node.listeners.get(type) ?? []) {
         handler(event);
       }
@@ -1892,6 +1919,8 @@ async function main() {
     composeTextRuns,
     currentAbsence,
     fileDisclosure,
+    lineNumberDigits,
+    setGapLoader,
     hunkGaps,
     mountDiffSummary,
     mountDiffView: mountDiffViewImpl,
@@ -3686,6 +3715,94 @@ async function main() {
       "the trigger, which a key presses, opens it again",
       JSON.stringify(cardFolds()) === JSON.stringify(opened),
     );
+    // On a real browser click, a control inside the bar that replaces its markup
+    // on click (or in the microtask checkpoint right after its listener returns)
+    // detaches `event.target` before `bar`'s bubble listener runs; `composedPath()`
+    // still carries the control, so the bar neither collapses nor expands the card.
+    const chooser = new FakeElement("div");
+    chooser.className = "diff-markdown-control";
+    const group = new FakeElement("span");
+    group.className = "chip-group";
+    const sourceChip = new FakeElement("button");
+    sourceChip.className = "chip";
+    group.append(sourceChip);
+    chooser.append(group);
+    disclosure.bar.append(chooser);
+    let repaints = 0;
+    chooser.addEventListener("click", () => {
+      repaints += 1;
+      const nextGroup = new FakeElement("span");
+      nextGroup.className = "chip-group";
+      nextGroup.append(new FakeElement("button"));
+      chooser.replaceChildren(nextGroup);
+    });
+    sourceChip.click();
+    check(
+      "a chooser press that detaches its button before bubbling keeps an open card open",
+      repaints === 1 &&
+        sourceChip.closest(".diff-markdown-control") === null &&
+        JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify({ repaints, state: cardFolds() }),
+    );
+    disclosure.setExpanded(false);
+    const secondChip = chooser.children[0].children[0];
+    secondChip.click();
+    check(
+      "a chooser press that detaches its button before bubbling keeps a folded card folded",
+      repaints === 2 &&
+        secondChip.closest(".diff-markdown-control") === null &&
+        JSON.stringify(cardFolds()) === JSON.stringify(shut),
+      JSON.stringify({ repaints, state: cardFolds() }),
+    );
+    disclosure.setExpanded(true);
+    const copy = new FakeElement("button");
+    copy.setAttribute("data-mb-copy", "text");
+    const copyGlyph = new FakeElement("span");
+    copy.append(copyGlyph);
+    disclosure.bar.append(copy);
+    copy.addEventListener("click", () => {
+      copy.replaceChildren(new FakeElement("span"));
+    });
+    copyGlyph.click();
+    check(
+      "a copy press that replaces its inner glyph keeps the card open",
+      copyGlyph.closest("[data-mb-copy]") === null &&
+        JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify(cardFolds()),
+    );
+    // An opt-out class or attribute outside `bar` must not stop `bar` itself from toggling.
+    const outerWrap = new FakeElement("div");
+    outerWrap.className = "diff-markdown-control";
+    outerWrap.append(card);
+    disclosure.toggle.click();
+    check(
+      "an opt-out ancestor outside the bar does not suppress folding",
+      JSON.stringify(cardFolds()) === JSON.stringify(shut),
+      JSON.stringify(cardFolds()),
+    );
+    disclosure.toggle.click();
+    check(
+      "the card still opens under an opt-out ancestor outside the bar",
+      JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify(cardFolds()),
+    );
+    // Minimal click events without `composedPath` (or with an empty path) still walk live
+    // parent links up to `bar` using the same opt-out check.
+    const [barClickHandler] = disclosure.bar.listeners.get("click") ?? [];
+    barClickHandler({ target: viewLink });
+    barClickHandler({ target: copy.children[0], composedPath: () => [] });
+    check(
+      "fallback events without composedPath still opt out for bar controls",
+      JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify(cardFolds()),
+    );
+    barClickHandler({ target: disclosure.toggle });
+    check(
+      "fallback events without composedPath still fold the card from its toggle",
+      JSON.stringify(cardFolds()) === JSON.stringify(shut),
+      JSON.stringify(cardFolds()),
+    );
+    disclosure.setExpanded(true);
     const otherCard = fileDisclosure(new FakeElement("section"), new FakeElement("div"));
     check(
       "each card's ids are its own",
@@ -3794,6 +3911,147 @@ async function main() {
   const noNewline = new FakeElement("div");
   mountDiffView(noNewline, byName.get("no-newline-marker"));
   check("no-newline marker renders", noNewline.find("diff-line-no-newline").length === 2);
+
+  // `lineNumberDigits` floor, 5+ digit hunks, full rows, and expanded gap lines (mb-3fot, mb-4y7j).
+  const digitsState = (hunks, fullRows = null, gapEntries = [], lineCount = null) => ({
+    renderModel: { hunks },
+    full: { rows: fullRows },
+    gapLines: {
+      lineCount,
+      byNumber: new Map(gapEntries),
+    },
+  });
+  check(
+    "lineNumberDigits floors at 4 for <= 4-digit hunks",
+    lineNumberDigits(
+      digitsState([{ oldStart: 12, oldCount: 5, newStart: 12, newCount: 6, lines: [] }]),
+    ) === 4,
+  );
+  check(
+    "lineNumberDigits expands to 5 on 5-digit old-side deletions",
+    lineNumberDigits(
+      digitsState([{ oldStart: 9998, oldCount: 5, newStart: 9990, newCount: 2, lines: [] }]),
+    ) === 5,
+  );
+  check(
+    "lineNumberDigits expands to 5 on 5-digit new-side additions",
+    lineNumberDigits(
+      digitsState([{ oldStart: 9990, oldCount: 2, newStart: 9998, newCount: 5, lines: [] }]),
+    ) === 5,
+  );
+  check(
+    "lineNumberDigits expands from state.full.rows length",
+    lineNumberDigits(digitsState([], { length: 12345 })) === 5,
+  );
+  check(
+    "lineNumberDigits ignores unexpanded gapLines.lineCount above early hunks",
+    lineNumberDigits(
+      digitsState(
+        [{ oldStart: 20, oldCount: 3, newStart: 20, newCount: 3, lines: [] }],
+        null,
+        [[10, { oldNumber: 10, newNumber: 10 }]],
+        15000,
+      ),
+    ) === 4,
+  );
+  check(
+    "lineNumberDigits expands from materialized gapLines.byNumber past 9,999 and 99,999",
+    lineNumberDigits(
+      digitsState([{ oldStart: 9990, oldCount: 3, newStart: 9990, newCount: 3, lines: [] }], null, [
+        [10005, { oldNumber: 10005, newNumber: 10005 }],
+      ]),
+    ) === 5 &&
+      lineNumberDigits(
+        digitsState(
+          [{ oldStart: 9990, oldCount: 3, newStart: 9990, newCount: 3, lines: [] }],
+          null,
+          [[100000, { oldNumber: 100000, newNumber: 100000 }]],
+        ),
+      ) === 6,
+  );
+  {
+    const baseDoc = JSON.parse(JSON.stringify(byName.get("modified-with-heading")));
+    const fid = baseDoc.manifest.files[0].id;
+    baseDoc.manifest.files[0].new.entry_type = "file";
+    baseDoc.resolved = {
+      ...(baseDoc.resolved ?? {}),
+      comparison_id: "git:digits",
+      options: { ...(baseDoc.resolved?.options ?? {}), context: 3 },
+    };
+    Object.defineProperty(baseDoc, "__revision", { value: "rev-gap-digits", enumerable: false });
+    baseDoc.patches[fid].hunks = [
+      {
+        old_start: 9990,
+        old_count: 4,
+        new_start: 9990,
+        new_count: 4,
+        header: "@@ -9990,4 +9990,4 @@",
+        lines: [
+          { op: "del", text: "old" },
+          { op: "add", text: "new" },
+          { op: "context", text: "ctx1" },
+          { op: "context", text: "ctx2" },
+          { op: "context", text: "ctx3" },
+        ],
+      },
+    ];
+    setGapLoader(async (_revision, filePath, ask) => {
+      const start = "start" in ask ? ask.start : Math.max(1, ask.end - ask.count);
+      const count = Math.min(ask.count, 10020 - start + 1);
+      return {
+        comparison_id: "git:digits",
+        file_id: fid,
+        path: filePath,
+        start,
+        lines: Array.from({ length: count }, (_, i) => `line ${start + i}`),
+        line_count: 10020,
+        ends_with_newline: true,
+      };
+    });
+    let gapLayoutHandler = null;
+    const gapApi = {
+      ...defaultTestApi,
+      filterControls: {
+        groupHtml: (spec) => spec,
+        bind(_root, handlers) {
+          gapLayoutHandler = handlers;
+          return () => {};
+        },
+      },
+    };
+    const gapHost = new FakeElement("div");
+    mountDiffView(gapHost, baseDoc, gapApi);
+    const gapBody = gapHost.find("diff-file-body")[0];
+    check(
+      "renderFileBody initializes --diff-line-number-digits to 4 before gap expansion",
+      gapBody.style.getPropertyValue("--diff-line-number-digits") === "4",
+      gapBody.style.getPropertyValue("--diff-line-number-digits"),
+    );
+    const restBtn = gapHost
+      .find("fold-expander")
+      .find((el) => el.text().includes("Rest of the file"));
+    check("trailing gap fold renders below line 9993", restBtn !== undefined);
+    if (restBtn) {
+      restBtn.dispatch("click");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      check(
+        "expanding trailing gap past line 9,999 raises --diff-line-number-digits to 5",
+        gapBody.style.getPropertyValue("--diff-line-number-digits") === "5",
+        `${gapBody.style.getPropertyValue("--diff-line-number-digits")} (${gapBody.text()})`,
+      );
+      check("layout handler bound for reprojection check", gapLayoutHandler !== null);
+      if (gapLayoutHandler) {
+        gapLayoutHandler.onChange("layout", "split", "one");
+        await nextTask();
+        check(
+          "reprojection after gap expansion keeps --diff-line-number-digits at 5",
+          gapBody.style.getPropertyValue("--diff-line-number-digits") === "5",
+          gapBody.style.getPropertyValue("--diff-line-number-digits"),
+        );
+      }
+    }
+    setGapLoader(null);
+  }
 
   if (failures.length > 0) {
     for (const failure of failures) {

@@ -1,9 +1,13 @@
 # Plan: Rich Rendered Comparisons and Persistent Change Cues
 
-**Status:** Active; design and implementation are tracked by `mb-oj6w`. The first
-implementation layer covers the added-file rail (`mb-si50`) and translucent table
-surfaces (`mb-xkr0`). Rich objects (`mb-o6p4`) and commit parity (`mb-vpp6`) follow.
-Each PR receives delegated review before merging.
+**Status:** Active under `mb-oj6w` (parent epic `mb-3s19`). Layers 1–3 have merged to
+`main`: added-file rail and translucent table fills (#1087; `mb-si50` and `mb-xkr0`
+closed), isolated Mermaid in Markdown comparisons (#1092; `mb-we29` closed), and
+side-bound embedded images (#1093; `mb-o6p4` closed).
+Layer 4 (complete Full Documents and shared inert math under `mb-oj6w`, plus inert
+diagram frame isolation `mb-htyq`) and Layer 5 (commit comparison parity under
+`mb-vpp6`) remain open.
+Each pull request receives delegated review before merging.
 
 **Progress:** The first code layer implements the shared rail and translucent table
 fills, with browserless status/Source checks and focused Chrome paint checks.
@@ -15,7 +19,7 @@ The image layer binds embedded raster assets to their original comparison side.
 Its API tests compare distinct old and new bytes and exercise renamed and deleted
 documents. Complete Full Documents, math, and commit parity remain follow-ups.
 
-**Date:** 2026-12-04
+**Date:** 2026-12-04 (last updated 2026-12-27)
 
 **Author:** Metabrowser maintainers with agent assistance
 

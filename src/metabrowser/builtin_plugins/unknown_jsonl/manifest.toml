@@ -2,7 +2,7 @@
 name = "unknown-jsonl"
 display_name = "Unknown JSONL"
 version = "0.0.1"
-sdk_version = "0.8"
+sdk_version = "0.9"
 # Both views are the agents plugin's agent-log renderers, loaded through its exports.
 requires = ["agents"]
 

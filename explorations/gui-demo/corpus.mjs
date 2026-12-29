@@ -78,6 +78,16 @@ for (const signal of /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"])) {
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(HERE, "..", "..");
 /**
+ * Base output stem for a scenario file, mirroring vidtk's `stem()` by stripping compound
+ * `.vidtk.{md,markdown,yaml,yml}` suffixes as one unit.
+ * @param {string} file
+ */
+export function scenarioStem(file) {
+  const name = path.basename(file);
+  const stripped = name.replace(/\.vidtk\.(?:md|markdown|ya?ml)$/i, "");
+  return stripped.length > 0 && stripped !== name ? stripped : path.parse(name).name;
+}
+/**
  * Takes, renders, logs, and Chrome profiles: `attic/gui-demo/` at the repository root,
  * which git ignores and Biome and codespell skip. Rerunning a command recreates all of it.
  */
@@ -359,7 +369,7 @@ export async function startServer({ github }) {
   /** @type {import("node:child_process").ChildProcess} */
   let child;
   try {
-    child = spawn(METAB, [CORPUS, "--no-open", "--port", String(port)], {
+    child = spawn(METAB, ["serve", CORPUS, "--no-open", "--port", String(port)], {
       cwd: DEMO_HOME,
       detached: true,
       env,

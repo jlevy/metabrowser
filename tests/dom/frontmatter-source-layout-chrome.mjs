@@ -10,6 +10,7 @@ const base = `http://127.0.0.1:${port}`;
 const server = spawn(
   metab,
   [
+    "serve",
     root,
     "--no-open",
     "--port",
@@ -76,9 +77,12 @@ try {
     const details = block.closest('details');
     const pane = document.querySelector('#preview-pane');
     const rows = [...code.querySelectorAll('.source-excerpt-line')];
-    const line = parseFloat(getComputedStyle(code).lineHeight);
+    const codeStyle = getComputedStyle(code);
+    const line = parseFloat(codeStyle.lineHeight);
     return {
       height: block.clientHeight, content: rows.reduce((height, row) => height + row.getBoundingClientRect().height, 0), line,
+      fontSize: parseFloat(codeStyle.fontSize),
+      letterSpacing: codeStyle.letterSpacing,
       width: block.clientWidth, scrollWidth: block.scrollWidth, scrollHeight: block.scrollHeight,
       rows: rows.map((row) => ({ height: row.getBoundingClientRect().height, line: Number(row.dataset.line), text: row.textContent })),
       copy: panel.querySelector('[data-mb-copy-payload]').textContent,
@@ -121,6 +125,16 @@ try {
       measured.rows.map((_, index) => index + 1),
     );
     assert.ok(measured.highlighted > 0, `${name}: highlighted string values`);
+    assert.equal(
+      measured.fontSize,
+      12,
+      `${name}: frontmatter Source keeps Role 3 12px scale over KPress .kpress code`,
+    );
+    assert.equal(
+      measured.letterSpacing,
+      "normal",
+      `${name}: frontmatter Source clears KPress inline-code letter-spacing`,
+    );
     assert.ok(
       measured.right <= measured.detailRight + 1,
       `${name}: excerpt fits disclosure ${JSON.stringify(measured)}`,

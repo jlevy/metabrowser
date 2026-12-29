@@ -57,7 +57,7 @@ const golden = fs.readFileSync(
   path.join(repoRoot, "tests/golden/cli-api-tree-groups.tryscript.md"),
   "utf-8",
 );
-const command = "$ metab groupsroot --api '/api/tree?group_by=type&depth=1'";
+const command = "$ metab api '/api/tree?group_by=type&depth=1' -C groupsroot";
 const recorded = golden.slice(golden.indexOf(command));
 const answer = JSON.parse(
   recorded.slice(recorded.indexOf("status: 200\n") + 12, recorded.indexOf("\n? 0")),

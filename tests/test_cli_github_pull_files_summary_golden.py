@@ -94,14 +94,14 @@ def test_golden_pull_files_summary(
         return result
 
     def summary(query: str) -> Invocation:
-        return run(CANONICAL, "--api", f"{ROUTE}?{query}")
+        return run("api", f"{ROUTE}?{query}", "-C", CANONICAL)
 
     def refresh(number: int) -> Invocation:
         request = tmp_path / "request.json"
         text = json.dumps({"number": number})
         request.write_text(text + "\n", encoding="utf-8")
         result = run(
-            CANONICAL, "--api", REFRESH, "--data", str(request), gh_free=False, body=[text]
+            "api", REFRESH, "-C", CANONICAL, "--data", str(request), gh_free=False, body=[text]
         )
         assert result.exit_code == 0, result.stdout + result.stderr
         return result
@@ -127,7 +127,7 @@ def test_golden_pull_files_summary(
     blocks.append(
         "## 7's record fetched, its list is the local comparison's, which names its head.\n"
     )
-    assert run(f"{CANONICAL}/pull/7", "--no-serve", gh_free=False).exit_code == 0
+    assert run("fetch", f"{CANONICAL}/pull/7", gh_free=False).exit_code == 0
     refresh(7)
     both = summary(f"numbers=7,{TREE_PULL}")
     assert _rows(both) == [

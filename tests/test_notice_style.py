@@ -23,31 +23,57 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = REPO_ROOT / "src" / "metabrowser" / "static"
 PLUGINS_DIR = STATIC_DIR.parent / "builtin_plugins"
 CORE_CSS = STATIC_DIR / "styles.css"
-PLUGIN_CSS = tuple(sorted(PLUGINS_DIR.glob("*/styles.css")))
+PLUGIN_CSS = tuple(sorted(PLUGINS_DIR.rglob("*.css")))
 # Both SDK scripts emit notices: the startup one, and the view helpers.
 SDK_JS = (STATIC_DIR / "plugin-sdk.js", STATIC_DIR / "plugin-sdk-views.js")
 
 CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 CSS_RULE_RE = re.compile(r"(?P<selectors>[^{}]+)\{(?P<body>[^{}]*)\}")
+CLASS_ASSIGN_RE = re.compile(
+    r"""(?:className\s*=\s*|class\s*[:=]\s*\\?)(["'])(?P<classes>[^"']*)\1"""
+    r"""|(["'])(?P<notice_classes>notice\s+[^"']+)\3"""
+)
+CLASSLIST_ADD_RE = re.compile(r"""classList\.add\((?P<args>[^)]*)\)""")
+QUOTED_TOKEN_RE = re.compile(r"""["']([a-z][a-z0-9-]*)["']""")
 
 PRIMITIVE = ".notice"
 
-# Every use site of the notice primitive. Each carries `.notice` in the markup
-# alongside its own class; none may restate the primitive's fill or type.
-USE_SITE_CLASSES = (
-    "metabrowser-source-truncation-warning",
-    "metabrowser-source-more-footer",
-    "binary-bytes-notice",
-    "partial-notice",
-    "metabrowser-kpress-render-error",
-    "metabrowser-source-anchor-notice",
-    "github-pull-notice",
-    "tree-truncation-note",
-    "folder-overview-panel-error",
-    "tm-status",
-    "diff-notice",
-    "metabrowser-transclusion-notice",
-)
+
+def _discover_use_site_classes() -> tuple[str, ...]:
+    """Auto-discover sibling CSS classes paired with the `.notice` primitive in source."""
+    found: set[str] = set()
+    sources = [
+        *sorted(STATIC_DIR.glob("*.js")),
+        *sorted(STATIC_DIR.glob("*.html")),
+        *sorted(PLUGINS_DIR.rglob("*.js")),
+        *sorted(PLUGINS_DIR.rglob("*.mjs")),
+        *sorted(PLUGINS_DIR.rglob("*.html")),
+    ]
+    for path in sources:
+        if "vendor" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for match in CLASS_ASSIGN_RE.finditer(text):
+            raw = match.group("classes") or match.group("notice_classes") or ""
+            # Strip template interpolations so `${...}` fragments never become class names.
+            cleaned = re.sub(r"\$\{[^}]*\}", " ", raw)
+            tokens = cleaned.split()
+            if "notice" in tokens:
+                for token in tokens:
+                    if token != "notice" and re.fullmatch(r"[a-z][a-z0-9-]*", token):
+                        found.add(token)
+        for match in CLASSLIST_ADD_RE.finditer(text):
+            tokens = QUOTED_TOKEN_RE.findall(match.group("args"))
+            if "notice" in tokens:
+                for token in tokens:
+                    if token != "notice":
+                        found.add(token)
+    return tuple(sorted(found))
+
+
+# Discovered directly from `.js`, `.mjs`, and `.html` sources so new `.notice` use sites
+# are guarded automatically without maintaining a hand-edited list.
+USE_SITE_CLASSES = _discover_use_site_classes()
 
 # The notice's visual identity. A use site that sets one of these has forked
 # the primitive, which is exactly the drift this guards.
@@ -155,12 +181,22 @@ def test_severity_is_carried_by_the_border() -> None:
         assert f"var({token})" in body
 
 
+def _selector_targets_use_site(selector: str, cls: str) -> bool:
+    """True when a selector branch targets `.cls` without excluding `.notice`."""
+    for branch in selector.split(","):
+        if re.search(rf"\.{re.escape(cls)}(?![a-zA-Z0-9_-])", branch):
+            if f".{cls}:not(.notice)" in branch:
+                continue
+            return True
+    return False
+
+
 def test_no_use_site_restyles_the_primitive() -> None:
     """Use sites lay out and position; they do not repaint."""
     offenders: list[str] = []
     for css_path in (CORE_CSS, *PLUGIN_CSS):
         for selector, body in _rules(css_path.read_text()):
-            if not any(cls in selector for cls in USE_SITE_CLASSES):
+            if not any(_selector_targets_use_site(selector, cls) for cls in USE_SITE_CLASSES):
                 continue
             for prop in sorted(_declared_properties(body) & set(OWNED_PROPERTIES)):
                 offenders.append(f"{css_path.name}: `{selector}` sets {prop}")
@@ -198,9 +234,29 @@ def test_every_notice_the_sdk_emits_carries_the_primitive() -> None:
     assert src.count('<div class="notice"') == 1, "the notice box is built in exactly one place"
 
 
+def test_auto_discovery_finds_core_and_nested_notice_sites() -> None:
+    """Self-discovery must stay live and include core and nested plugin notices."""
+    assert USE_SITE_CLASSES, "expected at least one discovered .notice use site"
+    discovered = set(USE_SITE_CLASSES)
+    for expected in (
+        "github-pull-notice",
+        "diff-notice",
+        "sqlite-error",
+        "repo-pulse-notice",
+        "folder-contributors-notice",
+    ):
+        assert expected in discovered, f"auto-discovery missed `.notice` class {expected!r}"
+    assert any(path.name != "styles.css" for path in PLUGIN_CSS), (
+        "expected recursive glob to cover non-styles.css plugin stylesheets"
+    )
+    plugin_css_names = {path.name for path in PLUGIN_CSS}
+    for expected_css in ("contributors.css", "pulse.css", "agent-log.css"):
+        assert expected_css in plugin_css_names, f"PLUGIN_CSS missed {expected_css}"
+
+
 def test_plugin_views_carry_the_primitive_and_declare_a_severity() -> None:
     """A plugin drawing a notice uses the shell's box and names its severity."""
-    for source_js in sorted(PLUGINS_DIR.glob("*/*.js")):
+    for source_js in sorted(PLUGINS_DIR.rglob("*.js")):
         source = source_js.read_text()
         for cls in USE_SITE_CLASSES:
             if f'class="{cls}' in source or f' {cls}"' in source:
@@ -211,7 +267,9 @@ def test_plugin_views_carry_the_primitive_and_declare_a_severity() -> None:
                     or 'class: "notice ' in source
                     or '"notice ' in source
                 ), f"{where} draws a notice without .notice"
-                assert "data-severity" in source, f"{where} draws a notice without a severity"
+                assert "data-severity" in source or "dataset.severity" in source, (
+                    f"{where} draws a notice without a severity"
+                )
         if "partial-notice" in source and "partialNoticeHtml" not in source:
             raise AssertionError(
                 f"{source_js.relative_to(REPO_ROOT)} names the notice class without "

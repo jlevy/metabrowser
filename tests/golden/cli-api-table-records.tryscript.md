@@ -32,9 +32,10 @@ checkout to the next and the transcripts elide it.
 ## Test: a record list opens in Table
 
 ```console
-$ metab listroot --show people.json
+$ metab show people.json -C listroot
 show: people.json
 route: /view/people.json
+object: file people.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -42,9 +43,10 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 ```
 
 ```console
-$ metab listroot --show cities.yaml
+$ metab show cities.yaml -C listroot
 show: cities.yaml
 route: /view/cities.yaml
+object: file cities.yaml
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -54,9 +56,10 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 ## Test: a mapping also opens in Table
 
 ```console
-$ metab listroot --show package.json
+$ metab show package.json -C listroot
 show: package.json
 route: /view/package.json
+object: file package.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -66,9 +69,10 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 ## Test: Table is offered before the document is parsed
 
 ```console
-$ metab listroot --show mixed.json
+$ metab show mixed.json -C listroot
 show: mixed.json
 route: /view/mixed.json
+object: file mixed.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -76,9 +80,10 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 ```
 
 ```console
-$ metab listroot --show broken.json
+$ metab show broken.json -C listroot
 show: broken.json
 route: /view/broken.json
+object: file broken.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -86,7 +91,7 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 ```
 
 ```console
-$ metab listroot --api '/api/plugin/table/tables?path=people.json'
+$ metab api '/api/plugin/table/tables?path=people.json' -C listroot
 api: /api/plugin/table/tables?path=people.json
 status: 200
 {
@@ -115,7 +120,7 @@ values, `json`, which have no order to sort by; and `active`, which two records 
 a boolean.
 
 ```console
-$ metab listroot --api '/api/plugin/table/schema?path=people.json'
+$ metab api '/api/plugin/table/schema?path=people.json' -C listroot
 api: /api/plugin/table/schema?path=people.json
 status: 200
 {
@@ -255,7 +260,7 @@ is `{json}`, the value itself, and an integer past what a browser number holds k
 digits.
 
 ```console
-$ metab listroot --api '/api/plugin/table/rows?path=people.json'
+$ metab api '/api/plugin/table/rows?path=people.json' -C listroot
 api: /api/plugin/table/rows?path=people.json
 status: 200
 {
@@ -343,7 +348,7 @@ status: 200
 ## Test: a field of several types sorts numbers before text
 
 ```console
-$ metab listroot --api '/api/plugin/table/rows?path=people.json&sort=age&order=desc&cols=name&cols=age'
+$ metab api '/api/plugin/table/rows?path=people.json&sort=age&order=desc&cols=name&cols=age' -C listroot
 api: /api/plugin/table/rows?path=people.json&sort=age&order=desc&cols=name&cols=age
 status: 200
 {
@@ -406,7 +411,7 @@ status: 200
 ## Test: a filter on a field of several types compares a number as a number
 
 ```console
-$ metab listroot --api '/api/plugin/table/rows?path=people.json&f.age=gt:40&cols=name&cols=age'
+$ metab api '/api/plugin/table/rows?path=people.json&f.age=gt:40&cols=name&cols=age' -C listroot
 api: /api/plugin/table/rows?path=people.json&f.age=gt:40&cols=name&cols=age
 status: 200
 {
@@ -462,7 +467,7 @@ status: 200
 ## Test: a search reads the text fields and says which
 
 ```console
-$ metab listroot --api '/api/plugin/table/rows?path=people.json&q=b&cols=name'
+$ metab api '/api/plugin/table/rows?path=people.json&q=b&cols=name' -C listroot
 api: /api/plugin/table/rows?path=people.json&q=b&cols=name
 status: 200
 {
@@ -502,7 +507,7 @@ status: 200
 ## Test: a record carries each nested value whole, and a card a few fields
 
 ```console
-$ metab listroot --api '/api/plugin/table/record?path=people.json&key=@1'
+$ metab api '/api/plugin/table/record?path=people.json&key=@1' -C listroot
 api: /api/plugin/table/record?path=people.json&key=@1
 status: 200
 {
@@ -535,7 +540,7 @@ status: 200
 ```
 
 ```console
-$ metab listroot --api '/api/plugin/table/card?path=people.json&key=@2'
+$ metab api '/api/plugin/table/card?path=people.json&key=@2' -C listroot
 api: /api/plugin/table/card?path=people.json&key=@2
 status: 200
 {
@@ -560,7 +565,7 @@ status: 200
 ## Test: a YAML list, whose dates the parse reads as dates
 
 ```console
-$ metab listroot --api '/api/plugin/table/rows?path=cities.yaml&sort=pop&order=desc'
+$ metab api '/api/plugin/table/rows?path=cities.yaml&sort=pop&order=desc' -C listroot
 api: /api/plugin/table/rows?path=cities.yaml&sort=pop&order=desc
 status: 200
 {
@@ -610,7 +615,7 @@ status: 200
 ## Test: a document that is not a list of records is refused, saying why
 
 ```console
-$ metab listroot --api '/api/plugin/table/schema?path=package.json'
+$ metab api '/api/plugin/table/schema?path=package.json' -C listroot
 api: /api/plugin/table/schema?path=package.json
 status: 422
 {
@@ -624,7 +629,7 @@ Error: /api/plugin/table/schema?path=package.json returned HTTP 422
 ```
 
 ```console
-$ metab listroot --api '/api/plugin/table/rows?path=mixed.json'
+$ metab api '/api/plugin/table/rows?path=mixed.json' -C listroot
 api: /api/plugin/table/rows?path=mixed.json
 status: 422
 {
@@ -638,7 +643,7 @@ Error: /api/plugin/table/rows?path=mixed.json returned HTTP 422
 ```
 
 ```console
-$ metab listroot --api '/api/plugin/table/schema?path=broken.json'
+$ metab api '/api/plugin/table/schema?path=broken.json' -C listroot
 api: /api/plugin/table/schema?path=broken.json
 status: 422
 {

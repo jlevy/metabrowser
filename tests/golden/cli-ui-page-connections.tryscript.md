@@ -73,7 +73,10 @@ $ node tests/dom/page-connections-session.js
         "step": "stream 1 opens and sends its snapshot",
         "did": [
           "timer 1: set for 10000 ms",
+          "timer 2: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 2: cancelled",
+          "timer 3: set for 35000 ms",
           "tree: snapshot of 1 entries applied"
         ],
         "after": {
@@ -81,7 +84,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -90,6 +94,7 @@ $ node tests/dom/page-connections-session.js
         "step": "pagehide, kept for Back",
         "did": [
           "timer 1: cancelled",
+          "timer 3: cancelled",
           "stream 1: closed"
         ],
         "after": {
@@ -132,8 +137,11 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "stream 2 opens and sends its snapshot",
         "did": [
-          "timer 2: set for 10000 ms",
+          "timer 4: set for 10000 ms",
+          "timer 5: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 5: cancelled",
+          "timer 6: set for 35000 ms",
           "event: metabrowser:inventory-change snapshot anything may have changed"
         ],
         "after": {
@@ -141,7 +149,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -149,6 +158,8 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "a file changes",
         "did": [
+          "timer 6: cancelled",
+          "timer 7: set for 35000 ms",
           "tree: 1 change applied"
         ],
         "after": {
@@ -156,7 +167,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -169,7 +181,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -177,7 +190,8 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "pagehide, kept for Back again",
         "did": [
-          "timer 2: cancelled",
+          "timer 4: cancelled",
+          "timer 7: cancelled",
           "stream 2: closed"
         ],
         "after": {
@@ -202,8 +216,11 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "stream 3 sends the original snapshot after a change was undone",
         "did": [
-          "timer 3: set for 10000 ms",
+          "timer 8: set for 10000 ms",
+          "timer 9: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 9: cancelled",
+          "timer 10: set for 35000 ms",
           "tree: snapshot of 1 entries applied"
         ],
         "after": {
@@ -211,7 +228,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -226,6 +244,7 @@ $ node tests/dom/page-connections-session.js
         "did": [
           "stream 1: opened /api/events?scope=root-depth-2",
           "timer 1: set for 10000 ms",
+          "timer 2: set for 35000 ms",
           "request: GET /api/catalog"
         ],
         "after": {
@@ -233,7 +252,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -242,8 +262,9 @@ $ node tests/dom/page-connections-session.js
         "step": "stream 1 fails five times",
         "did": [
           "timer 1: cancelled",
+          "timer 2: cancelled",
           "stream 1: closed",
-          "timer 2: set for 2000 ms"
+          "timer 3: set for 2000 ms"
         ],
         "after": {
           "streams": [],
@@ -256,7 +277,7 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "pagehide, kept for Back",
         "did": [
-          "timer 2: cancelled"
+          "timer 3: cancelled"
         ],
         "after": {
           "streams": [],
@@ -287,6 +308,7 @@ $ node tests/dom/page-connections-session.js
         "did": [
           "stream 1: opened /api/events?scope=root-depth-2",
           "timer 1: set for 10000 ms",
+          "timer 2: set for 35000 ms",
           "request: GET /api/catalog"
         ],
         "after": {
@@ -294,7 +316,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -310,7 +333,8 @@ $ node tests/dom/page-connections-session.js
             "/api/stream?path=run.jsonl&cursor=120"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -324,7 +348,8 @@ $ node tests/dom/page-connections-session.js
             "/api/stream?path=run.jsonl&cursor=120"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -333,6 +358,7 @@ $ node tests/dom/page-connections-session.js
         "step": "pagehide, kept for Back",
         "did": [
           "timer 1: cancelled",
+          "timer 2: cancelled",
           "stream 1: closed",
           "stream 2: closed"
         ],
@@ -424,6 +450,7 @@ $ node tests/dom/page-connections-session.js
         "did": [
           "stream 1: opened /api/events?scope=root-depth-2",
           "timer 1: set for 10000 ms",
+          "timer 2: set for 35000 ms",
           "request: GET /api/catalog"
         ],
         "after": {
@@ -431,7 +458,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -446,7 +474,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -462,7 +491,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -568,7 +598,10 @@ $ node tests/dom/page-connections-session.js
         "did": [
           "stream 1: opened /api/events?scope=root-depth-2",
           "timer 1: set for 10000 ms",
+          "timer 2: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 2: cancelled",
+          "timer 3: set for 35000 ms",
           "tree: snapshot of 1 entries applied"
         ],
         "after": {
@@ -576,7 +609,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -593,7 +627,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -610,14 +645,19 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "the file changes: file.changed on stream 1 tells the table once",
         "did": [
-          "table: people.csv is now g2"
+          "timer 3: cancelled",
+          "timer 4: set for 35000 ms",
+          "table: people.csv is now g2",
+          "timer 4: cancelled",
+          "timer 5: set for 35000 ms"
         ],
         "after": {
           "streams": [
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -636,8 +676,9 @@ $ node tests/dom/page-connections-session.js
         "did": [
           "request: GET /api/catalog",
           "timer 1: cancelled",
+          "timer 5: cancelled",
           "stream 1: closed",
-          "timer 2: set for 2000 ms"
+          "timer 6: set for 2000 ms"
         ],
         "after": {
           "streams": [],
@@ -679,10 +720,13 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "stream 2 sends the same tree for c2: the watch registers again with g2, and hears g3",
         "did": [
-          "timer 2: fired",
+          "timer 6: fired",
           "stream 2: opened /api/events?scope=root-depth-2",
-          "timer 3: set for 10000 ms",
+          "timer 7: set for 10000 ms",
+          "timer 8: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 8: cancelled",
+          "timer 9: set for 35000 ms",
           "tree: snapshot of 1 entries applied",
           "request: POST /api/events/watch {\"connection\":\"c2\",\"path\":\"people.csv\",\"generation\":\"g2\"}",
           "server: c2 watches [people.csv]",
@@ -693,7 +737,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -710,13 +755,15 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "the server restarts: it holds no connection",
         "did": [
-          "timer 3: cancelled"
+          "timer 7: cancelled"
         ],
         "after": {
           "streams": [
             "/api/events?scope=root-depth-2"
           ],
-          "timers": [],
+          "timers": [
+            "35000 ms"
+          ],
           "parked": 0,
           "watches": [
             {
@@ -739,7 +786,9 @@ $ node tests/dom/page-connections-session.js
           "streams": [
             "/api/events?scope=root-depth-2"
           ],
-          "timers": [],
+          "timers": [
+            "35000 ms"
+          ],
           "parked": 0,
           "watches": [
             {
@@ -762,12 +811,16 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "the reconnected stream 3 sends c3: both watches register on it",
         "did": [
+          "timer 9: cancelled",
           "stream 2: closed",
-          "timer 4: set for 4000 ms",
-          "timer 4: fired",
+          "timer 10: set for 4000 ms",
+          "timer 10: fired",
           "stream 3: opened /api/events?scope=root-depth-2",
-          "timer 5: set for 10000 ms",
+          "timer 11: set for 10000 ms",
+          "timer 12: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 12: cancelled",
+          "timer 13: set for 35000 ms",
           "event: metabrowser:inventory-change snapshot anything may have changed",
           "request: POST /api/events/watch {\"connection\":\"c3\",\"path\":\"people.csv\",\"generation\":\"g3\"}",
           "server: c3 watches [people.csv]",
@@ -780,7 +833,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -804,7 +858,8 @@ $ node tests/dom/page-connections-session.js
       {
         "step": "pagehide, kept for Back",
         "did": [
-          "timer 5: cancelled",
+          "timer 11: cancelled",
+          "timer 13: cancelled",
           "stream 3: closed"
         ],
         "after": {
@@ -833,8 +888,11 @@ $ node tests/dom/page-connections-session.js
         "step": "pageshow, restored: stream 4 sends c4, and the watches move to it",
         "did": [
           "stream 4: opened /api/events?scope=root-depth-2",
-          "timer 6: set for 10000 ms",
+          "timer 14: set for 10000 ms",
+          "timer 15: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 15: cancelled",
+          "timer 16: set for 35000 ms",
           "event: metabrowser:inventory-change snapshot anything may have changed",
           "request: POST /api/events/watch {\"connection\":\"c4\",\"path\":\"people.csv\",\"generation\":\"g3\"}",
           "server: c4 watches [people.csv]",
@@ -846,7 +904,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -878,7 +937,8 @@ $ node tests/dom/page-connections-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [

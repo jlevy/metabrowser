@@ -74,20 +74,20 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "checkout's own, as they were before this feature. origin/trunk is where the "
         "reader's last fetch left it, at M5.",
         (
-            (("checkout", "--api", "/api/source/refs?kind=remote"), 0),
-            (("checkout", "--api", "/api/source/refs?kind=tag"), 0),
+            (("api", "/api/source/refs?kind=remote", "-C", "checkout"), 0),
+            (("api", "/api/source/refs?kind=tag", "-C", "checkout"), 0),
         ),
     ),
     (
         "With no store, --ref origin/trunk opens the checkout's own remote-tracking branch, "
         "at M5, and says on standard error that it read the checkout.",
-        ((("checkout", "--ref", "origin/trunk", "--api", "/api/source/status"), 0),),
+        ((("api", "/api/source/status", "-C", "checkout", "--ref", "origin/trunk"), 0),),
     ),
     (
         "A refresh asked of a folder makes the store: it borrows the checkout's objects and "
         "fetches what the checkout lacks. The answer is 202 and names the store's state; the "
         "status after it is the folder's, whose working tree is still served.",
-        ((("checkout", "--api", "/api/source/refresh", "--data", "refresh.json"), 0),),
+        ((("api", "/api/source/refresh", "-C", "checkout", "--data", "refresh.json"), 0),),
     ),
     (
         "With the store, the list of remote-tracking branches has the origin's branches as "
@@ -97,14 +97,14 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "checkout where the reader's own ref is when that is another commit, M5 on "
         "origin/trunk, and nulls on origin/feature, which the checkout has no ref for. "
         "origin says when the store was last fetched.",
-        ((("checkout", "--api", "/api/source/refs?kind=remote"), 0),),
+        ((("api", "/api/source/refs?kind=remote", "-C", "checkout"), 0),),
     ),
     (
         "Tags are the origin's from the store, v2, and the tag only the checkout has. The "
         "checkout's own branches are still read from the checkout: trunk at M5, checked out.",
         (
-            (("checkout", "--api", "/api/source/refs?kind=tag"), 0),
-            (("checkout", "--api", "/api/source/refs"), 0),
+            (("api", "/api/source/refs?kind=tag", "-C", "checkout"), 0),
+            (("api", "/api/source/refs", "-C", "checkout"), 0),
         ),
     ),
     (
@@ -112,7 +112,7 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "It is a folder's page still, named and placed as the folder is, and its freshness "
         "is the store's: refreshable, following its branch, and probed while a page is "
         "visible, as a mirror's pin is. read_from says the store was read.",
-        ((("checkout", "--api", "/api/source/pin", "--data", "pin-origin-trunk.json"), 0),),
+        ((("api", "/api/source/pin", "-C", "checkout", "--data", "pin-origin-trunk.json"), 0),),
     ),
     (
         "The checkout's own branch is read from the checkout, at M5, and nothing fetches "
@@ -120,8 +120,8 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "probe_every_s and the server answers by reading the checkout, and what is "
         "refreshable is the store of the origin. A tag the origin has is the store's.",
         (
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-local-trunk.json"), 0),
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-origin-tag.json"), 0),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-local-trunk.json"), 0),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-origin-tag.json"), 0),
         ),
     ),
     (
@@ -130,22 +130,22 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "answer says which in read_from. --ref origin/trunk now opens the origin's trunk, "
         "at M6, and says it read the store.",
         (
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-short-origin.json"), 0),
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-short-local.json"), 0),
-            (("checkout", "--ref", "origin/trunk", "--api", "/api/source/status"), 0),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-short-origin.json"), 0),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-short-local.json"), 0),
+            (("api", "/api/source/status", "-C", "checkout", "--ref", "origin/trunk"), 0),
         ),
     ),
     (
         "A visible page's own ask on the working tree fetches the store only when it is "
         "older than the freshness window. It was just fetched, so nothing is due.",
-        ((("checkout", "--api", "/api/source/refresh", "--data", "page-ask.json"), 0),),
+        ((("api", "/api/source/refresh", "-C", "checkout", "--data", "page-ask.json"), 0),),
     ),
     (
         "A checkout whose origin is on this machine keeps no store: origin is null, the "
         "lists are the checkout's own, and a refresh is refused as a folder's always was.",
         (
-            (("local", "--api", "/api/source/refs?kind=remote"), 0),
-            (("local", "--api", "/api/source/refresh", "--data", "refresh.json"), 1),
+            (("api", "/api/source/refs?kind=remote", "-C", "local"), 0),
+            (("api", "/api/source/refresh", "-C", "local", "--data", "refresh.json"), 1),
         ),
     ),
 )

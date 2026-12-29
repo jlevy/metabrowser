@@ -32,7 +32,7 @@ private struct Machine {
                 if spec.executable == "/bin/zsh" {
                     return CommandResult(status: loginOutput == nil ? 256 : 0, output: loginOutput ?? [])
                 }
-                if predatingFlag.contains(spec.executable), spec.arguments.contains("--exit-on-eof") {
+                if predatingFlag.contains(spec.executable), spec.arguments.contains("--color") {
                     return CommandResult(status: 2 << 8, output: clickUsageError)
                 }
                 guard let version = versions[spec.executable] else {
@@ -51,7 +51,7 @@ private struct Machine {
 nonisolated private let clickUsageError = [
     "Usage: metab [OPTIONS] [ROOT]", "Try 'metab --help' for help.",
     "╭─ Error ──────────────────────────────────────────────────────────────────────╮",
-    "│ No such option: --exit-on-eof                                                │",
+    "│ No such option: --color                                                │",
     "╰──────────────────────────────────────────────────────────────────────────────╯",
 ]
 
@@ -100,7 +100,7 @@ private func loginShellOutput(path: String) -> [String] {
             executable: "/Volumes/Home/.local/bin/metab", version: MetabRequirement.minimum, source: .localBin))
         #expect(report.setup?.tools == ToolPaths(git: "/opt/homebrew/bin/git", gh: "/opt/homebrew/bin/gh"))
         #expect(!report.consultedLoginShell)
-        #expect(calls.all == ["/Volumes/Home/.local/bin/metab --exit-on-eof --present --recent --version"])
+        #expect(calls.all == ["/Volumes/Home/.local/bin/metab --color never --version"])
     }
 
     @Test func brokenAndOlderCandidatesAreRecordedAndSkipped() async {
@@ -112,7 +112,7 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(report.setup?.runtime.executable == "/opt/homebrew/bin/metab")
         // ~/.local/bin is also uv's default tool directory, so it is tried once.
         #expect(report.tried.map(\.result) == [
-            .rejected("--exit-on-eof --present --recent --version printed: Traceback (most recent call last):"),
+            .rejected("--color never --version printed: Traceback (most recent call last):"),
             .tooOld(version: "0.12.0"), .valid(version: MetabRequirement.minimum),
         ])
     }
@@ -128,7 +128,7 @@ private func loginShellOutput(path: String) -> [String] {
         // One validation of a broken install: its probe fails other than on the flag, so
         // nothing more runs.
         #expect(calls.all.filter { $0.hasSuffix("--version") } == [
-            "/Volumes/Home/.local/bin/metab --exit-on-eof --present --recent --version",
+            "/Volumes/Home/.local/bin/metab --color never --version",
         ])
     }
 
@@ -327,7 +327,7 @@ private func loginShellOutput(path: String) -> [String] {
         let calls = Recorder<String>()
         let report = await RuntimeDiscovery.discover(machine.discovery(calls: calls))
         #expect(report.setup?.runtime.executable == "/opt/homebrew/bin/metab")
-        #expect(calls.all.filter { $0.hasSuffix("--version") } == ["/opt/homebrew/bin/metab --exit-on-eof --present --recent --version"])
+        #expect(calls.all.filter { $0.hasSuffix("--version") } == ["/opt/homebrew/bin/metab --color never --version"])
         #expect(report.tried.first?.result == .untrusted(
             "/Volumes/Home/.local/bin has an access control list that could not be read (Permission denied)"))
     }
@@ -379,7 +379,7 @@ private func loginShellOutput(path: String) -> [String] {
         let chosen = await RuntimeDiscovery.discover(machine.discovery(calls: calls))
         #expect(chosen.setup?.runtime.source == .chosen)
         #expect(calls.all.filter { $0.hasPrefix("/opt/homebrew/bin/metab ") }
-            == ["/opt/homebrew/bin/metab --exit-on-eof --present --recent --version"])
+            == ["/opt/homebrew/bin/metab --color never --version"])
     }
 
     @Test func aFileTheUserChoseIsValidatedAsChosen() async {
@@ -449,7 +449,7 @@ private func loginShellOutput(path: String) -> [String] {
     /// `printed`.
     private static func predatingTheFlag(_ printed: [String]) -> @Sendable ([String]) -> CommandResult {
         { arguments in
-            arguments.contains("--exit-on-eof")
+            arguments.contains("--color")
                 ? CommandResult(status: 2 << 8, output: clickUsageError) : CommandResult(status: 0, output: printed)
         }
     }
@@ -459,7 +459,7 @@ private func loginShellOutput(path: String) -> [String] {
     private func probeEnding(_ status: Int32, _ output: [String]) -> @Sendable ([String]) -> CommandResult {
         let printed = current
         return { arguments in
-            arguments.contains("--exit-on-eof")
+            arguments.contains("--color")
                 ? CommandResult(status: status, output: output) : CommandResult(status: 0, output: [printed])
         }
     }
@@ -469,7 +469,7 @@ private func loginShellOutput(path: String) -> [String] {
         let printed = current
         let result = await validate(ran: ran) { _ in CommandResult(status: 0, output: [printed]) }
         #expect(result == .valid(version: "\(MetabRequirement.minimum).dev218"))
-        #expect(ran.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"]])
+        #expect(ran.all.map(\.arguments) == [["--color", "never", "--version"]])
         #expect(ran.all.map(\.environment) == [ChildEnvironment.build(inherited: inherited, toolDirectories: [])])
     }
 
@@ -479,29 +479,28 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(CLIServeLaunch.exitOnEOF == "--exit-on-eof")
     }
 
-    /// A build with `--exit-on-eof` and without `--present`, which a GitHub link needs, is
-    /// too old at setup rather than at its first link (review A6 on #539).
-    @Test func aBuildWithoutPresentIsTooOld() async {
+    /// A pre-redesign build that rejects `--color` is too old at setup rather than failing
+    /// on subcommand invocations later.
+    @Test func aBuildWithoutColorIsTooOld() async {
         let ran = Recorder<LaunchSpec>()
-        let usage = clickUsageError.map { $0.replacingOccurrences(of: "--exit-on-eof", with: "--present     ") }
         let printed = beforeTheFlag
         let result = await validate(ran: ran) { arguments in
-            arguments.contains("--present")
-                ? CommandResult(status: 2 << 8, output: usage) : CommandResult(status: 0, output: [printed])
+            arguments.contains("--color")
+                ? CommandResult(status: 2 << 8, output: clickUsageError) : CommandResult(status: 0, output: [printed])
         }
         #expect(result == .tooOld(version: "0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
-        #expect(ran.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"], ["--version"]])
-        #expect(MetabRequirement.requiredFlags == ["--exit-on-eof", PresentDryRun.flag, RecentTargets.listFlag])
+        #expect(ran.all.map(\.arguments) == [["--color", "never", "--version"], ["--version"]])
+        #expect(MetabRequirement.requiredFlags == [RuntimeDiscovery.colorFlag])
     }
 
-    /// A probe can reject a required mode even when the candidate reports the minimum version.
-    @Test func aDevelopmentBuildFromBeforeTheRecentModeIsTooOld() async {
+    /// A probe can reject a required flag even when the candidate reports the minimum version.
+    @Test func aDevelopmentBuildFromBeforeTheRedesignIsTooOld() async {
         let ran = Recorder<[String]>()
         let version = "\(MetabRequirement.minimum).dev1"
         let run: CommandRunner.Run = { spec, _ in
             ran.append(spec.arguments)
-            if spec.arguments.contains(RecentTargets.listFlag) {
-                return CommandResult(status: 2 << 8, output: ["Usage: metab [OPTIONS] [ROOT]", "│ No such option: --recent │"])
+            if spec.arguments.contains(RuntimeDiscovery.colorFlag) {
+                return CommandResult(status: 2 << 8, output: ["Usage: metab [OPTIONS] [ROOT]", "│ No such option: --color │"])
             }
             return CommandResult(status: 0, output: ["metab \(version)"])
         }
@@ -510,15 +509,15 @@ private func loginShellOutput(path: String) -> [String] {
             isExecutable: { _ in true }, canonicalPath: { $0 }, run: run, refusal: { _ in nil })
         #expect(await RuntimeDiscovery.validate("/Volumes/Home/.local/bin/metab", env) == .tooOld(version: version))
         #expect(ran.all == [RuntimeDiscovery.probeArguments, ["--version"]])
-        #expect(RuntimeDiscovery.probeArguments == ["--exit-on-eof", "--present", "--recent", "--version"])
-        #expect(MetabRequirement.flagShortfall(version) == "built before --recent")
+        #expect(RuntimeDiscovery.probeArguments == ["--color", "never", "--version"])
+        #expect(MetabRequirement.flagShortfall(version) == "built before --color")
     }
 
     @Test func aDevelopmentBuildFromBeforeTheFlagIsTooOld() async {
         let ran = Recorder<LaunchSpec>()
         let result = await validate(ran: ran, Self.predatingTheFlag([beforeTheFlag]))
         #expect(result == .tooOld(version: "0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)"))
-        #expect(ran.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"], ["--version"]])
+        #expect(ran.all.map(\.arguments) == [["--color", "never", "--version"], ["--version"]])
         // Both runs get the minimal environment a server gets.
         let minimal = ChildEnvironment.build(inherited: inherited, toolDirectories: [])
         #expect(ran.all.map(\.environment) == [minimal, minimal])
@@ -543,7 +542,7 @@ private func loginShellOutput(path: String) -> [String] {
     /// `status` is a raw wait status: a 2 there is SIGINT, not exit status 2.
     @Test func onlyExitTwoNamingTheFlagIsARejectionOfIt() {
         #expect(RuntimeDiscovery.rejectsServeFlag(CommandResult(status: 2 << 8, output: clickUsageError)))
-        #expect(RuntimeDiscovery.rejectsServeFlag(CommandResult(status: 2 << 8, output: ["Error: --exit-on-eof"])))
+        #expect(RuntimeDiscovery.rejectsServeFlag(CommandResult(status: 2 << 8, output: ["Error: --color"])))
         #expect(!RuntimeDiscovery.rejectsServeFlag(CommandResult(status: 2, output: clickUsageError)))
         #expect(!RuntimeDiscovery.rejectsServeFlag(CommandResult(status: 1 << 8, output: clickUsageError)))
         #expect(!RuntimeDiscovery.rejectsServeFlag(
@@ -560,8 +559,8 @@ private func loginShellOutput(path: String) -> [String] {
             "Traceback (most recent call last):", "ImportError: cannot import name 'serve' from 'metabrowser.cli'",
         ]))
         #expect(result == .rejected(
-            "--exit-on-eof --present --recent --version printed: ImportError: cannot import name 'serve' from 'metabrowser.cli'"))
-        #expect(ran.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"]])
+            "--color never --version printed: ImportError: cannot import name 'serve' from 'metabrowser.cli'"))
+        #expect(ran.all.map(\.arguments) == [["--color", "never", "--version"]])
     }
 
     /// D2: exit status 2 for another usage error, the flag named by another status, and a
@@ -569,13 +568,13 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func otherProbeFailuresAreRejectedWithoutASecondRun() async {
         let cases: [(Int32, [String], String)] = [
             (2 << 8, ["Usage: metab [OPTIONS] [ROOT]", "Error: Got unexpected extra argument (x)"],
-             "--exit-on-eof --present --recent --version printed: Error: Got unexpected extra argument (x)"),
-            (1 << 8, ["RuntimeError: --exit-on-eof needs a pipe"],
-             "--exit-on-eof --present --recent --version printed: RuntimeError: --exit-on-eof needs a pipe"),
+             "--color never --version printed: Error: Got unexpected extra argument (x)"),
+            (1 << 8, ["RuntimeError: --color needs a pipe"],
+             "--color never --version printed: RuntimeError: --color needs a pipe"),
             (SIGSEGV, ["Fatal Python error: Segmentation fault"],
-             "--exit-on-eof --present --recent --version printed: Fatal Python error: Segmentation fault"),
-            (SIGINT, clickUsageError, "--exit-on-eof --present --recent --version printed: \(clickUsageError.last ?? "")"),
-            (SIGKILL, [], "--exit-on-eof --present --recent --version printed: nothing"),
+             "--color never --version printed: Fatal Python error: Segmentation fault"),
+            (SIGINT, clickUsageError, "--color never --version printed: \(clickUsageError.last ?? "")"),
+            (SIGKILL, [], "--color never --version printed: nothing"),
         ]
         for (status, output, reason) in cases {
             let ran = Recorder<LaunchSpec>()
@@ -588,7 +587,7 @@ private func loginShellOutput(path: String) -> [String] {
     /// its own output, as before the probe.
     @Test func whenTheSecondRunFailsTheRejectionNamesIt() async {
         let broken = await validate(ran: Recorder()) { arguments in
-            arguments.contains("--exit-on-eof")
+            arguments.contains("--color")
                 ? CommandResult(status: 2 << 8, output: clickUsageError)
                 : CommandResult(status: 1 << 8, output: ["Traceback (most recent call last):", "ImportError: plain"])
         }
@@ -599,7 +598,7 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(silent == .rejected("--version printed: nothing"))
         let plainTimesOut = Recorder<LaunchSpec>()
         let stalled = await validate(ran: plainTimesOut) { arguments in
-            arguments.contains("--exit-on-eof")
+            arguments.contains("--color")
                 ? CommandResult(status: 2 << 8, output: clickUsageError)
                 : CommandResult(status: nil, output: [], timedOut: true)
         }
@@ -612,7 +611,7 @@ private func loginShellOutput(path: String) -> [String] {
         let timedOut = Recorder<LaunchSpec>()
         #expect(await validate(ran: timedOut) { _ in CommandResult(status: nil, output: [], timedOut: true) }
             == .rejected("--version did not finish within \(RuntimeDiscovery.versionTimeout)"))
-        #expect(timedOut.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"]])
+        #expect(timedOut.all.map(\.arguments) == [["--color", "never", "--version"]])
         let unstarted = Recorder<LaunchSpec>()
         #expect(await validate(ran: unstarted) { _ in CommandResult(status: nil, output: [], launchError: "EACCES") }
             == .rejected("could not run: EACCES"))
@@ -629,7 +628,7 @@ private func loginShellOutput(path: String) -> [String] {
             ran: refusedLater, refusal: { _ in refusedLater.count > 0 ? shared : nil },
             Self.predatingTheFlag([beforeTheFlag]))
         #expect(untrusted == .untrusted(shared))
-        #expect(refusedLater.all.map(\.arguments) == [["--exit-on-eof", "--present", "--recent", "--version"]])
+        #expect(refusedLater.all.map(\.arguments) == [["--color", "never", "--version"]])
 
         let removedLater = Recorder<LaunchSpec>()
         let missing = await validate(
@@ -693,8 +692,8 @@ private func loginShellOutput(path: String) -> [String] {
             .valid(version: "\(MetabRequirement.minimum).dev218"),
         ])
         #expect(calls.all == [
-            local + " --exit-on-eof --present --recent --version", local + " --version",
-            "/opt/homebrew/bin/metab --exit-on-eof --present --recent --version",
+            local + " --color never --version", local + " --version",
+            "/opt/homebrew/bin/metab --color never --version",
         ])
         // With only the old checkout, the first-run screen explains the current minimum.
         machine.executables.remove("/opt/homebrew/bin/metab")
@@ -738,7 +737,7 @@ private func loginShellOutput(path: String) -> [String] {
             .joined(separator: " ")
         let (old, oldRuns) = try await validateScript("""
             for argument in "$@"; do
-              if [ "$argument" = --exit-on-eof ]; then printf '%s\\n' \(usage) >&2; exit 2; fi
+              if [ "$argument" = --color ]; then printf '%s\\n' \(usage) >&2; exit 2; fi
             done
             echo "\(beforeTheFlag)"
 
@@ -751,12 +750,12 @@ private func loginShellOutput(path: String) -> [String] {
 
         let (killed, killedRuns) = try await validateScript("""
             for argument in "$@"; do
-              if [ "$argument" = --exit-on-eof ]; then printf '%s\\n' \(usage) >&2; kill -KILL $$; fi
+              if [ "$argument" = --color ]; then printf '%s\\n' \(usage) >&2; kill -KILL $$; fi
             done
             echo "\(beforeTheFlag)"
 
             """)
-        #expect(killed == .rejected("--exit-on-eof --present --recent --version printed: \(clickUsageError.last ?? "")"))
+        #expect(killed == .rejected("--color never --version printed: \(clickUsageError.last ?? "")"))
         #expect(killedRuns.first?.status.map(ExitStatus.init(waitStatus:)) == .signaled(SIGKILL))
         #expect(killedRuns.count == 1)
     }

@@ -480,7 +480,14 @@
    * @returns {MetabrowserOperationalStatus | null} */
   function originOperation(store, requesting, error) {
     if (requesting || (error === null && store.refreshing)) {
-      return { state: "working", text: "Fetching origin refs…", busy: true, action: null };
+      return {
+        state: "working",
+        text: "Fetching origin refs…",
+        busy: true,
+        retrying: false,
+        action: null,
+        details: null,
+      };
     }
     const outcome = store.last_outcome?.outcome;
     const successful =
@@ -503,7 +510,9 @@
       state: paused ? "paused" : "failed",
       text,
       busy: false,
-      action: { label: "Retry", disabled: false },
+      retrying: false,
+      action: { kind: "activate", label: "Retry", disabled: false },
+      details: { at: store.last_outcome?.at ?? null },
     };
   }
 
@@ -1299,9 +1308,57 @@
       }
     }
 
+    /** @param {string | null} ref */
+    async function openQualified(ref) {
+      const href = deps.qualifiedHref;
+      if (!href) {
+        return;
+      }
+      const commits = deps.tab?.() === COMMITS_TAB;
+      const view = deps.currentView();
+      const root = href(ref, null);
+      const next = commits ? root : href(ref, view);
+      if (next === null || root === null) {
+        state.error = "This source cannot be opened from here.";
+        render();
+        return;
+      }
+      if (next === view) {
+        close();
+        return;
+      }
+      if (next === root || commits) {
+        deps.navigate(next, commits ? COMMITS_LANDING : undefined);
+        return;
+      }
+      state.switching = true;
+      state.error = null;
+      render();
+      try {
+        const response = await deps.request(
+          "HEAD",
+          `/api/file?${new URLSearchParams({ tree_view: next })}`,
+        );
+        if (!disposed) {
+          deps.navigate(response.status === 404 ? root : next);
+        }
+      } catch {
+        state.error = "Could not check the file in this source.";
+      } finally {
+        state.switching = false;
+        if (!disposed) {
+          render();
+        }
+      }
+    }
+
     /** @param {Record<string, string | boolean>} body What the pin route is asked for. */
     async function switchTo(body) {
       if (disposed || state.switching) {
+        return;
+      }
+      if (deps.qualifiedHref) {
+        await openQualified(typeof body.ref === "string" ? body.ref : null);
         return;
       }
       state.switching = true;
@@ -1589,6 +1646,34 @@
   }
 
   /**
+   * One-line mode heading shown at the top of the open chooser panel.
+   *
+   * @param {HTMLElement} element
+   * @param {MetabrowserSourceRefSelectorModel} model
+   * @returns {string}
+   */
+  function sourceModeLabel(element, model) {
+    const mode = element.dataset.sourceMode;
+    if (mode === "cloud-mirror") {
+      return "Cloud mirror mode";
+    }
+    if (mode === "local-mirror") {
+      return "Local mirror mode";
+    }
+    if (mode === "working-tree") {
+      return "Local mode";
+    }
+    if (mode === "checkout-revision") {
+      return "Local mode · read-only revision";
+    }
+    return model.viewLabel !== null
+      ? "Local mode"
+      : window.METABROWSER_SOURCE_CHECKOUT
+        ? "Local mode · read-only revision"
+        : "Cloud mirror mode";
+  }
+
+  /**
    * Paint one model. Browser only.
    *
    * The skeleton is built once so the filter box keeps its focus and caret while the
@@ -1605,6 +1690,7 @@
     parts.staleText.textContent = model.stale ?? "";
     parts.stale.hidden = model.stale === null;
     const refKey = JSON.stringify([
+      parts.root.dataset.sourceMode ?? "",
       model.viewLabel,
       model.viewTip,
       model.refText,
@@ -1614,10 +1700,7 @@
       window.MetabrowserTooltip?.hide(parts.root);
       parts.label.dataset.refKey = refKey;
       parts.label.replaceChildren();
-      parts.currentSource.textContent = model.viewLabel ?? "Pinned revision";
-      if (model.refText !== "") {
-        parts.currentSource.append(" · ");
-      }
+      parts.currentSource.textContent = sourceModeLabel(parts.root, model);
       // A checkout's row on its files on disk says so before the branch they are on:
       // "Working tree", a muted dot, then the branch or commit. Any other row is the ref.
       if (model.viewLabel !== null && model.refText === "") {
@@ -1638,34 +1721,20 @@
             menu: false,
           }),
         );
-        const actions = window.metabrowser.refChip(model.selectedRef.name, {
-          label: model.selectedRef.label,
-          kind: model.selectedRef.kind,
-          ref: model.selectedRef.ref,
-          current: true,
-        });
-        // Opening ref actions closes this chooser; Escape returns to its visible button.
-        actions.dataset.returnFocus = parts.toggle.id;
-        parts.currentSource.append(actions);
       } else if (model.pullNumber !== null) {
-        for (const target of [parts.label, parts.currentSource]) {
-          const number = document.createElement("span");
-          number.className = "source-ref-selector-pull-number";
-          number.textContent = model.pullNumber;
-          target.append(model.refText.slice(0, -model.pullNumber.length), number);
-        }
+        const number = document.createElement("span");
+        number.className = "source-ref-selector-pull-number";
+        number.textContent = model.pullNumber;
+        parts.label.append(model.refText.slice(0, -model.pullNumber.length), number);
       } else if (model.commitId !== null) {
         // A commit's ID is set in the commit-ID face wherever it appears
         // (docs/project/architecture/arch-interface-git-history.md, "Short Commit IDs").
-        for (const target of [parts.label, parts.currentSource]) {
-          const id = document.createElement("span");
-          id.className = "git-commit-sha";
-          id.textContent = model.commitId;
-          target.append(model.refText.slice(0, -model.commitId.length), id);
-        }
+        const id = document.createElement("span");
+        id.className = "git-commit-sha";
+        id.textContent = model.commitId;
+        parts.label.append(model.refText.slice(0, -model.commitId.length), id);
       } else if (model.viewLabel === null) {
         parts.label.textContent = model.button;
-        parts.currentSource.append(model.button);
       }
       if (parts.root.dataset.sourceMode) {
         // The rich source tip owns this label and the chip within it.
@@ -1683,6 +1752,7 @@
     if (!model.open) {
       return;
     }
+    syncPanelMaxHeight(parts);
     // The chip group's markup, kept up to date in place so focus stays on the chosen one.
     for (const [kind, tab] of Object.entries(parts.tabs)) {
       tab.setAttribute("aria-checked", String(kind === model.kind));
@@ -2032,6 +2102,20 @@
     if (item.dataset.pulls !== pullKey(row)) {
       drawPulls(item, row);
     }
+  }
+
+  /** @param {MetabrowserSourceRefSelectorParts} parts */
+  function syncPanelMaxHeight(parts) {
+    if (
+      parts.panel.hidden ||
+      typeof window === "undefined" ||
+      typeof parts.panel.getBoundingClientRect !== "function"
+    ) {
+      return;
+    }
+    const rect = parts.panel.getBoundingClientRect();
+    const available = Math.max(160, Math.floor(window.innerHeight - rect.top - 12));
+    parts.panel.style.setProperty("--source-ref-panel-max-height", `${available}px`);
   }
 
   /**
@@ -2588,6 +2672,9 @@
               cache: "no-store",
               body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
             });
+            if (method === "HEAD") {
+              return { status: response.status, etag: null, body: null };
+            }
             let parsed = null;
             try {
               parsed = await response.json();
@@ -2596,13 +2683,20 @@
             }
             return { status: response.status, etag: null, body: parsed };
           };
-          return (method === "POST" && route === REFRESH_ROUTE) ||
-            route.startsWith(`${REFS_ROUTE}?`)
-            ? window.MetabrowserRequestErrors.withRequestDeadline(send, {
+          const deadline = window.MetabrowserRequestErrors?.withRequestDeadline;
+          const canDeadline =
+            typeof deadline === "function" &&
+            typeof AbortSignal === "function" &&
+            typeof AbortSignal.timeout === "function" &&
+            typeof AbortSignal.any === "function";
+          const timeoutMs =
+            Number(window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS) || 10_000;
+          return ((method === "POST" && (route === REFRESH_ROUTE || route === PIN_ROUTE)) ||
+            route.startsWith(`${REFS_ROUTE}?`)) &&
+            canDeadline
+            ? deadline(send, {
                 owner: signal,
-                timeoutMs: /** @type {number} */ (
-                  window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS
-                ),
+                timeoutMs,
               })
             : send(signal);
         },
@@ -2630,6 +2724,14 @@
           window.location.reload();
         },
         currentView: () => window.location.pathname,
+        qualifiedHref: window.MetabrowserSourceRoutes
+          ? (ref, view) =>
+              window.MetabrowserSourceRoutes?.refHref(
+                ref,
+                checkout,
+                window.MetabrowserSourceRoutes.encodedPath(view),
+              ) ?? null
+          : undefined,
         // The main tab in front, as the tab bar marks it (static/main-tabs.js).
         tab: () =>
           document.querySelector(".nav-tab-bar .tab-btn.active")?.getAttribute("data-tab") ?? null,
@@ -2718,11 +2820,6 @@
         parts.filter.focus();
       }
     };
-    const closeActionMenu = () => {
-      /** @type {HTMLButtonElement | null} */ (
-        parts.currentSource.querySelector('button[aria-expanded="true"]')
-      )?.click();
-    };
     // The list closes as every menu does (docs/design-system.md, "Every Menu Closes
     // Alike"), and opening it, by its button or its key, closes any other.
     // A press on the navigation's Refresh is not a press away from the list: Refresh reads
@@ -2776,6 +2873,16 @@
       /** @type {HTMLButtonElement[]} */ ([...parts.list.querySelectorAll("button")]);
     // A scroll draws the rows it brings near; a scroll event comes at most once a frame.
     parts.list.addEventListener("scroll", () => drawWindow(parts), { signal, passive: true });
+    window.addEventListener(
+      "resize",
+      () => {
+        if (!parts.panel.hidden) {
+          syncPanelMaxHeight(parts);
+          drawWindow(parts);
+        }
+      },
+      { signal },
+    );
     // While the list is open, Tab stays inside it, wrapping at either end, as in a dialog.
     // A key held with Command or Control is the browser's, as is one held with Option
     // other than Tab, which Safari moves focus with, so the trap keeps Option-Tab.
@@ -2795,7 +2902,6 @@
         }
         /** @type {HTMLElement[]} */
         const stops = [
-          ...parts.currentSource.querySelectorAll("button"),
           // One stop: the group's arrow keys move within it.
           ...Object.values(parts.tabs).filter((tab) => tab.tabIndex === 0),
           // The working tree's tab has its one entry, and every other its filter and rows.
@@ -2866,7 +2972,6 @@
         return opened;
       },
       close() {
-        closeActionMenu();
         mounted.close();
         dismissal.closed();
       },
@@ -2890,7 +2995,6 @@
       },
       dispose() {
         window.MetabrowserTooltip?.hide(parts.root);
-        closeActionMenu();
         parts.disposed = true;
         dismissal.dispose();
         listening.abort();

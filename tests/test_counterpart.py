@@ -9,6 +9,8 @@ View on GitHub button's browserless session (``tests/dom/counterpart-session.js`
 
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 from pathlib import Path
 from typing import get_args
@@ -20,11 +22,16 @@ from metabrowser import server
 from metabrowser.builtin_plugins.github.pull_file_anchor import path_digest
 from metabrowser.builtin_plugins.github.urls import (
     GithubUrlReducer,
+    activity_url,
+    contributors_url,
     file_anchor,
+    issues_url,
     pulls_url,
+    pulse_url,
     repository_url,
     stack_url,
 )
+from metabrowser.cache.acquire import acquire_source
 from metabrowser.cache.providers import counterpart_host_for
 from metabrowser.cache.urls import (
     FileAnchor,
@@ -34,7 +41,10 @@ from metabrowser.cache.urls import (
 )
 from metabrowser.counterpart import MAX_PAGE_CHARS, PAGES, REASONS, CounterpartReason
 from metabrowser.repository_context import RepositoryContext
+from tests.github_pull_fixture import install_fake_gh
 from tests.golden_harness import run_session
+from tests.required_tools import needs_git
+from tests.source_checkout_fixture import admit_installed_git, build_checkout, git
 
 DESIGN_SYSTEM = Path(__file__).resolve().parents[1] / "docs" / "design-system.md"
 CANONICAL = "https://github.com/octo/demo"
@@ -111,8 +121,9 @@ def test_a_request_without_a_page_is_refused(tmp_path: Path, query: dict[str, st
     [
         "/settings",
         "/view",
+        "/tree/branch/topic/%2E%2E/README.md",
         "/pull/0",
-        "/pull/7/commits",
+        "/pull/7/commits/nope",
         # A stack's files are its header's Diff summary: it has no Files tab.
         "/stack/7/files",
         "/commit/6df6ba6",
@@ -136,6 +147,104 @@ def test_the_route_is_a_get(tmp_path: Path) -> None:
     answer = TestClient(server.app).post("/api/counterpart?page=/view/", json={})
 
     assert answer.status_code == 405
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="the checkout fixture uses a POSIX Git environment")
+def test_tree_counterpart_uses_its_address_and_qualified_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admit_installed_git(monkeypatch)
+    checkout = build_checkout(tmp_path.resolve())
+    git(checkout, "remote", "set-url", "origin", CANONICAL + ".git")
+    feature = git(checkout, "rev-parse", "feature")
+    topic = git(checkout, "rev-parse", "topic")
+
+    server._set_root_dir(checkout)
+    browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    branch = "/tree/branch/feature/"
+    exact = f"/tree/rev/{feature}/"
+    with TestClient(server.app) as client:
+        pin = client.post("/api/source/pin", json={"oid": topic})
+        assert pin.status_code == 200, pin.text
+
+        for page, source, expected in (
+            (branch + "FEATURE.md", branch, "blob/feature/FEATURE.md"),
+            (exact + "FEATURE.md", exact, f"blob/{feature}/FEATURE.md"),
+            (exact, exact, f"tree/{feature}"),
+            ("/tree/worktree/README.md", "/tree/worktree/", "blob/topic/README.md"),
+        ):
+            answer = client.get(
+                "/api/counterpart", params={"page": page, "_mb_source": source}, headers=browser
+            )
+            assert answer.status_code == 200, answer.text
+            assert answer.json()["counterpart"]["url"] == f"{CANONICAL}/{expected}"
+
+        git(checkout, "update-ref", "refs/heads/feature", topic)
+        page = branch + "FEATURE.md"
+        current = client.get("/api/counterpart", params={"page": page})
+        assert current.json()["reason"] == "missing"
+        snapshot = client.get(
+            "/api/counterpart",
+            params={"page": page, "_mb_source": branch, "_mb_revision": feature},
+            headers=browser,
+        )
+        assert snapshot.json()["counterpart"]["url"] == f"{CANONICAL}/blob/feature/FEATURE.md"
+        independent = client.get("/api/counterpart", params={"page": exact + "FEATURE.md"})
+        assert independent.json()["counterpart"]["url"] == f"{CANONICAL}/blob/{feature}/FEATURE.md"
+        assert client.get("/api/source/status").json()["pin"] == topic
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="the checkout fixture uses a POSIX Git environment")
+@pytest.mark.usefixtures("keeps_origin_store")
+def test_tree_counterpart_uses_the_checkout_origin_store_when_serving_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admit_installed_git(monkeypatch)
+    checkout = build_checkout(tmp_path.resolve())
+    git(checkout, "remote", "set-url", "origin", CANONICAL + ".git")
+    git(checkout, "update-ref", "-d", "refs/remotes/origin/feature")
+    source = classify_root_argument(CANONICAL, reducers=(GithubUrlReducer(),))
+    assert isinstance(source, GitSource)
+    home = tmp_path / "home"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    fake_gh = install_fake_gh(tmp_path, {"auth": {"stdout": '{"hosts": {}}'}, "api": {}})
+    for name, value in fake_gh.items():
+        monkeypatch.setenv(name, value)
+    bare_path = checkout.parent / "origin.git"
+    # Create a tag-only commit in origin.git that is not on any refs/remotes/origin/* branch.
+    orphan = git(
+        bare_path,
+        "commit-tree",
+        git(bare_path, "rev-parse", "refs/heads/feature^{tree}"),
+        "-m",
+        "origin tag-only commit",
+    )
+    git(bare_path, "update-ref", "refs/tags/origin-only", orphan)
+    bare = bare_path.as_uri()
+    monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", lambda _source: bare)
+    asyncio.run(acquire_source(source, home=home))
+
+    server._set_root_dir(checkout)
+    with TestClient(server.app) as client:
+        tags = client.get("/api/source/refs", params={"kind": "tag"})
+        assert tags.json()["origin"]["state"] == "ready", tags.text
+        page = "/tree/remote/origin%2Ffeature/FEATURE.md"
+        answer = client.get("/api/counterpart", params={"page": page})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["counterpart"]["url"] == f"{CANONICAL}/blob/feature/FEATURE.md"
+        commit_answer = client.get(
+            "/api/counterpart",
+            params={
+                "page": f"/commit/{orphan}",
+                "_mb_source": f"/tree/rev/{orphan}/",
+                "_mb_revision": orphan,
+            },
+        )
+        assert commit_answer.status_code == 200, commit_answer.text
+        assert commit_answer.json()["counterpart"]["url"] == f"{CANONICAL}/commit/{orphan}"
 
 
 # ── The URLs, which the GitHub plugin builds ────────────────────────
@@ -206,6 +315,132 @@ def test_a_stack_is_its_own_page_beside_the_repository() -> None:
     assert stack_url("https://example.com/octo/demo", 70) is None
 
 
+def test_the_contributors_graph_is_under_graphs_contributors() -> None:
+    assert contributors_url(repository_url("octo", "demo")) == f"{CANONICAL}/graphs/contributors"
+    assert contributors_url("https://example.com/octo/demo") is None
+
+
+def test_the_pulse_and_activity_pages_map_to_pulse_and_activity() -> None:
+    assert pulse_url(repository_url("octo", "demo")) == f"{CANONICAL}/pulse"
+    assert pulse_url("https://example.com/octo/demo") is None
+    assert activity_url(repository_url("octo", "demo")) == f"{CANONICAL}/activity"
+    assert activity_url("https://example.com/octo/demo") is None
+
+
+def test_contributors_view_counterpart_maps_only_at_github_repo_root(tmp_path: Path) -> None:
+    """``view=contributors`` maps ``/view/`` at a GitHub repo root to ``/graphs/contributors``,
+    leaving subfolders, served subfolder prefixes, and non-GitHub repos untouched."""
+    import os
+    import subprocess
+
+    def _git(cwd: Path, *args: str) -> None:
+        env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "Alice",
+            "GIT_AUTHOR_EMAIL": "alice@example.com",
+            "GIT_COMMITTER_NAME": "Alice",
+            "GIT_COMMITTER_EMAIL": "alice@example.com",
+            "GIT_AUTHOR_DATE": "2026-08-01T12:00:00Z",
+            "GIT_COMMITTER_DATE": "2026-08-01T12:00:00Z",
+        }
+        subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, env=env)
+
+    # GitHub checkout with an origin-matching commit and a tracked subfolder.
+    gh_repo = tmp_path / "gh-repo"
+    (gh_repo / "src").mkdir(parents=True)
+    (gh_repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (gh_repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _git(gh_repo, "init", "-q", "--initial-branch=trunk", ".")
+    _git(gh_repo, "remote", "add", "origin", "https://github.com/octo/demo.git")
+    _git(gh_repo, "add", "-A")
+    _git(gh_repo, "commit", "-q", "-m", "initial")
+    head_sha = subprocess.run(
+        ["git", "-C", str(gh_repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    _git(gh_repo, "update-ref", "refs/remotes/origin/trunk", head_sha)
+    _git(gh_repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+
+    server._set_root_dir(gh_repo)
+    client = TestClient(server.app)
+
+    root_contrib = client.get("/api/counterpart", params={"page": "/view/", "view": "contributors"})
+    assert root_contrib.status_code == 200
+    assert root_contrib.json() == {
+        "page": "/view/",
+        "counterpart": {
+            "provider": "github",
+            "label": "View on GitHub",
+            "url": f"{CANONICAL}/graphs/contributors",
+        },
+        "reason": None,
+    }
+
+    root_default = client.get("/api/counterpart", params={"page": "/view/"})
+    assert root_default.status_code == 200
+    assert root_default.json()["counterpart"]["url"] == CANONICAL
+
+    root_pulse = client.get("/api/counterpart", params={"page": "/view/", "view": "pulse"})
+    assert root_pulse.status_code == 200
+    assert root_pulse.json() == {
+        "page": "/view/",
+        "counterpart": {
+            "provider": "github",
+            "label": "View on GitHub",
+            "url": f"{CANONICAL}/pulse",
+        },
+        "reason": None,
+    }
+
+    sub_pulse = client.get("/api/counterpart", params={"page": "/view/src/", "view": "pulse"})
+    assert sub_pulse.status_code == 200
+    assert sub_pulse.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
+    root_activity = client.get("/api/counterpart", params={"page": "/view/", "view": "activity"})
+    assert root_activity.status_code == 200
+    assert root_activity.json() == {
+        "page": "/view/",
+        "counterpart": {
+            "provider": "github",
+            "label": "View on GitHub",
+            "url": f"{CANONICAL}/activity",
+        },
+        "reason": None,
+    }
+
+    sub_activity = client.get("/api/counterpart", params={"page": "/view/src/", "view": "activity"})
+    assert sub_activity.status_code == 200
+    assert sub_activity.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
+    sub_contrib = client.get(
+        "/api/counterpart", params={"page": "/view/src/", "view": "contributors"}
+    )
+    assert sub_contrib.status_code == 200
+    assert sub_contrib.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
+    # Served subfolder inside a GitHub checkout has non-empty served_prefix -> never graphs/contributors.
+    server._set_root_dir(gh_repo / "src")
+    served_sub = client.get("/api/counterpart", params={"page": "/view/", "view": "contributors"})
+    assert served_sub.status_code == 200
+    assert served_sub.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
+    # Local-only Git repo (non-GitHub) -> no_repository.
+    local_repo = tmp_path / "local-repo"
+    local_repo.mkdir()
+    (local_repo / "README.md").write_text("# Local\n", encoding="utf-8")
+    _git(local_repo, "init", "-q", "--initial-branch=main", ".")
+    _git(local_repo, "add", "-A")
+    _git(local_repo, "commit", "-q", "-m", "local init")
+    server._set_root_dir(local_repo)
+    local_ans = client.get("/api/counterpart", params={"page": "/view/", "view": "contributors"})
+    assert local_ans.status_code == 200
+    assert local_ans.json() == {"page": "/view/", "counterpart": None, "reason": "no_repository"}
+
+
 def _context(host: str, owner: str = "octo", name: str = "demo") -> RepositoryContext:
     return RepositoryContext(
         branch="main",
@@ -231,8 +466,11 @@ def test_the_route_reaches_github_through_its_provider() -> None:
     assert (host.provider, host.label, clone_url) == ("github", "View on GitHub", CANONICAL)
     assert host.pulls_url(clone_url) == f"{CANONICAL}/pulls"
     assert host.stack_url(clone_url, 70) == f"{CANONICAL}/stack/70"
+    assert host.contributors_url(clone_url) == f"{CANONICAL}/graphs/contributors"
+    assert host.pulse_url(clone_url) == f"{CANONICAL}/pulse"
+    assert host.activity_url(clone_url) == f"{CANONICAL}/activity"
     assert host.file_anchor(b"README.md") == FileAnchor(README_DIGEST)
-    selection = RepositorySelection(kind="tree", ref_and_path=(COMMIT.encode(), b"docs"))
+    selection = RepositorySelection(kind="folder", ref_and_path=(COMMIT.encode(), b"docs"))
     assert host.web_url(clone_url, selection) == f"{CANONICAL}/tree/{COMMIT}/docs"
     assert counterpart_host_for(_context("gitlab.com")) is None
 
@@ -245,9 +483,9 @@ def test_the_root_disclosure_reuses_the_shared_link_menu_rows() -> None:
     assert "window.metabrowser.externalLinkMenuItems(" in initializer
 
 
-def test_the_button_is_one_menu_button_and_the_corner_follows_the_page() -> None:
+def test_the_button_is_one_menu_button_and_the_slot_follows_the_page() -> None:
     """``tests/dom/counterpart-session.js`` over the production SDK: the app's hooks, the
-    menu's keyboard and pointer, Copy Link and its status line, and what a corner asks the
+    menu's keyboard and pointer, Copy Link and its status line, and what a slot asks the
     server and keeps."""
 
     told = run_session("counterpart-session.js")
@@ -318,21 +556,40 @@ def test_the_button_is_one_menu_button_and_the_corner_follows_the_page() -> None
     assert (closes["focus into a frame"], closes["focus to nothing"]) == ("closed", "open")
     mount = {step["step"]: step for step in told["mount"]}
     assert mount["the same page again"]["asked"] == []
-    assert mount["a page with none"]["corner"] == "empty"
-    assert mount["the first answer lands late"]["corner"].endswith("/pull/7/files")
-    assert mount["an answer whose address is a script"]["corner"] == "empty"
+    assert mount["a page with none"]["slot"] == "empty"
+    assert mount["the first answer lands late"]["slot"].endswith("/pull/7/files")
+    assert mount["an answer whose address is a script"]["slot"] == "empty"
     assert mount["another provider's answer"]["hook"] == "data-view-on-gitlab"
     assert mount["a page with a space and a hash"]["asked"] == [
         "/api/counterpart?page=%2Fview%2Fa%20b%23c.md"
     ]
     # A page answered before comes with its header (review A4 on #595), and is asked again.
-    redrawn = mount["a new corner for a page answered before"]
-    assert redrawn["drawnBeforeTheAnswer"] == redrawn["corner"] and redrawn["sameButton"]
+    redrawn = mount["a new slot for a page answered before"]
+    assert redrawn["drawnBeforeTheAnswer"] == redrawn["slot"] and redrawn["sameButton"]
     assert len(redrawn["asked"]) == 1
     changed = mount["a page whose answer changed since"]
-    assert changed["drawnBeforeTheAnswer"] != changed["corner"]
+    assert changed["drawnBeforeTheAnswer"] != changed["slot"]
     # A page asked for as it starts loading is asked once, and its answer, once in hand,
     # comes with the header.
     came = mount["a page whose answer came before its header"]
-    assert came["drawnBeforeTheAnswer"] == came["corner"] and len(came["asked"]) == 1
+    assert came["drawnBeforeTheAnswer"] == came["slot"] and len(came["asked"]) == 1
     assert len(mount["a page whose answer is in flight when its header is drawn"]["asked"]) == 1
+
+
+def test_issues_list_counterpart_maps_to_github_issues() -> None:
+    assert issues_url(CANONICAL) == f"{CANONICAL}/issues"
+    assert issues_url("https://example.com/octo/demo") is None
+    host = counterpart_host_for(
+        RepositoryContext(
+            host="github.com",
+            owner="octo",
+            name="demo",
+            revision=COMMIT,
+            branch="main",
+            branch_on_origin=True,
+            served_prefix="",
+        )
+    )
+    assert host is not None
+    provider, clone_url = host
+    assert provider.issues_url(clone_url) == f"{CANONICAL}/issues"

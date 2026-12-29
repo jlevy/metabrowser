@@ -40,10 +40,12 @@ signed-in account and ``reader`` is always ``gh:<login>``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import re
+import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -71,11 +73,18 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     cache_unwritable,
     get_response,
     login_of,
+    newer_cache,
     read_list,
     readable_items,
+    refresh_outcome_for_error,
     response_json,
     unconditional_304,
+    unknown_cache,
     utc_stamp,
+)
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    NewerCatalogError,
+    UnknownCatalogError,
 )
 from metabrowser.builtin_plugins.github.pull_freshness import described, mergeability_pending
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
@@ -92,6 +101,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     MAX_TITLE_BYTES,
     PULL_RECORD_PROJECTION,
     PULL_RECORD_SCHEMA,
+    ActorSummary,
     Comparison,
     IssueComment,
     PullLabel,
@@ -106,10 +116,18 @@ from metabrowser.builtin_plugins.github.pull_record import (
     Review,
     ReviewComment,
     Truncation,
+    actor_is_bot,
+    collect_participants,
     cut_text,
     fit_record,
+    github_https_url,
     label_color,
     label_description,
+    normalize_actor_list,
+    normalize_association,
+    normalize_milestone,
+    normalize_reactions,
+    normalize_team_list,
     pull_observation_key,
     read_pull_record,
     read_pull_refresh,
@@ -130,12 +148,14 @@ from metabrowser.cache.pull_refs import (
     BaseUncertainError,
     PullEndpoints,
     PullRefError,
+    SlotFactory,
     comparison_endpoints,
     deepen_until_certain,
     fetch_pull_head,
     has_commit,
     pull_head_ref,
 )
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.git.process import GitError, UnsupportedGitVersionError
 from metabrowser.home import PrivateStorageError
 
@@ -161,13 +181,32 @@ _SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 # Existing full-record refreshes keep conditional REST and their original two checks.
 _CORE_FIELDS: Final = """
       number url title body state isDraft merged createdAt updatedAt closedAt mergedAt
+      authorAssociation locked activeLockReason
       author { __typename login avatar_url:avatarUrl(size:40) }
       mergedBy { __typename login avatar_url:avatarUrl(size:40) }
+      assignees(first:20) { nodes { __typename login avatar_url:avatarUrl(size:40) } }
+      reviewRequests(first:20) {
+        nodes {
+          requestedReviewer {
+            __typename
+            ... on User { login avatar_url:avatarUrl(size:40) }
+            ... on Bot { login avatar_url:avatarUrl(size:40) }
+            ... on Mannequin { login avatar_url:avatarUrl(size:40) }
+            ... on Team { name slug }
+          }
+        }
+      }
+      milestone {
+        number title state dueOn
+        openIssues:issues(states:OPEN) { totalCount }
+        closedIssues:issues(states:CLOSED) { totalCount }
+      }
       baseRefName baseRefOid baseRepository { nameWithOwner }
       headRefName headRefOid headRepository { nameWithOwner }
       mergeCommit { oid } potentialMergeCommit { oid }
       commits(first:1) { totalCount }
-      labels(first:100) { nodes { name color description } }"""
+      labels(first:100) { nodes { name color description } }
+      reactionGroups { content reactors { totalCount } }"""
 _CORE_QUERY: Final = (
     """query PullCore($owner:String!,$name:String!,$number:Int!) {
   viewer { login }
@@ -203,11 +242,9 @@ def _required_short(value: object) -> str:
 
 
 def _url(value: object) -> str | None:
-    """An https link, or ``None``: an ``http://`` or over-long link is left out."""
+    """A validated GitHub https link, or ``None``."""
 
-    if isinstance(value, str) and value.startswith("https://") and len(value) <= _MAX_URL_CHARS:
-        return value
-    return None
+    return github_https_url(value)
 
 
 def _int(value: object) -> int | None:
@@ -271,6 +308,7 @@ def _pull(value: object, number: int) -> PullRequest:
     labels = item.get("labels")
     listed: list[object] = labels[:MAX_LABELS] if isinstance(labels, list) else []  # pyright: ignore[reportUnknownVariableType]
     read = [_label(label) for label in listed]
+    user = item.get("user")
     return PullRequest(
         number=number,
         title=title,
@@ -284,8 +322,17 @@ def _pull(value: object, number: int) -> PullRequest:
         commits=_count(item.get("commits")),
         merge_commit_sha=_sha(item.get("merge_commit_sha")),
         labels=tuple(label for label in read if label is not None),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
+        assignees=normalize_actor_list(item.get("assignees")),
+        requested_reviewers=normalize_actor_list(item.get("requested_reviewers")),
+        requested_teams=normalize_team_list(item.get("requested_teams")),
+        milestone=normalize_milestone(item.get("milestone")),
+        locked=item.get("locked") is True,
+        active_lock_reason=_short(item.get("active_lock_reason")),
+        reactions=normalize_reactions(item.get("reactions")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
         merged_at=item.get("merged_at"),
@@ -299,12 +346,17 @@ def _pull(value: object, number: int) -> PullRequest:
 def _issue_comment(value: object) -> IssueComment:
     item = as_dict(value)
     body, cut = _text(item.get("body"))
+    user = item.get("user")
     return IssueComment(
         id=_required_int(item.get("id")),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
         body=body,
         body_truncated=cut,
+        reactions=normalize_reactions(item.get("reactions")),
+        html_url=_url(item.get("html_url")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
     )
@@ -313,13 +365,17 @@ def _issue_comment(value: object) -> IssueComment:
 def _review(value: object) -> Review:
     item = as_dict(value)
     body, cut = _text(item.get("body"))
+    user = item.get("user")
     return Review(
         id=_required_int(item.get("id")),
         state=_required_short(item.get("state")),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
         body=body,
         body_truncated=cut,
+        html_url=_url(item.get("html_url")),
         submitted_at=item.get("submitted_at"),
         commit_id=_sha(item.get("commit_id")),
     )
@@ -336,6 +392,7 @@ def _review_comment(value: object) -> ReviewComment:
     if not isinstance(path, str) or len(path) > _MAX_PATH_CHARS:
         raise UnreadableItemError
     side = item.get("side")
+    user = item.get("user")
     return ReviewComment(
         id=_required_int(item.get("id")),
         review_id=_int(item.get("pull_request_review_id")),
@@ -350,10 +407,14 @@ def _review_comment(value: object) -> ReviewComment:
         original_commit_id=item["original_commit_id"],
         diff_hunk=diff_hunk,
         diff_hunk_truncated=hunk_cut,
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
         body=body,
         body_truncated=cut,
+        reactions=normalize_reactions(item.get("reactions")),
+        html_url=_url(item.get("html_url")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
     )
@@ -476,6 +537,57 @@ def _graph_pull(value: object, number: int) -> PullRequest:
             else {"full_name": as_dict(repository)["nameWithOwner"]},
         }
 
+    _GRAPHQL_LOCK_REASONS: dict[str, str] = {
+        "OFF_TOPIC": "off-topic",
+        "TOO_HEATED": "too heated",
+        "RESOLVED": "resolved",
+        "SPAM": "spam",
+    }
+
+    raw_assignees = item.get("assignees")
+    assignee_nodes = (
+        raw_assignees.get("nodes") if isinstance(raw_assignees, dict) else raw_assignees
+    )
+    assignees = (
+        [_rest_actor(node) for node in assignee_nodes] if isinstance(assignee_nodes, list) else []
+    )
+
+    requested_reviewers: list[object] = []
+    requested_teams: list[object] = []
+    raw_requests = item.get("reviewRequests")
+    request_nodes = raw_requests.get("nodes") if isinstance(raw_requests, dict) else raw_requests
+    if isinstance(request_nodes, list):
+        for entry in request_nodes:
+            if not isinstance(entry, dict):
+                continue
+            reviewer = entry.get("requestedReviewer")
+            if not isinstance(reviewer, dict):
+                continue
+            if reviewer.get("__typename") == "Team" or (
+                "slug" in reviewer and "login" not in reviewer
+            ):
+                requested_teams.append(reviewer)
+            else:
+                requested_reviewers.append(_rest_actor(reviewer))
+
+    milestone: dict[str, object] | None = None
+    raw_milestone = item.get("milestone")
+    if isinstance(raw_milestone, dict):
+        milestone = dict(raw_milestone)
+        open_issues = raw_milestone.get("openIssues")
+        if isinstance(open_issues, dict) and type(open_issues.get("totalCount")) is int:
+            milestone["open_issues"] = open_issues["totalCount"]
+        closed_issues = raw_milestone.get("closedIssues")
+        if isinstance(closed_issues, dict) and type(closed_issues.get("totalCount")) is int:
+            milestone["closed_issues"] = closed_issues["totalCount"]
+
+    raw_lock_reason = item.get("activeLockReason")
+    active_lock_reason = (
+        _GRAPHQL_LOCK_REASONS.get(raw_lock_reason, raw_lock_reason.lower())
+        if isinstance(raw_lock_reason, str)
+        else None
+    )
+
     merged_commit = item["mergeCommit"] if item["merged"] is True else item["potentialMergeCommit"]
     return _pull(
         {
@@ -489,7 +601,15 @@ def _graph_pull(value: object, number: int) -> PullRequest:
             "commits": as_dict(item["commits"])["totalCount"],
             "merge_commit_sha": None if merged_commit is None else as_dict(merged_commit)["oid"],
             "labels": as_dict(item["labels"])["nodes"],
+            "reactions": item.get("reactionGroups"),
             "user": _rest_actor(item["author"]),
+            "author_association": item.get("authorAssociation"),
+            "assignees": assignees,
+            "requested_reviewers": requested_reviewers,
+            "requested_teams": requested_teams,
+            "milestone": milestone,
+            "locked": item.get("locked") is True,
+            "active_lock_reason": active_lock_reason,
             "created_at": item["createdAt"],
             "updated_at": item["updatedAt"],
             "closed_at": item["closedAt"],
@@ -516,7 +636,9 @@ async def _read_graph_core(
             _CORE_QUERY, {"owner": owner, "name": repo, "number": number}, now=utc_now()
         )
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
     try:
         viewer = login_of(as_dict(data["viewer"]))
         if viewer is None:
@@ -659,6 +781,28 @@ async def _read_api(
         etags.update(part)
 
     parts = (comments, reviews, review_comments)
+    participants = collect_participants(
+        (
+            ActorSummary(
+                login=pull.author,
+                avatar_url=pull.author_avatar_url,
+                is_bot=pull.author_is_bot,
+            )
+            if pull.author
+            else None,
+            *pull.assignees,
+            *(
+                ActorSummary(
+                    login=item.author,
+                    avatar_url=item.author_avatar_url,
+                    is_bot=item.author_is_bot,
+                )
+                for item in (*comments.items, *reviews.items, *review_comments.items)
+                if item.author
+            ),
+        )
+    )
+    pull = pull.model_copy(update={"participants": participants})
     return PullRecord(
         schema_version=PULL_RECORD_SCHEMA,
         projection_version=PULL_RECORD_PROJECTION,
@@ -753,7 +897,23 @@ async def _write(
         )
     except RecordTooLargeError as exc:
         raise PullDataError("record_too_large", str(exc)) from exc
-    except (PrivateStorageError, OSError) as exc:
+    except NewerCatalogError as exc:
+        owner, repo = _owner_and_repo(published)
+        raise newer_cache(
+            f"the record of pull request #{record.number}",
+            str(exc),
+            source=f"https://github.com/{owner}/{repo}",
+            checkout=isinstance(published, ListedRepository) and published.checkout,
+        ) from exc
+    except UnknownCatalogError as exc:
+        owner, repo = _owner_and_repo(published)
+        raise unknown_cache(
+            f"the record of pull request #{record.number}",
+            str(exc),
+            source=f"https://github.com/{owner}/{repo}",
+            checkout=isinstance(published, ListedRepository) and published.checkout,
+        ) from exc
+    except (PrivateStorageError, OSError, sqlite3.Error) as exc:
         log.debug("could not write pull request %s: %s", record.number, exc)
         owner, repo = _owner_and_repo(published)
         raise cache_unwritable(
@@ -776,6 +936,7 @@ async def _with_comparison(
     exact_base: bool = False,
     published_records: list[PullRecord] | None = None,
     optional: bool = False,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord:
     """Compute Files changed and write the record.
 
@@ -809,6 +970,7 @@ async def _with_comparison(
             base_sha=pull.base.sha,
             base_branch=pull.base.ref,
             open_pull=pull.state == "open" and not exact_base,
+            slot_factory=slot_factory,
         )
     except BaseUncertainError as uncertain:
         if optional:
@@ -825,6 +987,7 @@ async def _with_comparison(
                 head=pull.head.sha,
                 base_branch=pull.base.ref,
                 uncertain=uncertain,
+                slot_factory=slot_factory,
             )
         except PullRefError as exc:
             # Why it could not be settled goes to the log. What the reader needs is that
@@ -855,6 +1018,7 @@ async def prepare_pull_comparison(
     record: PullRecord,
     *,
     optional: bool = False,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord | None:
     """Prepare the cached observation without repeating its GitHub metadata reads.
 
@@ -871,6 +1035,7 @@ async def prepare_pull_comparison(
                 published,
                 record.number,
                 expected_head=pull.head.sha,
+                slot_factory=slot_factory,
             )
             if fetched != pull.head.sha:
                 return None
@@ -880,6 +1045,7 @@ async def prepare_pull_comparison(
             expected=record,
             exact_base=True,
             optional=optional,
+            slot_factory=slot_factory,
         )
     except PullRefError as exc:
         raise _fetch_failure(exc) from exc
@@ -895,33 +1061,38 @@ async def _refresh(
     on_core: Callable[[PullRequest | None, str | None], Awaitable[None]] | None = None,
     observe_reader: Callable[[str], None] | None = None,
     published_records: list[PullRecord] | None = None,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord:
     owner, repo = _owner_and_repo(published)
+    make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
     # An existing full record always retains the original two-check refresh path.
     progress = on_core if not isinstance(cached, PullRecord) else None
     for attempt in range(_READ_ATTEMPTS):
         if progress is not None:
             await progress(None, None)
-        login = await active_account()
-        reader = f"gh:{login}"
-        if observe_reader is not None:
-            observe_reader(reader)
-        previous = cached if isinstance(cached, PullRecord) and cached.reader == reader else None
+        async with make_slot():
+            login = await active_account()
+            reader = f"gh:{login}"
+            if observe_reader is not None:
+                observe_reader(reader)
+            previous = (
+                cached if isinstance(cached, PullRecord) and cached.reader == reader else None
+            )
 
-        async def core_ready(pull: PullRequest, selected_reader: str = reader) -> None:
-            if progress is not None:
-                await progress(pull, selected_reader)
+            async def core_ready(pull: PullRequest, selected_reader: str = reader) -> None:
+                if progress is not None:
+                    await progress(pull, selected_reader)
 
-        record = await _read_api(
-            owner,
-            repo,
-            number,
-            previous=previous,
-            reader=reader,
-            on_core=core_ready if progress is not None else None,
-            observe_reader=observe_reader,
-        )
-        final_login = await active_account()
+            record = await _read_api(
+                owner,
+                repo,
+                number,
+                previous=previous,
+                reader=reader,
+                on_core=core_ready if progress is not None else None,
+                observe_reader=observe_reader,
+            )
+            final_login = await active_account()
         if observe_reader is not None:
             observe_reader(f"gh:{final_login}")
         if final_login != login:
@@ -938,7 +1109,10 @@ async def _refresh(
         pull = record.pull
         try:
             fetched = await fetch_pull_head(
-                published, number, base_branch=pull.base.ref if pull.state == "open" else None
+                published,
+                number,
+                base_branch=pull.base.ref if pull.state == "open" else None,
+                slot_factory=slot_factory,
             )
         except PullRefError as exc:
             raise _fetch_failure(exc) from exc
@@ -951,13 +1125,21 @@ async def _refresh(
                 "head_mismatch", "its head kept moving while it was read; open it again"
             )
         return await _with_comparison(
-            published, record, expected=cached, published_records=published_records
+            published,
+            record,
+            expected=cached,
+            published_records=published_records,
+            slot_factory=slot_factory,
         )
     raise AssertionError("unreachable")
 
 
 async def _recover_comparison(
-    published: PublishedSource, number: int, pair: tuple[str, str] | None
+    published: PublishedSource,
+    number: int,
+    pair: tuple[str, str] | None,
+    *,
+    slot_factory: SlotFactory | None = None,
 ) -> None:
     """An explicit retry's displayed selection, or the cached selection for number-only retry."""
     from metabrowser.builtin_plugins.github.pull_manifest import invalidate_pull_manifest
@@ -989,7 +1171,7 @@ async def _recover_comparison(
                 "cache_unwritable", "the comparison cache could not discard damaged metadata"
             ) from exc
     try:
-        await recover_comparison_objects(published, pair)
+        await recover_comparison_objects(published, pair, slot_factory=slot_factory)
     except PullRefError as exc:
         state: PullDataState
         match exc.state:
@@ -1013,6 +1195,7 @@ async def refresh_pull_request(
     on_core: Callable[[PullRequest | None, str | None], Awaitable[None]] | None = None,
     observe_reader: Callable[[str], None] | None = None,
     adopt_current: bool = False,
+    slot_factory: SlotFactory | None = None,
 ) -> PullRecord:
     """Read pull request *number* of *published* from GitHub and cache it; see the module.
 
@@ -1042,7 +1225,9 @@ async def refresh_pull_request(
                 read_pull_record, published.home, published.slug, number
             )
             if recover and not isinstance(published, ListedRepository):
-                await _recover_comparison(published, number, recovery_pair)
+                await _recover_comparison(
+                    published, number, recovery_pair, slot_factory=slot_factory
+                )
             started_ns = monotonic_ns()
             answers, measurement = begin_counting()
             try:
@@ -1053,6 +1238,7 @@ async def refresh_pull_request(
                     on_core=on_core,
                     observe_reader=observe_reader,
                     published_records=published_records,
+                    slot_factory=slot_factory,
                 )
             finally:
                 finish_counting(measurement)
@@ -1079,14 +1265,16 @@ async def refresh_pull_request(
         # A failed attempt cannot serve a provisional core while its stamp is written.
         if on_core is not None:
             await on_core(None, None)
-        stamp = {
-            "outcome": exc.state,
-            "message": str(exc)[:1000],
-            "reset_at": exc.reset_at,
-            "at": utc_stamp(utc_now()),
-        }
-        observed = published_records[-1] if published_records else cached
-        await run_lock_section(partial(_keep_stamp, published, number, stamp, observed))
+        outcome = refresh_outcome_for_error(exc)
+        if not (is_manual_offline() and outcome == "network_error"):
+            stamp = {
+                "outcome": outcome,
+                "message": str(exc)[:1000],
+                "reset_at": exc.reset_at,
+                "at": utc_stamp(utc_now()),
+            }
+            observed = published_records[-1] if published_records else cached
+            await run_lock_section(partial(_keep_stamp, published, number, stamp, observed))
         raise
     succeeded = {"outcome": "succeeded", "at": record.fetched_at}
     timing = (
@@ -1106,14 +1294,19 @@ async def refresh_pull_request(
         # The prefetch's records, which nobody is looking at, leave it to the page's read:
         # their caps are priced without it (``POINTS_PER_RECORD`` in pull_prefetch.py).
         owner, repo = _owner_and_repo(published)
-        await keep_pull_status(
-            published, owner, repo, number, reader=record.reader, now=lambda: utc_now()
-        )
+        make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
+        async with make_slot():
+            await keep_pull_status(
+                published, owner, repo, number, reader=record.reader, now=lambda: utc_now()
+            )
     return record
 
 
 async def refresh_pull_status(
-    published: PublishedSource | ListedRepository, number: int
+    published: PublishedSource | ListedRepository,
+    number: int,
+    *,
+    slot_factory: SlotFactory | None = None,
 ) -> PullStatus | None:
     """Read pull request *number*'s operational status alone and keep it; the status, or ``None``.
 
@@ -1132,22 +1325,24 @@ async def refresh_pull_status(
 
     owner, repo = _owner_and_repo(published)
     started = utc_now()
-    try:
-        login = await active_account()
-    except PullDataError as exc:
-        await keep_status_failure(
-            published, owner, repo, number, exc, now=lambda: utc_now(), started=started
+    make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
+    async with make_slot():
+        try:
+            login = await active_account()
+        except PullDataError as exc:
+            await keep_status_failure(
+                published, owner, repo, number, exc, now=lambda: utc_now(), started=started
+            )
+            return None
+        return await keep_pull_status(
+            published,
+            owner,
+            repo,
+            number,
+            reader=f"gh:{login}",
+            now=lambda: utc_now(),
+            started=started,
         )
-        return None
-    return await keep_pull_status(
-        published,
-        owner,
-        repo,
-        number,
-        reader=f"gh:{login}",
-        now=lambda: utc_now(),
-        started=started,
-    )
 
 
 # ── Probing ────────────────────────────────────────────────────
@@ -1516,10 +1711,26 @@ def _keep_stamp(
 ) -> None:
     try:
         stamp = PullRefreshStamp.model_validate(fields)
+        if stamp.outcome == "rate_limited":
+            gh_budget.write_persisted_rate_hold(
+                published.home,
+                published.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
         write_pull_refresh(
             published.home, published.slug, number, stamp, expected=expected, timing=timing
         )
-    except (PrivateStorageError, OSError, ValidationError) as exc:
+    except (
+        PrivateStorageError,
+        OSError,
+        ValidationError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+    ) as exc:
         # Only the report of the refresh is lost; the record, if any, is written.
         log.debug("could not keep how pull request %s's refresh ended: %s", number, exc)
 
@@ -1558,7 +1769,8 @@ async def open_pull_request(
     """The pin of pull request *number*, from its record, fetching only as *fetch* allows.
 
     ``if_missing`` answers from a cached record whose head the store has, with no call
-    to gh or the network; otherwise, and always for ``always``, it refreshes first. A
+    to gh or the network; ``never`` answers only from such a cached record and refuses
+    without contacting GitHub when none is usable; ``always`` refreshes first. A
     refresh that fails beside such a record answers from it and says why. Raises only
     :class:`PullDataError`.
     """
@@ -1570,8 +1782,13 @@ async def open_pull_request(
         )
     except GitError as exc:
         raise _git_failure(number, exc) from exc
-    if usable and isinstance(record, PullRecord) and fetch == "if_missing":
+    if usable and isinstance(record, PullRecord) and fetch in {"if_missing", "never"}:
         return _pin(number, record)
+    if fetch == "never":
+        raise PullDataError(
+            "network_error",
+            f"pull request {number} is not cached locally and offline mode skips network fetches",
+        )
     try:
         fresh = await refresh_pull_request(published, number, adopt_current=False)
     except PullObservationSuperseded as exc:

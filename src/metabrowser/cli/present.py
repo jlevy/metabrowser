@@ -18,9 +18,10 @@ which ``test_present_dry_run_loads_little_beyond_version`` in
   inside it, at that folder's address;
 - a file, or a folder with ``--path`` naming a file, is ``file``, rooted at the folder
   ``metab`` would serve, at the file's address;
-- a GitHub URL is ``repository``, ``tree``, ``file`` (a ``blob`` or raw URL),
-  ``commit``, or ``pull_request``, rooted at the canonical repository URL, which never
-  names a ref, because the app keys a session by its repository.
+- a GitHub URL is ``folder`` (with ``is_root: true`` for the repository root, or
+  ``is_root: false`` for a ``tree`` URL), ``file`` (a ``blob`` or raw URL),
+  ``commit``, ``pull-request``, or ``issue``, rooted at the canonical repository URL,
+  which never names a ref, because the app keys a session by its repository.
 
 ``page`` is the address a server of the root opens, or ``None`` where only the mirror
 knows it, which a consumer reads as the server's entry page: the server the app starts
@@ -86,6 +87,8 @@ from urllib.parse import urlsplit
 
 import typer
 
+from metabrowser.cli.core.context import OutputFormat, StructuredFormat
+from metabrowser.cli.core.output import format_structured
 from metabrowser.cli.exit_codes import (
     PRESENT_BLOCKED_EXIT_CODE,
     PRESENT_NO_APP_EXIT_CODE,
@@ -152,9 +155,10 @@ OPEN_TIMEOUT_S: Final = 30.0
 # start with a letter or a digit, so no value can read as an option after `open -b`.
 _BUNDLE_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
 
-type PresentKind = Literal["folder", "file", "repository", "pull_request", "commit", "tree"]
-"""What a target is. A file is ``file`` locally and on GitHub, a folder ``folder``
-locally and ``tree`` on GitHub; ``root`` tells the two apart."""
+type PresentKind = Literal["folder", "file", "pull-request", "issue", "commit"]
+"""What a target is: canonical object type tokens matching ``SelectionKind`` and
+``objects/common.py``. ``is_root`` distinguishes a served root or bare repository URL
+from a subfolder or named tree."""
 
 type AppRefusalCode = Literal[
     "not_macos",
@@ -261,14 +265,6 @@ SERVER_LOG_READ_BYTES: Final = 1024 * 1024
 # (AGENTS.md, Durable Storage); a restart that empties it has stopped the server too.
 SERVER_LOG_PREFIX: Final = "metab-present-"
 
-_SOURCE_KINDS: Final[dict[str, PresentKind]] = {
-    "repository": "repository",
-    "tree": "tree",
-    "blob": "file",
-    "commit": "commit",
-    "pull_request": "pull_request",
-}
-
 
 @dataclass(frozen=True, slots=True)
 class Presentable:
@@ -281,10 +277,14 @@ class Presentable:
     handoff: tuple[str, ...] | None
     """What ``open -b <id>`` is given: absolute paths, or the canonical web URL; ``None``
     for a folder inside the root, which no handoff makes the app select."""
+    is_root: bool = False
+    """True when the target is the served folder root or a bare repository URL rather than
+    a subfolder or named tree."""
 
     def as_json(self) -> dict[str, object]:
         return {
             "kind": self.kind,
+            "is_root": self.is_root,
             "root": self.root,
             "page": self.page,
             "handoff": list(self.handoff) if self.handoff is not None else None,
@@ -302,6 +302,7 @@ class Refusal:
     def as_json(self) -> dict[str, object]:
         return {
             "kind": None,
+            "is_root": None,
             "root": None,
             "page": None,
             "handoff": None,
@@ -379,7 +380,7 @@ def _resolve_local(value: str, path: str) -> Presentable | Refusal:
         )
     root = str(resolved)
     if not path:
-        return Presentable("folder", root, "/view/", (root,))
+        return Presentable("folder", root, "/view/", (root,), is_root=True)
     selected = (resolved / path).resolve()
     if not selected.is_relative_to(resolved):
         return Refusal(
@@ -395,11 +396,11 @@ def _resolve_local(value: str, path: str) -> Presentable | Refusal:
     logical = selected.relative_to(resolved).as_posix()
     if selected.is_dir():
         if not logical or logical == ".":
-            return Presentable("folder", root, "/view/", (root,))
+            return Presentable("folder", root, "/view/", (root,), is_root=True)
         page = _view_href(logical + "/")
         if isinstance(page, Refusal):
             return page
-        return Presentable("folder", root, page, None)
+        return Presentable("folder", root, page, None, is_root=False)
     page = _view_href(logical)
     if isinstance(page, Refusal):
         return page
@@ -465,7 +466,7 @@ def _source_page(selection: RepositorySelection) -> str | None:
         if commit is None or not is_full_revision(commit):
             return None
         return selection_view_href(selection, (), commit=commit)
-    if selection.kind in {"tree", "blob"}:
+    if selection.kind in {"folder", "file"} and not selection.is_root:
         path = _unambiguous_path(selection)
         return None if path is None else selection_view_href(selection, path)
     if selection.pull_file is not None:
@@ -508,10 +509,11 @@ def _resolve_source(value: str, path: str) -> Presentable | Refusal:
             "present the URL of the file or folder itself",
         )
     return Presentable(
-        _SOURCE_KINDS[selection.kind],
+        selection.kind,
         classified.normalized,
         _source_page(selection),
         (handoff,),
+        is_root=selection.is_root,
     )
 
 
@@ -808,7 +810,7 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
             None,
             (
                 "not_macos",
-                "the Metabrowser app runs on macOS only; serve the target with metab ROOT",
+                "the Metabrowser app runs on macOS only; serve the target with metab serve ROOT",
             ),
         )
     refused: AppFinding | None = None
@@ -817,7 +819,9 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
             bundle = lookup(bundle_id)
         except AppLookupError as exc:
             return AppFinding(
-                None, None, ("lookup_failed", f"{exc}; serve the target with metab ROOT instead")
+                None,
+                None,
+                ("lookup_failed", f"{exc}; serve the target with metab serve ROOT instead"),
             )
         if bundle is None:
             continue
@@ -833,7 +837,7 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
         (
             "app_not_found",
             f"LaunchServices knows no app {' or '.join(bundle_ids)}; install or build the "
-            "Metabrowser app and open it once, or serve the target with metab ROOT",
+            "Metabrowser app and open it once, or serve the target with metab serve ROOT",
         ),
     )
 
@@ -1002,7 +1006,7 @@ def send_to_app(target: Presentable, finding: AppFinding) -> Delivery:
     if failure is not None:
         return _not_sent(
             "open_failed",
-            f"{failure}; serve the target with metab ROOT instead",
+            f"{failure}; serve the target with metab serve ROOT instead",
             finding.bundle_id,
             finding.bundle_path,
         )
@@ -1022,7 +1026,7 @@ def send_to_app(target: Presentable, finding: AppFinding) -> Delivery:
 # may be any checkout, off the module path, as `diff/markdown_projection_worker.py` does
 # for its child; `-u` writes each line to the log as it is printed, so the `Serving` line
 # is there to read.
-SERVER_COMMAND: Final = (sys.executable, "-I", "-u", "-m", "metabrowser.cli.main")
+SERVER_COMMAND: Final = (sys.executable, "-I", "-u", "-m", "metabrowser.cli.app")
 # The command a browser delivery starts: SERVER_COMMAND, or the stand-in a test sets.
 server_command: tuple[str, ...] = SERVER_COMMAND
 
@@ -1255,10 +1259,10 @@ _detached: list[subprocess.Popen[bytes]] = []
 
 
 def _serve_arguments(value: str, path: str) -> list[str]:
-    """``metab ROOT``, with ``--path``, as the server is started: options before ``--``,
-    so ROOT is read as ROOT whatever it begins with, and without ``--no-open``."""
+    """``metab serve TARGET``, with ``--path``, as the server is started: options before
+    ``--``, so TARGET is read as TARGET whatever it begins with, and without ``--no-open``."""
 
-    return [*server_command, *(("--path", path) if path else ()), "--", value]
+    return [*server_command, "serve", *(("--path", path) if path else ()), "--", value]
 
 
 def serve_detached(
@@ -1297,7 +1301,7 @@ def serve_detached(
             None,
             "server_failed",
             "a detached server needs a POSIX session of its own, which this platform lacks; "
-            "serve the target with metab ROOT",
+            "serve the target with metab serve ROOT",
             fallback=fallback,
         )
     try:
@@ -1311,7 +1315,7 @@ def serve_detached(
             None,
             "server_failed",
             f"no log file for the server could be made ({exc.strerror}); serve the target "
-            "with metab ROOT",
+            "with metab serve ROOT",
             fallback=fallback,
         )
     try:
@@ -1333,7 +1337,7 @@ def serve_detached(
             None,
             "server_failed",
             f"the metab server could not start ({exc.strerror or exc}); serve the target "
-            "with metab ROOT",
+            "with metab serve ROOT",
             log=log_path,
             fallback=fallback,
         )
@@ -1430,9 +1434,9 @@ class DoctorOpenIn:
 
     @property
     def line(self) -> str:
-        """The line ``--doctor`` prints."""
+        """The line ``doctor`` prints."""
 
-        return f"metab --doctor: {self.summary}"
+        return f"metab doctor: {self.summary}"
 
 
 def doctor_open_in() -> DoctorOpenIn:
@@ -1537,8 +1541,9 @@ def doctor_open_in() -> DoctorOpenIn:
 # ── Reporting ───────────────────────────────────────────────────────
 
 
-def _print_json(payload: dict[str, object]) -> None:
-    typer.echo(json.dumps(payload, indent=2))
+def _print_structured(payload: dict[str, object], output_format: StructuredFormat) -> None:
+    # Keep JSON ASCII-escaped (matching the macOS app contract and surrogate-safe stdout).
+    typer.echo(format_structured(payload, output_format, ensure_ascii=True), color=False)
 
 
 def _exit(code: int) -> NoReturn:
@@ -1576,13 +1581,19 @@ def _report(
 
 
 def _refuse(
-    refusal: Refusal, *, as_json: bool, dry_run: bool, preference: OpenInPreference | None
+    refusal: Refusal,
+    *,
+    output_format: OutputFormat,
+    dry_run: bool,
+    preference: OpenInPreference | None,
 ) -> NoReturn:
-    if as_json:
+    if output_format != "text":
         if dry_run or preference is None:
-            _print_json({**refusal.as_json(), "decision": None})
+            _print_structured({**refusal.as_json(), "decision": None}, output_format)
         else:
-            _print_json(_report(None, refusal, refusal.code, refusal.message, preference))
+            _print_structured(
+                _report(None, refusal, refusal.code, refusal.message, preference), output_format
+            )
     else:
         typer.echo(f"Error: {refusal.message} ({refusal.code})", err=True)
     _exit(PRESENT_REFUSED_EXIT_CODE)
@@ -1597,6 +1608,7 @@ def _target_lines(target: Presentable) -> list[str]:
     )
     return [
         f"kind: {target.kind}",
+        f"is_root: {'true' if target.is_root else 'false'}",
         f"root: {_shown(target.root)}",
         f"page: {page}",
         f"handoff: {handoff}",
@@ -1631,9 +1643,11 @@ def _settings(
     return preference, present_bundle_ids(app_bundle_id)
 
 
-def _print_decision(target: Presentable, decision: Decision, *, as_json: bool) -> None:
-    if as_json:
-        _print_json({**target.as_json(), "decision": decision.as_json()})
+def _print_decision(
+    target: Presentable, decision: Decision, *, output_format: OutputFormat
+) -> None:
+    if output_format != "text":
+        _print_structured({**target.as_json(), "decision": decision.as_json()}, output_format)
         return
     lines = [
         *_target_lines(target),
@@ -1651,7 +1665,7 @@ def _dry_run(
     *,
     local: bool,
     path: str,
-    as_json: bool,
+    output_format: OutputFormat,
     open_in: str | None,
     app_bundle_id: str | None,
 ) -> None:
@@ -1670,7 +1684,7 @@ def _dry_run(
         unreadable = str(exc)
     target = resolve_target(value, path, local=local)
     if isinstance(target, Refusal):
-        _refuse(target, as_json=as_json, dry_run=True, preference=None)
+        _refuse(target, output_format=output_format, dry_run=True, preference=None)
     if settings is None:
         decision = Decision(None, "none", "preference_unreadable", unreadable or "unreadable", None)
     else:
@@ -1681,7 +1695,7 @@ def _dry_run(
             decision = Decision(
                 decision.preference, "none", "preference_unreadable", str(exc), decision.finding
             )
-    _print_decision(target, decision, as_json=as_json)
+    _print_decision(target, decision, output_format=output_format)
 
 
 def run_present(
@@ -1690,7 +1704,7 @@ def run_present(
     local: bool,
     path: str,
     dry_run: bool,
-    as_json: bool,
+    output_format: OutputFormat = "text",
     app_bundle_id: str | None,
     open_in: str | None = None,
 ) -> None:
@@ -1705,7 +1719,7 @@ def run_present(
             value,
             local=local,
             path=path,
-            as_json=as_json,
+            output_format=output_format,
             open_in=open_in,
             app_bundle_id=app_bundle_id,
         )
@@ -1713,7 +1727,7 @@ def run_present(
     preference, bundle_ids = _settings(open_in, app_bundle_id)
     target = resolve_target(value, path, local=local)
     if isinstance(target, Refusal):
-        _refuse(target, as_json=as_json, dry_run=False, preference=preference)
+        _refuse(target, output_format=output_format, dry_run=False, preference=preference)
     decision = allow_browser(decide(target, preference, bundle_ids))
     if decision.delivers_to == "browser":
         delivery = serve_detached(target, value, path, fallback=decision.fallback)
@@ -1731,8 +1745,11 @@ def run_present(
         # A decision for the app, or for nowhere, follows looking for the app.
         assert decision.finding is not None
         delivery = send_to_app(target, decision.finding)
-    if as_json:
-        _print_json(_report(delivery, target, delivery.code, delivery.message, preference))
+    if output_format != "text":
+        _print_structured(
+            _report(delivery, target, delivery.code, delivery.message, preference),
+            output_format,
+        )
     elif delivery.delivered_to == "none":
         where = "served" if delivery.code in {"server_failed", "browser_off"} else "sent to the app"
         typer.echo(f"Error: not {where}: {delivery.message} ({delivery.code})", err=True)

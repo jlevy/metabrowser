@@ -172,6 +172,7 @@
   cursor: pointer;
   font-size: var(--mono-block-font-size);
   font-family: var(--font-mono);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   background: var(--agent-log-surface);
   transition: background var(--transition-fast);
 }
@@ -319,10 +320,14 @@
 
 .log-event-raw pre {
   margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
 }
 
 .log-event-raw code {
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
   line-height: 1.5;
 }

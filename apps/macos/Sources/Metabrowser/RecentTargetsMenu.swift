@@ -101,9 +101,9 @@ final class RecentTargetsMenu: NSObject, NSMenuDelegate {
             // The last list stays: one failed answer should not empty the menu. With no
             // list to show, the empty menu's tooltip says why, since `metab`'s reason names
             // the remedy.
-            if items.isEmpty { problem = "metab --recent \(reason)" }
+            if items.isEmpty { problem = "metab recent list \(reason)" }
             AppLog.app.error(
-                "could not list recent targets from \(metab, privacy: .public): metab --recent \(reason, privacy: .public)")
+                "could not list recent targets from \(metab, privacy: .public): metab recent list \(reason, privacy: .public)")
         }
         if asksAgain {
             asksAgain = false

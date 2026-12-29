@@ -122,7 +122,7 @@ class TestBuildSshCommand:
             "user@host",
             remote_cmd="example-tool --help",
         )
-        assert cmd == ["ssh", "user@host", "example-tool --help"]
+        assert cmd == ["ssh", "--", "user@host", "example-tool --help"]
 
     def test_gcp_mode(self) -> None:
         cmd = build_ssh_command(

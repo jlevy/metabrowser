@@ -28,6 +28,11 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         didSet { if host !== oldValue { webPopover?.close() } }
     }
     private var policy = NavigationPolicy()
+    private var navigationObservations: [NSKeyValueObservation] = []
+    private var hasCommittedDocument = false
+    private(set) var usesSystemFont = false
+    private var navigationLabels: [ObjectIdentifier: NavigationHistoryRequests.Label] = [:]
+    private var lastNavigationState: FolderNavigationState?
     private let container: WebContainerView
     private let status = WindowStatus()
     private let revealInFinder: (URL) -> Void
@@ -109,7 +114,10 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     private static func makeWebView(_ configuration: WKWebViewConfiguration) -> DropAwareWebView {
         let webView = DropAwareWebView(frame: .zero, configuration: configuration)
         webView.isInspectable = isInspectable
-        webView.allowsBackForwardNavigationGestures = true
+        // Native AppKit fluid swipe tracking (`DropAwareWebView.scrollWheel`) replaces
+        // WebKit's full-frame snapshot swipe, which shifted the sidebar and frame over a
+        // blank backdrop on the SPA. `WebPane` popovers keep WebKit swipe gestures on.
+        webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = true
         webView.pageZoom = PageZoom.restored(UserDefaults.standard.double(forKey: zoomKey))
         return webView
@@ -119,17 +127,58 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// marked to open in a web pane, and its links marked to open a file in its default app
     /// answered by the page that asked.
     private static func pageConfiguration() -> WKWebViewConfiguration {
-        WebConfiguration.make(pagePrints: pagePrints, webViews: webViews, openFiles: openFiles)
+        WebConfiguration.make(
+            pagePrints: pagePrints, webViews: webViews, openFiles: openFiles,
+            navigationHistory: navigationRequests, openEventLog: eventLogs)
     }
 
     private func wire(_ webView: DropAwareWebView) {
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        navigationObservations = [
+            webView.observe(\.url) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.navigationChanged(in: view) }
+            },
+            webView.observe(\.canGoBack) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.navigationChanged(in: view) }
+            },
+            webView.observe(\.canGoForward) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.navigationChanged(in: view) }
+            },
+        ]
         webView.onFileDrop = { urls in
             guard let app = NSApp.delegate as? AppDelegate else { return false }
             urls.forEach { app.request($0, as: .opened) }
             return true
         }
+        webView.swipeHooks = SwipeNavigationHooks(
+            availability: { [weak self] in
+                guard let self else {
+                    return SwipeNavigation.Availability(
+                        isSwipeTrackingEnabled: false, historyAvailable: false,
+                        canGoBack: false, canGoForward: false)
+                }
+                let state = self.navigationState
+                return SwipeNavigation.Availability(
+                    isSwipeTrackingEnabled: NSEvent.isSwipeTrackingFromScrollEventsEnabled,
+                    historyAvailable: self.historyAvailable && self.host?.page === self,
+                    canGoBack: state.back,
+                    canGoForward: state.forward,
+                    isRTL: self.webView.userInterfaceLayoutDirection == .rightToLeft)
+            },
+            probeBoundary: { [weak webView] point, completion in
+                guard let webView else {
+                    completion(.blocked)
+                    return
+                }
+                HorizontalScrollProbe.probe(at: point, in: webView, completion: completion)
+            },
+            onIndicatorChange: { [weak self] state in
+                self?.container.setSwipeIndicator(state)
+            },
+            onCommit: { [weak self] direction in
+                self?.moveInHistory(direction)
+            })
     }
 
     // MARK: - Server state
@@ -141,6 +190,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         endpoint = nil
         status.phase = .starting
         container.showsStatus = true
+        navigationChanged(in: webView)
     }
 
     func showFailure(_ failure: ServerFailure) {
@@ -150,6 +200,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         endpoint = nil
         status.phase = .failed(failure)
         container.showsStatus = true
+        navigationChanged(in: webView)
     }
 
     /// An app-owned diagnostic opened in this page. If its in-app attempt fails, the
@@ -164,6 +215,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         supersedeLoad()
         status.phase = .waitingForSelection
         container.showsStatus = true
+        navigationChanged(in: webView)
     }
 
     /// A folder whose start waits for a metab the app accepts: none was found, or the one
@@ -174,6 +226,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         endpoint = nil
         status.phase = .waitingForRuntime
         container.showsStatus = true
+        navigationChanged(in: webView)
     }
 
     /// Server state now covers the page. A load still on its way is remembered as the
@@ -188,9 +241,17 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// Loads the page this page is to show, on the new origin, or the server's entry
     /// page. A discarded page only remembers the server until it is shown.
     func attach(_ endpoint: ServerEndpoint, authorization: WebAuthorization) {
+        if policy.origin != nil, !policy.isAppOrigin(endpoint.origin) {
+            rememberPage()
+            loads.cancelAll()
+            supersedeLoad()
+            container.showsStatus = true
+            replaceWebView()
+        }
         let ticket = loads.begin()  // which supersedes every load still waiting
         policy.origin = endpoint.origin
         self.endpoint = endpoint
+        navigationChanged(in: webView)
         if isDiscarded { status.phase = .reloading }
         Task {
             await install(authorization, for: endpoint)
@@ -203,6 +264,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     func adoptServer(_ endpoint: ServerEndpoint?) {
         policy.origin = endpoint?.origin
         self.endpoint = endpoint
+        navigationChanged(in: webView)
     }
 
     /// Shows `address` now if the server is ready and still answers, or once it is ready.
@@ -231,7 +293,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         guard showing else { return }
         let badge = NSHostingView(rootView: HStack(spacing: 8) {
             ProgressView().controlSize(.small).accessibilityHidden(true)
-            Text("Opening GitHub link…").font(.callout).foregroundStyle(.secondary)
+            Text("Opening GitHub link…").font(SettingsTypography.small).foregroundStyle(.secondary).textSelection(.enabled)
         }
         .padding(8)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)))
@@ -257,17 +319,28 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         rememberPage()
         isDiscarded = true
         reveal.supersede()  // the discarded view is stopped below
+        replaceWebView()
+        if endpoint != nil { status.phase = .reloading }
+        container.showsStatus = true
+        navigationChanged(in: webView)
+    }
+
+    private func replaceWebView() {
         let discarded = webView
+        navigationObservations = []
+        hasCommittedDocument = false
+        navigationLabels.removeAll()
+        lastNavigationState = nil
         discarded.stopLoading()
         discarded.navigationDelegate = nil
         discarded.uiDelegate = nil
         discarded.onFileDrop = nil
+        discarded.cancelSwipeNavigation()
+        discarded.swipeHooks = nil
         webPopover?.discard()
         webView = Self.makeWebView(Self.pageConfiguration())
         wire(webView)
         container.replaceWebView(webView)
-        if endpoint != nil { status.phase = .reloading }
-        container.showsStatus = true
     }
 
     /// Loads the page again after `discardPage`: now if the server is ready and still
@@ -340,16 +413,22 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         webPopover?.discard()
         webPopover = nil
         container.isFindBarVisible = false
+        navigationObservations = []
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
+        webView.cancelSwipeNavigation()
+        webView.swipeHooks = nil
         session?.pageClosed(self)
     }
 
     // MARK: - Menu actions (nil-targeted: BrowserWindowController.supplementalTarget says how they arrive)
 
-    @objc func navigateBack(_ sender: Any?) { webView.goBack() }
-    @objc func navigateForward(_ sender: Any?) { webView.goForward() }
+    @objc func navigateBack(_ sender: Any?) { moveInHistory(.back) }
+    @objc func navigateForward(_ sender: Any?) { moveInHistory(.forward) }
+    @objc func showBackHistory(_ sender: Any?) { host?.showHistory(.back, fromKeyboard: true) }
+    @objc func showForwardHistory(_ sender: Any?) { host?.showHistory(.forward, fromKeyboard: true) }
+    @objc func copyCurrentURL(_ sender: Any?) { host?.copyCurrentURL() }
 
     /// Command-R, in every state the page can be in (`PageReload`).
     @objc func reloadPage(_ sender: Any?) {
@@ -449,6 +528,23 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         page.pageAskedToPrint(frame)
     }
 
+    /// Every page's Cloud Status popover "Open full logs" button (`EventLogRequests`):
+    /// opens the native Event Log window when asked from the server's own main frame.
+    static let eventLogs = EventLogRequests { webView, frame in
+        guard let page = (webView.window?.windowController as? BrowserWindowController)?.page,
+              page.webView === webView
+        else { return }
+        page.pageAskedToOpenEventLog(frame)
+    }
+
+    private func pageAskedToOpenEventLog(_ frame: WKFrameInfo) {
+        guard EventLogRequests.allows(frame, under: policy) else {
+            AppLog.app.info("a page's open-event-log request was not answered: not from this server's own page")
+            return
+        }
+        host?.openEventLogFromPage()
+    }
+
     private func pageAskedToPrint(_ frame: WKFrameInfo) {
         let sheetOpen = window?.attachedSheet != nil
         guard PagePrintRequests.allows(frame, under: policy, sheetOpen: sheetOpen) else {
@@ -478,6 +574,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         }
         let popover = webPopover ?? WebPopover(isInspectable: Self.isInspectable)
         webPopover = popover
+        popover.onVisibilityChange = { [weak self] in self?.host?.pageNavigationChanged() }
         let anchor = WebPopoverLayout.anchor(
             request.link, viewportWidth: request.viewportWidth, in: webView.bounds, flipped: webView.isFlipped)
         popover.show(request.page, at: anchor, of: webView)
@@ -537,7 +634,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
                 do {
                     _ = try await NSWorkspace.shared.open(file, configuration: NSWorkspace.OpenConfiguration())
                 } catch {
-                    report(OpenFileFailure(name: name, reason: "no app opened it (\(error.localizedDescription))"), in: window)
+                    AppLog.app.error("open in default app failed for \(name, privacy: .public): \(error, privacy: .public)")
+                    report(OpenFileFailure(name: name, reason: "no app on this Mac opened it"), in: window)
                 }
             }
         case .saveToDownloads(let file):
@@ -695,14 +793,16 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     @objc func openServerLog(_ sender: Any?) { session?.openLog() }
 
     @objc func openInDefaultBrowser(_ sender: Any?) {
-        if let url = currentServerURL { NSWorkspace.shared.open(url) }
+        if let url = navigationState.url, historyAvailable { NSWorkspace.shared.open(url) }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let state = pageState
         switch item.action {
-        case #selector(navigateBack(_:)): return PageMenu.isEnabled(.back, in: state)
-        case #selector(navigateForward(_:)): return PageMenu.isEnabled(.forward, in: state)
+        case #selector(navigateBack(_:)), #selector(showBackHistory(_:)):
+            return historyAvailable && navigationState.back
+        case #selector(navigateForward(_:)), #selector(showForwardHistory(_:)):
+            return historyAvailable && navigationState.forward
         case #selector(reloadPage(_:)): return PageMenu.isEnabled(.reload, in: state)
         case #selector(printPage(_:)): return PageMenu.isEnabled(.print, in: state)
         case #selector(actualSize(_:)): return PageMenu.isEnabled(.actualSize, in: state)
@@ -712,7 +812,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
             guard PageMenu.isEnabled(.find, in: state), let action = NSTextFinder.Action(rawValue: item.tag)
             else { return false }
             return action != .hideFindInterface || container.isFindBarVisible
-        case #selector(openInDefaultBrowser(_:)): return currentServerURL != nil
+        case #selector(openInDefaultBrowser(_:)), #selector(copyCurrentURL(_:)):
+            return historyAvailable && navigationState.url != nil
         default: return true
         }
     }
@@ -755,23 +856,35 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard self.webView === webView else { return }
+        hasCommittedDocument = true
         session?.pageChanged()
-        guard reveal.reveals(onCommit: navigation) else { return }
-        status.diagnosticRecovery = nil
-        container.showsStatus = false
-        window?.makeFirstResponder(webView)
+        if reveal.reveals(onCommit: navigation) {
+            status.diagnosticRecovery = nil
+            container.showsStatus = false
+            window?.makeFirstResponder(webView)
+        }
+        navigationChanged(in: webView, publish: true)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navigationChanged(in: webView, publish: true)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         let cancelled = (error as NSError).code == NSURLErrorCancelled
         guard reveal.reports(failureOf: navigation, cancelled: cancelled) else { return }
+        AppLog.app.error("page load failed: \(error, privacy: .public)")
         status.phase = .failed(ServerFailure(
-            summary: "The page did not load: \(error.localizedDescription)", recentOutput: []))
+            summary: "Could not load this page. Use Retry to restart the folder’s server.", recentOutput: []))
         container.showsStatus = true
+        navigationChanged(in: webView)
     }
 
     /// WebContent crashed or was killed under memory pressure; never leave a blank page.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        hasCommittedDocument = false
+        navigationChanged(in: webView)
         guard contentRecoveries.allow() else {
             AppLog.app.error("web content process died repeatedly; showing the status view")
             supersedeLoad()
@@ -779,6 +892,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
                 summary: "The page stopped responding repeatedly. Retry restarts the folder's server.",
                 recentOutput: []))
             container.showsStatus = true
+            navigationChanged(in: webView)
             return
         }
         reveal.reloaded(webView.reload())
@@ -915,6 +1029,165 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
         alert.beginSheetModal(for: window) { [weak self] response in
             self?.pageSheets.closed(sheet)
             completion(response)
+        }
+    }
+}
+
+struct FolderNavigationState: Equatable {
+    let url: URL?
+    let back: Bool
+    let forward: Bool
+}
+
+typealias HistoryDirection = NavigationHistoryRequests.Direction
+
+extension FolderPage {
+    static let navigationRequests = NavigationHistoryRequests { view, frame, request in
+        guard let page = (view.window?.windowController as? BrowserWindowController)?.page,
+              page.webView === view
+        else { return }
+        page.handleNavigationRequest(request, from: frame)
+    }
+
+    var webContentHasFocus: Bool {
+        guard let responder = window?.firstResponder as? NSView else { return false }
+        return responder === webView || responder.isDescendant(of: webView)
+    }
+
+    var historyAvailable: Bool {
+        window?.isKeyWindow == true && window?.attachedSheet == nil && host?.isShowingSheet != true
+            && webPopover?.isShown != true
+    }
+
+    private var committedURL: URL? {
+        guard endpoint != nil, !container.showsStatus, hasCommittedDocument,
+              let current = webView.backForwardList.currentItem,
+              let url = webView.url, current.url.absoluteString == url.absoluteString,
+              policy.isAppOrigin(url), url.user() == nil, url.password() == nil
+        else { return nil }
+        return url
+    }
+
+    var navigationState: FolderNavigationState {
+        let showingPage = endpoint != nil && !container.showsStatus && hasCommittedDocument
+        return FolderNavigationState(
+            url: committedURL, back: showingPage && webView.canGoBack,
+            forward: showingPage && webView.canGoForward)
+    }
+
+    func historyItems(_ direction: HistoryDirection) -> [WKBackForwardListItem] {
+        let state = navigationState
+        guard direction == .back ? state.back : state.forward else { return [] }
+        let list = webView.backForwardList
+        let items = direction == .back ? Array(list.backList.reversed()) : list.forwardList
+        return Array(items.prefix {
+            policy.decide($0.url, isMainFrame: true, isLinkClick: false) == .allow
+        })
+    }
+
+    func historyLabel(for item: WKBackForwardListItem) -> NavigationHistoryRequests.Label? {
+        navigationLabels[ObjectIdentifier(item)].flatMap { $0.url == item.url.absoluteString ? $0 : nil }
+    }
+
+    func moveInHistory(_ direction: HistoryDirection) {
+        guard historyAvailable, host?.page === self else { return }
+        let state = navigationState
+        switch direction {
+        case .back:
+            guard state.back else { return }
+            host?.pulseNavigationArrow(.back)
+            prepareHistoryTransition(.back, in: webView)
+            webView.goBack()
+        case .forward:
+            guard state.forward else { return }
+            host?.pulseNavigationArrow(.forward)
+            prepareHistoryTransition(.forward, in: webView)
+            webView.goForward()
+        }
+    }
+
+    func traverseHistory(
+        to target: WKBackForwardListItem, direction: HistoryDirection, from current: WKBackForwardListItem?,
+        in view: WKWebView
+    ) {
+        guard historyAvailable, let item = historyTarget(target, direction: direction, from: current, in: view)
+        else { return }
+        host?.pulseNavigationArrow(direction)
+        prepareHistoryTransition(direction, in: view)
+        view.go(to: item)
+    }
+
+    private func prepareHistoryTransition(_ direction: HistoryDirection, in view: WKWebView) {
+        view.evaluateJavaScript(
+            "window.MetabrowserNativeNavigation?.prepareHistoryTransition?.('\(direction.rawValue)');",
+            completionHandler: nil)
+    }
+
+    /// Revalidates a captured entry against the page and history that still own it.
+    func historyTarget(
+        _ target: WKBackForwardListItem, direction: HistoryDirection, from current: WKBackForwardListItem?,
+        in view: WKWebView
+    ) -> WKBackForwardListItem? {
+        guard host?.page === self, view === webView, current === view.backForwardList.currentItem else { return nil }
+        return historyItems(direction).first { $0 === target }
+    }
+
+    func refreshNavigationPresentation() {
+        navigationChanged(in: webView, publish: true)
+    }
+
+    private func navigationChanged(in view: WKWebView, publish: Bool = false) {
+        guard view === webView else { return }
+        let state = navigationState
+        if state != lastNavigationState || publish {
+            lastNavigationState = state
+            host?.pageNavigationChanged()
+            if let url = state.url,
+               let urlData = try? JSONEncoder().encode(url.absoluteString),
+               let address = String(data: urlData, encoding: .utf8) {
+                // The evaluation may arrive after another document takes over the web view.
+                view.evaluateJavaScript("""
+                    if (window.origin !== 'null' && location.href === \(address)) {
+                        window.MetabrowserNativeNavigation?.setState({back: \(state.back), forward: \(state.forward)});
+                    }
+                    """, completionHandler: nil)
+            }
+        }
+        let list = view.backForwardList
+        var items = list.backList + list.forwardList
+        if let current = list.currentItem { items.append(current) }
+        let retained = Set(items.map(ObjectIdentifier.init))
+        navigationLabels = navigationLabels.filter { retained.contains($0.key) }
+    }
+
+    private func handleNavigationRequest(_ request: NavigationHistoryRequests.Request, from frame: WKFrameInfo) {
+        if case .commandArrow(let direction) = request {
+            guard NavigationHistoryRequests.allows(frame, under: policy), webContentHasFocus else { return }
+            moveInHistory(direction)
+            return
+        }
+        guard NavigationHistoryRequests.allows(frame, under: policy),
+              let url = committedURL?.absoluteString
+        else { return }
+        switch request {
+        case .commandArrow:
+            return
+        case .state(let address):
+            guard address == url else { return }
+            navigationChanged(in: webView, publish: true)
+        case .history(let direction, let address):
+            guard address == url, webContentHasFocus else { return }
+            moveInHistory(direction)
+        case .reveal(let visible, let address):
+            guard address == url, historyAvailable, webContentHasFocus else { return }
+            host?.showPageNavigationHints(visible)
+        case .interfaceFont(let usesSystemFont, let address):
+            guard address == url, self.usesSystemFont != usesSystemFont else { return }
+            self.usesSystemFont = usesSystemFont
+            host?.pageNavigationChanged()
+        case .label(let label):
+            guard label.url == url, let current = webView.backForwardList.currentItem else { return }
+            navigationLabels[ObjectIdentifier(current)] = label
         }
     }
 }

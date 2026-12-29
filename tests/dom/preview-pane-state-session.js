@@ -386,6 +386,7 @@ const SHELL_FUNCTIONS = [
   "beginViewCompositionLoad",
   "selectFile",
   "openedFileOutcome",
+  "scopedEventSource",
   "_createInventoryEventSource",
   "showNavigationLanding",
   "settleUnclaimedPreview",
@@ -871,6 +872,8 @@ function createShell(pathname, network, options = {}) {
     },
     _cancelEsStableReset() {},
     _scheduleEsStableReset() {},
+    _noteEsActivity() {},
+    notifySseState() {},
     _scheduleInventoryReconnect() {},
     catalogFeedCanStart: false,
     inventoryEventSource: null,
@@ -1139,7 +1142,12 @@ async function mainTabShortcuts() {
 
   const help = shortcuts.snapshot("help").find((group) => group.id === "main-tabs");
   assert.equal(help.context, "Available outside text fields.");
-  assert.deepEqual(plain(help.commands.map((command) => command.bindings.spoken)), ["F", "P", "H"]);
+  assert.deepEqual(plain(help.commands.map((command) => command.bindings.spoken)), [
+    "F",
+    "P",
+    "I",
+    "H",
+  ]);
   return {
     tabOrder: tabButtons.map((button) => button.dataset.tab),
     ariaKeys: tabButtons.map((button) => button.getAttribute("aria-keyshortcuts")),

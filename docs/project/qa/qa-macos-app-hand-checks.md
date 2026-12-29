@@ -183,10 +183,10 @@ log stream --predicate 'subsystem == "io.github.jlevy.metabrowser.dev"' &  # the
     Repeat with the repository in `~/Desktop` and in `~/Downloads`. How macOS treats a
     served root above the folder chosen in the open panel is untested.
 11. **View on GitHub.** Open a checkout of a repository on github.com whose commit is
-    pushed, such as this repository, and open `README.md`. The header’s upper right
-    holds the GitHub mark, “View on GitHub”, and a chevron.
-    Click View on GitHub: a popover below the button shows `README.md` on github.com at
-    the commit, and the window behind it still shows Metabrowser’s view
+    pushed, such as this repository, and open `README.md`. The GitHub mark and a chevron
+    follow the file’s name.
+    Click the mark: a popover below the button shows `README.md` on github.com at the
+    commit, and the window behind it still shows Metabrowser’s view
     ([View on GitHub](#view-on-github) checks the popover).
     Open the chevron’s menu: Copy Link puts the same address on the clipboard; Open in
     Browser opens it in the default browser, and no popover opens.
@@ -683,6 +683,39 @@ check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
 1. **Back, Forward, and Reload.** View > Back
    (Command-[) shows `notes.md`, View > Forward (Command-]) shows `deep.md` again, and
    View > Reload Page (Command-R) reloads it in place.
+   Hold Back in the title bar to open the history menu and check that `notes.md` comes
+   first, with its file icon.
+   Choose that item, then secondary-click Forward and choose `deep.md`. Step Back and
+   Forward again with the bare brackets.
+   Hold Shift on the page and check that hints appear only on the enabled arrows.
+   Type a bracket in Find and confirm that the page stays put.
+   Narrow the window until the title bar shortens the address text.
+   Click the link icon and check that it briefly shows a checkmark while the address
+   stays visible as plain text.
+   Paste into a text field and check for the full local URL of `deep.md`. Click the
+   local URL button (with its trailing outward arrow) beside the link icon and verify
+   that the default browser opens that same URL. Press Command-Left Arrow and
+   Command-Right Arrow on the page and confirm they step Back and Forward identically to
+   Command-[ and Command-] (with a subtle `#preview-pane` directional transition and a
+   brief highlight pulse on the matching title-bar arrow, while the sidebar stays
+   stationary). Focus the Find bar or Quick Search (`/`), type text, and confirm
+   Command-Left Arrow and Command-Right Arrow move the caret to the start and end of the
+   line without navigating history.
+   Swipe two fingers right and left on the trackpad: confirm a translucent
+   rounded-square edge chevron tracks your fingers without shifting the sidebar or
+   window frame, pulling back cancels cleanly, and releasing past the threshold
+   navigates immediately.
+   Hover the Back/Forward arrows (both enabled and disabled), the link copy icon, and
+   the unified clickable URL + trailing outward-arrow button on the right of the title
+   bar to confirm consistent hover highlights, pointing-hand cursors, and native
+   tooltips (`Back (⌘← or ⌘[)`, `Forward (⌘→ or ⌘])`, `Copy local URL`,
+   `Open in default browser`). Open a wide split diff or wide CSV table, scroll
+   horizontally into it, and confirm a two-finger horizontal scroll moves the content
+   instead of hijacking Back/Forward mid-scroll.
+   Enter fullscreen and confirm the title bar and edge indicator lay out cleanly without
+   crashing. Toggle System Settings > Trackpad > “Swipe between pages” off and confirm
+   trackpad history swipes stop while shortcuts and buttons still work.
+   Open View on GitHub and confirm the popover’s own Back/Forward behavior is unchanged.
 2. **Find and zoom.** Command-F opens the find bar over the page, typing `deep`
    highlights it, and Command-G moves to the next match.
    Zoom In (Command-=) and Zoom Out (Command-Minus) zoom the page, and Actual Size
@@ -774,28 +807,26 @@ present() {
    registered, `present https://github.com/jlevy/metabrowser`: record which copy takes
    the URL and whether a window shows it, since the marker is read from the bundle
    LaunchServices prefers, not from the running copy.
-10. **Not installed.**
-    `metab "$folder" --present --open-in app --app-bundle-id "$APP_ID"`, without the
-    setting, exits 4 with `app_not_installed`, naming the build’s path under
+10. **Not installed.** `metab open "$folder" --open-in app --app-bundle-id "$APP_ID"`,
+    without the setting, exits 4 with `app_not_installed`, naming the build’s path under
     `apps/macos/build/` and the two install locations, and asking for nothing to be done
     with that build; nothing opens.
-11. **No app, under `auto`.**
-    `metab "$folder" --present --app-bundle-id "$APP_ID" --format json`, without the
-    setting, exits 0 with `delivered_to: browser`, `code: server_started`, and
-    `fallback.code: app_not_installed`; a browser tab opens on the folder at the
+11. **No app, under `auto`.** `metab open "$folder" --app-bundle-id "$APP_ID" --json`,
+    without the setting, exits 0 with `delivered_to: browser`, `code: server_started`,
+    and `fallback.code: app_not_installed`; a browser tab opens on the folder at the
     report’s `url`. `kill` with the report’s `pid` stops the server, and the page then
     fails to load.
 12. **Browser delivery turned off.** With `present_browser: false` in the `config`
     mapping of the scratch `$METABROWSER_CONFIG_DIR/config.yml`, the command of check 11
     exits 4 with `browser_off`, and so does
-    `metab "$folder" --present --open-in browser --format json`; nothing opens and no
-    server starts (`pgrep -f metabrowser.cli.main` finds none).
+    `metab open "$folder" --open-in browser --json`; nothing opens and no server starts
+    (`pgrep -f metabrowser.cli.app` finds none).
     Remove the line after.
 
 ## Settings and Help > Check Setup…
 
-How the app reads `metab --doctor --json` is unit tested (`DoctorReportTests`, which
-reads the doctor’s transcript, and `LiveMetabTests` against a real `metab`), and
+How the app reads `metab doctor --json` is unit tested (`DoctorReportTests`, which reads
+the doctor’s transcript, and `LiveMetabTests` against a real `metab`), and
 `SettingsWindowTests` presses the tabs through accessibility and copies part of the
 report; these check the window as a person uses it, in light and dark appearance.
 Choose the checkout’s `.venv/bin/metab` in Settings > Setup first.

@@ -265,13 +265,11 @@ const MEASURE = `async (which, width, wrapped = false) => {
   };
   const headerBox = header.getBoundingClientRect();
   const contentLeft = headerBox.left + parseFloat(getComputedStyle(header).paddingLeft);
-  // The header's corner, which holds the View on GitHub button, is placed out of the flow in
-  // the page's upper right, so it is no line (docs/design-system.md, "View on GitHub").
-  const lines = [...header.children].filter(
-    (child) =>
-      getComputedStyle(child).display !== "none" && !child.classList.contains("view-header-end"),
-  );
-  const title = lines[0];
+  // The header's lines; the View on GitHub button is in the title's row, after the title
+  // (docs/design-system.md, "View on GitHub").
+  const lines = [...header.children].filter((child) => getComputedStyle(child).display !== "none");
+  const titleRow = lines[0];
+  const title = titleRow.querySelector(":scope > h1") ?? titleRow;
   // Each line's top is read from the title's, since the commit's header is padded by its
   // view and the pull request's by itself.
   const read = () => lines.slice(1).map((line) => {
@@ -281,7 +279,7 @@ const MEASURE = `async (which, width, wrapped = false) => {
     const text = line.querySelector(":scope > .diff-summary") ?? line;
     return {
       cls: line.className,
-      top: round(box.top - title.getBoundingClientRect().top),
+      top: round(box.top - titleRow.getBoundingClientRect().top),
       height: round(box.height),
       contentCenter: anchor ? round((anchor.getBoundingClientRect().top + anchor.getBoundingClientRect().bottom - box.top - box.bottom) / 2) : null,
       ...type(text),
@@ -406,8 +404,27 @@ const MEASURE_BODY = `async (width) => {
     titleRole: reference("h2", "agents-title page-heading"),
   };
   session.dispose();
-  const body = structuredClone(window.__recorded.failed.body);
   const page = await import("/github/pull-page.js");
+  // Tier 1: ambient network_error on a cached PR suppresses the inline banner and Details.
+  const ambientBody = structuredClone(window.__recorded.failed.body);
+  const ambient = document.createElement("div");
+  pane.replaceChildren(ambient);
+  const ambientHandle = page.mountPullPage(ambient, {
+    number: ambientBody.number, tab: "", reader: { initial: { etag: null, body: ambientBody }, fetchAfterMs: 60000 },
+  }, {
+    ...mb,
+    perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
+    ensureAsset: async () => {}, ensureKindAssets: async () => {},
+    whenIdle: () => () => {}, navigation: { href: () => "/view/" },
+    sourceKind: () => "filesystem", icons: { toggle: "" },
+  });
+  await frames();
+  const ambientHidden = Boolean(ambient.querySelector(".github-pull-status")?.hidden);
+  const ambientHasDetails = Boolean(ambient.querySelector(".github-pull-details-toggle"));
+  ambientHandle.dispose();
+  // Actionable non-network failure still renders its status line in body type, with no inline Details.
+  const body = structuredClone(window.__recorded.failed.body);
+  body.last_refresh = { ...body.last_refresh, outcome: "gh_failed" };
   const failed = document.createElement("div");
   pane.replaceChildren(failed);
   const handle = page.mountPullPage(failed, {
@@ -420,13 +437,10 @@ const MEASURE_BODY = `async (width) => {
     sourceKind: () => "filesystem", icons: { toggle: "" },
   });
   await frames();
-  const toggle = failed.querySelector('.github-pull-details-toggle[data-details="failure"]');
-  if (!toggle) throw new Error("The failed Pull has no Details control");
-  toggle.click();
-  await frames();
   const details = {
-    expanded: toggle.getAttribute("aria-expanded") === "true",
-    text: read(failed.querySelector(".github-pull-details .event-log-details-note")),
+    ambientHidden,
+    noInlineDetails: !ambientHasDetails && !failed.querySelector(".github-pull-details-toggle"),
+    text: read(failed.querySelector(".github-pull-status .github-pull-failure")),
   };
   handle.dispose();
   return { agents, details, bodyRole: reference("p", "") };
@@ -499,8 +513,8 @@ async function main() {
           JSON.stringify(agents),
         );
         check(
-          `${where}: expanded Pull error Details retain body type`,
-          details.expanded && details.text?.size === bodyRole.size,
+          `${where}: ambient Pull error is suppressed and actionable error retains body type without inline Details`,
+          details.ambientHidden && details.noInlineDetails && details.text?.size === bodyRole.size,
           JSON.stringify(details),
         );
         // One title: the same size, weight, and line on both pages, each as tall as its own
@@ -687,6 +701,7 @@ async function main() {
         ]);
         const pullOrder = order(pull, [
           "github-pull-opened",
+          "github-pull-labels",
           "github-pull-meta",
           "github-pull-branches",
           "github-pull-size",
@@ -698,10 +713,10 @@ async function main() {
           JSON.stringify(commit.lines.map((line) => line.cls)),
         );
         check(
-          `${where}: the pull request's lines are its state and ages, author, branches, ..., size, and Diff summary`,
-          JSON.stringify(pullOrder.slice(0, 3)) === "[0,1,2]" &&
-            pullOrder[3] === pull.lines.length - 2 &&
-            pullOrder[4] === pull.lines.length - 1,
+          `${where}: the pull request's lines are its state and ages, labels, author, branches, ..., size, and Diff summary`,
+          JSON.stringify(pullOrder.slice(0, 4)) === "[0,1,2,3]" &&
+            pullOrder[4] === pull.lines.length - 2 &&
+            pullOrder[5] === pull.lines.length - 1,
           JSON.stringify(pull.lines.map((line) => line.cls)),
         );
         // The first line is a page title's gap under the title, the gap a view header leaves
@@ -727,9 +742,10 @@ async function main() {
           ["pull request", pull],
         ]) {
           const author = page.author;
+          const expectedAuthorLine = name === "commit" ? 1 : 3;
           check(
             `${where}: the ${name}'s author starts its line with an 18 px box holding the glyph`,
-            author.line === (name === "commit" ? 1 : 2) &&
+            author.line === expectedAuthorLine &&
               author.box?.width === 18 &&
               author.box.height === 18 &&
               author.box.left === 0 &&

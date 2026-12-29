@@ -80,6 +80,163 @@
   }
 
   /**
+   * The native shell traverses the embedded web view's history. Its availability and the
+   * web page's Shift reveal both cross the bridge here, with the keymap's lifetime.
+   * @param {MetabrowserPublicShortcutRegistry} shortcuts
+   */
+  function bindNativeHistory(shortcuts) {
+    const host = /** @type {Window & {
+     *   metabrowserHost?: {actions?: readonly string[]},
+     *   webkit?: {messageHandlers?: {metabrowserNavigation?: {postMessage(message: unknown): void}}},
+     *   MetabrowserNativeNavigation?: {
+     *     setState(state: {back: boolean, forward: boolean}): void,
+     *     prepareHistoryTransition(direction: "back" | "forward"): void,
+     *   },
+     * }} */ (window);
+    const handler = host.webkit?.messageHandlers?.metabrowserNavigation;
+    if (!handler || !host.metabrowserHost?.actions?.includes("navigation-history")) {
+      return () => {};
+    }
+
+    const available = { back: false, forward: false };
+    const bridge = Object.freeze({
+      /** @param {{back: boolean, forward: boolean}} state */
+      setState(state) {
+        available.back = state?.back === true;
+        available.forward = state?.forward === true;
+        reportInterfaceFont();
+      },
+      /** @param {"back" | "forward"} direction */
+      prepareHistoryTransition(direction) {
+        if (direction === "back" || direction === "forward") {
+          window.MetabrowserPageLabels?.prepareHistoryTransition?.(direction);
+        }
+      },
+    });
+    host.MetabrowserNativeNavigation = bridge;
+
+    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean} | {kind: "interface-font", font: "clean" | "system"}} message */
+    const post = (message) => {
+      if (host.MetabrowserNativeNavigation !== bridge) {
+        return false;
+      }
+      try {
+        handler.postMessage({ ...message, url: window.location.href });
+        return true;
+      } catch {
+        // The host can tear down the message handler while the web view is unloading.
+        return false;
+      }
+    };
+
+    function reportInterfaceFont() {
+      const font = document.documentElement.getAttribute("data-app-font");
+      if (font === "clean" || font === "system") {
+        post({ kind: "interface-font", font });
+      }
+    }
+
+    const fontObserver = new MutationObserver(reportInterfaceFont);
+    fontObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-app-font"],
+    });
+
+    /** @param {"back" | "forward"} direction @param {string} key @param {number} order */
+    function register(direction, key, order) {
+      const action = direction === "back" ? "Go back" : "Go forward";
+      return shortcuts.register({
+        available: () => available[direction],
+        bindings: [{ key }],
+        copy: {
+          action,
+          description:
+            direction === "back"
+              ? "Return to the previous page."
+              : "Open the next page in history.",
+          hint: action,
+        },
+        group: "anywhere",
+        handler: ({ event }) => Boolean(event) && post({ kind: "history", direction }),
+        id: `shell.history-${direction}`,
+        order,
+        scope: "global",
+        surfaces: { help: "always" },
+      });
+    }
+    const releaseBack = register("back", "[", 41);
+    const releaseForward = register("forward", "]", 42);
+
+    let revealed = false;
+    const unsubscribe = shortcuts.subscribe(() => {
+      const visible = shortcuts.isRevealed();
+      if (visible !== revealed && post({ kind: "reveal", visible })) {
+        revealed = visible;
+      }
+    });
+    post({ kind: "state" });
+
+    return () => {
+      fontObserver.disconnect();
+      unsubscribe();
+      releaseBack();
+      releaseForward();
+      if (host.MetabrowserNativeNavigation === bridge) {
+        if (revealed) {
+          post({ kind: "reveal", visible: false });
+        }
+        delete host.MetabrowserNativeNavigation;
+      }
+    };
+  }
+
+  // The first paint reads the cookie in the server bootstrap. Once shell tools
+  // are loaded, keep existing windows in step with later preference changes.
+  function followInterfaceFont() {
+    const select = /** @type {HTMLSelectElement | null} */ (
+      document.getElementById("app-font-select")
+    );
+    if (!select) {
+      return () => {};
+    }
+    const host = /** @type {Window & {
+      getStoredInterfaceFont?(): string,
+      applyInterfaceFont?(font: string, persist: boolean): void,
+    }} */ (window);
+    const { getStoredInterfaceFont, applyInterfaceFont } = host;
+    if (!getStoredInterfaceFont || !applyInterfaceFont) {
+      return () => {};
+    }
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const sync = () => {
+      const stored = getStoredInterfaceFont();
+      const selected = Array.from(select?.options ?? []).find((option) => option.value === stored);
+      const font = selected?.value ?? select?.options[0]?.value;
+      if (font && document.documentElement.getAttribute("data-app-font") !== font) {
+        applyInterfaceFont(font, false);
+      }
+    };
+    window.addEventListener("focus", sync, options);
+    window.addEventListener("pageshow", sync, options);
+    window.cookieStore?.addEventListener(
+      "change",
+      (event) => {
+        if (
+          [...event.changed, ...event.deleted].some(
+            (cookie) => cookie.name === "metabrowser.interfaceFont",
+          )
+        ) {
+          sync();
+        }
+      },
+      options,
+    );
+    sync();
+    return () => controller.abort();
+  }
+
+  /**
    * @param {{shortcuts: MetabrowserPublicShortcutRegistry, shell: ShellKeymapShell}} options
    */
   function createShellKeymap(options) {
@@ -87,6 +244,8 @@
       throw new TypeError("The shell keymap requires a shortcut registry and the shell");
     }
     const { shortcuts, shell } = options;
+    const releaseNativeHistory = bindNativeHistory(shortcuts);
+    const releaseInterfaceFont = followInterfaceFont();
     /** @type {Map<string, {label: string, order: number, release: () => void, target: MetabrowserPublicShortcutTarget}>} */
     const viewTabs = new Map();
     /** Commands registered only while their control exists: `W`.
@@ -119,13 +278,28 @@
     }
 
     /**
-     * The committed view header's control for Up: the Up button in its eyebrow, a file's
-     * and a folder's alike, which has no parent to open at the served root.
+     * The committed view header's control for Up: the Up button in its eyebrow, a file's,
+     * a folder's, or a GitHub detail page's alike, which has no parent to open at the
+     * served root.
      */
     function headerParent() {
       const header = committed().find((child) => child.classList.contains("file-header"));
+      const folderUp = header?.querySelector(".folder-up[data-nav-dir]:not([disabled])") ?? null;
+      if (folderUp) {
+        return /** @type {HTMLElement} */ (folderUp);
+      }
+      const host = committed().find(
+        (child) =>
+          child.classList.contains("pull-request-host") ||
+          child.classList.contains("pull-stack-host") ||
+          child.classList.contains("issue-host") ||
+          child.classList.contains("github-pull"),
+      );
+      const eyebrow = Array.from(host?.children ?? []).find((child) =>
+        child.classList.contains("view-header-eyebrow"),
+      );
       return /** @type {HTMLElement | null} */ (
-        header?.querySelector(".folder-up[data-nav-dir]:not([disabled])") ?? null
+        eyebrow?.querySelector(".folder-up[data-nav-route]:not([disabled])") ?? null
       );
     }
 
@@ -170,23 +344,36 @@
     // nothing and leaves the key alone.
     const releaseParent = registerCommand({
       copy: {
-        action: "Parent folder",
-        description: "Open the folder that contains the current file or folder.",
+        action: "Parent",
+        description: "Open the parent folder, or return to the Pull requests or Issues overview.",
         hint: "Up",
       },
       group: "controls",
       handler: (target) => {
         const dir = target.dataset.navDir;
-        if (dir === undefined) {
-          return false;
+        if (dir !== undefined) {
+          shell.openFolder(dir);
+          return true;
         }
-        shell.openFolder(dir);
-        return true;
+        const route = target.dataset.navRoute;
+        if (route !== undefined && typeof shell.openRoute === "function") {
+          const href =
+            route === "/pulls"
+              ? (window.MetabrowserPullsNav?.overviewHref?.() ?? route)
+              : route === "/issues"
+                ? (window.MetabrowserIssuesNav?.overviewHref?.() ?? route)
+                : route;
+          return shell.openRoute(href);
+        }
+        return false;
       },
       id: "header.parent",
       key: "u",
       order: 10,
-      surfaces: { help: "always", reveal: "always" },
+      // Not on the revealed strip, whose seven items are measured (REVEAL_STRIP_MAX_ITEMS
+      // in keyboard-help.js): Shift badges the [↑] control directly, so the strip keeps
+      // its room for unbadged keys such as ⌃N / ⌃P Stack (as shell.nav-toggle does below).
+      surfaces: { help: "always" },
     });
     /** @type {MetabrowserPublicShortcutTarget | null} */
     let parentTarget = null;
@@ -609,6 +796,8 @@
         return;
       }
       shortcuts.batch(() => {
+        releaseNativeHistory();
+        releaseInterfaceFont();
         for (const key of Array.from(viewTabs.keys())) {
           releaseViewTab(key);
         }

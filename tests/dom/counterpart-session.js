@@ -17,10 +17,10 @@
 // - `copy`: Copy Link with a clipboard that takes the link, one that refuses it, and none,
 //   and a second copy before the first one's confirmation ends, with the status line, a
 //   polite live region, and the chevron's tooltip before and after its confirmation's time;
-// - `mount`: what `mountCounterpart` asks the server and leaves in a corner, for an answer
+// - `mount`: what `mountCounterpart` asks the server and leaves in a slot, for an answer
 //   with a counterpart, the same page again, a page with none, an answer that lands after
-//   the corner was asked for another page, an address that is not https, a failed request,
-//   a refused one, and another provider's answer; then a new corner for a page answered
+//   the slot was asked for another page, an address that is not https, a failed request,
+//   a refused one, and another provider's answer; then a new slot for a page answered
 //   before, drawn before any answer, an answer that changed since, and a page
 //   `prefetchCounterpart` asked for first, asked once.
 //
@@ -110,6 +110,9 @@ class Element extends Node {
   }
   getAttribute(name) {
     return this.attributes.get(name) ?? null;
+  }
+  removeAttribute(name) {
+    this.attributes.delete(name);
   }
   hasAttribute(name) {
     return this.attributes.has(name);
@@ -502,32 +505,32 @@ async function mountSteps() {
     status: 200,
     body: { counterpart: { provider, label, url }, reason: null },
   });
-  const corner = document.createElement("span");
-  corner.className = "view-header-end";
-  document.body.append(corner);
+  const slot = document.createElement("span");
+  slot.className = "view-header-end";
+  document.body.append(slot);
   const tell = async (step, page) => {
     asked.length = 0;
-    const returned = await mb.mountCounterpart(corner, page);
-    const shown = corner.querySelector(".counterpart");
+    const returned = await mb.mountCounterpart(slot, page);
+    const shown = slot.querySelector(".counterpart");
     const link = shown?.querySelector(".counterpart-open") ?? null;
     told.push({
       step,
       asked: [...asked],
       returned:
-        returned === null ? null : returned === shown ? "the button in the corner" : "another",
-      corner: shown === null ? "empty" : link.getAttribute("href"),
+        returned === null ? null : returned === shown ? "the button in the slot" : "another",
+      slot: shown === null ? "empty" : link.getAttribute("href"),
       hook:
         shown === null
           ? null
           : [...shown.attributes.keys()].find((name) => name.startsWith("data-view-on-")),
-      label: link?.textContent ?? null,
+      label: link?.getAttribute("aria-label") ?? null,
     });
   };
   answers.set("/view/README.md", counterpart(URL_OF_PAGE));
   await tell("a page with a counterpart", "/view/README.md");
-  const drawn = corner.querySelector(".counterpart");
+  const drawn = slot.querySelector(".counterpart");
   await tell("the same page again", "/view/README.md");
-  assert.equal(corner.querySelector(".counterpart"), drawn, "the same page keeps its button");
+  assert.equal(slot.querySelector(".counterpart"), drawn, "the same page keeps its button");
   answers.set("/view/notes.txt", { status: 200, body: { counterpart: null, reason: "untracked" } });
   await tell("a page with none", "/view/notes.txt");
   // A page asked for and then another before its answer lands: the late answer is dropped.
@@ -538,14 +541,14 @@ async function mountSteps() {
   });
   answers.set("/pull/7/files", counterpart("https://github.com/octo/demo/pull/7/files"));
   asked.length = 0;
-  const late = mb.mountCounterpart(corner, "/pull/7");
+  const late = mb.mountCounterpart(slot, "/pull/7");
   await tell("another page asked before the first answers", "/pull/7/files");
   land();
   const dropped = await late;
   told.push({
     step: "the first answer lands late",
     returned: dropped,
-    corner: corner.querySelector(".counterpart-open").getAttribute("href"),
+    slot: slot.querySelector(".counterpart-open").getAttribute("href"),
   });
   answers.set("/view/http.md", counterpart("http://github.com/octo/demo/blob/0/http.md"));
   await tell("an answer whose address is not https", "/view/http.md");
@@ -566,7 +569,7 @@ async function mountSteps() {
   await tell("another provider's answer", "/view/elsewhere.md");
   answers.set("/view/a b#c.md", { status: 200, body: { counterpart: null, reason: "missing" } });
   await tell("a page with a space and a hash", "/view/a b#c.md");
-  // A new corner, as a repaint or a return to a page draws: a page answered before is
+  // A new slot, as a repaint or a return to a page draws: a page answered before is
   // drawn before its promise is returned, and asked again; the same answer keeps the
   // button, and one that changed replaces it.
   const again = document.createElement("span");
@@ -585,13 +588,13 @@ async function mountSteps() {
           ? "nothing"
           : before.querySelector(".counterpart-open").getAttribute("href"),
       asked: [...asked],
-      corner:
+      slot:
         after === null ? "empty" : after.querySelector(".counterpart-open").getAttribute("href"),
       sameButton: before !== null && before === after && returned === after,
     });
   };
   answers.set("/view/README.md", counterpart(URL_OF_PAGE));
-  await redraw("a new corner for a page answered before", "/view/README.md");
+  await redraw("a new slot for a page answered before", "/view/README.md");
   const moved =
     "https://github.com/octo/demo/blob/89abcdef0123456789abcdef0123456789abcdef/README.md";
   answers.set("/view/README.md", counterpart(moved));
@@ -607,7 +610,7 @@ async function mountSteps() {
     step: "a page whose answer changed since",
     drawnBeforeTheAnswer: stale ?? "nothing",
     asked: [...asked],
-    corner: fresh.querySelector(".counterpart-open").getAttribute("href"),
+    slot: fresh.querySelector(".counterpart-open").getAttribute("href"),
   });
   answers.set(
     "/view/docs/",
@@ -632,18 +635,18 @@ async function mountSteps() {
     }
     const prefetched = [...asked];
     again.replaceChildren();
-    const corner = document.createElement("span");
-    corner.className = "view-header-end";
-    document.body.append(corner);
+    const slot = document.createElement("span");
+    slot.className = "view-header-end";
+    document.body.append(slot);
     asked.length = 0;
-    const promised = mb.mountCounterpart(corner, page);
-    const before = corner.querySelector(".counterpart-open")?.getAttribute("href") ?? "nothing";
+    const promised = mb.mountCounterpart(slot, page);
+    const before = slot.querySelector(".counterpart-open")?.getAttribute("href") ?? "nothing";
     await promised;
     told.push({
       step,
       drawnBeforeTheAnswer: before,
       asked: [...prefetched, ...asked],
-      corner: corner.querySelector(".counterpart-open").getAttribute("href"),
+      slot: slot.querySelector(".counterpart-open").getAttribute("href"),
     });
   }
   return told;
@@ -687,15 +690,15 @@ async function run() {
   );
   const mountTold = await mountSteps();
   const byStep = Object.fromEntries(mountTold.map((step) => [step.step, step]));
-  const answered = byStep["a new corner for a page answered before"];
+  const answered = byStep["a new slot for a page answered before"];
   assert.equal(answered.drawnBeforeTheAnswer, URL_OF_PAGE);
   assert.equal(answered.asked.length, 1);
   assert.equal(answered.sameButton, true);
   const changed = byStep["a page whose answer changed since"];
   assert.equal(changed.drawnBeforeTheAnswer, URL_OF_PAGE);
-  assert.notEqual(changed.corner, URL_OF_PAGE);
+  assert.notEqual(changed.slot, URL_OF_PAGE);
   const came = byStep["a page whose answer came before its header"];
-  assert.equal(came.drawnBeforeTheAnswer, came.corner, "an answer in hand comes with the header");
+  assert.equal(came.drawnBeforeTheAnswer, came.slot, "an answer in hand comes with the header");
   assert.equal(came.asked.length, 1, "a prefetched page is asked once");
   const flying = byStep["a page whose answer is in flight when its header is drawn"];
   assert.equal(flying.asked.length, 1, "a request in flight is waited for, not repeated");

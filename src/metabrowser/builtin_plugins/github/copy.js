@@ -1,51 +1,55 @@
 // The words the GitHub plugin's three surfaces share when GitHub holds or refuses a
-// request: the Pulls tab, a pull request's page, and a row's changed-files tree. One
-// wording each, so a reader meets the same sentence wherever the same thing happened.
+// request: the Pulls tab, a pull request's page, and a row's changed-files tree. Outcome
+// policies live once on `window.metabrowser` (`static/plugin-sdk-views.js`,
+// `REFRESH_OUTCOME_POLICIES`); this module delegates to them with zero duplicated tables.
 // Pure, with no DOM, so the sessions pin it.
-//
-// Each sentence is fixed copy chosen by the outcome's code, never the server's own text
-// (docs/design-system-messages.md): a job's message, which names its cause, stays in the
-// route's `last_refresh.message` for `metab --api` and agents, and in the event log the
-// page's Details reads.
 
-/**
- * What a rate limit says to a reader. The time is the one the next attempt is made at; a
- * limit with no known end names none. It opens with "GitHub rate limit", whole, which the
- * pull request page's held note keeps visible when it must cut the rest
- * (`.github-pull-meta-lead-held` in styles.css).
- *
- * @param {string | null} when The time the next attempt is made at, already formatted.
- * @returns {string}
- */
-export function rateLimitText(when) {
-  return when === null
-    ? "GitHub rate limit reached."
-    : `GitHub rate limit reached. Next attempt after ${when}.`;
+/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "setupHelp" | "shouldPauseRefreshWatch" | "savedGitHubData">} */
+function outcomeSdk() {
+  const sdk = globalThis.window?.metabrowser;
+  if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
+    throw new Error("window.metabrowser refresh-outcome helpers are not loaded");
+  }
+  return sdk;
 }
 
 /**
- * What a refresh that ended with an outcome says, where every surface says it alike: one
- * sentence each, so a surface can follow it with one of its own. A missing or outdated
- * GitHub CLI is fixed from its download page, which the surface links beside the sentence
- * (`setupHelp`), so the sentence names no step; signing in has no page, so its sentence is
- * the step, which names github.com because `gh auth login` alone can sign in to another
- * host.
+ * Look up the shared policy for *outcome*, or null for unknown/non-failure codes.
  *
- * @type {Readonly<Record<string, string>>}
+ * @param {string} outcome
+ * @returns {RefreshOutcomePolicy | null}
  */
-const REFRESH_FAILURES = Object.freeze({
-  gh_missing: "GitHub CLI is not installed.",
-  gh_too_old: "GitHub CLI needs an update.",
-  not_logged_in: "Run gh auth login --hostname github.com to sign in to GitHub.",
-  network_error: "Could not reach GitHub.",
-  github_unavailable: "GitHub is temporarily unavailable.",
-  cache_unwritable: "Could not save the GitHub update.",
-});
+export function refreshOutcomePolicy(outcome) {
+  return outcomeSdk().refreshOutcomePolicy(outcome);
+}
+
+/**
+ * Whether background refresh watching should pause on *outcome*.
+ *
+ * @param {string} outcome
+ * @returns {boolean}
+ */
+export function shouldPauseRefreshWatch(outcome) {
+  return outcomeSdk().shouldPauseRefreshWatch(outcome);
+}
+
+/**
+ * What a rate limit says to a reader. The time is the one the next attempt is made at, which
+ * the SDK formats from the stamp; a limit with no known end names none. It opens with
+ * "GitHub rate limit", whole, which the pull request page's held note keeps visible when it
+ * must cut the rest (`.github-pull-meta-lead-held` in styles.css).
+ *
+ * @param {string | null} stamp The ISO 8601 instant the next attempt is made at.
+ * @param {number} [nowMs] The caller's clock; the reader's when it has none.
+ * @returns {string}
+ */
+export function rateLimitText(stamp, nowMs) {
+  return outcomeSdk().rateLimitText(stamp, nowMs);
+}
 
 /**
  * What a refresh that ended with *outcome* says: the surface's own words for it, the
- * shared ones, or the surface's *fallback* for any outcome neither names. An outcome is the
- * server's text, so only a table's own entries answer it.
+ * shared policy's fixed copy, or the surface's *fallback* for any outcome neither names.
  *
  * @param {string} outcome The `last_refresh.outcome`, never "succeeded" or "rate_limited".
  * @param {Readonly<Record<string, string>>} own The surface's words for the outcomes it
@@ -54,10 +58,7 @@ const REFRESH_FAILURES = Object.freeze({
  * @returns {string}
  */
 export function refreshFailureText(outcome, own, fallback) {
-  if (Object.hasOwn(own, outcome)) {
-    return own[outcome];
-  }
-  return Object.hasOwn(REFRESH_FAILURES, outcome) ? REFRESH_FAILURES[outcome] : fallback;
+  return outcomeSdk().refreshFailureText(outcome, own, fallback);
 }
 
 /**
@@ -68,7 +69,18 @@ export function refreshFailureText(outcome, own, fallback) {
  * @returns {"install" | "update" | undefined}
  */
 export function setupHelp(outcome) {
-  return outcome === "gh_missing" ? "install" : outcome === "gh_too_old" ? "update" : undefined;
+  return outcomeSdk().setupHelp(outcome);
+}
+
+/**
+ * What the remedy for saved data this version cannot read says on its button, and what a
+ * reset that did not clear says instead of the failure: the words of the page's one reset
+ * (`metabrowser.savedGitHubData`), which the folder views' notices say too.
+ *
+ * @returns {Pick<MetabrowserSavedGitHubData, "label" | "failed">}
+ */
+export function savedDataCopy() {
+  return outcomeSdk().savedGitHubData;
 }
 
 /**

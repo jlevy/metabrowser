@@ -32,7 +32,7 @@ written.
 ## Test: the segments are the folder’s files
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab --event-log --api /api/tree
+$ METABROWSER_STATE_DIR=$PWD/state metab api /api/tree --event-log
 api: /api/tree
 status: 200
 {
@@ -72,9 +72,10 @@ status: 200
 ## Test: a segment is an event log, with its views
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab --event-log --show events-20261119T210201Z-p4242-000.jsonl
+$ METABROWSER_STATE_DIR=$PWD/state metab show events-20261119T210201Z-p4242-000.jsonl --event-log
 show: events-20261119T210201Z-p4242-000.jsonl
 route: /view/events-20261119T210201Z-p4242-000.jsonl
+object: file events-20261119T210201Z-p4242-000.jsonl
 kind: event-log
 views: timeline (default, key V), latency (key L), kinds (key B), errors (key E), raw (key S)
 model: jsonl envelope; size=3130
@@ -87,7 +88,7 @@ The newer segment is the record of a stuck pull request page; its Errors say wha
 ended.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab --event-log --api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl&kind=job'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl&kind=job' --event-log
 api: /api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl&kind=job
 status: 200
 {
@@ -101,7 +102,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -109,7 +111,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -168,7 +177,11 @@ status: 200
               "kind": "request",
               "name": "POST /api/plugin/github/pull-refresh"
             }
-          ]
+          ],
+          "summary": "Refresh pull request #615",
+          "caller": {
+            "request": "POST /api/plugin/github/pull-refresh"
+          }
         }
       ]
     }
@@ -188,7 +201,13 @@ status: 200
         "type": "span",
         "key": "4242:12",
         "kind": "job",
+        "traffic": "local",
         "name": "comparison_cache.manifest",
+        "summary": "Build diff file list",
+        "caller": {
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
         "start_ms": 68531.0,
         "dur_ms": null,
         "outcome": null,
@@ -220,7 +239,7 @@ status: 200
 ## Test: a person with no log yet is told where one is written
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/empty metab --event-log --api /api/tree
+$ METABROWSER_STATE_DIR=$PWD/empty metab api /api/tree --event-log
 Error: there is no event log at [CWD]/empty/events: a served metab writes one there (METABROWSER_EVENT_LOG=0 turns it off, and a one-shot command writes none)
 ? 1
 ```
@@ -228,23 +247,21 @@ Error: there is no event log at [CWD]/empty/events: a served metab writes one th
 ## Test: the flag names the folder, so ROOT is refused
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab . --event-log --api /api/tree
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --event-log names the folder to open; ROOT is not used with it               │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ METABROWSER_STATE_DIR=$PWD/state metab api /api/tree -C . --event-log
+Usage: metab api [OPTIONS] ROUTE
+Try 'metab api --help' for help.
+
+Error: --event-log names the root directory; do not pass -C/--root beside it
 ? 2
 ```
 
 ## Test: a mode with no folder refuses it
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab --event-log --doctor
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --event-log not valid with --doctor                                          │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ METABROWSER_STATE_DIR=$PWD/state metab doctor --event-log
+Usage: metab doctor [OPTIONS]
+Try 'metab doctor --help' for help.
+
+Error: No such option: --event-log
 ? 2
 ```

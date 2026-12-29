@@ -1,4 +1,19 @@
 $defs:
+  AliasEmail:
+    maxLength: 254
+    minLength: 3
+    pattern: ^ *[^\x00-\x20\x7f@<>"]+@[^\x00-\x20\x7f@<>"]+ *$
+    type: string
+  AliasLogin:
+    maxLength: 100
+    minLength: 1
+    pattern: ^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,93}\[bot\]|[A-Za-z0-9_-]{0,98})?$
+    type: string
+  AliasRepo:
+    maxLength: 140
+    minLength: 3
+    pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$
+    type: string
   CanonicalTimestamp:
     pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?Z$
     type: string
@@ -14,6 +29,36 @@ $defs:
     - at
     - version
     title: ConfigUpgrade
+    type: object
+  ContributorAliases:
+    additionalProperties: false
+    description: Optional ``contributor_aliases`` block in ``config.yml`` (emails hashed in memory).
+    properties:
+      global:
+        anyOf:
+        - additionalProperties:
+            $ref: '#/$defs/AliasLogin'
+          propertyNames:
+            $ref: '#/$defs/AliasEmail'
+          type: object
+        - type: 'null'
+        default: null
+        title: Global
+      repos:
+        anyOf:
+        - additionalProperties:
+            additionalProperties:
+              $ref: '#/$defs/AliasLogin'
+            propertyNames:
+              $ref: '#/$defs/AliasEmail'
+            type: object
+          propertyNames:
+            $ref: '#/$defs/AliasRepo'
+          type: object
+        - type: 'null'
+        default: null
+        title: Repos
+    title: ContributorAliases
     type: object
   LayoutFormat:
     pattern: ^f[0-9]{2,}$
@@ -38,6 +83,11 @@ description: |-
   Migration publishes it last, so a layout ahead of its config marks an interrupted
   migration rather than a user edit.
 properties:
+  contributor_aliases:
+    anyOf:
+    - $ref: '#/$defs/ContributorAliases'
+    - type: 'null'
+    default: null
   format:
     $ref: '#/$defs/LayoutFormat'
   inventory_max_files:
@@ -73,4 +123,4 @@ title: ApplicationConfig
 type: object
 x-softschema:
   contract: metabrowser.config:ApplicationConfig/v1
-  schema_sha256: d9e764bbcb41060cf680bf0eae9f7087889df76208dfaddd9dd23a6b1b465c86
+  schema_sha256: 66f595bc293df8c559f9f71f1522a10140e25e7d4cbdb20e9953a8397d0322fe

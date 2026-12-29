@@ -77,6 +77,7 @@ from devtools.check_parity import IN_PROCESS_COMMAND
 from metabrowser import mirror_refresh
 from metabrowser.builtin_plugins.github.gh import forget_account
 from metabrowser.builtin_plugins.github.gh_status import forget_github_status
+from metabrowser.builtin_plugins.github.provider_seed import forget_candidates
 from metabrowser.cache import records
 from metabrowser.cache.acquire import PublishedSource
 from metabrowser.cache.identity import (
@@ -89,7 +90,7 @@ from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource, classify_root_argument
 from metabrowser.cli import clone_report
-from metabrowser.cli.main import _run_cli
+from metabrowser.cli.app import run_cli
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.source import reset_source_session, serve_subject_opener
@@ -386,17 +387,19 @@ def run_metab(args: Sequence[str]) -> Invocation:
     Each ``metab`` is a process of its own, so it starts with no GitHub status kept from
     the command before; otherwise the ``gh`` calls a golden records would depend on how
     long that command took. Nor does it know the login the account check last heard, so
-    its first check is unconditional, as a new process's is.
+    its first check is unconditional, as a new process's is, or which store of an earlier
+    version it last could not carry, so it looks at each again.
     """
 
     forget_github_status()
     forget_account()
+    forget_candidates()
     out = io.StringIO()
     err = io.StringIO()
     exit_code = 0
     with redirect_stdout(out), redirect_stderr(err):
         try:
-            _run_cli(list(args), prog_name="metab")
+            run_cli(list(args), prog_name="metab")
         except SystemExit as exc:
             exit_code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
         sys.stdout.flush()

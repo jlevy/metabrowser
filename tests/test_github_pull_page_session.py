@@ -400,7 +400,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
         transport="https",
         form="url",
         normalized=CANONICAL,
-        selection=RepositorySelection(kind="pull_request", pull_request=7),
+        selection=RepositorySelection(kind="pull-request", pull_request=7),
     )
     published = asyncio.run(acquire_source(source, home=home))
     # The pull request could not be opened when serving began, as when gh is missing,
@@ -972,20 +972,20 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             "its Pulls row in hand, mounted with no record in hand: header github-pull-cold, tab column github-pull-cold",
             'two repositories\' rows for its number, mounted with no record in hand: title "Pull request #7", plain',
         ],
-        # The header's corner, for the View on GitHub button (mb-4wqh): right after the
-        # title from the cold header on, one corner for the page's life, and the page asks
-        # the SDK for the button of the address it is at after each header paint. An SDK
-        # with no button leaves the corner empty.
+        # The slot for the View on GitHub button (mb-4wqh): right after the title from the
+        # cold header on, one slot for the page's life, and the page asks the SDK for the
+        # button of the address it is at after each header paint. An SDK with no button
+        # leaves the slot empty.
         "counterpart": [
-            'mounted with no record in hand: the corner after the title "Pull request #7"; '
+            'mounted with no record in hand: the slot after the title "Pull request #7"; '
             "asked /pull/7",
-            'its record lands: the corner after the title "Count to two in the app", '
-            "the same corner; asked /pull/7",
-            'a poll brings a new title: the corner after the title "Count to three in the app", '
-            "the same corner; asked /pull/7",
-            'the route shows Checks: the corner after the title "Count to three in the app", '
-            "the same corner; asked /pull/7/checks",
-            'an SDK with no button: the corner after the title "Count to two in the app"; '
+            'its record lands: the slot after the title "Count to two in the app", '
+            "the same slot; asked /pull/7",
+            'a poll brings a new title: the slot after the title "Count to three in the app", '
+            "the same slot; asked /pull/7",
+            'the route shows Checks: the slot after the title "Count to three in the app", '
+            "the same slot; asked /pull/7/checks",
+            'an SDK with no button: the slot after the title "Count to two in the app"; '
             "asked for none",
         ],
         # C, G, D, and E run the page's setTab through the shortcut facade, with or without
@@ -998,15 +998,16 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
         # control does in the paint on screen: Browse code asks to serve the head, by its
         # commit and under its ref, and, once a refresh serves it, opens the code; Refresh
         # asks for a refresh, and moves up to 1 when Browse code goes. View on GitHub, the
-        # corner's button, is not numbered (mb-4wqh).
+        # title's button, is not numbered (mb-4wqh).
         "tabKeys": [
             "before the record, the tab column in the page: "
-            "Conversation C, Docs D, Changes G, Checks E; live conversation docs files checks",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E; "
+            "live conversation commits docs files checks",
             "C: showed Conversation",
             "G: opened the files route",
             "the record arrives and paintHeader keeps the column: "
-            "Conversation C, Docs D, Changes G, Checks E",
-            "live: conversation docs files checks",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E",
+            "live: conversation commits docs files checks",
             "numbered: 1 Browse code",
             "1: POST /api/source/pin "
             '{"oid":"85fcb2fa9e77eb5db485ffef445cbbc645d6db4a","under":"refs/pull/7/head",'
@@ -1043,15 +1044,15 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             "Ctrl+G: not handled",
             "staged inert: G: not handled",
             "committed: G: opened the files route",
-            "disposed: Conversation none, Docs none, Changes none, Checks none; keys none; G: not handled",
+            "disposed: Conversation none, Commits none, Docs none, Changes none, Checks none; keys none; G: not handled",
             "a failed first read takes the column out: live none",
             "G: not handled",
             "on Changes, Shift held while it is out: badges none",
             "the next read answers, and the returning tabs are badged: "
-            "Conversation C, Docs D, Changes G, Checks E",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E",
             "the next read answers and paintHeader puts the column back: "
-            "Conversation C, Docs D, Changes G, Checks E",
-            "live: conversation docs files checks",
+            "Conversation C, Commits M, Docs D, Changes G, Checks E",
+            "live: conversation commits docs files checks",
             "G: showed Changes",
             # Guided Review's tab and its key R (Docs holds D) exist only where the description
             # opens a `guided-review` fence: the link leads the bar when a record brings one, stays while its tab is shown, and leaves the bar, and the
@@ -1059,22 +1060,22 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             # another fence, which the server's parse can (mb-y0en), so the example shows
             # the tab too. On the front page, which a block makes the guide, R shows the
             # page on screen and opens no second entry of it (B20 of review B on #677).
-            "no block in the description: Conversation C, Docs D, Changes G, Checks E; "
-            "live conversation docs files checks",
+            "no block in the description: Conversation C, Commits M, Docs D, Changes G, Checks E; "
+            "live conversation commits docs files checks",
             "R: not handled",
             "a block in the description: "
-            "Guided Review R, Conversation C, Docs D, Changes G, Checks E; "
-            "live conversation docs files guided checks",
+            "Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E; "
+            "live conversation commits docs files guided checks",
             "R: showed Guided Review",
             "the route arrives: Guided Review",
             "the block leaves while its tab is shown: "
-            "Guided Review R, Conversation C, Docs D, Changes G, Checks E; Guided Review",
-            "back on Conversation: Conversation C, Docs D, Changes G, Checks E; R: not handled",
+            "Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E; Guided Review",
+            "back on Conversation: Conversation C, Commits M, Docs D, Changes G, Checks E; R: not handled",
             "the block returns while Shift is held: "
-            "badges Guided Review R, Conversation C, Docs D, Changes G, Checks E",
+            "badges Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E",
             "R: showed Guided Review",
             "an example of the block inside another fence: "
-            "Guided Review R, Conversation C, Docs D, Changes G, Checks E",
+            "Guided Review R, Conversation C, Commits M, Docs D, Changes G, Checks E",
             # The guide loads what draws its steps as it mounts, so a step shows whole
             # (mb-7bu6); this page has neither, and the guide says so once for each.
             "the guide, with no diff plugin or allowlist here, said: "
@@ -1132,31 +1133,30 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             "the diff plugin's assets not loading: The switch request failed.; asked nothing",
             "the switch module not loading: The switch request failed.; asked nothing",
         ],
-        # The Diff summary's wait, which the event log hears of only if it runs late: at the
-        # late threshold the placeholder says how long it has waited and offers Details, whose
-        # panel reads this page's records; leaving ends the wait never_completed, a summary
-        # that arrives ends it ok and closes the panel, and a failed refresh's Details read the
-        # failures around when it ended (mb-9zp5).
+        # The Diff summary's wait still reports into `/api/event-log` via `eventReports.wait`
+        # (surfacing in the Cloud Status popover), with no inline late banner or Details toggle.
         "eventLogDetails": _event_log_details_steps(),
-        # The page has no Refresh of its own (mb-ablv): a status line that says what to retry
-        # or fetch ends in its remedy, which waits, muted, until the refresh it asked for runs.
+        # The page has no Refresh of its own (mb-ablv): ambient connectivity failures over a
+        # cached record route to Cloud Status; actionable failures and unfetched PRs render one
+        # calm status line with a single remedy and no inline Details toggle.
         "statusRemedies": [
-            'a current record whose last refresh failed: status "Could not reach '
-            'GitHub.DetailsRetry"; remedy Retry; note none; asked nothing; Refresh may '
-            "refresh it",
-            'Retry pressed, its refresh not yet started: status "Could not reach '
-            'GitHub.DetailsRetry"; remedy Retry (waiting); note none; asked POST '
+            "a current record with ambient network_error: status none; remedy none; note none; "
+            "asked nothing; Refresh may refresh it",
+            'a current record whose last refresh failed: status "GitHub CLI could not complete '
+            'the request.Retry"; remedy Retry; note none; asked nothing; Refresh may refresh it',
+            'Retry pressed, its refresh not yet started: status "GitHub CLI could not complete '
+            'the request.Retry"; remedy Retry (waiting); note none; asked POST '
             '/api/plugin/github/pull-refresh {"number":8,"retry":true}; Refresh has '
             "nothing to refresh",
-            'Retry pressed again while it waits: status "Could not reach GitHub.DetailsRetry"; '
-            "remedy Retry (waiting); note none; asked nothing; Refresh has nothing to "
-            "refresh",
+            'Retry pressed again while it waits: status "GitHub CLI could not complete the '
+            'request.Retry"; remedy Retry (waiting); note none; asked nothing; Refresh has '
+            "nothing to refresh",
             "the refresh runs: status none; remedy none; note shown; asked nothing; Refresh "
             "has nothing to refresh",
             'a direct link to a pull request whose fetch failed: status "This pull request has '
-            'not been fetched yet.Could not reach GitHub.DetailsFetch"; remedy Fetch; note '
+            'not been fetched yet. Could not reach GitHub.Fetch"; remedy Fetch; note '
             "none; asked nothing; Refresh may refresh it",
-            'Fetch pressed: status "Could not reach GitHub.Details"; '
+            'Fetch pressed: status "Could not reach GitHub."; '
             "remedy none; note shown; asked POST /api/plugin/github/pull-refresh "
             '{"number":7,"retry":true,"wait_core":true}; Refresh has nothing to refresh',
             'a direct link to a copy saved by another version: status "The saved copy of this '
@@ -1168,26 +1168,11 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
 
 def _event_log_details_steps() -> list[str]:
     wait = 'githubPull:diffSummary {"number":7} timed from its start'
-    late = 'the late line "The summary of changes has not arrived after 10 s. Details"'
-    asked = 'Details asked for {"client":"k3v9q2zx"}, abortable true'
     return [
         f"mounted, the comparison not yet read: the pending placeholder; {wait} running",
-        f"still waiting at the late threshold: {late}; {wait} running",
-        asked,
-        "Details opened: expanded true; the panel says "
-        '"Still running: checkout._pull_job for 61.0 s"',
-        "Details closed: expanded false; panel in the header false",
-        asked,
-        f"the page left: panel in the header false; expanded false; {wait} ended never_completed",
-        f"another page, late: {late}; {wait} running",
-        asked,
-        f"its comparison read, its Details open: the summary; {wait} ended ok",
-        "the late line's Details: expanded false; panel in the header false",
+        f"the page left before arrival: the pending placeholder; {wait} ended never_completed",
         f"a page whose comparison is read at once: the summary; {wait} ended ok",
-        'a failed refresh, ended 2026-09-17T12:30:00Z: "Could not reach GitHub.Details"',
-        'Details asked for {"client":"k3v9q2zx","since":"2026-09-17T11:30:00Z",'
-        '"until":"2026-09-17T12:31:00Z"}, abortable true',
-        'no reporter: "The event log is not available here."',
+        "a cached failed refresh: status hidden true",
     ]
 
 
@@ -1389,8 +1374,8 @@ def test_description_is_final_at_first_paint_and_on_a_revisit() -> None:
             "whileHeld": {
                 "holding": True,
                 "tabColumn": "live",
-                "live": ["conversation", "docs", "files", "checks"],
-                "badges": "Conversation C, Docs D, Changes G, Checks E",
+                "live": ["conversation", "commits", "docs", "files", "checks"],
+                "badges": "Conversation C, Commits M, Docs D, Changes G, Checks E",
                 "g": "opened the files route",
                 "stackMenus": 1,
                 "stackKeys": "pulls.stack.top, pulls.stack.base",
@@ -1400,8 +1385,8 @@ def test_description_is_final_at_first_paint_and_on_a_revisit() -> None:
             "released": {
                 "holding": False,
                 "tabColumn": "live",
-                "live": ["conversation", "docs", "files", "checks"],
-                "badges": "Conversation C, Docs D, Changes G, Checks E",
+                "live": ["conversation", "commits", "docs", "files", "checks"],
+                "badges": "Conversation C, Commits M, Docs D, Changes G, Checks E",
                 # Nothing went inert, so focus never left the Changes link to be given back.
                 "focus": "none",
                 "g": "opened the files route",

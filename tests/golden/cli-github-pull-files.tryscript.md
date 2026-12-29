@@ -56,7 +56,7 @@ A row keeps the path, the path before a rename, GitHub’s status, and the line 
 `display` is the path as it is painted.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=7'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=7' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=7
 status: 200
 {
@@ -119,7 +119,7 @@ files. `offset` and `limit` choose the rows; `limit=0` answers the envelope alon
 A rename keeps the old path in `previous_path`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106&limit=4'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=106&limit=4' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=106&limit=4
 status: 200
 {
@@ -199,7 +199,7 @@ status: 200
 `display`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106&offset=246'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=106&offset=246' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=106&offset=246
 status: 200
 {
@@ -269,7 +269,7 @@ status: 200
 request may have more files than GitHub lists.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=105&limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=105&limit=0' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=105&limit=0
 status: 200
 {
@@ -313,7 +313,7 @@ The two pages before it were published as they arrived, so the list holds 200 fi
 why it stopped.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=104&limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=104&limit=0' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=104&limit=0
 status: 200
 {
@@ -355,7 +355,7 @@ The last refresh ran as `octo-reader` and failed, so the list `someone-else` rea
 `stale` although nothing about the pull request is newer.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=103'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=103' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=103
 status: 200
 {
@@ -413,7 +413,7 @@ status: 200
 ## Test: a list nothing has fetched is absent, and a read does not fetch it
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=9'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=9' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=9
 status: 200
 {
@@ -444,7 +444,7 @@ status: 200
 ? 0
 ```
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=12&limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=12&limit=0' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=12&limit=0
 status: 200
 {
@@ -475,7 +475,7 @@ status: 200
 ? 0
 ```
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=13&limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=13&limit=0' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=13&limit=0
 status: 200
 {
@@ -509,7 +509,7 @@ status: 200
 ## Test: a request the route cannot answer is refused
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pull-files
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-files -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files
 status: 400
 {
@@ -520,7 +520,7 @@ Error: /api/plugin/github/pull-files returned HTTP 400
 ? 1
 ```
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=7&limit=3001'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=7&limit=3001' -C https://github.com/octo/demo
 api: /api/plugin/github/pull-files?number=7&limit=3001
 status: 400
 {
@@ -531,7 +531,7 @@ Error: /api/plugin/github/pull-files?number=7&limit=3001 returned HTTP 400
 ? 1
 ```
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data bad-number.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data bad-number.json
 api: /api/plugin/github/pull-files-refresh
 status: 400
 {
@@ -554,9 +554,10 @@ read, and a path the list lacks is reported, not refused.
 A name the display rule changes is printed as it is painted.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/7/files/docs/new.md
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7/files/docs/new.md -C https://github.com/octo/demo
 show: /pull/7/files/docs/new.md
 route: /pull/7/files/docs/new.md
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&build=[BUILD]&store=[STORE]; file=docs/new.md file_list=current listed=added complete=True
@@ -564,9 +565,10 @@ model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/106/files/weird/bell%07name.txt
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/106/files/weird/bell%07name.txt -C https://github.com/octo/demo
 show: /pull/106/files/weird/bell%07name.txt
 route: /pull/106/files/weird/bell%07name.txt
+object: pull-request 106
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=absent reason=not_cached tab=files comparison_route=None; file=weird/bell�name.txt file_list=current listed=added complete=True
@@ -574,9 +576,10 @@ model: pull envelope; state=absent reason=not_cached tab=files comparison_route=
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/7/files/no/such/file.py
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7/files/no/such/file.py -C https://github.com/octo/demo
 show: /pull/7/files/no/such/file.py
 route: /pull/7/files/no/such/file.py
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&build=[BUILD]&store=[STORE]; file=no/such/file.py file_list=current listed=no complete=True
@@ -586,9 +589,10 @@ model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00
 A pull request with no list of files says so, and a read does not fetch one.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/9/files/docs/new.md
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/9/files/docs/new.md -C https://github.com/octo/demo
 show: /pull/9/files/docs/new.md
 route: /pull/9/files/docs/new.md
+object: pull-request 9
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=closed fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=0 reviews=0 review_comments=0 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=9&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd&base_policy=merge_base&build=[BUILD]&store=[STORE]; file=docs/new.md file_list=absent file_list_reason=not_cached
@@ -598,7 +602,7 @@ model: pull envelope; state=stale pull_state=closed fetched_at=2026-09-17T12:00:
 A path that is not a normalized one is not an address of this grammar.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/7/files/docs/../new.md
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7/files/docs/../new.md -C https://github.com/octo/demo
 Error: /pull/7/files/docs/../new.md is not a route this grammar accepts
 ? 1
 ```
@@ -606,7 +610,7 @@ Error: /pull/7/files/docs/../new.md is not a route this grammar accepts
 ## Test: a folder has no repository to list
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab folder --api '/api/plugin/github/pull-files?number=7&limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-files?number=7&limit=0' -C folder
 api: /api/plugin/github/pull-files?number=7&limit=0
 status: 200
 {
@@ -637,7 +641,7 @@ status: 200
 ? 0
 ```
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab folder --api /api/plugin/github/pull-files-refresh --data retry-7.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-files-refresh -C folder --data retry-7.json
 api: /api/plugin/github/pull-files-refresh
 status: 409
 {
@@ -656,7 +660,7 @@ delegates these same arguments to the real CLI, pinning only this test process�
 UUID; its new generation differs from the cached one.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" --files-refresh https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data retry-7.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" --files-refresh api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data retry-7.json
 api: /api/plugin/github/pull-files-refresh
 status: 202
 {
@@ -733,7 +737,7 @@ status: 200
 Pull request 106’s list is current, so expanding its row starts nothing: `not_due`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data refresh-106.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data refresh-106.json
 api: /api/plugin/github/pull-files-refresh
 status: 200
 {

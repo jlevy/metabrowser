@@ -39,13 +39,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict
 
 from metabrowser.builtin_plugins.github.pull_change_sums import accumulate
-from metabrowser.builtin_plugins.github.pull_files_route import list_file_stamp
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_PULL_FILES_BYTES,
     PullFileList,
+    pull_files_stamps,
     read_pull_files,
 )
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.git.wire import GitChangeSize
 from metabrowser.http_caching import build_scoped_etag
 
@@ -148,11 +149,17 @@ class _Sums:
     statuses: tuple[tuple[str, int], ...] = ()
 
 
-type _Stamp = tuple[int, int, int]
+type _Stamp = BlobStamp
 
-# The sums kept, by home, slug, and number, each with the stamp it was read at.
+# The sums kept, by home, slug, and number, each with the ``blob_meta`` stamp it was read at.
 _KEPT: OrderedDict[tuple[str, str, int], tuple[_Stamp, _Sums]] = OrderedDict()
 _KEPT_LOCK: Final = threading.Lock()
+
+
+def _clear_kept_for_source(home: str, slug: str) -> None:
+    with _KEPT_LOCK:
+        for key in [k for k in _KEPT if k[0] == home and k[1] == slug]:
+            _KEPT.pop(key, None)
 
 
 def summary_numbers(params: Mapping[str, str]) -> tuple[int, ...]:
@@ -243,8 +250,9 @@ def _summed_lists(
     budget = MAX_SUMMARY_BYTES
     read_any = False
     out: dict[int, _Sums | SummaryAbsence] = {}
+    stamps = pull_files_stamps(home, slug, numbers)
     for number in numbers:
-        stamp = list_file_stamp(home, slug, number)
+        stamp = stamps.get(number)
         if stamp is None:
             out[number] = "not_cached"
             continue

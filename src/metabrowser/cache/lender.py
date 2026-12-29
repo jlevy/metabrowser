@@ -174,7 +174,7 @@ def _shell_word(shown: str) -> str:
 def checkout_command(source_url: str, checkout: Path | str) -> str:
     """The command that serves *source_url* borrowing from *checkout*, ready to paste."""
 
-    return f"metab {shlex.quote(source_url)} --checkout {_shell_word(show_path(checkout))}"
+    return f"metab serve {shlex.quote(source_url)} --checkout {_shell_word(show_path(checkout))}"
 
 
 def redact_userinfo(url: str, *, keep_user: bool = False) -> str:
@@ -652,6 +652,17 @@ def lender_present(lender: StoreLender) -> bool:
     return lender_problem(lender) is None
 
 
+def has_stale_boundary(git_dir: Path, lender: StoreLender) -> bool:
+    """Whether the store owns a shallow file while the checkout no longer has one."""
+
+    boundary = git_dir / "shallow"
+    try:
+        owned = stat.S_ISREG(os.lstat(boundary).st_mode)
+    except OSError:
+        return False
+    return owned and not os.path.lexists(lender_boundary_path(lender))
+
+
 def drop_stale_boundary(git_dir: Path, lender: StoreLender) -> bool:
     """Remove a boundary the store owns once the checkout has no shallow file; whether it did.
 
@@ -663,14 +674,9 @@ def drop_stale_boundary(git_dir: Path, lender: StoreLender) -> bool:
     Under the fetch lock, since the boundary is Git's to write during a fetch.
     """
 
-    boundary = git_dir / "shallow"
-    try:
-        owned = stat.S_ISREG(os.lstat(boundary).st_mode)
-    except OSError:
+    if not has_stale_boundary(git_dir, lender):
         return False
-    if not owned or os.path.lexists(lender_boundary_path(lender)):
-        return False
-    boundary.unlink()
+    (git_dir / "shallow").unlink()
     return True
 
 
@@ -817,25 +823,8 @@ def collection_doubt(lender: StoreLender, oids: list[str]) -> str | None:
     return None
 
 
-async def sweep_dangling_refs(
-    target: RepositoryStoreTarget, lock_fd: int, lender: StoreLender
-) -> Sweep:
-    """Delete every ref whose object the store cannot read and the lender has shown gone.
-
-    Git's connectivity check walks every ref and dies on ``bad object``, so one dangling ref
-    wedges a fetch that neither brings it nor prunes it: a pull request's fetch on any such
-    ref, and a refresh on a ``refs/pull/<n>/head``, which its refspecs do not name. A checkout
-    makes one by collecting objects it no longer refers to, so an overlay is swept before each
-    fetch, holding the fetch lock (*lock_fd*). A ref the origin still has comes back with the
-    next fetch of it. Measured 2026-11-02: 0.12 s on a replica, 0.25 s at 1,632 refs.
-
-    A ref is deleted only when :func:`collection_doubt` finds no sign that *lender* still
-    holds its object; otherwise nothing is deleted and :class:`LenderGoneError` is raised,
-    since a fetch would fail on the same unreadable objects.
-
-    The commits the surviving refs name are what the store already has from the origin,
-    and the fetch offers them too (:func:`negotiation_tip_args`).
-    """
+async def _inspect_dangling_refs(target: RepositoryStoreTarget, lender: StoreLender) -> Sweep:
+    """Read-only inspection of dangling refs and held commits in an overlay store."""
 
     listed = await run_git(
         ["for-each-ref", "--format=%(objectname) %(refname)"],
@@ -856,17 +845,51 @@ async def sweep_dangling_refs(
         doubt = await asyncio.to_thread(collection_doubt, lender, gone)
         if doubt is not None:
             raise LenderGoneError(doubt)
-        await run_git(
-            ["update-ref", "--no-deref", "--stdin"],
-            target=target,
-            policy=ACQUISITION_POLICY,
-            pass_fds=(lock_fd,),
-            stdin_bytes="".join(f"delete {ref}\n" for ref in dangling).encode(
-                "utf-8", "surrogateescape"
-            ),
-        )
     held = sorted({oid for oid, _ref in rows if kinds.get(oid) == "commit"})
     return Sweep(tuple(dangling), tuple(held))
+
+
+async def _delete_dangling_refs(
+    target: RepositoryStoreTarget, lock_fd: int, dangling: tuple[str, ...]
+) -> None:
+    """Delete *dangling* refs from *target* under the fetch lock (*lock_fd*)."""
+
+    if not dangling:
+        return
+    await run_git(
+        ["update-ref", "--no-deref", "--stdin"],
+        target=target,
+        policy=ACQUISITION_POLICY,
+        pass_fds=(lock_fd,),
+        stdin_bytes="".join(f"delete {ref}\n" for ref in dangling).encode(
+            "utf-8", "surrogateescape"
+        ),
+    )
+
+
+async def sweep_dangling_refs(
+    target: RepositoryStoreTarget, lock_fd: int, lender: StoreLender
+) -> Sweep:
+    """Delete every ref whose object the store cannot read and the lender has shown gone.
+
+    Git's connectivity check walks every ref and dies on ``bad object``, so one dangling ref
+    wedges a fetch that neither brings it nor prunes it: a pull request's fetch on any such
+    ref, and a refresh on a ``refs/pull/<n>/head``, which its refspecs do not name. A checkout
+    makes one by collecting objects it no longer refers to, so an overlay is swept before each
+    fetch, holding the fetch lock (*lock_fd*). A ref the origin still has comes back with the
+    next fetch of it. Measured 2026-11-02: 0.12 s on a replica, 0.25 s at 1,632 refs.
+
+    A ref is deleted only when :func:`collection_doubt` finds no sign that *lender* still
+    holds its object; otherwise nothing is deleted and :class:`LenderGoneError` is raised,
+    since a fetch would fail on the same unreadable objects.
+
+    The commits the surviving refs name are what the store already has from the origin,
+    and the fetch offers them too (:func:`negotiation_tip_args`).
+    """
+
+    swept = await _inspect_dangling_refs(target, lender)
+    await _delete_dangling_refs(target, lock_fd, swept.dangling)
+    return swept
 
 
 def _tip_args(lent: list[str], held: tuple[str, ...]) -> tuple[str, ...]:
@@ -955,6 +978,85 @@ class OverlayFetch:
 _FULL_STORE_FETCH: Final = OverlayFetch((), (), ())
 
 
+@dataclass(frozen=True, slots=True)
+class OverlayFetchPlan:
+    """Read-only inspection of a store before a fetch, separating checks from mutations."""
+
+    lender: StoreLender | None
+    fetch: OverlayFetch
+    stale_boundary: bool = False
+
+    @property
+    def needs_mutation(self) -> bool:
+        """Whether applying this plan mutates the store before ``git fetch``."""
+
+        return self.stale_boundary or bool(self.fetch.swept)
+
+
+_FULL_STORE_PLAN: Final = OverlayFetchPlan(None, _FULL_STORE_FETCH, False)
+
+
+async def _inspect_lender_overlay(
+    target: RepositoryStoreTarget, lender: StoreLender, *, preferred: str | None
+) -> OverlayFetchPlan:
+    """Validate *lender*, collect negotiation tips, and detect pending mutations without writing."""
+
+    problem = await asyncio.to_thread(lender_problem, lender)
+    if problem is not None:
+        raise LenderGoneError(problem)
+    tips = await asyncio.to_thread(negotiation_tips, lender, preferred=preferred)
+    lent: list[str] = []
+    if tips:
+        kinds = dict(await _object_kinds(target, list(tips), lender=lender))
+        lent = [oid for oid in tips if kinds.get(oid) == "commit"]
+        if not lent:
+            raise LenderGoneError(
+                f"{_UNLENT}: none of the commits its own remote-tracking refs name can be "
+                "read through the store"
+            )
+    stale_boundary = await asyncio.to_thread(has_stale_boundary, target.git_dir, lender)
+    swept = await _inspect_dangling_refs(target, lender)
+    return OverlayFetchPlan(
+        lender=lender,
+        fetch=OverlayFetch(_tip_args(lent, swept.held), swept.dangling),
+        stale_boundary=stale_boundary,
+    )
+
+
+async def inspect_overlay_fetch(
+    home: Path,
+    store_key: str,
+    target: RepositoryStoreTarget,
+    *,
+    preferred: str | None,
+) -> OverlayFetchPlan:
+    """Read-only overlay inspection for a store under its fetch lock; no-op for a full store."""
+
+    lender = await asyncio.to_thread(read_store_lender, home, store_key)
+    if lender is None:
+        return _FULL_STORE_PLAN
+    return await _inspect_lender_overlay(target, lender, preferred=preferred)
+
+
+async def apply_overlay_fetch_plan(
+    plan: OverlayFetchPlan,
+    target: RepositoryStoreTarget,
+    lock_fd: int,
+) -> OverlayFetch:
+    """Apply any pending store mutations recorded in *plan* under the fetch lock (*lock_fd*)."""
+
+    if plan.lender is None or not plan.needs_mutation:
+        return plan.fetch
+    if plan.stale_boundary and await asyncio.to_thread(
+        drop_stale_boundary, target.git_dir, plan.lender
+    ):
+        log.debug("dropped the store's shallow boundary: the checkout no longer has one")
+    if plan.fetch.swept:
+        await _delete_dangling_refs(target, lock_fd, plan.fetch.swept)
+        log.debug("swept refs whose objects the checkout no longer has: %s", plan.fetch.swept[:8])
+    return plan.fetch
+
+
 async def prepare_overlay_fetch(
     target: RepositoryStoreTarget, lender: StoreLender, lock_fd: int, *, preferred: str | None
 ) -> OverlayFetch:
@@ -972,25 +1074,8 @@ async def prepare_overlay_fetch(
     cannot be read.
     """
 
-    problem = await asyncio.to_thread(lender_problem, lender)
-    if problem is not None:
-        raise LenderGoneError(problem)
-    tips = await asyncio.to_thread(negotiation_tips, lender, preferred=preferred)
-    lent: list[str] = []
-    if tips:
-        kinds = dict(await _object_kinds(target, list(tips), lender=lender))
-        lent = [oid for oid in tips if kinds.get(oid) == "commit"]
-        if not lent:
-            raise LenderGoneError(
-                f"{_UNLENT}: none of the commits its own remote-tracking refs name can be "
-                "read through the store"
-            )
-    if await asyncio.to_thread(drop_stale_boundary, target.git_dir, lender):
-        log.debug("dropped the store's shallow boundary: the checkout no longer has one")
-    swept = await sweep_dangling_refs(target, lock_fd, lender)
-    if swept.dangling:
-        log.debug("swept refs whose objects the checkout no longer has: %s", swept.dangling[:8])
-    return OverlayFetch(_tip_args(lent, swept.held), swept.dangling)
+    plan = await _inspect_lender_overlay(target, lender, preferred=preferred)
+    return await apply_overlay_fetch_plan(plan, target, lock_fd)
 
 
 async def overlay_fetch_arguments(
@@ -1012,19 +1097,21 @@ async def overlay_fetch_arguments(
     failure instead. Raises :class:`LenderGoneError` as :func:`prepare_overlay_fetch` does.
     """
 
-    lender = await asyncio.to_thread(read_store_lender, home, store_key)
-    if lender is None:
-        return _FULL_STORE_FETCH
-    return await prepare_overlay_fetch(target, lender, lock_fd, preferred=preferred)
+    plan = await inspect_overlay_fetch(home, store_key, target, preferred=preferred)
+    return await apply_overlay_fetch_plan(plan, target, lock_fd)
 
 
 __all__ = [
     "LenderGoneError",
     "OVERLAY_FETCH_CONFIG",
     "OverlayFetch",
+    "OverlayFetchPlan",
     "Sweep",
+    "apply_overlay_fetch_plan",
     "collection_doubt",
     "drop_stale_boundary",
+    "has_stale_boundary",
+    "inspect_overlay_fetch",
     "lender_present",
     "lender_problem",
     "negotiation_tip_args",

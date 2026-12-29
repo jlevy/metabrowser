@@ -57,54 +57,111 @@
     ["m", 60 * 1000, "age-min"],
   ]);
 
-  /** @param {number} epochSeconds @param {MetabrowserAgeOptions} [options] @returns {{label: string, className: string}} */
-  function age(epochSeconds, options = {}) {
+  /** @param {number} epochSeconds @param {MetabrowserAgeOptions} [options] @returns {MetabrowserAgeParts} */
+  function ageParts(epochSeconds, options = {}) {
     const value = Number(epochSeconds);
     if (!Number.isFinite(value) || value <= 0) {
-      return { label: "", className: "" };
+      return { label: "", className: "", amount: "", prefix: "", suffix: "" };
     }
     const now = options.now === undefined ? Date.now() : options.now * 1000;
     const delta = now - value * 1000;
     const elapsed = Math.abs(delta);
     const relative = options.style === "relative";
-    for (const [suffix, span, className] of AGE_TIERS) {
+    for (const [unit, span, className] of AGE_TIERS) {
       if (elapsed >= span) {
-        const amount = `${Math.round(elapsed / span)}${suffix}`;
+        const amount = `${Math.round(elapsed / span)}${unit}`;
+        const prefix = relative && delta < 0 ? "in " : "";
+        const suffix = relative && delta >= 0 ? " ago" : "";
         return {
-          label: relative ? (delta < 0 ? `in ${amount}` : `${amount} ago`) : amount,
+          label: `${prefix}${amount}${suffix}`,
           className,
+          amount,
+          prefix,
+          suffix,
         };
       }
     }
-    return { label: relative ? "just now" : "<1m", className: "age-sec" };
+    const amount = relative ? "just now" : "<1m";
+    return { label: amount, className: "age-sec", amount, prefix: "", suffix: "" };
   }
 
-  /** @param {number | null | undefined} epochSeconds @param {MetabrowserAgeLabelOptions} options @returns {{className: string, attributes: Array<[string, string]>, text: string}} */
-  function agePaint(epochSeconds, options) {
-    const { label, className } = age(Number(epochSeconds) || 0, options);
-    /** @type {Array<[string, string]>} */
-    const attributes = options.tip ? [["data-tip-text", options.tip]] : [];
-    const classes = [options.className, className].filter(Boolean).join(" ");
-    return { className: classes, attributes, text: label };
+  /** @param {number} epochSeconds @param {MetabrowserAgeOptions} [options] @returns {{label: string, className: string}} */
+  function age(epochSeconds, options = {}) {
+    const { label, className } = ageParts(epochSeconds, options);
+    return { label, className };
+  }
+
+  /**
+   * Populate a drawn age element so only the numeric duration inside `[data-age-value]`
+   * carries freshness styling when a relative affix (` ago`, `in `) is present
+   * (docs/design-system.md, "Age").
+   * @param {Element} element
+   * @param {MetabrowserAgeParts} parts
+   * @param {Document} [doc]
+   */
+  function setAgeContent(element, parts, doc) {
+    if (!parts.prefix && !parts.suffix) {
+      if (element.firstElementChild || element.textContent !== parts.label) {
+        element.textContent = parts.label;
+      }
+      return;
+    }
+    // An age retold unchanged keeps its nodes, so a poll neither drops a reader's text
+    // selection nor wakes an observer.
+    const shown = element.firstElementChild;
+    if (
+      shown?.getAttribute("data-age-value") === "" &&
+      shown.textContent === parts.amount &&
+      element.textContent === parts.label
+    ) {
+      return;
+    }
+    const owner = doc || element.ownerDocument;
+    const valueEl = owner.createElement("span");
+    valueEl.setAttribute("data-age-value", "");
+    valueEl.textContent = parts.amount;
+    /** @type {Node[]} */
+    const nodes = [];
+    if (parts.prefix) {
+      nodes.push(owner.createTextNode(parts.prefix));
+    }
+    nodes.push(valueEl);
+    if (parts.suffix) {
+      nodes.push(owner.createTextNode(parts.suffix));
+    }
+    element.replaceChildren(...nodes);
   }
 
   /** @param {Document} doc @param {number | null | undefined} epochSeconds @param {MetabrowserAgeLabelOptions} [options] */
   function ageLabel(doc, epochSeconds, options = {}) {
-    const paint = agePaint(epochSeconds, options);
+    const parts = ageParts(Number(epochSeconds) || 0, options);
     const element = doc.createElement("span");
-    for (const [name, value] of [["class", paint.className], ...paint.attributes]) {
-      if (value) {
-        element.setAttribute(name, value);
-      }
+    const classes = [options.className, parts.className].filter(Boolean).join(" ");
+    if (classes) {
+      element.setAttribute("class", classes);
     }
-    element.textContent = paint.text;
+    if (options.tip) {
+      element.setAttribute("data-tip-text", options.tip);
+    }
+    setAgeContent(element, parts, doc);
     return element;
   }
 
   /** @param {number | null | undefined} epochSeconds @param {MetabrowserAgeLabelOptions} [options] */
   function ageLabelHtml(epochSeconds, options = {}) {
-    const paint = agePaint(epochSeconds, options);
-    return paint.text && paintHtml(paint);
+    const parts = ageParts(Number(epochSeconds) || 0, options);
+    if (!parts.label) {
+      return "";
+    }
+    const classes = [options.className, parts.className].filter(Boolean).join(" ");
+    const attrs =
+      (classes ? ` class="${escaped(classes)}"` : "") +
+      (options.tip ? ` data-tip-text="${escaped(options.tip)}"` : "");
+    const inner =
+      parts.prefix || parts.suffix
+        ? `${escaped(parts.prefix)}<span data-age-value>${escaped(parts.amount)}</span>${escaped(parts.suffix)}`
+        : escaped(parts.label);
+    return `<span${attrs}>${inner}</span>`;
   }
 
   // How much of a commit ID a line shows, as many characters as GitHub shows
@@ -444,6 +501,8 @@
     age,
     ageLabel,
     ageLabelHtml,
+    ageParts,
+    setAgeContent,
     changeLine,
     changeLineHtml,
     changeLineNodes,

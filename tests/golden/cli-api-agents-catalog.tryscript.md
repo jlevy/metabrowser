@@ -38,7 +38,7 @@ Code session is running; two Codex threads are, one by a recent update and one b
 active turn.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/catalog?sync=1&now=1800000000'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/catalog?sync=1&now=1800000000' -C root
 api: /api/plugin/agents/catalog?sync=1&now=1800000000
 status: 200
 {
@@ -213,7 +213,7 @@ status: 200
 ## Test: a second server loads the summaries from the cache
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&limit=1'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&limit=1' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&limit=1
 status: 200
 {
@@ -349,7 +349,7 @@ status: 200
 ## Test: the catalog of one home folder
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/catalog?sync=1&now=1800000000&folder=.codex'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/catalog?sync=1&now=1800000000&folder=.codex' -C root
 api: /api/plugin/agents/catalog?sync=1&now=1800000000&folder=.codex
 status: 200
 {
@@ -508,7 +508,7 @@ status: 200
 ## Test: sessions filtered by agent and origin
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&agent=claude&origin=subagent&sort=size'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&agent=claude&origin=subagent&sort=size' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&agent=claude&origin=subagent&sort=size
 status: 200
 {
@@ -677,7 +677,7 @@ status: 200
 ## Test: running sessions
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=running&sort=title'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=running&sort=title' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&status=running&sort=title
 status: 200
 {
@@ -840,7 +840,7 @@ status: 200
 ## Test: a page of sessions by size, then the next
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2
 status: 200
 {
@@ -1006,7 +1006,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2&offset=2'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2&offset=2' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2&offset=2
 status: 200
 {
@@ -1171,7 +1171,7 @@ status: 200
 ## Test: a time range and a project
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&project=/work/beta&since=1799900000&until=1799999999&limit=5'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&project=/work/beta&since=1799900000&until=1799999999&limit=5' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&project=/work/beta&since=1799900000&until=1799999999&limit=5
 status: 200
 {
@@ -1310,7 +1310,7 @@ The cache directory here is a regular file, so no private directory can be made.
 The catalog is built in memory and says so.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache-is-a-file metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&limit=1'
+$ METABROWSER_CACHE_DIR=$PWD/cache-is-a-file metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&limit=1' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&limit=1
 status: 200
 {
@@ -1448,7 +1448,7 @@ status: 200
 A bad parameter is a 400 naming the parameter; a missing folder or session is a 404.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=mood'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=mood' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&sort=mood
 status: 400
 {
@@ -1461,7 +1461,7 @@ Error: /api/plugin/agents/sessions?sync=1&now=1800000000&sort=mood returned HTTP
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&limit=100000'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&limit=100000' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&limit=100000
 status: 400
 {
@@ -1474,7 +1474,7 @@ Error: /api/plugin/agents/sessions?sync=1&now=1800000000&limit=100000 returned H
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/catalog?folder=plain'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/catalog?folder=plain' -C root
 api: /api/plugin/agents/catalog?folder=plain
 status: 404
 {
@@ -1487,7 +1487,7 @@ Error: /api/plugin/agents/catalog?folder=plain returned HTTP 404
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/catalog?folder=missing'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/catalog?folder=missing' -C root
 api: /api/plugin/agents/catalog?folder=missing
 status: 404
 {
@@ -1500,7 +1500,7 @@ Error: /api/plugin/agents/catalog?folder=missing returned HTTP 404
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&agent=codex&id=nope'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&agent=codex&id=nope' -C root
 api: /api/plugin/agents/session?sync=1&now=1800000000&agent=codex&id=nope
 status: 404
 {
@@ -1513,7 +1513,7 @@ Error: /api/plugin/agents/session?sync=1&now=1800000000&agent=codex&id=nope retu
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?agent=claude'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/records?agent=claude' -C root
 api: /api/plugin/agents/records?agent=claude
 status: 400
 {

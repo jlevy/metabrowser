@@ -159,8 +159,9 @@ const BAND = `(() => {
 // bar's, the toolbar's in front, and a band's under its last line) as far as it paints,
 // its ends against the pane's own edges inside its border. The tree's scroller reserves
 // its scrollbar's gutter (`scrollbar-gutter: stable`) and clips what it holds at its
-// padding box, so a line inside it painted its rule 11 px short of the pane's right edge
-// in a 300 px pane, wherever the tree was scrolled and whether or not it overflowed.
+// padding box, so a line inside it painted its rule short of the pane's right edge by
+// --scrollbar-width in a 300 px pane, wherever the tree was scrolled and whether or not
+// it overflowed.
 const RULES = `(() => {
   const pane = document.querySelector(".tree-pane");
   const box = pane.getBoundingClientRect();
@@ -409,6 +410,151 @@ try {
     stacking,
   );
 
+  // Contextual tab density (docs/design-system.md, "The Tab Bar"): run while on Files so
+  // `#preview-pane > .tab-bar` is mounted. Inside both `tab-host` panes (`.tree-pane` and
+  // `.preview-pane`), horizontal tab padding is compact in narrow panes, expands to
+  // `--file-tab-padding-x` in wide panes, stays continuous inside nested inline-size
+  // containers (registered `@property --tab-padding-x`), and keeps every nav tab row's
+  // leading label pinned on `--pane-header-padding-x`.
+  // `navigationController.start()` / `renderFile()` mounts `#preview-pane > .tab-bar`
+  // asynchronously after `.tree-summary` lands, so wait for the main tab bar to commit.
+  await waitFor(`document.querySelector("#preview-pane > .tab-bar .tab-btn") !== null`);
+  const tabDensity = await evaluate(
+    `(() => {
+    const navPane = document.querySelector(".tree-pane");
+    const previewPane = document.getElementById("preview-pane");
+    const savedNav = [navPane.style.width, navPane.style.minWidth];
+    const savedPreview = [previewPane.style.flex, previewPane.style.width, previewPane.style.maxWidth];
+    const rootStyle = getComputedStyle(document.documentElement);
+    const compactPx = parseFloat(rootStyle.getPropertyValue("--tab-compact-padding-x"));
+    const fullPx = parseFloat(rootStyle.getPropertyValue("--file-tab-padding-x"));
+    const insetPx = parseFloat(rootStyle.getPropertyValue("--pane-header-padding-x"));
+    const sampleNav = (widthPx) => {
+      navPane.style.minWidth = "0";
+      navPane.style.width = widthPx + "px";
+      const bar = document.querySelector(".nav-tab-bar");
+      const barLeft = bar.getBoundingClientRect().left;
+      const tabs = [...bar.querySelectorAll(".tab-btn")];
+      const first = tabs[0];
+      const firstStyle = getComputedStyle(first);
+      const padLeft = parseFloat(firstStyle.paddingLeft);
+      const padRight = parseFloat(firstStyle.paddingRight);
+      const labelLeft = first.getBoundingClientRect().left + padLeft - barLeft;
+      const firstTop = first.getBoundingClientRect().top;
+      const wrappedFirst = tabs.find((el) => el.getBoundingClientRect().top > firstTop + 1) ?? null;
+      const wrappedLabelLeft = wrappedFirst
+        ? wrappedFirst.getBoundingClientRect().left +
+          parseFloat(getComputedStyle(wrappedFirst).paddingLeft) -
+          barLeft
+        : null;
+      return { padLeft, padRight, labelLeft, wrappedLabelLeft };
+    };
+    const narrow = sampleNav(180);
+    const defaultWidth = sampleNav(300);
+    const wide = sampleNav(520);
+    navPane.style.width = savedNav[0];
+    navPane.style.minWidth = savedNav[1];
+    const mainTab = document.querySelector("#preview-pane > .tab-bar .tab-btn");
+    const mainWide = mainTab
+      ? {
+          paneWidth: previewPane.clientWidth,
+          padLeft: parseFloat(getComputedStyle(mainTab).paddingLeft),
+          padRight: parseFloat(getComputedStyle(mainTab).paddingRight),
+        }
+      : null;
+    // Probe continuity across the 480px boundary inside a nested inline-size container
+    // (mirroring .folder-overview-host around .tab-bar.structured-excerpt-tabs).
+    const nestedOuter = document.createElement("div");
+    nestedOuter.style.cssText = "container-type: inline-size; padding-inline: 40px;";
+    const nestedBar = document.createElement("div");
+    nestedBar.className = "tab-bar";
+    const nestedBtn = document.createElement("button");
+    nestedBtn.className = "tab-btn";
+    nestedBtn.textContent = "Nested";
+    nestedBar.append(nestedBtn);
+    nestedOuter.append(nestedBar);
+    previewPane.append(nestedOuter);
+    const setPreviewWidth = (px) => {
+      previewPane.style.flex = "0 0 " + px + "px";
+      previewPane.style.width = px + "px";
+      previewPane.style.maxWidth = px + "px";
+    };
+    setPreviewWidth(360);
+    const mainNarrow = mainTab
+      ? {
+          paneWidth: previewPane.clientWidth,
+          padLeft: parseFloat(getComputedStyle(mainTab).paddingLeft),
+          padRight: parseFloat(getComputedStyle(mainTab).paddingRight),
+        }
+      : null;
+    setPreviewWidth(479);
+    const nestedAt479 = parseFloat(getComputedStyle(nestedBtn).paddingLeft);
+    const mainAt479 = mainTab ? parseFloat(getComputedStyle(mainTab).paddingLeft) : null;
+    nestedOuter.remove();
+    previewPane.style.flex = savedPreview[0];
+    previewPane.style.width = savedPreview[1];
+    previewPane.style.maxWidth = savedPreview[2];
+    return {
+      compactPx,
+      fullPx,
+      insetPx,
+      narrow,
+      defaultWidth,
+      wide,
+      mainWide,
+      mainNarrow,
+      nestedAt479,
+      mainAt479,
+    };
+  })()`,
+  );
+  check(
+    "contextual tab density: narrow nav pane uses compact padding and keeps column inset on both rows",
+    near(tabDensity.narrow.padLeft, tabDensity.compactPx) &&
+      near(tabDensity.narrow.padRight, tabDensity.compactPx) &&
+      near(tabDensity.narrow.labelLeft, tabDensity.insetPx) &&
+      tabDensity.narrow.wrappedLabelLeft !== null &&
+      near(tabDensity.narrow.wrappedLabelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.narrow),
+  );
+  check(
+    "contextual tab density: default 300px nav pane scales padding between compact and full while keeping column inset",
+    tabDensity.defaultWidth.padLeft > tabDensity.compactPx + 0.5 &&
+      tabDensity.defaultWidth.padLeft < tabDensity.fullPx - 0.5 &&
+      near(tabDensity.defaultWidth.padLeft, tabDensity.defaultWidth.padRight) &&
+      near(tabDensity.defaultWidth.labelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.defaultWidth),
+  );
+  check(
+    "contextual tab density: wide nav pane expands to full --file-tab-padding-x and keeps column inset",
+    near(tabDensity.wide.padLeft, tabDensity.fullPx) &&
+      near(tabDensity.wide.padRight, tabDensity.fullPx) &&
+      near(tabDensity.wide.labelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.wide),
+  );
+  check(
+    "contextual tab density: wide main-view tab bar is mounted and keeps full --file-tab-padding-x",
+    tabDensity.mainWide !== null &&
+      tabDensity.mainWide.paneWidth >= 480 &&
+      near(tabDensity.mainWide.padLeft, tabDensity.fullPx) &&
+      near(tabDensity.mainWide.padRight, tabDensity.fullPx),
+    JSON.stringify(tabDensity.mainWide),
+  );
+  check(
+    "contextual tab density: narrowed main-view tab bar scales padding contextually below --file-tab-padding-x",
+    tabDensity.mainNarrow !== null &&
+      tabDensity.mainNarrow.paneWidth < 480 &&
+      tabDensity.mainNarrow.padLeft > tabDensity.compactPx + 0.5 &&
+      tabDensity.mainNarrow.padLeft < tabDensity.fullPx - 0.5 &&
+      near(tabDensity.mainNarrow.padLeft, tabDensity.mainNarrow.padRight),
+    JSON.stringify(tabDensity.mainNarrow),
+  );
+  check(
+    "contextual tab density: nested inline-size container inherits resolved tab-host padding without snapping at 479px",
+    tabDensity.mainAt479 !== null && near(tabDensity.nestedAt479, tabDensity.mainAt479),
+    JSON.stringify({ nestedAt479: tabDensity.nestedAt479, mainAt479: tabDensity.mainAt479 }),
+  );
+
   await click('.nav-tab-bar [data-tab="git"]');
   // The click opens Commits once Git discovery registers it, and the server ships its slot
   // with a count span, so wait for the slot to be the one in front.
@@ -493,14 +639,27 @@ try {
       verdict.failures.length === 0,
       verdict.failures.slice(0, 6).join("\n"),
     );
-    check(
-      `the tab bar, ${set} fonts: wraps at the narrowest pane, Commits under Files and Pulls`,
-      JSON.stringify(
-        linesOf(tabs.rows.find((row) => row.width === NARROWEST)).map((l) =>
-          l.units.map((u) => u.name),
-        ),
-      ) === JSON.stringify([["files", "pulls"], ["git"]]),
+    const narrowLines = linesOf(tabs.rows.find((row) => row.width === NARROWEST)).map((l) =>
+      l.units.map((u) => u.name),
     );
+    if (set === "clean") {
+      // Clean uses the vendored sidebar font, so its narrowest-pane break is cross-platform.
+      check(
+        `the tab bar, ${set} fonts: wraps at the narrowest pane, Commits under Files, Pulls, and Issues`,
+        JSON.stringify(narrowLines) === JSON.stringify([["files", "pulls", "issues"], ["git"]]),
+        JSON.stringify(narrowLines),
+      );
+    } else {
+      // System font metrics vary by OS (e.g. SF Pro on macOS vs DejaVu/Liberation on Linux),
+      // so hold the cross-platform invariant: two ordered rows with Files first and Commits last.
+      check(
+        `the tab bar, ${set} fonts: wraps cleanly onto two ordered rows at the narrowest pane`,
+        narrowLines.length === 2 &&
+          JSON.stringify(narrowLines.flat()) ===
+            JSON.stringify(["files", "pulls", "issues", "git"]),
+        JSON.stringify(narrowLines),
+      );
+    }
     wrapped[`tabs, ${set}`] = verdict.oneLineFrom;
   }
   await evaluate(`document.documentElement.setAttribute("data-app-font", "clean")`);
@@ -539,6 +698,50 @@ try {
   );
   await measure("pulls updated");
   await measureRules("pulls updated");
+
+  // Issues tab: shares the exact `.nav-toolbar-row` filter chrome, `.nav-metadata` band
+  // inset/height/bold numerals, and line-1 state icon centering with Pulls and Files.
+  await click('.nav-tab-bar [data-tab="issues"]');
+  await waitFor(`document.getElementById("nav-toolbar-issues")?.hidden === false`);
+  await waitFor(`document.querySelector(".github-issues-row") !== null`);
+  await measure("issues updated");
+  await measureRules("issues updated");
+  const issuesChrome = await evaluate(`(() => {
+    const toolbar = document.getElementById("nav-toolbar-issues");
+    const rowTop = document.querySelector(".github-issues-row-top");
+    const icon = rowTop?.querySelector(".github-issue-state-icon");
+    const title = rowTop?.querySelector(".github-issues-row-title");
+    const range = document.createRange();
+    if (title) range.selectNodeContents(title);
+    const firstLine = [...range.getClientRects()].find((r) => r.width > 0 && r.height > 0);
+    const iconBox = icon?.getBoundingClientRect();
+    const iconMid = iconBox ? iconBox.top + iconBox.height / 2 : null;
+    const lineMid = firstLine ? firstLine.top + firstLine.height / 2 : null;
+    return {
+      hasToolbarRow: toolbar?.querySelector(".nav-toolbar-row") !== null,
+      hasTabBar: toolbar?.querySelector(".tab-bar") !== null,
+      iconLineDeltaPx: iconMid !== null && lineMid !== null ? Math.abs(iconMid - lineMid) : null,
+      iconHeightPx: iconBox ? iconBox.height : null,
+      titleLineHeightPx: title ? parseFloat(getComputedStyle(title).lineHeight) : null,
+    };
+  })()`);
+  check(
+    "issues: sidebar toolbar uses .nav-toolbar-row and never .tab-bar",
+    issuesChrome.hasToolbarRow === true && issuesChrome.hasTabBar === false,
+    JSON.stringify(issuesChrome),
+  );
+  check(
+    "issues: state icon centers vertically on the first title line",
+    issuesChrome.iconLineDeltaPx !== null &&
+      issuesChrome.iconLineDeltaPx <= 2.5 &&
+      issuesChrome.iconHeightPx !== null &&
+      issuesChrome.titleLineHeightPx !== null &&
+      Math.abs(issuesChrome.iconHeightPx - issuesChrome.titleLineHeightPx) <= 1.5,
+    JSON.stringify(issuesChrome),
+  );
+  // Switch back to Pulls before the failure scenario mutates fake gh.
+  await click('.nav-tab-bar [data-tab="pulls"]');
+  await waitFor(`document.getElementById("nav-toolbar-pulls")?.hidden === false`);
   await waitFor(`(() => {
     const button = document.querySelector('#nav-refresh');
     button.dispatchEvent(new Event('pointerover'));
@@ -621,19 +824,40 @@ try {
     "(() => { const button = document.querySelector('#nav-refresh'); button.click(); return getComputedStyle(button.querySelector('.nav-refresh-spinner')).display !== 'none'; })()",
   );
   check("Refresh shows a spinner on the button", spins === true);
-  await waitFor(`(${connection}).includes("Could not reach GitHub")`);
+  // Tier 1: ambient network failure over cached PR rows stays out of #nav-operational-status
+  // and surfaces via Cloud Status (#nav-network-btn) via the registered github-pulls provider.
+  await waitFor(
+    `(async () => {
+      const snap = await window.MetabrowserNetworkStatus?.monitor?.pollNow?.();
+      const pulls = snap?.subsystems?.find((s) => s.id === "github-pulls");
+      return Boolean(pulls && pulls.level === "offline" && !pulls.refreshing);
+    })()`,
+  );
+  check(
+    "pulls unreachable: Cloud Status reflects offline and #nav-operational-status stays hidden over cached rows",
+    await evaluate(
+      "document.getElementById('nav-network-btn')?.dataset.health === 'offline' && document.getElementById('nav-operational-status').hidden === true",
+    ),
+  );
   await measure("pulls unreachable");
-  await measureOperation("pulls unreachable");
   scenario({ stderr: "To get started with GitHub CLI, please run:  gh auth login\n", exit: 4 });
   await waitFor(reloadReady);
   await click("#nav-refresh");
   await waitFor(`(${connection}).includes("gh auth login")`);
+  check(
+    "pulls signed out: actionable status omits inline Details toggle",
+    await evaluate("document.querySelector('.operational-status-details-toggle') === null"),
+  );
   await measure("pulls signed out");
   await measureOperation("pulls signed out");
   fs.chmodSync(GH_BIN, 0o644);
   await waitFor(reloadReady);
   await click("#nav-refresh");
   await waitFor(`(${connection}).includes("Install GitHub CLI")`);
+  check(
+    "pulls without gh: actionable status omits inline Details toggle",
+    await evaluate("document.querySelector('.operational-status-details-toggle') === null"),
+  );
   await measure("pulls without gh");
   await measureOperation("pulls without gh");
 } finally {
@@ -646,7 +870,9 @@ try {
 // to the front.
 check(
   "the header was read on every tab",
-  ["files", "commits", "pulls loading", "pulls updated"].every((name) => name in headers),
+  ["files", "commits", "pulls loading", "pulls updated", "issues updated"].every(
+    (name) => name in headers,
+  ),
   Object.keys(headers).join(", "),
 );
 for (const [name, header] of Object.entries(headers)) {
@@ -745,6 +971,14 @@ for (const [width, measured] of [
       count.text.replace(" · ,", " · ") ===
         `${count.numbers[0].text} pull requests · ${count.numbers[1].text} open`,
     JSON.stringify(count),
+  );
+  const issuesCount = measured["issues updated"]?.lines[0];
+  check(
+    `issues updated (${width}): numbers are bold in one line`,
+    issuesCount?.numbers.length >= 1 &&
+      issuesCount.numbers.every((number) => number.weight === "700") &&
+      issuesCount.lines === 1,
+    JSON.stringify(issuesCount),
   );
 }
 // The pending tallies of Files and Commits sit alike in their lines.

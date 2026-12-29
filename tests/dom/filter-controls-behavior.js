@@ -112,6 +112,31 @@ assertContains(
 assertContains("the active segment is the tab stop", single, 'aria-checked="true" tabindex="0"');
 assertContains("inactive segments are skipped", single, 'aria-checked="false" tabindex="-1"');
 assertMissing("single-select does not use aria-pressed", single, "aria-pressed");
+assertMissing("single-select enables the check mark by default", single, "data-check=");
+
+const singleCheckTrue = fc.groupHtml({
+  key: "recency",
+  select: "one",
+  label: "Modified within",
+  showCheck: true,
+  options: [{ value: "all", label: "All" }],
+  value: "all",
+});
+assertMissing("showCheck: true omits data-check=off on groups", singleCheckTrue, "data-check=");
+
+const singleCheckOff = fc.groupHtml({
+  key: "recency",
+  select: "one",
+  label: "Modified within",
+  showCheck: false,
+  options: [{ value: "all", label: "All" }],
+  value: "all",
+});
+assertContains(
+  "showCheck: false emits data-check=off on single-select groups",
+  singleCheckOff,
+  'data-select="one" data-layout="joined" data-check="off"',
+);
 
 const multi = fc.groupHtml({
   key: "types",
@@ -133,9 +158,35 @@ assertContains("type chips carry their file-type class", multi, 'class="chip chi
 assertMissing("multi-select does not use radio semantics", multi, 'role="radio"');
 // Every multi-select chip is independently reachable.
 assertMissing("multi-select chips are not roving", multi, "tabindex");
+assertMissing("multi-select enables the check mark by default", multi, "data-check=");
+const multiCheckOff = fc.groupHtml({
+  key: "traffic",
+  select: "many",
+  layout: "wrap",
+  label: "Traffic",
+  showCheck: false,
+  options: [{ value: "api", label: "API" }],
+  value: ["api"],
+});
+assertContains(
+  "showCheck: false emits data-check=off on multi-select groups",
+  multiCheckOff,
+  'data-select="many" data-layout="wrap" data-check="off"',
+);
 
 const toggle = fc.toggleHtml({ key: "showIgnored", label: "Gitignored", pressed: false, badge: 3 });
 assertContains("a toggle is a pressed button", toggle, 'aria-pressed="false"');
+assertMissing("a text toggle enables the check mark by default", toggle, "data-check=");
+assertMissing(
+  "showCheck: true omits data-check=off on text toggles",
+  fc.toggleHtml({ key: "showIgnored", label: "Gitignored", pressed: true, showCheck: true }),
+  "data-check=",
+);
+assertContains(
+  "showCheck: false emits data-check=off on text toggles",
+  fc.toggleHtml({ key: "showIgnored", label: "Gitignored", pressed: true, showCheck: false }),
+  'class="chip chip-toggle" data-check="off"',
+);
 assertContains("a toggle can carry a count", toggle, '<span class="chip-badge">3</span>');
 assertMissing(
   "a zero count renders nothing",
@@ -154,10 +205,12 @@ const iconToggle = fc.toggleHtml({
   className: "filter-drawer-toggle",
   pressed: true,
   badge: 2,
+  showCheck: false,
   ariaLabel: "Hide more filters (2 active)",
 });
 assertContains("the icon variant uses the icon-btn primitive", iconToggle, 'class="icon-btn');
 assertMissing("the icon variant is not a pill", iconToggle, "chip-toggle");
+assertMissing("the icon variant ignores showCheck", iconToggle, "data-check=");
 assertContains("the icon variant carries its glyph", iconToggle, "<svg></svg>");
 assertContains(
   "the icon variant names itself",

@@ -1,4 +1,4 @@
-# metab <ROOT>/movedroot --api '/api/tree?depth=2'
+# metab api '/api/tree?depth=2' -C <ROOT>/movedroot
 exit: 1
 --- stdout ---
 api: /api/tree?depth=2
@@ -11,7 +11,7 @@ status: 503
 --- stderr ---
 Error: /api/tree?depth=2 returned HTTP 503
 
-# metab <ROOT>/movedroot --api /api/catalog
+# metab api /api/catalog -C <ROOT>/movedroot
 exit: 1
 --- stdout ---
 api: /api/catalog
@@ -24,7 +24,7 @@ status: 503
 --- stderr ---
 Error: /api/catalog returned HTTP 503
 
-# metab <ROOT>/movedroot --api /api/rollup
+# metab api /api/rollup -C <ROOT>/movedroot
 exit: 1
 --- stdout ---
 api: /api/rollup
@@ -37,13 +37,13 @@ status: 503
 --- stderr ---
 Error: /api/rollup returned HTTP 503
 
-# metab <ROOT>/movedroot --walk --format json
+# metab walk <ROOT>/movedroot --json
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: inventory_version_moved: Files changed while this was being read. Try again in 1s.
 
-# metab <ROOT>/closedroot --api '/api/file?path=docs'
+# metab api '/api/file?path=docs' -C <ROOT>/closedroot
 exit: 1
 --- stdout ---
 api: /api/file?path=docs
@@ -55,13 +55,13 @@ status: 503
 --- stderr ---
 Error: /api/file?path=docs returned HTTP 503
 
-# metab <ROOT>/closedroot --show docs
+# metab show docs -C <ROOT>/closedroot
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: docs: inventory_unavailable: The folder’s file list is unavailable.
 
-# metab <ROOT>/closedroot --api /api/recent
+# metab api /api/recent -C <ROOT>/closedroot
 exit: 1
 --- stdout ---
 api: /api/recent
@@ -73,7 +73,7 @@ status: 503
 --- stderr ---
 Error: /api/recent returned HTTP 503
 
-# metab <ROOT>/closedroot --walk --format json
+# metab walk <ROOT>/closedroot --json
 exit: 1
 --- stdout ---
 --- stderr ---

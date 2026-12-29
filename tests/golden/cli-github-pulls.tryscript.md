@@ -49,7 +49,7 @@ A row keeps what a list shows: GitHub’s description, repository objects, and U
 not in it, and `merged` is read from `merged_at`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=2'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=2
 status: 200
 {
@@ -84,44 +84,102 @@ status: 200
   "truncated": false,
   "limit": 2,
   "next_after": 105,
+  "matched": 100,
   "rows": [
     {
-      "number": 106,
+      "type": "pull-request",
+      "id": "106",
+      "href": "/pull/106",
       "title": "Work item 106",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:46:00Z",
       "updated_at": "2026-09-17T09:46:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 106,
+      "state": "open",
+      "created_at": "2026-09-17T09:46:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-106",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-106",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
-      "number": 105,
+      "type": "pull-request",
+      "id": "105",
+      "href": "/pull/105",
       "title": "Work item 105",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:45:00Z",
       "updated_at": "2026-09-17T09:45:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 105,
+      "state": "open",
+      "created_at": "2026-09-17T09:45:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-105",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-105",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -129,7 +187,7 @@ status: 200
 ## Test: the next window starts after a row’s number
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=all&limit=2&after=105'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=all&limit=2&after=105' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=all&limit=2&after=105
 status: 200
 {
@@ -164,44 +222,102 @@ status: 200
   "truncated": false,
   "limit": 2,
   "next_after": 103,
+  "matched": 102,
   "rows": [
     {
-      "number": 104,
+      "type": "pull-request",
+      "id": "104",
+      "href": "/pull/104",
       "title": "Work item 104",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:44:00Z",
       "updated_at": "2026-09-17T09:44:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 104,
+      "state": "open",
+      "created_at": "2026-09-17T09:44:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-104",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-104",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
-      "number": 103,
+      "type": "pull-request",
+      "id": "103",
+      "href": "/pull/103",
       "title": "Work item 103",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:43:00Z",
       "updated_at": "2026-09-17T09:43:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 103,
+      "state": "open",
+      "created_at": "2026-09-17T09:43:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-103",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-103",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -214,7 +330,7 @@ The window includes a draft and a PR from a fork; Closed rows are projected sepa
 below.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=4&after=11'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=4&after=11' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=4&after=11
 status: 200
 {
@@ -249,82 +365,180 @@ status: 200
   "truncated": false,
   "limit": 4,
   "next_after": null,
+  "matched": 100,
   "rows": [
     {
-      "number": 6,
+      "type": "pull-request",
+      "id": "6",
+      "href": "/pull/6",
       "title": "Work item 6",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:06:00Z",
       "updated_at": "2026-09-17T08:06:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 6,
+      "state": "open",
+      "created_at": "2026-09-17T08:06:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-6",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-6",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
-      "number": 5,
+      "type": "pull-request",
+      "id": "5",
+      "href": "/pull/5",
       "title": "Work item 5",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:05:00Z",
       "updated_at": "2026-09-17T08:05:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 5,
+      "state": "open",
+      "created_at": "2026-09-17T08:05:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-5",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-5",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
-      "number": 10,
+      "type": "pull-request",
+      "id": "10",
+      "href": "/pull/10",
       "title": "WIP: draft the next page",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 10,
+      "state": "draft",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "wip",
+        "sha": "7a7d6596e515735d244dc1d942463c95851e139c",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
-      "number": 7,
+      "type": "pull-request",
+      "id": "7",
+      "href": "/pull/7",
       "title": "Count to two in the app",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "forker",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "forker",
+        "login": "forker",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:forker"
+      },
+      "number": 7,
+      "state": "open",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "count-to-two",
-      "head_repository": "forker/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "count-to-two",
+        "sha": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
+        "repository": "forker/demo"
+      },
       "labels": [
-        "enhancement"
+        {
+          "name": "enhancement",
+          "color": "2700af",
+          "description": "A label's description is its chip's tooltip"
+        }
       ],
-      "head_oid": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -332,7 +546,7 @@ status: 200
 ## Test: `limit=0` answers the envelope alone
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=0
 status: 200
 {
@@ -367,6 +581,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": []
 }
 ? 0
@@ -375,7 +590,7 @@ status: 200
 ## Test: a list another account fetched is shown as it is, labelled with its reader
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=open&after=11&limit=2'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=open&after=11&limit=2' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=open&after=11&limit=2
 status: 200
 {
@@ -410,44 +625,102 @@ status: 200
   "truncated": false,
   "limit": 2,
   "next_after": 5,
+  "matched": 100,
   "rows": [
     {
-      "number": 6,
+      "type": "pull-request",
+      "id": "6",
+      "href": "/pull/6",
       "title": "Work item 6",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:06:00Z",
       "updated_at": "2026-09-17T08:06:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 6,
+      "state": "open",
+      "created_at": "2026-09-17T08:06:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-6",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-6",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
-      "number": 5,
+      "type": "pull-request",
+      "id": "5",
+      "href": "/pull/5",
       "title": "Work item 5",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:05:00Z",
       "updated_at": "2026-09-17T08:05:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 5,
+      "state": "open",
+      "created_at": "2026-09-17T08:05:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-5",
-      "head_repository": "octo/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-5",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -455,7 +728,7 @@ status: 200
 ## Test: Closed rows come from the shared catalog without fetching
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=closed'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=closed' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=closed
 status: 200
 {
@@ -490,46 +763,102 @@ status: 200
   "truncated": false,
   "limit": 100,
   "next_after": null,
+  "matched": 2,
   "rows": [
     {
-      "number": 9,
+      "type": "pull-request",
+      "id": "9",
+      "href": "/pull/9",
       "title": "spam",
-      "state": "closed",
-      "draft": false,
-      "merged_at": null,
-      "author": null,
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": null,
+      "number": 9,
+      "state": "closed",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": "2026-09-16T19:00:00Z",
-      "base_ref": "topic",
-      "head_ref": "spam",
-      "head_repository": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "spam",
+        "sha": "0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd",
+        "repository": null
+      },
       "labels": [
-        "invalid"
+        {
+          "name": "invalid",
+          "color": "e4e669",
+          "description": null
+        }
       ],
-      "head_oid": "0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd",
-      "merged": false
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
-      "number": 8,
+      "type": "pull-request",
+      "id": "8",
+      "href": "/pull/8",
       "title": "Say more in the guide",
-      "state": "closed",
-      "draft": false,
-      "merged_at": "2026-09-16T18:00:00Z",
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 8,
+      "state": "merged",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": "2026-09-16T18:00:00Z",
-      "base_ref": "topic",
-      "head_ref": "guide-more",
-      "head_repository": "octo/demo",
+      "merged_at": "2026-09-16T18:00:00Z",
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "guide-more",
+        "sha": "8ae27617c9c475851b67ee69433d008836d112ba",
+        "repository": "octo/demo"
+      },
       "labels": [],
-      "head_oid": "8ae27617c9c475851b67ee69433d008836d112ba",
-      "merged": true
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -537,7 +866,7 @@ status: 200
 ## Test: a request the route cannot answer is refused
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=merged'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=merged' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=merged
 status: 400
 {
@@ -549,7 +878,7 @@ Error: /api/plugin/github/pulls?state=merged returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=1001'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=1001' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=1001
 status: 400
 {
@@ -561,7 +890,7 @@ Error: /api/plugin/github/pulls?limit=1001 returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data bad-state.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data bad-state.json
 api: /api/plugin/github/pulls-refresh
 status: 400
 {
@@ -577,7 +906,7 @@ Error: /api/plugin/github/pulls-refresh returned HTTP 400
 Nothing is read and nothing is started.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab folder --api '/api/plugin/github/pulls?limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=0' -C folder
 api: /api/plugin/github/pulls?limit=0
 status: 200
 {
@@ -603,13 +932,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab folder --api /api/plugin/github/pulls-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C folder --data refresh.json
 api: /api/plugin/github/pulls-refresh
 status: 409
 {
@@ -632,7 +962,7 @@ reads the cache alone: `gh` here fails every command, and `pull_requests` says t
 catalog is cached, so a page that sees it does not ask again.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch
 status: 200
 {
@@ -700,7 +1030,7 @@ of a number, or every word of a title, in any case.
 `#` alone is every pull request, so it lists the branches that have one.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=%231'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch&q=%231' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch&q=%231
 status: 200
 {
@@ -755,7 +1085,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=NEXT+page'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch&q=NEXT+page' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch&q=NEXT+page
 status: 200
 {
@@ -813,7 +1143,7 @@ A pull request whose branch the mirror does not hold lists nothing: #8’s title
 “guide”, and `guide-more`, its head, is merged and gone, so no row is its.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=guide'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch&q=guide' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch&q=guide
 status: 200
 {
@@ -852,7 +1182,7 @@ status: 200
 A tag is no pull request’s head, so its list says it has no pull requests.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=tag'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=tag' -C https://github.com/octo/demo
 api: /api/source/refs?kind=tag
 status: 200
 {
@@ -893,9 +1223,10 @@ A filter the list does not have is the route’s to refuse, and a folder’s ser
 the same address with nothing to list.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pulls
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pulls -C https://github.com/octo/demo
 show: /pulls
 route: /pulls
+object: none
 kind: pull-request-list
 views: pull-request-list (default)
 model: pull-request list envelope; state=stale list=open total=100 repository_total=102 catalog_fetched=102 fetched=100 complete=True truncated=False refreshing=False reader=gh:someone-else fetched_at=2026-09-17T12:00:00Z
@@ -903,9 +1234,10 @@ model: pull-request list envelope; state=stale list=open total=100 repository_to
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show '/pulls?state=open'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show '/pulls?state=open' -C https://github.com/octo/demo
 show: /pulls?state=open
 route: /pulls?state=open
+object: none
 kind: pull-request-list
 views: pull-request-list (default)
 model: pull-request list envelope; state=stale list=open total=100 repository_total=102 catalog_fetched=102 fetched=100 complete=True truncated=False refreshing=False reader=gh:someone-else fetched_at=2026-09-17T12:00:00Z
@@ -913,15 +1245,16 @@ model: pull-request list envelope; state=stale list=open total=100 repository_to
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show '/pulls?state=merged'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show '/pulls?state=merged' -C https://github.com/octo/demo
 Error: /pulls?state=merged is not a selection the browser can open (HTTP 400)
 ? 1
 ```
 
 ```console
-$ metab folder --show /pulls
+$ metab show /pulls -C folder
 show: /pulls
 route: /pulls
+object: none
 kind: pull-request-list
 views: pull-request-list (default)
 model: pull-request list envelope; state=absent list=open reason=not_github total=None repository_total=None catalog_fetched=0 fetched=0 complete=False truncated=False refreshing=False
@@ -937,7 +1270,7 @@ the refresh, prints that route `after` it, and exits 1 when it failed.
 Here `gh` fails, so the command exits 1, and the cached list stands.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data refresh.json
 api: /api/plugin/github/pulls-refresh
 status: 202
 {
@@ -974,6 +1307,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1014,6 +1348,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": []
 }
 Error: the refresh ended with gh_failed
@@ -1026,7 +1361,7 @@ The attempt above is under a minute old, so this one is `not_due`, answered `200
 `gh` is not asked again.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data refresh.json
 api: /api/plugin/github/pulls-refresh
 status: 200
 {
@@ -1063,6 +1398,7 @@ status: 200
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",

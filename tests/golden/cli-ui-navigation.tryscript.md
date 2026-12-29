@@ -609,9 +609,10 @@ $ node tests/dom/navigation-route-behavior.js
     "pull-request page parses": {"number":7,"tab":"","file":""},
     "pull-request tab parses with a trailing slash": {"number":7,"tab":"files","file":""},
     "Checks has its own PR address": ["/pull/7/checks",{"number":7,"tab":"checks","file":""},{"action":"mount","number":7,"tab":"checks"}],
+    "Commits has its own PR address": ["/pull/7/commits",{"number":7,"tab":"commits","file":""},"/pull/7/commits/abcdef0",{"number":7,"tab":"commits","file":"abcdef0"},{"action":"mount","number":7,"tab":"commits"}],
     "reject pull-request route /pull/0": null,
     "reject pull-request route /pull/07": null,
-    "reject pull-request route /pull/7/commits": null,
+    "reject pull-request route /pull/7/unknown": null,
     "reject pull-request route /pull/7/commits/x": null,
     "reject pull-request route /pull/7/checks/src/app.py": null,
     "reject pull-request route /pull/7/%63hecks": null,
@@ -624,7 +625,7 @@ $ node tests/dom/navigation-route-behavior.js
     "reject pull-request route /pull/7/files/a%00b": null,
     "reject pull-request route /pull/7/files/%FF": null,
     "reject invalid pull-request href 0/": "TypeError: pull route requires a pull number and a known tab",
-    "reject invalid pull-request href 7/commits": "TypeError: pull route requires a pull number and a known tab",
+    "reject invalid pull-request href 7/unknown": "TypeError: pull route requires a pull number and a known tab",
     "a changed file's href": ["/pull/7/files/src/app.py","/pull/7/files/docs/a%20b/%E9%9B%AA.md","/pull/7/files/a%25b%3F%23c"],
     "a changed file's route parses back": [{"number":7,"tab":"files","file":"src/app.py"},{"number":7,"tab":"files","file":"docs/a b/雪.md"},{"number":7,"tab":"files","file":"a%b?#c"}],
     "a changed file's href refuses what is not a normalized path": ["TypeError: pull route requires a normalized changed-file path","TypeError: pull route requires a normalized changed-file path","TypeError: pull route requires a normalized changed-file path","TypeError: pull route requires a normalized changed-file path","TypeError: pull route requires a normalized changed-file path","TypeError: pull route names a file by a path that is not Unicode"],
@@ -757,7 +758,18 @@ $ node tests/dom/navigation-route-behavior.js
     "landing callback receives null": null,
     "dispose removes popstate": [],
     "a hash alone selects no file": null,
-    "a hash-only landing applies no target": [null]
+    "a hash-only landing applies no target": [null],
+    "qualified address selects raw Git path bytes": {"path":"g1-ZG9jcw/g1-Ym9va8Op_y50eHQ","fragment":"L9"},
+    "qualified container address distinguishes the virtual path": "/tree/branch/team%2Freader/changes.patch?plain=1&_mb_entry=src%2Fapp.py#L15",
+    "qualified parsing rejects a foreign scope": null,
+    "qualified parsing rejects an escaped separator": null,
+    "qualified parsing rejects encoded traversal": null,
+    "source-qualified PR link": "/tree/pull/17/docs/a%20b#L9",
+    "source-qualified checkout remote link": "/tree/remote/origin%2Ftrunk/docs/a",
+    "source-qualified mirror branch link": "/tree/branch/trunk/docs/a",
+    "source-qualified raw preserves fragment": "/raw?path=a&_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab#L2",
+    "source-qualified live log preserves its path and cursor": "/api/stream?path=live.log&cursor=42&_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab",
+    "qualified document request ownership": [["http://localhost:8457/api/file?path=README.md&_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab","GET"],["/api/file?tree_view=%2Ftree%2Fbranch%2Fother%2FREADME.md","HEAD"],["http://localhost:8457/api/source/status?_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F","GET"],["/api/plugin/github/pull?number=17","GET"],["/api/source/pin","POST"],["http://localhost:8457/api/kpress/render?_mb_source=%2Ftree%2Fbranch%2Fteam%252Freader%2F&_mb_revision=abababababababababababababababababababab","POST"],["https://example.test/api/file?path=README.md","GET"]]
   }
 }
 ? 0

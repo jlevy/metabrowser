@@ -30,15 +30,24 @@ from weakref import WeakKeyDictionary
 
 from metabrowser import event_log
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github.catalog_query import (
+    CatalogFacets,
+    CatalogFilterQuery,
+    UnansweredQuery,
+    empty_facets,
+    query_pulls_catalog,
+)
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
 from metabrowser.builtin_plugins.github.checkout import served_checkout
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_WINDOW,
     CatalogRefreshTiming,
     CatalogState,
-    catalog_position,
+    PullSearchEnvelope,
     catalog_row,
-    catalog_window,
+    catalog_search,
+    catalog_search_with_version,
     read_catalog,
     read_catalog_refresh_timing,
     upgrade_catalog,
@@ -58,6 +67,7 @@ from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import (
@@ -129,7 +139,17 @@ class PullListEnvelope(TypedDict):
     complete: bool
     truncated: bool
     limit: int
-    next_after: int | None
+    next_after: str | int | None
+    # How many cached rows the query matches, or ``None`` with ``unknown``: the count is
+    # not known, which is not a count of none.
+    matched: int | None
+    # The query's parameters that the catalog's rows cannot answer yet, present only when
+    # there is one (``catalog_query.unanswered``). The rows were saved by a version that
+    # did not read what those parameters filter or sort by, and the list is read again
+    # once, by the next refresh. Every other query of the catalog is answered meanwhile,
+    # and ``complete`` stays as it was, since no pull request is missing from the list.
+    unknown: NotRequired[list[str]]
+    facets: NotRequired[CatalogFacets]
     rows: list[dict[str, Any]]
     position: NotRequired[int | None]
 
@@ -138,8 +158,23 @@ class PullListEnvelope(TypedDict):
 class ListWindow:
     name: PullListName
     limit: int = DEFAULT_LIMIT
-    after: int | None = None
+    after: str | int | None = None
     at: int | None = None
+    filter_query: CatalogFilterQuery | None = None
+
+    def to_filter_query(self) -> CatalogFilterQuery:
+        if self.filter_query is not None:
+            return self.filter_query
+        return CatalogFilterQuery(
+            entity="pull",
+            state=self.name,
+            sort="updated",
+            order="desc",
+            limit=self.limit,
+            after=str(self.after) if self.after is not None else None,
+            at=self.at,
+            mode="window",
+        )
 
 
 # The lanes a list's ask may name (:mod:`.gh_lanes`): the Pulls tab's, for the list it
@@ -328,48 +363,87 @@ class ListFound:
     stamp: PullRefreshStamp | None
     listed: CatalogState | None
     rows: list[dict[str, Any]]
-    following: int | None
+    following: str | int | None
+    matched: int | None = 0
+    facets: CatalogFacets | None = None
     position: int | None = None
     refresh_timing: CatalogRefreshTiming | None = None
+    unknown: tuple[str, ...] = ()
 
 
+@one_wait()
 def read_catalog_window(view: ListView, window: ListWindow) -> ListFound | None:
     """What *view*'s envelope for *window* is built from, or ``None`` with no repository.
 
     Blocking: the stamp and one indexed window, preparing a legacy index on first use.
+    :class:`~.catalog_wait.CatalogBusyError` when the catalog was in use for as long as
+    an answer waits: what a list holds is not known then, and a window with no rows would
+    say it holds none.
     """
 
     repository = view.repository
     if repository is None:
         return None
     stamp = read_list_refresh(repository.home, repository.slug, "all")
-    if window.at is not None:
-        read = partial(
-            catalog_position, repository.home, repository.slug, window.at, limit=window.limit
-        )
-    else:
-        read = partial(
-            catalog_window,
-            repository.home,
-            repository.slug,
-            window.name,
-            limit=window.limit,
-            after=window.after,
-        )
-    listed, rows, marker = read()
+    query = window.to_filter_query()
+    listed, result = query_pulls_catalog(repository.home, repository.slug, repository.source, query)
     if listed is None:
         # Local preparation of an existing legacy cache is independent of refresh admission.
         with contextlib.suppress(PrivateStorageError, OSError, sqlite3.Error, ValueError):
             if upgrade_catalog(repository):
-                listed, rows, marker = read()
-    if listed is None or listed.source != repository.source:
-        return ListFound(stamp, None, [], None)
+                listed, result = query_pulls_catalog(
+                    repository.home, repository.slug, repository.source, query
+                )
+    if listed is None or result is None or listed.source != repository.source:
+        return ListFound(stamp, None, [], None, matched=0, facets=empty_facets("pull"))
     timing = read_catalog_refresh_timing(repository.home, repository.slug)
     if timing is not None and timing.epoch != listed.epoch:
         timing = None
-    if window.at is not None:
-        return ListFound(stamp, listed, rows, None, position=marker, refresh_timing=timing)
-    return ListFound(stamp, listed, rows, marker, refresh_timing=timing)
+    if isinstance(result, UnansweredQuery):
+        return ListFound(
+            stamp,
+            listed,
+            [],
+            None,
+            matched=None,
+            facets=result.facets,
+            refresh_timing=timing,
+            unknown=result.unknown,
+        )
+    if query.at is not None:
+        return ListFound(
+            stamp,
+            listed,
+            result.rows,
+            None,
+            matched=result.matched,
+            facets=result.facets,
+            position=result.position,
+            refresh_timing=timing,
+        )
+    return ListFound(
+        stamp,
+        listed,
+        result.rows,
+        result.next_after,
+        matched=result.matched,
+        facets=result.facets,
+        refresh_timing=timing,
+    )
+
+
+def search_catalog(repository: ListedRepository | None, query: str) -> PullSearchEnvelope:
+    """Search cached pull requests, opportunistically upgrading a writable pre-v6 catalog."""
+
+    if repository is None:
+        return catalog_search(None, query)
+    envelope, version = catalog_search_with_version(repository, query)
+    if version is not None and version < 6:
+        # Local preparation of an existing legacy cache is independent of refresh admission.
+        with contextlib.suppress(PrivateStorageError, OSError, sqlite3.Error, ValueError):
+            if upgrade_catalog(repository):
+                return catalog_search(repository, query)
+    return envelope
 
 
 def pull_list_envelope(view: ListView, window: ListWindow) -> PullListEnvelope:
@@ -408,8 +482,11 @@ def list_envelope(view: ListView, found: ListFound | None, window: ListWindow) -
         truncated=False,
         limit=window.limit,
         next_after=None,
+        matched=0,
         rows=[],
     )
+    if window.limit > 0:
+        empty["facets"] = empty_facets("pull")
     if window.at is not None:
         empty["position"] = found.position if found is not None else None
     repository = view.repository
@@ -433,7 +510,7 @@ def list_envelope(view: ListView, found: ListFound | None, window: ListWindow) -
     if found.refresh_timing is not None:
         empty["refresh_timing"] = found.refresh_timing.wire()
     checked_at = _checked_at(listed, view)
-    return {
+    envelope: PullListEnvelope = {
         **empty,
         "state": _state(listed, stamp, checked_at),
         "reason": None,
@@ -451,15 +528,40 @@ def list_envelope(view: ListView, found: ListFound | None, window: ListWindow) -
         "complete": listed.done["all"],
         "truncated": listed.truncated,
         "next_after": found.following,
+        "matched": found.matched,
         "rows": found.rows,
     }
+    if found.unknown:
+        envelope["unknown"] = list(found.unknown)
+    if window.limit > 0:
+        envelope["facets"] = found.facets if found.facets is not None else empty_facets("pull")
+    return envelope
 
 
 def envelope_etag(envelope: PullListEnvelope, window: ListWindow) -> str:
     # Without ``checked_at``, which every unchanged probe moves and no reader of a ``304``
     # needs: ``state`` says what it decides.
+    query = window.to_filter_query()
+    stable_query = {
+        "state": query.state,
+        "substate": query.substate,
+        "q": query.q,
+        "author": query.author,
+        "labels": list(query.labels),
+        "assignee": query.assignee,
+        "milestone": query.milestone,
+        "review": query.review,
+        "sort": query.sort,
+        "order": query.order,
+        "limit": query.limit,
+        "after": query.after,
+        "at": query.at,
+    }
     digest = hashlib.sha256(
-        json.dumps({**envelope, "checked_at": None, "after": window.after}, sort_keys=True).encode()
+        json.dumps(
+            {**envelope, "checked_at": None, "after": window.after, "_query": stable_query},
+            sort_keys=True,
+        ).encode()
     ).hexdigest()
     return build_scoped_etag(f"pulls-{digest[:32]}")
 
@@ -496,6 +598,9 @@ async def _run_refresh(repository: ListedRepository, coordinator: RefreshCoordin
     span.set(action="refresh", scope="github.pulls")
     try:
         demand = _DEMANDS[key]
+        if gh_budget.connectivity_defer(retry=demand.retry):
+            span.set(refresh_outcome="deferred")
+            return
         await refresh_pull_list(
             repository,
             demand.name,
@@ -543,13 +648,14 @@ def scan_is_due(stamp: PullRefreshStamp | None, probe: ListProbe | None, *, now:
     if stamp is None:
         return True
     window = FULL_REFRESH_S if probe is not None and probe.vouches(now) else FRESHNESS_WINDOW_S
-    # Over the process's own ceiling a full read waits five minutes.
-    window = gh_budget.full_read_interval(window, now=now)
+    # Over the process's own GraphQL ceiling a full read waits five minutes.
+    window = gh_budget.full_read_interval(window, now=now, resource="graphql")
     return not rate_limit_holds(stamp, now=now) and now - pull_list.parse_stamp(
         stamp.at
     ) > timedelta(seconds=window)
 
 
+@one_wait()
 def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     """What *ask* is due to start. Blocking and bounded; never contacts GitHub.
 
@@ -557,24 +663,35 @@ def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     a probe found GitHub ahead of the catalog, ``scan`` for the job when only its delta scan
     is due by age, ``backfill`` when only the backfill past every reader's prefix is, ``probe``
     when only a list probe is due, which the route then runs, and ``False`` for nothing.
+
+    Raises :class:`~.catalog_wait.CatalogBusyError` for a catalog in use that was not
+    read: one that read as no catalog would make the job due, for a list the cache holds.
     """
 
     repository = view.repository
     if repository is None:
         return True
+    if gh_budget.connectivity_would_defer(retry=ask.retry):
+        return False
     now = pull_list.utc_now()
     stamp = read_list_refresh(repository.home, repository.slug, "all")
-    if rate_limit_holds(stamp, now=now) or (
-        stamp is not None
-        and stamp.outcome == "rate_limited"
-        and stamp.reset_at is None
-        and not refresh_is_due(stamp, now=now)
+    if (
+        rate_limit_holds(stamp, now=now)
+        or gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now) is not None
+        or (
+            stamp is not None
+            and stamp.outcome == "rate_limited"
+            and stamp.reset_at is None
+            and not refresh_is_due(stamp, now=now)
+        )
     ):
         return False
     if ask.retry:
         return True
     if stamp is not None and stamp.outcome != "succeeded":
-        if refresh_is_due(stamp, now=now):
+        if refresh_is_due(stamp, now=now) or gh_budget.network_error_recovered(
+            stamp.outcome, stamp.at
+        ):
             return True
         return "reconnect" if ask.reconnect and stamp.outcome == "network_error" else False
     listed = read_catalog(repository.home, repository.slug)
@@ -590,7 +707,7 @@ def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     # it stops.
     admitted = gh_budget.admission(("graphql", "core"), now=now, ceiling=False).admitted
     scan_due = admitted and scan_is_due(stamp, probe, now=now)
-    if not listed.done["all"]:
+    if listed.backfill_due:
         from metabrowser.builtin_plugins.github.pull_list_refresh import (
             backfill_admitted,
             prefix_wanted,
@@ -636,6 +753,7 @@ async def probe_list(view: ListView) -> ListRefreshWanted:
     return "changed" if probe.saw is not None else False
 
 
+@one_wait()
 def _attended_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     repository = view.repository
     assert repository is not None
@@ -657,6 +775,9 @@ async def _attend(view: ListView) -> None:
                 wanted = await probe_list(view)
             if wanted:
                 start_refresh(view, ask, wanted=wanted)
+    except CatalogBusyError:
+        # In use and not read, which the read logged: the page's next ask attends again.
+        return
     except Exception:
         # Nothing waits on this but the catalog's freshness, and the page's own ask must
         # still be answered.
@@ -702,7 +823,7 @@ def start_refresh(
             # The running job's next page is then the delta scan, whoever asked.
             _DEMANDS[_demand_key(repository, coordinator)].retry = True
         return "joined"
-    if not wanted:
+    if not wanted or is_manual_offline():
         return "not_due"
     reconnect = wanted == "reconnect"
     if reconnect:

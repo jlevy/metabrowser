@@ -44,13 +44,14 @@ A served Git revision reaches them through the source session
 
 ## Operator Settings
 
-`user_settings.py` declares the global settings exposed by `metab --settings`, with
-values read from the existing operator config rather than a served repository.
-`cli/settings_cli.py` owns listing, intentional changes, and reset; these have no HTTP
-route because a served request must not change the operator’s discovery budget.
-The [Parity Registry](arch-parity-registry.md) registers the settings model and its CLI
-transcript. The [CLI guide](../../reference-cli.md#global-settings) documents the sparse
-override contract and restart behavior.
+`user_settings.py` declares the global settings exposed by `metab config`, with values
+read from the existing operator config rather than a served repository.
+`cli/commands/config_cmd.py` owns listing, reading, intentional changes, and reset;
+these have no HTTP route because a served request must not change the operator’s
+discovery budget. The [Parity Registry](arch-parity-registry.md) registers the settings
+model and its CLI transcript.
+The [CLI guide](../../reference-cli.md#global-settings) documents the sparse override
+contract and restart behavior.
 
 ## Kinds and Their Views
 
@@ -60,7 +61,7 @@ route-backed selections of `cli/show_cli.py` register them.
 
 | Kind | Matches | Views (default first) and keys | Model |
 | --- | --- | --- | --- |
-| `folder` | Directories | Agents `A`, the default, and Sessions `S` on a folder that is or holds an agent home; Overview `O`, Table where the SoftSchema collection offer accepts the local or pinned folder, then Treemap `M` | Folder envelope and [File Rollup Format](file-rollup-format/file-rollup-format.md); Agents and Sessions read the `agents` catalog routes; Table reads `softschema/collection` and the shared table routes |
+| `folder` | Directories | Agents `A`, the default, and Sessions `S` on a folder that is or holds an agent home; Overview `O`, Table where the SoftSchema collection offer accepts the local or pinned folder, Pulse `L`, Activity `Y`, and Contributors `C` on a Git repository’s root, then Treemap `M` | Folder envelope and [File Rollup Format](file-rollup-format/file-rollup-format.md); Agents and Sessions read the `agents` catalog routes; Table reads `softschema/collection` and the shared table routes; Pulse reads `/api/git/pulse`, `/api/git/pulse/commits`, `/api/source/refs`, and on GitHub repositories `github/activity`, `github/activity-refresh`, `github/repo-metadata`, `github/releases`, `github/releases-refresh`, `github/release-markdown`, and `github/contributors`; Activity reads `/api/updates`, `/api/updates/item`, and on GitHub repositories `github/activity`, `github/activity-refresh`, and `github/contributors`; Contributors reads `/api/git/contributors`, `/api/git/contributor`, and on GitHub repositories `github/contributors` and `github/contributors-refresh` |
 | `markdown` | `.md` | Document `V`, Source `S` | File envelope and KPress render. Frontmatter and verified YAML and JSON fences use `structured/parsed?projection=nodes` with `frontmatter=1` or `fence_line` for embedded Values, Tree and exact Source |
 | `mermaid` | `.mmd`, `.mermaid` | Diagram `V`, Source `S` | The file’s text as one `mermaid` fence through `/api/kpress/render`, drawn as a document’s diagrams are |
 | `html` | `.html`, `.htm` | Preview `V`, Source `S` | File envelope; sandboxed raw document |
@@ -68,8 +69,8 @@ route-backed selections of `cli/show_cli.py` register them.
 | `structured` | `.json`, `.yaml`, `.yml` | Values `A`, Tree `V`, Source `S` | File envelope and the `structured/parsed` hook. Values requests a page of addressed nodes with `projection=nodes` or opens the shared grid for a record list through `table/*` ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `delimited` | `.csv`, `.tsv` | Table `V`, Source `S` | File envelope; one table through the `table/*` hooks, which the table plugin’s view draws ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `diff` | `.patch`, `.diff` | Diff | [File Diff Format](file-diff-format/file-diff-format.md) |
-| `sqlite` | Any file that would otherwise be binary and starts with SQLite’s magic number, whatever its name (`magic`); `.sqlite`, `.sqlite3`, `.db`, `.db3`, and `.s3db` give the tree its chevron | Table `V`, Schema `S`, Info `I` | A container: the `sqlite/children` hook lists its tables, each at `<database>/<segment>`. Table is the overview at the database’s address, from `table/tables`, and the table plugin’s view at a table’s, through the `table/*` hooks ([Table Sources](arch-plugin-system.md#table-sources)); Schema reads `sqlite/schema` and Info `sqlite/info`, each read in a reader process |
-| `sqlite-store` | An `fsqlite.json` whose `format` is `fsqlite`: an [fsqlite](https://github.com/jlevy/fsqlite) store’s marker, whose folder the tree badges (`folder_marker`) | Table `V`, Schema `S`, Info `I` | A container whose tables are the tables of the snapshot its `current` pointer names, each at `<marker>/<segment>` as a database’s are, listed by the `fsqlite/children` hook and read through the `table/*` hooks by the SQLite source over that snapshot (`builtin_plugins/fsqlite/source.py`). Table and Schema are the `sqlite` kind’s, Schema reading `fsqlite/schema`; Info reads `fsqlite/info`: the store’s marker, its version, its pending transaction envelopes, and that snapshot as the `sqlite/info` hook models a database. Every read is a guest’s (`builtin_plugins/fsqlite/store.py`) |
+| `sqlite` | Any file that would otherwise be binary and starts with SQLite’s magic number, whatever its name (`magic`); `.sqlite`, `.sqlite3`, `.db`, `.db3`, and `.s3db` give the tree its chevron | Table `V`, Schema `S`, Info `D` | A container: the `sqlite/children` hook lists its tables, each at `<database>/<segment>`. Table is the overview at the database’s address, from `table/tables`, and the table plugin’s view at a table’s, through the `table/*` hooks ([Table Sources](arch-plugin-system.md#table-sources)); Schema reads `sqlite/schema` and Info `sqlite/info`, each read in a reader process |
+| `sqlite-store` | An `fsqlite.json` whose `format` is `fsqlite`: an [fsqlite](https://github.com/jlevy/fsqlite) store’s marker, whose folder the tree badges (`folder_marker`) | Table `V`, Schema `S`, Info `D` | A container whose tables are the tables of the snapshot its `current` pointer names, each at `<marker>/<segment>` as a database’s are, listed by the `fsqlite/children` hook and read through the `table/*` hooks by the SQLite source over that snapshot (`builtin_plugins/fsqlite/source.py`). Table and Schema are the `sqlite` kind’s, Schema reading `fsqlite/schema`; Info reads `fsqlite/info`: the store’s marker, its version, its pending transaction envelopes, and that snapshot as the `sqlite/info` hook models a database. Every read is a guest’s (`builtin_plugins/fsqlite/store.py`) |
 | `agent-log` | `.jsonl` sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S` | File envelope and the `agents/charts` hook; Session reads `agents/session` and `agents/records` |
 | `agent-thread` | A compressed Codex rollout, `sessions/**/rollout-*.jsonl.zst`, claimed by its path | Session `E`, Log `V` | `agents/session` and `agents/records`, by the file’s path; the thread’s history store stands in for the unreadable rollout |
 | `unknown-jsonl` | Other `.jsonl` | Log `V`, Raw JSON `S` | File envelope |
@@ -79,9 +80,11 @@ route-backed selections of `cli/show_cli.py` register them.
 | `sqlite` | A file that would be `binary` and starts with `SQLite format 3\0` (a `magic` rule), whatever its name | Info | The `sqlite/info` hook: the database as a reader process read it ([Reading SQLite Databases](arch-plugin-system.md#reading-sqlite-databases)) |
 | `binary` | Non-text files | Bytes | The `binary/chunk` hook’s bounded byte windows |
 | `comparison` | No file; the Commits tab selects it for `/commit/<rev>[/<inner>]` | The `diff` kind’s views | `diff/comparison` document in File Diff Format |
-| `pull-request` | No file; the shell selects it for `/pull/<n>[/files[/<path>] or /checks]` | Pull request, which draws its own Conversation `C`, Changes `G`, and Checks `E` tabs | `github/pull` envelope and the hooks it names; beside its record, the operational status (`PullStatus`), its head’s checks (`PullChecks`), both in `pull_status.py`, and the verdict on them (`Readiness`, `pull_readiness.py`) ([Operational Status](arch-plugin-github.md#operational-status)) |
+| `pull-request` | No file; the shell selects it for `/pull/<n>[/commits[/<sha>], /files[/<path>], /docs, /guided, or /checks]` | Pull request, which draws its own Conversation `C`, Commits `M`, Docs `D`, Changes `G`, and Checks `E` tabs | `github/pull` envelope and the hooks it names (`github/pull-commits`, `github/pull-commit-comparison`, `github/pull-comparison`, `github/pull-files`); beside its record, the operational status (`PullStatus`), its head’s checks (`PullChecks`), both in `pull_status.py`, and the verdict on them (`Readiness`, `pull_readiness.py`) ([Operational Status](arch-plugin-github.md#operational-status)) |
 | `pull-stack` | No file; the shell selects it for `/stack/<n>[/guided, /docs, or /changes[/<path>]]` | Stack, which draws its own Diff summary in its header and its own Guided Review, Docs, and Changes tabs | `github/stack` envelope, the `github/stack-comparison` document it names, the `github/guided-review` answer by `stack`, and the `github/pull-statuses` answer for its open members, whose readiness ends their rows |
-| `pull-request-list` | No file; the Pulls tab mounts it, and the pane at `/pulls` | Pull requests | `github/pulls` envelope, and the `github/pull-statuses` answer for the open rows it draws, each row’s readiness; a stack menu’s members on a pull request’s page read it too |
+| `pull-request-list` | No file; the Pulls tab mounts it, and the pane renders the wide-row collection at `/pulls` | Pull requests | `github/pulls` envelope of canonical `pull-request` object summaries (`PullRequestSummary`), shared through `mb.objects` with `changes` (`github/pull-files-summary`) and `readiness` (`github/pull-statuses`) facet lanes; `/pulls` mounts the wide-row collection via `mb.mountViewHeaderFrame` and `mb.objects.mountList` ([Object Data Model](arch-object-model.md)) |
+| `issue-list` | No file; the Issues tab mounts it, and the pane renders the wide-row collection at `/issues` | Issues | `github/issues` envelope of canonical `issue` object summaries (`IssueSummary`) with shared SQLite filtering, sorting, keyset pagination, and facets ([GitHub Pull Requests](arch-plugin-github.md)) |
+| `issue` | No file; the shell selects it for `/issue/<n>` | Issue | `github/issue` envelope of a cached GitHub issue (`IssueRecord`), rendered Markdown (`github/issue-markdown`), and unified timeline (`github/issue-timeline`) ([GitHub Pull Requests](arch-plugin-github.md)) |
 
 A view’s key is its manifest `[[view]] key`, written here uppercase as the keyboard
 shows it and served lowercase as the envelope’s `views[].key`. A single-view kind
@@ -169,12 +172,16 @@ the last column names.
 | Route | Selects | Path is | Contract |
 | --- | --- | --- | --- |
 | `/view/<path>` | Content in the served folder or pinned revision; `/view/` is the root | A served-root-relative path, or a `GitPath` wire on a pin | [Server and Content](arch-server-and-content.md) |
+| `/tree/<source>/<path>` | Code from an explicit Git source | A typed source selector, followed by a path in that source | [Source Sessions and Pins](arch-source-sessions-and-pins.md) |
 | `/view/<container>/<inner>` | One entry inside a container file | A container’s address, then a path within it | [Plugin System](arch-plugin-system.md) |
+| `/raw-worktree/<path>` | A standalone resource in the checkout’s working tree, including relative URLs inside HTML | A working-tree path | [Server and Content](arch-server-and-content.md) |
 | `/commit/<rev>` | A commit’s change set against its first parent | A full commit ID; the page refuses anything else as `revision_not_full` | [Git](arch-git.md) |
 | `/commit/<rev>/<inner>` | One file’s diff in that change set | A commit ID, then a path; the Commits tab restores the commit, not yet the file | [Git](arch-git.md) |
 | `/pull/<n>`, `/pull/<n>/conversation`, `/pull/<n>/docs`, `/pull/<n>/files`, `/pull/<n>/guided`, `/pull/<n>/checks` | A pull request’s front page (Guided Review when its description carries a guide, Conversation otherwise), or its Conversation, Docs, Changes, Guided Review, or Checks tab | A pull-request number, then a tab | [GitHub Pull Requests](arch-plugin-github.md) |
 | `/pull/<n>/files/<path>` | Changes, at one changed file | A number, then a path in its comparison, never looked up on disk | [GitHub Pull Requests](arch-plugin-github.md) |
-| `/pulls` | A repository’s pull requests, with none selected | None; `?state=` names the filter | [GitHub Pull Requests](arch-plugin-github.md) |
+| `/pulls` | A repository’s pull requests as a wide-row collection page, with none selected | None; `?state=` names the filter | [GitHub Pull Requests](arch-plugin-github.md), [Object Data Model](arch-object-model.md) |
+| `/issues` | A repository’s issues as a wide-row collection page, with none selected | None; `?state=` names the filter | [GitHub Pull Requests](arch-plugin-github.md), [Object Data Model](arch-object-model.md) |
+| `/issue/<n>` | One GitHub issue’s page (header, conversation, timeline, and metadata rail) | An issue number | [GitHub Pull Requests](arch-plugin-github.md) |
 | `/stack/<n>`, `/stack/<n>/guided`, `/stack/<n>/docs`, `/stack/<n>/changes` | A native stack’s front page (Guided Review when a member’s description carries the stack’s guide, Changes otherwise), or its Guided Review, Docs, or Changes tab | GitHub’s stack number, then a tab | [GitHub Pull Requests](arch-plugin-github.md#the-stack-page) |
 | `/stack/<n>/changes/<path>` | Changes, at one file of the stack’s comparison | A number, then a path in that comparison, never looked up on disk | [GitHub Pull Requests](arch-plugin-github.md#the-stack-page) |
 | `/compare/<base>..<head>[/<inner>]` | An explicit comparison, `...` for the merge base | Two revisions, then a path | Planned, not built |
@@ -182,11 +189,19 @@ the last column names.
 A revision is not a path in the served tree, so it gets its own route rather than a
 sigil inside `/view/`, where it would collide with a real file or need an escape every
 path handler would have to know.
-After the route, the shape is always `<container address>/<inner path>`, the container
-contract written as a URL: `/view/changes.patch/src/app.py`, `/commit/<rev>/src/app.py`,
-and `/pull/7/files/src/app.py` are one grammar over three address spaces.
-A branch is not an address space: opening a repository resolves it to a full commit and
-pins a `GitRevisionSubject`, and `/view/<path>` then addresses content by `GitPath`.
+The View, Commit, and Pulls routes put the inner path after the container address, as in
+`/view/changes.patch/src/app.py`, `/commit/<rev>/src/app.py`, and
+`/pull/7/files/src/app.py`. An explicit code address uses `/tree/worktree/`,
+`/tree/branch/<name>/`, `/tree/tag/<name>/`, `/tree/rev/<full-oid>/`, or
+`/tree/pull/<number>/` before the file path.
+Branch and tag names are one percent-encoded segment, including any slash in the name.
+The remote form is `/tree/remote/<remote%2Fbranch>/`. A virtual entry in a Git-backed
+container uses `_mb_entry` with the container file in the pathname.
+A branch or pull address follows its named ref.
+A revision address serves its exact commit, and a working-tree address reads the live
+checkout. The same address works on direct open, reload, and browser or native WebKit
+history. The server resolves the address for the request, so another window continues to
+read its own source.
 
 Route invariants:
 
@@ -237,13 +252,17 @@ counts is missing here; the asset routes are not counted.
 | `/api/diagnostics/pending-tallies` | `POST`: a client’s pending-tally warning, matched with server state | [Live Delivery](arch-live-delivery.md) |
 | `/api/event-log` | Where the structured event log is, its segments, and its records filtered by kind, outcome, cause, span, client (a request’s, or a page’s and every request it sent), and duration, with the spans this process has open (`event_log_route.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#event-log) |
 | `/api/event-log/failures` | The failures in the event log since a moment, an hour ago by default, grouped by cause, with the addresses that failed, the latest message, links to their records, and the latest failed connectivity probe; a page’s own reports of failure listed apart, under `page_reports` (`event_log_route.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#github-failures) |
+| `/api/event-log/view/timeline`, `/api/event-log/view/slowest`, `/api/event-log/view/kinds`, `/api/event-log/view/errors` | Live views of the running server’s active event-log segment combined with live in-memory open spans, emitting semantic `traffic` categories (`api`, `git_sync`, `local`, `link`) with `filter=network` scoping and multi-category `traffic=` filtering (`event_log_route.py`, `event_log_views.py`) | [Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log) |
 | `/api/event-log/client` | `POST`: what a page saw, its slow and pending requests, frozen frames, and waits still running at the late threshold, checked, bounded, redacted, and written as `browser` records under the page’s client ID (`event_log_reports.py`, sent by `static/event-reports.js`) | [Real-Time Debugging](../../dev-realtime-debugging.md#what-the-page-reports) |
-| `/api/git/repo`, `/api/git/refs`, `/api/git/summary`, `/api/git/log`, `/api/git/commit/<rev>`, `/api/git/commit-markdown/<rev>`, `/api/git/commit-size/<rev>` | Read-only history for the Commits tab, of the revision the Files tab shows: a folder’s working tree’s own, and a checkout revision’s or a mirror pin’s commit’s; a commit’s size as Git pushes it and as a patch (`git/change_size.py`) | [Git](arch-git.md), [Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout) |
+| `/api/health` | Strictly in-memory reachability level, server mode, per-host connectivity state, subsystem status rows, event-log writer status, and rolling `ActivityMeter` buckets tracking `api`, `git_sync`, `errors`, `local`, and transfer bytes (`ACTIVITY_WINDOW_S`, `ACTIVITY_BUCKET_S`, and `ACTIVITY_RATE_WINDOW_S` in `event_log.py`), ETag-validated for zero-cost idle polls (`health_routes.py`) | [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md) |
+| `/api/git/repo`, `/api/git/refs`, `/api/git/summary`, `/api/git/pulse`, `/api/git/pulse/commits`, `/api/git/contributors`, `/api/git/contributor`, `/api/git/log`, `/api/git/commit/<rev>`, `/api/git/commit-markdown/<rev>`, `/api/git/commit-size/<rev>` | Read-only history, pulse, and contributor analytics of the revision the Files tab shows: a folder’s working tree’s own, and a checkout revision’s or a mirror pin’s commit’s; single-pass pulse metrics, bounded per-commit `--numstat` bars, contributor directory and detail (`git/pulse.py`), bounded net window churn, and a commit’s size as Git pushes it and as a patch (`git/change_size.py`) | [Git](arch-git.md), [Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout) |
+| `/api/updates`, `/api/updates/item` | Unified server-side activity composer (`updates/`): deterministic UTC-span clumping, two-tier squash-merge pairing, pre-kind `counts_by_kind`, generation-pinned keyset paging, and single-item disclosure lookup across core Git (`commits`, `refs`) and lazily discovered provider sources | [Object Data Model](arch-object-model.md), [Git](arch-git.md) |
 | `/api/source/status`, `/api/source/refs`, `/api/source/pin` | What the server serves; the served root’s branches and tags, a mirror’s or a repository folder’s, with a checkout’s remote-tracking branches, each with its commit’s full ID and committer date, and a checkout’s working tree by its folder and where its `HEAD` is, which `kind=working_tree` answers alone with no Git process, and the pull requests each branch is the head of, as its provider has cached them, which the filter finds a branch by too; for a repository folder that keeps a store of its origin, that store’s state (`origin`) and the origin’s branches and tags from it; and switching its view: a mirror’s pin, or a checkout between a revision and its working tree. `metab PATH --ref NAME` starts a checkout on a revision, so every route that answers a pin answers a checkout’s revision from a terminal | [Source Sessions and Pins](arch-source-sessions-and-pins.md), [Open Modes](arch-open-modes.md) |
 | `/api/identity` | What the served subject is called, for a window’s title, which of three kinds of root it is (`folder`, `git`, or `mirror`) and the sentence for the mark that names it, and the GitHub repository it belongs to (`root_identity.py`) | [Source Sessions and Pins](arch-source-sessions-and-pins.md) |
 | `/api/counterpart` | The github.com page that shows what a page shows, for its View on GitHub control, or why there is none (`counterpart.py`) | [Design System: View on GitHub](../../design-system.md#view-on-github) |
 | `/api/source/refresh` | `POST`: start or join a background refresh of the served mirror, or of the store a repository folder keeps of its origin; with `{"for": "commit"}`, the fetch a commit the mirror lacks waits for; with `{"for": "page"}`, a visible page’s own ask, which probes the served branch at its origin and fetches when it moved; with `{"for": "refs"}`, a chooser’s explicit fetch of branches and tags alone, regardless of freshness or companion state | [Refresh Cadence](arch-mirror-acquisition-and-refresh.md#refresh-cadence) |
 | `/api/source/link` | `POST`: open a link into the served mirror’s repository: start a refresh, switch the pin to the revision a branch, folder, or file link names, and answer the page to go to, a pull request’s or a commit’s with no switch | [GitHub Links](arch-macos-app.md#github-links), [Source Sessions and Pins](arch-source-sessions-and-pins.md) |
+| `/api/source/connectivity` | `POST`: apply or inspect upstream reachability hints (`hint`, `constrained`, `manual_offline`, `reason`) in the app-scoped `ConnectivityCoordinator` across every server mode, triggering single-canary recovery on `online` | [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md) |
 | `/api/cache/layout`, `/api/cache/sources`, `/api/cache/source/<slug>`, `/api/cache/stores` | Read-only logical state of the repository cache (`cache/wire.py`) | [Repository Cache](arch-repository-cache.md) |
 | `/api/plugin/<plugin>/<route>` | A plugin’s `[[data_hook]]` | [Plugin System](arch-plugin-system.md) |
 
@@ -267,11 +286,18 @@ and `pdf/preview-image`, a PDF’s first page as a PNG the server draws
 `github/pull-comparison`, `github/pull-image`, `github/pull-rendered-diff` (a changed
 file’s rendered projection; for Markdown, in Full, in Concise, or a range of its blocks,
 by [Markdown Views](arch-diff-pipeline.md#markdown-views)), `github/pull-size`,
-`github/pull-timeline`, `github/pull-markdown`, `github/guided-review`, `github/pulls`,
-`github/pulls-refresh`, `github/pulls-prefetch`, `github/pull-files`,
-`github/pull-files-refresh`, `github/pull-files-summary`, `github/pull-statuses`,
-`github/stacks`, `github/stacks-refresh`, `github/stack-change`, `github/stack`,
+`github/pull-timeline`, `github/pull-timeline-refresh`, `github/pull-markdown`,
+`github/guided-review`, `github/pulls`, `github/pulls-refresh`, `github/issues`,
+`github/issues-refresh`, `github/issue`, `github/issue-refresh`,
+`github/issue-markdown`, `github/issue-timeline`, `github/issues-prefetch`,
+`github/pulls-prefetch`, `github/pull-files`, `github/pull-files-refresh`,
+`github/pull-files-summary`, `github/pull-commits`, `github/pull-commits-refresh`,
+`github/pull-commit-comparison`, `github/pull-statuses`, `github/stacks`,
+`github/stacks-refresh`, `github/stack-change`, `github/stack`,
 `github/stack-comparison`, `github/labels`, `github/labels-refresh`,
+`github/repo-metadata`, `github/repo-metadata-refresh`, `github/contributors`,
+`github/contributors-refresh`, `github/activity`, `github/activity-refresh`,
+`github/release-markdown`, `github/releases`, `github/releases-refresh`,
 `github/cache-clear`, `github/status`, and `github/gh-requests`, what the event log says
 the servers asked of GitHub ([GitHub Pull Requests](arch-plugin-github.md)).
 

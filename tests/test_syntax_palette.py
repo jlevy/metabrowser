@@ -372,6 +372,19 @@ def test_diff_syntax_hosts_and_split_geometry_keep_the_css_contract() -> None:
     assert "--diff-add-gutter: var(--status-success);" in host_tokens
     assert "--diff-del-gutter: var(--status-error);" in host_tokens
     assert "--diff-change-gutter-width: 3px;" in host_tokens
+    assert "--diff-line-number-pad-start: 8px;" in host_tokens
+    assert "--diff-line-number-pad-end: 8px;" in host_tokens
+    line_number = _rule_body(css, ".metabrowser-diff-host .diff-line-number")
+    assert (
+        "padding-inline: var(--diff-line-number-pad-start) var(--diff-line-number-pad-end);"
+        in line_number
+    )
+    assert "var(--diff-line-number-col-first)" in _rule_body(
+        css, ".metabrowser-diff-host .diff-line"
+    )
+    assert "var(--diff-line-number-col-first)" in _rule_body(
+        css, ".metabrowser-diff-host .diff-split-side"
+    )
     assert "var(--diff-add-refined-row-bg)" in _rule_body(
         css, ".metabrowser-diff-host .diff-line-add.diff-line-refined"
     )

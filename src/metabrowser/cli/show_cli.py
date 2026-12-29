@@ -12,13 +12,13 @@ sees for every selection.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import typer
 
@@ -37,22 +37,32 @@ from metabrowser.inventory_engine.contract import (
 )
 from metabrowser.invisible_chars import display_segment
 from metabrowser.normalize import NormalizeContext, normalize_payload
+from metabrowser.objects.common import Reference, derive_pull_request_state
 from metabrowser.view_routes import (
     COMMIT_ROUTE_PREFIX,
+    ISSUE_ROUTE_PREFIX,
     PULL_ROUTE_PREFIX,
     STACK_ROUTE_PREFIX,
+    TREE_ROUTE_PREFIX,
     VIEW_ROUTE_PREFIX,
     PullRoute,
     StackRoute,
+    TreeRoute,
     decode_safe_commit_route,
+    decode_safe_issue_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
+    decode_tree_route,
     format_commit_href,
     format_inventory_view_href,
+    format_issue_href,
+    format_issues_href,
     format_pull_href,
     format_pulls_href,
     format_stack_href,
+    format_tree_href,
+    parse_issues_selection,
     parse_pulls_selection,
 )
 
@@ -299,6 +309,40 @@ def _describe_stack(payload: dict[str, Any], tab: str, file: str) -> str:
     return "stack envelope; " + " ".join(parts)
 
 
+async def _pull_commits_of(app: Any, number: int, index_timeout_s: float) -> dict[str, Any] | None:
+    """The cached commit list of a pull request, or ``None`` when unavailable. Offline-only."""
+
+    response = await _fetch(
+        app,
+        "/api/plugin/github/pull-commits",
+        {"number": str(number)},
+        index_timeout_s=index_timeout_s,
+        needs_index=False,
+    )
+    if response.incomplete or response.status_code != 200:
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _describe_pull_commits(commits: dict[str, Any] | None, sha: str = "") -> str:
+    """Summarize the commit list (and optional selected commit) for ``--show``."""
+
+    if commits is None:
+        return f"commit={sha} commits=unavailable" if sha else "commits=unavailable"
+    parts = [f"commits_state={commits.get('state')}"]
+    if commits.get("commit_source") is not None:
+        parts.append(f"commit_source={commits['commit_source']}")
+    if isinstance(commits.get("total"), int):
+        parts.append(f"commits_total={commits['total']}")
+    if sha:
+        parts.append(f"commit={sha}")
+    return " ".join(parts)
+
+
 async def _pull_files_of(app: Any, number: int, index_timeout_s: float) -> dict[str, Any] | None:
     """The cached list of a pull request's changed files, as the Pulls tab reads it, or
     ``None`` when the route does not answer one. Reads the cache and runs no ``gh``."""
@@ -368,14 +412,66 @@ def _describe_pull_list(payload: dict[str, Any]) -> str:
     return "pull-request list envelope; " + " ".join(parts)
 
 
+def _describe_issue(payload: dict[str, Any]) -> str:
+    """Summarize one issue's envelope: its cache state and, when present, its headline."""
+
+    parts = [f"state={payload.get('state')}"]
+    if payload.get("reason") is not None:
+        parts.append(f"reason={payload['reason']}")
+    if payload.get("is_pull_request") is True:
+        parts.append(f"redirect_to={payload.get('redirect_to')}")
+    record = payload.get("record")
+    if isinstance(record, dict):
+        issue = record.get("issue")
+        if isinstance(issue, dict):
+            issue_state = issue.get("state")
+            reason = issue.get("state_reason")
+            if issue_state == "closed" and reason:
+                parts.append(f"issue_state=closed ({reason})")
+            elif issue_state:
+                parts.append(f"issue_state={issue_state}")
+        parts.append(f"fetched_at={record.get('fetched_at')}")
+        parts.append(f"reader={record.get('reader')}")
+        comments = record.get("comments")
+        if isinstance(comments, list):
+            parts.append(f"comments={len(comments)}")
+    return "issue envelope; " + " ".join(parts)
+
+
+def _describe_issue_list(payload: dict[str, Any]) -> str:
+    """Summarize the issues list envelope the tab renders: its state and its honest count."""
+
+    parts = [f"state={payload.get('state')}", f"list={payload.get('list')}"]
+    if payload.get("reason") is not None:
+        parts.append(f"reason={payload['reason']}")
+    for name in (
+        "has_issues_enabled",
+        "total",
+        "repository_total",
+        "catalog_fetched",
+        "fetched",
+        "complete",
+        "backfill_capped",
+        "truncated",
+        "refreshing",
+    ):
+        parts.append(f"{name}={payload.get(name)}")
+    if payload.get("reader") is not None:
+        parts.append(f"reader={payload['reader']}")
+        parts.append(f"fetched_at={payload.get('fetched_at')}")
+    return "issue list envelope; " + " ".join(parts)
+
+
 def _pull_display_state(pull: dict[str, Any]) -> str:
     """The state badge GitHub shows: merged and draft before open and closed."""
 
-    if pull.get("merged"):
-        return "merged"
-    if pull.get("state") == "open" and pull.get("draft"):
-        return "draft"
-    return str(pull.get("state"))
+    merged_at = pull.get("merged_at")
+    return derive_pull_request_state(
+        state=str(pull.get("state", "")),
+        draft=bool(pull.get("draft")),
+        merged=bool(pull.get("merged")),
+        merged_at=merged_at if isinstance(merged_at, str) else None,
+    )
 
 
 def _refusal(display_path: str, response: ApiResponse) -> str:
@@ -487,32 +583,48 @@ def git_wire_candidates(selection: str, *, from_route: bool) -> list[str]:
     return candidates
 
 
+def _commit_object_id(payload: dict[str, Any], fallback: str) -> str:
+    """Return the canonical full commit OID resolved by a comparison payload."""
+
+    resolved = payload.get("resolved")
+    right = resolved.get("right") if isinstance(resolved, dict) else None
+    if (
+        isinstance(right, dict)
+        and right.get("kind") == "commit"
+        and isinstance(right.get("id"), str)
+        and right["id"]
+    ):
+        return right["id"]
+    return fallback
+
+
 def _emit_show(
     *,
     display_path: str,
     shown_route: str,
+    obj: Reference | None,
     kind: str,
     views: Any,
     model: str,
     fmt: str,
 ) -> None:
-    if fmt == "json":
-        typer.echo(
-            json.dumps(
-                {
-                    "show": display_path,
-                    "route": shown_route,
-                    "kind": kind,
-                    "views": views,
-                    "model": model,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+    if fmt in ("json", "yaml"):
+        from metabrowser.cli.core.output import format_structured
+
+        payload = {
+            "show": display_path,
+            "route": shown_route,
+            "object": {"type": obj.type, "id": obj.id} if obj is not None else None,
+            "kind": kind,
+            "views": views,
+            "model": model,
+        }
+        typer.echo(format_structured(payload, "yaml" if fmt == "yaml" else "json"), color=False)
         return
+    object_line = "none" if obj is None else (f"{obj.type} {obj.id}" if obj.id else obj.type)
     typer.echo(f"show: {display_path}")
     typer.echo(f"route: {shown_route}")
+    typer.echo(f"object: {object_line}")
     typer.echo(f"kind: {kind}")
     typer.echo(f"views: {_describe_views(views)}")
     typer.echo(f"model: {model}")
@@ -572,8 +684,13 @@ async def _ashow_prepared(
 
     commit = None
     pull: PullRoute | None = None
+    issue_number: int | None = None
     stack: StackRoute | None = None
+    tree: TreeRoute | None = None
+    tree_address = ""
+    tree_entry = ""
     pull_list = parse_pulls_selection(path)
+    issue_list = parse_issues_selection(path)
     native_selection: str | None = None
     git_wire: str | None = None
     git_candidates: list[str] = []
@@ -585,12 +702,41 @@ async def _ashow_prepared(
         pull = decode_safe_pull_route(_encoded_route(path, display_path))
         if pull is None:
             raise CLIError(f"{display_path} is not a route this grammar accepts")
+    elif path.startswith(ISSUE_ROUTE_PREFIX):
+        issue_number = decode_safe_issue_route(_encoded_route(path, display_path))
+        if issue_number is None:
+            raise CLIError(f"{display_path} is not a route this grammar accepts")
     elif path.startswith(STACK_ROUTE_PREFIX):
         stack = decode_safe_stack_route(_encoded_route(path, display_path))
         if stack is None:
             raise CLIError(f"{display_path} is not a route this grammar accepts")
+    elif path.startswith(TREE_ROUTE_PREFIX):
+        parts = urlsplit(path)
+        tree = decode_tree_route(_encoded_route(parts.path, display_path))
+        if tree is None:
+            raise CLIError(f"{display_path} is not a route this grammar accepts")
+        tree_address = urlunsplit(("", "", format_tree_href(tree), parts.query, parts.fragment))
+        if entries := parse_qs(parts.query, keep_blank_values=True).get("_mb_entry"):
+            if (
+                len(entries) != 1
+                or not tree.path
+                or tree.source.kind == "worktree"
+                or not entries[0]
+            ):
+                raise CLIError(f"{display_path} is not a route this grammar accepts")
+            tree_entry = entries[0]
 
-    if commit is not None:
+    if tree is not None:
+        route, params = "/api/file", {"tree_view": format_tree_href(tree)}
+        if tree_entry:
+            from metabrowser.git.tree_source import GitPath
+
+            params = {
+                "_mb_source": format_tree_href(TreeRoute(tree.source)),
+                "path": f"{GitPath.from_segments(*tree.path).to_wire()}/{tree_entry}",
+            }
+        needs_index = tree.source.kind == "worktree" and not tree.path
+    elif commit is not None:
         revision, inner = commit
         params = {"revision": revision}
         if inner:
@@ -602,6 +748,9 @@ async def _ashow_prepared(
         # pull route answers for any number; Files changed is the comparison it names.
         route, params = "/api/plugin/github/pull", {"number": str(pull.number)}
         needs_index = False
+    elif issue_number is not None:
+        route, params = "/api/plugin/github/issue", {"number": str(issue_number)}
+        needs_index = False
     elif stack is not None:
         # The page renders the stack route's answer: its members, its comparison, and
         # each file's layers. Changes and Docs are that comparison's documents.
@@ -611,6 +760,11 @@ async def _ashow_prepared(
         # The list's address: what the tab shows, from the cache alone, without its rows.
         route = "/api/plugin/github/pulls"
         params = {"limit": "0", **({} if pull_list is None else {"state": pull_list})}
+        needs_index = False
+    elif issue_list is not False:
+        # The issues list's address: what the tab shows, from the cache alone, without its rows.
+        route = "/api/plugin/github/issues"
+        params = {"limit": "0", **({} if issue_list is None else {"state": issue_list})}
         needs_index = False
     elif filesystem_root is None:
         from metabrowser.git.content_routes import decode_git_view_path
@@ -681,9 +835,23 @@ async def _ashow_prepared(
     ctx = NormalizeContext(root=normalize_root)
     payload = normalize_payload(payload, ctx)
 
-    if commit is not None:
+    obj: Reference | None
+    if tree is not None:
+        shown_route = tree_address
+        identity = payload.get("path", "")
+        if not isinstance(identity, str):
+            raise CLIError(f"{display_path} returned an unexpected path identity")
+        obj = Reference(
+            type="folder" if payload.get("type") == "folder" else "file",
+            id="" if identity in ("", ".") else identity,
+        )
+        kind = str(payload.get("kind", "unknown"))
+        views = payload.get("views")
+        model = _describe_model(payload)
+    elif commit is not None:
         revision, inner = commit
         shown_route = format_commit_href(revision, inner)
+        obj = Reference(type="commit", id=_commit_object_id(payload, revision))
         kind = "comparison"
         # The same registry /api/file reads, so the views reported are the real
         # registered ones rather than a second list that could drift from them.
@@ -692,29 +860,52 @@ async def _ashow_prepared(
     elif pull is not None:
         number, tab, file = pull
         shown_route = format_pull_href(number, tab, file)
+        obj = Reference(type="pull-request", id=str(number))
         kind = "pull-request"
         views = server._views_for_kind(kind)
         model = _describe_pull(payload, tab)
-        if file:
+        if tab == "commits":
+            model += "; " + _describe_pull_commits(
+                await _pull_commits_of(server.app, number, index_timeout_s), file
+            )
+        elif file:
             model += "; " + _describe_pull_file(
                 await _pull_files_of(server.app, number, index_timeout_s), file
             )
+    elif issue_number is not None:
+        shown_route = format_issue_href(issue_number)
+        obj = Reference(type="issue", id=str(issue_number))
+        kind = "issue"
+        views = server._views_for_kind(kind)
+        model = _describe_issue(payload)
     elif stack is not None:
         number, tab, file = stack
         shown_route = format_stack_href(number, tab, file)
+        obj = Reference(type="pull-stack", id=str(number))
         kind = "pull-stack"
         views = server._views_for_kind(kind)
         model = _describe_stack(payload, tab, file)
     elif pull_list is not False:
         shown_route = format_pulls_href(pull_list)
+        obj = None
         kind = "pull-request-list"
         views = server._views_for_kind(kind)
         model = _describe_pull_list(payload)
+    elif issue_list is not False:
+        shown_route = format_issues_href(issue_list)
+        obj = None
+        kind = "issue-list"
+        views = server._views_for_kind(kind)
+        model = _describe_issue_list(payload)
     elif git_wire is not None:
         identity = payload.get("path", git_wire)
         if not isinstance(identity, str):
             raise CLIError(f"{display_path} returned an unexpected path identity")
         shown_route = f"{VIEW_ROUTE_PREFIX}{identity}" if identity else "/view/"
+        obj = Reference(
+            type="folder" if payload.get("type") == "folder" else "file",
+            id="" if identity in ("", ".") else identity,
+        )
         kind = str(payload.get("kind", "unknown"))
         views = payload.get("views")
         model = _describe_model(payload)
@@ -728,6 +919,10 @@ async def _ashow_prepared(
             )
         except (UnicodeEncodeError, ValueError) as exc:
             raise CLIError(f"{display_path} returned a non-canonical path identity") from exc
+        obj = Reference(
+            type="folder" if payload.get("type") == "folder" else "file",
+            id="" if identity in ("", ".") else identity,
+        )
         kind = str(payload.get("kind", "unknown"))
         views = payload.get("views")
         model = _describe_model(payload)
@@ -735,6 +930,7 @@ async def _ashow_prepared(
     _emit_show(
         display_path=display_path,
         shown_route=shown_route,
+        obj=obj,
         kind=kind,
         views=views,
         model=model,

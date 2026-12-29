@@ -64,6 +64,9 @@ class _Mirror:
     ) -> GitRevisionSubject:
         raise AssertionError("not reached")
 
+    async def open_exact_revision(self, oid: str, *, ref: str | None = None) -> GitRevisionSubject:
+        raise AssertionError("not reached")
+
     async def refresh(self) -> RefreshResult:
         self.events.append("mirror")
         if self.busy_at is not None:
@@ -513,8 +516,17 @@ def test_a_store_job_with_the_turn_waits_for_a_slot_and_runs_when_one_frees(
             stand.events.append("list")
             await lists.wait()
 
-        stand.coordinator.start("store:pulls/open", list_job)
-        stand.coordinator.start("store:pulls/closed", list_job)
+        async def git_job() -> None:
+            async with stand.coordinator.git_slot():
+                stand.events.append("list")
+                await lists.wait()
+
+        if mirror_first:
+            stand.coordinator.start("store:git/1", git_job, network=False)
+            stand.coordinator.start("store:git/2", git_job, network=False)
+        else:
+            stand.coordinator.start("store:pulls/open", list_job)
+            stand.coordinator.start("store:pulls/closed", list_job)
         await _spin()
         if mirror_first:
             stand.session.request_refresh(for_selection=True)
@@ -1024,6 +1036,27 @@ def test_network_slots_preserve_the_default_and_keyword_capacity() -> None:
             for _ in range(capacity):
                 slots.release()
             assert not slots.locked()
+
+    asyncio.run(scenario())
+
+
+def test_a_job_can_take_its_provider_slot_again_and_leaves_it_free() -> None:
+    """A releases refresh takes its slot once for each page it reads."""
+
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator(limit=1)
+        for take, slots in (
+            (coordinator.slot, coordinator.slot()),
+            (coordinator.selected_slot, coordinator.slot()),
+            (coordinator.pulse_slot, coordinator.pulse_slot()),
+            (coordinator.selected_pulse_slot, coordinator.pulse_slot()),
+        ):
+            free = not slots.locked()
+            turn = take()
+            for _ in range(3):
+                async with turn:
+                    pass
+            assert free and not slots.locked()
 
     asyncio.run(scenario())
 

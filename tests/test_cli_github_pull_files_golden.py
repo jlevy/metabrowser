@@ -29,6 +29,7 @@ import pytest
 
 from metabrowser.builtin_plugins.github import (
     gh,
+    gh_budget,
     pull_files_refresh,
     pull_files_route,
     pull_list,
@@ -37,6 +38,7 @@ from metabrowser.builtin_plugins.github import (
 from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
 from metabrowser.builtin_plugins.github.pull_file_anchor import path_digest
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+from metabrowser.cache.paths import source_pulls_directory
 from metabrowser.cache.urls import GitSource
 from tests.github_pull_fixture import (
     ANOTHER_READER,
@@ -131,13 +133,13 @@ class _Session:
         return result
 
     def get(self, query: str) -> Invocation:
-        return self.run(CANONICAL, "--api", f"{FILES}{query}")
+        return self.run("api", f"{FILES}{query}", "-C", CANONICAL)
 
     def post(self, body: dict[str, Any]) -> Invocation:
         path = self.tmp_path / "request.json"
         text = json.dumps(body)
         path.write_text(text + "\n", encoding="utf-8")
-        return self.run(CANONICAL, "--api", REFRESH, "--data", str(path), body=[text])
+        return self.run("api", REFRESH, "-C", CANONICAL, "--data", str(path), body=[text])
 
 
 def _first(result: Invocation) -> dict[str, Any]:
@@ -206,7 +208,7 @@ def test_golden_pull_files_listed_refreshed_and_refused(
 
     # A pull request the mirror has fetched: its record's comparison is in the store, so the
     # list is that comparison's manifest, with no gh and no network.
-    cached = session.run(f"{CANONICAL}/pull/7", "--api", "/api/plugin/github/pull?number=7")
+    cached = session.run("api", "/api/plugin/github/pull?number=7", "-C", f"{CANONICAL}/pull/7")
     assert cached.exit_code == 0, cached.stderr
     local = _after(session.post({"number": 7}))
     assert (local["state"], local["listed_from"]) == ("current", "comparison")
@@ -231,7 +233,7 @@ def test_golden_pull_files_listed_refreshed_and_refused(
     request = tmp_path / "list-request.json"
     request.write_text('{"state": "all", "target": 500, "retry": true}\n', encoding="utf-8")
     listed_again = session.run(
-        CANONICAL, "--api", "/api/plugin/github/pulls-refresh", "--data", str(request)
+        "api", "/api/plugin/github/pulls-refresh", "-C", CANONICAL, "--data", str(request)
     )
     assert listed_again.exit_code == 0, listed_again.stderr
     assert _after(listed_again)["repository_total"] == 1
@@ -244,10 +246,10 @@ def test_golden_pull_files_listed_refreshed_and_refused(
     # Another account. A refresh that fails under it leaves the list labelled with the reader
     # who read it, and stale.
     session.answer(
-        _with(
-            online,
-            auth=account(ANOTHER_READER),
-            api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1},
+        _api(
+            _with(online, auth=account(ANOTHER_READER)),
+            first_page,
+            {"status": 503, "body": {"message": "Service Unavailable"}},
         )
     )
     assert session.post({"number": TREE_PULL, "retry": True}).exit_code == 1
@@ -286,7 +288,7 @@ def test_golden_a_changes_url_anchor_opens_the_file_it_names(
         "No list is cached. Opening the pull request fetches its record, whose comparison "
         "in the store names the file."
     )
-    first = session.run(f"{changes}#diff-{app_txt}R2", "--no-serve")
+    first = session.run("fetch", f"{changes}#diff-{app_txt}R2")
     assert first.exit_code == 0, first.stderr
     assert "\nfile: src/app.txt\ndiff_line: R2 (the Changes tab opens at the file, not " in (
         first.stdout
@@ -294,7 +296,7 @@ def test_golden_a_changes_url_anchor_opens_the_file_it_names(
 
     session.say("Once the list is cached, the files route's own list names it, with no Git.")
     assert session.post({"number": 7}).exit_code == 0
-    listed = session.run(f"{changes}#diff-{new_md}L1-R1", "--api", f"{FILES}?number=7")
+    listed = session.run("api", f"{FILES}?number=7", "-C", f"{changes}#diff-{new_md}L1-R1")
     assert listed.exit_code == 0, listed.stderr
     assert _paths(listed) == ["docs/new.md", "src/app.txt"]
     assert "\nfile: docs/new.md\ndiff_line: L1-R1 " in listed.stderr
@@ -303,15 +305,15 @@ def test_golden_a_changes_url_anchor_opens_the_file_it_names(
         "GitHub's Changes page is `/changes` since 2026-01-22, and `/files` its older "
         "spelling: both carry the same anchor."
     )
-    moved = session.run(f"{CANONICAL}/pull/7/changes#diff-{app_txt}R2", "--no-serve")
+    moved = session.run("fetch", f"{CANONICAL}/pull/7/changes#diff-{app_txt}R2")
     assert moved.exit_code == 0, moved.stderr
     assert "\ntab: files\nfile: src/app.txt\ndiff_line: R2 " in moved.stdout
 
     session.say("A file the pull request does not change, and a hash GitHub never writes.")
-    unchanged = session.run(f"{changes}#diff-{path_digest('README.md')}", "--no-serve")
+    unchanged = session.run("fetch", f"{changes}#diff-{path_digest('README.md')}")
     assert unchanged.exit_code == 0, unchanged.stderr
     assert "(file_not_changed); opening the Changes tab\n" in unchanged.stdout
-    dropped = session.run(f"{changes}#diff-{app_txt[:32]}", "--no-serve")
+    dropped = session.run("fetch", f"{changes}#diff-{app_txt[:32]}")
     assert dropped.exit_code == 0 and "file:" not in dropped.stdout
 
     session.say(
@@ -321,7 +323,7 @@ def test_golden_a_changes_url_anchor_opens_the_file_it_names(
     session.answer(
         _with(online, api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1})
     )
-    unknown = session.run(f"{CANONICAL}/pull/11/files#diff-{app_txt}", "--no-serve")
+    unknown = session.run("fetch", f"{CANONICAL}/pull/11/files#diff-{app_txt}")
     assert unknown.exit_code == 0, unknown.stderr
     assert "(files_unknown); opening the Changes tab\n" in unknown.stdout
 
@@ -372,9 +374,18 @@ def test_golden_pull_files_failures(
         assert _after(refused)["last_refresh"]["outcome"] == state
         assert _after(refused)["fetched"] == 249, state
 
-    # The account changed during the pages.
+    # The account changed during the pages (token/config identity changed mid-read).
     session.answer(_with(online, auth=[account(), account(ANOTHER_READER)]))
-    switched = session.post({"number": TREE_PULL, "retry": True})
+    real_read_page = pull_files_refresh._read_page  # pyright: ignore[reportPrivateUsage]
+    with monkeypatch.context() as patched:
+
+        async def _read_page_then_switch(*args: Any, **kwargs: Any) -> Any:
+            result = await real_read_page(*args, **kwargs)
+            patched.setenv("GH_TOKEN", "switched-token")
+            return result
+
+        patched.setattr(pull_files_refresh, "_read_page", _read_page_then_switch)
+        switched = session.post({"number": TREE_PULL, "retry": True})
     assert _after(switched)["last_refresh"]["outcome"] == "account_changed"
     assert _after(switched)["state"] == "stale"
 
@@ -416,10 +427,12 @@ def test_golden_pull_files_failures(
     held = session.post({"number": halted, "retry": True})
     assert _first(held)["refresh"] == "not_due"
 
-    # The cache will not take the list: the command still says why.
+    # The cache will not take the list: the command still says why. Clear the earlier
+    # repository-wide rate-hold file first so this independent cache-unwritable case runs.
     session.answer(online)
     slug = origin_identity(CANONICAL).slug
-    pulls_directory = session.home / "sources" / slug / "pulls"
+    pulls_directory = session.home / source_pulls_directory(slug)
+    (pulls_directory / gh_budget.RATE_HOLD_FILENAME).unlink(missing_ok=True)
     pulls_directory.chmod(0o500)
     try:
         unwritable = session.post({"number": CAPPED_PULL, "retry": True})

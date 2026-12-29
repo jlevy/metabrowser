@@ -58,7 +58,7 @@ Full uses the same pinned comparison route.
 A short file’s answer includes lines before, between, and after the hunks.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&whole=1'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&whole=1' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&whole=1
 status: 200
 {
@@ -117,7 +117,7 @@ status: 200
 ## Test: the lines between two hunks
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=9&count=3'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=9&count=3' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=9&count=3
 status: 200
 {
@@ -142,7 +142,7 @@ The page asks below the last hunk without knowing where the file ends; the answe
 at its last line and says how many it has.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=34&count=1000'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=34&count=1000' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=34&count=1000
 status: 200
 {
@@ -171,7 +171,7 @@ The page opens the gap above a hunk from the hunk upward, so it asks for the lin
 before the hunk’s first, here the 3 above line 27.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&end=27&count=3'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&end=27&count=3' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&end=27&count=3
 status: 200
 {
@@ -196,7 +196,7 @@ The page shows a separator it cannot open as it always did, so a refusal is a 40
 the sentence the page would say, and the reason beside it for an agent.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=gone.py&view=lines&start=1&count=5'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=gone.py&view=lines&start=1&count=5' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=gone.py&view=lines&start=1&count=5
 status: 409
 {
@@ -213,7 +213,7 @@ Error: /api/plugin/diff/comparison?revision=HEAD&file=gone.py&view=lines&start=1
 ## Test: a binary file has no lines to give
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=logo.bin&view=lines&start=1&count=5'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=logo.bin&view=lines&start=1&count=5' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=logo.bin&view=lines&start=1&count=5
 status: 409
 {
@@ -232,7 +232,7 @@ Error: /api/plugin/diff/comparison?revision=HEAD&file=logo.bin&view=lines&start=
 A run is named by its start or its end, not both.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=1&end=4&count=5'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=1&end=4&count=5' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=1&end=4&count=5
 status: 400
 {
@@ -245,7 +245,7 @@ Error: /api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=1&
 ```
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=0&count=5'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=0&count=5' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&file=app.py&view=lines&start=0&count=5
 status: 400
 {

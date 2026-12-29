@@ -53,8 +53,11 @@ const GLYPHS = Object.freeze({
  * @returns {PullState}
  */
 export function displayState(pull) {
-  if (pull.merged === true) {
+  if (pull.state === "merged" || pull.merged === true || pull.merged_at != null) {
     return "merged";
+  }
+  if (pull.state === "draft") {
+    return "draft";
   }
   if (pull.state === "open") {
     return pull.draft === true ? "draft" : "open";

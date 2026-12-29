@@ -196,14 +196,14 @@ import Testing
     // MARK: - The commands
 
     @Test func theCommandsAreMetabsModes() {
-        #expect(RecentTargets.listArguments == ["--recent", "--json"])
-        #expect(RecentTargets.clearArguments == ["--recent-clear"])
-        #expect(RecentTargets.addArguments("/Volumes/Home/src/fdu") == ["/Volumes/Home/src/fdu", "--recent-add"])
-        #expect(RecentTargets.forgetArguments("/Volumes/Gone/work") == ["/Volumes/Gone/work", "--recent-forget"])
+        #expect(RecentTargets.listArguments == ["recent", "list", "--json"])
+        #expect(RecentTargets.clearArguments == ["recent", "clear"])
+        #expect(RecentTargets.addArguments("/Volumes/Home/src/fdu") == ["recent", "add", "/Volumes/Home/src/fdu"])
+        #expect(RecentTargets.forgetArguments("/Volumes/Gone/work") == ["recent", "forget", "/Volumes/Gone/work"])
         // A repository is named by its address whole; its path alone would name a folder.
         #expect(RecentTargets.target(URL(filePath: "/Volumes/Home/src/fdu/")) == "/Volumes/Home/src/fdu/")
         #expect(RecentTargets.target(URL(string: "https://github.com/jlevy/tbd")!) == "https://github.com/jlevy/tbd")
-        #expect(MetabRequirement.requiredFlags.contains(RecentTargets.listFlag))
+        #expect(MetabRequirement.requiredFlags == [RuntimeDiscovery.colorFlag])
     }
 
     @Test func aCommandRunsInTheEnvironmentEveryMetabGets() {
@@ -215,7 +215,7 @@ import Testing
         ]
         let spec = RecentTargets.spec(RecentTargets.listArguments, with: setup, inherited: inherited)
         #expect(spec.executable == "/opt/tools/metab")
-        #expect(spec.arguments == ["--recent", "--json"])
+        #expect(spec.arguments == ["recent", "list", "--json"])
         #expect(spec.environment == ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories))
         // The command that lists the menu, the one that records an open, and every server
         // the app starts get the configuration directory the app was started with, as the
@@ -239,9 +239,9 @@ import Testing
         let folder = URL(filePath: "/Volumes/Home/src/fdu/", directoryHint: .isDirectory)
         let repository = URL(string: "https://github.com/jlevy/tbd")!
         #expect(RecentTargets.changes(showing: folder, because: .opened)
-            == [["/Volumes/Home/src/fdu/", "--recent-add"]])
+            == [["recent", "add", "/Volumes/Home/src/fdu/"]])
         #expect(RecentTargets.changes(showing: repository, because: .opened)
-            == [["https://github.com/jlevy/tbd", "--recent-add"]])
+            == [["recent", "add", "https://github.com/jlevy/tbd"]])
         #expect(RecentTargets.serverRecords == "0")
     }
 

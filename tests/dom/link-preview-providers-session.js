@@ -77,7 +77,13 @@ function failOnce(url) {
 // `GET /api/plugin/<plugin>/<route>`, as `metabrowser.fetchPluginData` asks for it.
 const pluginAnswers = new Map([
   ...Object.entries(recorded)
-    .filter(([name]) => name.startsWith("pulls?") || name.startsWith("pull?"))
+    .filter(
+      ([name]) =>
+        name.startsWith("pulls?") ||
+        name.startsWith("pull?") ||
+        name.startsWith("issues?") ||
+        name.startsWith("issue?"),
+    )
     .map(([name, answer]) => [`/api/plugin/github/${name}`, answer]),
   ...[recorded["commit comparison"], recorded["first commit comparison"]].map((answer) => [
     `/api/plugin/diff/comparison?revision=${answer.revision}`,
@@ -437,9 +443,22 @@ async function run() {
   sourceKind = "filesystem";
 
   summaries["the pull request list"] = await rest({ kind: "pulls" });
+  summaries["an issue, open"] = await rest({ kind: "issue", number: 101 });
+  summaries["an issue, completed"] = await rest({ kind: "issue", number: 102 });
+  summaries["an issue, not planned"] = await rest({ kind: "issue", number: 103 });
+  summaries["an issue link that names a cached pull request"] = await rest({
+    kind: "issue",
+    number: 15,
+  });
+  summaries["an issue the catalog does not hold"] = await rest({ kind: "issue", number: 999 });
+  summaries["the open issue again"] = await rest({ kind: "issue", number: 101 });
+  summaries["the issues list"] = await rest({ kind: "issues" });
 
   prefetches["a pull request"] = await prefetch(pull(12));
   prefetches["the same pull request again"] = await prefetch(pull(12, "files", "docs/guide.md"));
+  prefetches["an issue"] = await prefetch({ kind: "issue", number: 101 });
+  prefetches["the same issue again"] = await prefetch({ kind: "issue", number: 101 });
+  prefetches["the issues list"] = await prefetch({ kind: "issues" });
   prefetches["a stack"] = await prefetch(stack(286));
   prefetches["a commit the repository has"] = await prefetch({ kind: "commit", revision: commit });
   prefetches["a commit it lacks"] = await prefetch({ kind: "commit", revision: absent });

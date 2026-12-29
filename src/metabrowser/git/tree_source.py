@@ -80,7 +80,7 @@ from metabrowser.git.process import (
     spawn_git_process,
     terminate_git_process,
 )
-from metabrowser.git.wire import is_full_revision
+from metabrowser.git.wire import encode_git_path_wire, is_full_revision
 from metabrowser.invisible_chars import display_segment
 from metabrowser.settings import TEXT_PREVIEW_REQUEST_MAX_BYTES
 from metabrowser.source import (
@@ -250,7 +250,7 @@ class GitPath:
         return GitPath(self.segments[:-1])
 
     def to_wire(self) -> str:
-        return "/".join(f"g1-{_b64encode(segment)}" for segment in self.segments)
+        return encode_git_path_wire(self.segments)
 
     @classmethod
     def from_wire(cls, wire: str) -> GitPath:
@@ -513,6 +513,44 @@ class GitBlobIndex:
         if child_lo < child_hi:
             spans.append((child_lo, child_hi))
         return tuple(spans)
+
+
+class GitRootIndexMemo:
+    """Keep complete immutable root indices across independent revision readers."""
+
+    _MAX_ENTRIES = 8
+    _MAX_BYTES = 32 * 1024 * 1024
+
+    def __init__(self) -> None:
+        self._roots: OrderedDict[tuple[RepositoryStoreTarget, str], tuple[GitBlobIndex, int]] = (
+            OrderedDict()
+        )
+        self._bytes = 0
+
+    def get(self, target: RepositoryStoreTarget, oid: str) -> GitBlobIndex | None:
+        key = (target, oid)
+        entry = self._roots.get(key)
+        if entry is None:
+            return None
+        self._roots.move_to_end(key)
+        return entry[0]
+
+    def put(
+        self, target: RepositoryStoreTarget, oid: str, index: GitBlobIndex, payload_bytes: int
+    ) -> None:
+        # Account for path bytes and per-blob tuples, sizes and tally columns.
+        weight = payload_bytes + 224 * len(index.blobs)
+        if index.tally().total_size is None or weight > self._MAX_BYTES:
+            return
+        key = (target, oid)
+        previous = self._roots.pop(key, None)
+        if previous is not None:
+            self._bytes -= previous[1]
+        self._roots[key] = (index, weight)
+        self._bytes += weight
+        while len(self._roots) > self._MAX_ENTRIES or self._bytes > self._MAX_BYTES:
+            _, (_, removed) = self._roots.popitem(last=False)
+            self._bytes -= removed
 
 
 GIT_REVISION_CAPABILITIES = SourceCapabilities(
@@ -1200,6 +1238,7 @@ class GitTreeSource:
         self._pool_released = False
         self._trees: dict[str, _CachedTree] = {}
         self._indexes: dict[str, GitBlobIndex | None] = {}
+        self._root_indexes: GitRootIndexMemo | None = None
         self._derived: OrderedDict[Hashable, object] = OrderedDict()
         self._deriving: dict[Hashable, asyncio.Future[Any]] = {}
 
@@ -1211,6 +1250,26 @@ class GitTreeSource:
     @property
     def target(self) -> RepositoryStoreTarget:
         return self._target
+
+    @property
+    def cached_root_index(self) -> GitBlobIndex | None:
+        """Return the already-computed root index without starting a read."""
+
+        return self._indexes.get(self._root_tree_oid)
+
+    @property
+    def shared_root_index(self) -> GitRootIndexMemo | None:
+        return self._root_indexes
+
+    def share_root_index(self, memo: GitRootIndexMemo) -> None:
+        """Reuse immutable root facts without extending this reader's lifetime."""
+
+        self._root_indexes = memo
+        cached = memo.get(self._target, self._root_tree_oid)
+        if cached is not None:
+            self._indexes[self._root_tree_oid] = (
+                cached if len(cached.blobs) <= self._max_files else None
+            )
 
     def resolve(self, identity: str) -> ContentHandle | None:
         """Sync cache lookup. Walks use :meth:`resolve_path`."""
@@ -1509,6 +1568,11 @@ class GitTreeSource:
     async def _blob_index_oid(self, tree_oid: str) -> GitBlobIndex | None:
         if tree_oid in self._indexes:
             return self._indexes[tree_oid]
+        shared = self._root_indexes if tree_oid == self._root_tree_oid else None
+        if shared is not None and (cached := shared.get(self._target, tree_oid)) is not None:
+            result = cached if len(cached.blobs) <= self._max_files else None
+            self._indexes[tree_oid] = result
+            return result
         try:
             payload = await run_git(
                 [*_MAILMAP_ARGS, "ls-tree", "-r", "-z", "--full-tree", tree_oid],
@@ -1547,6 +1611,8 @@ class GitTreeSource:
             GitBlobIndex, blobs=tuple(blobs), sizes=MappingProxyType(sizes)
         )
         self._indexes[tree_oid] = index
+        if shared is not None:
+            shared.put(self._target, tree_oid, index, len(payload))
         return index
 
     async def _attach_blob_sizes(
@@ -1793,6 +1859,7 @@ class GitRevisionSubject:
         ref: str | None = None,
     ) -> None:
         self._identity = f"{store_identity}:{commit_oid}"
+        self._store_identity = store_identity
         self._commit_oid = commit_oid
         self._ref = ref
         self._tree_oid = tree_oid
@@ -1802,6 +1869,10 @@ class GitRevisionSubject:
     @property
     def identity(self) -> str:
         return self._identity
+
+    @property
+    def store_identity(self) -> str:
+        return self._store_identity
 
     @property
     def commit_oid(self) -> str:
@@ -1847,8 +1918,11 @@ class GitRevisionSubject:
         # Imported here because `--present` imports this module for `GitPath` alone and
         # loads little beyond `--version` (`test_present_dry_run_loads_little_beyond_version`).
         from metabrowser.git.file_ages_service import file_ages_service
+        from metabrowser.git.process import GitLocation
+        from metabrowser.git.pulse import cancel_pulse_location
 
         file_ages_service().cancel(self._content.target, self._commit_oid)
+        cancel_pulse_location(GitLocation.revision(self._content.target, self._commit_oid).identity)
         await self._content.aclose()
 
 
@@ -1932,6 +2006,7 @@ __all__ = [
     "GitPath",
     "GitPathError",
     "GitRevisionSubject",
+    "GitRootIndexMemo",
     "GitTreeEntry",
     "GitTreeSource",
     "GitTreeTally",

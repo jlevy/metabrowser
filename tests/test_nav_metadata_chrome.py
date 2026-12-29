@@ -39,12 +39,14 @@ of its own, which Chrome joins, so a run stopped at its bound stops all of it
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -126,6 +128,24 @@ def _wait_until_serving(server: subprocess.Popen[str], port: int, log: Path) -> 
         pytest.fail(f"{url} did not answer: {outcome} {_log_tail(log)!r}")
 
 
+def served_names(origin: str) -> list[str]:
+    """The names in the folder *origin* serves, once its server has listed them all.
+
+    A server answers before its first walk ends, with what it has found so far and
+    ``tally_cache_status: "scanning"``, so an answer that still scans proves nothing about
+    the folder.
+    """
+    deadline = time.monotonic() + _SERVING_BUDGET_S
+    while True:
+        with urllib.request.urlopen(f"{origin}/api/tree", timeout=10) as response:
+            listing = json.load(response)
+        if listing["tally_cache_status"] != "scanning":
+            return sorted(entry["name"] for entry in listing["tree"])
+        if time.monotonic() >= deadline:
+            pytest.fail(f"{origin} was still scanning after {_SERVING_BUDGET_S:g} s: {listing}")
+        time.sleep(0.05)
+
+
 def _stop_server(server: subprocess.Popen[str]) -> None:
     assert server.stdin is not None
     server.stdin.close()
@@ -169,7 +189,15 @@ def test_every_tabs_metadata_line_is_one_component_in_chrome(
     with log.open("w", encoding="utf-8") as output:
         # --exit-on-eof: closing stdin stops the server however this test ends.
         server = subprocess.Popen(
-            [str(_METAB), str(checkout), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            [
+                str(_METAB),
+                "serve",
+                str(checkout),
+                "--no-open",
+                "--port",
+                str(_free_port()),
+                "--exit-on-eof",
+            ],
             stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.STDOUT,

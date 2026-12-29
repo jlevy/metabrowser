@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api '/api/file?path=g1-bm90ZS50eHQ'
+# metab api '/api/file?path=g1-bm90ZS50eHQ' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-bm90ZS50eHQ
@@ -39,7 +39,7 @@ status: 200
 --- stderr ---
 cloning <ORIGIN> into <HOME>
 cloned <ORIGIN> in 0.0 s
-# metab file://<ORIGIN> --api '/api/file?path=g1-bm90ZS50eHQ'
+# metab api '/api/file?path=g1-bm90ZS50eHQ' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/file?path=g1-bm90ZS50eHQ

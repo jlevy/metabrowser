@@ -35,6 +35,8 @@ from metabrowser.home import (
 # either bound has an unknown size and cannot be removed with this command.
 MAX_TREE_DEPTH: Final = 128
 MAX_TREE_NODES: Final = 1_000_000
+FINDER_METADATA: Final = ".DS_Store"
+_FINDER_METADATA_MODE: Final = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH
 _GIT_PACK: Final = re.compile(
     r"pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.(?:idx|pack|rev|bitmap|mtimes|keep)"
 )
@@ -284,6 +286,24 @@ class CacheTree:
         except FileNotFoundError:
             return None
 
+    def finder_metadata(self, parts: Parts) -> Bytes:
+        """Validate and size one ordinary Finder file without reading its contents."""
+
+        with self.directory(parts[:-1]) as parent:
+            before = self._check_node(parent, parts[-1], parts)
+            if parts[-1] != FINDER_METADATA or not stat.S_ISREG(before.st_mode):
+                raise UnsafeCacheTreeError(f"{_logical(parts)} is not a Finder metadata file.")
+            return self._walk(
+                parent,
+                parts,
+                before,
+                [1],
+                opaque_at=None,
+                links={},
+                git_payload=False,
+                finder_metadata=parts,
+            )
+
     def measure(
         self,
         parts: Parts,
@@ -291,6 +311,7 @@ class CacheTree:
         opaque_at: int | None = None,
         links: Mapping[Parts, str] | None = None,
         git_payload: bool = False,
+        finder_metadata: Parts | None = None,
     ) -> tuple[os.stat_result, Bytes]:
         with self.directory(parts[:-1]) as parent:
             before = self._check_node(parent, parts[-1], parts, directory=True)
@@ -302,6 +323,7 @@ class CacheTree:
                 opaque_at=opaque_at,
                 links=links or {},
                 git_payload=git_payload,
+                finder_metadata=finder_metadata,
             )
             return before, sizes
 
@@ -315,6 +337,7 @@ class CacheTree:
         opaque_at: int | None,
         links: Mapping[Parts, str],
         git_payload: bool,
+        finder_metadata: Parts | None = None,
         remove: bool = False,
     ) -> Bytes:
         if budget[0] == 0 or len(parts) > MAX_TREE_DEPTH:
@@ -339,6 +362,7 @@ class CacheTree:
                         opaque_at=opaque_at,
                         links=links,
                         git_payload=git_payload,
+                        finder_metadata=finder_metadata,
                         remove=remove,
                     )
         elif stat.S_ISLNK(before.st_mode):
@@ -356,21 +380,41 @@ class CacheTree:
                         before.st_mode & (stat.S_IWGRP | stat.S_IXGRP | stat.S_IWOTH | stat.S_IXOTH)
                     )
                 )
-                fd = self._open_file(parent, parts, private=not pack)
+                # Finder uses ordinary read bits for its bookkeeping at the admitted
+                # cache root, sources/, and repos/ directories (including detached
+                # cleanup targets). Reject any mode bit outside 0o0644.
+                metadata = parts == finder_metadata and not (
+                    stat.S_IMODE(before.st_mode) & ~_FINDER_METADATA_MODE
+                )
+                shared_read = pack or metadata
+                fd = self._open_file(parent, parts, private=not shared_read)
                 try:
                     self._confirm_open(fd, before, parts)
-                    if pack and _foreign_grants(
-                        fd, PrivateStorageLocation.ENTRY, self.home.joinpath(*parts)
-                    ):
-                        raise UnsafeCacheTreeError(
-                            f"{_logical(parts)} has a shared access control list."
-                        )
+                    if shared_read:
+                        opened = os.fstat(fd)
+                        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+                            raise UnsafeCacheTreeError(
+                                f"{_logical(parts)} changed during maintenance."
+                            )
+                        if metadata and (stat.S_IMODE(opened.st_mode) & ~_FINDER_METADATA_MODE):
+                            raise UnsafeCacheTreeError(f"{_logical(parts)} has unsafe permissions.")
+                        if pack and (
+                            opened.st_mode
+                            & (stat.S_IWGRP | stat.S_IXGRP | stat.S_IWOTH | stat.S_IXOTH)
+                        ):
+                            raise UnsafeCacheTreeError(f"{_logical(parts)} has unsafe permissions.")
+                        if _foreign_grants(
+                            fd, PrivateStorageLocation.ENTRY, self.home.joinpath(*parts)
+                        ):
+                            raise UnsafeCacheTreeError(
+                                f"{_logical(parts)} has a shared access control list."
+                            )
                 finally:
                     os.close(fd)
             total = Bytes(before.st_size, before.st_blocks * 512)
         current = self._check_node(parent, parts[-1], parts, link=links.get(parts))
         if _identity(current) != _identity(before) or (
-            not remove and current.st_ctime_ns != before.st_ctime_ns
+            not (remove and is_directory) and current.st_ctime_ns != before.st_ctime_ns
         ):
             raise UnsafeCacheTreeError(f"{_logical(parts)} changed during maintenance.")
         if remove:
@@ -452,6 +496,7 @@ class CacheTree:
         opaque_at: int | None,
         links: Mapping[Parts, str],
         git_payload: bool,
+        finder_metadata: Parts | None = None,
     ) -> None:
         try:
             with self.directory(original[:-1]) as old:
@@ -485,6 +530,7 @@ class CacheTree:
                 opaque_at=opaque_at,
                 links={},
                 git_payload=git_payload,
+                finder_metadata=finder_metadata,
                 remove=True,
             )
             os.fsync(parent)

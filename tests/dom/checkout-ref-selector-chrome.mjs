@@ -62,6 +62,7 @@ async function serve(root, at, dir) {
   const server = spawn(
     metab,
     [
+      "serve",
       root,
       "--no-open",
       "--port",
@@ -344,6 +345,16 @@ const PAGE = `(() => {
   };
 })()`;
 
+/** Read a file page after the preview and the browser tab agree on the file shown. */
+async function filePage(name) {
+  const expected = JSON.stringify(name);
+  await chrome.waitFor(
+    `document.querySelector("#preview-pane > .view-header .view-header-title")?.textContent === ${expected} &&
+      document.title === ${expected}`,
+  );
+  return chrome.evaluate(PAGE);
+}
+
 /**
  * Where the offer to reload sits: at the pane's foot after the indexing row, under the
  * tree, and outside every tab's toolbar and the metadata band under it, which hide while
@@ -603,7 +614,6 @@ async function clickControl(selector) {
   return sourceHit;
 }
 
-const TAG_CHIP = ".source-ref-selector-current button[data-ref-menu]";
 const REF_MENU = "[data-ref-action-menu]";
 
 async function chooserName() {
@@ -685,7 +695,7 @@ async function observedHeadNames() {
     }
     const moved = recording.working_tree_moved.body;
     await showHead({ ...moved, working_tree: { ...moved.working_tree, head_name: longBranch } });
-    const narrowOpenPanel = await openLongRefPanel(longBranch);
+    const narrowOpenPanel = await openLongRefPanel();
     return { names, narrowOpenPanel };
   } finally {
     await chrome.evaluate(`(async () => {
@@ -696,7 +706,7 @@ async function observedHeadNames() {
   }
 }
 
-async function openLongRefPanel(longBranch) {
+async function openLongRefPanel() {
   const before = await chrome.evaluate(`(() => {
     const pane = document.querySelector(".tree-pane");
     const previous = pane.style.cssText;
@@ -706,18 +716,21 @@ async function openLongRefPanel(longBranch) {
   try {
     await openPanel();
     const layout = await chrome.evaluate(`(() => {
+      const panel = document.querySelector(".source-ref-selector-panel");
       const summary = document.querySelector(".source-ref-selector-current");
-      const chip = document.querySelector(${JSON.stringify(TAG_CHIP)});
+      const chip = document.querySelector(".source-ref-selector-working-tree .git-ref");
       const name = chip.querySelector(".git-ref-label");
+      const row = chip.closest(".source-ref-selector-working-tree");
       const box = chip.getBoundingClientRect();
-      const bounds = summary.getBoundingClientRect();
-      const branch = ${JSON.stringify(longBranch)};
+      const rowBounds = row.getBoundingClientRect();
+      const summaryBox = summary.getBoundingClientRect();
+      const panelBounds = panel.getBoundingClientRect();
       return {
-        contained: box.left >= bounds.left && box.right <= bounds.right,
+        summary: summary.textContent.trim(),
+        summaryContained: summaryBox.left >= panelBounds.left && summaryBox.right <= panelBounds.right,
+        noDuplicateChip: summary.querySelector(".git-ref, button") === null,
+        contained: box.left >= rowBounds.left && box.right <= rowBounds.right,
         truncated: name.scrollWidth > name.clientWidth,
-        actionHit: document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === chip,
-        fullName: chip.getAttribute("aria-label") === "Actions for " + branch &&
-          JSON.parse(chip.dataset.refMenu).name === branch,
       };
     })()`);
     await capture("working-tree-long-branch-panel");
@@ -804,17 +817,22 @@ const result = {};
 try {
   await chrome.send("Page.enable");
   await chrome.send("Network.enable");
+  // Exercise an existing global-pin client. The source-qualified client has its own trace.
+  const blockedBase = ["*/static/source-qualified.js*"];
+  await chrome.send("Network.setBlockedURLs", { urls: blockedBase });
   // So a request's initiator carries its script's stack, and names its caller.
   await chrome.send("Runtime.enable");
   await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: LAYOUT_PROBE });
 
   // Keep the server's button unhydrated for its accessibility-tree read.
-  await chrome.send("Network.setBlockedURLs", { urls: ["*source-ref-selector.js*"] });
+  await chrome.send("Network.setBlockedURLs", {
+    urls: [...blockedBase, "*source-ref-selector.js*"],
+  });
   await chrome.send("Page.navigate", { url: `${server.base}/view/README.md` });
   await chrome.waitFor(`${SELECTOR} !== null && ${ROWS}.length > 0`);
   result.names = { firstPaint: await chooserName() };
   result.names.unhydrated = await chrome.evaluate(`!${MOUNTED}`);
-  await chrome.send("Network.setBlockedURLs", { urls: [] });
+  await chrome.send("Network.setBlockedURLs", { urls: blockedBase });
 
   // 1. The working tree's page.
   result.workingTreeLoadMs = await load("/view/README.md");
@@ -823,7 +841,7 @@ try {
   result.names.observedHeads = observedHeads.names;
   result.narrowOpenPanel = observedHeads.narrowOpenPanel;
   takeDataRequests();
-  result.workingTree = await chrome.evaluate(PAGE);
+  result.workingTree = await filePage("README.md");
   result.workingTreeLayout = await sampledLayout();
   await capture("working-tree-rest");
   result.worktreeHover = await hoverChooser("working-tree-hover");
@@ -893,7 +911,7 @@ try {
   const leaving = currentLoader;
   result.toBranch = await switchBy(rowNamed("feature"), true);
   const switched = switchAsked;
-  result.branch = await chrome.evaluate(PAGE);
+  result.branch = await filePage("README.md");
   result.names.branch = await chooserName();
   result.branchHover = await hoverChooser("branch-hover");
   result.branchLayout = await sampledLayout();
@@ -936,26 +954,40 @@ try {
   await chrome.evaluate("window.__left = true; true");
   await chrome.evaluate(`document.querySelector(".source-ref-selector-reload").click(); true`);
   await chrome.waitFor(`!window.__left && ${MOUNTED} && ${ROWS}.length > 0`);
-  result.reloaded = await chrome.evaluate(PAGE);
+  result.reloaded = await filePage("README.md");
 
   // To a tag, then back by the Working tree row.
   await openPanel("Tags");
   result.toTag = await switchBy(rowNamed("v1"));
-  result.tag = await chrome.evaluate(PAGE);
+  result.tag = await filePage("README.md");
   result.names.tag = await chooserName();
   await openPanel();
+  const tagSummary = await chrome.evaluate(`(() => {
+    const current = document.querySelector(".source-ref-selector-current");
+    return {
+      summary: current.textContent.trim(),
+      noDuplicateChip: current.querySelector(".git-ref, button") === null,
+    };
+  })()`);
+  await closePanel();
   result.tagMenu = await chrome.evaluate(`(async () => {
-    const chip = document.querySelector(${JSON.stringify(TAG_CHIP)});
+    const tagChip = window.metabrowser.refChip("v1", {
+      kind: "tag",
+      ref: "refs/tags/v1",
+      current: true,
+    });
+    tagChip.id = "test-inline-tag";
     const toggle = ${SELECTOR};
+    tagChip.dataset.returnFocus = toggle.id;
+    document.querySelector(".header-path").after(tagChip);
     const before = toggle.getBoundingClientRect().width;
-    const summary = chip.parentElement.textContent.trim();
-    chip.closest("button").focus();
+    tagChip.focus();
     const modifiedArrow = new KeyboardEvent("keydown", {
       key: "ArrowDown", bubbles: true, cancelable: true, metaKey: true,
     });
-    const arrowLeftAlone = chip.dispatchEvent(modifiedArrow) &&
+    const arrowLeftAlone = tagChip.dispatchEvent(modifiedArrow) &&
       document.querySelector("[data-ref-action-menu]") === null;
-    chip.click();
+    tagChip.click();
     const menu = document.querySelector("[data-ref-action-menu]");
     const copy = menu.querySelector("button");
     let copied;
@@ -966,7 +998,8 @@ try {
     await Promise.resolve();
     delete navigator.clipboard;
     const answer = {
-      summary,
+      summary: ${JSON.stringify(tagSummary.summary)},
+      noDuplicateChip: ${JSON.stringify(tagSummary.noDuplicateChip)},
       context: menu.getAttribute("aria-label"),
       items: [...menu.querySelectorAll(".menu-item")].map(item => item.textContent),
       copied,
@@ -1005,8 +1038,7 @@ try {
     document.activeElement.id === "test-inline-ref"`);
   await chrome.evaluate('document.getElementById("test-inline-ref").remove()');
 
-  await openPanel();
-  const direct = await clickControl(TAG_CHIP);
+  const direct = await clickControl("#test-inline-tag");
   const opened = await chrome.evaluate(`
     document.querySelector(${JSON.stringify(REF_MENU)})?.contains(document.activeElement) === true`);
   await pressKey("Escape", "Escape", 27);
@@ -1020,13 +1052,14 @@ try {
   await chrome.evaluate(`${SELECTOR}.click()`);
   const closed = await chrome.evaluate(`!document.querySelector(${JSON.stringify(REF_MENU)}) &&
     document.querySelector(".source-ref-selector-panel").hidden`);
+  await chrome.evaluate('document.getElementById("test-inline-tag").remove()');
   result.tagMenu.repeatClick = { direct, opened, chooserOpened, closed };
   // A press on the Working tree tab, from the tag's page, switches at once.
   await openPanel();
   result.toWorkingTree = await switchBy(
     `document.querySelector('.source-ref-selector-kinds button[data-chip-value="working_tree"]')`,
   );
-  result.back = await chrome.evaluate(PAGE);
+  result.back = await filePage("README.md");
   await capture("working-tree-again");
 
   // 6. Back, onto the tag's address, while the working tree is served.
@@ -1036,7 +1069,7 @@ try {
   // The landing may be a restored page that then reloads itself; wait for it to be the
   // working tree's, which is what the server serves.
   await chrome.waitFor(`window.METABROWSER_SOURCE_KIND === "filesystem" && ${MOUNTED}`, 30000);
-  result.afterBack = await chrome.evaluate(PAGE);
+  result.afterBack = await filePage("README.md");
   result.served = await chrome.evaluate(
     `fetch("/api/source/status").then((response) => response.json())`,
   );
@@ -1046,7 +1079,7 @@ try {
   // the Commits tab adds entries to the history that step 6 walks.
   await openPanel("Branches");
   await switchBy(rowNamed("topic"));
-  result.checkedOutBranch = await chrome.evaluate(PAGE);
+  result.checkedOutBranch = await filePage("README.md");
   // The keyboard's way back from the checked-out branch's revision (mb-cxpq): an arrow
   // key onto the Working tree tab, which shows its entry, then Enter on that entry.
   await openPanel();
@@ -1057,7 +1090,7 @@ try {
   result.toWorkingTreeByEntry = await switchBy(
     `document.querySelector(".source-ref-selector-working-tree")`,
   );
-  result.backByEntry = await chrome.evaluate(PAGE);
+  result.backByEntry = await filePage("README.md");
   await openPanel("Branches");
   await switchBy(rowNamed("feature"));
   takeDataRequests();

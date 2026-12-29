@@ -58,9 +58,11 @@ def test_background_stops_at_the_floor_of_each_resource_it_spends() -> None:
     observe(_headers(floor + 1), resource="core")
     observe(_headers(floor, resource="graphql"), resource="graphql")
     assert admission(("core",), now=NOW).admitted
-    assert admission(("core", "graphql"), now=NOW) == Admission(False, "below_floor")
+    assert admission(("core", "graphql"), now=NOW) == Admission(
+        False, "below_floor", "2026-09-17T12:30:00Z"
+    )
     observe(_headers(floor), resource="core")
-    assert admission(("core",), now=NOW) == Admission(False, "below_floor")
+    assert admission(("core",), now=NOW) == Admission(False, "below_floor", "2026-09-17T12:30:00Z")
 
 
 def test_a_response_that_names_no_resource_is_kept_under_the_callers() -> None:
@@ -104,7 +106,7 @@ def test_a_hold_stops_everything_until_it_lifts_and_is_never_shortened() -> None
     hold("2026-09-17T12:10:00Z", now=NOW)
     hold("2026-09-17T12:05:00Z", now=NOW)
     assert held_until(NOW) == "2026-09-17T12:10:00Z"
-    assert admission((), now=NOW) == Admission(False, "rate_hold")
+    assert admission((), now=NOW) == Admission(False, "rate_hold", "2026-09-17T12:10:00Z")
     assert admission((), now=datetime(2026, 9, 17, 12, 10, tzinfo=UTC)).admitted
 
 
@@ -122,7 +124,7 @@ def test_another_account_forgets_the_last_ones_budget_and_hold() -> None:
     observe(_headers(int(BACKGROUND_FLOOR * 5000)), resource="core")
     hold("2026-09-17T12:10:00Z", now=NOW)
     gh_budget.note_account("octo-reader")
-    assert admission(("core",), now=NOW) == Admission(False, "rate_hold")
+    assert admission(("core",), now=NOW) == Admission(False, "rate_hold", "2026-09-17T12:10:00Z")
     gh_budget.note_account("someone-else")
     assert observations(NOW) == {} and held_until(NOW) is None
     assert admission(("core",), now=NOW) == Admission(True)
@@ -198,10 +200,12 @@ def test_past_the_ceiling_background_work_stops_and_full_reads_slow_until_the_ho
 def test_the_floor_and_a_hold_are_named_before_the_ceiling() -> None:
     gh_budget.spent(AUTOMATIC_CORE_PER_HOUR, now=NOW)
     observe(_headers(int(BACKGROUND_FLOOR * 5000)), resource="core")
-    assert admission(("core",), now=NOW) == Admission(False, "below_floor")
-    assert admission(("core",), now=NOW, ceiling=False) == Admission(False, "below_floor")
+    assert admission(("core",), now=NOW) == Admission(False, "below_floor", "2026-09-17T12:30:00Z")
+    assert admission(("core",), now=NOW, ceiling=False) == Admission(
+        False, "below_floor", "2026-09-17T12:30:00Z"
+    )
     hold("2026-09-17T12:10:00Z", now=NOW)
-    assert admission(("core",), now=NOW) == Admission(False, "rate_hold")
+    assert admission(("core",), now=NOW) == Admission(False, "rate_hold", "2026-09-17T12:10:00Z")
 
 
 def test_a_readers_own_action_is_never_counted_nor_is_the_job_it_starts() -> None:

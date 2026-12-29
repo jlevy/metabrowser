@@ -28,7 +28,14 @@ function fake(name, body) {
 
 // Announces as metab does, then serves: until its stdin closes with `--exit-on-eof`, as
 // metab does, and otherwise until it is stopped.
-const SERVING = `echo "Serving fake at http://127.0.0.1:$3/view/"
+const SERVING = `if [ "$1" != "serve" ]; then echo "expected serve subcommand, got $1" >&2; exit 2; fi
+port=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--port" ]; then port="$arg"; break; fi
+  prev="$arg"
+done
+echo "Serving fake at http://127.0.0.1:$port/view/"
 case " $* " in *" --exit-on-eof "*) cat > /dev/null ;; *) exec sleep 600 ;; esac`;
 
 /** @param {number} pid */

@@ -30,6 +30,7 @@ rows, ref chips, and merge notation.
 | `git/file_ages.py`, `git/file_ages_service.py` | When each file of a revision last changed, from `git last-modified`, and the answers kept per commit |
 | `git/shallow.py` | What a shallow boundary leaves certain |
 | `git/change_size.py` | A change’s size as Git pushes it and as a patch, measured once and kept |
+| `git/pulse.py` | Single-pass streaming Git pulse analytics, fast-forward indexing, and window churn |
 | `git/wire.py` | The JSON shapes the routes emit, and their validators |
 | `static/git-graph.js` | Lane assignment and row SVG, ported from VS Code |
 | `static/git-history-window.js` | The browser’s page cache and virtual window |
@@ -221,6 +222,10 @@ The read-only routes, registered as `GIT_ROUTES` in `git/routes.py`:
 | `/api/git/repo` | Repository presence and `HEAD`; the gate for everything else |
 | `/api/git/refs` | Branches, remote branches, and tags |
 | `/api/git/summary` | History depth for the panel header: commit count in scope and oldest root-commit date |
+| `/api/git/pulse` | Repository commit totals, timeframe, cadence buckets, weekday counts, active branches, top contributors, and bounded net window churn |
+| `/api/git/pulse/commits` | Measurement-gated per-commit `--numstat` bars (additions, deletions, files changed, merge flags, and extracted PR numbers) for bounded windows within `PULSE_COMMIT_BARS_MAX_COMMITS` |
+| `/api/git/contributors` | Paginated, searchable local-Git contributor directory with bot/co-author controls, aggregate timeline, and shared-axis sparklines |
+| `/api/git/contributor` | Single or multi-ID merged contributor summary with bounded recent commits, top touched directories, and opt-in identity disclosure |
 | `/api/git/log` | One page of a history session |
 | `/api/git/commit/{revision}` | One commit’s message, files, and counts |
 | `/api/git/commit-markdown/{revision}` | One commit’s body rendered as Markdown, with its trailers as written |
@@ -577,6 +582,45 @@ past the request deadline, which is kept for the process so it is paid once.
 hover card asks for on every row, because a first measurement takes a pack’s time.
 The pull request’s size is `GET github/pull-size`
 ([GitHub Pull Requests](arch-plugin-github.md)).
+
+## Repository Pulse
+
+`git/pulse.py` backs `/api/git/pulse`, `/api/git/pulse/commits`,
+`/api/git/contributors`, and `/api/git/contributor` with `PulseIndexService`, a
+per-event-loop background indexer (`lifespan_pulse_service` mounted beside
+`lifespan_history_sessions` in `server.py`) bounded by `PULSE_MAX_CONCURRENT_READS` and
+`PULSE_MAX_COMMITS` (`settings.py`). Each walk streams one `git log -z` pass through
+`spawn_git_at` with `GIT_DISABLE_MAILMAP_ARGS` and `GIT_NO_DRIVER_ARGS`, extracting
+`Co-authored-by:` trailers in the same pass, packing first-parent spine OIDs and
+timestamps into compact byte/array columns (`PulseIndex.first_parent_oids` and
+`PulseIndex.first_parent_timestamps`), and publishing in-stream checkpoints every
+`PULSE_PREFIX_COMMITS` commits while keeping uncomputed totals `null` until the walk
+settles. `scope=default` walks the served/default tip and derives fast-forward updates
+over `old_tip..new_tip` after proving ancestry with `merge-base --is-ancestor`, falling
+back to a cold walk on force-pushes, shallow-boundary changes, unreadable shallow files,
+`info/grafts`, or `refs/replace/*`; `scope=all` feeds
+`current_history_scope(wants_all=True)` over `--stdin` so other worktrees’ detached
+`HEAD`s outside `ref_state` never leak.
+Bounded window churn (`include_churn=1`) selects its window base from committer
+timestamps (`%ct`) along the first-parent spine and runs at most one
+`git diff --shortstat --no-renames --submodule=short` when the repository is not shallow
+and the window stays within `PULSE_CHURN_MAX_COMMITS`. `/api/git/pulse/commits` shares
+the same `PulseIndex` and window bounds, short-circuiting with `available: false`
+(`over_cap` or `shallow`) before spawning any `--numstat` subprocess when the window
+exceeds `PULSE_COMMIT_BARS_MAX_COMMITS` (`settings.py`) or crosses a shallow boundary;
+within cap it streams bounded `git log -z --no-renames --numstat` (using a two-step
+header collect plus `--no-walk=unsorted` on larger histories) and extracts opaque
+`contributor_id` values and unambiguous PR numbers without exposing raw emails.
+`/api/git/contributors` shares the exact window bucket grid with `/api/git/pulse` and
+paginates with generation-checked `v1:<generation>:<offset>` cursors
+(`409 contributors_stale` when refs move) without exposing raw emails;
+`/api/git/contributor` accepts 1–16 `git:<12-hex>` IDs, runs bounded concurrent
+`git log` reads for `recent_commits` (`CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT`) and
+`--no-merges --name-only` `areas` (`CONTRIBUTOR_AREAS_MAX_COMMITS`, excluding
+shallow-boundary commits), and discloses raw emails only when `include_identities=1`.
+Settled `ready` answers (other than transient churn or areas failures) are kept in
+`git/route_memo.py` under `ref_state` with relative-window wall clocks quantized to the
+same 60-second boundary as the cache key.
 
 ## Wire Models
 

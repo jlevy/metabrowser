@@ -100,11 +100,16 @@ SLACK_S = 0.5
 # tests/test_suite_tiers.py, whose Chrome tests are probes of the harness with their own
 # bounds.
 CHROME_TESTS = (
+    "tests.test_activity_chrome",
     "tests.test_agents_views_chrome",
+    "tests.test_badge_alignment_chrome",
     "tests.test_changed_file_rows_chrome",
     "tests.test_chip_affordance_chrome",
     "tests.test_checkout_ref_selector_chrome",
     "tests.test_chrome_starts",
+    "tests.test_companion_rail_chrome",
+    "tests.test_connectivity_chrome",
+    "tests.test_contributors_chrome",
     "tests.test_control_chords_chrome",
     "tests.test_diff_current_chrome",
     "tests.test_diff_file_bar_chrome",
@@ -129,6 +134,7 @@ CHROME_TESTS = (
     "tests.test_github_pull_header_chrome",
     "tests.test_github_pull_text_chrome",
     "tests.test_github_pull_timeline_chrome",
+    "tests.test_github_pulls_page_chrome",
     "tests.test_github_pulls_readiness_chrome",
     "tests.test_github_pulls_row_lines_chrome",
     "tests.test_github_pulls_stack_lines_chrome",
@@ -149,16 +155,21 @@ CHROME_TESTS = (
     "tests.test_page_header_chrome",
     "tests.test_pdf_preview_chrome",
     "tests.test_prose_faces_chrome",
+    "tests.test_pulse_chrome",
+    "tests.test_qualified_source_history_chrome",
     "tests.test_raw_profile_cache_chrome",
     "tests.test_reading_column_chrome",
     "tests.test_ref_selector_long_list_chrome",
     "tests.test_ref_selector_pulls_chrome",
+    "tests.test_repo_pulse_chrome",
     "tests.test_root_kind_mark_chrome",
+    "tests.test_scrollbars_chrome",
     "tests.test_shortcut_strip_chrome",
     "tests.test_staged_fonts_chrome",
     "tests.test_structured_excerpt_tree_layout_chrome",
     "tests.test_structured_key_paint_chrome",
     "tests.test_structured_values_motion_chrome",
+    "tests.test_tab_switching_and_list_parity_chrome",
     "tests.test_text_icons_chrome",
     "tests.test_title_prefix_chrome",
     "tests.test_transitions_instrument",
@@ -167,7 +178,11 @@ CHROME_TESTS = (
     "tests.test_type_scale_chrome",
     "tests.test_view_header_chrome",
 )
-CHROME_TESTS_EXEMPT = ("tests.test_process_group", "tests.test_suite_tiers")
+CHROME_TESTS_EXEMPT = (
+    "tests.test_process_group",
+    "tests.test_shard_files",
+    "tests.test_suite_tiers",
+)
 # Creating the profile and the test's own setup, before its bounds start.
 SETUP_ALLOWANCE_S = 3.0
 
@@ -655,7 +670,12 @@ def test_chrome_keeps_its_processes_in_the_launched_group(chrome_profile: Path) 
     run = run_in_own_group(
         [require_node(), str(PROBE)],
         timeout_s=PROBE_BUDGET_S,
-        env={**os.environ, "CHROME_BIN": require_chrome(), "CHROME_PROFILES": str(chrome_profile)},
+        env={
+            **os.environ,
+            "CHROME_BIN": require_chrome(),
+            "CHROME_PROFILES": str(chrome_profile),
+            "METABROWSER_ISOLATED_CHROME": "1",
+        },
     )
     assert not run.timed_out, f"the probe ran past its {PROBE_BUDGET_S} s:\n{run.stderr}"
     assert run.returncode == 0, run.stderr or run.stdout

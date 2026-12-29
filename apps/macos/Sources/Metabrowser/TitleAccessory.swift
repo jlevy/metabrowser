@@ -6,7 +6,7 @@ import ShellCore
 /// AppKit draws a system title in one style, so the window hides it
 /// (`titleVisibility = .hidden`) and shows this leading title-bar accessory instead,
 /// which AppKit places beside the window buttons, where macOS 26 puts the system title.
-/// The inset and font below reproduce that title as measured on macOS 26.5. The app
+/// The inset follows the native title as measured on macOS 26.5. The app
 /// icon's mark stands at the other end of the title bar (`TitleBarMarkController`).
 ///
 /// The title is a pop-up control: a click opens the folder chooser under it
@@ -16,10 +16,11 @@ import ShellCore
 /// so a folder's window has none to drag; Command-click or right-click on the title
 /// opens the folder's path menu.
 final class TitleAccessoryController: NSTitlebarAccessoryViewController {
-    private let titleView: TitleBarTitleView
+    let navigation: NavigationTitleBar
+    private var titleView: TitleBarTitleView { navigation.chooser }
 
     init(trailingView: NSView) {
-        titleView = TitleBarTitleView(trailingView: trailingView)
+        navigation = NavigationTitleBar(trailingView: trailingView)
         super.init(nibName: nil, bundle: nil)
         layoutAttribute = .leading
     }
@@ -27,13 +28,14 @@ final class TitleAccessoryController: NSTitlebarAccessoryViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("unused") }
 
-    override func loadView() { view = titleView }
+    override func loadView() { view = navigation }
 
     /// `url` is the folder whose path menu the title opens, or nil when the window shows
     /// no local folder.
     func show(_ title: WindowTitle, representing url: URL?) {
         loadViewIfNeeded()
         titleView.show(title, representing: url)
+        navigation.refit()
     }
 
     /// The folder chooser the title opens, built when it opens.
@@ -48,8 +50,8 @@ final class TitleAccessoryController: NSTitlebarAccessoryViewController {
 /// moves the window and a drag never opens the chooser; what each event means is
 /// `TitleBarPressInteraction`'s, tested in `ShellCore`, as the mark's is.
 ///
-/// It is drawn as macOS draws a title-bar control, not as the page draws one: the system
-/// title font, an SF Symbol chevron, and the system's fill for a control under the
+/// It is drawn as macOS draws a title-bar control, not as the page draws one: the interface
+/// font, an SF Symbol chevron, and the system's fill for a control under the
 /// pointer or while the chooser is open, behind the title and its fixed down chevron.
 final class TitleBarTitleView: NSView {
     /// Where AppKit draws a plain window's title without a proxy icon, from the
@@ -59,21 +61,33 @@ final class TitleBarTitleView: NSView {
     /// Space kept between the end of the title and what stands at the title bar's trailing
     /// end: the window's edge, or the mark's accessory.
     private static let trailingMargin: CGFloat = 12
+    var sizesToTitle = true
     /// From the end of the title to the chevron, and from the chevron to the hover
     /// surface's end, which reaches as far past the chevron as it does before the title.
     private static let chevronGap: CGFloat = 4
     private static let chevronTrailing: CGFloat = textInset
     /// The hover surface's height and corners, a toolbar button's on macOS 26.5 in a
     /// title bar of `frame.height` 28.
-    private static let hoverHeight: CGFloat = 22
+    static let hoverHeight: CGFloat = 22
     private static let hoverCornerRadius: CGFloat = 6
 
-    private static let font = NSFont.titleBarFont(ofSize: 0)
+    private static let systemTitleFont = NSFont.titleBarFont(ofSize: 0)
+    private static let cleanTitleFont = NativeInterfaceFont.font(
+        ofSize: systemTitleFont.pointSize, weight: .semibold)
+
+    var usesSystemFont = false {
+        didSet {
+            guard usesSystemFont != oldValue else { return }
+            updateWidth()
+            if !sizesToTitle { superview?.needsLayout = true }
+            needsLayout = true
+        }
+    }
     /// `chevron.down` at the size a pop-up button draws its indicator beside the system
     /// title font.
     private static let chevronImage: NSImage? = NSImage(
         systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: font.pointSize * 0.7, weight: .semibold))
+        .withSymbolConfiguration(.init(pointSize: systemTitleFont.pointSize * 0.7, weight: .semibold))
 
     private let label = NSTextField(labelWithString: "")
     private let chevron = NSImageView()
@@ -108,6 +122,7 @@ final class TitleBarTitleView: NSView {
             chevron.isHidden = chooser == nil
             setAccessibilityRole(chooser == nil ? .staticText : .popUpButton)
             updateWidth()
+            if !sizesToTitle { superview?.needsLayout = true }
             needsLayout = true
         }
     }
@@ -161,6 +176,7 @@ final class TitleBarTitleView: NSView {
                     return true
                 }])
         updateWidth()
+        if !sizesToTitle { superview?.needsLayout = true }
         needsLayout = true
     }
 
@@ -252,10 +268,21 @@ final class TitleBarTitleView: NSView {
         return rect
     }
 
+    /// The width of the visible interactive surface (title + chevron), capped at `maxWidth`.
+    /// `NavigationTitleBar` sizes `chooser` to this width rather than the full reserved slot
+    /// so empty space between a short repository name and the Back arrow stays outside this
+    /// non-draggable control (`mouseDownCanMoveWindow == false`) and drags the window.
+    func preferredWidth(maxWidth: CGFloat) -> CGFloat {
+        guard maxWidth > 0 else { return 0 }
+        let ideal = Self.textInset + ceil(measure(title?.text ?? "").width) + chevronRoom
+        let minimum = min(maxWidth, Self.textInset + chevronRoom)
+        return min(maxWidth, ceil(max(minimum, min(ideal, maxWidth))))
+    }
+
     /// As wide as the title and its chevron, but never into the trailing accessories or
     /// past the window's trailing margin, so a narrow window truncates the title.
     private func updateWidth() {
-        guard let window, let title else { return }
+        guard sizesToTitle, let window, let title else { return }
         let ideal = Self.textInset + ceil(measure(title.text).width) + chevronRoom
         let available = window.frame.width - leadingDistance(in: window) - trailingView.frame.width - Self.trailingMargin
         let width = ceil(max(Self.textInset + chevronRoom, min(ideal, available)))
@@ -319,7 +346,7 @@ final class TitleBarTitleView: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         return NSAttributedString(string: text, attributes: [
-            .font: Self.font,
+            .font: usesSystemFont ? Self.systemTitleFont : Self.cleanTitleFont,
             .foregroundColor: active ? NSColor.labelColor : NSColor.tertiaryLabelColor,
             .paragraphStyle: paragraph,
         ])
@@ -352,6 +379,7 @@ final class TitleBarTitleView: NSView {
         }
         center.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
         updateWidth()
+        if !sizesToTitle { superview?.needsLayout = true }
         needsLayout = true
     }
 

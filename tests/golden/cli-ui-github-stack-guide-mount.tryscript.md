@@ -104,18 +104,17 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "header": {
     "first_paint": [
       "title",
-      "corner",
       {
         "opened": "  "
+      },
+      {
+        "labels": []
       },
       {
         "meta": "·"
       },
       {
         "merge": ""
-      },
-      {
-        "labels": []
       },
       {
         "size": "(pending)"
@@ -137,15 +136,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
     ],
     "settled": [
       "title",
-      "corner",
       {
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
-      },
-      {
-        "meta": "maintainer wants to merge 2 commits·"
-      },
-      {
-        "merge": "wip → topic"
       },
       {
         "labels": [
@@ -153,6 +145,12 @@ $ node tests/dom/github-stack-guide-mount-session.js
           "shared design",
           "earnings analysis"
         ]
+      },
+      {
+        "meta": "maintainer wants to merge 2 commits·"
+      },
+      {
+        "merge": "wip → topic"
       },
       {
         "size": "1 file changed"
@@ -232,8 +230,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "asks": "70 1 <base> <draft_head> ebfe45cd812c6d00f8d4a921576b31d7"
   },
   "below_moved": {
+    "auto_note": "#8 has 2 new commits.Show earlier comparison",
     "offer": "#8 has 2 new commits.Show the new comparison",
-    "reads_before_next": 2,
     "asks": "70 2 <base> <draft_head> ebfe45cd812c6d00f8d4a921576b31d7",
     "document_at": "<draft_head>"
   },
@@ -253,7 +251,7 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "left": {
     "tab": "Changes",
     "read_aborted": false,
-    "summaries_drawn": 2,
+    "summaries_drawn": 4,
     "diffs_drawn": 2,
     "changes_drawing": {
       "summary": false,
@@ -297,7 +295,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "cold_without_labels": {
     "first_paint": [
       "title",
-      "corner",
       {
         "opened": "  "
       },
@@ -327,7 +324,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
     ],
     "settled": [
       "title",
-      "corner",
       {
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
       },
@@ -359,18 +355,17 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "unknown_stack": {
     "first_paint": [
       "title",
-      "corner",
       {
         "opened": "  "
+      },
+      {
+        "labels": []
       },
       {
         "meta": "·"
       },
       {
         "merge": ""
-      },
-      {
-        "labels": []
       },
       {
         "size": "(pending)"
@@ -389,15 +384,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
     ],
     "settled": [
       "title",
-      "corner",
       {
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
-      },
-      {
-        "meta": "maintainer wants to merge 2 commits·"
-      },
-      {
-        "merge": "wip → topic"
       },
       {
         "labels": [
@@ -405,6 +393,12 @@ $ node tests/dom/github-stack-guide-mount-session.js
           "shared design",
           "earnings analysis"
         ]
+      },
+      {
+        "meta": "maintainer wants to merge 2 commits·"
+      },
+      {
+        "merge": "wip → topic"
       },
       {
         "size": "1 file changed"

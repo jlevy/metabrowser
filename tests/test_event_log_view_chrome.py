@@ -44,6 +44,7 @@ from typing import Any
 
 import pytest
 
+from metabrowser import event_log, event_log_views
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_node
 
@@ -135,9 +136,11 @@ def _check_a_row_is_the_shells_row_height_and_its_bar_is_on_the_time_axis(
     assert timeline["barWidthShare"] == pytest.approx(2.4125 / 229.9, abs=0.005)
     assert timeline["hairline"] > 0, "a request of a few milliseconds is still drawn"
     assert timeline["noOverflow"] is True
-    # The kinds, the outcomes, the least times (Any and each edge of the distribution), and
+    # The kinds, the status filters, the least times (Any and each edge of the distribution), and
     # the two orders.
-    assert timeline["chipsDrawn"] == 7 + 6 + 7 + 2
+    assert (
+        timeline["chipsDrawn"] == len(event_log.KINDS) + len(event_log_views.VIEW_OUTCOMES) + 7 + 2
+    )
     assert timeline["noticeSeverity"] == "warning"
 
 
@@ -204,18 +207,35 @@ def _check_the_errors_view_has_no_filter_bar_and_four_parts(measured: dict[str, 
 def _check_a_narrow_pane_drops_the_bar_and_the_offset_and_keeps_the_name(
     measured: dict[str, Any],
 ) -> None:
+    cli_compact = measured["cliCompact"]
+    assert 311 <= cli_compact["paneWidth"] <= 560, (
+        f"expected 311..560 px pane for CLI subtitle check, got {cli_compact['paneWidth']}"
+    )
+    assert cli_compact["headline"] == "gh api graphql"
+    assert cli_compact["semanticShown"] is True
+    assert cli_compact["semanticText"] == "Refresh pull request #615 (GraphQL)"
+    assert cli_compact["commandShown"] is True
+    assert cli_compact["noOverflow"] is True
+    assert cli_compact["regions"] == [
+        {"tabIndex": 0, "role": "region", "label": "Command"},
+        {"tabIndex": 0, "role": "region", "label": "Raw attributes"},
+    ]
+
     narrow = dict(measured["narrow"])
     bar = narrow.pop("filterBar")
+    pane_width = narrow.pop("paneWidth")
+    assert pane_width <= 310, f"expected <= 310 px pane for extra-narrow collapse, got {pane_width}"
     assert narrow == {
         "barShown": False,
         "whenShown": False,
+        "semanticShown": False,
         "noOverflow": True,
         "nameShown": True,
     }
     # The filter bar, in the same pane: every chip inside it, and the slowest least time
     # reachable (the "At least" group clipped at its edge before it wrapped, and the choices
     # of 2 s and more were out of reach).
-    assert bar["chips"] == 7 + 6 + 7 + 2
+    assert bar["chips"] == len(event_log.KINDS) + len(event_log_views.VIEW_OUTCOMES) + 7 + 2
     assert bar["width"] < 400, "measured in a narrow pane"
     assert (bar["everyChipInside"], bar["noOverflow"], bar["lastLeastChip"]) == (True, True, True)
 

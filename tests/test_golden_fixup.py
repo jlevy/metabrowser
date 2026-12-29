@@ -217,7 +217,7 @@ def test_the_frontmatter_is_never_rewritten() -> None:
 
 def test_the_repeated_asset_manifest_is_collapsed_once() -> None:
     literal = (
-        "$ metab shellroot --api /api/kpress/render --data shellroot/render.json\n"
+        "$ metab api /api/kpress/render -C shellroot --data shellroot/render.json\n"
         "{\n"
         '  "assets": {\n'
         '    "schema_version": "kpress-asset-manifest-v2",\n'
@@ -226,7 +226,7 @@ def test_the_repeated_asset_manifest_is_collapsed_once() -> None:
         '  "diagnostics": [],\n'
     )
     collapsed = (
-        "$ metab shellroot --api /api/kpress/render --data shellroot/render.json\n"
+        "$ metab api /api/kpress/render -C shellroot --data shellroot/render.json\n"
         '{\n  "assets": {\n...\n  },\n  "diagnostics": [],\n'
     )
     assert _fixed(literal) == collapsed

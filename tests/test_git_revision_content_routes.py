@@ -1735,11 +1735,12 @@ def test_git_raw_blobs_are_sandboxed_like_filesystem_raw(
             for name in (b"page.html", b"pic.svg"):
                 hit = await client.get("/raw", params={"path": _wire(name)})
                 assert hit.status_code == 200, name
-                # A wire names another blob once the pin is switched, so the browser
-                # must always revalidate against the OID-scoped ETag rather than cache
-                # without asking.
+                # A wire names another blob once the pin is switched, so unversioned
+                # /raw?path=<wire> must always revalidate privately via its OID-scoped
+                # ETag (never immutable).
                 assert hit.headers["cache-control"] == "private, no-cache"
                 assert hit.headers["etag"]
+                assert "immutable" not in hit.headers["cache-control"]
                 _assert_git_raw_sandbox(hit)
                 assert str(store) not in hit.text
                 revalidated = await client.get(

@@ -88,6 +88,7 @@
       target.origin === new URL(base).origin &&
       path.startsWith("/api/") &&
       !path.startsWith("/api/source/") &&
+      !(path === "/api/file" && target.searchParams.has("tree_view")) &&
       // The event log is about the server, whichever revision it shows: a page left on
       // an old pin still reports what it saw, and its Details still read the log
       // (`_PIN_EXEMPT_EVENT_LOG` in source_routes.py).
@@ -344,7 +345,11 @@
   });
 
   const shown = shownPin(window.METABROWSER_SOURCE_PIN, window.METABROWSER_SOURCE_CHECKOUT);
-  if (shown !== undefined && typeof window.fetch === "function") {
+  if (
+    shown !== undefined &&
+    window.METABROWSER_TREE_SOURCE === undefined &&
+    typeof window.fetch === "function"
+  ) {
     const plainFetch = window.fetch.bind(window);
     const history = createHistoryGuard(
       {

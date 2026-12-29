@@ -49,10 +49,12 @@ const plugins = path.join(repoRoot, "src/metabrowser/builtin_plugins");
 require(path.join(plugins, "../static/structured-preview.js"));
 require(path.join(plugins, "../static/structured-tree.js"));
 const tree = globalThis.__structuredTree;
+const preview = globalThis.__structuredPreview;
 const helpers = {
   materializeRows: tree.materializeRows,
-  renderRowHtml: tree.renderRowHtml,
-  calculateOptimalExpansion: globalThis.__structuredPreview.calculateOptimalExpansion,
+  calculateOptimalExpansion: preview.calculateOptimalExpansion,
+  formatValue: preview.formatValue,
+  generateStructuredPreview: preview.generateStructuredPreview,
   expansion: tree.expansion,
 };
 
@@ -115,7 +117,7 @@ const ROWS = [
   "diff-hunk-header",
   "diff-markdown-block",
   "diff-availability",
-  "srow",
+  "diff-structured-row",
 ];
 
 class PageElement {
@@ -257,13 +259,13 @@ class PageElement {
     this.remove();
   }
 
-  // Only a tree's rows are written as markup this way.
+  // Only a structured grid's rows are written as markup this way.
   insertAdjacentHTML(position, html) {
     const rows = parseRows(html);
     if (position === "beforebegin") {
       this.before(...rows);
     } else {
-      assert(position === "beforeend" && this.classList.contains("tree-viewport"), position);
+      assert(position === "beforeend" && this.tagName === "TBODY", position);
       this.append(...rows);
     }
   }
@@ -378,7 +380,7 @@ class PageElement {
   // it, is drawn as its chips.
   set innerHTML(value) {
     this.childNodes = [];
-    if (typeof value !== "object" && this.classList.contains("tree-viewport")) {
+    if (typeof value !== "object" && this.tagName === "TBODY") {
       this.append(...parseRows(value));
       return;
     }
@@ -453,28 +455,49 @@ const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;
 const unescapeHtml = (value) =>
   value.replace(/&(?:amp|lt|gt|quot|#39);/g, (each) => ENTITIES[each]);
 
-// One row of renderRowHtml: a div or native disclosure button, holding spans only.
-const ROW = /<(div|button)\s+([^>]+)>((?:(?!<\/?(?:div|button))[\s\S])*)<\/\1>/g;
+const ROW_TOKEN = /<(\/)?(tr|th|td|div|span|button)((?:\s+[\w-]+(?:="[^"]*")?)*)>|([^<]+)/g;
 
-/** A tree's markup as the elements a page parses it into: rows, and nothing else. */
+/** A Values grid's markup as the elements a page parses it into: `<tr>` rows only. */
 function parseRows(html) {
   const built = [];
+  const stack = [];
   let consumed = 0;
-  for (const match of html.matchAll(ROW)) {
-    assert(match.index === consumed, `a tree's markup holds only rows: ${html.slice(consumed)}`);
+  for (const match of html.matchAll(ROW_TOKEN)) {
+    assert(match.index === consumed, `a grid's markup holds only rows: ${html.slice(consumed)}`);
     consumed = match.index + match[0].length;
-    const row = element(match[1]);
-    for (const [, name, value] of match[2].matchAll(/([\w-]+)="([^"]*)"/g)) {
+    if (match[4] !== undefined) {
+      assert(stack.length > 0, `stray text outside row: ${match[4]}`);
+      stack[stack.length - 1].append(text(unescapeHtml(match[4])));
+      continue;
+    }
+    const closing = Boolean(match[1]);
+    const tag = match[2];
+    if (closing) {
+      const closed = stack.pop();
+      assert(closed && closed.tagName === tag.toUpperCase(), `mismatched </${tag}>`);
+      continue;
+    }
+    const node = element(tag);
+    for (const [, name, value] of match[3].matchAll(/\s+([\w-]+)(?:="([^"]*)")?/g)) {
       if (name === "class") {
-        row.className = unescapeHtml(value);
+        node.className = unescapeHtml(value ?? "");
+      } else if (name === "hidden") {
+        node.hidden = true;
+        node.setAttribute("hidden", value ?? "");
       } else {
-        row.setAttribute(name, unescapeHtml(value));
+        node.setAttribute(name, unescapeHtml(value ?? ""));
       }
     }
-    row.inner = match[3];
-    built.push(row);
+    if (stack.length === 0) {
+      assert(tag === "tr", `top-level grid markup must be <tr>, got <${tag}>`);
+      built.push(node);
+    } else {
+      stack[stack.length - 1].append(node);
+    }
+    stack.push(node);
   }
-  assert(consumed === html.length, `a tree's markup holds only rows: ${html.slice(consumed)}`);
+  assert(consumed === html.length, `a grid's markup holds only rows: ${html.slice(consumed)}`);
+  assert(stack.length === 0, "unclosed tag in grid markup");
   return built;
 }
 
@@ -848,24 +871,49 @@ function renderedBody(article) {
   return shown;
 }
 
-/** A tree row's text as a reader sees it: its key and value, without its screen-reader label. */
-function visible(inner) {
-  return unescapeHtml(
-    inner
-      .replace(/<span class="sr-only">[^<]*<\/span>/g, "")
-      .replace(/<span class="srow-chevron[^"]*"[^>]*>[^<]*<\/span>/g, "")
-      .replace(/<[^>]+>/g, ""),
-  ).trim();
+/** Visible text of a Values grid node, omitting screen-reader labels, hidden previews, and chevrons. */
+function gridVisibleText(node) {
+  if (node.nodeType === 3) {
+    return node.text;
+  }
+  if (
+    node.hidden ||
+    node.classList.contains("sr-only") ||
+    node.classList.contains("structured-branch-chevron")
+  ) {
+    return "";
+  }
+  const parts = node.childNodes.map(gridVisibleText).filter(Boolean);
+  if (
+    node.classList.contains("structured-branch-toggle") ||
+    node.classList.contains("structured-page-continuation")
+  ) {
+    return parts.join(" ");
+  }
+  return parts.join("");
 }
 
-/** A YAML or JSON tree's drawn rows: each one's level, change, and text. */
+/** A YAML or JSON Values grid's drawn rows: each one's depth, change, and text. */
 function treeBody(container) {
-  return container.find("srow").map((row) => {
-    const indent = Number.parseFloat(/padding-left:([\d.]+)em/.exec(row.getAttribute("style"))[1]);
-    const level = indent / (tree.expansion.indentChars * 0.5);
+  return container.find("diff-structured-row").map((row) => {
+    const content = row.querySelector(".structured-row-content");
+    const style = content?.getAttribute("style") ?? "";
+    const match = /\+\s*(\d+)\s*\*\s*var\(--tree-indent\)/.exec(style);
+    const depth = match ? Number(match[1]) : 0;
     const names = row.classList.names;
-    const change = names.find((name) => name.startsWith("srow-change-"))?.slice(12) ?? "context";
-    return `${"  ".repeat(level)}${change}: ${visible(row.inner)}`;
+    const change = names.includes("diff-structured-added")
+      ? "added"
+      : names.includes("diff-structured-removed")
+        ? "removed"
+        : names.includes("diff-structured-modified")
+          ? "modified"
+          : "context";
+    const th = row.children.find((cell) => cell.tagName === "TH");
+    const td = row.children.find((cell) => cell.tagName === "TD");
+    const key = th ? gridVisibleText(th).trim() : "";
+    const val = td ? gridVisibleText(td).trim() : "";
+    const text = key ? `${key}: ${val}` : val;
+    return `${"  ".repeat(depth)}${change}: ${text}`;
   });
 }
 

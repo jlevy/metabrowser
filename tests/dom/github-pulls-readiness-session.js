@@ -148,11 +148,10 @@ async function laneStory(readiness) {
   const list = new Map(
     [...recorded.list.body.rows, ...recorded.more.body.rows].map((row) => [row.number, row]),
   );
-  const stateOf = (row) =>
-    row.merged ? "merged" : row.state === "closed" ? "closed" : row.draft ? "draft" : "open";
+  const stateOf = (row) => row.state;
   let rows = SHOWN.map((number) => {
     const row = list.get(number);
-    return { number, head: row.head_oid, state: stateOf(row) };
+    return { number, head: row.head.sha, state: stateOf(row) };
   });
   let lane = createRowReadiness(deps());
   const steps = [];
@@ -964,7 +963,7 @@ async function menuStory(readiness) {
     const six =
       recorded.list.body.rows.find((row) => row.number === 6) ??
       recorded.more.body.rows.find((row) => row.number === 6);
-    pulls.want([{ number: 6, head: six.head_oid, state: "open" }], SOURCE);
+    pulls.want([{ number: 6, head: six.head.sha, state: "open" }], SOURCE);
     await runIdle();
     const read = [...asked];
     const later = menuOver(shared);

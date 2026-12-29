@@ -271,17 +271,26 @@ Object.assign(globalThis, {
           const number = catalogTop - start - i;
           const edited = number === 500 && catalogTop > 500;
           return {
+            type: "pull-request",
+            id: String(number),
+            href: `/pull/${number}`,
             number,
             title: edited ? editedTitle : `PR ${number}`,
-            state: "open",
-            draft: edited,
-            merged_at: null,
-            author: "reader",
+            state: edited ? "draft" : "open",
+            actor: {
+              name: "reader",
+              login: "reader",
+              avatar_url: null,
+              is_bot: false,
+              contributor_id: "gh:reader",
+            },
             created_at: created.get(number) ?? observedAt,
             updated_at: edited ? editedAt : observedAt,
-            base_ref: "main",
-            head_ref: "branch",
-            head_repository: "octo/demo",
+            closed_at: null,
+            merged_at: null,
+            base: { ref: "main", sha: null, repository: null },
+            head: { ref: "branch", sha: null, repository: "octo/demo" },
+            labels: [],
           };
         }),
       }),

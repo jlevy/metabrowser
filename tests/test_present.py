@@ -639,11 +639,23 @@ def test_a_served_commit_url_opens_at_the_commit_it_resolved_to() -> None:
     in_pull = RepositorySelection(kind="commit", commit=_FULL_ID, pull_request=7)
 
     assert selection_view_href(short, (), commit=_FULL_ID) == f"/commit/{_FULL_ID}"
-    assert selection_view_href(in_pull, (), commit=_FULL_ID) == f"/commit/{_FULL_ID}"
+    assert selection_view_href(in_pull, (), commit=_FULL_ID) == f"/pull/7/commits/{_FULL_ID}"
     assert selection_view_href(short, ()) == "/view/"
     # Only a commit's selection opens at a commit, whatever the pin resolved to.
-    tree = RepositorySelection(kind="tree", ref_and_path=(b"main", b"docs"))
+    tree = RepositorySelection(kind="folder", ref_and_path=(b"main", b"docs"))
     assert selection_view_href(tree, (b"docs",), commit=_FULL_ID).startswith("/view/")
+    # Root folder view selections carry their view fragment on `/view/`.
+    assert (
+        selection_view_href(RepositorySelection(kind="folder", view="pulse"), ()) == "/view/#pulse"
+    )
+    assert (
+        selection_view_href(RepositorySelection(kind="folder", view="activity"), ())
+        == "/view/#activity"
+    )
+    assert (
+        selection_view_href(RepositorySelection(kind="folder", view="contributors"), ())
+        == "/view/#contributors"
+    )
 
 
 _DIGEST = "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5"
@@ -653,9 +665,9 @@ def test_a_served_changes_url_opens_at_the_file_its_anchor_resolved_to() -> None
     # The file its anchor names, once the provider has resolved it, each segment encoded;
     # without one, the Changes tab itself. A file belongs to the Changes tab only.
     anchored = RepositorySelection(
-        kind="pull_request", pull_request=7, pull_tab="files", pull_file=FileAnchor(_DIGEST)
+        kind="pull-request", pull_request=7, pull_tab="files", pull_file=FileAnchor(_DIGEST)
     )
-    checks = RepositorySelection(kind="pull_request", pull_request=7, pull_tab="checks")
+    checks = RepositorySelection(kind="pull-request", pull_request=7, pull_tab="checks")
 
     assert selection_view_href(anchored, (), pull_file="docs/a b.md") == (
         "/pull/7/files/docs/a%20b.md"
@@ -669,6 +681,9 @@ def test_a_served_changes_url_opens_at_the_file_its_anchor_resolved_to() -> None
     [
         # One reading only: the page is known without a mirror.
         ("https://github.com/o/r/tree/main", "/view/"),
+        ("https://github.com/o/r/pulse", "/view/#pulse"),
+        ("https://github.com/o/r/activity", "/view/#activity"),
+        ("https://github.com/o/r/graphs/contributors", "/view/#contributors"),
         ("https://github.com/o/r/tree/refs/tags/v1.0", "/view/"),
         ("https://github.com/o/r/blob/HEAD/README.md", "/view/g1-UkVBRE1FLm1k"),
         ("https://github.com/o/r/tree/HEAD/docs/a", "/view/g1-ZG9jcw/g1-YQ/"),
@@ -912,7 +927,11 @@ def _notes(tmp_path: Path) -> tuple[Presentable, str]:
 
 
 _DEMO = Presentable(
-    "repository", "https://github.com/octo/demo", "/view/", ("https://github.com/octo/demo",)
+    "folder",
+    "https://github.com/octo/demo",
+    "/view/",
+    ("https://github.com/octo/demo",),
+    is_root=True,
 )
 
 
@@ -950,9 +969,9 @@ def test_a_server_that_says_where_it_serves_runs_detached(
             0,
         )
         assert delivery.url is not None and _LOOPBACK_VIEW.fullmatch(delivery.url)
-        # `metab ROOT` with its --path, options before `--`, and without --no-open, so it
-        # opens the browser itself.
-        assert record.read_text() == f"--path docs/guide.md -- {value}\n"
+        # `metab serve TARGET` with its --path, options before `--`, and without --no-open,
+        # so it opens the browser itself.
+        assert record.read_text() == f"serve --path docs/guide.md -- {value}\n"
         assert delivery.pid is not None and delivery.log is not None
         # A session of its own, so neither this command's exit nor a hangup reaches it.
         assert os.getsid(delivery.pid) == delivery.pid
@@ -1327,11 +1346,22 @@ def test_a_real_server_serves_the_target_detached_until_killed(
     browser.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$1" >> "{opened}"\n')
     browser.chmod(0o755)
     monkeypatch.setenv("BROWSER", str(browser))
-    # `metab ROOT` searches upward from the default port, which a parallel worker's
+    # `metab serve` searches upward from the default port, which a parallel worker's
     # server can take between this server's probe and its bind; an ephemeral port
     # starts the search where no fixed-port server is.
+    port = str(_free_port())
     monkeypatch.setattr(
-        present, "server_command", (*present.SERVER_COMMAND, "--port", str(_free_port()))
+        present,
+        "_serve_arguments",
+        lambda value, path: [
+            *present.SERVER_COMMAND,
+            "serve",
+            "--port",
+            port,
+            *(("--path", path) if path else ()),
+            "--",
+            value,
+        ],
     )
     monkeypatch.setattr(present, "server_log_directory", lambda: str(tmp_path))
 
@@ -1375,9 +1405,7 @@ def test_doctor_reports_a_browser_preference_and_looks_for_no_app(
         "present_browser": True,
         "app": None,
     }
-    assert (
-        report.line == "metab --doctor: open_in browser (environment); --present looks for no app"
-    )
+    assert report.line == "metab doctor: open_in browser (environment); --present looks for no app"
     assert (report.problems, asked) == ((), [])
 
 
@@ -1402,7 +1430,7 @@ def test_doctor_reports_the_app_auto_finds(monkeypatch: pytest.MonkeyPatch, home
         },
     }
     assert report.line == (
-        f"metab --doctor: open_in auto (default); the app: {bundle} ({DEV_BUNDLE_ID})"
+        f"metab doctor: open_in auto (default); the app: {bundle} ({DEV_BUNDLE_ID})"
     )
     assert report.problems == ()
     assert (report.app_path, report.app_minimum_metab) == (str(bundle), None)
@@ -1507,5 +1535,5 @@ def test_doctor_reports_a_preference_it_cannot_read_and_still_looks(
     assert report.problems == (
         f"open_in: {OPEN_IN_ENV} is not auto, app, or browser; set it to one, or unset it",
     )
-    assert report.line.startswith("metab --doctor: open_in unreadable; the app: none")
+    assert report.line.startswith("metab doctor: open_in unreadable; the app: none")
     assert asked == list(DEFAULT_BUNDLE_IDS)

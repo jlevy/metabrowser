@@ -1,0 +1,449 @@
+// The issues list and issue detail page routes and host.
+//
+// `/issues` (with optional `?state=open|closed|all`) and `/issue/<n>` are the issues
+// address space. Loaded on demand as the `issue-route` bundle so folder pages pay zero
+// eager startup bytes.
+
+(() => {
+  const ISSUE_PREFIX = "/issue/";
+  // Keep aligned with view_routes._PULL_NUMBER and ISSUES_ROUTE.
+  const ISSUE_NUMBER_PATTERN = /^[1-9][0-9]{0,9}$/;
+  const ISSUES_PATH = "/issues";
+  const ISSUE_LISTS = Object.freeze(["open", "closed", "all"]);
+
+  /**
+   * Encode an issue detail page route: `/issue/<n>`.
+   *
+   * @param {number} number
+   * @returns {string}
+   */
+  function issueHref(number) {
+    if (!ISSUE_NUMBER_PATTERN.test(String(number))) {
+      throw new TypeError("issue route requires a positive issue number");
+    }
+    return `${ISSUE_PREFIX}${number}`;
+  }
+
+  /**
+   * Parse an issue detail page route `/issue/<n>[/]`, or null when the location is not one.
+   *
+   * @param {string} pathname
+   * @returns {Readonly<{number: number}> | null}
+   */
+  function parseIssue(pathname) {
+    if (typeof pathname !== "string" || !pathname.startsWith(ISSUE_PREFIX)) {
+      return null;
+    }
+    const segments = pathname.slice(ISSUE_PREFIX.length).split("/");
+    if (segments.length === 2 && segments[1] === "") {
+      segments.pop();
+    }
+    if (segments.length !== 1 || !ISSUE_NUMBER_PATTERN.test(segments[0])) {
+      return null;
+    }
+    return Object.freeze({ number: Number(segments[0]) });
+  }
+
+  /**
+   * Encode the issues list route: `/issues` or `/issues?state=<list>`.
+   *
+   * @param {string} [state]
+   * @returns {string}
+   */
+  function issuesHref(state = "open") {
+    if (!ISSUE_LISTS.includes(state)) {
+      throw new TypeError("issues route requires a list of issues");
+    }
+    return state === "open" ? ISSUES_PATH : `${ISSUES_PATH}?state=${state}`;
+  }
+
+  /**
+   * Parse the issues list route `/issues[?state=...]`, or null when the location is not it.
+   *
+   * @param {string} pathname
+   * @param {string} [search]
+   * @returns {Readonly<{state: string}> | null}
+   */
+  function parseIssues(pathname, search = "") {
+    if (pathname !== ISSUES_PATH) {
+      return null;
+    }
+    const state = new URLSearchParams(search).get("state");
+    return Object.freeze({ state: state !== null && ISSUE_LISTS.includes(state) ? state : "open" });
+  }
+
+  /**
+   * Decide what history landing on *pathname* should do. Pure.
+   *
+   * @param {string} pathname
+   * @param {number | "list" | null} shown
+   * @param {boolean} heldTarget
+   * @returns {Readonly<{action: "mount", number: number} | {action: "list"}> | null}
+   */
+  function issueHistoryAction(pathname, shown, heldTarget) {
+    if (heldTarget) {
+      return null;
+    }
+    if (parseIssues(pathname) !== null) {
+      return shown === "list" ? null : Object.freeze({ action: "list" });
+    }
+    const route = parseIssue(pathname);
+    if (route === null) {
+      return null;
+    }
+    return route.number === shown ? null : Object.freeze({ action: "mount", number: route.number });
+  }
+
+  /**
+   * @type {{pageFor: (number: number) => unknown, listPage?: () => {applyStateFromSidebar?: (state: string) => boolean} | null} | null}
+   */
+  let attached = null;
+  /** @type {Set<() => void>} */
+  const pageListeners = new Set();
+  function notifyPage() {
+    for (const listener of pageListeners) {
+      listener();
+    }
+  }
+
+  /**
+   * The shell's host for `/issues` and `/issue/<n>`. Pure state machine over injected
+   * claim, mount, and history callbacks.
+   *
+   * @template {{
+   *   activate?: () => void,
+   *   applyStateFromSidebar?: (state: string) => boolean,
+   *   flush?: () => void,
+   *   ready?: Promise<void>,
+   *   cancelPending?: () => void,
+   *   dispose?: () => void,
+   * }} Handle
+   * @param {{
+   *   claim: () => number,
+   *   isCurrent: (claim: number) => boolean,
+   *   mount: (claim: number, route: Readonly<{number: number}>, open: (route: {number: number, replace?: boolean}) => Promise<{status: string}>) => Promise<Handle | null | undefined>,
+   *   mountList: (claim: number) => Promise<Handle | null | undefined>,
+   *   pathname: () => string,
+   *   pushHref: (href: string) => void,
+   *   replaceHref: (href: string) => void,
+   * }} deps
+   */
+  function createIssuePageHost(deps) {
+    /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean, opening?: Promise<{status: "opened" | "cancelled"}>} | null} */
+    let active = null;
+
+    function shown() {
+      return active !== null &&
+        active.handle !== null &&
+        active.ready &&
+        deps.isCurrent(active.claim)
+        ? active
+        : null;
+    }
+
+    function dispose() {
+      const prev = active;
+      active = null;
+      notifyPage();
+      try {
+        prev?.handle?.dispose?.();
+      } catch (error) {
+        console.error("issue page dispose error:", error);
+      }
+    }
+
+    /** Stop the page immediately; only an already visible page with cancelPending may stay inert.
+     * @returns {(() => void) | null}
+     */
+    function release() {
+      const prev = active;
+      active = null;
+      notifyPage();
+      if (!prev?.handle) {
+        return null;
+      }
+      if (!prev.ready || typeof prev.handle.cancelPending !== "function") {
+        prev.handle.dispose?.();
+        return null;
+      }
+      prev.handle.cancelPending();
+      return () => prev.handle?.dispose?.();
+    }
+
+    /**
+     * Claim the pane for an issue detail page or the `/issues` list and mount it.
+     *
+     * @param {number | "list"} number
+     * @param {(claim: number) => Promise<Handle | null | undefined>} mount
+     * @returns {Promise<{status: "opened" | "cancelled"}>}
+     */
+    async function take(number, mount) {
+      active?.handle?.flush?.();
+      const claim = deps.claim();
+      // In the shell `deps.claim()` calls `release()`, retaining ready views with `cancelPending`
+      // until handoff. Standalone hosts whose `claim()` does not call `release()` still retire
+      // the previous handle cleanly here.
+      if (active !== null) {
+        const prev = active;
+        active = null;
+        prev.handle?.dispose?.();
+      }
+      /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean, opening?: Promise<{status: "opened" | "cancelled"}>}} */
+      const mine = { claim, number, handle: null, ready: false };
+      active = mine;
+      notifyPage();
+      const handle = await mount(claim);
+      if (active !== mine || !deps.isCurrent(claim)) {
+        handle?.dispose?.();
+        return { status: "cancelled" };
+      }
+      if (!handle) {
+        active = null;
+        notifyPage();
+        return { status: "opened" };
+      }
+      mine.handle = handle;
+      try {
+        if (handle.ready) {
+          await handle.ready;
+        }
+      } catch {
+        handle.dispose?.();
+        if (active === mine) {
+          active = null;
+          notifyPage();
+        }
+        return { status: "cancelled" };
+      }
+      if (active !== mine || !deps.isCurrent(claim)) {
+        handle.dispose?.();
+        return { status: "cancelled" };
+      }
+      mine.ready = true;
+      notifyPage();
+      return { status: "opened" };
+    }
+
+    /**
+     * @param {{number: number, replace?: boolean}} route
+     * @returns {Promise<{status: "opened" | "cancelled"}>}
+     */
+    async function open(route) {
+      const href = issueHref(route.number);
+      if (deps.pathname() !== href) {
+        shown()?.handle?.flush?.();
+        if (route.replace) {
+          deps.replaceHref(href);
+        } else {
+          deps.pushHref(href);
+        }
+      }
+      return show({ number: route.number });
+    }
+
+    /**
+     * @param {Readonly<{number: number}>} route
+     * @returns {Promise<{status: "opened" | "cancelled"}>}
+     */
+    async function show(route) {
+      const current = shown();
+      if (current !== null && current.number === route.number) {
+        current.handle?.activate?.();
+        return { status: "opened" };
+      }
+      if (active !== null && active.number === route.number && deps.isCurrent(active.claim)) {
+        return active.opening ?? { status: "cancelled" };
+      }
+      const opening = take(route.number, (claim) => deps.mount(claim, route, open));
+      if (active?.number === route.number) {
+        active.opening = opening;
+      }
+      return opening;
+    }
+
+    /** @returns {Promise<{status: "opened" | "cancelled"}>} */
+    async function showList() {
+      const current = shown();
+      if (current?.number === "list") {
+        current.handle?.activate?.();
+        return { status: "opened" };
+      }
+      return take("list", deps.mountList);
+    }
+
+    /**
+     * @param {string} pathname
+     * @param {boolean} heldTarget
+     */
+    function onHistory(pathname, heldTarget) {
+      const current = shown();
+      const action = issueHistoryAction(pathname, current?.number ?? null, heldTarget);
+      if (action === null) {
+        if (!heldTarget && current !== null && parseIssue(pathname)?.number === current.number) {
+          current.handle?.activate?.();
+        }
+        return null;
+      }
+      if (action.action === "list") {
+        void showList();
+      } else {
+        void show({ number: action.number });
+      }
+      return action;
+    }
+
+    const host = Object.freeze({
+      dispose,
+      release,
+      onHistory,
+      open,
+      listPage: () => {
+        const current = shown();
+        return current !== null && current.number === "list" ? current.handle : null;
+      },
+      page: () => {
+        const current = shown();
+        return current !== null && typeof current.number === "number" ? current.handle : null;
+      },
+      pageFor: (/** @type {number} */ number) => {
+        const current = shown();
+        return current !== null && current.number === number ? current.handle : null;
+      },
+      show,
+      showList,
+      shown: () => shown()?.number ?? null,
+    });
+    attached = host;
+    notifyPage();
+    return host;
+  }
+
+  /**
+   * Load and render an issue-space plugin view (`issue-list` or `issue`) into the pane.
+   *
+   * @param {{
+   *   sdk: MetabrowserPublicSdk,
+   *   isCurrent: (claim: number) => boolean,
+   *   renderHtml: (html: string, claim: number) => unknown,
+   *   renderNode: (node: HTMLElement, claim: number) => unknown,
+   *   beginNavigation: (claim: number) => boolean,
+   *   endNavigation: (claim: number) => void,
+   *   stageNode: (node: HTMLElement, claim: number) => (() => void) | null,
+   *   showLoadFailure: (claim: number, what: string) => void,
+   * }} shell
+   */
+  function createViewMount(shell) {
+    /**
+     * @param {number} claim
+     * @param {string} kind
+     * @param {Record<string, unknown>} context
+     */
+    return async (claim, kind, context) => {
+      const { sdk } = shell;
+      const page = kind === "issue";
+      const what = page ? "issue pages" : "the list of issues";
+      const failed = page ? "the issue page" : what;
+      let view = null;
+      try {
+        await sdk.ensureKindAssets(kind);
+        view = sdk.getRegisteredView(kind, kind);
+      } catch (error) {
+        console.error(`metabrowser: ${what} could not load`, error);
+        shell.showLoadFailure(claim, failed);
+        return null;
+      }
+      if (!shell.isCurrent(claim)) {
+        return null;
+      }
+      if (!view) {
+        shell.renderHtml(`<div class="preview-empty">No plugin renders ${what} here.</div>`, claim);
+        return null;
+      }
+      const host = document.createElement("div");
+      host.className = page ? `content-body ${kind}-host` : `${kind}-host`;
+      const retained = shell.beginNavigation(claim);
+      const cleanupStage = retained ? shell.stageNode(host, claim) : null;
+      if (!retained) {
+        shell.renderNode(host, claim);
+      }
+      let instance;
+      try {
+        instance =
+          /** @type {{flush?: () => void, ready?: Promise<void>, activate?: () => void, cancelPending?: () => void, dispose?: () => void}} */ (
+            (await view.render(host, { kind, ...context })) ?? {}
+          );
+      } catch (error) {
+        cleanupStage?.();
+        shell.endNavigation(claim);
+        if (shell.isCurrent(claim)) {
+          shell.showLoadFailure(claim, failed);
+        }
+        console.error(`metabrowser: ${what} could not render`, error);
+        return null;
+      }
+      let disposed = false;
+      const stop =
+        typeof instance.cancelPending === "function"
+          ? () => {
+              host.inert = true;
+              instance.cancelPending?.();
+            }
+          : undefined;
+      const dispose = () => {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        cleanupStage?.();
+        instance.dispose?.();
+        shell.endNavigation(claim);
+      };
+      if (!shell.isCurrent(claim)) {
+        dispose();
+        return null;
+      }
+      if (!retained) {
+        // Non-retained direct loads already mounted `host` before `view.render` populated its
+        // frame-0 eyebrow; sync pane shortcuts now so `U` works before `instance.ready` settles.
+        shell.endNavigation(claim);
+      }
+      const ready = Promise.resolve(instance.ready).then(
+        () => {
+          if (disposed || !shell.isCurrent(claim)) {
+            return;
+          }
+          if (retained) {
+            shell.renderNode(host, claim);
+            cleanupStage?.();
+          }
+          instance.activate?.();
+          shell.endNavigation(claim);
+        },
+        (error) => {
+          dispose();
+          if (shell.isCurrent(claim)) {
+            shell.showLoadFailure(claim, failed);
+          }
+          console.error("metabrowser: issue readiness failed", error);
+          throw error;
+        },
+      );
+      return { ...instance, ready, cancelPending: stop, dispose };
+    };
+  }
+
+  window.MetabrowserIssueRoute = Object.freeze({
+    attachedHost: () => attached,
+    onPageChange(listener) {
+      pageListeners.add(listener);
+      return () => pageListeners.delete(listener);
+    },
+    createIssuePageHost,
+    createViewMount,
+    issueHistoryAction,
+    issueHref,
+    issuesHref,
+    parseIssue,
+    parseIssues,
+  });
+})();

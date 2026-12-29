@@ -124,6 +124,8 @@ function createPage() {
   let answering = true;
   // The page's own address, which a follow names so the server says where it lands.
   let address = "/view/";
+  /** @type {ReturnType<typeof freshness.createController> | null} */
+  let boundController = null;
 
   function setStatus(status) {
     currentStatus = status;
@@ -263,6 +265,7 @@ function createPage() {
      * that ask, so a step that looks at once would see it still on its way.
      */
     async start(controller) {
+      boundController = controller;
       await controller.start();
       await settle();
     },
@@ -299,6 +302,10 @@ function createPage() {
         repaints: painted,
         paint: paintOf(model),
       };
+      const health = boundController?.health?.() ?? null;
+      if (health !== null && health.level !== "online") {
+        observed.health = { level: health.level, summary: health.summary };
+      }
       // Only a page a selection arrived for navigates; the other steps omit the key.
       if (navigated.length > 0) {
         observed.navigated = navigated.splice(0);
@@ -690,7 +697,147 @@ async function checkMountedFooter() {
     "reload offer vanished",
   );
   assert(footer.querySelector(".source-freshness-label") === null, "offer left a blank label");
+  assert(
+    footer.querySelector(".source-freshness-details-toggle") === null,
+    "a plain reload offer showed a Details toggle",
+  );
   controller.dispose();
+}
+
+async function checkMountedHealthAndWaits() {
+  const document = new FakeDocument();
+  document.visibilityState = "visible";
+  const footer = document.createElement("div");
+  footer.hidden = true;
+  document.body.append(footer);
+  let next = { ...recorded.failed };
+  const shown = { pin: next.pin, ref: next.ref };
+  const ensured = [];
+  const waits = [];
+  const providers = new Map();
+  const mb = {
+    objects: {
+      registerHealthProvider(id, fn) {
+        providers.set(id, fn);
+        return () => {
+          if (providers.get(id) === fn) {
+            providers.delete(id);
+          }
+        };
+      },
+    },
+    eventReports: {
+      page: "pg123",
+      wait(name, options) {
+        const record = { name, options, ended: null };
+        waits.push(record);
+        return {
+          startedAt: options.startedAt,
+          isLate: () => false,
+          end(outcome) {
+            record.ended = outcome;
+          },
+        };
+      },
+    },
+  };
+  const { MetabrowserSourceFreshness: browser } = loadProductionModules({
+    window: {
+      METABROWSER_SOURCE_PIN: shown,
+      METABROWSER_SETTINGS: { STATUS_REQUEST_TIMEOUT_MS: 10000 },
+      MetabrowserAssets: {
+        async ensureAsset(name) {
+          ensured.push(name);
+        },
+      },
+      metabrowser: mb,
+      location: { pathname: "/view/" },
+      setTimeout: () => 1,
+      clearTimeout() {},
+      addEventListener() {},
+    },
+    document,
+    HTMLElement: FakeElement,
+    AbortController,
+    performance: { now: () => 42 },
+    fetch: async () => ({ status: 200, headers: new Headers(), json: async () => next }),
+  });
+
+  // 1. Ambient mirror refresh failure suppresses the inline footer banner and inline Details,
+  // and surfaces degraded/offline status via registerHealthProvider("source-freshness", ...).
+  const controller = browser.mount(footer);
+  await settle();
+  assert(footer.hidden, "ambient mirror refresh failure must not paint an inline footer banner");
+  assert(
+    footer.querySelector(".source-freshness-details-toggle") === null,
+    "source-freshness must never render an inline Details toggle",
+  );
+  assert(
+    footer.querySelector(".event-log-details") === null,
+    "source-freshness must never render an inline event-log Details panel",
+  );
+  assert(
+    providers.has("source-freshness"),
+    "mount did not register source-freshness health provider",
+  );
+  const failedHealth = providers.get("source-freshness")();
+  assert(
+    failedHealth.id === "source-freshness" &&
+      failedHealth.level === "offline" &&
+      failedHealth.summary === "The origin could not be read." &&
+      failedHealth.dependsOnRemote === true,
+    `unexpected failed health snapshot: ${JSON.stringify(failedHealth)}`,
+  );
+
+  // 2. Refreshing registers eventReports.wait("source:refresh", { startedAt }) with NO inline
+  // onLate DOM injection, and reports "ok" on recovery.
+  next = { ...recorded.refresh_started.status };
+  await controller.poll();
+  await settle();
+  assert(!footer.hidden, "loud refresh should show Refreshing…");
+  assert(ensured.includes("event-reports"), "loud refresh did not ensure event-reports");
+  assert(waits.length === 1 && waits[0].name === "source:refresh", "refresh wait not registered");
+  assert(waits[0].options.startedAt === 42, "refresh wait omitted startedAt");
+  assert(waits[0].options.onLate === undefined, "refresh wait must not inject inline late DOM");
+  assert(
+    footer.querySelector(".source-freshness-details-toggle") === null,
+    "refreshing must not render an inline Details toggle",
+  );
+  next = {
+    ...recorded.refreshed,
+    pin: shown.pin,
+    ref: shown.ref,
+    latest: shown.pin,
+    follows: false,
+    stale: false,
+    probe_every_s: null,
+  };
+  await controller.poll();
+  await settle();
+  assert(waits[0].ended === "ok", `refresh wait ended as ${waits[0].ended}`);
+  assert(footer.hidden, "healthy refreshed status stayed visible");
+  assert(providers.get("source-freshness")().level === "online", "recovered health not online");
+
+  // 3. A refresh that ends in failure reports "failed" to eventReports.wait even though the
+  // ambient failure stays out of the inline footer.
+  next = { ...recorded.refresh_started.status };
+  await controller.poll();
+  await settle();
+  assert(waits.length === 2, "second refresh wait not registered");
+  next = { ...recorded.failed };
+  await controller.poll();
+  await settle();
+  assert(waits[1].ended === "failed", `failed refresh wait ended as ${waits[1].ended}`);
+  assert(footer.hidden, "ambient failed refresh must stay hidden inline");
+
+  // 4. dispose() cancels active wait and unregisters the health provider.
+  next = { ...recorded.refresh_started.status };
+  await controller.poll();
+  await settle();
+  assert(waits.length === 3, "third refresh wait not registered");
+  controller.dispose();
+  assert(waits[2].ended === "cancelled", `dispose ended wait as ${waits[2].ended}`);
+  assert(!providers.has("source-freshness"), "dispose did not unregister health provider");
 }
 
 async function runDeadlines() {
@@ -756,6 +903,7 @@ async function runDeadlines() {
 async function run() {
   await runDeadlines();
   await checkMountedFooter();
+  await checkMountedHealthAndWaits();
   const steps = [];
   // The steps of a page's own ask, printed under the `asks` argument: one transcript of
   // every step is more than the golden runner can match as one block.
@@ -764,6 +912,39 @@ async function run() {
   const folder = await runFolder();
   const checkoutBranch = await runCheckoutBranch();
   const refreshNow = await runRefreshNow();
+
+  {
+    const page = createPage();
+    const initial = {
+      ...recorded.refreshed,
+      pin: recorded.stale.pin,
+      latest: recorded.stale.pin,
+      stale: false,
+      probe_every_s: null,
+    };
+    page.setStatus(initial);
+    const controller = freshness.createController(
+      { ...page.deps, qualifiedHref: () => "/tree/branch/topic/README.md" },
+      { shown: { pin: initial.pin, ref: initial.ref } },
+    );
+    await page.start(controller);
+    page.observe("a qualified branch settles");
+    page.setStatus({
+      ...initial,
+      pin: recorded.refreshed.pin,
+      latest: recorded.refreshed.pin,
+    });
+    await controller.poll();
+    await settle();
+    const changed = page.observe("a qualified branch follows a new tip through the ordinary poll");
+    assert(changed.reloads === 1, "the qualified head did not reload its own URL");
+    assert(
+      changed.requests.every((request) => request.startsWith("GET /api/source/status")),
+      "a qualified follow tried to switch the session",
+    );
+    steps.push(changed);
+    controller.dispose();
+  }
 
   // One page through a whole refresh, which moves its branch: the server follows the
   // branch, and the page goes with it, with nothing to accept.

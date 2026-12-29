@@ -172,9 +172,9 @@ def test_golden_refresh_and_pin_switching(tmp_path: Path, monkeypatch: pytest.Mo
     blocks: list[str] = []
 
     def api(route: str, *, data: str | None = None, refuse: bool = False) -> Invocation:
-        args = [url, "--api", route] + (["--data", data] if data else [])
+        args = ["api", route, "-C", url] + (["--data", data] if data else [])
         result = refused(args) if refuse else ok(args)
-        shown = f"file://<ORIGIN> --api {route}" + (f" --data {Path(data).name}" if data else "")
+        shown = f"api {route} -C file://<ORIGIN>" + (f" --data {Path(data).name}" if data else "")
         blocks.append(result.block(shown))
         return result
 

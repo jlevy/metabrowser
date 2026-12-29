@@ -121,7 +121,7 @@ def _serve(stale: _Stale) -> subprocess.Popen[bytes]:
     env["METABROWSER_CACHE_DIR"] = str(stale.published.home)
     env["METABROWSER_LOG_LEVEL"] = "WARNING"
     return subprocess.Popen(
-        [str(_METAB), f"file://{stale.origin}", "--no-open", "--port", str(_free_port())],
+        [str(_METAB), "serve", f"file://{stale.origin}", "--no-open", "--port", str(_free_port())],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=env,

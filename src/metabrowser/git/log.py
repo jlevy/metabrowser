@@ -35,7 +35,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from metabrowser.git.process import GitLocation, as_location, run_git_at
-from metabrowser.git.wire import GitAuthor, GitCommit, GitRef, is_full_revision
+from metabrowser.git.wire import (
+    GitAuthor,
+    GitCommit,
+    GitRef,
+    contributor_id_for,
+    is_full_revision,
+)
 
 # Field separator inside one commit record. Chosen from the C0 separator
 # block, which git never emits itself in these fields.
@@ -211,7 +217,11 @@ def _parse_commit_record(record: str) -> GitCommit | None:
         id=revision,
         short_id=short_id,
         parent_ids=parent_ids,
-        author=GitAuthor(name=author_name, email=author_email),
+        author=GitAuthor(
+            name=author_name,
+            email=author_email,
+            contributor_id=contributor_id_for(author_name, author_email),
+        ),
         authored_at=parse_epoch(authored),
         committed_at=parse_epoch(committed),
         subject=subj,

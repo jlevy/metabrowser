@@ -280,10 +280,7 @@ BATCH_OBJECT_POLICY: Final[GitProcessPolicy] = GitProcessPolicy(
     attributes_from_empty_tree=True,
 )
 
-# The object format a store was made with. ``cat-file`` and ``diff`` answer under either;
-# what differs is the length of an object id, and the id of the empty tree.
-type ObjectFormat = Literal["sha1", "sha256"]
-OBJECT_FORMATS: Final[frozenset[str]] = frozenset({"sha1", "sha256"})
+from metabrowser.git.wire import OBJECT_FORMATS, ObjectFormat
 
 # How much of a store's ``config`` is read for its object format. Git writes a store's in a
 # few lines, and ``extensions.objectFormat`` is in the store's own file, never an include.
@@ -1472,13 +1469,115 @@ async def run_git(
             raise
 
 
+# Git config keys whose values carry credentials or custom auth headers (such as
+# ``http.extraheader`` or ``http.<url>.extraheader``), redacted completely when passed
+# via post-subcommand ``-c``/``--config`` or ``git config``.
+_SENSITIVE_GIT_CONFIG_KEY: Final = re.compile(
+    r"(?i)(?:^|\.)extraheader$|(?:authorization|token|password|passwd|secret|api[-_]?key|credential|private[-_]?key|session|cookie)(?!file\b)"
+)
+# Options of ``git config`` that consume the following word as their own value rather than
+# a config key (so e.g. ``git config -f /tmp/cfg http.extraheader <val>`` still finds the
+# key).
+_GIT_CONFIG_VALUED_OPTIONS: Final = frozenset(
+    {"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"}
+)
+# Git 2.46+ subcommands of ``git config`` that appear before the config key.
+_GIT_CONFIG_SUBCOMMANDS: Final = frozenset(
+    {"set", "get", "list", "unset", "rename-section", "remove-section", "edit"}
+)
+
+
+def _redact_git_config_setting(raw: str) -> str:
+    """Redact a ``key=value`` Git configuration setting when its key is sensitive."""
+
+    key, eq, value = raw.partition("=")
+    if eq and _SENSITIVE_GIT_CONFIG_KEY.search(key.strip()):
+        return f"{key}=[redacted]"
+    if eq:
+        return f"{key}={event_log.redact_secrets(value)}"
+    return event_log.redact_secrets(raw)
+
+
+def _drop_global_config_flags(args: Sequence[str]) -> list[str]:
+    """Strip pre-command ``-c`` and ``--config-env`` pairs when no subcommand is present."""
+
+    kept: list[str] = []
+    rest = iter(args)
+    for arg in rest:
+        if arg in {"-c", "--config-env"}:
+            next(rest, None)
+            continue
+        if arg.startswith("--config-env=") or (arg.startswith("-c") and len(arg) > 2):
+            continue
+        kept.append(arg)
+    return kept
+
+
 def _loggable(args: Sequence[str], policy: GitProcessPolicy | None) -> dict[str, object]:
-    """A Git command line as the event log records it: from the command on, redacted."""
+    """A Git command line as the event log records it: from the command on, secret-redacted.
+
+    Pre-subcommand ``-c`` / ``--config-env`` flags are dropped (including when no subcommand
+    appears, e.g. ``git -c ... --version``). Post-subcommand ``-c``/``--config`` settings
+    and ``git config`` key/value pairs (including ``--file``/``-f``, ``--type``, and Git
+    2.46+ ``git config set``) redact sensitive keys such as ``http.extraheader`` in full
+    before general secret redaction.
+    """
 
     index = _command_index(args)
-    words = [event_log.redact(arg, limit=200) for arg in args[(index or 0) :]]
-    if len(words) > event_log.MAX_LOGGED_ARGS:
-        words = [*words[: event_log.MAX_LOGGED_ARGS], "…"]
+    raw_words: Sequence[str] = (
+        args[index:] if index is not None else _drop_global_config_flags(args)
+    )
+    subcommand = raw_words[0] if index is not None and raw_words else ""
+
+    words: list[str] = []
+    rest = iter(raw_words)
+    after_dashdash = False
+    seen_config_subcmd = False
+    seen_config_key = False
+    redact_next_config_value = False
+    for idx, arg in enumerate(rest):
+        if not after_dashdash and arg == "--":
+            after_dashdash = True
+            words.append(arg)
+            continue
+        if not after_dashdash and arg in {"-c", "--config", "--config-env"}:
+            words.append(arg)
+            value = next(rest, None)
+            if value is not None:
+                words.append(_redact_git_config_setting(value))
+            continue
+        if not after_dashdash and arg.startswith(("--config=", "--config-env=")):
+            opt, _, value = arg.partition("=")
+            words.append(f"{opt}={_redact_git_config_setting(value)}")
+            continue
+        if not after_dashdash and arg.startswith("-c") and len(arg) > 2 and "=" in arg[2:]:
+            words.append(f"-c{_redact_git_config_setting(arg[2:])}")
+            continue
+        if subcommand == "config" and idx > 0:
+            if not after_dashdash and arg in _GIT_CONFIG_VALUED_OPTIONS:
+                words.append(arg)
+                opt_val = next(rest, None)
+                if opt_val is not None:
+                    words.append(event_log.redact_secrets(opt_val))
+                continue
+            if not after_dashdash and arg.startswith("-"):
+                words.append(event_log.redact_secrets(arg))
+                continue
+            if redact_next_config_value:
+                words.append("[redacted]")
+                redact_next_config_value = False
+                continue
+            if not seen_config_key and not seen_config_subcmd and arg in _GIT_CONFIG_SUBCOMMANDS:
+                seen_config_subcmd = True
+                words.append(event_log.redact_secrets(arg))
+                continue
+            seen_config_key = True
+            words.append(event_log.redact_secrets(arg))
+            if _SENSITIVE_GIT_CONFIG_KEY.search(arg.strip()):
+                redact_next_config_value = True
+            continue
+        words.append(event_log.redact_secrets(arg))
+
     attrs: dict[str, object] = {"args": words}
     if policy is not None:
         attrs["timeout_s"] = policy.timeout_s

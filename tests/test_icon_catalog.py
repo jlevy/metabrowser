@@ -39,10 +39,11 @@ import re
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NamedTuple, get_args
+from typing import Any, NamedTuple, get_args
 from urllib.parse import unquote
 
-from metabrowser import kpress_adapter, shell_glyphs
+from devtools import render_icon_catalog
+from metabrowser import kpress_adapter, shell_glyphs, source_kind_marks
 from metabrowser.builtin_plugins.github.pull_status import BUCKETS
 from metabrowser.root_identity import KIND_LABELS, IdentityKind
 
@@ -832,3 +833,218 @@ def test_the_apps_root_marks_are_the_same_glyphs_and_words_as_the_page() -> None
     assert {
         ROOT_MARK_KINDS[case]: label for case, label in labels.items() if case in ROOT_MARK_KINDS
     } == (dict(KIND_LABELS))
+
+
+# ── SoftSchema icon catalog ──────────────────────────────────────────
+
+
+def _expand_js_stroke_consts(text: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for var_name in ("S", "SA", "STROKE"):
+        match = re.search(rf"(?:var|const) {var_name} =\s*((?:[^\n;]+|\n)+?);", text)
+        if match is None:
+            continue
+        rhs = match.group(1)
+        if "`" in rhs:
+            expanded = re.search(r"`([^`]*)`", rhs)
+            if expanded is not None:
+                value = expanded.group(1)
+                for key, val in found.items():
+                    value = value.replace(f"${{{key}}}", val)
+                found[var_name] = value
+                continue
+        found[var_name] = "".join(a or b for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", rhs))
+    return found
+
+
+def _svg_markup_for_entry(entry: dict[str, Any]) -> str | None:
+    """Resolve the full ``<svg ...>...</svg>`` markup for a catalog *entry*, if SVG-backed."""
+
+    source = entry["source"]
+    icon_id = entry["id"]
+    defined_in = entry["defined_in"][0]
+    if source in DRAWN:
+        path = _resolve(defined_in)
+        text = path.read_text(encoding="utf-8")
+        consts = _expand_js_stroke_consts(text)
+        def_match = re.search(
+            rf"(?:^\s*|\b){re.escape(icon_id)}\s*[:=]\s*(?://[^\n]*\n\s*)?[\"'`]<svg\b",
+            text,
+            re.M,
+        )
+        if def_match is None:
+            return None
+        opened = text.index("<svg", def_match.start())
+        closed = text.index("</svg>", opened) + len("</svg>")
+        raw = text[opened:closed]
+        for key, val in consts.items():
+            raw = raw.replace(f"${{{key}}}", val)
+        if source == "Registry" and "SA" in raw and "viewBox=" not in raw:
+            raw = f"<svg {consts.get('SA', '')}>{raw[raw.index('>') + 1 :]}"
+        return re.sub(r"""['"]\s*\+\s*['"]""", "", raw)
+    if source == "CSS mask":
+        css = _BLOCK_COMMENT.sub("", _resolve(defined_in).read_text(encoding="utf-8"))
+        for match in _SVG_DATA_URI.finditer(css):
+            opened = css.rindex("{", 0, match.start())
+            selectors = css[css.rindex("}", 0, opened) + 1 : opened]
+            first = selectors.split(",")[0].strip()
+            if first == icon_id:
+                data = match[3]
+                if ";base64" in match[2]:
+                    return base64.b64decode(unquote(data)).decode("utf-8")
+                return unquote(data)
+        return None
+    if source == "Shell":
+        if defined_in == "shell_glyphs.py":
+            return str(getattr(shell_glyphs, icon_id))
+        if defined_in == "static/source-kind-glyphs.json":
+            glyphs = _kind_glyphs()
+            for kind, glyph in glyphs.items():
+                if glyph["id"] == icon_id:
+                    return source_kind_marks.source_kind_svg(kind)  # type: ignore[arg-type]
+    return None
+
+
+def test_icon_catalog_validates_against_softschema() -> None:
+    """``icon-catalog.yaml`` validates against its digest-pinned SoftSchema contract."""
+
+    catalog = render_icon_catalog.validate_catalog()
+    icons = catalog["icon_catalog"]["icons"]
+    assert icons, "catalog defines at least one icon"
+    assert catalog["softschema"]["contract"] == render_icon_catalog.CONTRACT_ID
+
+
+def test_icon_catalog_doc_tables_match_generated_output() -> None:
+    """``docs/design-system-icons.md`` marked tables match the YAML catalog with zero drift."""
+
+    catalog = render_icon_catalog.validate_catalog()
+    icons = catalog["icon_catalog"]["icons"]
+    original = CATALOG.read_text(encoding="utf-8")
+    assert render_icon_catalog.render_document(original, icons) == original
+
+
+def test_icon_catalog_svg_metadata_matches_source() -> None:
+    """Every SVG-backed entry records the exact ``view_box``, ``render_mode``, and ``stroke_width``."""
+
+    icons = render_icon_catalog.validate_catalog()["icon_catalog"]["icons"]
+    for entry in icons:
+        if entry["source"] not in {*DRAWN, "CSS mask", "Shell"}:
+            continue
+        svg = _svg_markup_for_entry(entry)
+        assert svg is not None, f"missing SVG source for {entry['id']} in {entry['defined_in']}"
+        assert entry.get("view_box") == render_icon_catalog.svg_view_box(svg), entry["id"]
+        if "<text" in svg:
+            assert entry["render_mode"] == "text", entry["id"]
+            assert entry.get("stroke_width") is None, entry["id"]
+        elif 'fill="none"' in svg or "fill='none'" in svg:
+            assert entry["render_mode"] == "stroke", entry["id"]
+            assert entry.get("stroke_width") == render_icon_catalog.svg_stroke_width(svg), entry[
+                "id"
+            ]
+        else:
+            assert entry["render_mode"] == "fill", entry["id"]
+            assert entry.get("stroke_width") is None, entry["id"]
+
+
+def test_icon_catalog_loading_tiers_match_sources() -> None:
+    """Each entry's ``loading_tier`` matches the asset tier of its source."""
+
+    expected_by_source = {
+        "Registry": {"eager"},
+        "Shell": {"eager"},
+        "CSS mask": {"eager"},
+        "Plugin": {"on-demand", "prefetched"},
+        "View bundle": {"on-demand"},
+        "SF Symbol": {"native"},
+        "App glyph": {"native"},
+        "App mark": {"native"},
+    }
+    icons = render_icon_catalog.validate_catalog()["icon_catalog"]["icons"]
+    for entry in icons:
+        allowed = expected_by_source.get(entry["source"])
+        if allowed is not None:
+            assert entry["loading_tier"] in allowed, (
+                f"{entry['id']} ({entry['source']}) has loading_tier {entry['loading_tier']!r}"
+            )
+
+
+# Intentional compact directional/disclosure glyphs whose Lucide paths occupy less than 60%
+# of their 24x24 grid while remaining centered.
+_COMPACT_DIRECTIONAL_IDS = frozenset(
+    {
+        "arrowLeft",
+        "arrowRight",
+        "arrowUpRight",
+        "toggle",
+        ".section-disclosure-trigger::after",
+        "REMOVE_GLYPH",
+        "ACTIVITY_REMOVE_GLYPH",
+        "LIST_CLEAR_GLYPH",
+    }
+)
+
+
+def _nominal_icon_px(entry: dict[str, Any]) -> float:
+    size = entry["size"]
+    if "--menu-seg-icon-size" in size:
+        return 16.0
+    if "--chip-check-size" in size:
+        return 10.0
+    if (
+        "--toggle-chevron-size" in size
+        or "--section-disclosure-chevron-size" in size
+        or "chevrons-up-down" in size
+    ):
+        return 12.0
+    return 14.0
+
+
+def test_drawn_svg_stroke_weights_stay_within_optical_band() -> None:
+    """Stroked SVGs declare round caps/joins and keep effective stroke weight in [1.0, 1.4] px."""
+
+    icons = render_icon_catalog.validate_catalog()["icon_catalog"]["icons"]
+    for entry in icons:
+        if entry["source"] not in {*DRAWN, "CSS mask", "Shell"} or entry["render_mode"] != "stroke":
+            continue
+        svg = _svg_markup_for_entry(entry)
+        assert svg is not None, entry["id"]
+        assert 'stroke-linecap="round"' in svg or "stroke-linecap='round'" in svg, entry["id"]
+        assert 'stroke-linejoin="round"' in svg or "stroke-linejoin='round'" in svg, entry["id"]
+        view_box = [float(part) for part in entry["view_box"].split()]
+        stroke_width = entry["stroke_width"]
+        assert stroke_width is not None, entry["id"]
+        assert stroke_width == render_icon_catalog.svg_stroke_width(svg), entry["id"]
+        effective_px = stroke_width * _nominal_icon_px(entry) / view_box[3]
+        assert 1.0 <= effective_px <= 1.4, (
+            f"{entry['id']} effective stroke {effective_px:.2f}px is outside [1.0, 1.4]px"
+        )
+
+
+def test_drawn_svg_ink_bounds_match_catalog_and_stay_centered() -> None:
+    """Catalog ``ink_bounds`` match computed SVG geometry, stay centered, and fill cleanly."""
+
+    icons = render_icon_catalog.validate_catalog()["icon_catalog"]["icons"]
+    for entry in icons:
+        if entry["source"] not in {*DRAWN, "CSS mask", "Shell"}:
+            continue
+        svg = _svg_markup_for_entry(entry)
+        assert svg is not None, entry["id"]
+        computed = render_icon_catalog.svg_ink_bounds(svg)
+        assert computed is not None, entry["id"]
+        recorded = entry.get("ink_bounds")
+        assert recorded is not None, f"{entry['id']} is missing ink_bounds"
+        for axis in ("x", "y", "width", "height"):
+            assert abs(recorded[axis] - computed[axis]) <= 0.5, (
+                f"{entry['id']} ink_bounds.{axis} recorded={recorded[axis]} computed={computed[axis]}"
+            )
+        view_box = [float(part) for part in entry["view_box"].split()]
+        vb_center_y = view_box[1] + view_box[3] / 2
+        ink_center_y = computed["y"] + computed["height"] / 2
+        assert abs(ink_center_y - vb_center_y) <= 0.15, (
+            f"{entry['id']} vertical center {ink_center_y} drifts from viewBox center {vb_center_y}"
+        )
+        max_ratio = max(computed["width"], computed["height"]) / max(view_box[2], view_box[3])
+        floor = 0.40 if entry["id"] in _COMPACT_DIRECTIONAL_IDS else 0.60
+        assert floor <= max_ratio <= 0.92, (
+            f"{entry['id']} ink coverage ratio {max_ratio:.2f} outside [{floor:.2f}, 0.92]"
+        )

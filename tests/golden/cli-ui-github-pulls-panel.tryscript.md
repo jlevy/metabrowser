@@ -61,7 +61,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
-          "canRefresh": false
+          "summary": "",
+          "outcome": null,
+          "canRefresh": false,
+          "help": null,
+          "failureAt": null
         },
         "live": "Fetching pull requests…"
       }
@@ -81,7 +85,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
-          "canRefresh": false
+          "summary": "",
+          "outcome": null,
+          "canRefresh": false,
+          "help": null,
+          "failureAt": null
         },
         "live": "Fetching pull requests…"
       }
@@ -100,7 +108,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
-          "canRefresh": false
+          "summary": "",
+          "outcome": null,
+          "canRefresh": false,
+          "help": null,
+          "failureAt": null
         },
         "live": "Fetching pull requests…"
       }
@@ -123,7 +135,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
-          "canRefresh": true
+          "summary": "",
+          "outcome": null,
+          "canRefresh": true,
+          "help": null,
+          "failureAt": null
         },
         "live": "Pull requests of octo/demo: 102 pull requests",
         "rowsHeld": 100,
@@ -140,7 +156,7 @@ $ node tests/dom/github-pulls-panel-session.js
         "duration_ms": 300,
         "provider": "github_cli",
         "request_count": 3,
-        "response_body_bytes": 45891
+        "response_body_bytes": 62740
       }
     },
     {
@@ -158,7 +174,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
-          "canRefresh": true
+          "summary": "",
+          "outcome": null,
+          "canRefresh": true,
+          "help": null,
+          "failureAt": null
         },
         "live": "Pull requests of octo/demo: 102 pull requests",
         "rowsHeld": 102,
@@ -206,7 +226,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
-          "canRefresh": true
+          "summary": "",
+          "outcome": null,
+          "canRefresh": true,
+          "help": null,
+          "failureAt": null
         },
         "live": "Pull requests of octo/demo: 100 pull requests",
         "rowsHeld": 100,
@@ -240,7 +264,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
-          "canRefresh": false
+          "summary": "",
+          "outcome": null,
+          "canRefresh": false,
+          "help": null,
+          "failureAt": null
         },
         "live": "Fetching pull requests…"
       }
@@ -281,7 +309,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
+          "help": null,
+          "failureAt": null,
           "refreshing": true
         },
         "live": "Pull requests of octo/demo: 1,000 pull requests",
@@ -310,7 +342,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
+          "help": null,
+          "failureAt": null,
           "refreshing": true
         },
         "live": "Pull requests of octo/demo: 6,000 pull requests",
@@ -339,7 +375,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
+          "help": null,
+          "failureAt": null,
           "refreshing": true
         },
         "progress": {
@@ -374,7 +414,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
+          "help": null,
+          "failureAt": null,
           "refreshing": true
         },
         "live": "Pull requests of octo/demo: 6,000 pull requests",
@@ -412,7 +456,11 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
+          "help": null,
+          "failureAt": null,
           "refreshing": true
         },
         "live": "Pull requests of octo/demo: 6,001 pull requests",
@@ -442,18 +490,26 @@ $ node tests/dom/github-pulls-panel-session.js
         "listName": "Pull requests of octo/demo: 102 pull requests",
         "summary": "102 pull requests · 100 open",
         "connection": {
-          "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
           "state": "paused",
-          "canRefresh": true
+          "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
+          "summary": "Could not save the GitHub update.",
+          "outcome": "cache_unwritable",
+          "canRefresh": true,
+          "help": null,
+          "action": "retry",
+          "failureAt": "2026-09-17T12:01:01Z"
         },
         "operation": {
           "state": "degraded",
           "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
           "busy": false,
+          "retrying": false,
           "action": {
+            "kind": "activate",
             "label": "Retry",
             "disabled": false
-          }
+          },
+          "details": null
         },
         "live": "Could not save the GitHub update. Showing the pull requests last loaded.",
         "rowsHeld": 100,
@@ -477,18 +533,26 @@ $ node tests/dom/github-pulls-panel-session.js
         "listName": "Pull requests of octo/demo: 102 pull requests",
         "summary": "102 pull requests · 100 open",
         "connection": {
-          "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
           "state": "paused",
-          "canRefresh": true
+          "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
+          "summary": "Could not save the GitHub update.",
+          "outcome": "cache_unwritable",
+          "canRefresh": true,
+          "help": null,
+          "action": "retry",
+          "failureAt": "2026-09-17T12:01:01Z"
         },
         "operation": {
           "state": "degraded",
           "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
           "busy": false,
+          "retrying": false,
           "action": {
+            "kind": "activate",
             "label": "Retry",
             "disabled": false
-          }
+          },
+          "details": null
         },
         "live": "Could not save the GitHub update. Showing the pull requests last loaded.",
         "rowsHeld": 102,
@@ -694,205 +758,17 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "refused unknown_cache": []
   },
   "failures": {
-    "newer_cache": {
-      "status": "absent",
-      "connection": {
-        "text": "Could not refresh the list.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "failed",
-        "text": "Could not refresh the list.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "unknown_cache": {
-      "status": "absent",
-      "connection": {
-        "text": "Could not refresh the list.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "failed",
-        "text": "Could not refresh the list.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "not_logged_in": {
-      "status": "current",
-      "connection": {
-        "text": "Run gh auth login --hostname github.com to sign in to GitHub. Showing the pull requests last loaded.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "Run gh auth login --hostname github.com to sign in to GitHub. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "gh_too_old": {
-      "status": "current",
-      "connection": {
-        "text": "GitHub CLI needs an update. Showing the pull requests last loaded.",
-        "help": "update",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "GitHub CLI needs an update. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Update GitHub CLI",
-          "href": "https://cli.github.com/",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "not_found_or_private": {
-      "status": "current",
-      "connection": {
-        "text": "GitHub could not find this repository or grant access to it. Showing the pull requests last loaded.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "GitHub could not find this repository or grant access to it. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "network_error": {
-      "status": "current",
-      "connection": {
-        "text": "Could not reach GitHub. Showing the pull requests last loaded.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "Could not reach GitHub. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "gh_failed": {
-      "status": "current",
-      "connection": {
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "account_changed": {
-      "status": "stale",
-      "connection": {
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "gh_missing": {
-      "status": "current",
-      "connection": {
-        "text": "GitHub CLI is not installed. Showing the pull requests last loaded.",
-        "help": "install",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "GitHub CLI is not installed. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Install GitHub CLI",
-          "href": "https://cli.github.com/",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "cache_unwritable": {
-      "status": "current",
-      "connection": {
-        "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
-        "state": "paused",
-        "canRefresh": true
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": {
-          "label": "Retry",
-          "disabled": false
-        }
-      },
-      "advisory": null
-    },
-    "rate_limited": {
-      "status": "current",
-      "connection": {
-        "text": "GitHub rate limit reached. Next attempt after 2026-09-18T00:00:00.000Z. Showing the pull requests last loaded.",
-        "state": "paused",
-        "canRefresh": false
-      },
-      "operation": {
-        "state": "degraded",
-        "text": "GitHub rate limit reached. Next attempt after 2026-09-18T00:00:00.000Z. Showing the pull requests last loaded.",
-        "busy": false,
-        "action": null
-      },
-      "advisory": null
-    }
+    "newer_cache": "absent | failed | activate:Reset saved data | Saved GitHub data was written by a newer version of Metabrowser.",
+    "unknown_cache": "absent | failed | activate:Reset saved data | Saved GitHub data could not be verified for this version of Metabrowser.",
+    "not_logged_in": "current | degraded | activate:Retry | Run gh auth login --hostname github.com to sign in to GitHub. Showing the pull requests last loaded.",
+    "gh_too_old": "current | degraded | link:Update GitHub CLI | GitHub CLI needs an update. Showing the pull requests last loaded.",
+    "not_found_or_private": "current | degraded | activate:Retry | GitHub could not find this repository or grant access to it. Showing the pull requests last loaded.",
+    "network_error": "current | health:offline | Could not reach GitHub.",
+    "gh_failed": "current | degraded | activate:Retry | GitHub CLI could not complete the request. Showing the pull requests last loaded.",
+    "account_changed": "stale | degraded | activate:Retry | Your GitHub CLI account changed; retry to load it again. Showing the pull requests last loaded.",
+    "gh_missing": "current | degraded | link:Install GitHub CLI | GitHub CLI is not installed. Showing the pull requests last loaded.",
+    "cache_unwritable": "current | degraded | activate:Retry | Could not save the GitHub update. Showing the pull requests last loaded.",
+    "rate_limited": "current | health:degraded | GitHub rate limit reached. Next attempt after 9/18/26, 12:00 AM."
   },
   "hostile": {
     "number": 7,
@@ -1219,7 +1095,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a row with a current record is probed at once, and an unchanged probe fetches nothing",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         0,
@@ -1240,7 +1116,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a click on a row whose record is stale refreshes it at once",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         0,
@@ -1261,7 +1137,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a key stopping on a stale row refreshes it after the wait",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         500,
@@ -1299,7 +1175,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       },
       "once let go": {
         "asked": [
-          "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+          "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
         ],
         "message": null,
         "revalidating": false
@@ -1317,7 +1193,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
   },
   "operationalVisibility": {
     "hiddenWhileAway": true,
-    "returned": "Could not reach GitHub. Showing the pull requests last loaded.",
+    "returned": "GitHub CLI could not complete the request. Showing the pull requests last loaded.",
     "unchangedRead": 304,
     "disposed": true
   },
@@ -1328,7 +1204,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "pulls"
     ],
     "the list's part while the list loads": "asks nothing",
-    "landing": "Select a pull request.",
+    "landing": "shared github-pulls-page",
     "filter tallies": [
       "Open 100",
       "Closed 2",
@@ -1398,7 +1274,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "an age, before": "2h",
     "an age, two hours on": "4h",
     "rows built to tell it": 0,
-    "a passive retry over cached rows breathes the announced outage, with no spinner": "Could not reach GitHub. Showing the pull requests last loaded.",
+    "a passive retry over cached rows breathes the announced outage, with no spinner": "GitHub CLI could not complete the request. Showing the pull requests last loaded.",
     "operational recovery": {
       "heldRows": 102,
       "browserFailure": {
@@ -1762,11 +1638,14 @@ A visible demand aborts the background batch on its way, as disposal, a pause, o
 hidden page does before releasing its token, and each lane waits out a 6.5 s answer.
 A held batch whose rate limit has already reset backs off as any other hold does, and
 waits once for a reset still ahead.
+The rows in view are sampled after each paint, as the view samples them, so on a cold
+list with the walk held they are asked for as soon as the list is painted and wait for
+nothing the walk does.
 These virtual-clock values describe scheduler behavior, not browser paint latency.
 
 ```console
 $ node tests/dom/github-pr-prefetch-behavior.js
-{"catalogRows":24,"settledOwnershipReleases":3,"prefixOwnership":{"retained":3,"revoked":4},"latePassReceipts":["ready","partial","failed","busy","not_owner","invalid"],"hiddenBatches":[8,8,8],"busyAttemptsMs":[0,1000,3000,7000],"allVisibleReadyMs":12000,"recoveredAfterLongBusyMs":91000,"cachedAfterColdStart":24,"recoveredRaceAndRevision":[24,25],"recoveredTransientAndPartial":[24,24],"cachedPastPartialCohort":24,"cachedAfterReconnect":24,"completedBeforeDisconnect":8,"backgroundRequestsAfterCompletion":18,"passedOver":{"cached":16,"atMs":7000,"attempts":["open@3000","open@4000","all@9000","all@10000","all@41000"]},"preemption":{"visibleSentAfterMs":0,"backgroundAbortedAfterMs":0},"slowCoveredMs":51500,"giveUpMs":{"visible":10000,"background":30000},"tornDown":[{"exit":"dispose","abortedAfterMs":0,"released":1},{"exit":"pause","abortedAfterMs":0,"released":1},{"exit":"hide","abortedAfterMs":0,"released":1}],"staggeredFailures":[2,11,10],"heldBackoff":{"none":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"lapsedRateLimit":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"staleNetworkError":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"rateLimitAhead":{"asks":6,"gapsMs":[59000,2000,4000,8000,16000]}}}
+{"catalogRows":24,"settledOwnershipReleases":3,"prefixOwnership":{"retained":3,"revoked":4},"latePassReceipts":["ready","partial","failed","busy","not_owner","invalid"],"hiddenBatches":[8,8,8],"busyAttemptsMs":[0,1000,3000,7000],"allVisibleReadyMs":10120,"recoveredAfterLongBusyMs":91000,"cachedAfterColdStart":24,"recoveredRaceAndRevision":[24,25],"recoveredTransientAndPartial":[24,24],"cachedPastPartialCohort":24,"cachedAfterReconnect":24,"completedBeforeDisconnect":8,"backgroundRequestsAfterCompletion":18,"passedOver":{"cached":16,"atMs":7000,"attempts":["open@3000","open@4000","all@9000","all@10000","all@41000"]},"preemption":{"visibleSentAfterMs":0,"backgroundAbortedAfterMs":0},"slowCoveredMs":49060,"giveUpMs":{"visible":10000,"background":30000},"tornDown":[{"exit":"dispose","abortedAfterMs":0,"released":1},{"exit":"pause","abortedAfterMs":0,"released":1},{"exit":"hide","abortedAfterMs":0,"released":1}],"staggeredFailures":[2,11,10],"heldBackoff":{"none":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"lapsedRateLimit":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"staleNetworkError":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"rateLimitAhead":{"asks":6,"gapsMs":[59000,2000,4000,8000,16000]}},"laneHolds":{"listedAtMs":40000,"viewBatchesAskedAfterMs":[60,1120,2180]}}
 ? 0
 ```
 

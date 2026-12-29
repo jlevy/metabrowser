@@ -116,13 +116,13 @@ class Session:
         """The envelope a cache route answered with, read from a local root."""
 
         return self.run(
-            f"metab <ROOT> --api {route}", [str(self.root), "--api", route], exit_code=exit_code
+            f"metab api {route} -C <ROOT>",
+            ["api", route, "-C", str(self.root)],
+            exit_code=exit_code,
         ).stdout
 
     def no_serve(self, letter: str, url: str, *, exit_code: int = 0) -> Invocation:
-        return self.run(
-            f"metab <ORIGIN-{letter}> --no-serve", [url, "--no-serve"], exit_code=exit_code
-        )
+        return self.run(f"metab fetch <ORIGIN-{letter}>", ["fetch", url], exit_code=exit_code)
 
     def render(self) -> str:
         text = self.labels.apply("".join(self.blocks))

@@ -1,0 +1,158 @@
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 100 cached PRs
+--- stderr ---
+cloning https://github.com/octo/demo into <HOME>
+cloned https://github.com/octo/demo in 0.0 s
+--- body ---
+{}
+--- gh ---
+gh auth status
+gh api repos/octo/demo --jq .size
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=all cursor=start
+gh api graphql catalog state=all cursor=all-100
+## The list above now stands where a release before provider stores keeps it, with a catalog newer than this build reads. This build has a store of its own and cannot carry that catalog into it, so the repository reads as one first visited.
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=0
+status: 200
+{
+  "state": "absent",
+  "reason": "not_cached",
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": null,
+  "checked_at": null,
+  "reader": null,
+  "fresh_for_s": 60.0,
+  "probe_every_s": null,
+  "refreshing": false,
+  "last_refresh": null,
+  "total": null,
+  "repository_total": null,
+  "filter_totals": null,
+  "count_at": null,
+  "catalog_fetched": 0,
+  "generation": null,
+  "fetched": 0,
+  "complete": false,
+  "truncated": false,
+  "limit": 0,
+  "next_after": null,
+  "matched": 0,
+  "rows": []
+}
+--- stderr ---
+--- gh ---
+## Its list is fetched into this build's store, and nothing is refused.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 100 cached PRs
+--- stderr ---
+--- body ---
+{"retry": true}
+--- gh ---
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=all cursor=start
+gh api graphql catalog state=all cursor=all-100
+## Clearing the repository's GitHub cache clears this build's store.
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
+exit: 0
+--- stdout ---
+api: /api/plugin/github/cache-clear
+status: 200
+{
+  "cleared": 1,
+  "source": "https://github.com/octo/demo"
+}
+--- stderr ---
+--- body ---
+{}
+--- gh ---
+## The entries of the other store that all of the above wrote, replaced, created, or removed:
+(none)
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 100 cached PRs
+--- stderr ---
+--- body ---
+{}
+--- gh ---
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=all cursor=start
+gh api graphql catalog state=all cursor=all-100
+## The list above now stands where a build with another provider format keeps it, with a catalog newer than this build reads. This build has a store of its own and cannot carry that catalog into it, so the repository reads as one first visited.
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=0
+status: 200
+{
+  "state": "absent",
+  "reason": "not_cached",
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": null,
+  "checked_at": null,
+  "reader": null,
+  "fresh_for_s": 60.0,
+  "probe_every_s": null,
+  "refreshing": false,
+  "last_refresh": null,
+  "total": null,
+  "repository_total": null,
+  "filter_totals": null,
+  "count_at": null,
+  "catalog_fetched": 0,
+  "generation": null,
+  "fetched": 0,
+  "complete": false,
+  "truncated": false,
+  "limit": 0,
+  "next_after": null,
+  "matched": 0,
+  "rows": []
+}
+--- stderr ---
+--- gh ---
+## Its list is fetched into this build's store, and nothing is refused.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 100 cached PRs
+--- stderr ---
+--- body ---
+{"retry": true}
+--- gh ---
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=all cursor=start
+gh api graphql catalog state=all cursor=all-100
+## Clearing the repository's GitHub cache clears this build's store.
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
+exit: 0
+--- stdout ---
+api: /api/plugin/github/cache-clear
+status: 200
+{
+  "cleared": 1,
+  "source": "https://github.com/octo/demo"
+}
+--- stderr ---
+--- body ---
+{}
+--- gh ---
+## The entries of the other store that all of the above wrote, replaced, created, or removed:
+(none)

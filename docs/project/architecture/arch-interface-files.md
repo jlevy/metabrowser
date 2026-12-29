@@ -1,6 +1,7 @@
 # Files and Folder Views Interface
 
-**Status:** Implemented grouping, Overview composition, Treemap, and rollup loading.
+**Status:** Implemented grouping, Overview composition, Contributors tab, Treemap, and
+rollup loading.
 
 The [Inventory Provider Contract](arch-inventory-provider.md) defines the inventory
 queries and consistency rules the Files tab, Overview, and Treemap use.
@@ -317,9 +318,9 @@ own tooltip. Every marked cell lifts, and none grows
 ([Hover Styles the Thing Under the Pointer](../../design-system.md#hover-styles-the-thing-under-the-pointer)).
 Only the file or remainder under the pointer also shimmers, on the hover anchor, which
 lies under the labels, so its sheen does too.
-A family’s cells take the lift alone while the bars and the entry’s dot shimmer: a
-family can hold every cell the map draws, and a shimmer per cell is an animation each.
-The cost is measured beside the rule in the folder plugin’s stylesheet.
+A family’s cells take the lift alone while the bars and the entry’s square swatch
+shimmer: a family can hold every cell the map draws, and a shimmer per cell is an
+animation each. The cost is measured beside the rule in the folder plugin’s stylesheet.
 A nesting folder lifts without the shimmer, which would cover its children.
 A layout replaces the cells: it lets go of a cell’s hover, which the browser enters
 again on the new cell, and draws an entry’s hover again on the new cells.
@@ -402,10 +403,30 @@ Overview is one vertically ordered composition surface, not a fixed page templat
 Its panel registry lets a capability contribute a region without knowing which other
 regions are installed:
 
-- **File Overview** is the required panel for every folder and starts expanded.
-  It carries the rollup controls, the totals, and the detailed type distribution as one
-  section.
-- **README** is a content panel only when a direct-child README exists.
+- **Pulse Overview** (`repo.pulse`, `order: -10`, `data-section="pulse-overview"`) is a
+  summary panel on Git repository roots (local and GitHub) that starts expanded above
+  **Recent Activity**, **File Overview**, and **README**, carrying a right-aligned
+  **Full pulse** heading action (`/view/#pulse`) and independent persisted collapsed
+  state (`folder.overview.collapsed`). It projects `Pulse` (`L`): About strip (with
+  wide-pane 15 rem right rail carrying homepage, topics, recent releases with ages, and
+  community files), shared KPI tally strip, compact stacked per-commit or bucketed
+  commit timeline, and concise Top Contributors and Branches cues.
+  It hides on plain folders and subfolders without issuing pulse or metadata requests.
+- **Recent Activity** (`repo.recent-activity`, `order: -5`,
+  `data-section="recent-activity"`) is a sibling summary panel on Git repository roots
+  that starts expanded directly below **Pulse Overview** and above **File Overview** and
+  **README**, carrying a right-aligned **All activity** heading action
+  (`/view/#activity`) and independent persisted collapsed state.
+  It projects `Activity` (`Y`) with the top `OVERVIEW_RECENT_ITEMS` rows from
+  `/api/updates` using shared `pulse-digest-rows.js` rows and shares `mb.objects`
+  projections with **Pulse Overview** with zero duplicate fetches.
+  It hides on plain folders and subfolders without issuing pulse, updates, or metadata
+  requests.
+- **File Overview** (`folder.file-overview`) is the required panel for every folder and
+  starts expanded. It carries the rollup controls, the totals, and the detailed type
+  distribution as one section.
+- **README** (`folder.readme`) is a content panel only when a direct-child README
+  exists.
 - License and other future panels use the same contribution contract and appear only
   when applicable.
 
@@ -414,19 +435,23 @@ failure isolation, and disposal.
 Panels own only their data and internal rendering.
 They must not query sibling DOM, reserve ad hoc margins for another panel, or create a
 second preview scroll owner.
-Named placement bands establish broad order; stable panel IDs break ties, so
+Named placement bands (`summary`, `content`, `supplemental`) establish broad order;
+optional finite numeric `order` values (default `0`, validated in
+`overview-registry.js`) order panels within a band; and stable panel IDs break ties, so
 asynchronous resolution and plugin load timing never rearrange the page.
 
 Every contribution is a labelled semantic section.
 The composer renders the label as a visible, document-aligned
 [section heading](../../design-system.md#section-headings) above the panel body.
 Collapsible headings contain the shared section-disclosure trigger, with its gray
-trailing chevron and unchanged heading typography.
-File Overview and README start expanded.
-Both collapse in place without disposing their mounted contents.
-File Overview uses the stable internal panel ID `folder.file-overview`. It owns the only
-Overview control row; shared state applies those choices to its own bodies and to
-Treemap.
+trailing chevron and unchanged heading typography, plus an optional right-aligned
+sibling action link (never nested inside the disclosure button).
+Pulse Overview, Recent Activity, File Overview, and README start expanded as sibling
+top-level sections and collapse independently in place without disposing their mounted
+contents; Pulse Overview and Recent Activity persist their collapsed state independently
+via `mb.prefs` (`folder.overview.collapsed`). File Overview uses the stable internal
+panel ID `folder.file-overview`. It owns the only Overview control row; shared state
+applies those choices to its own bodies and to Treemap.
 
 Panel bodies use one of two presentations:
 
@@ -452,9 +477,11 @@ both. See [Reading Width](../../design-system.md#reading-width).
 
 Text the Overview draws itself starts on one left edge at every width: each panel
 heading’s label, and a surface body’s controls, rows, and toggles such as **Details**,
-start `--file-tab-padding-x` in from the card edge, under the active tab’s label.
-The README’s prose keeps KPress’s responsive inset inside its card, as a standalone file
-does, so it is not that edge.
+start directly on the card’s outer edge (`--content-padding-x`, with
+`--folder-overview-text-inset: 0px`), aligned with each section’s underline rule and
+sibling root tabs.
+The README’s prose keeps KPress’s responsive inset inside its card, as
+a standalone file does, so it is not that edge.
 The inset is declared once, outside any container query, because an inset that followed
 the README’s would move the labels as the window widened.
 `tests/test_folder_overview_alignment.py` measures the edge in Chrome at widths in all
@@ -496,6 +523,150 @@ Files remains visible with the message **No files to summarize.** It renders no 
 bars, table, standalone tally, or synthetic “No README” document panel.
 Loading, partial, empty, and failed states must remain visually and semantically
 distinct.
+
+## Pulse Tab
+
+On a Git repository’s root (a local checkout root or a pinned Git revision root, gated
+by `repository_context.offers_git_repo_root`), the `folder` plugin offers the **Pulse**
+(`L`) view ahead of Activity, Contributors, and Treemap
+(`builtin_plugins/folder/pulse-view.js` and `pulse-model.js`, loaded lazily with
+`pulse-tab.css`). Plain folders and repository subfolders never offer the tab and
+request none of its scripts, styles, or pulse routes.
+
+- **Three vertical bands in one scrolling pane (“everything except the feed”).** Band 1
+  renders the pulse summary KPI strip (`pulse-kpi-strip.js` calm hairline boxes:
+  commits, deduplicated active contributors, pull-request and issue velocity on GitHub,
+  releases on GitHub, branches and tags, and net default-branch churn on bounded
+  windows), proportional CSS velocity bars, the commit timeline (upgrading bounded
+  non-shallow windows up to `PULSE_COMMIT_BARS_MAX_COMMITS` in `settings.py` to
+  per-commit stacked additions, deletions, and purple merge bars from
+  `/api/git/pulse/commits` with hierarchical pull-request and native-stack grouping
+  brackets from `commit_groups` on `GET /api/plugin/github/activity`, a `Per commit` /
+  `By period` switcher when eligible, and clean degradation to the bucketed
+  commit-cadence histogram), and the Mon–Sun weekday chart with explicit unit/timeframe
+  captions, responsive X-axis ticks (`pulse-timeline-chart.js`), and a pending state
+  while indexing. Band 2 renders the standalone collapsible GitHub-only **Releases**
+  section (`data-section="pulse-releases"`) backed by the paginated
+  `GET/POST /api/plugin/github/releases{-refresh}` projection (falling back to
+  `repo_metadata`’s cached preview when absent), with inline **Show all** / **Load
+  more** controls, standalone `mb.refChip(..., { kind: "tag", menu: "inline" })`, lazy
+  KPress-sanitized inert release notes via `github/release-markdown`, and plain-text
+  excerpt fallback; on local-only repositories Band 2 stays hidden so plain Git tags
+  never impersonate GitHub releases.
+  Band 3 renders the collapsible two-column **Branches and Tags** section
+  (`data-section="pulse-refs"`, 50/50 at `>= 52rem` and stacked on narrow containers),
+  showing branches (enriched with linked pull-request rows from `/api/source/refs` and
+  `github/activity?branch=`) beside Git tags using inline `mb.refChip` menus (zero
+  ad-hoc buttons).
+- **A count from a part of a list is a lower bound.** The pull-request and issue counts
+  of the window come from the saved lists.
+  While one of those is held only in part (`limited` in `pull_velocity`, `bounded` in
+  `issue_velocity`), Pulse writes what it holds as “200+ opened” and leaves out a zero,
+  which is not known to be none.
+- **Deep links and counterpart routing.** Overview’s compact commit timeline opens
+  `Pulse` (`L`) (`/view/#pulse`), the root `.view-header` latest release chip and
+  Overview release links open `/view/#pulse-releases` (expanding and scrolling to
+  Releases), and Overview branch/tag links open `/view/#pulse-refs` (expanding and
+  scrolling to Branches and Tags).
+  While `Pulse` is active on a GitHub repository root, **View on GitHub** routes to
+  `/pulse` via `/api/counterpart?page=/view/&view=pulse` (restored on deactivate and
+  dispose), and incoming GitHub `/pulse` URLs reduce to `/view/#pulse`.
+- **Refresh and avatar identity.** Manual refresh runs through the shell’s navigation
+  Refresh (`1`), with no duplicate toolbar Refresh button; release actor avatars keep
+  their DOM `<img>` nodes across repaints.
+
+## Activity Tab
+
+On a Git repository’s root (a local checkout root or a pinned Git revision root, gated
+by `repository_context.offers_git_repo_root`), the `folder` plugin offers the
+**Activity** (`Y`) view ahead of Contributors and Treemap
+(`builtin_plugins/folder/activity-view.js` and `activity-model.js`, loaded lazily with
+`activity.css`). Plain folders and repository subfolders never offer the tab and request
+none of its scripts, styles, or activity routes.
+
+- **Dedicated chronological Activity Feed at the top of the tab.** With zero telemetry,
+  releases, or branch/tag bands above it, the tab opens directly on the toolbar
+  (timeframe chips, branch scope, clearable contributor filter chip, and quiet freshness
+  age cue), the honest source coverage bar, pre-kind filter chips (`counts_by_kind`),
+  and the unified day-grouped news feed mounted directly on `mb.objects.mountList`
+  (`windowed: false`, single scroll owner `#preview-pane`), with inline disclosure of
+  clumped `Update/v1` members through `/api/updates/item` (subscribing live to
+  `"github-contributors"` so open disclosures repaint when canonical identities arrive),
+  `.git-ref` and `.git-commit-sha` pills, and keyset `Load more` pagination.
+- **A feed that lacks a source says so.** The feed is as empty for a source nobody has
+  fetched as for one that holds nothing, so the coverage bar names, from the states in
+  `/api/updates` (`SourceCoverage`), every source not loaded yet and every one that
+  could not be loaded.
+  The pull request and Issues sources with nothing saved are not loaded yet until their
+  catalog’s last refresh fails, and then could not be loaded with its outcome: each
+  reads its catalog’s refresh stamp (`catalog_stamp` and `issue_list_stamp` in
+  `ActivitySnapshot`). It speaks of the feed as last read, which is not read again when
+  the pull request or Issues list arrives.
+  Two sentences stand for GitHub’s sources together: that the feed is local Git only,
+  without a signed-in `gh`, and that GitHub activity refreshes, while the first is on
+  its way. An empty feed says that nothing matches, or that there is no activity, only
+  once every source has answered; until then it names, in the bar’s words, each that has
+  not.
+- **Shared projections, Overview / Contributors handoffs, and counterpart routing.**
+  Overview’s `Recent Activity` panel (`repo.recent-activity`) and `Activity` share the
+  canonical `"updates"` projection (`window=30d&scope=default`), so opening `Activity`
+  (`Y`) or clicking **All activity** (`/view/#activity`) reuses the warm feed without a
+  duplicate fetch. `Contributors` (`C`) links each contributor profile to
+  `/view/#activity&actor=<id>`, and release feed rows jump cleanly to `Pulse` (`L`) at
+  `/view/#pulse-releases`. While `Activity` is active on a GitHub repository root,
+  **View on GitHub** routes to `/activity` via
+  `/api/counterpart?page=/view/&view=activity` (restored on deactivate and dispose), and
+  incoming GitHub `/activity` URLs reduce to `/view/#activity`.
+- **Refresh and avatar identity.** Manual refresh runs through the shell’s navigation
+  Refresh (`1`), with no duplicate toolbar Refresh button; when `"github-activity"`
+  settles with a newer revision, `"updates"` refreshes once automatically, and feed
+  actor avatars keep their DOM `<img>` nodes across repaints.
+
+## Contributors Tab
+
+On a Git repository’s root (a local checkout root or a pinned Git revision root, gated
+by `repository_context.offers_git_repo_root`), the `folder` plugin offers the
+**Contributors** (`C`) view ahead of Treemap
+(`builtin_plugins/folder/contributors-view.js` and `contributors-model.js`, loaded
+lazily with `contributors.css`). Plain folders and repository subfolders never offer the
+tab and request none of its scripts, styles, or contributor routes.
+
+- **Shared-axis activity and directory.** Band 1 renders the aggregate commit timeline
+  (`axis.start` to `axis.end`) with a summary tally strip (`headingTallyHtml`). Band 2
+  renders the ranked directory beside the in-app Contributor Profile panel in one
+  responsive split container (`contributors-pane`), keeping every row’s CSS sparkline
+  aligned to the exact horizontal bucket grid of the aggregate timeline.
+- **GitHub identity unification and offline degradation.** On GitHub repositories,
+  `contributors-model.js` merges local Git author identities (`git:<hash>`) that map to
+  the same canonical GitHub login (`gh:<login>`) into one contributor, summing commits,
+  co-authored commits, and sparkline buckets while preserving all merged `gitIds` for
+  profile lookups and collapsible **Merged Git identities** disclosure (email addresses
+  stay hidden until expanded via `include_identities=1`). Local-only Git repositories
+  render offline with zero GitHub requests and no error banner.
+- **What a row says of its GitHub account.** A row carries its login once GitHub has
+  named one, and **Unlinked** only on GitHub’s own answer that its commit’s author has
+  no account. A row GitHub has not answered for says nothing, whether it is not asked
+  yet, being asked, held, failed, or a commit GitHub does not have
+  (`ContributorIdentity` in `contributors-model.js`). While GitHub is being asked, one
+  mark in the heading’s status slot says identities are on their way, and it is out of
+  the flow, so its arrival moves nothing.
+  While the tab waits with no account on screen it says why and offers Retry, as Pulse
+  and Activity do. The tab in view asks as the reader’s page and asks afresh each time it
+  comes into view; [Contributors](arch-plugin-github.md#contributors) says when it asks
+  and what the server remembers.
+- **Overview drill-down and counterpart routing.** In `Pulse Overview` (`repo.pulse`),
+  Overview Top Contributors applies the same GitHub identity merge
+  (`mergeOverviewTopContributors`), offers **All contributors** to open `Contributors`
+  (`C`), and links each contributor row to `/view/#contributor=<id>` (resolved both on
+  initial mount and live `metabrowser:navigation-fragment` updates).
+  While `Contributors` is active on a GitHub repository root, the header’s **View on
+  GitHub** link points to `/graphs/contributors` via
+  `/api/counterpart?page=/view/&view=contributors` and restores the repository root link
+  when deactivated or disposed.
+- **Refresh and avatar identity.** Manual refresh runs through the shell’s navigation
+  Refresh (`1`), with no duplicate toolbar Refresh button; both directory avatars
+  (`?s=40`) and the profile’s 48 px avatar (`?s=80`) keep their DOM `<img>` nodes across
+  repaints.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

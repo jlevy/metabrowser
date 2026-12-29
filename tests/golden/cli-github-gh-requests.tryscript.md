@@ -45,7 +45,7 @@ The segments were written by the production `gh.loggable_args` and `gh.fingerpri
 ## Test: one server’s calls in a window
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:00Z&until=2026-11-26T10:01:00Z&pid=4242&buckets=6'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:00Z&until=2026-11-26T10:01:00Z&pid=4242&buckets=6' -C root
 api: /api/plugin/github/gh-requests?since=2026-11-26T10:00:00Z&until=2026-11-26T10:01:00Z&pid=4242&buckets=6
 status: 200
 {
@@ -972,7 +972,7 @@ status: 200
 ## Test: every server’s calls, the second server’s among those of no span
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:30Z&until=2026-11-26T10:01:00Z&buckets=2'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:30Z&until=2026-11-26T10:01:00Z&buckets=2' -C root
 api: /api/plugin/github/gh-requests?since=2026-11-26T10:00:30Z&until=2026-11-26T10:01:00Z&buckets=2
 status: 200
 {
@@ -1604,7 +1604,7 @@ status: 200
 ## Test: a parameter the report cannot take is refused
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/plugin/github/gh-requests?buckets=0'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/plugin/github/gh-requests?buckets=0' -C root
 api: /api/plugin/github/gh-requests?buckets=0
 status: 400
 {
@@ -1618,7 +1618,7 @@ Error: /api/plugin/github/gh-requests?buckets=0 returned HTTP 400
 ## Test: a window that closes before it opens is refused
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/plugin/github/gh-requests?since=2026-11-26T10:01:00Z&until=2026-11-26T10:00:00Z'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/plugin/github/gh-requests?since=2026-11-26T10:01:00Z&until=2026-11-26T10:00:00Z' -C root
 api: /api/plugin/github/gh-requests?since=2026-11-26T10:01:00Z&until=2026-11-26T10:00:00Z
 status: 400
 {

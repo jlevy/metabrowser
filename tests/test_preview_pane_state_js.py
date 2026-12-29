@@ -134,7 +134,7 @@ def test_unreachable_server_is_a_connection_state_not_a_file_error(
     shown = unreachable["shown"][0]
     assert shown["kind"] == "unreachable"
     assert shown["summary"] == "Metabrowser is not reachable."
-    assert "metab <folder>" in shown["detail"]
+    assert "metab serve <folder>" in shown["detail"]
     assert "Could not open" not in json.dumps(unreachable)
     assert "Failed to fetch" not in json.dumps(unreachable)
     assert unreachable["snapshot"]["phase"] == "unreachable"

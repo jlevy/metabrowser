@@ -59,16 +59,26 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
       limit,
       next_after: start + limit < state.cached ? state.first - start - limit + 1 : null,
       rows: Array.from({ length: count }, (_, index) => ({
+        type: "pull-request",
+        id: String(state.first - start - index),
+        href: `/pull/${state.first - start - index}`,
         number: state.first - start - index,
         title: `PR ${state.first - start - index}`,
         state: "open",
-        draft: false,
-        merged_at: null,
-        author: "reader",
+        actor: {
+          name: "reader",
+          login: "reader",
+          avatar_url: null,
+          is_bot: false,
+          contributor_id: "gh:reader",
+        },
+        created_at: "2026-09-17T12:00:00Z",
         updated_at: "2026-09-17T12:00:00Z",
-        base_ref: "main",
-        head_ref: "branch",
-        head_repository: "jlevy/metabrowser",
+        closed_at: null,
+        merged_at: null,
+        base: { ref: "main", sha: null, repository: null },
+        head: { ref: "branch", sha: null, repository: "jlevy/metabrowser" },
+        labels: [],
       })),
     };
   }
@@ -116,7 +126,6 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
       now: () => state.now,
       isVisible: () => state.visible,
       isOnline: () => state.online,
-      formatTime: (at) => at,
       formatCount: (count) => count.toLocaleString("en-US"),
       render: (next, _identity, arrivals) => {
         model = next;
@@ -193,7 +202,6 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
       nowMs: page.state.now,
       error: null,
       more: false,
-      formatTime: (at) => at,
       formatCount: (count) => count.toLocaleString("en-US"),
     }).countSummary;
   const cached = {
@@ -823,14 +831,24 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
   transient.state.automatic = false;
   const outage = transient.model().connection.text;
   const steadyRetry = () => {
-    // 500 rows are held: the retry breathes the outage text instead of a spinner.
+    // 500 rows are held: ambient network_error suppresses the inline banner and reports
+    // through the Cloud Status health provider while the passive retry stays active.
     assert.deepEqual(transient.model().connection, {
       state: "paused",
       text: outage,
+      summary: "Could not reach GitHub.",
+      outcome: "network_error",
       canRefresh: false,
       refreshing: true,
+      help: null,
+      action: "retry",
+      failureAt: transient.envelope("?state=open").last_refresh.at,
     });
-    assert.equal(transient.model().live, outage);
+    assert.equal(transient.model().operation, null);
+    assert.equal(transient.model().live, transient.model().listName);
+    assert.equal(transient.controller.health().level, "offline");
+    assert.equal(transient.controller.health().summary, "Could not reach GitHub.");
+    assert.equal(transient.controller.health().refreshing, true);
     assert.equal(transient.model().rows.length, 500);
   };
   await tick(transient);
@@ -840,7 +858,7 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
   transient.state.refreshing = true;
   await transient.respond();
   steadyRetry();
-  assert.equal(panel.refreshFailure(transient.envelope("?state=open"), at), null);
+  assert.equal(panel.refreshFailure(transient.envelope("?state=open")), null);
   transient.state.refreshing = false;
   transient.state.lastRefresh = makeFailure("succeeded", transient.state.now);
   transient.state.automatic = true;
@@ -848,6 +866,7 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
   assert.equal(transient.model().connection.state, "connected");
   assert.equal(transient.model().connection.canRefresh, true);
   assert.equal(transient.model().connection.retrying, undefined);
+  assert.equal(transient.controller.health().level, "online");
   assert.notEqual(transient.model().live, outage);
   transient.dispose();
 

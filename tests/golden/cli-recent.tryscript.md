@@ -34,13 +34,13 @@ Times are elided; the folders are under `roots/` in the sandbox.
 ## Test: nothing has been opened yet
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 No recent targets.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list --json
 {
   "limit": 50,
   "targets": [],
@@ -65,27 +65,27 @@ A pull request’s URL stands for its repository, lower-cased as the URL grammar
 normalizes it.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/alpha --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/alpha
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/beta --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/beta
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/gamma/sub/note.txt --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/gamma/sub/note.txt
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab https://github.com/JLevy/TBD/pull/12 --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add https://github.com/JLevy/TBD/pull/12
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 mirror  [TIMESTAMP]  https://github.com/jlevy/tbd
 folder  [TIMESTAMP]  [ROOTS]/gamma/sub
 folder  [TIMESTAMP]  [ROOTS]/beta
@@ -102,17 +102,17 @@ Any other folder, and every repository opened by its address, is `"git": false`.
 text listing is unchanged.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/checkouts metab roots/alpha --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/checkouts metab recent add roots/alpha
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/checkouts metab roots/checkout --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/checkouts metab recent add roots/checkout
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/checkouts metab --recent --json
+$ METABROWSER_CONFIG_DIR=$PWD/checkouts metab recent list --json
 {
   "limit": 50,
   "targets": [
@@ -142,17 +142,17 @@ $ METABROWSER_CONFIG_DIR=$PWD/checkouts metab --recent --json
 repository.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/./alpha/ --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/./alpha/
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab https://github.com/jlevy/tbd/tree/main/docs --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add https://github.com/jlevy/tbd/tree/main/docs
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list --json
 {
   "limit": 50,
   "targets": [
@@ -195,7 +195,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
 ```console
 $ cat config/recent-targets.yml
 # Metabrowser's recent targets: the folders and repositories opened lately, newest
-# first. metab writes this file as it serves; `metab --recent` lists it.
+# first. metab writes this file as it serves; `metab recent list` lists it.
 format: mf01
 targets:
 - mode: mirror
@@ -226,13 +226,13 @@ recent-targets.yml
 A URL forgets its repository, and a folder that is gone is forgotten by its path.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab https://github.com/jlevy/tbd --recent-forget
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent forget https://github.com/jlevy/tbd
 Forgotten.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/leaving --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/leaving
 ? 0
 ```
 
@@ -242,7 +242,7 @@ $ rmdir roots/leaving
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 folder  [TIMESTAMP]  [ROOTS]/leaving
 folder  [TIMESTAMP]  [ROOTS]/alpha
 folder  [TIMESTAMP]  [ROOTS]/gamma/sub
@@ -251,25 +251,25 @@ folder  [TIMESTAMP]  [ROOTS]/beta
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab $PWD/roots/leaving --recent-forget
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent forget $PWD/roots/leaving
 Forgotten.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/beta --recent-forget
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent forget roots/beta
 Forgotten.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/beta --recent-forget
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent forget roots/beta
 Not a recent target; nothing changed.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 folder  [TIMESTAMP]  [ROOTS]/alpha
 folder  [TIMESTAMP]  [ROOTS]/gamma/sub
 ? 0
@@ -278,25 +278,25 @@ folder  [TIMESTAMP]  [ROOTS]/gamma/sub
 ## Test: what cannot be a recent target
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/nowhere --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/nowhere 2>&1
 Error: [ROOTS]/nowhere is not a directory
 ? 1
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab ssh://git@example.com/team/project.git --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add ssh://git@example.com/team/project.git 2>&1
 Error: ssh Git sources are not served yet (ssh://git@example.com/team/project.git), so they are not recent targets
 ? 1
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab https://user:secret@github.com/jlevy/tbd --recent-add 2>&1
-Error: invalid ROOT (credentials_in_url): the URL carries credentials
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add https://user:secret@github.com/jlevy/tbd 2>&1
+Error: invalid target (credentials_in_url): the URL carries credentials
 ? 1
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 folder  [TIMESTAMP]  [ROOTS]/alpha
 folder  [TIMESTAMP]  [ROOTS]/gamma/sub
 ? 0
@@ -309,13 +309,13 @@ benchmark’s or any the macOS app starts: it records nothing, and neither does
 `--recent-add`. The list can still be read and changed.
 
 ```console
-$ METABROWSER_RECORD_RECENT=0 METABROWSER_CONFIG_DIR=$PWD/config metab roots/beta --recent-add 2>&1
+$ METABROWSER_RECORD_RECENT=0 METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/beta 2>&1
 Not recorded: METABROWSER_RECORD_RECENT is off.
 ? 0
 ```
 
 ```console
-$ METABROWSER_RECORD_RECENT=0 METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_RECORD_RECENT=0 METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 folder  [TIMESTAMP]  [ROOTS]/alpha
 folder  [TIMESTAMP]  [ROOTS]/gamma/sub
 ? 0
@@ -332,7 +332,7 @@ Each server here reads a pipe held open until it has printed its address, and th
 by itself (`--exit-on-eof`).
 
 ```console
-$ { for i in $(seq 300); do grep -q '^Serving' untold.out 2>/dev/null && break; sleep 0.1; done; } | env -u METABROWSER_RECORD_RECENT METABROWSER_CONFIG_DIR=$PWD/serves metab roots/alpha --no-open --exit-on-eof > untold.out 2>&1
+$ { for i in $(seq 300) ; do grep -q '^Serving' untold.out 2>/dev/null && break ; sleep 0.1 ; done ; } | env -u METABROWSER_RECORD_RECENT METABROWSER_CONFIG_DIR=$PWD/serves metab serve roots/alpha --no-open --exit-on-eof > untold.out 2>&1
 ? 0
 ```
 
@@ -343,7 +343,7 @@ Serving [ROOTS]/alpha
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/serves metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/serves metab recent list
 No recent targets.
 ? 0
 ```
@@ -351,7 +351,7 @@ No recent targets.
 Told to, the same serve records its root:
 
 ```console
-$ { for i in $(seq 300); do grep -q '^Serving' told.out 2>/dev/null && break; sleep 0.1; done; } | METABROWSER_RECORD_RECENT=1 METABROWSER_CONFIG_DIR=$PWD/serves metab roots/beta --no-open --exit-on-eof > told.out 2>&1
+$ { for i in $(seq 300) ; do grep -q '^Serving' told.out 2>/dev/null && break ; sleep 0.1 ; done ; } | METABROWSER_RECORD_RECENT=1 METABROWSER_CONFIG_DIR=$PWD/serves metab serve roots/beta --no-open --exit-on-eof > told.out 2>&1
 ? 0
 ```
 
@@ -362,7 +362,7 @@ Serving [ROOTS]/beta
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/serves metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/serves metab recent list
 folder  [TIMESTAMP]  [ROOTS]/beta
 ? 0
 ```
@@ -370,12 +370,12 @@ folder  [TIMESTAMP]  [ROOTS]/beta
 `--recent-add` is itself a request to record, so it records with the variable unset too:
 
 ```console
-$ env -u METABROWSER_RECORD_RECENT METABROWSER_CONFIG_DIR=$PWD/serves metab roots/alpha --recent-add
+$ env -u METABROWSER_RECORD_RECENT METABROWSER_CONFIG_DIR=$PWD/serves metab recent add roots/alpha
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/serves metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/serves metab recent list
 folder  [TIMESTAMP]  [ROOTS]/alpha
 folder  [TIMESTAMP]  [ROOTS]/beta
 ? 0
@@ -384,42 +384,33 @@ folder  [TIMESTAMP]  [ROOTS]/beta
 ## Test: the modes’ usage errors
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent-add 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is required for --recent-add; e.g. `metab . --recent-add`               │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add 2>&1
+Usage: metab recent add [OPTIONS] TARGET
+Try 'metab recent add --help' for help.
+
+Error: Missing argument 'TARGET'.
 ? 2
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/alpha --recent 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is not used with --recent                                               │
-╰──────────────────────────────────────────────────────────────────────────────╯
-? 2
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list 2>&1
+folder  [TIMESTAMP]  [ROOTS]/alpha
+folder  [TIMESTAMP]  [ROOTS]/gamma/sub
+? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --recent-clear 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ mode flags are mutually exclusive; got --recent and --recent-clear           │
-╰──────────────────────────────────────────────────────────────────────────────╯
-? 2
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent clear 2>&1
+Cleared 2 recent targets.
+? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/alpha --recent-forget --json 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --json not valid with --recent-forget                                        │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent forget roots/alpha --json 2>&1
+Usage: metab recent forget [OPTIONS] TARGET
+Try 'metab recent forget --help' for help.
+
+Error: No such option: --json
 ? 2
 ```
 
@@ -431,13 +422,13 @@ $ cp config/recent-targets.yml kept.yml && printf 'format: mf02\ntargets: []\nla
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list 2>&1
 The recent targets file uses format mf02, and this release reads formats up to mf01. Upgrade Metabrowser to list or record recent targets.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list --json
 {
   "limit": 50,
   "targets": [],
@@ -447,13 +438,13 @@ $ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/alpha --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/alpha 2>&1
 Error: not recorded: the recent targets file uses format mf02, and this release reads formats up to mf01. Upgrade Metabrowser to list or record recent targets
 ? 1
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent-clear 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent clear 2>&1
 Error: the recent targets file uses format mf02, and this release reads formats up to mf01. Upgrade Metabrowser to list or record recent targets
 ? 1
 ```
@@ -474,13 +465,13 @@ $ printf 'format: mf01\ntargets:\n- mode: folder\n  root: not/absolute\n  opened
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list 2>&1
 The recent targets file is damaged (entry 1 cannot be a target: a folder's root is an absolute path), so nothing is listed; the next folder or repository opened replaces it.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list --json
 {
   "limit": 50,
   "targets": [],
@@ -490,13 +481,13 @@ $ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/beta --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/beta 2>&1
 replacing the recent targets file, which is damaged: entry 1 cannot be a target: a folder's root is an absolute path
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 folder  [TIMESTAMP]  [ROOTS]/beta
 ? 0
 ```
@@ -509,14 +500,14 @@ $ printf 'format: mf01\ntargets: nonsense\n' > config/recent-targets.yml
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent-clear 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent clear 2>&1
 replacing the recent targets file, which is damaged: its targets are not a list
 Cleared 0 recent targets.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list
 No recent targets.
 ? 0
 ```
@@ -532,7 +523,7 @@ $ printf 'format: mf01\ntargets:\n- mode: mirror\n  root: https://github.com/jle
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list --json
 {
   "limit": 50,
   "targets": [
@@ -550,7 +541,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/beta --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/beta 2>&1
 ? 0
 ```
 
@@ -571,13 +562,13 @@ $ printf 'format: mf01\ntargets:\n- mode: remote\n  root: host:/srv/files\n  ope
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list 2>&1
 The recent targets file holds a mode this release does not know, as a newer release's would. Upgrade Metabrowser to list or record recent targets.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/beta --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/beta 2>&1
 Error: not recorded: the recent targets file holds a mode this release does not know, as a newer release's would. Upgrade Metabrowser to list or record recent targets
 ? 1
 ```
@@ -600,24 +591,24 @@ $ rm config/recent-targets.yml
 ## Test: clearing the list
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/alpha --recent-add
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/alpha
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent-clear
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent clear
 Cleared 1 recent target.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent-clear
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent clear
 Cleared 0 recent targets.
 ? 0
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent list --json
 {
   "limit": 50,
   "targets": [],
@@ -629,13 +620,13 @@ $ METABROWSER_CONFIG_DIR=$PWD/config metab --recent --json
 ## Test: a setting that names no directory is refused in one line
 
 ```console
-$ METABROWSER_CONFIG_DIR=relative/config metab --recent 2>&1
+$ METABROWSER_CONFIG_DIR=relative/config metab recent list 2>&1
 Error: METABROWSER_CONFIG_DIR must be a nonempty absolute path without '..' components
 ? 1
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=relative/config metab roots/alpha --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=relative/config metab recent add roots/alpha 2>&1
 Error: not recorded: METABROWSER_CONFIG_DIR must be a nonempty absolute path without '..' components
 ? 1
 ```
@@ -646,13 +637,13 @@ The list names the user’s folders, so it is read only from a directory that is
 to them, and a listing never changes the directory’s mode to make it so.
 
 ```console
-$ chmod 755 config && METABROWSER_CONFIG_DIR=$PWD/config metab --recent 2>&1
+$ chmod 755 config && METABROWSER_CONFIG_DIR=$PWD/config metab recent list 2>&1
 Error: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own.
 ? 1
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config metab roots/alpha --recent-add 2>&1
+$ METABROWSER_CONFIG_DIR=$PWD/config metab recent add roots/alpha 2>&1
 Error: not recorded: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own.
 ? 1
 ```

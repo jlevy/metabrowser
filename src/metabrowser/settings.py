@@ -18,7 +18,7 @@ value, it reads it from ``window.METABROWSER_SETTINGS``.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 from metabrowser.capabilities import Capabilities, get_capabilities
 from metabrowser.file_extensions import (
@@ -626,6 +626,220 @@ GIT_AGES_POLL_MS = 500
 # it has until it is reloaded.
 GIT_AGES_WATCH_GIVE_UP_MS = int(GIT_AGES_TIMEOUT_S * 4 * 1000)
 
+# ── Repository Pulse (git/pulse.py) ──────────────────────────
+
+# Maximum commits scanned in one streaming ``git log`` header walk for ``/api/git/pulse``.
+# Measured 2026-12-20 on Apple M1 Pro (Git 2.56.1, host load avg 9–29) across small (200
+# commits: 16.9 ms), medium ``jlevy/metabrowser`` (7,252 HEAD: 222.6 ms; 13,915 scope=all:
+# 448.0 ms), large 50k linear streaming (580.9 ms, 24.1 MiB Git RSS) and realistic 50k with
+# 10% merges & ~450 B bodies (916.5 ms, 33.2 MiB Git RSS), and XL 150k streaming (1,911.3 ms,
+# 59.1 MiB Git RSS). At 100,000 commits a streaming walk takes ~1.2–1.9 s typical (~3.2 s
+# heavy-merge worst case, 5x under ``GIT_SUBPROCESS_TIMEOUT_S``) with O(64 KiB) stdout RAM
+# and ~40–65 MiB Git RSS; walking ``-n (PULSE_MAX_COMMITS + 1)`` detects truncation in one
+# pass.
+PULSE_MAX_COMMITS: Final[int] = 100_000
+
+# In-stream progress publication stride (commits) inside one streaming ``git log`` walk.
+# Measured 2026-12-20 on the 50k synthetic fixture: 1,000 commits streamed in 36.6 ms,
+# 2,000 in 49.6 ms (381 KB), and 5,000 in 103.9 ms. Using 2,000 as the in-stream checkpoint
+# stride publishes ``commits_scanned`` quickly on large repos without paying a second Git
+# subprocess spawn or re-walk.
+PULSE_PREFIX_COMMITS: Final[int] = 2_000
+
+# Maximum commits in a bounded window before ``include_churn=1`` refuses to spawn
+# ``git diff --shortstat --no-renames``. Measured 2026-12-20 on ``jlevy/metabrowser``:
+# 24h (22 commits) = 81.1 ms, 7d (53) = 127.3 ms, 30d (2,502) = 525.4 ms, 90d (6,322) =
+# 602.5 ms (1,101.3 ms with rename detection), and 1y (7,252) = 409.3 ms. Capping at 10,000
+# covers every bounded window on medium repositories while short-circuiting mega-repo windows.
+PULSE_CHURN_MAX_COMMITS: Final[int] = 10_000
+
+# Maximum commits in a requested window before ``GET /api/git/pulse/commits`` declines
+# per-commit ``git log --no-renames --numstat`` aggregation and returns
+# ``available=False, reason="over_cap"``.
+# Measured 2026-12-23 on Apple M1 Pro (Git 2.56.1, host load avg 22–34) comparing plain
+# ``git log --no-renames --numstat`` (merges emit ``is_merge=True`` without double-counting
+# merged branch lines) against ``--diff-merges=first-parent`` (2.4–4x slower on merge-heavy
+# real history and double-counting merged branch diffs):
+#   - Small synthetic repo (47 commits, incl. root, binary, merge): 26.8 ms median,
+#     13.6 KB JSON.
+#   - Large synthetic 55k-commit repo (~10% merges): n=200 -> 38.4 ms (57.8 KB JSON),
+#     n=300 -> 59.7 ms (86.7 KB), n=500 -> 49.4 ms (144.4 KB), unbounded 54,999 ->
+#     1,844.8 ms (15.9 MB JSON).
+#   - Medium real repo ``jlevy/metabrowser`` (7,300 HEAD commits, 66 merges in last 200):
+#     24h (19 commits) = 234.2 ms (6.5 KB JSON), 7d (65) = 499.0 ms (22.5 KB),
+#     n=50 = 290 ms / 318 ms CPU (17.3 KB), n=100 = 623 ms / 571 ms CPU (34.3 KB),
+#     n=200 = 970 ms / 918 ms CPU (67.1 KB; 2,334 ms / 1,720 ms CPU with
+#     ``--diff-merges=first-parent``), n=300 = 1,931 ms / 1,276 ms CPU (99.5 KB),
+#     n=500 = 3,947 ms / 2,207 ms CPU (164.7 KB), 30d (1,752) = 19,737 ms (583.4 KB),
+#     90d (5,971) = 12,175 ms (2.0 MB).
+# Capping at 200 stays sub-second even on heavy real repositories (~15x under
+# ``GIT_SUBPROCESS_TIMEOUT_S``), sub-40 ms on small and 50k synthetic fixtures, ~67 KB
+# serialized JSON, and >=4–6 px per bar in the timeline chart.
+PULSE_COMMIT_BARS_MAX_COMMITS: Final[int] = 200
+
+# Concurrent background pulse walks across the process. Mirrors
+# ``GIT_AGES_MAX_CONCURRENT_READS = 2``; measured 2026-12-20 on the realistic 50k fixture:
+# 1 walk = 761.1 ms (~33.2 MiB RSS), 2 concurrent = 851.0 ms combined (~66.3 MiB RSS),
+# 4 concurrent = 807.2 ms (~132.6 MiB RSS). Two slots allow simultaneous ``default`` and
+# ``all`` indexing for one served repository without RSS storms under rapid ref switches.
+PULSE_MAX_CONCURRENT_READS: Final[int] = 2
+
+# Cooldown after a failed pulse walk before polling retries Git, matching
+# ``GIT_AGES_RETRY_AFTER_S`` so a failing repository does not spin-loop on polls.
+PULSE_RETRY_AFTER_S: Final[float] = 30.0
+
+# Shared preview-row limit across Overview's summary lists (contributors, branches,
+# releases, and recent activity), keeping peer cards visually balanced above the README
+# and matching ``OVERVIEW_PREVIEW_LIMIT`` in ``builtin_plugins/folder/repo-pulse-panel.js``.
+OVERVIEW_PREVIEW_LIMIT: Final[int] = 4
+
+# Top contributors returned on Overview's compact Repository Pulse digest.
+OVERVIEW_TOP_CONTRIBUTORS: Final[int] = OVERVIEW_PREVIEW_LIMIT
+
+# Recent activity rows returned on Overview's compact Repository Pulse digest.
+OVERVIEW_RECENT_ITEMS: Final[int] = OVERVIEW_PREVIEW_LIMIT
+
+# Page size defaults and cap for ``GET /api/git/contributors``.
+# Measured 2026-12-20: 50 rows with 52–90 bucket sparklines serialize to 35–41 KB JSON
+# (0.26–0.30 ms); 200 rows serialize to 141–164 KB (~1 ms, well under route_memo's 2 MiB
+# entry cap) while eliminating GitHub's 100-contributor ceiling.
+PULSE_CONTRIBUTORS_DEFAULT_LIMIT: Final[int] = 50
+PULSE_CONTRIBUTORS_MAX_LIMIT: Final[int] = 200
+
+# Recent commit bounds for ``GET /api/git/contributor``. Measured 2026-12-20 on
+# jlevy/metabrowser (7,270 commits): limit=10..50 takes 16–60 ms for active authors and
+# 132–136 ms worst-case for 1-commit authors; default 10 matches the profile panel spec.
+CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT: Final[int] = 10
+CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT: Final[int] = 50
+
+# Non-merge commits scanned by ``git log --no-renames --name-only --no-merges`` for
+# ``GET /api/git/contributor`` top touched directories. Measured 2026-12-20 on
+# jlevy/metabrowser: N=50 -> 60–92 ms (22–26 KB), N=200 -> 139–199 ms (87–139 KB, top-4
+# dirs match N=1000), N=500 -> 312–369 ms (203–234 KB), N=1000 -> 409–598 ms (391–424 KB).
+CONTRIBUTOR_AREAS_MAX_COMMITS: Final[int] = 200
+CONTRIBUTOR_AREAS_TOP_LIMIT: Final[int] = 10
+
+# Maximum commit OIDs or logins resolved in one 1-point batched GraphQL query.
+# Measured 2026-12-20: 20 aliases with ``fragment ContributorUserFields`` lex in 0.43 ms
+# (2.8 KB query), stay strictly within GitHub's 1-point (<=100 node) bucket even under
+# conservative node accounting, and fit inside a 4 KiB POST body for SHA-256 OIDs.
+CONTRIBUTOR_PROFILE_BATCH_SIZE: Final[int] = 20
+
+# Freshness TTL for mutable GitHub user profile rows in ``contributor_profiles``.
+# Bio/company/location/website/avatar change rarely relative to repo standing (300 s);
+# 1 hour keeps revisits free while explicit user Refresh (``retry: true``) bypasses TTL.
+# Immutable ``commit_attributions`` never expire on TTL.
+CONTRIBUTOR_PROFILES_TTL_S: Final[float] = 3600.0
+
+# ── Unified Activity Updates (updates/) ──────────────────────
+
+# Fixed UTC-aligned span width (seconds) for server-side activity clumping
+# (``epoch // UPDATES_SPAN_S * UPDATES_SPAN_S``). Every clumped ``UpdateRow`` stays
+# strictly inside one UTC hour so clumping is local (resumable at span boundaries),
+# append-only (preserving ``since`` and ``id`` while a burst is open), and capped.
+UPDATES_SPAN_S: Final[int] = 3_600
+
+# Default consecutive-change burst gap (seconds) for clumping repeated updates on one
+# subject (such as branch pushes). Individual sources may pass a source-specific gap
+# (for example, 900 s for branch pushes and 1,800 s for comment threads).
+UPDATES_GAP_S: Final[int] = 900
+
+# Page size default and upper bound for ``GET /api/updates``.
+# Measured 2026-12-21 on mixed standalone/burst/squash-merge workloads (500 to 5,000
+# changes, 1.58–18.39 ms pure clumping): 50 rows serialize to ~25 KB JSON (matching
+# ``PULSE_CONTRIBUTORS_DEFAULT_LIMIT``) and 200 rows serialize to ~101 KB JSON, well
+# inside ``route_memo.MAX_ENTRY_BYTES`` (2 MiB).
+UPDATES_DEFAULT_LIMIT: Final[int] = 50
+UPDATES_MAX_LIMIT: Final[int] = 200
+
+# Maximum inline ``Reference`` members retained on one ``UpdateRow`` in ``GET /api/updates``.
+# Larger bursts set ``members_truncated = True`` and remain expandable via
+# ``GET /api/updates/item``.
+UPDATES_MAX_MEMBERS: Final[int] = 20
+
+# Maximum commits read per ``GET /api/updates`` request via streaming ``git log -z``.
+# Measured 2026-12-21 on ``jlevy/metabrowser`` (7,281 default-branch commits, 13,995
+# all-branch commits, 1,451 public refs): at cap=1,000, windowed ``default`` walks take
+# 53.2–83.6 ms (~220 KB stdout) and ``all`` walks take 128.7–155.8 ms across 24h..all;
+# passing ``-n (UPDATES_COMMITS_CAP + 1)`` detects truncation in one pass.
+UPDATES_COMMITS_CAP: Final[int] = 1_000
+
+# Maximum ref events emitted per ``GET /api/updates`` request from ``git for-each-ref``.
+# Measured 2026-12-21 on ``jlevy/metabrowser``: ``for-each-ref --sort=-creatordate``
+# across 1,451 refs runs in 62.6 ms median (62.3–67.6 ms, 312 KB).
+UPDATES_REFS_CAP: Final[int] = 200
+
+# Consecutive-change burst gap (seconds) for clumping pull-request and issue comment
+# threads in ``GET /api/updates``. Thirty minutes groups one active review conversation
+# while separating distinct discussion rounds.
+UPDATES_COMMENT_GAP_S: Final[int] = 1_800
+
+# Automatic freshness TTL (seconds) for cached GitHub ``/activity`` and ``/events``
+# snapshots in ``repo_ops`` (``repo_activity:<reader>``;
+# ``builtin_plugins/github/activity.py``). Three minutes comfortably exceeds GitHub's
+# default 60 s ``X-Poll-Interval`` while respecting any larger ``X-Poll-Interval``
+# header GitHub returns; revisits use conditional ETags (``304 Not Modified`` = 0
+# rate-limit points).
+REPO_ACTIVITY_TTL_S: Final[float] = 180.0
+
+# Rolling cap for normalized ``/repos/{o}/{r}/activity`` rows retained per reader in
+# ``repo_ops`` (``repo_activity:<reader>``; ~35 KB JSON, well inside the 128 KiB payload cap).
+REPO_ACTIVITY_MAX_ITEMS: Final[int] = 150
+
+# Rolling cap for normalized high-signal ``/repos/{o}/{r}/events`` rows retained per
+# reader in ``repo_ops`` (``repo_activity:<reader>``; ~40 KB JSON, well inside the 128 KiB
+# payload cap).
+REPO_ACTIVITY_EVENTS_MAX_ITEMS: Final[int] = 150
+
+# Bounded SQLite scan limit over ``pulls`` via ``pulls_updated_number`` for pull-request
+# lifecycle events and window velocity KPIs in ``builtin_plugins/github/activity.py``.
+# Measured 2026-12-21 on macOS WAL SQLite catalogs of 50,000 and 250,000 pull requests:
+# ``SEARCH/SCAN pulls USING INDEX pulls_updated_number`` at LIMIT 2,000 runs in
+# 0.79–1.96 ms (~8,000–20,000 SQLite opcodes), strictly O(LIMIT) independent of catalog
+# size and 25x inside ``ACTIVITY_READ_OPCODES`` (500,000).
+REPO_ACTIVITY_PULLS_LIMIT: Final[int] = 2_000
+
+# Maximum repeated ``branch`` query parameters accepted by
+# ``GET /api/plugin/github/activity?branch=...`` to attach linked pull-request chips via
+# ``ref_pulls.ref_pulls_of`` (~0.3 ms warm LRU hit, < 1 KB JSON vs ~250–300 KB for
+# ``/api/source/refs?kind=branch``). Matches the 20 active branches returned by
+# ``GET /api/git/pulse``.
+REPO_ACTIVITY_BRANCHES_MAX: Final[int] = 20
+
+# Bounds for offline PR and PR-stack commit-grouping metadata on
+# ``GET /api/plugin/github/activity`` (``commit_groups``). Sized just above
+# ``PULSE_COMMIT_BARS_MAX_COMMITS`` (200) so every bounded commit-bar window carries
+# complete PR and stack brackets (~5 KB typical 30d window, <= ~65 KB worst case at cap)
+# without bloating unbounded ``window=all`` envelopes on large pull-request catalogs.
+REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS: Final[int] = 250
+REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS: Final[int] = 100
+
+# ── GitHub Releases (builtin_plugins/github/releases.py) ─────
+
+# Automatic freshness TTL (seconds) for cached paginated GitHub Releases snapshots
+# (``repo_ops`` ``repo_releases:<reader>`` + Tier 2 ``ProviderBlobStore`` ``repo_releases``).
+# Matches other slow-changing repository-wide snapshots (``REPO_METADATA_FRESH_FOR_S``,
+# ``LABEL_FRESHNESS_S``, ``STACK_FRESHNESS_S``): revisits use per-page conditional
+# ``If-None-Match`` ETags (``304 Not Modified`` = 0 rate-limit points) and explicit user
+# retry refreshes immediately unless a rate-limit hold applies.
+REPO_RELEASES_TTL_S: Final[float] = 300.0
+
+# Default and maximum page size for ``GET /api/plugin/github/releases``. Default 20
+# doubles ``RepoPulseMeta``'s 10-release preview (~15–25 KiB wire JSON) while keeping
+# initial Activity Releases rendering crisp; max 100 matches GitHub's REST ``per_page``
+# ceiling (~80–150 KiB JSON with inline excerpts).
+REPO_RELEASES_DEFAULT_LIMIT: Final[int] = 20
+REPO_RELEASES_MAX_LIMIT: Final[int] = 100
+
+# GitHub REST ``GET repos/{owner}/{repo}/releases`` page size and pagination ceiling per
+# background refresh. Ten full pages fetch up to 1,000 releases (covering 100% of release
+# history for typical repositories at <= 10 REST core points on a cold miss and 0 points
+# on ``304`` revisits, while keeping the Tier 2 blob well under its 4 MiB byte cap with
+# oversized notes >= 4 KiB spilled to ``release-notes`` blobs).
+REPO_RELEASES_PAGE_SIZE: Final[int] = 100
+REPO_RELEASES_MAX_PAGES: Final[int] = 10
+REPO_RELEASES_MAX_ITEMS: Final[int] = REPO_RELEASES_PAGE_SIZE * REPO_RELEASES_MAX_PAGES
+
 
 # ── Remote images ────────────────────────────────────────────
 
@@ -723,6 +937,10 @@ __all__ = [
     "ACTIVE_TRACKER_QUIET_POLLS",
     "ACTIVE_TRACKER_SWEEP_FILES",
     "BLOCK_REMOTE_IMAGES_COOKIE",
+    "CONTRIBUTOR_AREAS_MAX_COMMITS",
+    "CONTRIBUTOR_AREAS_TOP_LIMIT",
+    "CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT",
+    "CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT",
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXECUTOR_WORKERS",
     "DOC_MAX_CHARS_DEFAULT",
@@ -763,15 +981,33 @@ __all__ = [
     "INVENTORY_REFRESH_TTL_S",
     "INVENTORY_WALKER_EMIT_BATCH",
     "LIVE_FILE_WINDOW_S",
+    "OVERVIEW_PREVIEW_LIMIT",
+    "OVERVIEW_RECENT_ITEMS",
+    "OVERVIEW_TOP_CONTRIBUTORS",
     "PENDING_TALLY_DIAGNOSTIC_DELAY_MS",
     "PENDING_TALLY_DIAGNOSTIC_MAX_BODY_BYTES",
     "PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT",
+    "PULSE_CHURN_MAX_COMMITS",
+    "PULSE_COMMIT_BARS_MAX_COMMITS",
+    "PULSE_CONTRIBUTORS_DEFAULT_LIMIT",
+    "PULSE_CONTRIBUTORS_MAX_LIMIT",
+    "PULSE_MAX_COMMITS",
+    "PULSE_MAX_CONCURRENT_READS",
+    "PULSE_PREFIX_COMMITS",
+    "PULSE_RETRY_AFTER_S",
     "RECENT_CLUSTER_PCT",
     "RECENT_DEFAULT_LIMIT",
     "RECENT_DEFAULT_WINDOW",
     "RECENT_MAX_LIMIT",
     "RECENT_RECLUSTER_DEBOUNCE_MS",
     "RECENT_WINDOW_SECONDS",
+    "REPO_ACTIVITY_BRANCHES_MAX",
+    "REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS",
+    "REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS",
+    "REPO_ACTIVITY_EVENTS_MAX_ITEMS",
+    "REPO_ACTIVITY_MAX_ITEMS",
+    "REPO_ACTIVITY_PULLS_LIMIT",
+    "REPO_ACTIVITY_TTL_S",
     "ROLLUP_BODY_CACHE_BYTES",
     "ROLLUP_BODY_CACHE_ENTRIES",
     "ROLLUP_DEFAULT_DEPTH",
@@ -795,6 +1031,14 @@ __all__ = [
     "TEXT_PREVIEW_MAX_CHUNK_BYTES",
     "TEXT_PREVIEW_REQUEST_MAX_BYTES",
     "TREE_AUTO_EXPAND_FALLBACK_ROWS",
+    "UPDATES_COMMENT_GAP_S",
+    "UPDATES_COMMITS_CAP",
+    "UPDATES_DEFAULT_LIMIT",
+    "UPDATES_GAP_S",
+    "UPDATES_MAX_LIMIT",
+    "UPDATES_MAX_MEMBERS",
+    "UPDATES_REFS_CAP",
+    "UPDATES_SPAN_S",
     "blocks_remote_images",
     "client_settings_dict",
 ]

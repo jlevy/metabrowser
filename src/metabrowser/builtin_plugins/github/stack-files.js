@@ -146,7 +146,7 @@ export function stackFilesEnvelope(answer, rows, offset, how = {}) {
       : { ...none, last_refresh: ended(STACK_NOT_ONE_COMPARISON) };
   }
   if (how.failed === true) {
-    return { ...none, reason: null, last_refresh: ended("failed") };
+    return { ...none, reason: null, last_refresh: ended("gh_failed") };
   }
   return {
     ...none,

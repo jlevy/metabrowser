@@ -264,6 +264,30 @@ import Testing
         #expect(state.pageToLoad(hasPage: true) == nil)
     }
 
+    /// A failed provisional navigation to page B while page A is still committed makes
+    /// Reload retry page B; reopening on page A or committing clears the failed URL.
+    @Test func reloadRetriesFailedProvisionalURLAndReopeningClearsIt() {
+        var state = WebPaneState()
+        _ = state.open(readme, hasPage: false)
+        state.noteFailure(guide.url)
+        #expect(state.failedURL == guide.url)
+        #expect(state.pageToLoad(hasPage: true) == guide.url)
+
+        // Reopening the pane on the already-committed page keeps it (load == nil) and
+        // clears the stale failed URL so a later Reload reloads the committed page.
+        #expect(state.open(readme, hasPage: true) == keeps(nil))
+        #expect(state.failedURL == nil)
+        #expect(state.pageToLoad(hasPage: true) == nil)
+
+        state.noteFailure(guide.url)
+        state.clearFailure()
+        #expect(state.failedURL == nil)
+
+        state.noteFailure(guide.url)
+        state.discard()
+        #expect(state.failedURL == nil)
+    }
+
     /// Clearing another site's data leaves the pane alone, so text the user has not sent
     /// stays; clearing any of its own domains, or all, reloads it.
     @Test func clearingReloadsOnlyAPaneOfAClearedSite() {
@@ -379,7 +403,7 @@ import Testing
     }
 
     /// A button scrolled out of sight, or of no size, leaves the popover pointing at the web
-    /// view's top right corner, where the button sits.
+    /// view's top right corner.
     @Test func aButtonOutOfSightPointsAtTheTopRightCorner() {
         let gone = CGRect(x: 880, y: -100, width: 100, height: 24)
         #expect(WebPopoverLayout.anchor(gone, viewportWidth: 1000, in: bounds, flipped: true)

@@ -151,6 +151,11 @@ class Element {
     }
   }
   prepend(...children) {
+    for (const child of children) {
+      if (typeof child !== "string") {
+        child.parentNode = this;
+      }
+    }
     this.children.unshift(...children);
   }
   replaceChildren(...children) {
@@ -339,6 +344,11 @@ function withLinkCards(sdk) {
 async function importPage(url) {
   const page = await import(url).then(withOperationalRequests);
   const { documentComparisons } = await import(comparisonPrefetchUrl).then(withOperationalRequests);
+  const { sharedRenderedTextCache } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/conversation-view.js"))
+      .href
+  );
+  sharedRenderedTextCache.clear();
   return {
     ...page,
     mountPullPage(container, options, sdk, ...rest) {
@@ -2045,7 +2055,7 @@ async function tabKeys(page) {
       .map((command) => command.bindings.visible.join(""))
       .join(" ");
   const live = () =>
-    ["conversation", "docs", "files", "guided", "checks"].filter((id) =>
+    ["conversation", "commits", "docs", "files", "guided", "checks"].filter((id) =>
       registry.isLive(`plugin.github.pull.tab.${id}`),
     );
   /** Press `key`, and say what the page did: the route it opened, or the tab now shown. */
@@ -2107,8 +2117,7 @@ async function tabKeys(page) {
   steps.push(`the record arrives and paintHeader keeps the column: ${keyed().join(", ")}`);
   steps.push(`live: ${live().join(" ")}`);
   // The header's links and actions are situational: numbered by their place, 1 to 9. View
-  // on GitHub is the header's corner's button, which is not numbered (mb-4wqh), so Browse
-  // code is 1.
+  // on GitHub, the title's button, is not numbered (mb-4wqh), so Browse code is 1.
   steps.push(`numbered: ${numbered()}`);
   steps.push(await numberResult("1"));
   steps.push(result("c"));
@@ -2334,9 +2343,10 @@ async function checkRows(page) {
   const list = container.querySelector(".github-pull-checks");
   assert.ok(list, "the Checks tab lists its checks");
   const rows = list.children.map((row) => {
-    const [badge, space, name, ...rest] = row.children;
+    const [badge, said] = row.children;
     assert.ok(badge.classes.has("file-header-badge"), "a row leads with its status badge");
-    assert.equal(space, " ");
+    assert.ok(said.classes.has("github-pull-check-said"), "details sit in the aligned column");
+    const [name, ...rest] = said.children;
     assert.equal(name.tag, "span");
     assert.equal(name.getAttribute("class"), null, "the name is plain text, not a link");
     const link = rest.find((node) => node.tag === "a") ?? null;
@@ -2519,7 +2529,7 @@ async function mergeStatusSection(page) {
   const toCheck = checksRow.children[1].children.find((node) => node.tag === "a");
   assert.equal(toCheck.getAttribute("aria-label"), "View check: docs");
   const listed = pane.querySelector(".github-pull-checks").children;
-  const running = listed.find((row) => row.children[2].textContent === "docs");
+  const running = listed.find((row) => row.children[1].children[0].textContent === "docs");
   assert.equal(running.getAttribute("tabindex"), "-1", "the row the link names takes focus");
   const moves = [];
   running.scrollIntoView = (options) => moves.push(`scrolled ${options.block}`);
@@ -2637,7 +2647,7 @@ async function checkLinkByPlace(page) {
   });
   const { container, handle } = await mountOn(page, body, "checks", () => "now");
   const listed = container.querySelector(".github-pull-checks").children;
-  const named = listed.filter((row) => row.children[2].textContent === "docs");
+  const named = listed.filter((row) => row.children[1].children[0].textContent === "docs");
   assert.equal(named.length, 2, "two checks named docs, the failing one first");
   const [failing, waitedFor] = named;
   assert.ok(listed.indexOf(failing) < listed.indexOf(waitedFor));
@@ -2705,8 +2715,8 @@ async function headerAges(page) {
       .querySelector(".github-pull-opened")
       .children.find((node) => node.classes?.has("github-pull-quiet"));
     // The ages, cut short before the link after them, Browse code where there is code to
-    // browse (B4 of review B on #506). View on GitHub is not among them: it is the header's
-    // corner's (mb-4wqh).
+    // browse (B4 of review B on #506). View on GitHub is not among them: it is the title's
+    // (mb-4wqh).
     const [agesText, links] = line.children;
     assert.ok(agesText.classes.has("github-pull-ages"));
     assert.ok(links === undefined || links.classes.has("github-pull-ages-links"));
@@ -2764,14 +2774,13 @@ async function headerAges(page) {
 // of its own: a status line that says what to retry or fetch ends in its remedy (mb-ablv).
 // tests/dom/github-pull-header-chrome.mjs measures that a late chip moves nothing.
 async function headerShape(page) {
-  // The header's corner, the View on GitHub button's, is no row: it is placed in the page's
-  // upper right, out of the rows' flow (mb-4wqh).
+  // The header's title row holds the heading and the View on GitHub button's slot (mb-1wly).
   const rows = (container) =>
     container
       .querySelector(".github-pull-header")
       .children.filter((node) => node.hidden !== true && !node.classes.has("view-header-end"))
       .map((node) =>
-        node.tag === "h1"
+        node.tag === "h1" || node.classes.has("github-pull-title-row")
           ? "title"
           : [...node.classes].find((name) => name.startsWith("github-pull-")).slice(12),
       );
@@ -2813,13 +2822,19 @@ async function headerShape(page) {
     stale: recorded.stale.body,
     "stale, changed on GitHub": { ...structuredClone(recorded.stale.body), changed: true },
     "on its way": recorded.absent.body,
-    // Something to say: the last refresh failed, or the checkout is at the pull request's
-    // head. Code served on that head followed it there, and says nothing. A rate limit's hold, and a server with no
-    // GitHub repository, are said in the note's place.
+    // Something to say: an ambient network error over a cached pull request is suppressed
+    // from the header and reported through Cloud Status; an actionable failure or the
+    // checkout at the head still shows on the status line.
     failed: recorded.failed.body,
-    // A record still current whose last refresh failed: nothing will ask again by itself, so
-    // the failure ends in Retry (mb-ablv). A stale one is asked for again, and offers none.
     "failed, still current": { ...structuredClone(recorded.failed.body), state: "current" },
+    "failed, actionable": {
+      ...structuredClone(recorded.failed.body),
+      state: "current",
+      last_refresh: {
+        ...recorded.failed.body.last_refresh,
+        outcome: "gh_failed",
+      },
+    },
     "held by a rate limit": (() => {
       const body = structuredClone(recorded.current.body);
       body.state = "stale";
@@ -2852,17 +2867,17 @@ async function headerShape(page) {
     },
   };
   /** What each variant's status line says, on every tab, or null where it is not there. */
-  // A failure ends in its Details, the event log's records for it (mb-9zp5).
+  // Tier 1 suppresses ambient network_error on cached PRs; actionable errors and empty/unfetched
+  // PRs still render on the status line without inline Details.
   const STATUS = {
-    failed: "Could not reach GitHub.Details",
-    "failed, still current": "Could not reach GitHub.DetailsRetry",
+    "failed, actionable": "GitHub CLI could not complete the request.Retry",
     "a checkout at the head":
       "This checkout’s HEAD is this pull request’s head. Browse the checkout",
-    "on its way, its last refresh failed": "Could not reach GitHub.Details",
+    "on its way, its last refresh failed": "Could not reach GitHub.",
   };
   /** What each variant's status line offers as its remedy, or none (mb-ablv). */
   const REMEDY = {
-    "failed, still current": "Retry",
+    "failed, actionable": "Retry",
   };
   /** What each variant's note says when there is an issue. */
   const NOTE = {
@@ -2913,7 +2928,7 @@ async function headerShape(page) {
         // paints it from; one with a description has it as its tooltip; one without a
         // color is the neutral chip, and one without a description has no tooltip.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
@@ -2942,7 +2957,7 @@ async function headerShape(page) {
       if (name === "labels named alone") {
         // The one the repository's set holds is colored and titled from it on first paint.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
@@ -2983,6 +2998,11 @@ async function headerShape(page) {
       }
       // The status line is there exactly while it has something to say, and says it.
       assert.equal(
+        container.querySelector(".github-pull-details-toggle"),
+        null,
+        `${name} ${tab}: never renders an inline Details toggle`,
+      );
+      assert.equal(
         status.hidden === true ? null : status.textContent,
         STATUS[name] ?? null,
         `${name} ${tab}: the status line`,
@@ -3008,13 +3028,18 @@ async function headerShape(page) {
         container.querySelector(".tab-bar"),
         `${name} ${tab}: the tab bar is under the header from first paint`,
       );
-      assert.equal(header.parentNode.children.indexOf(header), 0);
+      assert.ok(
+        header.parentNode.children[0].classes.has("view-header-eyebrow"),
+        `${name} ${tab}: detail eyebrow sits first, outside cold hold`,
+      );
+      assert.equal(header.parentNode.children.indexOf(header), 1);
       shapes[`${name} ${tab || "conversation"}`] = rows(container).join(" ");
       assert.equal(
         rows(container).join(" "),
         [
-          "title opened meta branches",
+          "title opened",
           ...(labelled ? ["labels"] : []),
+          "meta branches",
           ...(name in STATUS ? ["status"] : []),
           // The size line, then the Diff summary under it (docs/design-system.md, "Change
           // Size Line").
@@ -3029,9 +3054,9 @@ async function headerShape(page) {
   assert.deepEqual(
     new Set(Object.values(shapes)),
     new Set([
-      "title opened meta branches labels size summary",
+      "title opened labels meta branches size summary",
       "title opened meta branches size summary",
-      "title opened meta branches labels status size summary",
+      "title opened labels meta branches status size summary",
       "title opened meta branches status size summary",
     ]),
     JSON.stringify(shapes, null, 2),
@@ -3326,7 +3351,7 @@ async function statusRemedies(page) {
   const posts = [];
   /** @type {((answer: unknown) => void) | null} */
   let reply = null;
-  const mount = async (body, reader) => {
+  const mount = async (body, reader, extraSdk = {}) => {
     globalThis.document = {
       visibilityState: "visible",
       addEventListener() {},
@@ -3372,6 +3397,7 @@ async function statusRemedies(page) {
         navigation: { href: () => "/view/", async open() {} },
         sourceKind: () => "filesystem",
         icons: { toggle: "" },
+        ...extraSdk,
       },
     );
     await settle();
@@ -3382,6 +3408,11 @@ async function statusRemedies(page) {
     const remedy = container.querySelector(".github-pull-remedy");
     const note = container.querySelector(".github-pull-note");
     const waiting = remedy?.getAttribute("aria-disabled") === "true" ? " (waiting)" : "";
+    assert.equal(
+      container.querySelector(".github-pull-details-toggle"),
+      null,
+      `${what}: never renders an inline Details toggle`,
+    );
     steps.push(
       `${what}: status ${status.hidden ? "none" : `"${status.textContent}"`}; ` +
         `remedy ${remedy === null ? "none" : `${remedy.textContent}${waiting}`}; ` +
@@ -3390,9 +3421,46 @@ async function statusRemedies(page) {
         `Refresh ${handle.canRefresh() ? "may refresh it" : "has nothing to refresh"}`,
     );
   };
-  // A record still current whose last refresh failed: nothing will ask again by itself, so
-  // the failure ends in Retry.
-  const failed = { ...structuredClone(recorded.failed.body), state: "current" };
+  // Tier 1: a cached record whose last refresh hit ambient network_error suppresses the inline
+  // header banner and reports offline status through registerHealthProvider("github-pull", ...).
+  const registeredHealth = new Map();
+  const ambientFailed = { ...structuredClone(recorded.failed.body), state: "current" };
+  const ambient = await mount(ambientFailed, true, {
+    objects: {
+      registerHealthProvider(partId, fn) {
+        registeredHealth.set(partId, fn);
+        return () => {
+          if (registeredHealth.get(partId) === fn) {
+            registeredHealth.delete(partId);
+          }
+        };
+      },
+    },
+  });
+  assert(registeredHealth.has("github-pull"), "pull-page registers github-pull health provider");
+  assert.deepEqual(registeredHealth.get("github-pull")(), {
+    id: "github-pull",
+    level: "offline",
+    summary: "Could not reach GitHub.",
+    last_ok_at: ambientFailed.fetched_at,
+    refreshing: false,
+    reset_at: null,
+    dependsOnRemote: true,
+  });
+  say(ambient, "a current record with ambient network_error");
+  ambient.handle.dispose();
+  assert.equal(registeredHealth.size, 0, "pull-page unregisters github-pull health on dispose");
+
+  // An actionable non-network failure on a cached record still renders its Retry remedy inline
+  // (without inline Details).
+  const failed = {
+    ...structuredClone(recorded.failed.body),
+    state: "current",
+    last_refresh: {
+      ...recorded.failed.body.last_refresh,
+      outcome: "gh_failed",
+    },
+  };
   const current = await mount(failed, true);
   say(current, "a current record whose last refresh failed");
   const retry = current.container.querySelector(".github-pull-remedy");
@@ -3410,8 +3478,8 @@ async function statusRemedies(page) {
   await settle();
   say(current, "the refresh runs");
   current.handle.dispose();
-  // A pull request not fetched yet, opened by a direct link after its last fetch failed: the
-  // page's word goes to the status line with the failure, and ends in Fetch.
+  // A pull request not fetched yet, opened by a direct link after its last fetch failed:
+  // Tier 2 renders one unified calm notice ending in Fetch, with no inline Details.
   const unfetched = {
     ...structuredClone(recorded.absent.body),
     last_refresh: {
@@ -3435,15 +3503,116 @@ async function statusRemedies(page) {
   const otherVersion = await mount(other, false);
   say(otherVersion, "a direct link to a copy saved by another version");
   otherVersion.handle.dispose();
+  const savedDataStore = require("./sdk-sandbox.js").createSdkSandbox().MetabrowserObjectStore;
+  // `newer_cache` / `unknown_cache`: status line shows Reset saved data (no inline Details),
+  // posts `{}` to cache-clear, ignores 409 body text, and triggers pull-refresh on 200.
+  for (const outcome of ["newer_cache", "unknown_cache"]) {
+    const cachePosts = [];
+    let clearStatus = 409;
+    globalThis.document = {
+      visibilityState: "visible",
+      addEventListener() {},
+      removeEventListener() {},
+      createElement: (tag) => new Element(tag),
+      importNode: () => new Element("svg"),
+    };
+    globalThis.window = {
+      location: { pathname: `/pull/${recorded.absent.body.number}` },
+      setTimeout: () => Symbol(),
+      clearTimeout() {},
+    };
+    const cacheEnvelope = {
+      ...structuredClone(recorded.absent.body),
+      last_refresh: {
+        outcome,
+        message: "SECRET_OUTCOME_DETAIL",
+        reset_at: null,
+        at: "2026-09-17T12:30:00Z",
+      },
+    };
+    globalThis.fetch = async (route, options = {}) => {
+      if (options.method === "POST") {
+        cachePosts.push({
+          route,
+          body: options.body,
+          contentType: options.headers?.["content-type"],
+        });
+        if (route === "/api/plugin/github/cache-clear") {
+          return {
+            ok: clearStatus === 200,
+            status: clearStatus,
+            headers: { get: () => null },
+            json: async () =>
+              clearStatus === 409
+                ? { error: "SECRET_CACHE_CLEAR_ERROR", code: "cache_unwritable" }
+                : { cleared: 1, source: "https://github.com/octo/demo" },
+          };
+        }
+        return {
+          status: 202,
+          headers: { get: () => null },
+          json: async () => ({
+            pull: { ...structuredClone(recorded.absent.body), refreshing: true },
+          }),
+        };
+      }
+      return route.startsWith("/api/plugin/github/pull?")
+        ? { status: 200, headers: { get: () => null }, json: async () => cacheEnvelope }
+        : { status: 304, headers: { get: () => null } };
+    };
+    const container = new Element("main");
+    const handle = page.mountPullPage(
+      container,
+      { number: recorded.absent.body.number, tab: "" },
+      {
+        perf,
+        ensureAsset: async () => {},
+        whenIdle: require("./sdk-idle-fixture.js").whenIdle,
+        ensureKindAssets: async () => {},
+        ...require("./sdk-ref-fixture.js").refHelpers(document),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
+        formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
+        navigation: { href: () => "/view/", async open() {} },
+        sourceKind: () => "filesystem",
+        icons: { toggle: "" },
+        // The page's one reset, asking through this story's fetch.
+        savedGitHubData: savedDataStore.createSavedDataReset(savedDataStore.createObjectStore(), {
+          fetch: (route, init) => globalThis.fetch(route, init),
+        }),
+      },
+    );
+    await settle();
+    const status = container.querySelector(".github-pull-status");
+    const remedy = container.querySelector(".github-pull-remedy");
+    const details = container.querySelector(".github-pull-details-toggle");
+    assert.equal(remedy?.textContent, "Reset saved data", `${outcome} shows Reset saved data`);
+    assert.equal(details, null, `${outcome} omits inline Details toggle`);
+    assert(!status.textContent.includes("SECRET_OUTCOME_DETAIL"));
+    remedy.events.get("click")();
+    await settle();
+    assert.deepEqual(cachePosts[0], {
+      route: "/api/plugin/github/cache-clear",
+      body: "{}",
+      contentType: "application/json",
+    });
+    assert(status.textContent.includes("Could not reset saved GitHub data."));
+    assert(!status.textContent.includes("SECRET_CACHE_CLEAR_ERROR"));
+    clearStatus = 200;
+    remedy.events.get("click")();
+    await settle();
+    assert.equal(cachePosts[1]?.route, "/api/plugin/github/cache-clear");
+    assert.equal(cachePosts[2]?.route, "/api/plugin/github/pull-refresh");
+    handle.dispose();
+  }
   return steps;
 }
 
-// A Diff summary that has not arrived at the event log's late threshold, and a refresh that
-// failed, each offer the event log's Details (mb-9zp5): the owner saw a summary still loading
-// after many seconds and had no way to tell slow from stuck, nor a record of it. The reporter
-// (static/event-reports.js, run by tests/dom/event-reports-session.js) is stood in for: the
-// waits the page names, how each ends, and the records it asks the Details for are told, in
-// order, for the golden.
+// A Diff summary wait is still reported to `/api/event-log` via `eventReports.wait(...)`
+// (surfacing in the Cloud Status popover), without injecting an inline late banner or inline
+// Details toggle into the pull request header.
 async function eventLogDetails(page) {
   const told = [];
   const waits = [];
@@ -3456,12 +3625,6 @@ async function eventLogDetails(page) {
       const wait = { name, options, ended: [] };
       waits.push(wait);
       return { end: (outcome) => wait.ended.push(outcome) };
-    },
-    async showDetails(panel, query, options) {
-      told.push(
-        `Details asked for ${JSON.stringify(query)}, abortable ${options.signal !== undefined}`,
-      );
-      panel.replaceChildren("Still running: checkout._pull_job for 61.0 s");
     },
   };
   const sdk = {
@@ -3485,95 +3648,42 @@ async function eventLogDetails(page) {
     row.children.length === 1
       ? row.children[0].classes.has("github-pull-summary-pending")
         ? "the pending placeholder"
-        : row.children[0].classes.has("github-pull-summary-late")
-          ? `the late line "${row.children[0].textContent}"`
-          : row.children[0].classes.has("diff-summary")
-            ? "the summary"
-            : "another node"
+        : row.children[0].classes.has("diff-summary")
+          ? "the summary"
+          : "another node"
       : `${row.children.length} nodes`;
   const tell = (step, mounted) => told.push(`${step}: ${holds(mounted.row())}; ${waited()}`);
 
-  // A wait that runs late, its Details opened and closed, and the page left before it ends.
+  // A wait that never finishes reports to eventReports without injecting an inline late line or
+  // Details toggle, and ends as never_completed when the page is left.
   const stuck = await mountScripted(page, "", { sdk });
-  const header = stuck.row().parentNode;
   tell("mounted, the comparison not yet read", stuck);
   assert.deepEqual(
     assets.filter((name) => name === "event-reports"),
     ["event-reports"],
     "the reporter is asked for once, on demand",
   );
-  waits[0].options.onLate(10_000);
-  tell("still waiting at the late threshold", stuck);
-  const late = stuck.row().children[0];
-  assert.equal(late.getAttribute("role"), "status", "the late line is announced");
-  const toggle = late.querySelector(".github-pull-details-toggle");
-  assert.equal(toggle.tag, "button", "Details is a button, so it takes focus and Enter");
-  assert.equal(toggle.getAttribute("type"), "button");
-  assert.equal(toggle.getAttribute("aria-controls"), "github-pull-details-7");
-  const expanded = () => toggle.getAttribute("aria-expanded");
-  assert.equal(expanded(), "false");
-  toggle.events.get("click")();
-  await settle();
-  const panel = header.querySelector(".event-log-details");
-  assert.equal(header.children.at(-1), panel, "the panel is the header's last row while open");
-  assert.equal(panel.getAttribute("role"), "region");
-  assert.equal(panel.getAttribute("id"), "github-pull-details-7");
-  told.push(`Details opened: expanded ${expanded()}; the panel says "${panel.textContent}"`);
-  toggle.events.get("click")();
-  told.push(
-    `Details closed: expanded ${expanded()}; panel in the header ${panel.parentNode === header}`,
-  );
-  toggle.events.get("click")();
-  await settle();
+  assert.equal(waits[0].options.onLate, undefined, "wait does not inject an inline late banner");
+  assert.equal(stuck.container.querySelector(".github-pull-summary-late"), null);
+  assert.equal(stuck.container.querySelector(".github-pull-details-toggle"), null);
+  assert.equal(stuck.container.querySelector(".event-log-details"), null);
   stuck.handle.dispose();
-  told.push(
-    `the page left: panel in the header ${panel.parentNode === header}; expanded ${expanded()}; ${waited()}`,
-  );
+  tell("the page left before arrival", stuck);
 
-  // A wait that runs late and then ends: the summary takes the late line's place, and the
-  // Details it offered close with it.
-  waits.length = 0;
-  const slow = await mountScripted(page, "", { sdk });
-  waits[0].options.onLate(10_000);
-  tell("another page, late", slow);
-  const slowToggle = slow.row().querySelector(".github-pull-details-toggle");
-  slowToggle.events.get("click")();
-  await settle();
-  const slowPanel = slow.container.querySelector(".event-log-details");
-  await slow.idle();
-  tell("its comparison read, its Details open", slow);
-  told.push(
-    `the late line's Details: expanded ${slowToggle.getAttribute("aria-expanded")}; panel in the header ${slowPanel.parentNode !== null}`,
-  );
-  slow.handle.dispose();
-
-  // A wait that ends before its threshold is ended, and never late.
+  // A wait that completes ends ok and draws the summary cleanly.
   waits.length = 0;
   const quick = await mountScripted(page, "", { sdk });
   await quick.idle();
   tell("a page whose comparison is read at once", quick);
   quick.handle.dispose();
 
-  // A failed refresh's Details read the window before it ended, to a minute after.
+  // A failed refresh never renders an inline Details toggle or panel on the PR header.
   const failed = await mountOn(page, recorded.failed.body, "", () => "now", sdk);
   const status = failed.container.querySelector(".github-pull-status");
-  const failureToggle = status.querySelector(".github-pull-details-toggle");
-  assert.equal(failureToggle.getAttribute("data-details"), "failure");
-  told.push(
-    `a failed refresh, ended ${recorded.failed.body.last_refresh.at}: "${status.textContent}"`,
-  );
-  failureToggle.events.get("click")();
-  await settle();
-  assert.equal(failureToggle.getAttribute("aria-expanded"), "true");
+  assert.equal(failed.container.querySelector(".github-pull-details-toggle"), null);
+  assert.equal(failed.container.querySelector(".event-log-details"), null);
+  told.push(`a cached failed refresh: status hidden ${status.hidden === true}`);
   failed.handle.dispose();
-
-  // With no reporter, as on a page that cannot load it, Details says so.
-  const bare = await mountOn(page, recorded.failed.body, "", () => "now");
-  const bareToggle = bare.container.querySelector(".github-pull-details-toggle");
-  bareToggle.events.get("click")();
-  await settle();
-  told.push(`no reporter: "${bare.container.querySelector(".event-log-details").textContent}"`);
-  bare.handle.dispose();
   return told;
 }
 
@@ -4278,42 +4388,46 @@ async function coldHold(page) {
   return told;
 }
 
-// The View on GitHub button on a pull request's page (mb-4wqh): the header's corner, a
+// The View on GitHub button on a pull request's page (mb-4wqh): its slot, a
 // `.view-header-end` marked `data-counterpart`, right after the title, so the reading order is
 // the title and then the button, from the cold header on. The page asks the SDK's
 // `mountCounterpart` for the button of the address it is at after each header paint, the SDK
 // asking the server once per address (plugin-sdk-views.js): the tab's own address, and the
-// changed file's once the shell moves the address to it. It is one corner for the page's
-// life, so a repaint moves nothing. An SDK with no button leaves the corner empty. Where the
-// corner is drawn is paint, measured by tests/dom/github-pull-header-chrome.mjs (`corner`).
+// changed file's once the shell moves the address to it. It is one slot for the page's
+// life, so a repaint moves nothing. An SDK with no button leaves the slot empty. Where the
+// slot is drawn is paint, measured by tests/dom/github-pull-header-chrome.mjs (`counterpart`).
 // Told in order for the golden.
 async function counterpartSteps(page) {
   const told = [];
   const asked = [];
-  let corner = null;
+  let slot = null;
   const mountCounterpart = async (_element, address) => {
     asked.push(address);
     return null;
   };
   const tell = (step, container) => {
     const header = container.querySelector(".github-pull-header");
-    const corners = header === null ? [] : header.querySelectorAll(":scope > .view-header-end");
+    const slots = header === null ? [] : header.querySelectorAll(".view-header-end");
     const asks = `asked ${asked.length === 0 ? "for none" : asked.join(", ")}`;
     asked.length = 0;
-    if (corners.length === 0) {
-      told.push(`${step}: no corner; ${asks}`);
+    if (slots.length === 0) {
+      told.push(`${step}: no slot; ${asks}`);
       return;
     }
-    assert.equal(corners.length, 1, "the header has one corner");
-    const [shown] = corners;
-    assert.equal(shown.getAttribute("data-counterpart"), "", "the corner leaves the button room");
-    const before = header.children[header.children.indexOf(shown) - 1];
+    assert.equal(slots.length, 1, "the header has one slot");
+    const [shown] = slots;
+    assert.ok(
+      shown.parentNode.classes.has("github-pull-title-row"),
+      "the slot sits in the title row",
+    );
+    assert.equal(shown.getAttribute("data-counterpart"), "", "the slot holds the button's width");
+    const before = shown.parentNode.children[shown.parentNode.children.indexOf(shown) - 1];
     const after = before.classes.has("github-pull-title")
       ? `the title "${before.children[1]?.textContent ?? before.textContent}"`
       : before.className;
-    const kept = corner === null ? "" : shown === corner ? ", the same corner" : ", a new corner";
-    corner = shown;
-    told.push(`${step}: the corner after ${after}${kept}; ${asks}`);
+    const kept = slot === null ? "" : shown === slot ? ", the same slot" : ", a new slot";
+    slot = shown;
+    told.push(`${step}: the slot after ${after}${kept}; ${asks}`);
   };
   const cold = await mountScripted(page, "", { cold: true, mountCounterpart, routes: true });
   tell("mounted with no record in hand", cold.container);
@@ -4328,10 +4442,10 @@ async function counterpartSteps(page) {
   await settle();
   tell("the route shows Checks", cold.container);
   cold.handle.dispose();
-  corner = null;
+  slot = null;
   const none = await mountScripted(page, "");
   tell("an SDK with no button", none.container);
-  assert.equal(corner.children.length, 0, "an SDK with no button leaves the corner empty");
+  assert.equal(slot.children.length, 0, "an SDK with no button leaves the slot empty");
   none.handle.dispose();
   return told;
 }
@@ -4457,7 +4571,9 @@ async function run() {
     const title = container.querySelector(".github-pull-title-with-state");
     assert.equal(title.tag, "h1");
     assert.ok(title.classes.has("page-heading"));
-    assert.ok(title.parentNode.classes.has("page-reading-column"));
+    const titleRow = title.parentNode;
+    assert.ok(titleRow.classes.has("github-pull-title-row"));
+    assert.ok(titleRow.parentNode.classes.has("page-reading-column"));
     assert.ok(container.querySelector(".tab-bar").parentNode.classes.has("page-reading-column"));
     assert.ok(!container.querySelector(".github-pull-body").classes.has("page-reading-column"));
     const [icon, titleText, , number] = title.children;
@@ -4471,13 +4587,17 @@ async function run() {
     assert.ok(number.classes.has("github-pull-number"));
     assert.equal(title.textContent.endsWith("Count to two in the app #7"), true);
     const meta = container.querySelector(".github-pull-meta");
-    // The corner stays out of the rows' flow. State and ages lead the metadata.
+    // The button's slot sits right after the title inside `.github-pull-title-row`. State
+    // and ages lead the metadata below.
     const opened = container.querySelector(".github-pull-opened");
-    const titleIndex = title.parentNode.children.indexOf(title);
-    const corner = title.parentNode.children[titleIndex + 1];
-    assert.ok(corner.classes.has("view-header-end"));
-    assert.equal(title.parentNode.children[titleIndex + 2], opened);
-    assert.equal(title.parentNode.children[titleIndex + 3], meta);
+    const labels = container.querySelector(".github-pull-labels");
+    const titleRowIndex = titleRow.parentNode.children.indexOf(titleRow);
+    assert.equal(titleRow.children[0], title);
+    const slot = titleRow.children[1];
+    assert.ok(slot.classes.has("view-header-end"));
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 1], opened);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 2], labels);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 3], meta);
     // The author's row is its lead alone, the details then the freshness note (mb-ne91).
     const [lead] = meta.children;
     assert.ok(lead.classes.has("github-pull-meta-lead"));
@@ -4496,7 +4616,7 @@ async function run() {
     const [stateBadgeSlot, readinessSlot, ages, stackSlot] = opened.children;
     assert.ok(stateBadgeSlot.classes.has("github-pull-state-slot"));
     assert.ok(readinessSlot.classes.has("github-pull-readiness-slot"));
-    const [readinessLink, ...readinessSizers] = readinessSlot.children;
+    const [readinessLink, ...readinessRest] = readinessSlot.children;
     const shownReadiness = recorded.current.body.readiness;
     assert.equal(readinessLink.tag, "a");
     assert.equal(readinessLink.getAttribute("href"), "/pull/7/checks");
@@ -4526,15 +4646,7 @@ async function run() {
     );
     assert.equal(verdictGlyph.getAttribute("aria-hidden"), "true");
     assert.equal(verdictGlyph.getAttribute("aria-label"), null);
-    assert.ok(readinessSizers.length > 0);
-    assert.ok(
-      readinessSizers.every(
-        (sizer) =>
-          sizer.classes.has("github-pull-badge-sizer") &&
-          sizer.getAttribute("aria-hidden") === "true",
-      ),
-    );
-    assert.ok(readinessSizers.some((sizer) => sizer.textContent === shownReadiness.label));
+    assert.equal(readinessRest.length, 0);
     assert.ok(ages.classes.has("github-pull-quiet") && ages.textContent.startsWith("Opened "));
     assert.ok(stackSlot.classes.has("github-pull-stacks"));
     assert.ok(stackSlot.children[0].classes.has("github-pull-stack-strut"));
@@ -4550,8 +4662,8 @@ async function run() {
     // on a line of their own under the sentence.
     const branches = container.querySelector(".github-pull-branches");
     assert.equal(
-      title.parentNode.children.indexOf(branches),
-      title.parentNode.children.indexOf(meta) + 1,
+      titleRow.parentNode.children.indexOf(branches),
+      titleRow.parentNode.children.indexOf(meta) + 1,
     );
     assert.equal(branches.textContent, "forker:count-to-two → octo:topic");
     const merge = branches.children.find((node) => node.className === "merge-refs");
@@ -4560,7 +4672,7 @@ async function run() {
     assert.equal(source.dataset.tipText, "forker:count-to-two");
     assert.equal(target.dataset.tipText, "octo:topic");
     assert.equal(arrow.getAttribute("aria-label"), "merges into");
-    // View on GitHub is the corner's button, which this SDK does not draw, and no link in
+    // View on GitHub is the title's button, which this SDK does not draw, and no link in
     // the header's rows (mb-4wqh).
     assert.ok(
       ![...container.descendants()].some(
@@ -4576,6 +4688,7 @@ async function run() {
         .map((tab) => [tab.textContent, tab.getAttribute("href")]),
       [
         ["Conversation", "/pull/7"],
+        ["Commits", "/pull/7/commits"],
         ["Docs", "/pull/7/docs"],
         ["Changes", "/pull/7/files"],
         ["Checks", "/pull/7/checks"],
@@ -5079,14 +5192,19 @@ async function run() {
   );
   // A rate limit's hold says when it lifts in the reader's short form: a time of day when it
   // lifts today, a short date and time when not (B3 of review B on #506). In en-US and UTC
-  // here, so the golden is the same on every machine.
+  // here (`tests/dom/sdk-sandbox.js`), so the golden is the same on every machine.
   const nine = Date.UTC(2026, 8, 17, 9, 0);
   const holdLifts = Object.fromEntries(
     [
       ["today", Date.UTC(2026, 8, 17, 14, 5)],
       ["tomorrow", Date.UTC(2026, 8, 18, 0, 30)],
       ["next year", Date.UTC(2027, 0, 2, 8, 0)],
-    ].map(([when, lift]) => [when, page.holdLiftText(lift, nine, "en-US", "UTC")]),
+    ].map(([when, lift]) => [
+      when,
+      globalThis.window.metabrowser
+        .rateLimitText(new Date(lift).toISOString(), nine)
+        .match(/Next attempt after (.+)\.$/u)?.[1],
+    ]),
   );
   const headerSummarySteps = await headerSummary(page);
   const summaryBriefSteps = await summaryBrief(page);

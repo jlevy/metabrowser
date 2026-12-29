@@ -142,7 +142,7 @@ export const VERDICT_GLYPHS = Object.freeze({
   review_required: "eye",
   behind: "arrowUpToLine",
   checking: "circleDashed",
-  status_unavailable: "fileQuestionMark",
+  status_unavailable: "circleQuestionMark",
 });
 
 /**
@@ -252,7 +252,7 @@ const STROKE =
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 const GLYPHS = Object.freeze({
   checkCheck: // Lucide `check-check`
-  `<svg ${STROKE}><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>`,
+    '<svg viewBox="0 -0.25 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>',
   gitMergeConflict: // Lucide `git-merge-conflict`
   `<svg ${STROKE}><path d="M12 6h4a2 2 0 0 1 2 2v7"/><path d="M6 12v9"/><path d="M9 3 3 9"/><path d="M9 9 3 3"/><circle cx="18" cy="18" r="3"/></svg>`,
   merge: // Lucide `merge`
@@ -269,8 +269,8 @@ const GLYPHS = Object.freeze({
   `<svg ${STROKE}><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>`,
   circleDashed: // Lucide `circle-dashed`
   `<svg ${STROKE}><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>`,
-  fileQuestionMark: // Lucide `file-question-mark`
-  `<svg ${STROKE}><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M12 17h.01"/><path d="M9.1 9a3 3 0 0 1 5.82 1c0 2-3 3-3 3"/></svg>`,
+  circleQuestionMark: // Lucide `circle-question-mark`
+  `<svg ${STROKE}><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>`,
   fileDiff: // Lucide `file-diff`
   `<svg ${STROKE}><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg>`,
   fileCheck: // Lucide `file-check`
@@ -476,22 +476,4 @@ export function checkBadge(check) {
   );
   badge.dataset.bucket = check.bucket;
   return badge;
-}
-
-/**
- * The header's readiness slot's sizers: each label in `SLOT_LABELS` in a chip's box of no
- * height, its glyph's box before it, after the chip, so the slot is as wide as the widest chip
- * (github/styles.css, `.github-pull-readiness-slot`), as the state's badge's slot is the
- * widest state's. Hidden from assistive technology. Browser only.
- */
-export function readinessSizers() {
-  return SLOT_LABELS.map((label) => {
-    const sizer = document.createElement("span");
-    sizer.className = "file-header-badge github-pull-badge github-pull-badge-sizer";
-    sizer.setAttribute("aria-hidden", "true");
-    const box = document.createElement("span");
-    box.className = "github-pull-badge-glyph";
-    sizer.append(box, label);
-    return sizer;
-  });
 }

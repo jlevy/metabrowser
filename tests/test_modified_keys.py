@@ -119,6 +119,11 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
     ),
     "static/app.js": (
         Listener(
+            "Tab from the open settings button into the body-level settings menu",
+            _GUARD,
+            checks=("tests/dom/connectivity-chrome.mjs",),
+        ),
+        Listener(
             "the reader's key ending a tooltip's focus repair, which only notes it",
             None,
             via=("endTooltipFocusRepair",),
@@ -130,6 +135,34 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             "!event.altKey && !event.ctrlKey && !event.metaKey",
             via=("handleCommitRowKeydown",),
             unmounted="the commit row's own guard, which this PR did not change",
+        ),
+    ),
+    "static/health-status.js": (
+        Listener(
+            "the full activity-log overlay tab bar's arrows, Home, and End",
+            _GUARD,
+            via=("onFullBarKeydown", "handleTabBarKeydown"),
+            checks=("tests/dom/health-status-session.js",),
+        ),
+        Listener(
+            "Escape closing the full activity-log overlay",
+            _GUARD,
+            via=("onKeydown",),
+            checks=("tests/dom/health-status-session.js",),
+        ),
+        Listener(
+            "the Cloud Status popover tab bar's arrows, Home, and End",
+            _GUARD,
+            via=("onTabBarKeydown", "handleTabBarKeydown"),
+            checks=("tests/dom/health-status-session.js",),
+        ),
+    ),
+    "static/object-list.js": (
+        Listener(
+            "an object list's arrows, J, K, Home, End, Enter, and group toggles",
+            _GUARD,
+            via=("onKeyDown",),
+            checks=("tests/dom/object-list-session.js",),
         ),
     ),
     "static/plugin-sdk-views.js": (
@@ -194,7 +227,6 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             checks=("tests/dom/diff-view-behavior.js",),
         ),
     ),
-    "builtin_plugins/github/pulls-panel.js": (Listener("the reader's last input time", None),),
     "builtin_plugins/table/table-view.js": (
         Listener(
             "a table's rows and cells, and Escape in a record",
@@ -204,6 +236,20 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
         ),
         Listener("Enter in a table's Search, which asks at once", None, via=("onSearchKey",)),
     ),
+    "builtin_plugins/github/github-list-chrome.js": (
+        Listener(
+            "Enter and Escape in the Issues/Pulls list search input",
+            _GUARD,
+            unmounted="search input handler only intercepts unmodified Enter and Escape",
+        ),
+    ),
+    "builtin_plugins/github/pull-commits-view.js": (
+        Listener(
+            "Escape returning from single-commit diff to the PR commits list",
+            _GUARD,
+            unmounted="document Escape handler only intercepts unmodified Escape in single-commit view",
+        ),
+    ),
     "builtin_plugins/github/pull-page.js": (
         Listener(
             "the stack menu's trigger and rows",
@@ -211,9 +257,6 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             checks=("tests/dom/github-pull-stack-mount-behavior.js",),
         ),
         Listener("the files pane's scroll keeper, which only notes a key", None),
-    ),
-    "builtin_plugins/github/stack-page.js": (
-        Listener("a stack's page noting the reader's first key, which only notes it", None),
     ),
 }
 

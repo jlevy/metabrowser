@@ -16,10 +16,13 @@ directories are; there is no public registration surface for the alpha.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,11 +34,36 @@ if TYPE_CHECKING:
         ProviderUrlReducer,
         RepositorySelection,
     )
+    from metabrowser.connectivity import ConnectivityCoordinator
     from metabrowser.mirror_refresh import PullRequestSet
     from metabrowser.repository_context import RepositoryContext
+    from metabrowser.updates.registry import UpdateSource
 
-type PullRequestFetch = Literal["if_missing", "always"]
-"""When opening a pull request may fetch: only without a usable record, or always."""
+
+class SubsystemHealth(TypedDict):
+    """One subsystem row in ``GET /api/health``."""
+
+    id: str
+    level: Literal["online", "degraded", "offline"]
+    summary: str
+    last_ok_at: str | None
+    refreshing: bool
+    reset_at: str | None
+    consecutive_failures: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderHealthContext:
+    """Strictly in-memory context passed to :meth:`RepositoryProvider.health_summary`."""
+
+    app: Any
+    connectivity: ConnectivityCoordinator | None
+    mode: Literal["folder", "checkout", "mirror"]
+    repository_url: str | None = None
+
+
+type PullRequestFetch = Literal["if_missing", "always", "never"]
+"""When opening a pull request may fetch: only without a usable record, always, or never (cache-only)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,8 +201,28 @@ class CounterpartHost(Protocol):
         """The page that lists the pull requests of the repository at *clone_url*."""
         ...
 
+    def issues_url(self, clone_url: str) -> str | None:
+        """The page that lists the issues of the repository at *clone_url*."""
+        ...
+
+    def issue_url(self, clone_url: str, number: int) -> str | None:
+        """The page of issue *number* of the repository at *clone_url*."""
+        ...
+
     def stack_url(self, clone_url: str, number: int) -> str | None:
         """The page of native stack *number* of the repository at *clone_url*."""
+        ...
+
+    def contributors_url(self, clone_url: str) -> str | None:
+        """The page that shows the contributors graph of the repository at *clone_url*."""
+        ...
+
+    def pulse_url(self, clone_url: str) -> str | None:
+        """The page that shows the repository pulse of the repository at *clone_url*."""
+        ...
+
+    def activity_url(self, clone_url: str) -> str | None:
+        """The page that shows the repository activity of the repository at *clone_url*."""
         ...
 
     def file_anchor(self, path: bytes) -> FileAnchor:
@@ -256,6 +304,21 @@ class RepositoryProvider(Protocol):
         """
         ...
 
+    async def update_sources(self, app: Any) -> tuple[UpdateSource, ...]:
+        """Provider-backed activity sources for ``GET /api/updates`` on *app*, cache-only.
+
+        Return ``()`` when *app* does not serve a repository owned by this provider.
+        Reads from local cache only; never initiates network requests.
+        """
+        ...
+
+    def health_summary(self, context: ProviderHealthContext) -> SubsystemHealth | None:
+        """Return an in-memory :class:`SubsystemHealth` row for ``GET /api/health``, or ``None``.
+
+        Must read only in-memory state: zero subprocesses, zero network calls, zero disk scans.
+        """
+        ...
+
 
 @cache
 def installed_providers() -> tuple[RepositoryProvider, ...]:
@@ -318,6 +381,26 @@ async def provider_statuses() -> tuple[ProviderStatus, ...]:
     from metabrowser.builtin_plugins.github.gh_status import doctor_status
 
     return (await doctor_status(),)
+
+
+def provider_store_format() -> str:
+    """The id of the format this build keeps provider data in, which names its store.
+
+    A provider keeps what it fetched for a source in a store of its own format
+    (:func:`~metabrowser.cache.paths.source_pulls_directory`), so builds whose persisted
+    shapes differ never open the same file. Core reads nothing into the id beyond
+    requiring an entry name, which is what a path component and a lock file of it need.
+    The provider's module is imported alone, as :func:`url_reducers` imports each reducer:
+    it loads the provider's catalog on the first call and nothing else of the provider.
+    """
+
+    from metabrowser.builtin_plugins.github.provider_format import format_id
+    from metabrowser.cache.locks import is_entry_name
+
+    found = format_id()
+    if not is_entry_name(found):
+        raise ValueError("a provider format id is not an entry name")
+    return found
 
 
 def provider_git_config(remote_url: str) -> tuple[str, ...]:
@@ -419,8 +502,46 @@ async def ref_pulls_for(app: Any) -> RefPulls | None:
     return None
 
 
+async def update_sources_for(app: Any) -> tuple[UpdateSource, ...]:
+    """Activity sources contributed by installed providers for the repository *app* serves."""
+
+    collected: list[UpdateSource] = []
+    for provider in installed_providers():
+        try:
+            collected.extend(await provider.update_sources(app))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "repository provider %s update_sources failed: %s",
+                type(provider).__name__,
+                type(exc).__name__,
+            )
+    return tuple(collected)
+
+
+def provider_health_summaries(context: ProviderHealthContext) -> tuple[SubsystemHealth, ...]:
+    """In-memory health rows contributed by installed providers (zero I/O, zero subprocesses)."""
+
+    collected: list[SubsystemHealth] = []
+    for provider in installed_providers():
+        try:
+            summary = provider.health_summary(context)
+        except Exception as exc:
+            log.warning(
+                "repository provider %s health_summary failed: %s",
+                type(provider).__name__,
+                type(exc).__name__,
+            )
+            continue
+        if summary is not None:
+            collected.append(summary)
+    return tuple(collected)
+
+
 __all__ = [
     "CounterpartHost",
+    "ProviderHealthContext",
     "ProviderStatus",
     "PullRequestFetch",
     "PullRequestFile",
@@ -430,6 +551,7 @@ __all__ = [
     "RefPullState",
     "RefPulls",
     "RepositoryProvider",
+    "SubsystemHealth",
     "check_first_clone",
     "counterpart_host_for",
     "counterpart_hosts",
@@ -437,10 +559,13 @@ __all__ = [
     "open_pull_request",
     "provider_credential_hint",
     "provider_git_config",
+    "provider_health_summaries",
     "provider_statuses",
+    "provider_store_format",
     "pull_request_file",
     "ref_pulls_for",
     "served_pull_requests_for",
     "repository_context_for",
+    "update_sources_for",
     "url_reducers",
 ]

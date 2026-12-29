@@ -42,7 +42,10 @@ $ node tests/dom/file-watches-session.js
         "did": [
           "stream 1: opened /api/events?scope=root-depth-2",
           "timer 1: set for 10000 ms",
+          "timer 2: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 2: cancelled",
+          "timer 3: set for 35000 ms",
           "tree: snapshot of 1 entries applied"
         ],
         "after": {
@@ -50,7 +53,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -68,7 +72,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": []
@@ -91,7 +96,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -133,7 +139,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -169,7 +176,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -198,7 +206,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -235,7 +244,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -266,7 +276,10 @@ $ node tests/dom/file-watches-session.js
         "did": [
           "stream 1: opened /api/events?scope=root-depth-2",
           "timer 1: set for 10000 ms",
+          "timer 2: set for 35000 ms",
           "request: GET /api/catalog",
+          "timer 2: cancelled",
+          "timer 3: set for 35000 ms",
           "tree: snapshot of 1 entries applied"
         ],
         "after": {
@@ -274,7 +287,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0
         }
@@ -297,7 +311,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -314,7 +329,13 @@ $ node tests/dom/file-watches-session.js
       {
         "step": "its file changes three times in a burst: one read is due",
         "did": [
-          "timer 2: set for 300 ms"
+          "timer 3: cancelled",
+          "timer 4: set for 35000 ms",
+          "timer 5: set for 300 ms",
+          "timer 4: cancelled",
+          "timer 6: set for 35000 ms",
+          "timer 6: cancelled",
+          "timer 7: set for 35000 ms"
         ],
         "after": {
           "streams": [
@@ -322,7 +343,8 @@ $ node tests/dom/file-watches-session.js
           ],
           "timers": [
             "10000 ms",
-            "300 ms"
+            "300 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -339,7 +361,7 @@ $ node tests/dom/file-watches-session.js
       {
         "step": "the window ends: the children read once and drawn again",
         "did": [
-          "timer 2: fired",
+          "timer 5: fired",
           "request: GET /api/plugin/sqlite/children?path=app.db",
           "asset: file-watches",
           "tree: app.db's children drawn: users | orders | items",
@@ -351,7 +373,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -368,8 +391,10 @@ $ node tests/dom/file-watches-session.js
       {
         "step": "a change that leaves the children as they were: read, not drawn",
         "did": [
-          "timer 3: set for 300 ms",
-          "timer 3: fired",
+          "timer 7: cancelled",
+          "timer 8: set for 35000 ms",
+          "timer 9: set for 300 ms",
+          "timer 9: fired",
           "request: GET /api/plugin/sqlite/children?path=app.db",
           "asset: file-watches"
         ],
@@ -378,7 +403,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -395,16 +421,21 @@ $ node tests/dom/file-watches-session.js
       {
         "step": "a change while a slow read runs: it waits for that read",
         "did": [
-          "timer 4: set for 300 ms",
-          "timer 4: fired",
-          "request: GET /api/plugin/sqlite/children?path=app.db"
+          "timer 8: cancelled",
+          "timer 10: set for 35000 ms",
+          "timer 11: set for 300 ms",
+          "timer 11: fired",
+          "request: GET /api/plugin/sqlite/children?path=app.db",
+          "timer 10: cancelled",
+          "timer 12: set for 35000 ms"
         ],
         "after": {
           "streams": [
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -425,7 +456,7 @@ $ node tests/dom/file-watches-session.js
           "tree: app.db's children drawn: users | items",
           "tree: filters applied",
           "tree: keyboard synchronized",
-          "timer 5: set for 300 ms"
+          "timer 13: set for 300 ms"
         ],
         "after": {
           "streams": [
@@ -433,6 +464,7 @@ $ node tests/dom/file-watches-session.js
           ],
           "timers": [
             "10000 ms",
+            "35000 ms",
             "300 ms"
           ],
           "parked": 0,
@@ -450,7 +482,7 @@ $ node tests/dom/file-watches-session.js
       {
         "step": "the next window ends: the children read again, unchanged since",
         "did": [
-          "timer 5: fired",
+          "timer 13: fired",
           "request: GET /api/plugin/sqlite/children?path=app.db",
           "asset: file-watches"
         ],
@@ -459,7 +491,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -476,8 +509,10 @@ $ node tests/dom/file-watches-session.js
       {
         "step": "app.db collapsed, then changed: its children are read on the next expand",
         "did": [
-          "timer 6: set for 300 ms",
-          "timer 6: fired",
+          "timer 12: cancelled",
+          "timer 14: set for 35000 ms",
+          "timer 15: set for 300 ms",
+          "timer 15: fired",
           "tree: children loaded: no"
         ],
         "after": {
@@ -485,7 +520,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": [
@@ -511,7 +547,8 @@ $ node tests/dom/file-watches-session.js
             "/api/events?scope=root-depth-2"
           ],
           "timers": [
-            "10000 ms"
+            "10000 ms",
+            "35000 ms"
           ],
           "parked": 0,
           "watches": []

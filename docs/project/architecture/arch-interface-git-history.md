@@ -52,15 +52,16 @@ A row is the graph, then the commit, then who and when:
 | Graph gutter | Shrink-wraps **this row’s** lanes, so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
 | Ref chips | Fixed, at the chip’s [one size](#one-size); shrink last (see below) |
 | Subject | Bold, with a conventional-commit prefix regular ([Titles](arch-plugin-github-interface.md#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
-| Author | Right-aligned in a column bounded by `.git-graph-meta`’s `max-width`, sliding outward as the panel widens; it ellipsizes in that column first |
+| Author icon | Fixed, icon-only [actor identity](../../design-system.md#actor-identity) (`--actor-avatar-size` avatar or person glyph, centered in `.git-graph-meta`, with the author’s name as its accessible label; the full author name appears on the commit’s page and hover summary) |
 | Age | Fixed, at the column’s end; never cut |
 
 When a row cannot fit everything, the order it gives way in is **subject, then chips,
-then the author, never the age**: an age pushed off the row is information lost, an
-ellipsized message or name still reads, and a halved branch name does not.
+never the author icon or the age**: an age pushed off the row is information lost, an
+ellipsized message still reads, and a halved branch name does not.
 Rows are independent, with no shared column, which is also what lets a new page of
 history be appended to the list instead of rebuilding every row above it.
-The subject, the author, and the age share the row’s size and a baseline; see
+The subject and the age share the row’s size and a baseline, while the graph gutter, ref
+chips, and author icon stay centered; see
 [Row Text Shares a Baseline](../../design-system.md#row-text-shares-a-baseline) and
 [Type Scale](../../design-system.md#type-scale).
 
@@ -75,7 +76,8 @@ every line under the subject at the body size; its anatomy has one order:
    ([Titles](arch-plugin-github-interface.md#titles));
 2. the author, `.git-commit-byline`, as the shell’s
    [actor identity](../../design-system.md#actor-identity): the avatar’s box, holding
-   the person glyph, then the bold name, where a pull request has its author;
+   the resolved contributor avatar or the person glyph, then the bold full author name
+   (with a muted `@login` handle when distinct), where a pull request has its author;
 3. the identity group, `.git-commit-revision-line`: the short revision, its copy button,
    and the refs, which wrap under it when there are many, where a pull request has its
    branches;
@@ -90,7 +92,8 @@ every line under the subject at the body size; its anatomy has one order:
 6. the commit description, when present.
 
 The compact summary keeps one line of metadata, `.git-commit-meta`: the identity group,
-then the author’s name and the age, with no avatar’s box, since a hover card is bounded.
+then the full [actor identity](../../design-system.md#actor-identity) (avatar box and
+bold author name) and the age.
 
 The identity group shows the commit’s refs as the Git history row does, with the same
 kinds, trunk, and HEAD marks ([Branch Chips](#branch-chips)). The full summary makes the
@@ -247,26 +250,33 @@ ref it is, whether it is trunk, and whether `HEAD` is on it.
 
 #### One Size
 
-A chip is the same size in every context: the navigation’s history, a commit’s page, a
-pull request’s header, and the ref chooser.
-Its font size is `--git-ref-font-size`, the size a chip has in the navigation column,
-and its line is the box’s height, the shared
-[compact chip height](../../design-system.md#chip-sizes), so one token sets the height
-and centers the name.
+Ref chips come in two explicit named builder forms, never restyled from their
+surrounding context:
+
+- **Compact (default `.git-ref`):** Used in space-tight and list/overview contexts—the
+  Files-tab branch chooser trigger (`source-ref-selector.js`), Git commit history lines,
+  `/pulls` overview wide rows, Repo Overview, ref-chooser dropdown menus and list rows,
+  hover cards, and dense tables—where the box uses `--compact-chip-height`,
+  `--compact-chip-padding-inline`, and `--git-ref-font-size` in
+  `src/metabrowser/static/styles.css`. Overview rows keep full-width names, while only
+  space-tight Commits nav rows compact long labels via `compactRefLabels`.
+- **Standard (`.git-ref-standard` via `{ size: "standard" }`):** Used in prominent
+  detail page headers—pull-request headers, stack headers, and commit page headers—where
+  the box uses `--badge-height`, trimmer `--tag-padding-inline`, and `--nav-font-size`
+  in `src/metabrowser/static/styles.css`.
+
 Nothing about a chip follows the text it sits in.
 When the type was a ratio of that text and the box stayed one height, a name sat level
 in a history row and low in a commit’s header, where the text is larger.
-A context that needed another size would get a named form from the builder, never a rule
-that restyles the chip where it sits; there is none.
 
 | Property | Rule | Why |
 | --- | --- | --- |
-| Size | `--git-ref-font-size` | One length, the navigation column’s chip size: slightly smaller than the smallest text a chip sits in, so a branch name reads as a tag on that text rather than the text itself |
+| Size | `--git-ref-font-size` (compact) / `--nav-font-size` (standard) | Fixed lengths, never derived from surrounding text |
 | Weight | `--weight-bold` | The name carries the meaning |
-| Line height | `--compact-chip-height` | The box’s height and the name’s centering, from one token. Aligns with the label chips and fits a `HEAD` ring inside a history row |
-| Corner | `--radius-tag` | Square-ish, so a ref and a filter never read as the same control |
-| Padding | `--compact-chip-padding-inline` | A tag adds room on the left for its notch. The menu chevron overlays the chip ([Action Menu](#action-menu)) |
-| Width | A maximum in em, ellipsized, with the full name in its tooltip | In em of the chip’s own size, so one width everywhere; the measurement is beside it |
+| Line height | `--compact-chip-height` / `--badge-height` | Sets box height and centers the label; compact fits a `HEAD` ring inside a history row |
+| Corner | `--radius-tag` | Distinct ref-chip identity across contexts |
+| Padding | `--compact-chip-padding-inline` / `--tag-padding-inline` | Inverse chips take trimmer inline padding; tags add room on the left for their notch; the menu chevron overlays the chip ([Action Menu](#action-menu)) |
+| Width | A maximum in em, ellipsized, with the full name in its tooltip | Scales in em of each tier’s own font size; the measurement is beside it |
 
 `test_branch_chips_are_one_size_everywhere` in `tests/test_design_vocabulary.py` holds
 the mechanism, not the pixels: it fails on a rule in any shipped stylesheet that sets a
@@ -279,45 +289,36 @@ What each context’s chip measured before and after is in
 
 | Kind or mark | Token | Form | Cue besides hue |
 | --- | --- | --- | --- |
-| Remote branch | `--git-ref-remote`, blue | Plain | In a history, and in a checkout’s ref selector, the name carries its remote, `origin/topic`; a merge and a mirror’s ref selector show only remote branches |
-| Local branch | `--git-ref-local`, blue-green | Plain | A name with no remote |
-| Tag | `--git-ref-tag`, amber | Notched left edge, `<v1.0)` | The notch |
-| Trunk | Its kind’s color becomes the ground | Solid | The solid form |
-| `HEAD` | Its kind’s color, `--git-ref-ink`, so a ring on solid trunk shows too | A ring, kept inside a history row’s clip | The ring |
+| Remote branch | `--git-ref-remote`, blue | Solid inverse (`background: var(--git-ref-ink); color: var(--git-ref-bg);`) | In a history, and in a checkout’s ref selector, the name carries its remote, `origin/topic`; a merge and a mirror’s ref selector show only remote branches |
+| Local branch | `--git-ref-local`, blue-green | Solid inverse | A name with no remote |
+| Tag | `--git-ref-tag`, amber | Solid inverse, notched left edge, `<v1.0)` | The notch |
+| `HEAD` | Its kind’s color, `--git-ref-ink` | Additive outer ring (`.git-ref-head`), kept inside a history row’s clip | The ring |
 
-Hue is never the only cue: shape carries the kind, because a reader who does not
-separate the branch and tag hues would otherwise see one vocabulary with two colors.
-Trunk and `HEAD` are marks on top of a kind.
-`HEAD` can sit on trunk, an ordinary branch, or nothing, so it is a ring and leaves the
-chip’s form alone.
+Hue is never the only cue: shape carries tags separately from branches, because a reader
+who does not separate the branch and tag hues would otherwise see one vocabulary with
+two colors. Every ref chip uses the solid inverse form everywhere; `is_trunk` remains
+factual server metadata on `/api/git/*`, not a separate visual inversion.
+`HEAD` is an additive outer ring (`.git-ref-head`) so it never changes the chip’s fill.
 
 #### Which Kind Each Context Gets
 
-A chip’s kind says where the ref lives, and trunk and `HEAD` come only from the server,
-so a definition cannot differ between two places.
+A chip’s kind says where the ref lives, and `HEAD` comes only from the server, so a
+definition cannot differ between two places.
 
-| Context | Drawn from | Kind | Trunk | `HEAD` | Menu |
-| --- | --- | --- | --- | --- | --- |
-| A checkout’s history row | The history page’s refs (`renderRefBadges` in `static/git-panel.js`) | The wire’s `kind`: `refs/heads/` local, `refs/remotes/` remote, `refs/tags/` tag | The ref’s `is_trunk` | The ref’s `is_head` | Beside the row |
-| A mirror’s history row | The same | Its branches are `refs/remotes/origin/…`, so remote; its tags, tag | The ref’s `is_trunk` | None: a pin is detached | Beside the row |
-| A commit’s summary | Its detail’s refs, the same parser as the row | As its row | As its row | As its row | In the chip |
-| A commit’s tooltip | The same | As its row | As its row | As its row | None: a tooltip owns no action |
-| A pull request’s header | `mb.mergeRefs`, head → base | Remote: GitHub’s branches, a fork’s as `owner:branch` | Never | Never | In the chip |
-| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “default” beside a mirror’s default branch | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | The revision button opens the chooser. Its current-source summary holds the ref’s action chip |
+| Context | Drawn from | Kind | `HEAD` | Menu |
+| --- | --- | --- | --- | --- |
+| A checkout’s history row | The history page’s refs (`renderRefBadges` in `static/git-panel.js`) | The wire’s `kind`: `refs/heads/` local, `refs/remotes/` remote, `refs/tags/` tag | The ref’s `is_head` | Beside the row |
+| A mirror’s history row | The same | Its branches are `refs/remotes/origin/…`, so remote; its tags, tag | None: a pin is detached | Beside the row |
+| A commit’s summary | Its detail’s refs, the same parser as the row | As its row | As its row | In the chip |
+| A commit’s tooltip | The same | As its row | As its row | None: a tooltip owns no action |
+| A pull request’s header | `mb.mergeRefs`, head → base | Remote: GitHub’s branches, a fork’s as `owner:branch` | Never | In the chip |
+| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | The revision button opens the chooser. Its current-source summary holds the ref’s action chip |
 
 The reasons:
 
 - **A pull request’s branches are remote** even when a checkout has a local branch of
   the same name. They are the hosted repository’s refs, and the local branch is another
   ref that can point elsewhere; in the checkout’s history it is a local chip.
-- **Trunk is a fact about a Git ref**, `main` or `master`, local or on a remote, decided
-  server-side by `is_trunk_ref` in `git/log.py` from the same names that scope the
-  history walk. The history page, a commit’s detail, and `/api/git/refs` all carry it.
-- **A merge never draws trunk.** The arrow already names the target, and a solid base on
-  nearly every pull request would stop trunk standing out where it is worth finding: in
-  a history of many refs.
-- **The ref selector never draws trunk.** Its default branch is the mirror’s default,
-  which need not be the branch the history draws solid, so it says “default” in words.
 - **The ref selector never draws `HEAD`.** A checkout’s list says “checked out” beside
   the branch `HEAD` is on.
   The mark would say the page is there, and it is not: that branch, chosen, shows its
@@ -327,19 +328,18 @@ The reasons:
 
 `test_each_context_assigns_its_chip_kind` in `tests/test_design_vocabulary.py` holds
 this table against the code that draws each context, and `tests/test_git_api.py` holds
-that a commit’s detail and `/api/git/refs` carry the refs and trunk its history row
-does.
+that a commit’s detail and `/api/git/refs` carry the refs its history row does.
 
 #### Color
 
-The chips’ ground is `--git-ref-bg`, a near-neutral of its own rather than the shared
-chip surface, sitting at the value of the surfaces beside it with just enough chroma to
-separate from them. The three ref colors are one lightness and three hues, and the dark
-theme raises their lightness so they stay the same three colors.
+Every ref chip uses its kind color (`--git-ref-remote`, `--git-ref-local`, or
+`--git-ref-tag`) as the solid fill and `--git-ref-bg` as the inverse text ink.
+The three ref colors are one lightness and three hues, and the dark theme raises their
+lightness so they stay the same three colors.
 The branch most chips show is remote, so remote is the blue.
 The local blue-green is clear of that blue, of a merged pull request’s purple, and of
-the tag’s amber. Each color reads at 4.5:1 or better on `--git-ref-bg` in both themes,
-and the figures are beside the tokens in `styles.css`.
+the tag’s amber. Each pairing reads at 4.5:1 or better in both themes, and the figures
+are beside the tokens in `styles.css`.
 `test_branch_chips_are_blue_and_never_a_merged_pull_requests_purple` in
 `tests/test_design_vocabulary.py` holds the contrast, the blue, and the distance from
 the merged purple.
@@ -361,8 +361,9 @@ In the [Files revision row](../../design-system.md#the-ref-selector), the ref is
 the chooser’s one button.
 Its action chip lives in the open chooser’s current-source summary.
 
-The menu names the ref and its kind.
-**Copy Branch Name** and **Copy Tag Name** copy the underlying name.
+The menu header stacks two lines: the muted ref kind (`.git-ref-menu-kind`) above the
+primary-ink ref name (`.git-ref-menu-name`). **Copy Branch Name** and **Copy Tag Name**
+copy the underlying name.
 **View This Branch** or **View This Tag** uses the in-app right arrow and selects the
 full ref, including its Git namespace, through the same source-switch route as the
 chooser. The current-source summary chip offers copying and an applicable GitHub
@@ -373,6 +374,42 @@ available in the mirror.
 **Open on GitHub** shows the destination and uses the same external arrow as the
 repository menu. The remote action appears when the app can identify the matching GitHub
 repository and ref.
+
+#### Compact Labels in Tight Spaces
+
+In space-tight contexts—currently only Commits tab navigation rows (`.git-graph-row`,
+via `compactNavRefLabels` in `static/git-panel.js`)—long ref names are compacted before
+rendering so narrow navigation columns keep room for the graph gutter, commit subject,
+and author/age metadata.
+Every other surface (commit summary headers, commit hover cards, pull-request and stack
+headers, the Files revision row and chooser, and folder views) keeps full-length labels.
+
+The shared helpers `mb.compactRefLabel` and `mb.compactRefLabels` in
+`static/plugin-sdk-views.js` own the rule, governed by `DEFAULT_COMPACT_REF_MAX_CHARS`,
+`DEFAULT_COMPACT_REF_MIN_PREFIX`, and `DEFAULT_COMPACT_REF_MIN_SUFFIX` in the same file:
+
+- Labels already within `DEFAULT_COMPACT_REF_MAX_CHARS` Unicode code points pass through
+  unchanged.
+- Longer labels replace one contiguous window with a single ellipsis (`…`, U+2026)
+  counted inside the budget, segmenting by grapheme clusters so combining marks, flags,
+  and ZWJ emoji are never split, never cutting before `DEFAULT_COMPACT_REF_MIN_PREFIX`
+  grapheme clusters, and keeping at least `DEFAULT_COMPACT_REF_MIN_SUFFIX` trailing
+  grapheme clusters when the budget allows.
+- Candidate windows are scored against the corpus of known ref names in the view,
+  preferring to elide shared subsequences (minimizing unique characters lost first, then
+  favoring more common shared runs and delimiter boundaries, with clean tail-favoring
+  middle elision as the tie-breaker) and resolving collisions deterministically across
+  distinct refs via bipartite matching.
+
+`mb.refChip` and `mb.refChipHtml` accept `displayLabel` for the visible `.git-ref-label`
+text while keeping the full `label` in `data-tip-text`, interactive `aria-label` (and
+`.sr-only` text on non-button compacted spans), and `data-ref-menu`, so tooltips,
+assistive names, the action menu header, copy actions, in-app navigation, and GitHub
+links always use the complete ref name.
+`mb.mountRefMenus` mirrors the full `label` onto `.git-ref-menu-hit`’s `data-tip-text`
+whenever the underlying chip is compacted, CSS-ellipsized, or clipped by its row, and
+omits it on unclipped full-length chips
+([Tooltips Add Information](../../design-system.md#tooltips-add-information)).
 
 ### Merge Direction
 

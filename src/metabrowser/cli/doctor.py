@@ -26,9 +26,9 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
-``event_log``  Whether a server writes its event log, where, and what it leaves    warning
-               out; an environment that turns it off, or a state directory that
-               cannot hold it, is a warning
+``event_log``  This environment's event-log policy, saved storage, and what a    warning
+               server leaves out; an environment that turns it off, or a state
+               directory that cannot hold it, is a warning
 =============  ==================================================================  =========
 
 A ``problem`` makes the doctor exit 1, and the report's ``problems`` lists it, the
@@ -38,7 +38,10 @@ plugins' and ``open_in``'s one by one. Inspect the check for the affected operat
 status, as GitHub's state does not. A configuration directory that is a problem is
 reported once, by ``config``: ``open_in``, which reads its settings there, notes that it
 could not. uv has no check: ``metab`` never runs it, and the ``metab`` check names it only
-in the step that upgrades a uv install. No check opens a network connection.
+in the step that upgrades a uv install. None of the local setup checks in this module
+opens a network connection; the separate provider status report (``github`` via
+:mod:`metabrowser.builtin_plugins.github.gh_status`) contacts GitHub through
+``gh auth status`` unless ``--offline`` or ``METABROWSER_OFFLINE`` is set.
 
 The text output prints the plugin verdict and ``open_in`` as its first lines and the
 other checks after GitHub's section.
@@ -69,6 +72,7 @@ import platform
 import re
 import shlex
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -359,7 +363,11 @@ def metab_check(
     invocation = [executable]
     main_module = sys.modules.get("__main__")
     spec = main_module.__spec__ if main_module is not None else None
-    if spec is not None and spec.name in {"metabrowser.server", "metabrowser.cli.main"}:
+    if spec is not None and spec.name in {
+        "metabrowser.server",
+        "metabrowser.cli.app",
+        "metabrowser.cli.entrypoint",
+    }:
         # A module entry uses its source file as argv[0], which is not a console script.
         invocation = [sys.executable, "-m", spec.name]
     details: list[tuple[str, str]] = [
@@ -417,7 +425,7 @@ def metab_check(
             "Python selection. Follow the installation options for the matching requirement.",
             url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
         )
-    rerun = [*invocation, "--doctor", "--json"]
+    rerun = [*invocation, "doctor", "--json"]
     for directory in plugin_dirs:
         rerun.extend(("--plugins-dir", str(directory)))
     details.extend(
@@ -636,6 +644,7 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
     whose servers get an override only as :func:`_servers_directory` says.
     """
 
+    from metabrowser.cache.compatibility import stores_at, versioned_store
     from metabrowser.cache.layout import (
         ConfigurationError,
         ConfigurationIOError,
@@ -719,11 +728,7 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
             "problem",
             str(exc),
             tuple(details),
-            Remedy(
-                "Upgrade Metabrowser to a release that reads this configuration format, "
-                "or set METABROWSER_CONFIG_DIR to a different private absolute directory. "
-                "Keep the newer configuration intact."
-            ),
+            Remedy(versioned_store("config").remedy()),
         )
     except ConfigurationIOError as exc:
         details.append((CONFIG_RECORD, "unreadable"))
@@ -750,6 +755,20 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
         # Extra user fields are permissive and can hold private notes. Only validated
         # storage metadata belongs in a report intended for an agent handoff.
         details.extend((("format", config.format), ("written by", config.written_by)))
+    for store in stores_at("config"):
+        if store.id == "config":
+            continue
+        verdict = store.check(directory, None)
+        if verdict is not None and verdict.status == "newer":
+            details.append((store.relative_path(None), verdict.found_version or "newer"))
+            return Check(
+                "config",
+                heading,
+                "problem",
+                verdict.message,
+                tuple(details),
+                Remedy(store.remedy()),
+            )
     return _overridden(
         Check("config", heading, "ok", "the configuration directory is private", tuple(details)),
         _servers_directory(directory, source, app_path, cache=False, from_app=from_app),
@@ -773,12 +792,60 @@ def _overridden(check: Check, servers: str | None) -> Check:
     )
 
 
+_CACHE_SCAN_DEADLINE_S: Final = 3.0
+_MAX_INCOMPATIBLE_SHOWN: Final = 10
+
+
+def _incompatible_cache_sources(
+    directory: Path,
+) -> tuple[list[tuple[str, str, str, str]], str | None, int]:
+    """Read-only compatibility scan of ``<directory>/sources/*`` stores.
+
+    Returns ``(incompatible, scan_error, skipped_count)`` where *scan_error* is non-``None``
+    when the directory listing itself could not be completed (never treating unreadable or
+    over-limit directories as clean).
+    """
+
+    from metabrowser.cache.compatibility import stores_at
+    from metabrowser.cache.identity import is_slug
+    from metabrowser.cache.listing import ListingLimitError, list_private_directory
+    from metabrowser.cache.paths import SOURCES
+    from metabrowser.cache.projection import MAX_DIRECTORY_ENTRIES
+    from metabrowser.home import PrivateStorageError
+
+    source_stores = stores_at("cache_source")
+    if not source_stores:
+        return [], None, 0
+    try:
+        names = list_private_directory(
+            directory, SOURCES, max_entries=MAX_DIRECTORY_ENTRIES, shared="keep"
+        )
+    except FileNotFoundError:
+        return [], None, 0
+    except (ListingLimitError, PrivateStorageError, OSError) as exc:
+        return [], str(exc), 0
+    deadline = time.monotonic() + _CACHE_SCAN_DEADLINE_S
+    found: list[tuple[str, str, str, str]] = []
+    skipped = 0
+    slugs = [slug for slug in sorted(names) if is_slug(slug)]
+    for index, slug in enumerate(slugs):
+        if time.monotonic() >= deadline:
+            skipped = len(slugs) - index
+            break
+        for store in source_stores:
+            verdict = store.check(directory, slug)
+            if verdict is not None and verdict.status in ("newer", "unknown"):
+                found.append((slug, store.relative_path(slug), verdict.status, verdict.message))
+    return found, None, skipped
+
+
 def cache_check(*, app_path: str | None = None) -> Check:
     """The cache directory's privacy, write access, format, and free space.
 
     *app_path* is the app ``open_in`` found, whose servers get none of the overrides.
     """
 
+    from metabrowser.cache.compatibility import versioned_store
     from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, check_layout_format
     from metabrowser.home import (
         PrivateStorageError,
@@ -825,8 +892,16 @@ def cache_check(*, app_path: str | None = None) -> Check:
             ),
             free,
         )
+    except FutureLayoutFormatError as exc:
+        return Check(
+            "cache",
+            heading,
+            "problem",
+            str(exc),
+            tuple(details),
+            Remedy(versioned_store("layout").remedy()),
+        )
     except (
-        FutureLayoutFormatError,
         LayoutError,
         PrivateStorageError,
         StorageDirectoryError,
@@ -862,6 +937,51 @@ def cache_check(*, app_path: str | None = None) -> Check:
                 "directory you own."
             ),
         )
+    incompatible, scan_error, skipped_sources = _incompatible_cache_sources(directory)
+    if incompatible:
+        shown = incompatible[:_MAX_INCOMPATIBLE_SHOWN]
+        details.extend(
+            (f"{slug}/{rel}", f"{status}: {message}") for slug, rel, status, message in shown
+        )
+        if len(incompatible) > _MAX_INCOMPATIBLE_SHOWN:
+            details.append(("more", f"{len(incompatible) - _MAX_INCOMPATIBLE_SHOWN} more"))
+        if skipped_sources:
+            details.append(("unscanned", f"{skipped_sources} source(s) skipped after timeout"))
+        slugs = sorted({slug for slug, _, _, _ in incompatible})
+        shown_slugs = slugs[:_MAX_INCOMPATIBLE_SHOWN]
+        suffix = (
+            f", and {len(slugs) - _MAX_INCOMPATIBLE_SHOWN} more"
+            if len(slugs) > _MAX_INCOMPATIBLE_SHOWN
+            else ""
+        )
+        base_remedy = versioned_store("pull_catalog").remedy()
+        summary = f"{len(incompatible)} cached source store(s) cannot be read by this release"
+        return Check(
+            "cache",
+            heading,
+            "problem",
+            summary,
+            tuple(details),
+            Remedy(f"{base_remedy} Affected: {', '.join(shown_slugs)}{suffix}."),
+        )
+    if scan_error is not None:
+        details.append(("sources scan", scan_error))
+        return Check(
+            "cache",
+            heading,
+            "warning",
+            f"the cache directory is writable, but saved sources could not be scanned: {scan_error}",
+            tuple(details),
+        )
+    if skipped_sources:
+        details.append(("unscanned", f"{skipped_sources} source(s) skipped after timeout"))
+        return Check(
+            "cache",
+            heading,
+            "warning",
+            f"the cache directory is writable, but {skipped_sources} saved source(s) were not scanned in time",
+            tuple(details),
+        )
     summary = "the cache directory is private and writable"
     return _cache_space(
         _overridden(
@@ -873,13 +993,14 @@ def cache_check(*, app_path: str | None = None) -> Check:
 
 
 def event_log_check() -> Check:
-    """The event log: whether a server writes one, where, and what it leaves out.
+    """The event log: what this environment's policy allows and what saved storage exists.
 
     An environment that turns it off is a warning, since no latency or failure is then
-    recorded (the owner's aim is that they always are). So is a state directory that
-    cannot hold it. The check reads the environment of the process that runs it, and a
-    server in a folder inside the events directory writes none whatever the environment
-    says, which a detail states and the page's Details names when it happens
+    recorded by servers launched with it. So is a state directory that cannot hold it.
+    Doctor reads only the environment of the process that runs it and saved storage on
+    disk; it never claims a live server is currently recording. A server in a folder
+    inside the events directory suppresses event logging whatever the environment says,
+    which a detail states and the page's Details names when it happens
     (:func:`metabrowser.event_log.off_reason`).
     """
 
@@ -900,31 +1021,70 @@ def event_log_check() -> Check:
             (("source", source),),
             _directory_remedy("METABROWSER_STATE_DIR", source),
         )
-    details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
-    if not event_log.enabled_by_environment():
+    health = event_log.health()
+    details: list[tuple[str, str]] = [
+        ("directory", _shown(directory)),
+        ("source", source),
+        ("policy", f"{health.policy} ({health.policy_source})"),
+    ]
+    if health.policy == "disabled":
+        if directory.is_dir():
+            try:
+                segments = len(event_log.list_files(directory))
+                details.append(("segments", str(segments)))
+            except OSError:
+                pass
+        details.append(
+            (
+                "scope",
+                "this process's environment and saved storage; does not observe a running server",
+            )
+        )
         return Check(
             "event_log",
             heading,
             "warning",
-            f"{event_log.ENABLE_ENV} turns the event log off, so no latency or failure is recorded",
+            f"{event_log.ENABLE_ENV} disables structured event logging in this environment; "
+            "Doctor does not observe running servers",
             tuple(details),
-            Remedy(f"Unset {event_log.ENABLE_ENV}, or set it to 1."),
+            Remedy(f"Unset {event_log.ENABLE_ENV}, or set it to 1, then restart the server."),
         )
     details.append(
         (
             "not recorded",
-            "a server whose folder is the events directory or inside it writes no log, "
-            "so that browsing the log does not change it; every other server writes one",
+            "a server whose folder is the events directory or inside it suppresses event "
+            "logging so browsing the log does not change it; an ancestor folder suppresses "
+            "only requests for the log's own files",
         )
     )
     if directory.is_dir():
-        segments = sum(1 for _ in directory.glob("events-*.jsonl"))
-        details.append(("segments", str(segments)))
+        try:
+            segments = len(event_log.list_files(directory))
+            details.append(("segments", str(segments)))
+        except OSError:
+            pass
+        details.append(
+            (
+                "scope",
+                "this process's environment and saved storage; does not observe a running server",
+            )
+        )
         return Check(
-            "event_log", heading, "ok", "a server writes an event log here", tuple(details)
+            "event_log",
+            heading,
+            "ok",
+            "this environment allows event logging and saved storage exists here; "
+            "Doctor does not check whether a live server is recording",
+            tuple(details),
         )
     blocked = _not_creatable(directory)
     if blocked is not None:
+        details.append(
+            (
+                "scope",
+                "this process's environment and saved storage; does not observe a running server",
+            )
+        )
         summary = f"the event log's directory does not exist, and metab cannot create it: {blocked}"
         return Check(
             "event_log",
@@ -937,7 +1097,13 @@ def event_log_check() -> Check:
                 "METABROWSER_STATE_DIR to a private directory you own."
             ),
         )
-    summary = "no event log is written yet; the first server creates its directory"
+    details.append(
+        (
+            "scope",
+            "this process's environment and saved storage; does not observe a running server",
+        )
+    )
+    summary = "this environment allows event logging; no saved event-log directory exists yet"
     return Check("event_log", heading, "ok", summary, tuple(details))
 
 

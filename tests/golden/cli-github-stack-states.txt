@@ -1,5 +1,5 @@
 ## Not linear: 10's merge base is not in 8's history.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=72'
+# metab api '/api/plugin/github/stack?number=72' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=72
@@ -93,7 +93,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A member with no record leaves its stack pending.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=73'
+# metab api '/api/plugin/github/stack?number=73' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=73
@@ -173,7 +173,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## The page's ask for that member. An automatic ask refreshes only a record the server holds, so the page asks as the reader's own open of it, which fetches 9, and the stack is current.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data ask.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data ask.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -215,7 +215,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data ask.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data ask.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -270,7 +270,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+  "record_revision": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -286,7 +286,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=9&left=<base>&right=<closed_head>&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 9,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -318,6 +318,16 @@ status: 200
       ],
       "author": null,
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -441,7 +451,7 @@ gh api repos/octo/demo/pulls/9/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/9/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=9 cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=73'
+# metab api '/api/plugin/github/stack?number=73' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=73
@@ -557,12 +567,12 @@ status: 200
   ],
   "guide": {
     "number": 8,
-    "revision": "f4e61e54ea6acf066c241e6ffb434eadd7188c3de9848c1d4dc3ed3166ba4b25"
+    "revision": "87e28400bda53f98697c3712561bc4cae5d977c98630c9fce2be3fdb20d3f672"
   },
   "github_url": "https://github.com/octo/demo/pull/9",
   "probe": {
     "number": 9,
-    "held": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+    "held": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
     "every_s": 5.0
   },
   "moved": null
@@ -570,7 +580,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A number no stack has, and a request that names more than it.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=99'
+# metab api '/api/plugin/github/stack?number=99' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=99
@@ -610,7 +620,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=70&left=main'
+# metab api '/api/plugin/github/stack?number=70&left=main' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/stack?number=70&left=main
@@ -623,7 +633,7 @@ status: 400
 Error: /api/plugin/github/stack?number=70&left=main returned HTTP 400
 --- gh ---
 ## The stack moves: 70 is now 10 alone. A page still draws the comparison it was given, so that comparison keeps answering and its rendered documents keep being admitted, while an address the route never gave is still refused. Asked `since` that comparison, the answer's `moved` names no member: 8's going is in the two answers' members, and 10, which stayed, did not move.
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -944,7 +954,7 @@ gh stack --version
 gh api user
 gh api repos/octo/demo/stacks?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=70&since=ebfe45cd812c6d00f8d4a921576b31d7'
+# metab api '/api/plugin/github/stack?number=70&since=ebfe45cd812c6d00f8d4a921576b31d7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=70&since=ebfe45cd812c6d00f8d4a921576b31d7
@@ -1035,12 +1045,12 @@ status: 200
   ],
   "guide": {
     "number": 10,
-    "revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+    "revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43"
   },
   "github_url": "https://github.com/octo/demo/pull/10",
   "probe": {
     "number": 10,
-    "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+    "held": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
     "every_s": 5.0
   },
   "moved": {
@@ -1050,7 +1060,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>'
+# metab api '/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>
@@ -1134,7 +1144,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-rendered-diff?stack=70&left=<base>&right=<draft_head>&store=<STORE>&file=f2'
+# metab api '/api/plugin/github/pull-rendered-diff?stack=70&left=<base>&right=<draft_head>&store=<STORE>&file=f2' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?stack=70&left=<base>&right=<draft_head>&store=<STORE>&file=f2
@@ -1282,7 +1292,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=00000000000000000000000000000000&build=<BUILD>&store=<STORE>'
+# metab api '/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=00000000000000000000000000000000&build=<BUILD>&store=<STORE>' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=00000000000000000000000000000000&build=<BUILD>&store=<STORE>
@@ -1295,7 +1305,7 @@ status: 410
 Error: /api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=00000000000000000000000000000000&build=<BUILD>&store=<STORE> returned HTTP 410
 --- gh ---
 ## 74 is 7 alone, drawn at 7's head.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=74'
+# metab api '/api/plugin/github/stack?number=74' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=74
@@ -1391,12 +1401,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": null
@@ -1404,7 +1414,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## 7's branch is rewritten to its earlier commit, which lacks the head the page drew: asked `since` the comparison the page drew, 7 moved, and no count says what is new.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=74&since=8a0199690873e1666b6e4c3dc484f79c'
+# metab api '/api/plugin/github/stack?number=74&since=8a0199690873e1666b6e4c3dc484f79c' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=74&since=8a0199690873e1666b6e4c3dc484f79c
@@ -1490,12 +1500,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "925c6a3e91bbc24ddb81c526c1103d8aee9a06f09fb1744396091bff8afabf40"
+    "revision": "669f403c2875622695db6a3a6a4806d0399516dd933fe4b41b2835b78c4ddc22"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "925c6a3e91bbc24ddb81c526c1103d8aee9a06f09fb1744396091bff8afabf40",
+    "held": "669f403c2875622695db6a3a6a4806d0399516dd933fe4b41b2835b78c4ddc22",
     "every_s": 5.0
   },
   "moved": {
@@ -1511,7 +1521,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## 7 gains a commit on top of the earlier one, so asked `since` the comparison a page drew there, 7 has one new commit.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=74&since=73c1f9a36a46947990971c95114eac2a'
+# metab api '/api/plugin/github/stack?number=74&since=73c1f9a36a46947990971c95114eac2a' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=74&since=73c1f9a36a46947990971c95114eac2a
@@ -1607,12 +1617,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": {
@@ -1628,7 +1638,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## `since` the comparison it answers names no move, and nor does a key the route never gave; one that is not a key is refused.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=74&since=8a0199690873e1666b6e4c3dc484f79c'
+# metab api '/api/plugin/github/stack?number=74&since=8a0199690873e1666b6e4c3dc484f79c' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=74&since=8a0199690873e1666b6e4c3dc484f79c
@@ -1724,19 +1734,19 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": null
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=74&since=00000000000000000000000000000000'
+# metab api '/api/plugin/github/stack?number=74&since=00000000000000000000000000000000' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack?number=74&since=00000000000000000000000000000000
@@ -1832,19 +1842,19 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": null
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack?number=74&since=main'
+# metab api '/api/plugin/github/stack?number=74&since=main' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/stack?number=74&since=main

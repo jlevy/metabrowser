@@ -9,21 +9,25 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, cast
 from urllib.parse import parse_qs, quote, quote_from_bytes, unquote_to_bytes
 
 from metabrowser.inventory_engine.contract import native_inventory_path
 from metabrowser.paths_safe import _safe_path
 
 VIEW_ROUTE_PREFIX = "/view/"
+TREE_ROUTE_PREFIX = "/tree/"
 COMMIT_ROUTE_PREFIX = "/commit/"
 PULL_ROUTE_PREFIX = "/pull/"
 # The list of a repository's pull requests, with `?state=` for a filter, as on GitHub.
 PULLS_ROUTE = "/pulls"
+ISSUE_ROUTE_PREFIX = "/issue/"
+# The list of a repository's issues, with `?state=` for a filter, as on GitHub.
+ISSUES_ROUTE = "/issues"
 # `/pull/<n>` is the PR's front page: Guided Review when its description carries a guide,
 # Conversation otherwise. Every tab also has its own address, Conversation's among them,
 # so a link to a guided review's Conversation names it (pull-page.js, `shownTab`).
-PULL_ROUTE_TABS = ("", "conversation", "docs", "files", "guided", "checks")
+PULL_ROUTE_TABS = ("", "conversation", "commits", "docs", "files", "guided", "checks")
 # A native stack's page: `/stack/<n>` is its front page, Guided Review when a member's
 # description carries the stack's guide and Changes otherwise; Changes names one file as
 # `/stack/<n>/changes/<path>` (stack-page.js, `shownTab`). Its files are the header's Diff
@@ -32,12 +36,30 @@ STACK_ROUTE_PREFIX = "/stack/"
 STACK_ROUTE_TABS = ("", "guided", "docs", "changes")
 # A pull-request number as the GitHub URL reducer admits one.
 _PULL_NUMBER = re.compile(r"^[1-9][0-9]{0,9}$")
+_PULL_COMMIT_SHA = re.compile(r"^[0-9a-f]{7,64}$")
 _VIEW_ROUTE_PREFIX_BYTES = VIEW_ROUTE_PREFIX.encode()
 _MALFORMED_ESCAPE = re.compile(rb"%(?![0-9A-Fa-f]{2})")
 # A revision as it may appear in a route: an oid, or a ref name git
 # itself would accept. Deliberately narrow — the shell only needs to
 # recognize the route; the API resolves the revision for real.
 _ROUTE_REVISION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._/@^~-]{0,255}$")
+
+TreeSourceKind = Literal["worktree", "branch", "remote", "tag", "rev", "pull"]
+_TREE_SOURCE_KINDS = (b"worktree", b"branch", b"remote", b"tag", b"rev", b"pull")
+
+
+class TreeSource(NamedTuple):
+    """The source named by a tree URL, before the serving authority resolves it."""
+
+    kind: TreeSourceKind
+    selector: str = ""
+
+
+class TreeRoute(NamedTuple):
+    """A source and a code path, preserving the exact bytes of each filename."""
+
+    source: TreeSource
+    path: tuple[bytes, ...] = ()
 
 
 def format_view_href(logical_path: str) -> str:
@@ -108,10 +130,8 @@ def decode_view_logical_path(raw_path: bytes, *, native: bool = False) -> str | 
         for raw_segment in raw_segments:
             # A literal backslash is never the canonical spelling (the formatter
             # writes `%5C`), and a browser would have read it as a separator.
-            if _MALFORMED_ESCAPE.search(raw_segment) or b"\\" in raw_segment:
-                return None
-            decoded = unquote_to_bytes(raw_segment)
-            if b"/" in decoded or b"\0" in decoded:
+            decoded = _decode_route_segment(raw_segment)
+            if decoded is None:
                 return None
             decoded_segments.append(_native_route_segment(decoded))
         _validate_logical_segments(decoded_segments, native=native)
@@ -150,6 +170,93 @@ def _native_route_segment(encoded: bytes) -> str:
     if os.name == "nt":
         return encoded.decode("utf-8", errors="surrogatepass")
     return os.fsdecode(encoded)
+
+
+def _decode_route_segment(raw: bytes, *, allow_slash: bool = False) -> bytes | None:
+    """Decode a segment once, keeping escaped slashes exclusive to ref names."""
+
+    if _MALFORMED_ESCAPE.search(raw) or b"\\" in raw:
+        return None
+    decoded = unquote_to_bytes(raw)
+    if b"\0" in decoded or (not allow_slash and b"/" in decoded):
+        return None
+    return decoded
+
+
+def is_valid_tree_source(source: TreeSource) -> bool:
+    """Check a structured source before it reaches a resolver or a URL."""
+
+    if source.kind == "worktree":
+        return not source.selector
+    if source.kind in ("branch", "tag", "remote"):
+        # Lazy import: local `metab open --dry-run` loads `view_routes` for `/view/`
+        # and must not pull `metabrowser.git` into local dry-run startup.
+        from metabrowser.git.ref_names import is_valid_ref_name
+
+        if source.kind == "remote" and "/" not in source.selector:
+            return False
+        return is_valid_ref_name(source.selector)
+    if source.kind == "rev":
+        from metabrowser.git.wire import is_full_revision
+
+        return is_full_revision(source.selector)
+    return source.kind == "pull" and parse_pull_number(source.selector) is not None
+
+
+def _valid_tree_path(path: tuple[bytes, ...]) -> bool:
+    return all(
+        segment not in (b"", b".", b"..") and b"/" not in segment and b"\0" not in segment
+        for segment in path
+    )
+
+
+def decode_tree_route(raw_path: bytes) -> TreeRoute | None:
+    """Decode a source-qualified tree URL without resolving its source or file."""
+
+    prefix = TREE_ROUTE_PREFIX.encode()
+    if not raw_path.startswith(prefix):
+        return None
+    raw_kind, *tail = raw_path[len(prefix) :].split(b"/")
+    if raw_kind not in _TREE_SOURCE_KINDS:
+        return None
+    kind = cast(TreeSourceKind, raw_kind.decode("ascii"))
+    selector = ""
+    if kind != "worktree":
+        if not tail:
+            return None
+        raw_selector = _decode_route_segment(
+            tail.pop(0), allow_slash=kind in ("branch", "remote", "tag")
+        )
+        if raw_selector is None:
+            return None
+        try:
+            selector = raw_selector.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    source = TreeSource(kind, selector)
+    decoded_path: list[bytes] = []
+    if tail and tail[-1] == b"":
+        tail.pop()
+    for part in tail:
+        segment = _decode_route_segment(part)
+        if segment is None:
+            return None
+        decoded_path.append(segment)
+    path = tuple(decoded_path)
+    if not is_valid_tree_source(source) or not _valid_tree_path(path):
+        return None
+    return TreeRoute(source, path)
+
+
+def format_tree_href(route: TreeRoute) -> str:
+    """Format one canonical address without converting a named source to an object ID."""
+
+    if not is_valid_tree_source(route.source) or not _valid_tree_path(route.path):
+        raise ValueError("tree route requires a valid source and a normalized path")
+    head = TREE_ROUTE_PREFIX + route.source.kind
+    if route.source.selector:
+        head += "/" + quote(route.source.selector, safe="")
+    return head + "/" + "/".join(quote_from_bytes(part, safe="") for part in route.path)
 
 
 def decode_safe_commit_route(raw_path: bytes) -> tuple[str, str] | None:
@@ -222,10 +329,10 @@ def _pull_file_segments(file: str) -> list[str]:
 
 
 def format_pull_href(number: int, tab: str = "", file: str = "") -> str:
-    """Return the address of a PR's Conversation, Changes, Guided Review or Checks tab.
+    """Return the address of a PR's Conversation, Commits, Changes, Guided Review or Checks tab.
 
     A changed file has an address under ``/pull/<n>/files/`` with each segment
-    percent-encoded.
+    percent-encoded, and a single commit has an address under ``/pull/<n>/commits/<sha>``.
     """
 
     if _PULL_NUMBER.fullmatch(str(number)) is None or tab not in PULL_ROUTE_TABS:
@@ -233,6 +340,10 @@ def format_pull_href(number: int, tab: str = "", file: str = "") -> str:
     head = f"{PULL_ROUTE_PREFIX}{number}" + (f"/{tab}" if tab else "")
     if not file:
         return head
+    if tab == "commits":
+        if _PULL_COMMIT_SHA.fullmatch(file) is None:
+            raise ValueError("pull route names a commit by a 7 to 64 hex commit ID")
+        return f"{head}/{file}"
     if tab != "files":
         raise ValueError("pull route names a file only in Files changed")
     try:
@@ -292,9 +403,26 @@ def decode_safe_pull_route(raw_path: bytes) -> PullRoute | None:
     Whether the pull request is cached, or the server has any, is the pull route's
     answer, not this gate's, and whether its files include *path* is the file list's: a
     path is never looked up on disk. A trailing slash names the same page, but not a
-    file, which has no trailing slash. The number and the tab are spelled literally.
+    file or commit, which has no trailing slash. The number, tab, and commit SHA are
+    spelled literally.
     """
 
+    if not raw_path.startswith(PULL_ROUTE_PREFIX.encode()):
+        return None
+    segments = raw_path[len(PULL_ROUTE_PREFIX) :].split(b"/")
+    if len(segments) in (2, 3) and segments[-1] == b"":
+        segments.pop()
+    if len(segments) == 3:
+        try:
+            number = segments[0].decode("ascii")
+            tab = segments[1].decode("ascii")
+            sha = segments[2].decode("ascii")
+        except UnicodeDecodeError:
+            return None
+        if tab == "commits":
+            if _PULL_NUMBER.fullmatch(number) is None or _PULL_COMMIT_SHA.fullmatch(sha) is None:
+                return None
+            return PullRoute(int(number), "commits", sha)
     decoded = _decode_tabbed(raw_path, PULL_ROUTE_PREFIX, PULL_ROUTE_TABS, "files")
     return None if decoded is None else PullRoute(*decoded)
 
@@ -360,6 +488,52 @@ def format_pulls_href(state: str | None = None) -> str:
     """Return the list's address, ``/pulls`` or ``/pulls?state=<list>``."""
 
     return PULLS_ROUTE if state is None else f"{PULLS_ROUTE}?state={quote(state, safe='')}"
+
+
+def parse_issues_selection(selection: str) -> str | None | Literal[False]:
+    """The list an ``/issues[?state=<list>]`` selection names.
+
+    ``None`` is the route with no filter, and ``False`` is not this route at all. Which
+    lists exist is the list route's to say, so a name it does not have is refused there.
+    """
+
+    path, _, query = selection.partition("?")
+    if path != ISSUES_ROUTE:
+        return False
+    names = parse_qs(query).get("state", [])
+    return names[0] if names else None
+
+
+def format_issues_href(state: str | None = None) -> str:
+    """Return the issues list address, ``/issues`` or ``/issues?state=<list>``."""
+
+    return ISSUES_ROUTE if state is None else f"{ISSUES_ROUTE}?state={quote(state, safe='')}"
+
+
+def format_issue_href(number: int) -> str:
+    """Return the canonical address of an issue detail page, ``/issue/<n>``."""
+
+    if _PULL_NUMBER.fullmatch(str(number)) is None:
+        raise ValueError("issue route requires a positive issue number")
+    return f"{ISSUE_ROUTE_PREFIX}{number}"
+
+
+def decode_safe_issue_route(raw_path: bytes) -> int | None:
+    """Decode an issue page address ``/issue/<n>[/]`` into its issue number, or ``None``."""
+
+    prefix = ISSUE_ROUTE_PREFIX.encode()
+    if not raw_path.startswith(prefix):
+        return None
+    segments = raw_path[len(prefix) :].split(b"/")
+    if len(segments) == 2 and segments[-1] == b"":
+        segments.pop()
+    if len(segments) != 1:
+        return None
+    try:
+        number = segments[0].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    return parse_pull_number(number)
 
 
 def _validate_logical_segments(segments: list[str], *, native: bool = False) -> None:

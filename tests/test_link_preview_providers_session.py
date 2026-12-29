@@ -33,7 +33,12 @@ from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.git import repo as git_repo
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS  # pyright: ignore[reportPrivateUsage]
 from metabrowser.server import app
-from tests.github_pull_fixture import CANONICAL, generated_item, seed_catalog
+from tests.github_pull_fixture import (
+    CANONICAL,
+    generated_item,
+    seed_catalog,
+    seed_issue_catalog,
+)
 from tests.golden_harness import check_recording, read_recording, run_session
 from tests.required_tools import needs_git
 
@@ -51,6 +56,12 @@ PULLS = {
     15: ("merged", "docs: the rule for tooltips on links"),
 }
 UNKNOWN_PULL = 99
+ISSUES = {
+    101: ("open", None, "Track read-only issue views"),
+    102: ("closed", "completed", "Add issue state glyphs"),
+    103: ("closed", "not_planned", "Skip legacy widget"),
+}
+UNKNOWN_ISSUE = 999
 # A commit the recording's repository lacks, as the source freshness session names one.
 ABSENT_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 # The one commit date of the recording's repository, so its commit IDs are the same on
@@ -140,15 +151,43 @@ def test_recording_link_preview_answers_real_routes(
                 item |= {"merged_at": "2026-11-21T12:00:00Z", "merge_commit_sha": "1" * 40}
         items.append(item)
     seed_catalog(repository, items)
+    issue_items: list[dict[str, Any]] = []
+    for number, (state, state_reason, title) in ISSUES.items():
+        issue_items.append(
+            {
+                "number": number,
+                "title": title,
+                "state": state,
+                "state_reason": state_reason,
+                "user": {"login": "octocat", "type": "User"},
+                "created_at": "2026-11-20T12:00:00Z",
+                "updated_at": "2026-11-21T12:00:00Z",
+                "closed_at": "2026-11-21T12:00:00Z" if state == "closed" else None,
+                "comments": 1,
+                "labels": [],
+                "assignees": [],
+                "milestone": None,
+                "locked": False,
+                "html_url": f"{CANONICAL}/issues/{number}",
+            }
+        )
+    seed_issue_catalog(repository, issue_items)
     head = _git(served_repository, "rev-parse", "HEAD")
     first = _git(served_repository, "rev-parse", "HEAD~1")
     recorded: dict[str, Any] = {}
     with TestClient(app) as client:
-        for number in [*PULLS, UNKNOWN_PULL]:
+        for number in [*PULLS, UNKNOWN_PULL, UNKNOWN_ISSUE]:
             response = client.get("/api/plugin/github/pulls", params={"q": str(number)})
             recorded[f"pulls?q={number}"] = _answer(response)
         warm = client.get("/api/plugin/github/pull", params={"number": "12", "warm": "1"})
         recorded["pull?number=12&warm=1"] = _answer(warm)
+        for number in [*ISSUES, UNKNOWN_ISSUE, 15]:
+            response = client.get(
+                "/api/plugin/github/issues", params={"q": str(number), "mode": "quick"}
+            )
+            recorded[f"issues?q={number}&mode=quick"] = _answer(response)
+        warm_issue = client.get("/api/plugin/github/issue", params={"number": "101", "warm": "1"})
+        recorded["issue?number=101&warm=1"] = _answer(warm_issue)
         for name, revision in (("commit", head), ("first commit", first)):
             detail = client.get(f"/api/git/commit/{revision}")
             comparison = client.get("/api/plugin/diff/comparison", params={"revision": revision})
@@ -190,7 +229,16 @@ def test_every_kind_of_in_app_link_has_one_provider() -> None:
     """Each kind of page the card names has exactly one provider, so no link goes without."""
 
     provided = _session()["provided"]
-    assert sorted(provided) == ["commit", "file", "folder", "pull", "pulls", "stack"]
+    assert sorted(provided) == [
+        "commit",
+        "file",
+        "folder",
+        "issue",
+        "issues",
+        "pull",
+        "pulls",
+        "stack",
+    ]
     assert len(provided) == len(set(provided))
 
 
@@ -210,6 +258,12 @@ def test_a_card_says_what_its_records_say_and_nothing_more() -> None:
         if name.startswith("pulls?q=")
         for row in answer["body"]["rows"]
     }
+    issue_rows = {
+        row["number"]: row
+        for name, answer in recording.items()
+        if name.startswith("issues?q=")
+        for row in answer["body"]["rows"]
+    }
     commits = {
         answer["revision"]: answer["body"]["commit"]
         for answer in recording.values()
@@ -223,6 +277,12 @@ def test_a_card_says_what_its_records_say_and_nothing_more() -> None:
         subject, summary = rest["subject"], rest["summary"]
         if subject["kind"] == "pull" and subject["number"] not in rows:
             assert summary is None, rest
+        if (
+            subject["kind"] == "issue"
+            and subject["number"] not in issue_rows
+            and subject["number"] not in rows
+        ):
+            assert summary is None, rest
         if summary is None or "rejected" in summary:
             continue
         assert set(summary) <= {"title", "state", "detail", "missing", "bytes", "timestamp"}, rest
@@ -231,10 +291,24 @@ def test_a_card_says_what_its_records_say_and_nothing_more() -> None:
                 assert type(value) in {int, float} and value >= 0, rest
             else:
                 assert isinstance(value, str) and value, rest
-        assert ("state" in summary) == (subject["kind"] == "pull"), rest
+        assert ("state" in summary) == (subject["kind"] in {"pull", "issue"}), rest
         if subject["kind"] == "pull":
             row = rows[subject["number"]]
             assert (summary["title"], summary["state"]) == (row["title"], row["state"]), rest
+        elif subject["kind"] == "issue":
+            if subject["number"] in issue_rows:
+                row = issue_rows[subject["number"]]
+                expected_state = (
+                    "open"
+                    if row["state"] == "open"
+                    else (
+                        "not_planned" if row.get("state_reason") == "not_planned" else "completed"
+                    )
+                )
+                assert (summary["title"], summary["state"]) == (row["title"], expected_state), rest
+            else:
+                row = rows[subject["number"]]
+                assert (summary["title"], summary["state"]) == (row["title"], row["state"]), rest
         elif subject["kind"] == "commit" and "missing" not in summary:
             commit = commits[subject["revision"]]
             assert summary["title"] == commit["subject"], rest
@@ -305,7 +379,7 @@ def test_every_read_is_one_the_app_makes_from_the_cache() -> None:
         assert "refresh" not in address.path, line
         if address.path == "/api/file":
             assert parse_qs(address.query).get("metadata") == ["1"], line
-        if address.path == "/api/plugin/github/pull":
+        if address.path in {"/api/plugin/github/pull", "/api/plugin/github/issue"}:
             assert parse_qs(address.query).get("warm") == ["1"], line
     assert session["aborted"] == []
 

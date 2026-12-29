@@ -20,18 +20,20 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
 from starlette.testclient import TestClient
 
 from metabrowser import checkout_store, server
+from metabrowser.cache.lender import checkout_origin
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.checkout_revisions import CHECKOUT_REFS_POLL_S
 from metabrowser.checkout_store import (
     ABSENCE_DETAIL,
     CheckoutStoreError,
+    acquire_checkout_store,
     serve_checkout_store,
     store_turn,
 )
@@ -165,6 +167,50 @@ def served(folder: _Folder) -> Iterator[TestClient]:
         yield client
 
 
+def test_a_copied_origin_commit_url_reads_the_cached_commit_on_a_cold_checkout(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.cache.lender import checkout_origin
+    from metabrowser.checkout_store import acquire_checkout_store
+
+    source = checkout_origin(folder.checkout)
+    assert source is not None
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+
+    def no_fetch(_source: object) -> str:
+        pytest.fail("opening a cached commit address must not fetch")
+
+    monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", no_fetch)
+    server._set_root_dir(folder.checkout)
+    # A one-shot application has no startup worker to open the existing store.
+    with TestClient(server.app) as client:
+        store = checkout_store.checkout_store(server.app)
+        assert store is not None and store.session is None
+        local = client.get(f"/commit/{folder.behind}")
+        assert local.status_code == 200
+        assert "window.METABROWSER_TREE_SOURCE=" not in local.text
+        assert store.session is None
+
+        address = f"/commit/{folder.ahead}/m6"
+        page = client.get(address)
+        assert page.status_code == 200 and page.url.path == address
+        assert "window.METABROWSER_TREE_SOURCE=" in page.text
+        source_href = f"/tree/rev/{folder.ahead}/"
+        assert source_href in page.text
+        commit = client.get(
+            f"/api/git/commit/{folder.ahead}",
+            params={"_mb_source": source_href, "_mb_revision": folder.ahead},
+        )
+        assert commit.status_code == 200
+        assert commit.json()["commit"]["id"] == folder.ahead
+        assert client.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+        missing = client.get(f"/commit/{'f' * len(folder.ahead)}")
+        assert missing.status_code == 200
+        assert "window.METABROWSER_TREE_SOURCE=" not in missing.text
+
+
 # ── The list ─────────────────────────────────────────────────────────
 
 
@@ -188,6 +234,16 @@ def test_a_served_checkout_lists_its_origins_refs_from_metabrowsers_own_store(
     assert not any(row["checked_out"] for row in listing["refs"])
     tags = _by_name(_refs(served, "tag"))
     assert tags == {"v2": folder.replica["M4"], "local-only": folder.behind}
+    for address, commit in (
+        ("/tree/tag/v2/", folder.replica["M4"]),
+        ("/tree/tag/local-only/", folder.behind),
+        ("/tree/remote/origin%2Ftrunk/", folder.ahead),
+        ("/tree/rev/" + folder.ahead + "/", folder.ahead),
+    ):
+        status = served.get("/api/source/status", params={"_mb_source": address})
+        assert status.status_code == 200, status.text
+        assert status.json()["pin"] == commit
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
     # The checkout's own branches are read from the checkout, as before.
     branches = _refs(served, "branch")
     assert _by_name(branches) == {"trunk": folder.behind}
@@ -195,6 +251,45 @@ def test_a_served_checkout_lists_its_origins_refs_from_metabrowsers_own_store(
     assert branches["origin"]["state"] == "ready"
     assert fingerprint(folder.checkout) == before
     assert _working_tree(folder.checkout) == tree
+
+
+def test_cold_qualified_reads_adopt_the_cached_origin_without_fetching(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = checkout_origin(folder.checkout)
+    assert source is not None
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    cached = asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+    pinned_git(folder.checkout, "update-ref", "refs/pull/902/head", folder.behind)
+    pinned_git(folder.checkout, "update-ref", "refs/pull/903/head", folder.behind)
+    pinned_git(cached.git_dir, "update-ref", "refs/pull/903/head", folder.ahead)
+
+    def no_fetch(_source: object) -> str:
+        pytest.fail("a cold qualified read must use only the existing cache")
+
+    monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", no_fetch)
+    for address, commit in (
+        ("/tree/remote/origin%2Ftrunk/", folder.ahead),
+        ("/tree/tag/v2/", folder.replica["M4"]),
+        (f"/tree/rev/{folder.ahead}/", folder.ahead),
+        ("/tree/pull/902/", folder.behind),
+        ("/tree/pull/903/", folder.ahead),
+    ):
+        server._set_root_dir(folder.checkout)
+        # A one-shot request reads the cached store without any startup worker.
+        with TestClient(server.app) as client:
+            store = checkout_store.checkout_store(server.app)
+            assert store is not None and store.session is None
+            for local in ("/tree/branch/trunk/", f"/tree/rev/{folder.behind}/"):
+                response = client.get("/api/source/status", params={"_mb_source": local})
+                assert response.json()["pin"] == folder.behind
+                assert store.session is None
+
+            response = client.get("/api/source/status", params={"_mb_source": address})
+            assert response.status_code == 200, response.text
+            assert response.json()["pin"] == commit
+            assert store.session is not None
+            assert client.get("/api/source/status").json()["subject"] == "attached_filesystem"
 
 
 def test_an_origin_branch_says_where_the_readers_own_ref_is_when_it_differs(
@@ -603,7 +698,7 @@ def test_a_try_a_page_starts_as_the_timer_falls_due_is_the_only_one(
         coordinator = RefreshCoordinator()
         store = CheckoutStore(folder.checkout, coordinator, serving=True)
         try:
-            await store.open()
+            store.start()
             deadline = time.monotonic() + 30
             while (due := store.retry_at()) is None:
                 assert time.monotonic() < deadline, attempts
@@ -711,10 +806,10 @@ def test_the_serve_command_keeps_no_store_where_the_environment_says_to_keep_non
     ``METABROWSER_ORIGIN_STORE=0``, which the suite sets, the serve command keeps no store
     and the folder is served as before; unset, it keeps one, as ``metab PATH`` does."""
 
-    from typer.testing import CliRunner
+    from click.testing import CliRunner
 
     from metabrowser.checkout_store import ORIGIN_STORE_ENV
-    from metabrowser.cli.main import _app
+    from metabrowser.cli.app import create_cli
     from tests.held_port import listener_on
 
     attempts: list[str] = []
@@ -736,7 +831,9 @@ def test_the_serve_command_keeps_no_store_where_the_environment_says_to_keep_non
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = CliRunner().invoke(_app, [str(folder.checkout), "--no-open"])
+        result = CliRunner().invoke(
+            cast(Any, create_cli()), ["serve", str(folder.checkout), "--no-open"]
+        )
     assert result.exit_code == 0, result.output
     with TestClient(server.app) as client:
         if environment == "unset":
@@ -767,10 +864,10 @@ def test_a_one_shot_command_keeps_no_store_where_a_serve_keeps_none(
 
     import json
 
-    from typer.testing import CliRunner
+    from click.testing import CliRunner
 
     from metabrowser.checkout_store import ORIGIN_STORE_ENV
-    from metabrowser.cli.main import _app
+    from metabrowser.cli.app import create_cli
 
     attempts: list[str] = []
 
@@ -782,8 +879,8 @@ def test_a_one_shot_command_keeps_no_store_where_a_serve_keeps_none(
 
     def one_shot_refs() -> Any:
         result = CliRunner().invoke(
-            _app,
-            [str(folder.checkout), "--api", "/api/source/refs?kind=remote", "--format", "json"],
+            cast(Any, create_cli()),
+            ["api", "/api/source/refs?kind=remote", "-C", str(folder.checkout), "--json"],
         )
         assert result.exit_code == 0, result.output
         return json.loads(result.output)["origin"]
@@ -1061,7 +1158,7 @@ def test_ref_opens_an_origin_branch_from_the_store_once_the_cache_has_one(
 
     from tests.golden_harness import run_metab
 
-    command = [str(folder.checkout), "--ref", "origin/trunk", "--api", "/api/source/status"]
+    command = ["api", "/api/source/status", "-C", str(folder.checkout), "--ref", "origin/trunk"]
     before = run_metab(command)
     assert before.exit_code == 0, before.stderr
     assert f'"pin": "{folder.behind}"' in before.stdout
@@ -1076,7 +1173,7 @@ def test_ref_opens_an_origin_branch_from_the_store_once_the_cache_has_one(
     assert '"refreshable": true' in after.stdout
     assert "is read from Metabrowser's store of the origin" in after.stderr
     # The checkout's own branch says nothing: it was never the origin's to read.
-    local = run_metab([str(folder.checkout), "--ref", "trunk", "--api", "/api/source/status"])
+    local = run_metab(["api", "/api/source/status", "-C", str(folder.checkout), "--ref", "trunk"])
     assert f'"pin": "{folder.behind}"' in local.stdout and "ref:" not in local.stderr
 
 
@@ -1164,3 +1261,276 @@ def test_a_checkout_that_could_not_lend_is_tried_again_on_the_idle_timer(
     finally:
         release.set()
     assert attempts == ["acquire", "acquire"]
+
+
+def test_future_layout_format_is_reported_as_newer_cache_without_retry(
+    folder: _Folder,
+) -> None:
+    """A cache written by a newer release fails with ``newer_cache``, is not swallowed by
+    ``_cached``, and is not retried unasked by the server's idle timer."""
+
+    from metabrowser.cache.layout import FutureLayoutFormatError
+    from tests.cache_home_fixture import build_future_home
+
+    build_future_home(folder.home)
+    origin = checkout_store._read_origin(folder.checkout)  # pyright: ignore[reportPrivateUsage]
+    assert origin is not None and origin.source is not None and origin.home is not None
+
+    with pytest.raises(FutureLayoutFormatError):
+        checkout_store._cached(origin.source, origin.home)  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(CheckoutStoreError) as caught:
+        asyncio.run(
+            checkout_store.acquire_checkout_store(
+                origin.source, home=origin.home, checkout=folder.checkout
+            )
+        )
+    assert caught.value.code == "newer_cache"
+    assert str(caught.value) == "format f05 is newer than supported f04"
+
+    server._set_root_dir(folder.checkout)  # pyright: ignore[reportPrivateUsage]
+    serve_checkout_store()
+    with TestClient(server.app) as client:
+        deadline = time.monotonic() + 30
+        while (state := _refs(client, "remote")["origin"])["state"] != "absent":
+            assert time.monotonic() < deadline, state
+            time.sleep(0.05)
+        assert state["reason"] == "newer_cache"
+        assert "Upgrade Metabrowser" in state["detail"]
+        assert state["refreshing"] is False
+
+
+def test_r10_reservation_wait_runs_outside_store_turn_while_acquisition_stays_non_preemptible(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wait on a cross-process cold reservation OUTSIDE StoreTurn so peer store jobs are
+    never blocked, while keeping the actual acquisition turn non-preemptible."""
+
+    from metabrowser.cache import acquire
+    from metabrowser.checkout_store import CheckoutStore
+    from metabrowser.mirror_refresh import RefreshCoordinator
+
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+    saw_read_during_acq = False
+
+    async def slow_wait(_source: Any, *, home: Path) -> None:
+        del home
+        waiting.set()
+        await release.wait()
+
+    real_acquire = checkout_store.acquire_checkout_store
+
+    async def spy_acquire(source: Any, *, home: Path, checkout: Path) -> Any:
+        nonlocal saw_read_during_acq
+        turn = store_turn(home, source)
+        with turn.read_during_acquisition() as lent:
+            saw_read_during_acq = lent
+        return await real_acquire(source, home=home, checkout=checkout)
+
+    monkeypatch.setattr(acquire, "wait_for_source_reservation", slow_wait)
+    monkeypatch.setattr(checkout_store, "acquire_checkout_store", spy_acquire)
+
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator()
+        store = CheckoutStore(folder.checkout, coordinator, serving=True)
+        try:
+            await store.open()
+            origin = store._origin  # pyright: ignore[reportPrivateUsage]
+            assert origin is not None and origin.source is not None and origin.home is not None
+            store.request_acquisition()
+            await asyncio.wait_for(waiting.wait(), timeout=5.0)
+            # While waiting on the external reservation, StoreTurn is FREE for another job.
+            turn = store_turn(origin.home, origin.source)
+            assert not turn.acquiring
+            async with asyncio.timeout(1.0), turn(lambda: True):
+                pass
+            release.set()
+            await coordinator.drain(timeout_s=10.0)
+            assert store.session is not None
+        finally:
+            await store.aclose()
+            await coordinator.aclose()
+
+    asyncio.run(scenario())
+    assert saw_read_during_acq is True
+
+
+def test_r7_sleep_wake_clears_checkout_store_backoff_and_offline_adopts_cached_read_only(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DualClock.sleep_wake(3600) wakes CheckoutStore immediately, and --offline adopts a
+    cached store read-only while skipping unasked acquisition and network fetches."""
+
+    from datetime import UTC, datetime
+
+    from metabrowser.checkout_store import CheckoutStore
+    from metabrowser.connectivity import ConnectivityCoordinator
+    from metabrowser.mirror_refresh import RefreshCoordinator
+    from tests.fault_injector import DualClock
+
+    clock = DualClock(start_wall=datetime(2026, 12, 25, 12, 0, tzinfo=UTC), start_monotonic=500.0)
+    coord = ConnectivityCoordinator(
+        manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+    )
+
+    async def wake_scenario() -> float | None:
+        coordinator = RefreshCoordinator()
+        store = CheckoutStore(folder.checkout, coordinator, serving=True, connectivity=coord)
+        try:
+            await store.open()
+            store._failed("network_error", None)  # pyright: ignore[reportPrivateUsage]
+            before = store.retry_due_in()
+            assert before is not None and before > 100.0
+            clock.sleep_wake(3600.0)
+            assert coord.check_wake() is True
+            return store.retry_due_in()
+        finally:
+            await store.aclose()
+            await coordinator.aclose()
+
+    assert asyncio.run(wake_scenario()) == 0.0
+
+    # Under manual_offline: cold checkout skips acquisition; warm cached checkout adopts read-only.
+    acquires: list[str] = []
+
+    async def should_not_acquire(*_a: Any, **_kw: Any) -> Any:
+        acquires.append("called")
+        raise AssertionError("must not acquire under manual_offline")
+
+    offline_coord = ConnectivityCoordinator(manual_offline=True)
+    with pytest.MonkeyPatch.context() as local_patch:
+        local_patch.setattr(checkout_store, "acquire_checkout_store", should_not_acquire)
+
+        async def cold_offline() -> Any:
+            coordinator = RefreshCoordinator()
+            store = CheckoutStore(
+                folder.checkout, coordinator, serving=True, connectivity=offline_coord
+            )
+            try:
+                store.start()
+                await store.ensure_open()
+                # Wait for _start_serving() to resume past ensure_open(), subscribe to
+                # connectivity, evaluate _should_defer_auto(), and park in _keep_fresh().
+                deadline = time.monotonic() + 5.0
+                while store._unsubscribe_connectivity is None:  # pyright: ignore[reportPrivateUsage]
+                    assert not store._tasks[0].done(), (  # pyright: ignore[reportPrivateUsage]
+                        "CheckoutStore._start_serving exited before subscribing"
+                    )
+                    assert time.monotonic() < deadline, (
+                        "CheckoutStore._start_serving did not finish startup"
+                    )
+                    await asyncio.sleep(0.005)
+                # Drain any erroneously started acquisition job so should_not_acquire fires.
+                await coordinator.drain(timeout_s=5.0)
+                return store.state()
+            finally:
+                await store.aclose()
+                await coordinator.aclose()
+
+        cold_state = asyncio.run(cold_offline())
+    assert cold_state is not None and cold_state["state"] == "absent"
+    assert acquires == []
+
+    # Seed the store online, then verify manual_offline adopts it read-only with zero fetches.
+    source = checkout_origin(folder.checkout)
+    assert source is not None
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+    with pytest.MonkeyPatch.context() as offline_patch:
+        offline_patch.setenv("METABROWSER_OFFLINE", "1")
+        server._set_root_dir(folder.checkout)  # pyright: ignore[reportPrivateUsage]
+        serve_checkout_store()
+        with TestClient(server.app) as client:
+            listing = _refs(client, "remote")
+            assert listing["origin"]["state"] == "ready"
+            assert _by_name(listing)["origin/trunk"] == folder.ahead
+            # Refresh while manual_offline starts nothing.
+            r = _post(client, "/api/source/refresh")
+            assert r.status_code == 200 and r.json()["refresh"] == "not_due"
+
+
+def test_a8_checkout_store_ignores_offline_hint_and_avoids_double_record_failure(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A8: CheckoutStore wakes only on recovery events (not hint='offline') and never
+    double-records coord.record_failure() on a pre-connect deferred CheckoutStoreError."""
+
+    from datetime import UTC, datetime
+
+    from metabrowser.cache import acquire
+    from metabrowser.cache.urls import GitSource
+    from metabrowser.checkout_store import CheckoutStore, CheckoutStoreError
+    from metabrowser.connectivity import ConnectivityCoordinator
+    from metabrowser.mirror_refresh import RefreshCoordinator
+    from tests.fault_injector import DualClock
+
+    clock = DualClock(start_wall=datetime(2026, 12, 25, 12, 0, tzinfo=UTC), start_monotonic=500.0)
+    coord = ConnectivityCoordinator(
+        manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+    )
+    https_source = GitSource(
+        transport="https", form="url", normalized="https://github.com/octo/demo"
+    )
+    monkeypatch.setattr(acquire, "remote_url_for", lambda _s: "https://github.com/octo/demo")
+
+    acquires = 0
+
+    async def fail_deferred(*_a: Any, **_kw: Any) -> Any:
+        nonlocal acquires
+        acquires += 1
+        raise CheckoutStoreError(
+            "network_error",
+            "origin is unreachable",
+            remote_state="network_unreachable",
+            cause="dns_failed",
+            connectivity_recorded=True,
+        )
+
+    monkeypatch.setattr(checkout_store, "acquire_checkout_store", fail_deferred)
+
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator()
+        store = CheckoutStore(folder.checkout, coordinator, serving=True, connectivity=coord)
+        try:
+            await store.open()
+            assert store._origin is not None  # pyright: ignore[reportPrivateUsage]
+            store._origin = checkout_store._Origin(  # pyright: ignore[reportPrivateUsage]
+                source=https_source,
+                home=folder.home,
+                address="https://github.com/octo/demo",
+                absent=None,
+            )
+            # 1. Start with hint="offline" -> _subscribe_connectivity ignores hint="offline",
+            # and _keep_fresh defers without starting any doomed acquisition.
+            coord.apply_hint(hint="offline")
+            store._subscribe_connectivity()  # pyright: ignore[reportPrivateUsage]
+            task = asyncio.create_task(store._keep_fresh())  # pyright: ignore[reportPrivateUsage]
+            # Yield so _keep_fresh() runs its first iteration and parks on _settled.wait().
+            await asyncio.sleep(0)
+            coord.apply_hint(hint="offline")
+            # Turn 1: any erroneous call_soon_threadsafe(_settled.set) runs now, before
+            # _keep_fresh() wakes and clears _settled on the next turn.
+            await asyncio.sleep(0)
+            assert not store._settled.is_set()  # pyright: ignore[reportPrivateUsage]
+            # Turn 2: allow _keep_fresh() to process any wake, then drain any started job.
+            await asyncio.sleep(0)
+            await coordinator.drain(timeout_s=5.0)
+            assert acquires == 0
+            assert coord.host_state("github.com").consecutive_failures == 0
+
+            # 2. Direct _acquire() on a pre-connect deferred error (connectivity_recorded=True)
+            # does NOT double-increment consecutive_failures in ConnectivityCoordinator.
+            coord.record_failure("github.com", "dns_failed")
+            assert coord.host_state("github.com").consecutive_failures == 1
+            await store._acquire(https_source, folder.home)  # pyright: ignore[reportPrivateUsage]
+            assert acquires == 1
+            assert coord.host_state("github.com").consecutive_failures == 1
+
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        finally:
+            await store.aclose()
+            await coordinator.aclose()
+
+    asyncio.run(scenario())

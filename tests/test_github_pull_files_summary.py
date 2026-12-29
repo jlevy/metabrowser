@@ -40,17 +40,20 @@ from metabrowser.builtin_plugins.github.pull_files_summary import (
 )
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_FILE_PATH_BYTES,
+    PULL_FILES_BLOB_KIND,
     PULL_FILES_SCHEMA,
     FilePageMark,
     FileStatus,
     ListedRepository,
     PullFileList,
     PullFileRow,
+    pull_files_stamp,
     write_pull_files,
 )
 from metabrowser.builtin_plugins.github.pull_prefetch import Item, lane_of
 from metabrowser.builtin_plugins.github.pull_route import pull_host
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_pull_files
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.server import app
 from tests.cache_home_fixture import (
     FixtureSource,
@@ -66,6 +69,7 @@ from tests.github_pull_fixture import (
     file_pages,
     files_page,
     install_fake_gh,
+    put_raw_blob,
     scenario,
     tree_files,
 )
@@ -268,16 +272,14 @@ def _absent(
     }
 
 
-def _stamp(repository: ListedRepository, number: int) -> tuple[int, int, int]:
-    status = (repository.home / source_pull_files(repository.slug, number)).stat()
-    return status.st_ino, status.st_mtime_ns, status.st_size
+def _stamp(repository: ListedRepository, number: int) -> BlobStamp:
+    stamp = pull_files_stamp(repository.home, repository.slug, number)
+    assert stamp is not None
+    return stamp
 
 
 def _write_raw(repository: ListedRepository, number: int, data: bytes) -> None:
-    path = repository.home / source_pull_files(repository.slug, number)
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-    path.write_bytes(data)
-    path.chmod(0o600)
+    put_raw_blob(repository.home, repository.slug, PULL_FILES_BLOB_KIND, str(number), data)
 
 
 # ── Sums ────────────────────────────────────────────────────────
@@ -445,11 +447,11 @@ def test_a_sum_is_kept_by_its_files_stamp_and_read_again_once_replaced(
     write_pull_files(
         repository.home, repository.slug, _github(5, [_row("a.md"), _row("b.md", "added", 7, 0)])
     )
-    assert _stamp(repository, 5)[0] != before[0], "the write did not replace the file"
+    assert _stamp(repository, 5) != before, "the write did not advance the blob stamp"
     replaced = _summed(repository, 5)
     assert reads == [5]
     assert (replaced[5]["files"], replaced[5]["additions"]) == (2, 8)
-    # The same bytes written again are a new file all the same, and are read again.
+    # Even identical bytes written again mint a fresh publication revision and are read again.
     reads.clear()
     write_pull_files(
         repository.home, repository.slug, _github(5, [_row("a.md"), _row("b.md", "added", 7, 0)])

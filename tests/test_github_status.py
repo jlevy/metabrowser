@@ -292,18 +292,16 @@ def test_the_route_serves_the_doctors_section_and_refuses_another_body(
     root.mkdir()
     empty = tmp_path / "empty.json"
     empty.write_text("{}", encoding="utf-8")
-    route = ["--api", "/api/plugin/github/status", "--data"]
-
     monkeypatch.setenv("FAKE_GH_STATUS", "signed-out")
-    served = run_metab([str(root), *route, str(empty)])
+    served = run_metab(["api", "/api/plugin/github/status", "-C", str(root), "--data", str(empty)])
     assert served.exit_code == 0, served.stderr
     assert served.payload() == _status("signed-out", monkeypatch).to_json()
-    doctor = run_metab(["--doctor", "--json"])
+    doctor = run_metab(["doctor", "--json"])
     assert json.loads(doctor.stdout)["github"] == served.payload()
 
     other = tmp_path / "other.json"
     other.write_text('{"fresh": "yes"}', encoding="utf-8")
-    refused = run_metab([str(root), *route, str(other)])
+    refused = run_metab(["api", "/api/plugin/github/status", "-C", str(root), "--data", str(other)])
     assert refused.payload() == {
         "error": "a status request names only fresh, true or false",
         "code": "invalid_request",
@@ -330,15 +328,16 @@ def test_a_server_keeps_an_answer_until_a_fresh_request(
 
 @pytest.mark.usefixtures("fixture_gh")
 def test_the_doctors_github_section_never_changes_its_exit_status(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FAKE_GH_STATUS", "signed-out")
     monkeypatch.setenv("METABROWSER_OPEN_IN", "browser")
-    doctor = run_metab(["--doctor"])
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    doctor = run_metab(["doctor"])
     assert doctor.exit_code == 0, doctor.stderr
     assert doctor.stderr == ""
     lines = doctor.stdout.splitlines()
-    assert re.fullmatch(r"metab --doctor: [1-9][0-9]* plugin\(s\) OK", lines[1])
+    assert re.fullmatch(r"metab doctor: [1-9][0-9]* plugin\(s\) OK", lines[1])
     # The plugin requirements follow the verdict, then the GitHub section.
     start = lines.index(next(line for line in lines if line.startswith("github: ")))
     assert lines[start] == (

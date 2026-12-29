@@ -117,24 +117,31 @@ def test_golden_rendered_markdown_views_fold_and_withhold_unchanged_runs(
 ) -> None:
     session = _Session(tmp_path, monkeypatch, pull_origin)
     selected = f"{PULL}/7"
-    acquired = session.run(selected, "--no-serve")
+    acquired = session.run("fetch", selected)
     assert acquired.exit_code == 0, acquired.stderr
     base, head = _head(pull_origin, tmp_path)
     session.answer(_answering(pull_origin, base, head))
     refreshed = session.run(
-        selected, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=7, retry=True)
+        "api",
+        f"{ROUTE}-refresh",
+        "-C",
+        selected,
+        "--data",
+        _body(tmp_path, number=7, retry=True),
     )
     assert refreshed.exit_code == 0, refreshed.stderr
-    envelope = run_metab((selected, "--api", f"{ROUTE}?number=7")).payload()
-    manifest = run_metab((selected, "--api", envelope["comparison_route"])).payload()["manifest"]
+    envelope = run_metab(("api", f"{ROUTE}?number=7", "-C", selected)).payload()
+    manifest = run_metab(("api", envelope["comparison_route"], "-C", selected)).payload()[
+        "manifest"
+    ]
     ids = {(change["new"] or change["old"])["path"]: change["id"] for change in manifest["files"]}
     route = f"{envelope['rendered_route']}&file={ids['docs/folds.md']}"
 
     def rendered(query: str, *, ok: bool = True, shown: bool = True) -> dict[str, Any]:
         result = (
-            session.run(selected, "--api", f"{route}{query}")
+            session.run("api", f"{route}{query}", "-C", selected)
             if shown
-            else run_metab((selected, "--api", f"{route}{query}"))
+            else run_metab(("api", f"{route}{query}", "-C", selected))
         )
         assert (result.exit_code == 0) is ok, (query, result.stdout, result.stderr)
         return cast("dict[str, Any]", result.payload())

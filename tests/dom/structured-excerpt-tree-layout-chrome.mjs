@@ -10,6 +10,7 @@ const base = `http://127.0.0.1:${port}`;
 const server = spawn(
   metab,
   [
+    "serve",
     root,
     "--no-open",
     "--port",

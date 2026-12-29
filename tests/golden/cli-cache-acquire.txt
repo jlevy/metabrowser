@@ -1,5 +1,5 @@
 ## The first command says where it clones to and that it is done, then prints what it published; the second prints the same and says it reused the clone.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -9,7 +9,7 @@ revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 cloning <ORIGIN-A> into <HOME>
 cloned <ORIGIN-A> in 0.0 s
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -19,7 +19,7 @@ revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 using the clone of <ORIGIN-A> cached in <HOME>, fetched less than a minute ago
 ## One source is published, aliased to the one store it acquired.
-# metab <ROOT> --api /api/cache/layout
+# metab api /api/cache/layout -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/layout
@@ -42,7 +42,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab <ROOT> --api /api/cache/sources
+# metab api /api/cache/sources -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/sources
@@ -77,7 +77,7 @@ status: 200
   "next_after": null
 }
 --- stderr ---
-# metab <ROOT> --api /api/cache/stores
+# metab api /api/cache/stores -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/stores

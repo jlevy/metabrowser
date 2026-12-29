@@ -63,6 +63,9 @@ import WebKit
         #expect(contents(destination) == original)
         #expect(failures.all.first?.keptExisting == true)
         #expect(failures.all.first?.destination == destination)
+        #expect(failures.all.first?.reason == "the transfer did not finish")
+        #expect(failures.all.first?.message
+            == "Could not download “report.bin” because the transfer did not finish. The existing “report.bin” was not changed.")
         #expect(downloads.replacementsInProgress.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: staged.directory.path))
         withExtendedLifetime(webView) {}

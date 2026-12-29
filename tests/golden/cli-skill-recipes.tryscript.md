@@ -58,8 +58,8 @@ answer it pins.
 ## Test: the record says whether the pull request was read
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7' --format json > tmp/pull.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7 --json > tmp/pull.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -73,16 +73,21 @@ succeeded
 ? 0
 ```
 
-`--no-serve` prints lines for a person and takes no `--format`.
+`metab fetch` accepts `--format json` (and `--json`/`--yaml`), emitting the structured
+acquisition report on stdout while cache-hit status stays on stderr.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --no-serve --format json 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --format not valid with --no-serve                                           │
-╰──────────────────────────────────────────────────────────────────────────────╯
-? 2
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab fetch https://github.com/octo/demo/pull/7 --format json > tmp/fetch.json
+using the clone of https://github.com/octo/demo cached in [CWD]/url/home, fetched less than a minute ago
+? 0
+```
+
+```console
+$ jq -r '.acquired, .selection.kind, .selection.pull_request' tmp/fetch.json
+https://github.com/octo/demo
+pull-request
+7
+? 0
 ```
 
 ## Test: the diff is the record’s comparison route
@@ -90,9 +95,8 @@ Try 'metab --help' for help.
 The recipe reads the route from the record the check wrote.
 
 ```console
-$ ROUTE=$(jq -er .comparison_route tmp/pull.json) &&
-> METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api "$ROUTE" --format json > tmp/diff.json
-selection: pull_request
+$ ROUTE=$(jq -er .comparison_route tmp/pull.json) && METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api "$ROUTE" -C https://github.com/octo/demo/pull/7 --json > tmp/diff.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -118,9 +122,8 @@ answers one file alone, with its hunks, whatever its place.
 Each line is one hunk, its first and last line on each side.
 
 ```console
-$ ROUTE=$(jq -er .comparison_route tmp/pull.json) &&
-> METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api "$ROUTE&file=src/app.txt" --format json > tmp/file.json
-selection: pull_request
+$ ROUTE=$(jq -er .comparison_route tmp/pull.json) && METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api "$ROUTE&file=src/app.txt" -C https://github.com/octo/demo/pull/7 --json > tmp/file.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -166,8 +169,8 @@ $ jq -c '[.manifest.files[] | [.id, .availability]]' tmp/file.json
 ## Test: a file at the head, read with Git in the mirror
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api /api/source/status --format json > tmp/status.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api /api/source/status -C https://github.com/octo/demo/pull/7 --json > tmp/status.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -188,8 +191,8 @@ Nothing is cached for 14, so the command asks the failing `gh`, serves the defau
 branch, and still exits 0; the record says why.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/14 --api '/api/plugin/github/pull?number=14' --format json > tmp/pull.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/pull?number=14' -C https://github.com/octo/demo/pull/14 --json > tmp/pull.json
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 14 (not opened: pull request 14 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 ? 0
@@ -217,7 +220,7 @@ The record has no comparison route, so the diff recipe stops before it runs `met
 
 ```console
 $ ROUTE=$(jq -er .comparison_route tmp/pull.json) &&
-> METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/14 --api "$ROUTE" --format json > tmp/diff.json
+> METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api "$ROUTE" -C https://github.com/octo/demo/pull/14 --json > tmp/diff.json
 ? 1
 ```
 
@@ -225,8 +228,8 @@ The pin is the default branch, not the pull request’s head, so the file recipe
 before it runs Git.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/14 --api /api/source/status --format json > tmp/status.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api /api/source/status -C https://github.com/octo/demo/pull/14 --json > tmp/status.json
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 14 (not opened: pull request 14 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 ? 0
@@ -245,7 +248,7 @@ The checkout’s server has never fetched 8, and a read does not start a fetch, 
 record is absent with no refresh behind it.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/co/config METABROWSER_CACHE_DIR=$PWD/co/home metab co/checkout --api '/api/plugin/github/pull?number=8' --format json > tmp/pull.json
+$ METABROWSER_CONFIG_DIR=$PWD/co/config METABROWSER_CACHE_DIR=$PWD/co/home metab api '/api/plugin/github/pull?number=8' -C co/checkout --json > tmp/pull.json
 ? 0
 ```
 
@@ -260,7 +263,7 @@ null
 10 has a record but no store, so its conversation stands while its diff does not.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/co/config METABROWSER_CACHE_DIR=$PWD/co/home metab co/checkout --api '/api/plugin/github/pull?number=10' --format json > tmp/pull.json
+$ METABROWSER_CONFIG_DIR=$PWD/co/config METABROWSER_CACHE_DIR=$PWD/co/home metab api '/api/plugin/github/pull?number=10' -C co/checkout --json > tmp/pull.json
 ? 0
 ```
 
@@ -278,8 +281,8 @@ A guide’s pins are the base and head of its pull request’s comparison in the
 which the guide of 7 is pinned to.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7' --format json > tmp/pull.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7 --json > tmp/pull.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -296,8 +299,8 @@ So the guide answers `ready`. Read without a step, it answers step 1 with the wh
 guide: the count of steps to read and its outline.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/guided-review?number=7' --format json > tmp/guide.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/guided-review?number=7' -C https://github.com/octo/demo/pull/7 --json > tmp/guide.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -315,8 +318,8 @@ ready
 Each step answers its title, its note, and each reference, with its range.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/guided-review?number=7&step=1' --format json > tmp/step.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/guided-review?number=7&step=1' -C https://github.com/octo/demo/pull/7 --json > tmp/step.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -335,8 +338,8 @@ A step whose references are not all ready still answers `ready`; each reference 
 it is not.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/guided-review?number=7&step=2' --format json > tmp/step.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/guided-review?number=7&step=2' -C https://github.com/octo/demo/pull/7 --json > tmp/step.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -357,8 +360,8 @@ file src/app.txt old 2 4 range_unavailable
 The description of 9 holds two blocks, so the page refuses the guide and says why.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/9 --api '/api/plugin/github/guided-review?number=9&step=1' --format json > tmp/step.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/guided-review?number=9&step=1' -C https://github.com/octo/demo/pull/9 --json > tmp/step.json
+selection: pull-request
 pin: 0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd (pull request 9 head)
 pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -376,8 +379,8 @@ Use one guided-review block in the pull request description.
 The guide of 7 matches its pull request, so nothing needs rechecking.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/guided-review?number=7' --format json > tmp/guide.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/guided-review?number=7' -C https://github.com/octo/demo/pull/7 --json > tmp/guide.json
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0
@@ -395,8 +398,8 @@ null
 its steps cite.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab https://github.com/octo/demo/pull/8 --api '/api/plugin/github/guided-review?number=8' --format json > tmp/guide.json
-selection: pull_request
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab api '/api/plugin/github/guided-review?number=8' -C https://github.com/octo/demo/pull/8 --json > tmp/guide.json
+selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ? 0

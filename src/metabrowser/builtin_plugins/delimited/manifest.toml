@@ -2,7 +2,7 @@
 name = "delimited"
 display_name = "Delimited Text"
 version = "0.0.1"
-sdk_version = "0.8"
+sdk_version = "0.9"
 # The table plugin's routes serve this plugin's [[table_source]], and its view draws the
 # kind's Table view (mb.plugins.load("table") in index.js).
 requires = ["table"]

@@ -155,13 +155,6 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
     104
   ],
   "topPull": 119,
-  "landedOnTop": [
-    {
-      "number": 120,
-      "tab": "",
-      "replace": true
-    }
-  ],
   "shownWithoutLanding": 0,
   "hiddenNotReadAhead": 0,
   "firstRead": [
@@ -423,9 +416,7 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
     "parked": [
       []
     ],
-    "offline": [
-      []
-    ]
+    "offline": []
   },
   "warmHidden": {
     "landing": 106,

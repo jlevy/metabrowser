@@ -691,23 +691,22 @@ try {
           const word = box(link.querySelector("strong").lastChild);
           const icon = mark.getBoundingClientRect();
           const gap = box(mark.nextSibling).left - glyph.getBoundingClientRect().right;
-          const space = document.createElement("span");
-          space.style.position = "absolute";
-          space.textContent = String.fromCodePoint(0x2009);
-          mark.parentElement.append(space);
-          const thinSpace = box(space).width;
-          space.remove();
+          const iconGap = parseFloat(getComputedStyle(mark).paddingInlineEnd);
+          const beforeContent = getComputedStyle(mark, "::before").content;
+          const afterContent = getComputedStyle(mark, "::after").content;
           return { prefix: box(prefix).top, word: word.top, iconCenter: (icon.top + icon.bottom) / 2,
-            wordBottom: word.bottom, labelBottom: box(link).bottom, gap, thinSpace };
+            wordBottom: word.bottom, labelBottom: box(link).bottom, gap, iconGap, beforeContent, afterContent };
         } finally {
           paragraph.style.inlineSize = original;
         }
       })()`);
       check(
-        `${label}: only a thin space separates the glyph and its label`,
+        `${label}: only thin-space padding separates the glyph and its label`,
         lineBoxes !== null &&
-          lineBoxes.thinSpace > 0 &&
-          Math.abs(lineBoxes.gap - lineBoxes.thinSpace) < 1,
+          lineBoxes.iconGap > 0 &&
+          Math.abs(lineBoxes.gap - lineBoxes.iconGap) < 1 &&
+          lineBoxes.beforeContent === "none" &&
+          lineBoxes.afterContent === "none",
         JSON.stringify(lineBoxes),
       );
       check(

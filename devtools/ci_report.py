@@ -38,8 +38,9 @@ import math
 import re
 import subprocess
 import sys
+import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,6 +50,7 @@ from urllib.parse import quote, urlencode
 
 import yaml
 
+from devtools import shard_weights
 from devtools.suite_report import REPO_ROOT, table
 
 WORKFLOW: Final = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -61,6 +63,10 @@ CHECK_FRACTION: Final = 0.8
 GITHUB_DEFAULT_TIMEOUT_MINUTES: Final = 360
 # One `gh api` call answers in about a second; a call past this has stalled.
 GH_TIMEOUT_S: Final = 60
+# Retries for transient GitHub 5xx / timeout errors on `gh api` reads.
+GH_RETRY_ATTEMPTS: Final = 3
+GH_RETRY_BACKOFF_S: Final = 1.0
+_TRANSIENT_GH_ERROR: Final = re.compile(r"\bHTTP (?:500|502|503|504)\b|did not answer")
 # Calls in flight at once: one per attempt, and a few hundred attempts in a report.
 FETCH_WORKERS: Final = 8
 # The most jobs one listing returns; more than this in one attempt is refused.
@@ -206,25 +212,49 @@ def parse_run(raw: Json, attempts: Mapping[int, Sequence[Json]]) -> Run:
 # ── Reading the data ───────────────────────────────────────────────────────────
 
 
-def gh_api(path: str) -> Json:
-    """One ``gh api`` answer; ``{owner}`` and ``{repo}`` are the checkout's own."""
+def _is_transient_error(message: str) -> bool:
+    return _TRANSIENT_GH_ERROR.search(message) is not None
 
-    try:
-        completed = subprocess.run(
-            ["gh", "api", path],
-            capture_output=True,
-            text=True,
-            timeout=GH_TIMEOUT_S,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ReportError(f"gh api {path} did not answer: {error}") from error
-    if completed.returncode != 0:
-        raise ReportError(f"gh api {path} failed: {completed.stderr.strip()}")
-    try:
-        return cast("Json", json.loads(completed.stdout))
-    except json.JSONDecodeError as error:
-        raise ReportError(f"gh api {path} answered with no JSON: {error}") from error
+
+def gh_api(
+    path: str,
+    *,
+    attempts: int = GH_RETRY_ATTEMPTS,
+    backoff_s: float = GH_RETRY_BACKOFF_S,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Json:
+    """One ``gh api`` answer; ``{owner}`` and ``{repo}`` are the checkout's own.
+
+    Retries transient HTTP 5xx and timeout failures up to *attempts* times with
+    exponential backoff.
+    """
+
+    last_error: ReportError | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            completed = subprocess.run(
+                ["gh", "api", path],
+                capture_output=True,
+                text=True,
+                timeout=GH_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            last_error = ReportError(f"gh api {path} did not answer: {error}")
+        else:
+            if completed.returncode != 0:
+                last_error = ReportError(f"gh api {path} failed: {completed.stderr.strip()}")
+            else:
+                try:
+                    return cast("Json", json.loads(completed.stdout))
+                except json.JSONDecodeError as error:
+                    raise ReportError(f"gh api {path} answered with no JSON: {error}") from error
+        if attempt < attempts and _is_transient_error(str(last_error)):
+            sleep(backoff_s * (2 ** (attempt - 1)))
+            continue
+        raise last_error
+    assert last_error is not None
+    raise last_error
 
 
 def contains(head: object, commit: str) -> bool:
@@ -256,11 +286,14 @@ def fetch(
     branch: str | None,
     event: str | None,
     containing: str | None = None,
+    warnings: list[str] | None = None,
 ) -> tuple[list[Json], dict[tuple[int, int], list[Json]]]:
     """The newest *count* runs, and the jobs of each of their attempts.
 
     With *containing*, only the runs whose head contains that commit. The runs come
-    newest first, so the first that does not ends the reading.
+    newest first, so the first that does not ends the reading. Individual historical
+    attempts whose jobs endpoint persistently returns HTTP 5xx are skipped with a warning
+    recorded in *warnings*; if every requested attempt fails, raises ``ReportError``.
     """
 
     runs: list[Json] = []
@@ -292,17 +325,33 @@ def fetch(
         for number in range(1, int(cast("int", run.get("run_attempt") or 1)) + 1)
     ]
 
-    def jobs_of(key: tuple[int, int]) -> list[Json]:
+    def jobs_of(key: tuple[int, int]) -> tuple[list[Json] | None, str | None]:
         run, number = key
         path = f"repos/{{owner}}/{{repo}}/actions/runs/{run}/attempts/{number}/jobs"
-        answer = gh_api(f"{path}?per_page={JOBS_PER_PAGE}")
+        try:
+            answer = gh_api(f"{path}?per_page={JOBS_PER_PAGE}")
+        except ReportError as error:
+            if _is_transient_error(str(error)):
+                return None, f"skipped unreadable run {run} attempt {number}: {error}"
+            raise
         jobs = cast("list[Json]", answer.get("jobs") or [])
         if int(cast("int", answer.get("total_count") or 0)) > len(jobs):
             raise ReportError(f"run {run} attempt {number} has more than {JOBS_PER_PAGE} jobs")
-        return jobs
+        return jobs, None
 
+    jobs_by_attempt: dict[tuple[int, int], list[Json]] = {}
+    skipped: list[str] = []
     with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-        return runs, dict(zip(wanted, pool.map(jobs_of, wanted), strict=True))
+        for key, (listed_jobs, warning) in zip(wanted, pool.map(jobs_of, wanted), strict=True):
+            if warning is not None:
+                skipped.append(warning)
+            elif listed_jobs is not None:
+                jobs_by_attempt[key] = listed_jobs
+    if warnings is not None:
+        warnings.extend(skipped)
+    if wanted and not jobs_by_attempt:
+        raise ReportError(skipped[0] if skipped else "no run attempts could be read")
+    return runs, jobs_by_attempt
 
 
 def save(
@@ -535,6 +584,61 @@ def render(
     return "\n".join(lines), job_table
 
 
+def weights_diagnostics(root: Path = REPO_ROOT, rows: Sequence[JobRow] = ()) -> list[str]:
+    """Report unweighted files/goldens in ``shard_weights.json`` and sibling shard skew."""
+
+    lines: list[str] = []
+    try:
+        weighed_files = set(shard_weights.load(shard_weights.FILES))
+        weighed_goldens = set(shard_weights.load(shard_weights.GOLDENS))
+    except shard_weights.WeightsError as exc:
+        return [f"Shard weights diagnostic unavailable: {exc}"]
+
+    repo_files = {
+        path.relative_to(root).as_posix()
+        for path in sorted((root / "tests").glob("test_*.py"))
+        if path.is_file()
+    }
+    repo_goldens = {
+        path.relative_to(root).as_posix()
+        for path in sorted((root / "tests" / "golden").glob("*.tryscript.md"))
+        if path.is_file()
+    }
+    unweighted_files = sorted(repo_files - weighed_files)
+    unweighted_goldens = sorted(repo_goldens - weighed_goldens)
+    lines.append(
+        f"Shard weights: {len(unweighted_files)} unweighted test file(s), "
+        f"{len(unweighted_goldens)} unweighted golden(s)."
+    )
+    if unweighted_files:
+        preview = ", ".join(unweighted_files[:10])
+        more = f" (+{len(unweighted_files) - 10} more)" if len(unweighted_files) > 10 else ""
+        lines.append(f"  unweighted files: {preview}{more}")
+    if unweighted_goldens:
+        preview = ", ".join(unweighted_goldens[:10])
+        more = f" (+{len(unweighted_goldens) - 10} more)" if len(unweighted_goldens) > 10 else ""
+        lines.append(f"  unweighted goldens: {preview}{more}")
+
+    shard_groups: defaultdict[str, list[tuple[str, float]]] = defaultdict(list)
+    shard_re = re.compile(r"^(?P<group>.+),\s*\d+/\d+\)$")
+    for row in rows:
+        if (match := shard_re.match(row.name)) is not None:
+            shard_groups[match.group("group") + ")"].append((row.name, row.p90))
+    skewed: list[tuple[str, float, float, float]] = []
+    for group, members in sorted(shard_groups.items()):
+        if len(members) < 2:
+            continue
+        p90s = [val for _, val in members]
+        lo, hi = min(p90s), max(p90s)
+        ratio = hi / lo if lo > 0 else float("inf")
+        skewed.append((group, lo, hi, ratio))
+    if skewed:
+        lines.append("Shard p90 spread (min..max min, max/min ratio):")
+        for group, lo, hi, ratio in skewed:
+            lines.append(f"  {group}: {_fmt(lo)}..{_fmt(hi)} min ({ratio:.2f}x)")
+    return lines
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="newest runs to read")
@@ -546,12 +650,18 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--steps", action="store_true", help="also list each job's steps")
     parser.add_argument("--containing", help="only runs whose head contains this commit")
     parser.add_argument(
+        "--weights-report",
+        action="store_true",
+        help="report unweighted test modules/goldens and sibling shard p90 spread",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         # argparse formats help with %, so the percent sign is doubled.
         help=f"fail when a job's 90th percentile passes {CHECK_FRACTION:.0%}% of its limit",
     )
     args = parser.parse_args(arguments)
+    fetch_warnings: list[str] = []
     try:
         if args.source is not None:
             raw_runs, raw_jobs = load(args.source)
@@ -566,6 +676,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 branch=args.branch,
                 event=args.event,
                 containing=args.containing,
+                warnings=fetch_warnings,
             )
         if args.save is not None:
             save(args.save, raw_runs, raw_jobs)
@@ -573,8 +684,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     except ReportError as error:
         print(f"ci-report: {error}", file=sys.stderr)
         return 1
+    for warning in fetch_warnings:
+        print(f"ci-report: warning: {warning}", file=sys.stderr)
     report, rows = render(assemble(raw_runs, raw_jobs), known, steps=args.steps)
     print(report)
+    if args.weights_report:
+        print("")
+        print("\n".join(weights_diagnostics(REPO_ROOT, rows)))
     if not args.check:
         return 0
     near = [row for row in rows if row.near_limit]

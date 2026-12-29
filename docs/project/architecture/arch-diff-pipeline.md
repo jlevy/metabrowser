@@ -467,13 +467,18 @@ Lists align by value: Myers’ shortest edit script over each item’s identity,
 work budget; past it a list’s middle is one replaced run.
 In a replaced run, removed and added mappings and lists that share the most entries are
 paired first, within their own budget, and the items between paired ones in order.
-`builtin_plugins/diff/diff-structured.js` draws the tree with the structured plugin’s
-own rows (`materializeRows` and `renderRowHtml` in `static/structured-tree.js`), opening
-modified containers and whole added or removed values within a first-draw budget
-(`ROW_BUDGET`), drawing each open container’s children a page at a time (`PAGE`) behind
-a “more” row, and leaving unchanged ones closed with the tree view’s preview.
-Rows are keyed by position, not key text, and a click redraws only the rows under the
-row it changes.
+`builtin_plugins/diff/diff-structured.js` draws the merged tree in the shared Values
+grid (`table.data-grid.structured-node-grid`, reusing the `static/styles.css` layout,
+branch-toggle, and paging vocabulary used by `static/structured-node-table.js` and
+Markdown frontmatter diffs), using `materializeRows` from `static/structured-tree.js`
+and `formatValue` and `generateStructuredPreview` from `static/structured-preview.js`.
+It opens modified containers and whole added or removed values within a first-draw
+budget (`ROW_BUDGET`), omits a single expanded root container’s synthetic wrapper row so
+top-level fields sit at depth 0 under `Field | Value` or `Index | Value` headers, draws
+each open container’s children a page at a time (`PAGE`) behind a **More…** row, and
+leaves unchanged containers closed with an inline preview.
+Rows are keyed by position, not key text, and a click redraws only the `<tr>` rows under
+the container it changes.
 
 - **Fallback:** a side that does not parse, YAML with a key twice in one mapping, or a
   pair past the byte, node, nesting, and entry budgets beside each constant is refused,

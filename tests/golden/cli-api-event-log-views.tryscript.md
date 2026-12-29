@@ -39,9 +39,10 @@ The torn last line, and a line of a later schema version, are counted and skippe
 `events.jsonl` is a JSONL file with another name, and stays a generic log.
 
 ```console
-$ metab root --show events-20261119T220000Z-p7007-000.jsonl
+$ metab show events-20261119T220000Z-p7007-000.jsonl -C root
 show: events-20261119T220000Z-p7007-000.jsonl
 route: /view/events-20261119T220000Z-p7007-000.jsonl
+object: file events-20261119T220000Z-p7007-000.jsonl
 kind: event-log
 views: timeline (default, key V), latency (key L), kinds (key B), errors (key E), raw (key S)
 model: jsonl envelope; size=14917
@@ -49,9 +50,10 @@ model: jsonl envelope; size=14917
 ```
 
 ```console
-$ metab root --show events.jsonl
+$ metab show events.jsonl -C root
 show: events.jsonl
 route: /view/events.jsonl
+object: file events.jsonl
 kind: unknown-jsonl
 views: log (default, key V), raw (key S)
 model: jsonl envelope; size=43
@@ -59,9 +61,10 @@ model: jsonl envelope; size=43
 ```
 
 ```console
-$ metab root --show session.jsonl
+$ metab show session.jsonl -C root
 show: session.jsonl
 route: /view/session.jsonl
+object: file session.jsonl
 kind: agent-log
 views: session (default, key E), log (key V), charts (key C), raw (key S)
 model: jsonl envelope; size=66
@@ -74,7 +77,7 @@ A segment the server has just opened holds one record; its envelope says it is a
 log and lists the views it opens with, the default first.
 
 ```console
-$ metab root --api '/api/file?path=events-20261119T230000Z-p9-000.jsonl'
+$ metab api '/api/file?path=events-20261119T230000Z-p9-000.jsonl' -C root
 api: /api/file?path=events-20261119T230000Z-p9-000.jsonl
 status: 200
 {
@@ -182,7 +185,7 @@ A mark, a span, and what a page reported sit among the roots, and a span says ho
 spans are directly below it and how many in all.
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&offset=22&limit=2'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&offset=22&limit=2' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&offset=22&limit=2
 status: 200
 {
@@ -196,7 +199,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -204,7 +208,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -247,6 +258,7 @@ status: 200
       "type": "span",
       "key": "7007:22",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 29899.4,
       "dur_ms": 3.6,
@@ -271,6 +283,7 @@ status: 200
       "type": "report",
       "key": "7007@29",
       "kind": "browser",
+      "traffic": "local",
       "name": "wait githubPull:diffSummary",
       "start_ms": 29900.0,
       "dur_ms": 10000.0,
@@ -301,7 +314,7 @@ status: 200
 ## Test: the spans a job started, and the processes it ran
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:23'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:23' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:23
 status: 200
 {
@@ -315,7 +328,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -323,7 +337,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -366,7 +387,22 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
+      "cli": "gh api graphql",
+      "summary": "Refresh pull request #615 (GraphQL)",
+      "params": {
+        "endpoint": "graphql"
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
       "outcome": "failed",
@@ -399,7 +435,17 @@ status: 200
       "type": "span",
       "key": "7007:25",
       "kind": "probe",
+      "traffic": "link",
       "name": "probe api.github.com:443",
+      "summary": "Connectivity check to api.github.com:443 · connect timeout",
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 59919.8,
       "dur_ms": 2031.2,
       "outcome": "failed",
@@ -444,7 +490,7 @@ Only the jobs: the requests that started them are shown as context (`matched` is
 with only the children that lead to a match.
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&kind=job&outcome=failed,never_completed'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&kind=job&outcome=failed,never_completed' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&kind=job&outcome=failed,never_completed
 status: 200
 {
@@ -458,7 +504,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -466,7 +513,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -514,6 +568,7 @@ status: 200
       "type": "span",
       "key": "7007:22",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 29899.4,
       "dur_ms": 3.6,
@@ -538,6 +593,7 @@ status: 200
       "type": "span",
       "key": "7007:38",
       "kind": "request",
+      "traffic": "local",
       "name": "POST /api/plugin/github/pull-refresh",
       "start_ms": 119899.1,
       "dur_ms": 2.9,
@@ -568,7 +624,7 @@ status: 200
 A span that never ended counts for the time it had run when the log did.
 
 ```console
-$ metab root --api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&limit=3'
+$ metab api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&limit=3' -C root
 api: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&limit=3
 status: 200
 {
@@ -582,7 +638,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -590,7 +647,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -646,6 +710,7 @@ status: 200
       "type": "report",
       "key": "7007@41",
       "kind": "browser",
+      "traffic": "local",
       "name": "wait githubPull:diffSummary",
       "start_ms": 29900.0,
       "dur_ms": 32100.0,
@@ -670,7 +735,13 @@ status: 200
       "type": "span",
       "key": "7007:23",
       "kind": "job",
+      "traffic": "api",
       "name": "mirror_refresh.MirrorSession._pull_job",
+      "summary": "Refresh pull request #615",
+      "caller": {
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29901.0,
       "dur_ms": 32050.0,
       "outcome": "failed",
@@ -700,7 +771,22 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
+      "cli": "gh api graphql",
+      "summary": "Refresh pull request #615 (GraphQL)",
+      "params": {
+        "endpoint": "graphql"
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
       "outcome": "failed",
@@ -744,7 +830,7 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&kind=subprocess&min_ms=1000&limit=2'
+$ metab api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&kind=subprocess&min_ms=1000&limit=2' -C root
 api: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&kind=subprocess&min_ms=1000&limit=2
 status: 200
 {
@@ -758,7 +844,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -766,7 +853,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -824,7 +918,22 @@ status: 200
       "type": "span",
       "key": "7007:24",
       "kind": "subprocess",
+      "traffic": "api",
+      "provider": "github",
       "name": "gh api",
+      "cli": "gh api graphql",
+      "summary": "Refresh pull request #615 (GraphQL)",
+      "params": {
+        "endpoint": "graphql"
+      },
+      "caller": {
+        "job": "mirror_refresh.MirrorSession._pull_job",
+        "job_label": "Refresh pull request #615",
+        "job_key": "demo:pull/615",
+        "queued_ms": 0.2,
+        "request": "POST /api/plugin/github/pull-refresh",
+        "request_query": "number=615"
+      },
       "start_ms": 29909.6,
       "dur_ms": 30006.4,
       "outcome": "failed",
@@ -866,7 +975,29 @@ status: 200
       "type": "span",
       "key": "7007:46",
       "kind": "subprocess",
+      "traffic": "local",
+      "provider": "git",
       "name": "git diff-tree",
+      "cli": "git diff-tree --raw -z 4922384 519dabc",
+      "summary": "Compare Git trees",
+      "params": {
+        "subcommand": "diff-tree",
+        "flags": [
+          "--raw",
+          "-z"
+        ],
+        "operands": [
+          "4922384",
+          "519dabc"
+        ]
+      },
+      "caller": {
+        "job": "comparison_cache.manifest",
+        "job_label": "Build diff file list",
+        "job_key": "store 4922384 519dabc merge_base",
+        "request": "GET /api/plugin/github/pull-comparison",
+        "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+      },
       "start_ms": 199930.0,
       "dur_ms": null,
       "outcome": null,
@@ -908,7 +1039,7 @@ status: 200
 ## Test: each kind and name, counted, timed, and ended
 
 ```console
-$ metab root --api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=job,subprocess'
+$ metab api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=job,subprocess' -C root
 api: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=job,subprocess
 status: 200
 {
@@ -922,7 +1053,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -930,7 +1062,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1108,7 +1247,7 @@ the messages and addresses.
 What a page saw is listed apart, because it says what the page saw and not why.
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=events-20261119T220000Z-p7007-000.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=events-20261119T220000Z-p7007-000.jsonl' -C root
 api: /api/plugin/event-log/errors?path=events-20261119T220000Z-p7007-000.jsonl
 status: 200
 {
@@ -1122,7 +1261,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1130,7 +1270,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1198,7 +1345,16 @@ status: 200
               "kind": "job",
               "name": "mirror_refresh.MirrorSession._pull_job"
             }
-          ]
+          ],
+          "summary": "Connectivity check to api.github.com:443 · connect timeout",
+          "caller": {
+            "job": "mirror_refresh.MirrorSession._pull_job",
+            "job_label": "Refresh pull request #615",
+            "job_key": "demo:pull/615",
+            "queued_ms": 0.2,
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         },
         {
           "ts": "2026-11-19T22:01:02.051Z",
@@ -1216,7 +1372,12 @@ status: 200
               "kind": "request",
               "name": "POST /api/plugin/github/pull-refresh"
             }
-          ]
+          ],
+          "summary": "Refresh pull request #615",
+          "caller": {
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         },
         {
           "ts": "2026-11-19T22:01:00.016Z",
@@ -1239,7 +1400,17 @@ status: 200
               "kind": "job",
               "name": "mirror_refresh.MirrorSession._pull_job"
             }
-          ]
+          ],
+          "cli": "gh api graphql",
+          "summary": "Refresh pull request #615 (GraphQL)",
+          "caller": {
+            "job": "mirror_refresh.MirrorSession._pull_job",
+            "job_label": "Refresh pull request #615",
+            "job_key": "demo:pull/615",
+            "queued_ms": 0.2,
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         }
       ]
     },
@@ -1276,7 +1447,12 @@ status: 200
               "kind": "request",
               "name": "POST /api/plugin/github/pull-refresh"
             }
-          ]
+          ],
+          "summary": "Refresh pull request #615 files",
+          "caller": {
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         },
         {
           "ts": "2026-11-19T22:02:01.328Z",
@@ -1299,7 +1475,17 @@ status: 200
               "kind": "job",
               "name": "pull_files_refresh.refresh_files"
             }
-          ]
+          ],
+          "cli": "gh api repos/octo/demo/pulls/615/files",
+          "summary": "Fetch pull request #615 files",
+          "caller": {
+            "job": "pull_files_refresh.refresh_files",
+            "job_label": "Refresh pull request #615 files",
+            "job_key": "demo:files/615",
+            "queued_ms": 0.1,
+            "request": "POST /api/plugin/github/pull-refresh",
+            "request_query": "number=615"
+          }
         }
       ]
     }
@@ -1357,7 +1543,13 @@ status: 200
         "type": "span",
         "key": "7007:45",
         "kind": "job",
+        "traffic": "local",
         "name": "comparison_cache.manifest",
+        "summary": "Build diff file list",
+        "caller": {
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
         "start_ms": 199910.0,
         "dur_ms": null,
         "outcome": null,
@@ -1383,7 +1575,29 @@ status: 200
         "type": "span",
         "key": "7007:46",
         "kind": "subprocess",
+        "traffic": "local",
+        "provider": "git",
         "name": "git diff-tree",
+        "cli": "git diff-tree --raw -z 4922384 519dabc",
+        "summary": "Compare Git trees",
+        "params": {
+          "subcommand": "diff-tree",
+          "flags": [
+            "--raw",
+            "-z"
+          ],
+          "operands": [
+            "4922384",
+            "519dabc"
+          ]
+        },
+        "caller": {
+          "job": "comparison_cache.manifest",
+          "job_label": "Build diff file list",
+          "job_key": "store 4922384 519dabc merge_base",
+          "request": "GET /api/plugin/github/pull-comparison",
+          "request_query": "number=615&left=4922384&right=519dabc&base_policy=merge_base"
+        },
         "start_ms": 199930.0,
         "dur_ms": null,
         "outcome": null,
@@ -1431,7 +1645,7 @@ status: 200
 A segment a server has just opened holds one record and no spans, and its Errors say so.
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=events-20261119T230000Z-p9-000.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=events-20261119T230000Z-p9-000.jsonl' -C root
 api: /api/plugin/event-log/errors?path=events-20261119T230000Z-p9-000.jsonl
 status: 200
 {
@@ -1445,7 +1659,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1453,7 +1668,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1506,7 +1728,7 @@ so a page can open each span above it at the page that holds the next.
 A row the filter does not show, or the file does not hold, says so.
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=newest&limit=1&focus=7007:25'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=newest&limit=1&focus=7007:25' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=newest&limit=1&focus=7007:25
 status: 200
 {
@@ -1520,7 +1742,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1528,7 +1751,14 @@ status: 200
       "timeout",
       "cancelled",
       "abandoned",
-      "never_completed"
+      "never_completed",
+      "in_progress"
+    ],
+    "traffic": [
+      "api",
+      "git_sync",
+      "local",
+      "link"
     ],
     "edges_ms": [
       1.0,
@@ -1571,6 +1801,7 @@ status: 200
       "type": "report",
       "key": "7007@57",
       "kind": "browser",
+      "traffic": "local",
       "name": "fetch GET /api/plugin/github/pull-comparison",
       "start_ms": 199900.0,
       "dur_ms": 30000.0,
@@ -1617,93 +1848,12 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request'
-api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request
-status: 200
-{
-  "view": "timeline",
-  "log": {
-    "schema_version": 1,
-    "kinds": [
-      "request",
-      "job",
-      "subprocess",
-      "browser",
-      "lifecycle",
-      "loop",
-      "probe"
-    ],
-    "outcomes": [
-      "ok",
-      "failed",
-      "timeout",
-      "cancelled",
-      "abandoned",
-      "never_completed"
-    ],
-    "edges_ms": [
-      1.0,
-      10.0,
-      100.0,
-      500.0,
-      2000.0,
-      10000.0
-    ],
-    "bytes": 14917,
-    "records": 58,
-    "skipped": 2,
-    "spans": 46,
-    "unfinished": 2,
-    "started": "2026-11-19T22:00:00.100Z",
-    "ended": "2026-11-19T22:03:50.003Z",
-    "extent_ms": 229903.0,
-    "pids": [
-      7007
-    ],
-    "continues": false
-  },
-  "query": {
-    "kind": [
-      "request"
-    ],
-    "outcome": [],
-    "name": null,
-    "client": null,
-    "cause": null,
-    "min_ms": null
-  },
-  "order": "oldest",
-  "parent": null,
-  "total": 36,
-  "offset": 0,
-  "limit": 1,
-  "max_limit": 1000,
-  "has_more": true,
-  "rows": [
-    {
-      "type": "span",
-      "key": "7007:1",
-      "kind": "request",
-      "name": "GET /view/",
-      "start_ms": 899.2,
-      "dur_ms": 11.8,
-      "outcome": "ok",
-      "state": "ended",
-      "client": "k3v9q2zx-1",
-      "pid": 7007,
-      "span": 1,
-      "parent": null,
-      "attrs": {
-        "status": 200,
-        "bytes": 4300,
-        "start_ms": 11.5
-      },
-      "elapsed_ms": 11.8,
-      "children": 0,
-      "below": 0,
-      "matched": true
-    }
-  ],
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request' -C root > focus-filtered.txt
+? 0
+```
+
+```console
+$ sed -n '/^  "focus":/,$p' focus-filtered.txt
   "focus": {
     "key": "7007:25",
     "found": false,
@@ -1715,90 +1865,12 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999'
-api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999
-status: 200
-{
-  "view": "timeline",
-  "log": {
-    "schema_version": 1,
-    "kinds": [
-      "request",
-      "job",
-      "subprocess",
-      "browser",
-      "lifecycle",
-      "loop",
-      "probe"
-    ],
-    "outcomes": [
-      "ok",
-      "failed",
-      "timeout",
-      "cancelled",
-      "abandoned",
-      "never_completed"
-    ],
-    "edges_ms": [
-      1.0,
-      10.0,
-      100.0,
-      500.0,
-      2000.0,
-      10000.0
-    ],
-    "bytes": 14917,
-    "records": 58,
-    "skipped": 2,
-    "spans": 46,
-    "unfinished": 2,
-    "started": "2026-11-19T22:00:00.100Z",
-    "ended": "2026-11-19T22:03:50.003Z",
-    "extent_ms": 229903.0,
-    "pids": [
-      7007
-    ],
-    "continues": false
-  },
-  "query": {
-    "kind": [],
-    "outcome": [],
-    "name": null,
-    "client": null,
-    "cause": null,
-    "min_ms": null
-  },
-  "order": "oldest",
-  "parent": null,
-  "total": 44,
-  "offset": 0,
-  "limit": 1,
-  "max_limit": 1000,
-  "has_more": true,
-  "rows": [
-    {
-      "type": "mark",
-      "key": "7007@1",
-      "kind": "lifecycle",
-      "name": "server.start",
-      "start_ms": 0.0,
-      "dur_ms": null,
-      "outcome": null,
-      "state": "mark",
-      "client": null,
-      "pid": 7007,
-      "span": null,
-      "parent": null,
-      "attrs": {
-        "served": "https://github.com/octo/demo",
-        "version": "0.13.0"
-      },
-      "elapsed_ms": null,
-      "children": 0,
-      "below": 0,
-      "matched": true
-    }
-  ],
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999' -C root > focus-missing.txt
+? 0
+```
+
+```console
+$ sed -n '/^  "focus":/,$p' focus-missing.txt
   "focus": {
     "key": "7007:999",
     "found": false,
@@ -1810,7 +1882,7 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=sideways'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=sideways' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=sideways
 status: 400
 {
@@ -1824,7 +1896,7 @@ Error: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jso
 ## Test: what the routes refuse
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:99'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:99' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:99
 status: 404
 {
@@ -1837,7 +1909,7 @@ Error: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jso
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=0'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=0' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=0
 status: 400
 {
@@ -1849,11 +1921,11 @@ Error: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jso
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs'
+$ metab api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs' -C root
 api: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs
 status: 400
 {
-  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe; not jobs",
+  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe, connectivity; not jobs",
   "code": "invalid_query"
 }
 Error: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs returned HTTP 400
@@ -1861,7 +1933,7 @@ Error: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&bogus=1'
+$ metab api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&bogus=1' -C root
 api: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&bogus=1
 status: 400
 {
@@ -1873,7 +1945,7 @@ Error: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.json
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=absent.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=absent.jsonl' -C root
 api: /api/plugin/event-log/errors?path=absent.jsonl
 status: 404
 {
@@ -1885,7 +1957,7 @@ Error: /api/plugin/event-log/errors?path=absent.jsonl returned HTTP 404
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=events.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=events.jsonl' -C root
 api: /api/plugin/event-log/errors?path=events.jsonl
 status: 415
 {

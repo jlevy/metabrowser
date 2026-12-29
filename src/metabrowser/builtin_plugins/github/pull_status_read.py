@@ -20,14 +20,28 @@ a check run is one check by its name, its workflow, and the event that ran it, a
 commit status, which has no start, by its context, apart from the runs. So one job that a
 ``push`` and a ``pull_request`` both ran is two checks: psf/requests#7619 has two failing
 ``lint`` runs of one workflow, and both ``gh`` and this list show 61 checks of its 61
-contexts (2026-11-26).
+contexts (2026-11-26). Before deduplicating per check, :func:`latest_of_each` drops check
+runs belonging to a superseded cancelled workflow run (an older ``workflowRun.databaseId``
+of the same workflow and event whose check suite ended ``CANCELLED``, or whose observed
+runs on a complete read were all ``CANCELLED``), so unexpanded matrix placeholders
+(``unit (${{ matrix.python-version }}, ${{ matrix.shard }})``) and ``if: always()`` jobs
+from a cancelled run never linger beside a newer run of the same workflow. Re-runs inside
+one workflow run ("Re-run failed jobs") share ``workflowRun.databaseId`` and keep their
+passing jobs from earlier attempts.
 
-The counts in :class:`~.pull_status.ChecksSummary` are GitHub's own, folded from
-``checkRunCountsByState`` and ``statusContextCountsByState`` (:func:`~.pull_status.bucket_counts`),
-so the Pulls tab's scan, which reads them without the checks, counts the same way. They
-count every context of the rollup, as ``gh pr status`` does, so a check GitHub ran again
-for one head counts twice there and is listed once, as ``gh pr checks`` lists it:
-python/cpython#162697 counted 5 failing contexts where both listed 2 (2026-11-26). The
+The rollup state and counts in :class:`~.pull_status.ChecksSummary` come from
+:func:`rollup_summary`, which the Pulls tab's scan (:mod:`.pull_status_scan`) calls with
+the same fields so both agree on :func:`~.pull_status.same_checks`. Both queries ask for
+bare ``rollupState: statusCheckRollup { state }`` beside ``statusCheckRollup { state
+contexts(...) }``: selecting ``contexts`` causes GitHub's GraphQL resolver to recompute
+``statusCheckRollup.state`` over every historical context across all check suites, turning
+a passing commit with a superseded cancelled workflow run into ``FAILURE``, whereas bare
+``statusCheckRollup { state }`` returns GitHub's authoritative rollup verdict (measured
+2026-12-27 across 11 open PRs of jlevy/metabrowser, including #1254, #1255, #1257, and
+#947, and NixOS/nixpkgs#607859, while genuinely cancelled commits stayed ``FAILURE``).
+``checkRunCountsByState`` likewise counts every historical context, so
+:func:`rollup_summary` zeroes non-passing buckets excluded by an authoritative ``success``
+rollup (and failing/cancelled buckets excluded by ``pending`` or ``expected``). The
 page's sentence counts its list (:func:`~.pull_readiness.checks_sentence`).
 ``required_failing`` and ``required_pending`` are counted from the listed checks, a
 cancelled required check among the failing, as the rollup counts a cancelled run; they
@@ -70,6 +84,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     cache_unwritable,
     login_of,
     newer_cache,
+    refresh_outcome_for_error,
     unknown_cache,
     utc_stamp,
 )
@@ -114,6 +129,7 @@ from metabrowser.home import PrivateStorageError
 
 if TYPE_CHECKING:
     from metabrowser.cache.acquire import PublishedSource
+    from metabrowser.mirror_refresh import NetworkSlots
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +154,11 @@ _PAGES: Final = -(-MAX_CHECK_ITEMS // CONTEXTS_PAGE)
 # protection or ruleset, so no rule could block anyone. The schema gives the bypass a
 # field of its own, ``viewerCanMergeAsAdmin``, which suggests the verdict is the rules'
 # and the bypass the viewer's, but that is a reading of the schema, not a measurement.
+# Measured again on 2026-12-27 after adding ``rollupState: statusCheckRollup { state }``
+# plus ``checkSuite.conclusion`` and ``workflowRun { databaseId createdAt workflow {
+# databaseId } }``: ``cost`` remained 1 on every read; jlevy/metabrowser#1254 (34 nodes)
+# was 17.1 KB in 0.76 s, #947 (29 nodes) 14.9 KB in 0.70 s, and a full 100-node page of
+# pytorch/pytorch#196374 was 51.5 KB in 0.84 s, still far inside ``GH_API_MAX_BYTES``.
 _STATUS_QUERY: Final = """query PullStatus($owner:String!,$name:String!,$number:Int!,$cursor:String) {
   viewer { login }
   rateLimit { cost }
@@ -148,6 +169,7 @@ _STATUS_QUERY: Final = """query PullStatus($owner:String!,$name:String!,$number:
       reviewDecision isInMergeQueue
       mergeQueueEntry { state position enqueuedAt estimatedTimeToMerge mergeQueue { url } }
       autoMergeRequest { mergeMethod enabledAt enabledBy { login } }
+      rollupState: statusCheckRollup { state }
       statusCheckRollup {
         state
         contexts(first:100,after:$cursor) {
@@ -158,7 +180,11 @@ _STATUS_QUERY: Final = """query PullStatus($owner:String!,$name:String!,$number:
             __typename
             ... on CheckRun {
               name status conclusion isRequired(pullRequestNumber:$number) detailsUrl startedAt
-              checkSuite { app { name } workflowRun { event workflow { name } } }
+              checkSuite {
+                conclusion
+                app { name }
+                workflowRun { databaseId event createdAt workflow { databaseId name } }
+              }
             }
             ... on StatusContext {
               context state isRequired(pullRequestNumber:$number) targetUrl description
@@ -259,6 +285,24 @@ def _field(value: object, key: str) -> object:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkflowRunRef:
+    """Which GitHub Actions workflow run produced a check run.
+
+    ``group`` identifies the workflow (by GitHub's workflow ``databaseId`` when present,
+    else its name) and trigger ``event``. ``run_id`` is ``workflowRun.databaseId``, which
+    distinguishes separate workflow runs on the same commit while staying identical across
+    in-place "Re-run failed jobs" attempts. ``order`` orders runs of one group by
+    ``(createdAt, databaseId)``. ``suite_cancelled`` is true when the check suite's own
+    conclusion is ``CANCELLED``.
+    """
+
+    group: tuple[str, str]
+    run_id: int
+    order: tuple[str, int]
+    suite_cancelled: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ListedCheck:
     """One context as read: its item, when it started, and which check it is a run of.
 
@@ -266,12 +310,39 @@ class ListedCheck:
     ``gh pr checks`` tells one check from another (``eliminateDuplicates``, ``gh``
     2.97.0): a check run by ``<name>/<workflow>/<event>``, each ``""`` where GitHub gave
     none, as for a run no workflow made; a commit status by its context, in a namespace of
-    its own.
+    its own. ``workflow_run`` identifies the GitHub Actions workflow run when GitHub gave
+    its ``databaseId`` and ``createdAt``, so :func:`latest_of_each` can drop superseded
+    cancelled runs.
     """
 
     item: CheckItem
     started: str
     key: tuple[CheckKind, str]
+    workflow_run: WorkflowRunRef | None = None
+
+
+def _workflow_run_ref(suite: object, workflow: str, event: str) -> WorkflowRunRef | None:
+    run = _field(suite, "workflowRun")
+    run_id = _count(_field(run, "databaseId"))
+    if run_id is None or not event:
+        return None
+    workflow_id = _count(_field(_field(run, "workflow"), "databaseId"))
+    if workflow_id is not None:
+        workflow_key = f"id:{workflow_id}"
+    elif workflow:
+        workflow_key = f"name:{workflow}"
+    else:
+        return None
+    created = _stamp(_field(run, "createdAt"))
+    if created is None:
+        return None
+    suite_conclusion = _short(_field(suite, "conclusion")) or ""
+    return WorkflowRunRef(
+        group=(workflow_key, event),
+        run_id=run_id,
+        order=(created, run_id),
+        suite_cancelled=suite_conclusion.upper() == "CANCELLED",
+    )
 
 
 def _check_item(value: object) -> ListedCheck:
@@ -297,7 +368,12 @@ def _check_item(value: object) -> ListedCheck:
             app=_short(_field(_field(suite, "app"), "name")),
         )
         started = _stamp(node.get("startedAt")) or ""
-        return ListedCheck(item, started, ("run", f"{name}/{workflow}/{event}"))
+        return ListedCheck(
+            item,
+            started,
+            ("run", f"{name}/{workflow}/{event}"),
+            _workflow_run_ref(suite, workflow, event),
+        )
     if kind == "StatusContext":
         state = _required_short(node.get("state"))
         name = _required_short(node.get("context"))
@@ -314,16 +390,53 @@ def _check_item(value: object) -> ListedCheck:
     raise UnreadableItemError
 
 
-def latest_of_each(contexts: Sequence[ListedCheck]) -> tuple[CheckItem, ...]:
+def _superseded_cancelled_runs(
+    contexts: Sequence[ListedCheck], *, complete: bool
+) -> set[tuple[tuple[str, str], int]]:
+    """Workflow runs cancelled and superseded by a newer run of the same workflow and event."""
+
+    latest_run: dict[tuple[str, str], tuple[tuple[str, int], int]] = {}
+    suite_cancelled: dict[tuple[tuple[str, str], int], bool] = {}
+    all_cancel: dict[tuple[tuple[str, str], int], bool] = {}
+    for each in contexts:
+        ref = each.workflow_run
+        if ref is None:
+            continue
+        best = latest_run.get(ref.group)
+        if best is None or ref.order > best[0]:
+            latest_run[ref.group] = (ref.order, ref.run_id)
+        run_key = (ref.group, ref.run_id)
+        if ref.suite_cancelled:
+            suite_cancelled[run_key] = True
+        all_cancel[run_key] = all_cancel.get(run_key, True) and each.item.bucket == "cancel"
+    return {
+        run_key
+        for run_key in all_cancel
+        if run_key[1] != latest_run[run_key[0]][1]
+        and (suite_cancelled.get(run_key, False) or (complete and all_cancel[run_key]))
+    }
+
+
+def latest_of_each(
+    contexts: Sequence[ListedCheck], *, complete: bool = True
+) -> tuple[CheckItem, ...]:
     """The latest run of each check, by its ``key``, in the order GitHub listed the kept ones.
 
-    Of two runs of one check the later start is kept, and of two that started together, or
-    never, the one GitHub listed first, as ``gh pr checks`` keeps the first of its checks
-    sorted newest first.
+    Check runs belonging to a superseded cancelled workflow run (an older workflow run of
+    the same workflow and event whose suite ended ``CANCELLED``, or whose observed runs on
+    a complete read were all ``CANCELLED``) are excluded first so unexpanded matrix jobs
+    and ``if: always()`` jobs from a cancelled run do not linger beside a newer run. Of two
+    remaining runs of one check the later start is kept, and of two that started together,
+    or never, the one GitHub listed first, as ``gh pr checks`` keeps the first of its
+    checks sorted newest first.
     """
 
+    superseded = _superseded_cancelled_runs(contexts, complete=complete)
     chosen: dict[tuple[CheckKind, str], int] = {}
     for index, each in enumerate(contexts):
+        ref = each.workflow_run
+        if ref is not None and (ref.group, ref.run_id) in superseded:
+            continue
         kept = chosen.get(each.key)
         if kept is None or each.started > contexts[kept].started:
             chosen[each.key] = index
@@ -399,23 +512,53 @@ def answered_repository(
     return repository
 
 
-def rollup_summary(raw: object) -> tuple[RollupState, dict[Bucket, int]]:
-    """GitHub's rollup state of a head's checks and its counts by bucket, from
-    ``statusCheckRollup``: ``none`` and no checks for a head GitHub gave none."""
+def _reconcile_counts(state: RollupState, counts: dict[Bucket, int]) -> dict[Bucket, int]:
+    """Drop historical non-passing counts excluded by GitHub's authoritative rollup state.
 
+    GitHub's ``checkRunCountsByState`` counts every check run across all check suites on a
+    commit, including superseded cancelled workflow runs. When GitHub's authoritative rollup
+    is ``success``, no active check is failing, cancelled, or pending; when it is ``pending``
+    or ``expected``, no active check is failing or cancelled.
+    """
+
+    if state == "success":
+        return {**counts, "fail": 0, "cancel": 0, "pending": 0}
+    if state in ("pending", "expected"):
+        return {**counts, "fail": 0, "cancel": 0}
+    return counts
+
+
+def rollup_summary(
+    raw: object, *, authoritative: object = None
+) -> tuple[RollupState, dict[Bucket, int]]:
+    """GitHub's rollup state of a head's checks and its counts by bucket, from
+    ``statusCheckRollup``: ``none`` and no checks for a head GitHub gave none.
+
+    When *authoritative* is given (from the bare ``rollupState: statusCheckRollup { state }``
+    alias without ``contexts``), its state overrides ``raw["state"]``, which GitHub's
+    GraphQL resolver recomputes over every historical check suite whenever ``contexts`` is
+    selected.
+    """
+
+    auth_state: RollupState | None = None
+    if authoritative is not None:
+        auth_state = rollup_state(as_dict(authoritative).get("state"))
+        if auth_state == "none":
+            raise UnreadableItemError
     if raw is None:
         return rollup_state(None), bucket_counts({}, {})
     rollup = as_dict(raw)
-    state = rollup_state(rollup.get("state"))
-    if state == "none":
+    raw_state = rollup_state(rollup.get("state"))
+    if raw_state == "none":
         # A rollup in a state GitHub has not documented is not one this can judge.
         raise UnreadableItemError
+    state = auth_state if auth_state is not None else raw_state
     contexts = as_dict(rollup["contexts"])
     counts = bucket_counts(
         _counts(contexts["checkRunCountsByState"]),
         _counts(contexts["statusContextCountsByState"]),
     )
-    return state, counts
+    return state, _reconcile_counts(state, counts)
 
 
 def operational_status(
@@ -466,6 +609,7 @@ class _Page:
     pull: dict[str, Any]
     head: str
     rollup: dict[str, Any] | None
+    rollup_state: object
     nodes: list[object]
     cursor: str | None
 
@@ -481,8 +625,9 @@ def _page(data: Mapping[str, Any], number: int, reader: str, *, repository_id: s
         raise UnreadableItemError
     head = head_of(pull)
     raw_rollup = pull["statusCheckRollup"]
+    raw_authoritative = pull["rollupState"]
     if raw_rollup is None:
-        return _Page(pull, head, None, [], None)
+        return _Page(pull, head, None, raw_authoritative, [], None)
     rollup = as_dict(raw_rollup)
     contexts = as_dict(rollup["contexts"])
     info = as_dict(contexts["pageInfo"])
@@ -493,7 +638,7 @@ def _page(data: Mapping[str, Any], number: int, reader: str, *, repository_id: s
     more = info.get("hasNextPage") is True and isinstance(cursor, str)
     if more and not 1 <= len(cursor) <= _MAX_CURSOR_CHARS:  # pyright: ignore[reportArgumentType]
         raise UnreadableItemError
-    return _Page(pull, head, rollup, nodes, cursor if more else None)  # pyright: ignore[reportUnknownArgumentType]
+    return _Page(pull, head, rollup, raw_authoritative, nodes, cursor if more else None)  # pyright: ignore[reportUnknownArgumentType]
 
 
 async def ask_github(
@@ -504,7 +649,9 @@ async def ask_github(
     try:
         return await gh_graphql(query, variables, now=now)
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
 
 
 async def _ask(
@@ -536,9 +683,9 @@ def _status_of(
         except READ_FAILURES as exc:
             log.debug("left out a check GitHub sent that could not be read: %r", exc)
             dropped = True
-    items = latest_of_each(read)
     cut = truncated or dropped
-    state, counts = rollup_summary(first.rollup)
+    items = latest_of_each(read, complete=not cut)
+    state, counts = rollup_summary(first.rollup, authoritative=first.rollup_state)
     failing, pending = _required_counts(items, complete=not cut)
     summary = ChecksSummary(
         state=state,
@@ -568,12 +715,15 @@ async def read_pull_status(
     reader: str,
     now: Callable[[], datetime],
     repository_id: str | None = None,
+    slot: NetworkSlots | None = None,
 ) -> StatusRead:
     """Read pull request *number*'s status and checks as *reader*; see the module.
 
     *now* is the clock records are stamped with; ``observed_at`` is when the first page
     answered. *repository_id* is GitHub's id of the repository, when it is known, which
-    every page's must be. Raises only :class:`PullDataError`.
+    every page's must be. When *slot* is given, it is held strictly around each GraphQL
+    network call rather than across surrounding SQLite reads/writes. Raises only
+    :class:`PullDataError`.
     """
 
     nodes: list[object] = []
@@ -583,7 +733,11 @@ async def read_pull_status(
     truncated = False
     try:
         for _index in range(_PAGES):
-            data = await _ask(owner, repo, number, cursor, now=now())
+            if slot is not None:
+                async with slot:
+                    data = await _ask(owner, repo, number, cursor, now=now())
+            else:
+                data = await _ask(owner, repo, number, cursor, now=now())
             page = _page(data, number, reader, repository_id=repository_id)
             if first is None:
                 first, observed_at = page, utc_stamp(now())
@@ -643,6 +797,7 @@ async def keep_pull_status(
     reader: str,
     now: Callable[[], datetime],
     started: datetime | None = None,
+    slot: NetworkSlots | None = None,
 ) -> PullStatus | None:
     """Read pull request *number*'s status as *reader* and keep it; the status, or ``None``.
 
@@ -662,7 +817,7 @@ async def keep_pull_status(
         try:
             known = await asyncio.to_thread(known_repository_id, repository)
             read = await read_pull_status(
-                owner, repo, number, reader=reader, now=now, repository_id=known
+                owner, repo, number, reader=reader, now=now, repository_id=known, slot=slot
             )
             await run_lock_section(partial(_keep, repository, read))
             status = read.status
@@ -706,7 +861,7 @@ def _failure_stamp(
     exc: PullDataError, *, now: Callable[[], datetime], reader: str | None, started_at: str
 ) -> StatusOutcome:
     return StatusOutcome(
-        outcome=exc.state,
+        outcome=refresh_outcome_for_error(exc),
         message=str(exc)[:MAX_REFRESH_MESSAGE_CHARS],
         reset_at=exc.reset_at,
         at=utc_stamp(now()),
@@ -720,7 +875,7 @@ async def _keep_outcome(repository: ListedRepository, number: int, stamp: Status
         await run_lock_section(
             partial(write_status_outcome, repository.home, repository.slug, number, stamp)
         )
-    except (PrivateStorageError, OSError) as exc:
+    except (PrivateStorageError, OSError, sqlite3.Error) as exc:
         # Only the report of the read is lost; a status it read is kept.
         log.debug("could not keep how pull request %s's status read ended: %s", number, exc)
 
@@ -751,6 +906,7 @@ __all__ = [
     "CONTEXTS_PAGE",
     "ListedCheck",
     "StatusRead",
+    "WorkflowRunRef",
     "answered_repository",
     "ask_github",
     "head_of",

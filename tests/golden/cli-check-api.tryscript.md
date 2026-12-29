@@ -29,7 +29,7 @@ list it as a folder that might contain something — `empty_dirs=0` is that chec
 ## Test: Live, clear, then filter
 
 ```console
-$ metab checkroot --check-api
+$ metab check checkroot
 api check: checkroot
 scenario: nav-live-clear-filter
 initial tree: 200; response=tree

@@ -407,7 +407,7 @@ $ node tests/dom/preview-pane-state-session.js
         "status": "error"
       },
       "unreachableThrow": {
-        "message": "Metabrowser is not reachable. Start it again with metab <folder>, and this page reconnects.",
+        "message": "Metabrowser is not reachable. Start it again with metab serve <folder>, and this page reconnects.",
         "status": "unreachable"
       }
     },
@@ -433,7 +433,7 @@ $ node tests/dom/preview-pane-state-session.js
     },
     "serverUnreachable": {
       "outcome": {
-        "message": "Metabrowser is not reachable. Start it again with metab <folder>, and this page reconnects.",
+        "message": "Metabrowser is not reachable. Start it again with metab serve <folder>, and this page reconnects.",
         "status": "unreachable"
       },
       "revalidated": [
@@ -441,7 +441,7 @@ $ node tests/dom/preview-pane-state-session.js
       ],
       "shown": [
         {
-          "detail": "Start it again with metab <folder>, and this page reconnects.",
+          "detail": "Start it again with metab serve <folder>, and this page reconnects.",
           "kind": "unreachable",
           "summary": "Metabrowser is not reachable."
         }
@@ -687,9 +687,7 @@ $ node tests/dom/preview-pane-state-session.js
       },
       "Pulls": {
         "address": "/pulls",
-        "state": {
-          "pullsLanding": true
-        },
+        "state": null,
         "tab": "pulls",
         "pane": "pull-request",
         "scroll": 0,
@@ -795,9 +793,7 @@ $ node tests/dom/preview-pane-state-session.js
       },
       "Pulls, after home": {
         "address": "/pulls",
-        "state": {
-          "pullsLanding": true
-        },
+        "state": null,
         "tab": "pulls",
         "pane": "pull-request",
         "scroll": 0,
@@ -916,7 +912,7 @@ $ node tests/dom/preview-pane-state-session.js
         "fetches": 1,
         "fragments": 1,
         "outcome": {
-          "message": "Metabrowser is not reachable. Start it again with metab <folder>, and this page reconnects.",
+          "message": "Metabrowser is not reachable. Start it again with metab serve <folder>, and this page reconnects.",
           "status": "unreachable",
           "focusesPreview": false
         },
@@ -925,14 +921,14 @@ $ node tests/dom/preview-pane-state-session.js
           "owner": "file",
           "path": "notes.md",
           "phase": "unreachable",
-          "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab &lt;folder&gt;, and this page reconnects."
+          "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab serve &lt;folder&gt;, and this page reconnects."
         }
       }
     },
     "bodyReadFailure": {
       "interruptedJsonBody": {
         "outcome": {
-          "message": "Metabrowser is not reachable. Start it again with metab <folder>, and this page reconnects.",
+          "message": "Metabrowser is not reachable. Start it again with metab serve <folder>, and this page reconnects.",
           "status": "unreachable",
           "focusesPreview": false
         },
@@ -941,7 +937,7 @@ $ node tests/dom/preview-pane-state-session.js
           "owner": "file",
           "path": "big.log",
           "phase": "unreachable",
-          "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab &lt;folder&gt;, and this page reconnects."
+          "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab serve &lt;folder&gt;, and this page reconnects."
         },
         "reconnectRetry": {
           "folder": false,
@@ -950,7 +946,7 @@ $ node tests/dom/preview-pane-state-session.js
       },
       "interruptedErrorBody": {
         "outcome": {
-          "message": "Metabrowser is not reachable. Start it again with metab <folder>, and this page reconnects.",
+          "message": "Metabrowser is not reachable. Start it again with metab serve <folder>, and this page reconnects.",
           "status": "unreachable",
           "focusesPreview": false
         },
@@ -959,7 +955,7 @@ $ node tests/dom/preview-pane-state-session.js
           "owner": "file",
           "path": "failing.md",
           "phase": "unreachable",
-          "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab &lt;folder&gt;, and this page reconnects."
+          "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab serve &lt;folder&gt;, and this page reconnects."
         },
         "reconnectRetry": {
           "folder": false,
@@ -999,14 +995,14 @@ $ node tests/dom/preview-pane-state-session.js
         "owner": "file",
         "path": "empty",
         "phase": "loading",
-        "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab &lt;folder&gt;, and this page reconnects."
+        "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab serve &lt;folder&gt;, and this page reconnects."
       },
       "failed": {
         "claim": 1,
         "owner": "file",
         "path": "empty",
         "phase": "unreachable",
-        "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab &lt;folder&gt;, and this page reconnects."
+        "shows": "preview-empty preview-error: Metabrowser is not reachable. Start it again with metab serve &lt;folder&gt;, and this page reconnects."
       },
       "fetchesForFailedFolder": 2,
       "paletteReconnects": 2,

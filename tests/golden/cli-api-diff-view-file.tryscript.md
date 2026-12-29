@@ -54,7 +54,7 @@ once after the pull request moved on.
 `resolved.left` is the parent and `resolved.right` the commit.
 
 ```console
-$ metab changesroot --api '/api/plugin/diff/comparison?revision=6ac4c8b5eb94eecbdb621d629b31066f050c75f1&file=src/new_name.py'
+$ metab api '/api/plugin/diff/comparison?revision=6ac4c8b5eb94eecbdb621d629b31066f050c75f1&file=src/new_name.py' -C changesroot
 api: /api/plugin/diff/comparison?revision=6ac4c8b5eb94eecbdb621d629b31066f050c75f1&file=src/new_name.py
 status: 200
 {
@@ -146,7 +146,7 @@ $ cat pin-parent.json
 The answer’s `view_href` is that address, because the parent has the file.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-parent.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-parent.json
 api: /api/source/pin
 status: 200
 {
@@ -201,7 +201,7 @@ The server served `trunk`, which is at the same commit; the answer serves it und
 ref the request named, so the page lands on the pull request.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-on-branch.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-on-branch.json
 api: /api/source/pin
 status: 200
 {
@@ -254,7 +254,7 @@ $ cat pin-head-moved.json
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab file://$PWD/origin.git --api /api/source/pin --data pin-head-moved.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/pin -C file://$PWD/origin.git --data pin-head-moved.json
 api: /api/source/pin
 status: 409
 {

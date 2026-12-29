@@ -83,8 +83,6 @@ function harness(page, { tab, get, post, owns = () => true, reader = null }) {
       },
       now: () => state.now,
       isVisible: () => state.visible,
-      // A hold's lift in en-US and UTC, so the golden is the same on every machine.
-      formatHold: (liftMs, nowMs) => page.holdLiftText(liftMs, nowMs, "en-US", "UTC"),
       ownsChanges: () => owns(),
       render(next) {
         state.model = next;

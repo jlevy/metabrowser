@@ -74,6 +74,22 @@ $ node tests/dom/source-freshness-session.js
 {
   "steps": [
     {
+      "step": "a qualified branch follows a new tip through the ordinary poll",
+      "requests": [
+        "GET /api/source/status If-None-Match: \"s1\""
+      ],
+      "timer": "slow",
+      "reloads": 1,
+      "repaints": 1,
+      "paint": {
+        "label": "Updating to topic…",
+        "tone": "refreshing",
+        "detail": "topic has moved, and this page follows it.",
+        "offer": null,
+        "error": null
+      }
+    },
+    {
       "step": "open a stale page",
       "requests": [
         "GET /api/source/status",
@@ -204,6 +220,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
         "error": "Could not follow topic to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow topic to its new commit."
       }
     },
     {
@@ -220,6 +240,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
         "error": "Could not follow topic to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow topic to its new commit."
       }
     },
     {
@@ -234,6 +258,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
         "error": "Could not follow topic to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow topic to its new commit."
       }
     },
     {
@@ -298,6 +326,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "The address this page was opened at opens once it is fetched.",
         "offer": null,
         "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -368,6 +400,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "The address this page was opened at could not be fetched, so the default branch is shown.",
         "offer": "Fetch the address again [Retry]",
         "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -384,6 +420,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "The address this page was opened at opens once it is fetched.",
         "offer": null,
         "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -464,6 +504,10 @@ $ node tests/dom/source-freshness-session.js
         "offer": "The server now serves another revision [Reload page]",
         "error": "The request to follow the branch failed."
       },
+      "health": {
+        "level": "degraded",
+        "summary": "The request to follow the branch failed."
+      },
       "commit": {
         "repaints": 1,
         "shows": "92b31b0785485bd9eaa9619d198a779c2699295d"
@@ -485,6 +529,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
         "error": "The request to follow the branch failed."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The request to follow the branch failed."
       },
       "commit": {
         "repaints": 1,
@@ -510,6 +558,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
         "error": "The request to follow the branch failed."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The request to follow the branch failed."
       },
       "commit": {
         "repaints": 1,
@@ -576,6 +628,10 @@ $ node tests/dom/source-freshness-session.js
         "offer": null,
         "error": null
       },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
+      },
       "commit": {
         "repaints": 1,
         "state": "pending",
@@ -593,12 +649,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 6 d ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       },
       "commit": {
         "repaints": 1,
@@ -616,12 +670,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 6 d ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       },
       "commit": {
         "repaints": 0,
@@ -688,6 +740,10 @@ $ node tests/dom/source-freshness-session.js
         "offer": null,
         "error": "The server did not answer."
       },
+      "health": {
+        "level": "degraded",
+        "summary": "The server did not answer."
+      },
       "commit": {
         "repaints": 1,
         "state": "fetch_failed",
@@ -705,12 +761,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 5 min ago",
-        "tone": "warning",
-        "detail": "The repository was not found, or it is private and could not be read.",
-        "offer": null,
-        "error": null
+      "paint": null,
+      "health": {
+        "level": "degraded",
+        "summary": "The repository was not found, or it is private and could not be read."
       }
     },
     {
@@ -722,12 +776,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 5 min ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -745,6 +797,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
         "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -757,12 +813,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 6 d ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -780,6 +834,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
         "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -807,6 +865,10 @@ $ node tests/dom/source-freshness-session.js
         "detail": "",
         "offer": null,
         "error": "Other refreshes are running. Try again shortly."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Other refreshes are running. Try again shortly."
       }
     }
   ],
@@ -1166,6 +1228,10 @@ $ node tests/dom/source-freshness-session.js asks
         "detail": "",
         "offer": null,
         "error": "The server did not answer."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The server did not answer."
       }
     },
     {
@@ -1301,12 +1367,10 @@ $ node tests/dom/source-freshness-session.js folder
       "timer": "slow",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · origin fetched 5 d ago",
-        "tone": "warning",
-        "detail": "The refresh failed.",
-        "offer": null,
-        "error": null
+      "paint": null,
+      "health": {
+        "level": "degraded",
+        "summary": "The refresh failed."
       }
     },
     {
@@ -1436,6 +1500,10 @@ $ node tests/dom/source-freshness-session.js checkout-branch
         "detail": "trunk has moved, and this page shows where it was.",
         "offer": null,
         "error": "Could not follow trunk to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow trunk to its new commit."
       }
     },
     {

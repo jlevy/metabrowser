@@ -94,7 +94,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
             "gh auth refresh --hostname github.com --scopes repo",
         ])
         #expect(commands(GitHubFailureSamples.notFoundWithoutGh) == ["gh auth login --hostname github.com"])
-        #expect(commands(GitHubFailureSamples.unreachable) == ["metab https://github.com/octo/absent --no-serve"])
+        #expect(commands(GitHubFailureSamples.unreachable) == ["metab fetch https://github.com/octo/absent"])
         #expect(commands(GitHubFailureSamples.rateLimited) == [])
         #expect(commands(GitHubFailureSamples.serverError) == [])
         for line in [
@@ -167,5 +167,26 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         #expect(diagnosed.summary == failed.summary && diagnosed.recentOutput == output)
         let crashed = ServerFailure(summary: "The server stopped unexpectedly (signal 9).", recentOutput: ["INFO: serving"])
         #expect(!crashed.diagnosingGitHub(repository: repository).rechecksOnActivation)
+    }
+
+    /// Network and transient server failures recheck on reconnect/wake; permanent auth,
+    /// setup, missing-repository, and rate-limit failures wait for explicit user action.
+    @Test func onlyConnectivityAndServerErrorsRecheckOnReconnect() {
+        #expect(GitHubFailure.Kind.allCases.filter(\.rechecksOnReconnect) == [.network, .serverError])
+        for line in [GitHubFailureSamples.unreachable, GitHubFailureSamples.timedOut, GitHubFailureSamples.serverError] {
+            #expect(diagnosed(line)?.rechecksOnReconnect == true, "\(line)")
+            let failed = ServerFailure(summary: "exit status 1", recentOutput: [line])
+            #expect(failed.diagnosingGitHub(repository: repository).rechecksOnReconnect, "\(line)")
+        }
+        for line in [
+            GitHubFailureSamples.notSignedIn, GitHubFailureSamples.ghMissing, GitHubFailureSamples.notFound,
+            GitHubFailureSamples.notFoundWithoutGh, GitHubFailureSamples.rateLimited,
+        ] {
+            #expect(diagnosed(line)?.rechecksOnReconnect == false, "\(line)")
+            let failed = ServerFailure(summary: "exit status 1", recentOutput: [line])
+            #expect(!failed.diagnosingGitHub(repository: repository).rechecksOnReconnect, "\(line)")
+        }
+        let nonGitHub = ServerFailure(summary: "signal 9", recentOutput: ["INFO: serving"])
+        #expect(!nonGitHub.diagnosingGitHub(repository: repository).rechecksOnReconnect)
     }
 }

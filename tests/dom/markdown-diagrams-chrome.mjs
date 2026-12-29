@@ -88,6 +88,7 @@ async function serve(flags) {
   const server = spawn(
     metab,
     [
+      "serve",
       root,
       "--no-open",
       "--port",
@@ -148,7 +149,13 @@ const DESCRIBE = `${FIGURES}.map((figure) => {
   const drawn = figure.querySelector(":scope > .kpress-diagram-rendered > svg, :scope > .kpress-diagram-rendered > img");
   const box = drawn?.getBoundingClientRect();
   const error = figure.querySelector(":scope > .kpress-diagram-error");
+  const errorDetail = figure.querySelector(".kpress-diagram-error-detail");
   const source = figure.querySelector(":scope > .kpress-diagram-source, :scope > pre");
+  const frameStyle = (el) => {
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    return { borderTopWidth: cs.borderTopWidth, backgroundColor: cs.backgroundColor };
+  };
   return {
     status: figure.dataset.kpressDiagramStatus,
     drawing: drawn ? drawn.tagName.toLowerCase() : null,
@@ -158,6 +165,8 @@ const DESCRIBE = `${FIGURES}.map((figure) => {
     error: error ? error.textContent.trim().slice(0, 80) : null,
     errorShown: error ? error.getBoundingClientRect().height > 0 : false,
     sourceShown: source ? source.getBoundingClientRect().height > 0 : false,
+    sourceFrame: frameStyle(source),
+    errorDetailFrame: frameStyle(errorDetail),
   };
 })`;
 
@@ -453,6 +462,16 @@ async function checkProfile(profile) {
         figures[2].sourceShown &&
         figures[2].drawing === null,
       figures[2],
+    );
+    const isUnframedPre = (frame) =>
+      frame !== null &&
+      frame.borderTopWidth === "0px" &&
+      (frame.backgroundColor === "rgba(0, 0, 0, 0)" || frame.backgroundColor === "transparent");
+    check(
+      `${profile} diagram source and error detail stay unboxed inside .kpress-prose`,
+      (!trusted || isUnframedPre(figures[2]?.sourceFrame)) &&
+        (figures[2]?.errorDetailFrame === null || isUnframedPre(figures[2]?.errorDetailFrame)),
+      { sourceFrame: figures[2]?.sourceFrame, errorDetailFrame: figures[2]?.errorDetailFrame },
     );
     check(
       `${profile} the document fetched Mermaid`,

@@ -57,8 +57,12 @@ def test_app_shell_tracks_active_printable_view() -> None:
 
 def test_icons_include_print_and_theme_controls() -> None:
     src = _read_icons_js()
-    for icon in ("print", "monitor", "sun", "moon"):
+    for icon in ("monitor", "sun", "moon"):
         assert f"{icon}:" in src
+    printer = (
+        proc_browser.STATIC_DIR.parent / "builtin_plugins" / "markdown" / "print-indicator.js"
+    ).read_text()
+    assert "const PRINT_GLYPH =" in printer
 
 
 def test_index_bootstraps_theme_before_app_paint() -> None:

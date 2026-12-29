@@ -49,6 +49,7 @@ from metabrowser.checkout_revisions import (
 )
 from metabrowser.commit_ids import short_commit
 from metabrowser.git import repo as git_repo
+from metabrowser.git import tree_source as git_tree_source
 from metabrowser.git.process import (
     GIT_NO_CONFIGURED_FORMAT_ARGS,
     GIT_NO_DRIVER_ARGS,
@@ -412,6 +413,209 @@ def test_a_branch_is_shown_from_its_commit_not_from_the_working_tree(
     assert [row["name"] for row in _refs(served)["refs"] if row["current"]] == ["feature"]
 
 
+def test_qualified_file_reads_follow_the_named_source_without_switching_the_checkout(
+    served: TestClient, checkout: Path
+) -> None:
+    def read(address: str) -> Any:
+        return served.get("/api/file", params={"tree_view": address})
+
+    branch = "/tree/branch/feature/FEATURE.md"
+    revision = f"/tree/rev/{FEATURE}/FEATURE.md"
+    for address in (branch, revision):
+        response = read(address)
+        assert response.status_code == 200, response.text
+        assert response.json()["content"] == "Only on feature.\n"
+
+    git(checkout, "update-ref", "refs/heads/feature", SECOND)
+    assert read(branch).status_code == 404
+    assert read(revision).json()["content"] == "Only on feature.\n"
+    assert read("/tree/worktree/README.md").json()["content"] == EDITED_README
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+    live = served.get("/api/file", params={"path": "README.md", "view": "text"})
+    assert live.status_code == 200, live.text
+    assert live.json()["content"] == EDITED_README
+
+    _pin(served, oid=FEATURE)
+    assert read("/tree/worktree/README.md").json()["content"] == EDITED_README
+    browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    worktree = "/tree/worktree/README.md"
+    response = served.get("/api/file", params={"tree_view": worktree}, headers=browser)
+    assert response.status_code == 200, response.text
+    assert response.json()["content"] == EDITED_README
+    for extra in ({"_mb_source": "/tree/worktree/"}, {"_mb_revision": FEATURE}):
+        refused = served.get("/api/file", params={"tree_view": worktree, **extra}, headers=browser)
+        assert refused.status_code == 400
+    opaque = served.get("/api/file", params={"tree_view": worktree}, headers={"Origin": "null"})
+    assert opaque.status_code == 403
+    assert served.get("/api/source/status").json()["pin"] == FEATURE
+    invalid = read("/tree/branch/feature/%2E%2E/README.md")
+    assert invalid.status_code == 400
+    assert invalid.json() == {
+        "error": "This code address is invalid.",
+        "code": "invalid_selection",
+        "detail": "invalid source-qualified view",
+    }
+
+
+def test_qualified_file_head_checks_paths_without_reading_previews(
+    served: TestClient, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git import content_routes
+
+    folder = checkout / "nested"
+    folder.mkdir()
+    note = folder / "note.txt"
+    note.write_text("This body is not part of the probe.\n", encoding="utf-8")
+    git(checkout, "add", "nested")
+    git(checkout, "commit", "-q", "-m", "nested", "--", "nested")
+    _pin(served, oid=FEATURE)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a qualified HEAD must not build the file preview or folder index")
+
+    monkeypatch.setattr(server, "_api_file_impl", forbidden)
+    monkeypatch.setattr(content_routes, "git_revision_file", forbidden)
+    monkeypatch.setattr(git_tree_source.GitTreeSource, "read_blob", forbidden)
+    monkeypatch.setattr(git_tree_source.GitTreeSource, "blob_index", forbidden)
+    browser = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    for source in ("/tree/worktree/", "/tree/branch/topic/"):
+        for path, status in (("nested/note.txt", 200), ("nested/", 200), ("nested/missing", 404)):
+            response = served.head(
+                "/api/file", params={"tree_view": source + path}, headers=browser
+            )
+            assert (response.status_code, response.content) == (status, b""), (source, path)
+            assert response.headers["Cache-Control"] == "no-store"
+            assert "Content-Length" not in response.headers
+
+    opaque = served.head(
+        "/api/file",
+        params={"tree_view": "/tree/worktree/nested/note.txt"},
+        headers={"Origin": "null"},
+    )
+    assert opaque.status_code == 403
+    assert served.get("/api/source/status").json()["pin"] == FEATURE
+
+
+def test_explicit_tree_data_keeps_the_rendered_object_while_the_ref_moves(
+    served: TestClient, checkout: Path
+) -> None:
+    source = "/tree/branch/feature/"
+    scoped = {"_mb_source": source}
+    request = {"sec-fetch-site": "same-origin", "sec-fetch-dest": "empty"}
+    status = served.get("/api/source/status", params=scoped, headers=request)
+    assert status.status_code == 200, status.text
+    assert (status.json()["pin"], status.json()["ref"]) == (FEATURE, "refs/heads/feature")
+    snapshot = {**scoped, "_mb_revision": status.json()["pin"]}
+
+    git(checkout, "update-ref", "refs/heads/feature", SECOND)
+    now = served.get("/api/source/status", params=scoped, headers=request)
+    assert (now.json()["pin"], now.json()["latest"]) == (SECOND, SECOND)
+    remote = served.get(
+        "/api/source/status", params={"_mb_source": "/tree/remote/origin%2Ffeature/"}
+    )
+    assert (remote.json()["pin"], remote.json()["ref"]) == (FEATURE, "refs/remotes/origin/feature")
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+    path = _wire("FEATURE.md")
+    file = served.get("/api/file", params={**snapshot, "path": path}, headers=request)
+    assert file.json()["content"] == "Only on feature.\n"
+    raw = served.get("/raw", params={**snapshot, "path": path})
+    assert raw.text == "Only on feature.\n"
+    assert "allow-scripts" not in raw.headers["content-security-policy"]
+    assert served.get("/api/file", params={**scoped, "path": path}).status_code == 404
+    listing = served.get("/api/tree", params={**snapshot, "depth": "1"}, headers=request)
+    assert "FEATURE.md" in {node["name"] for node in listing.json()["tree"]}
+    identity = served.get("/api/identity", params=snapshot, headers=request)
+    assert identity.json()["kind"] == "git"
+    rendered = served.post(
+        "/api/kpress/render",
+        params=snapshot,
+        json={"path": path, "source_text": "# Qualified document"},
+        headers=request,
+    )
+    assert rendered.status_code == 200, rendered.text
+    assert "Qualified document" in rendered.json()["html"]
+
+    refused = served.post("/api/source/pin", params=scoped, json={"oid": FEATURE}, headers=_JSON)
+    assert refused.status_code == 400
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+    assert served.get("/api/file", params=snapshot, headers={"Origin": "null"}).status_code == 403
+
+
+def test_qualified_tree_and_rollup_reuse_the_same_complete_root_index(
+    served: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count = 0
+    parse = git_tree_source._index_blob_records  # pyright: ignore[reportPrivateUsage]
+
+    def record_index(payload: bytes, max_files: int) -> list[tuple[bytes, str]] | None:
+        nonlocal count
+        count += 1
+        return parse(payload, max_files)
+
+    monkeypatch.setattr(git_tree_source, "_index_blob_records", record_index)
+    feature = {"_mb_source": "/tree/branch/feature/", "_mb_revision": FEATURE}
+    tree = served.get("/api/tree", params=feature)
+    assert tree.status_code == 200, tree.text
+    assert count == 1
+    rollup = served.get("/api/rollup", params=feature)
+    assert rollup.status_code == 200, rollup.text
+    assert count == 1
+
+    other = served.get("/api/tree", params={"_mb_source": f"/tree/rev/{SECOND}/"})
+    assert other.status_code == 200, other.text
+    assert count == 2
+
+
+def test_worktree_raw_path_binds_the_live_checkout_while_a_revision_is_served(
+    served: TestClient, checkout: Path
+) -> None:
+    _pin(served, oid=FEATURE)
+    css = checkout / "assets" / "page.css"
+    css.parent.mkdir()
+    css.write_text("body { color: navy; }\n")
+    headers = {"sec-fetch-dest": "style"}
+    live = served.get("/raw-worktree/assets/page.css", headers=headers)
+    assert live.status_code == 200
+    assert live.text == css.read_text()
+    assert "allow-scripts" in live.headers["content-security-policy"]
+    assert served.get("/raw/assets/page.css", headers=headers).status_code == 403
+    assert served.get("/api/source/status").json()["pin"] == FEATURE
+
+    conflicting = served.get(
+        "/raw-worktree/assets/page.css", params={"_mb_source": "/tree/branch/feature/"}
+    )
+    assert conflicting.status_code == 400
+    assert "sandbox" in conflicting.headers["content-security-policy"]
+
+
+def test_explicit_worktree_watch_polls_disk_while_a_revision_is_served(
+    served: TestClient, checkout: Path
+) -> None:
+    portal = served.portal
+    assert portal is not None
+    bus = server.app.state.inventory_event_bus
+    snapshot, queue = portal.call(bus.snapshot_and_attach, "root-depth-2")
+    watched_path = "README.md"
+    try:
+        _pin(served, oid=FEATURE)
+        watch = served.post(
+            "/api/events/watch",
+            params={"_mb_source": "/tree/worktree/"},
+            json={"connection": snapshot.connection, "path": watched_path},
+        )
+        assert watch.status_code == 200, watch.text
+        initial = watch.json()["generation"]
+        assert initial is not None
+        (checkout / watched_path).write_text("A different working tree file.", encoding="utf-8")
+        portal.call(bus.watches.poll)
+        updated = portal.call(bus.watches.watched, snapshot.connection)[watched_path]
+        assert updated is not None and updated != initial
+        assert served.get("/api/source/status").json()["pin"] == FEATURE
+    finally:
+        portal.call(bus.detach_connection, queue)
+
+
 def test_the_checked_out_branch_is_its_commit_and_the_working_tree_is_a_separate_choice(
     served: TestClient,
 ) -> None:
@@ -434,6 +638,41 @@ def test_the_checked_out_branch_is_its_commit_and_the_working_tree_is_a_separate
     live = served.get("/api/file", params={"path": "README.md"}).json()
     assert live["content"] == EDITED_README
     assert _pin(served, working_tree=True)["changed"] is False
+
+
+def test_tree_shell_canonicalizes_its_source_and_uses_the_selected_trust_profile(
+    served: TestClient, checkout: Path
+) -> None:
+    git(checkout, "branch", "team/topic", FEATURE)
+    entered = served.get("/tree/branch/team%2ftopic?plain=1", follow_redirects=False)
+    assert entered.status_code == 307
+    assert entered.headers["location"] == "/tree/branch/team%2Ftopic/?plain=1"
+    named = served.get("/tree/branch/team%2Ftopic/FEATURE.md")
+    assert named.status_code == 200
+    assert "script-src 'nonce-" in named.headers["content-security-policy"]
+    assert "window.METABROWSER_TREE_SOURCE=" in named.text
+    assert f'{{"href": "/tree/branch/team%2Ftopic/", "oid": "{FEATURE}"}}' in named.text
+    assert '<a href="/tree/branch/team%2Ftopic/" class="header-path" id="header-home"' in named.text
+    scripts = re.findall(r'<script src="([^"?]+)', named.text)
+    assert scripts.index("/static/source-qualified.js") < scripts.index("/static/navigation.js")
+    live = served.get("/tree/worktree/README.md")
+    assert live.status_code == 200
+    assert '{"href": "/tree/worktree/", "oid": null}' in live.text
+    missing = served.get("/tree/branch/absent/README.md")
+    assert (missing.status_code, missing.headers["cache-control"]) == (404, "no-cache")
+    assert served.get("/api/source/status").json()["subject"] == "attached_filesystem"
+
+
+def test_tree_shell_accepts_browser_and_cli_directory_addresses(
+    served: TestClient, checkout: Path
+) -> None:
+    folder = checkout / "team docs"
+    folder.mkdir()
+    (folder / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    for suffix in ("", "/"):
+        response = served.get(f"/tree/worktree/team%20docs{suffix}", follow_redirects=False)
+        assert response.status_code == 200
+        assert '<a href="/tree/worktree/" class="header-path" id="header-home"' in response.text
 
 
 _SELECTOR_ROW = re.compile(r'<div class="source-ref-selector" id="source-ref-selector".*?</div>')

@@ -19,8 +19,8 @@ tests named beside each primitive.
 The page is a header, a [tab bar](../../design-system.md#the-tab-bar), and a body, in
 that order; native stack navigation is part of the header.
 The header is a [page header](../../design-system.md#page-headers), as a commit’s
-summary is: the title, then the row of ages, which ends in the stack chip, the author’s
-row, the branches, the labels, the status line while it has something to say, and the
+summary is: the title, then the row of ages, which ends in the stack chip, the labels,
+the author’s row, the branches, the status line while it has something to say, and the
 Diff summary, every line under the title at the body size and one gap under the one
 before. It shares the title, the author, the age, and the Diff summary with a commit’s
 page, in that order, and keeps the state, the branches, the labels, the stack chip, and
@@ -37,10 +37,11 @@ icon at the title’s font size.
 The text wraps under its first line while the icon stays beside the first line, to two
 lines at most, and one cut short there carries the whole of it in its tooltip.
 The title is as tall as its own lines.
-The state and ages sit `--page-title-gap` below it, followed by the author and branches
-([Page Headers](../../design-system.md#page-headers)). A two-line title puts the tab bar
-one line lower. The cold page’s title is the Pulls tab’s row for the pull request where
-the list has one, icon, text, and number, so it takes the record’s lines.
+The state and ages sit `--page-title-gap` below it, followed by any labels, the author,
+and the branches ([Page Headers](../../design-system.md#page-headers)). A two-line title
+puts the tab bar one line lower.
+The cold page’s title is the Pulls tab’s row for the pull request where the list has
+one, icon, text, and number, so it takes the record’s lines.
 Where the list has none it is “Pull request #7”, held at two lines, the most a record’s
 title takes, and a record that lands after the cold page was seen keeps those two lines
 on that page, so it lands moving nothing; a one-line title then has an empty second line
@@ -66,14 +67,14 @@ widest verdict, or its glyph alone in a narrow row
 Browse code, and ends in the stack chip’s slot (see native stack navigation below), one
 line at a chip’s height whose ages are cut short at their end, the links after them
 whole down to 420 px, or 560 px beside two stacks’ chips, below which they are clipped
-at the row’s end; the author’s row is one line with the author and the sentence,
-followed by a progress or connectivity note when needed; where that row has no room
-left, the note leaves it first, whole, and then the sentence is cut short at its end,
-the action first and then the author, never moved or wrapped; the branches have the line
-under it to themselves, one line in every state, their names cut short rather than
-wrapping it; a pull request with labels has a row of them, one line at a label’s height,
-and one with none has no labels row and no gap for it; and a cold page keeps every row,
-empty, at its height.
+at the row’s end; a pull request with labels has a row of them directly below the row of
+ages, one line at a label’s height, and one with none has no labels row and no gap for
+it; the author’s row is one line with the author and the sentence, followed by a
+progress or connectivity note when needed; where that row has no room left, the note
+leaves it first, whole, and then the sentence is cut short at its end, the action first
+and then the author, never moved or wrapped; the branches have the line under it to
+themselves, one line in every state, their names cut short rather than wrapping it; and
+a cold page keeps every row, empty, at its height.
 The notice is muted after a muted dot, at the sentence’s size.
 In steady state the author’s row ends with the author’s sentence.
 The navigation’s Refresh tooltip reports when the displayed record was fetched and shows
@@ -369,16 +370,16 @@ Its measurements in Chrome and the app’s WebKit are in
 | Element | Primitive | Why |
 | --- | --- | --- |
 | Title | `--page-title-font-size`, `--weight-bold` in normal text ink, sans | A pull request’s title is bold in normal text ink wherever it appears ([The Pulls Tab](#the-pulls-tab)), and a conventional-commit prefix that starts it regular ([Titles](#titles)). The number beside it uses normal text ink at the same size, bold ([Pull Request Numbers](#pull-request-numbers)) |
-| State, review, and check badge | `.file-header-badge`, in the state’s status ink; a review’s only for a state its verb does not say ([Conversation Timeline](#conversation-timeline)) | A pill means a filter, and a badge is not one: a badge is static, and the readiness’s, a link to the Checks tab, is a clickable chip ([Clickable and Static Chips](../../design-system.md#clickable-and-static-chips)). Sentence case, like all chrome, so the badge centers its capitals: `text-box` trims its line to them and the baseline, in a box as tall as its line, pads, and borders, which `test_badges_center_their_capitals_in_the_box_they_had` holds |
+| State, review, and check badge | `.file-header-badge`, in the state’s status ink; a review’s only for a state its verb does not say ([Conversation Timeline](#conversation-timeline)) | Static badges stay square (`--radius-chrome`), while the clickable readiness link and stack trigger take `--radius-tag` ([Clickable and Static Chips](../../design-system.md#clickable-and-static-chips)). Sentence case, like all chrome, so the badge centers its capitals: `text-box` trims its line to them and the baseline, in a box sized to `--badge-height`, which `test_badges_center_their_capitals_in_the_box_they_had` holds |
 | Username | The shell’s [actor identity](../../design-system.md#actor-identity): an avatar’s box, then `.actor-name`, bold in normal text ink at the surface’s normal text size | Applies to the author, merger, comments, and reviews; a small circular avatar belongs to that same actor, and the person glyph stands in its box where there is none, as on a commit’s page |
-| Head and base branch | `mb.mergeRefs`, head → base on a line of its own under the author’s sentence: “forker wants to merge 2 commits”, then “forker:count-to-two → octo:topic” | [Merge Direction](arch-interface-git-history.md#merge-direction): two remote [ref chips](arch-interface-git-history.md#branch-chips), each the chip’s [one size](arch-interface-git-history.md#one-size), and the one arrow the list uses too. [Which Kind Each Context Gets](arch-interface-git-history.md#which-kind-each-context-gets) says why remote and never trunk |
-| Label | Hairline box with `--radius-tag`, in GitHub’s color for it, its description its tooltip ([Label Colors](#label-colors)) | A name the pull request carries, the corner tag-like chips use, colored as github.com colors it so a label reads as the same label in both places. It is a [static chip](../../design-system.md#clickable-and-static-chips): nothing under the pointer |
+| Head and base branch | `mb.mergeRefs`, head → base on a line of its own under the author’s sentence: “forker wants to merge 2 commits”, then “forker:count-to-two → octo:topic” | [Merge Direction](arch-interface-git-history.md#merge-direction): two standard remote solid-inverse [ref chips](arch-interface-git-history.md#branch-chips) (`.git-ref-standard`), and the one arrow the list uses too |
+| Label | Hairline box with `--radius-chrome`, in GitHub’s color for it, its description its tooltip ([Label Colors](#label-colors)) | A name the pull request carries, colored as github.com colors it so a label reads as the same label in both places. It is a static square chip ([Clickable and Static Chips](../../design-system.md#clickable-and-static-chips)): nothing under the pointer |
 | Opened, updated, commented | `metabrowser.ageLabel` with relative style, exact time in the tooltip | [Age](../../design-system.md#age); condensed navigation uses compact style |
 | File of a review comment | Sans, bold, at the card head’s size | A path is chrome, and in the main view it reads at the body size, as a diff file bar’s does ([Type Scale](../../design-system.md#type-scale)) |
 | Link, including a check’s action off GitHub | `--link`, underline on hover, the focus ring | The link color distinguishes the action from the muted description after it. A link whose content is a chip, the readiness badge’s, is a [clickable chip](../../design-system.md#clickable-and-static-chips) instead and is never underlined |
-| View on GitHub | The [View on GitHub](../../design-system.md#view-on-github) button in the header’s corner, the page’s own counterpart on github.com | One button in one place on every page that has a counterpart, so it is never a link in the metadata |
+| View on GitHub | The [View on GitHub](../../design-system.md#view-on-github) button directly after the title’s number, the page’s own counterpart on github.com | One button in one place on every page that has a counterpart, so it is never a link in the metadata |
 | GitHub action: a check’s action on GitHub | `.github-pull-external-action`: `--muted`, with the leading GitHub mark in the same ink; `--link` on hover and focus | Quiet beside the metadata it follows. A check is GitHub’s by the rule that gives a link the GitHub mark, so its look and its mark agree |
-| Conversation commit hash | `.git-commit-sha` at the row’s size, a link to the commit on GitHub with the leading GitHub mark, in the commit-ID gray at rest, on hover, and on focus; hover underlines it | A [short commit ID](arch-interface-git-history.md#short-commit-ids) is the same gray and the size of the sans beside it wherever it appears, and a commit row is set at `--body-font-size` ([Conversation Timeline](#conversation-timeline)) |
+| Conversation commit row & hash | Leading compact author avatar (`.github-pull-commit-actor` via `authorLabel`), bold subject linking in-app to `/pull/<n>/commits/<oid>`, and `.git-commit-sha` at the row’s size linking in-app to `/pull/<n>/commits/<oid>`, in the commit-ID gray at rest, on hover, and on focus; hover underlines it | A [short commit ID](arch-interface-git-history.md#short-commit-ids) is the same gray and the size of the sans beside it wherever it appears, a commit row is set at `--body-font-size` ([Conversation Timeline](#conversation-timeline)), and inline commits route straight into the pull request’s Commits tab |
 | Browse code, and a review comment’s file | [Text action](../../design-system.md#control-families): a link, or `.github-pull-text-action` on a button where it first serves the pull request’s head | The look of the Link row in both forms, so moving the pin never looks like something else |
 | Section title | [`.section-heading`](../../design-system.md#section-headings) |  |
 | Note about the content | [`.notice`](../../design-system.md#notices) | `warning` when a text, list, or hunk was cut or a part could not be read; `error` when Changes cannot be drawn; no severity for the offer of newer changes, which carries its own control |
@@ -483,12 +484,18 @@ read ahead and kept.
 
 ### Label Colors
 
-**A label is colored exactly as github.com colors it, in our chip’s box.** GitHub gives
-each label a color, six hex digits, and a description, and a reader who knows a
-repository’s labels by their colors on github.com should find the same colors here.
-Colored and neutral chips share the same
-[compact box](../../design-system.md#chip-sizes) and `--ui-small-font-size`. The header
-reserves that box’s height while waiting for labels.
+**A label is colored exactly as github.com colors it, in a standard status badge’s
+box.** GitHub gives each label a color, six hex digits, and a description, and a reader
+who knows a repository’s labels by their colors on github.com should find the same
+colors here. Colored and neutral detail-page labels share `.file-header-badge`’s
+[standard badge box](../../design-system.md#chip-sizes) (`--badge-height`,
+`--badge-padding-inline`, `--weight-bold`, `--radius-chrome`) and
+`--ui-small-font-size`, and sit directly below the status/ages row (`[ Open ]`) on pull
+request, issue, and stack headers.
+Pull-request and stack headers reserve `--page-header-row-height` for
+`.github-pull-labels` while waiting for labels on a cold load.
+Dense `/pulls` and `/issues` overview rows opt into `.github-pull-label-compact`
+(`--compact-chip-height`).
 
 The colors are github.com’s own formula, read from its stylesheets (its global
 `.hx_IssueLabel` and Primer React’s `.prc-Token-IssueLabel`, which agree, on
@@ -685,22 +692,14 @@ A tree waits up to `FILES_OPEN_HOLD_MS` for the cached list before it paints ope
 cached list opens in one step at its height; past that, it shows its loading line,
 “Listing changed files…” with the shared delayed spinner, until the files arrive, and
 draws its first rows whenever they come.
-Once rows are drawn, a change to them (a list’s further pages, or a refresh that changes
-it) that comes `LATE_ROWS_MS` after the reader’s last press or key is offered rather
-than drawn: **Show N more files** or **Show the updated list of N files**, on the tree’s
-line, or floating over its top when the line is hidden, so drawn rows never move without
-input. A refresh that lists no files is offered as **Show the updated list (no files)**,
-and the rows drawn meanwhile keep no line saying there are none; once the reader asks
-for the empty list, the tree says “No changed files.”
-A read or a refresh that answers that the server no longer holds the list is offered as
-**Show the updated list (not listed)**: the drawn rows stay as the files last listed,
-breathing while the list is listed again rather than sitting under the loading line.
-The offer says what the tree holds, not what the latest answer says, so it stands across
-a refresh’s answer that carries no rows, and it is withdrawn once a read brings back the
-same files.
-**An offer stands in only for a change to drawn rows.** An expanded tree with
-none drawn never shows one.
-`test_a_tree_opens_once_and_never_grows_without_input` holds both.
+Once rows are drawn, every later page, refreshed file list, emptied list, or unavailable
+state updates the tree automatically in place
+([Automatic Live Updates](../../design-system.md#automatic-live-updates)).
+`pull-files-view.js` wraps row-window updates in the SDK’s `preserveScrollAnchor` so
+growing or shrinking a tree above the reader’s scroll position never shifts the visible
+rows, and marks newly arrived or stat-changed rows with `highlightChange`.
+`test_a_tree_opens_once_and_updates_automatically` holds the opening and live-update
+invariants.
 
 The tree draws a viewport window, keeping its focused anchor mounted.
 Counts name the files fetched and say when the list is partial or capped; the rows do
@@ -848,7 +847,7 @@ readiness chip’s glyph measured in Chrome ([Layout](#layout)).
 | Leaving the queue | `queue_failing`; queue unmet | Leaving queue; Unmet | Lucide `list-x` | danger | Header and verdict chips, its row | Yes | Removed from the queue | Glyph: its own, as leaving the queue is not waiting in it |
 | Not up to date | `behind`; up to date waiting | Not up to date; Waiting | Lucide `arrow-up-to-line` | attention | Header and verdict chips, its row | Yes | `alert` in neutral; `gh`’s yellow | Glyph: GitHub’s triangle is its conflicts’ too |
 | GitHub has yet to report mergeability | `checking`; any requirement unknown | Mergeability pending; Unknown | Lucide `circle-dashed` | attention | Header and verdict chips, its row | Yes | “Checking for ability to merge”; `gh`’s yellow | Glyph: an empty circle, not yet decided |
-| No observation for the current commit and base | `status_unavailable` | Status unavailable | Lucide `file-question-mark` | attention | Header and verdict chips, with an explanation | Header only |  |  |
+| No observation for the current commit and base | `status_unavailable` | Status unavailable | Lucide `circle-question-mark` | attention | Header and verdict chips, with an explanation | Header only |  |  |
 
 Each tone is one ink, the same for a glyph and a chip:
 
@@ -963,26 +962,20 @@ judges the state it shows.
   Its accessible name adds auto-merge’s sentence while auto-merge is on, “Checks
   pending. Auto-merge enabled (squash).”, and its tooltip, also its accessible
   description, lists the requirements that are not met, which the badge abbreviates.
-  Its slot is a grid as wide as the widest chip, a glyph’s box and the widest label the
-  server gives a verdict, by a hidden sizer of each (`SLOT_LABELS` and `readinessSizers`
-  in `pull-readiness.js`), as the state’s slot is the widest state’s, so a verdict that
-  changes as checks finish moves nothing in the row.
-  The sizers are the module’s one copy of the server’s labels, and
-  `tests/test_github_pull_readiness_js.py` holds it to `LABELS` in `pull_readiness.py`;
-  the badge always says the label its readiness came with.
-  Its comment in the plugin’s `styles.css` records what the slot measured in Chrome and
-  that Browse code stays whole at the row’s limits.
+  Both the state badge and the readiness badge size naturally to their own label and
+  glyph with no invisible sizers stretching shorter labels.
+  `SLOT_LABELS` in `pull-readiness.js` remains the module’s copy of the server’s
+  readiness labels (`LABELS` in `pull_readiness.py`), checked by
+  `tests/test_github_pull_readiness_js.py`.
 - **In a narrow row** the chip gives way to its glyph alone, the compact form
   (`readinessIcon`, in the tone’s ink), and the slot is the glyph’s width.
   The link, its accessible name, and its tooltip are the chip’s, and the glyph is hidden
   from assistive technology, so the two forms say the same.
   A container query on the row of ages (`@container github-pull-opened` in the plugin’s
-  `styles.css`) draws the full chip only where it leaves the ages what they had at the
-  row’s 420 px limit before the chip came; the comment beside the rule records the bound
-  and its measurement.
+  `styles.css`) draws the full chip when the row is wide enough for the widest verdict;
+  the comment beside the rule records the bound and its measurement.
   `tests/dom/github-pull-header-chrome.mjs` (its `readiness` part) holds each form to
-  its side of the bound, the ages at 420 px to what they had less the glyph and its gap,
-  and every verdict’s glyph and label in either form to a row that does not move.
+  its side of the bound and confirms natural badge sizing with no sizers.
 - **The Merge status section** opens the Checks tab: the verdict’s chip and the sentence
   of the requirement that heads it, the first at the worst status, then a row for each
   requirement and one for auto-merge while it is on.
@@ -1157,10 +1150,9 @@ holds the one helper and the one rule in source.
 | Stack group | A row of the tree: the chevron, then “Stack #N” in the label register (`.group-heading.github-pull-stack-label`), with no icon, the stack’s size as a count summary, “· 4 pulls” ([Heading Tallies](../../design-system.md#heading-tallies)), and its age just after the count; its Stack Overview row and its pull requests one icon slot and gap in, that row’s Layers glyph and each state icon under the label’s start, and each title under “Stack Overview” | [Stack Groups in the Pulls Tab](#stack-groups-in-the-pulls-tab) |
 | Open, Closed, All | `metabrowser.filterControls.groupHtml`, joined and exclusive, the tab’s toolbar in the navigation’s toolbar slot; Open is the default | Small, muted tallies show each filter’s exact catalog total. Zero is visible and unknown is distinct. See [Choosing Among Values](../../design-system.md#choosing-among-values). |
 | Count | The first line of the [navigation metadata line](../../design-system.md#navigation-metadata-line). Open and All read “31 pull requests · 3 open,” and Closed reads “31 pull requests · 28 closed.” Both numbers are bold, the words are regular, and the dot is muted ([Count Summaries Bold Their Numbers](../../design-system.md#count-summaries-bold-their-numbers)). The total ellipsizes before the state tally, and the line stays one line tall | The total counts the repository, and the tally counts the selected state. Known counts stay while a new filter loads. A missing state count leaves just the total, and an unknown total reserves the line. |
-| Refresh | The navigation’s Refresh, at the top of the navigation pane, just before the Metabrowser menu’s gear, on every page and under every tab, from the first paint, so the header never moves | With Pulls in front it refreshes the list and the pull request page beside it first, then the rest of the page. The tooltip gives the time and duration of the last completed list refresh. |
+| Refresh | The navigation’s Refresh, `.icon-btn`, right-aligned at the top of the navigation pane immediately left of Cloud Status (while the Metabrowser menu’s gear sits beside Info on the left), on every page and under every tab, from the first paint, so the header never moves; a circular arrow with a spinner in its place after a press ([Every Icon-Only Control Is the Same Control](../../design-system.md#every-icon-only-control-is-the-same-control)) | With Pulls in front it refreshes the list and the pull request page beside it first, then the rest of the page ([Refresh, Retry, and Reload Page](../../design-system.md#refresh-retry-and-reload-page)). The tooltip gives the time and duration of the last completed list refresh. |
 | Connection | The shared operational status shows actionable copy when a load is incomplete or fails. The list reserves breathing rows during the first load and uses the Files-scan spinner when more rows arrive. | Cached rows stay visible. See [Loading States Are Shapes, Not Sentences](../../design-system.md#loading-states-are-shapes-not-sentences). |
 | Progress below the rows | The delayed Files-scan mark while more results arrive. “~N pull requests fetched” when the scan has a count. | The mark clears when the filter’s last row arrives. |
-| Refresh | `.icon-btn`, the gear’s primitive, drawn by the server with its glyph, a circular arrow, with a spinner in its place after a press ([Every Icon-Only Control Is the Same Control](../../design-system.md#every-icon-only-control-is-the-same-control)) | For the list and the pull request page, Refresh checks GitHub for changes. See [Refresh, Retry, and Reload Page](../../design-system.md#refresh-retry-and-reload-page). |
 
 A pull request is a run and a last line, one item, and two targets, because a pane is
 narrower than its parts.
@@ -1209,6 +1201,82 @@ The new catalog row still appears with its regular controls and selection behavi
 
 See [Navigational Row Collections](../../design-system.md#navigational-row-collections)
 for the rows’ keys.
+
+### The `/pulls` Wide-Row Page
+
+Navigating to `/pulls` mounts `mountPullsPage` (`builtin_plugins/github/pulls-page.js`),
+and navigating to `/issues` mounts `mountIssuesPage`
+(`builtin_plugins/github/issues-page.js`). Both pages share one list-page chrome
+contract in `builtin_plugins/github/github-list-chrome.js` (`createListPageShell`,
+`createListStateTabs`, two-row `mountListToolbar`, `renderListPageEmpty` onto
+`.mb-object-empty`, and `renderListHeaderLine`), while both sidebar panels share
+`renderListNavTotalLine` for their `.nav-metadata` total line
+([Cross-Tab Visual Stability and Shared List Pages](../../design-system.md#cross-tab-visual-stability-and-shared-list-pages)).
+Each page shares its sidebar tab’s live controller for unfiltered default-sort queries
+(falling back to a standalone session on a direct cold load and creating a page-owned
+filtered controller when search, facets, or non-default sort are active) and implements
+the staged `{ ready, activate, cancelPending, dispose }` handoff lifecycle through
+`static/pull-route.js` and `static/issue-route.js` so switching across tabs produces no
+blank frames or redundant reloads.
+
+Each page renders the standard `.view-header` frame (`mb.mountViewHeaderFrame`) with a
+clickable `owner/repo` eyebrow crumb linking to `/view/`, sentence-case title
+(`"Pull requests"` or `"Issues"`), live Open / Closed / All `.tab-btn` filters (carrying
+the canonical counts so unfiltered `.view-header-line` stays non-duplicative and speaks
+only for filtered matching counts or delayed refresh status), and the View on GitHub
+button after the title, and mounts its rows through `mb.objects.mountList`
+(`static/object-list.js`, relying on the delayed skeleton during pending loads).
+Whenever `/pulls` or `/issues` holds the main pane,
+`url.state === page.state === sidebar.state` holds across both surfaces: toggling
+`Open`, `Closed`, or `All` in either the sidebar toolbar or `.view-header-tabs`
+preserves active `?q=`, facets, sort, order, and `?density=` query parameters.
+Detail pages (`/pull/<n>`, `/stack/<n>`, and `/issue/<n>`) mount the shared
+`.view-header-eyebrow` breadcrumb (`detailEyebrow` in `github-ui.js`:
+`[↑] owner/repo / Pull requests /` or `[↑] owner/repo / Issues /`) outside
+`.github-pull-cold` so its divider rule aligns with `.app-header` on frame 0 and `U`
+(`header.parent`) navigates up to the matching overview list even when the navigation
+pane is hidden. Each `/pulls` wide row displays the state icon, title (`mb.titleNodes`),
+pull request number, actor identity (`mb.actorIdentity`), `head → base` merge refs
+(`mb.mergeRefs`), labels (lazily enriched from `GET labels` when uncolored labels
+appear), updated age (`mb.ageLabel`), and reserved trailing slots for `changes`
+(`mb.changeLineNodes`) and `readiness` (`readinessIcon`) facets that fill in place
+without moving layout or replacing avatar DOM nodes
+([Object Data Model](arch-object-model.md)).
+
+**Under a filter the page shows a window of the saved list, read beside the list.** With
+a search, a facet filter, or an order the reader chose, its rows are the server’s answer
+to that query (`GET /api/plugin/github/pulls`), while the shared controller goes on
+reading the list itself.
+One answer speaks only for the rows saved when it was read, so
+`builtin_plugins/github/filtered-pulls.js` holds two rules apart from the page:
+
+- **When the window is read** (`createFilteredPulls`). The reader’s query, **Load
+  more**, and **Retry** read it, and so does a change of the list it came from, which
+  `catalogKey` in `pulls-panel.js` names: rows added or changed, the list completed, or
+  every row read again for a field an earlier version’s rows lack.
+  One read runs at a time, under the deadline of the list’s own reads
+  (`operational-requests.js`), and what changed during one that is answered is read once
+  it ends. One that fails is followed by none at once: it waits for the reader, for the
+  list to move after that, or for a list that had stopped answering to answer again.
+  A route that raises has failed too, though its dispatcher answers with a 200
+  ([Data Hooks and Plugin Files](arch-plugin-system.md#data-hooks-and-plugin-files)).
+- **What is said of it** (`describeFilteredPulls`). “No pull requests match” and a count
+  of zero are said of a whole list only, and of a stale one only once nothing is
+  refreshing it. Until then a window without rows is pending, as a loading list is, and a
+  count of what has matched so far is a lower bound, “34+ matching pull requests”.
+  Once nothing is running that would bring the rest, a sentence says what is missing:
+  the pull requests not fetched yet, or the field that `unknown` names in the answer.
+  Under a failure, the list’s or the window’s own, what was last loaded stands, also
+  while the list is tried again and where only Cloud Status tells of the failure.
+  A failure of the window’s own read is what the status says, whatever the list says of
+  itself, since only its **Retry** reads the window again; where the list’s refresh
+  failed too, the same press asks for it.
+  It says that the pull requests last loaded are shown only where some are, or where
+  none is known to match.
+
+`tests/dom/github-filtered-pulls-session.js` runs both over random walks of a list that
+grows, changes, fails, and comes back, and compares each count and sentence with what
+that list holds.
 
 ## Stacks
 
@@ -1359,7 +1427,7 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   since a stack has no one state, “Stack Overview” in the title’s place, and the number
   in the number’s.
 - **View on GitHub:** kept.
-  The shared button in the header’s corner, from `mountCounterpart`; it opens GitHub’s
+  The shared button after the stack’s number, from `mountCounterpart`; it opens GitHub’s
   page of the whole stack, `stack/<n>`
   ([Where It Appears](../../design-system.md#where-it-appears)), not the top member’s
   pull request.
@@ -1385,6 +1453,17 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   No one branch holds a stack, the page reads the stack on its own poll, and the page is
   the stack the chip would open; the row ends in the chip’s hidden strut (`rowStrut`),
   so it is as tall as a pull request’s.
+- **Labels:** adapted, placed directly below the row of ages.
+  Every label a member carries, top first, each once by its name, in a pull request’s
+  chips (`labelChip`); a label read from a cached list row alone has no color or
+  description, and is the neutral chip until a record gives it one (`labels`). The
+  answer says `null` while any member has neither a record nor a list row.
+  The row is decided at first paint from the labels the Pulls tab’s snapshot of the
+  stack names (`knownLabels`: the stacks route’s `labels`, each member’s record’s or
+  list row’s, by name), so a stack whose members carry none has no labels row from first
+  paint. Where the snapshot does not know every member’s labels the row is held a line
+  tall, empty, as a pull request’s is while its record is on its way, and an answer that
+  says the stack has none takes it away, as a pull request’s record does.
 - **Author’s row and its offline notice:** adapted.
   The pull request’s sentence (`actorSentence`), said of the stack (`stackSentence`):
   every member’s author, top first, each once and a comma between, then “wants to merge”
@@ -1403,36 +1482,24 @@ Each part of a pull request’s page, and what the stack’s page does with it:
 - **Branches:** kept. The merge the stack makes, the top member’s head → the stack’s
   base, in the shell’s merge refs, held a line tall until the stack’s answer names the
   head.
-- **Labels:** adapted.
-  Every label a member carries, top first, each once by its name, in a pull request’s
-  chips (`labelChip`); a label read from a cached list row alone has no color or
-  description, and is the neutral chip until a record gives it one (`labels`). The
-  answer says `null` while any member has neither a record nor a list row.
-  The row is decided at first paint from the labels the Pulls tab’s snapshot of the
-  stack names (`knownLabels`: the stacks route’s `labels`, each member’s record’s or
-  list row’s, by name), so a stack whose members carry none has no labels row from first
-  paint. Where the snapshot does not know every member’s labels the row is held a line
-  tall, empty, as a pull request’s is while its record is on its way, and an answer that
-  says the stack has none takes it away, as a pull request’s record does.
 - **Status notices:** adapted.
   Each condition has its own [notice box](../../design-system.md#notices): a failed
-  read, a new comparison offered, members the top does not contain, and members being
-  fetched or that could not be.
-  An omitted pull request’s number links to its Changes.
-  Retry and Show the new comparison sit beside their own messages in a wrapping
-  `.notice-row`, numbered in that order (`numberHeaderControls`). Fetching has a neutral
-  indeterminate [progress bar](../../design-system.md#loading-chrome) after the quiet
-  period; a failed fetch and its Retry remain visible while other members load.
+  read, a quiet change note after auto-following a newer comparison (with Show earlier
+  comparison when retained) or an offer of a newer comparison while the reader pinned an
+  earlier one, members the top does not contain, and members being fetched or that could
+  not be. An omitted pull request’s number links to its Changes.
+  Retry and Show the new comparison (or Show earlier comparison) sit beside their own
+  messages in a wrapping `.notice-row`, numbered in that order (`numberHeaderControls`).
+  Fetching has a neutral indeterminate
+  [progress bar](../../design-system.md#loading-chrome) after the quiet period; a failed
+  fetch and its Retry remain visible while other members load.
   Polls keep the loading node and its quiet period.
   Pending members between attempts or while offline have a waiting notice without an
   animated bar; reconnecting waits for a fresh read before claiming activity.
   One live region announces only changed messages.
   The omission warning belongs to the comparison on screen and stays with it while a
-  replacement is pending, unavailable, or offered.
-  A new comparison is offered only when it would change what the reader sees, the two
-  commits or the files the comparison keeps, and only once the reader has done something
-  on the page: before then, the page is catching up as members’ records arrive, and
-  draws the new one with no notice ([A New Comparison](#a-new-comparison)).
+  replacement is pending, unavailable, held, or pinned
+  ([A New Comparison](#a-new-comparison)).
 - **Size line:** adapted.
   The pull request’s [change size line](arch-plugin-diff-interface.md#change-size-line),
   said of the comparison drawn (`stackSizeInput`): the commits the sentence counts, the
@@ -1527,28 +1594,24 @@ freshness ink.
 
 #### A New Comparison
 
-**A new comparison is drawn without a word until the reader has done something on the
-page, and offered with what changed after.** A stack’s members’ records arrive one at a
-time when its page opens on a stale cache, each one a new comparison, so a notice then
-would describe the page catching up, and a reader who has not moved has nothing to lose
-to a redraw. One rule decides each answer (`answerAction` in `stack-page.js`):
+**A stack page follows new comparisons automatically through `resolveLiveComparison`**,
+matching single-PR Changes (`filesAction` in `pull-page.js`). One rule decides each
+answer (`answerAction` in `stack-page.js`, delegating to
+`window.metabrowser.resolveLiveComparison`):
 
-- **Before the reader’s first move**, a wheel, a touch, a press, or a key on the page,
-  or opening another tab or a file, a new comparison is drawn in place of the old.
 - **One that looks the same**, the same two commits and the same files with the same
-  totals (`comparisonLook`), is no change, before or after that move: Docs, Changes, and
-  the Diff summary are drawn from those alone, so the page goes on drawing the one it
-  has, and the reader keeps their place.
-  The server keeps the one drawn admitted while the page’s poll names it (`since`),
-  unless the stack moves more than `MAX_RETAINED_STACK_PAIRS` times between two polls,
-  as it can while the page is out of sight; an answer then says it no longer keeps it
-  (no `moved`), and the page draws the new one in its place if it looks the same and
-  otherwise offers it at once, so a refusal of what the page draws always has a remedy
-  in reach.
-- **While a member it waits on is fetched**, it is held, and a notice with a progress
-  bar says “Fetching #10 before its new comparison can be shown…”.
-- **Otherwise it is offered** in a notice box, with Show the new comparison, which draws
-  it and clears the notice.
+  totals (`comparisonLook`), is no change: Docs, Changes, and the Diff summary are drawn
+  from those alone, so the page keeps drawing the one it has while the server retains it
+  (`since` / `MAX_RETAINED_STACK_PAIRS`), and adopts silently if it was evicted.
+- **While a member it waits on is fetched** and the drawn pair is still retained, the
+  update is held briefly with the progress bar so the page does not repaint twice
+  mid-refresh.
+- **Once settled (or if the drawn pair was evicted)**, the new comparison is adopted
+  automatically in place, accompanied by a quiet change note naming what moved and a
+  **Show earlier comparison** button when the server retained the prior pair.
+- **Only when the reader explicitly clicks Show earlier comparison (`pinned: true`)**
+  does `answerAction` return `"offer"` with **Show the new comparison**, keeping the
+  chosen earlier comparison until the reader asks to return to the latest.
 
 The notice says what became of each member since the comparison drawn, top first, in one
 sentence (`changeText`): “#845 has 2 new commits, #843 was merged, and #848 joined the

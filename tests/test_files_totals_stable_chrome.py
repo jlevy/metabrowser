@@ -181,11 +181,22 @@ def _hold_bound_ms() -> float:
     return float(delay.group(1)) * (1 if delay.group(2) == "ms" else 1000)
 
 
+@pytest.fixture(scope="module")
+def served_folders(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, Path]:
+    return _folders(tmp_path_factory.mktemp("files-totals-served"))
+
+
+# Each theme is a test of its own so the shard dealer can place them on separate Chrome
+# shards instead of holding one shard to 92 s.
+@pytest.mark.parametrize("theme", ["light", "dark"])
 def test_nothing_in_the_files_panel_moves_from_document_start_to_settled(
-    tmp_path: Path, chrome_profile: Path
+    tmp_path: Path,
+    chrome_profile: Path,
+    served_folders: tuple[Path, Path, Path],
+    theme: str,
 ) -> None:
     chrome = require_chrome()
-    ignoring, wide, clean = _folders(tmp_path / "served")
+    ignoring, wide, clean = served_folders
     state = tmp_path / "state"
     for name in ("ignoring", "wide", "clean"):
         for part in ("cache", "config"):
@@ -200,6 +211,7 @@ def test_nothing_in_the_files_panel_moves_from_document_start_to_settled(
             str(clean),
             str(_free_port()),
             str(state),
+            theme,
         ],
         timeout_s=SESSION_TIMEOUT_S,
         env={**os.environ, "CHROME_BIN": chrome, "CHROME_PROFILES": str(chrome_profile)},
@@ -210,7 +222,7 @@ def test_nothing_in_the_files_panel_moves_from_document_start_to_settled(
     print(run.stdout, run.stderr)
     output = json.loads(run.stdout.strip().splitlines()[-1])
     results: list[dict[str, Any]] = output["results"]
-    assert len(results) == 30, [result["name"] for result in results]
+    assert len(results) == 15, [result["name"] for result in results]
 
     for result in results:
         name = result["name"]
@@ -247,19 +259,23 @@ def test_nothing_in_the_files_panel_moves_from_document_start_to_settled(
         tracked = result["trackedTip"]
         assert tracked is not None and tracked["shows"] is tracked["cut"], f"{name}: {tracked}"
     provisional = [result for result in results if result["provisional"]]
-    assert len(provisional) == 2 and all(result["settled"] for result in provisional)
+    assert len(provisional) == 1 and all(result["settled"] for result in provisional)
 
-    late_font: dict[str, Any] = output["lateFont"]
-    assert late_font["settled"] and late_font["fontArrivedAfterRows"], late_font
-    assert not _still(late_font) and late_font["shift"] == 0, late_font
+    if theme == "dark":
+        late_font: dict[str, Any] = output["lateFont"]
+        assert late_font["settled"] and late_font["fontArrivedAfterRows"], late_font
+        assert not _still(late_font) and late_font["shift"] == 0, late_font
 
-    # The hold is bounded: with filter-controls.js failed, the bar is never filled, and the
-    # tree is shown at the bound, not hidden for good, and nothing moves.
-    failed: dict[str, Any] = output["failOpen"]
-    name = failed["name"]
-    assert failed["settled"], f"{name}: the tree was never shown: {failed['trail']}"
-    assert failed["barPending"], f"{name}: the filter bar was filled: {failed['trail']}"
-    bound = _hold_bound_ms()
-    shown = failed["shownAfter"]
-    assert shown >= bound - BOUND_SLACK_MS, f"{name}: shown {shown} ms in, before {bound:.0f} ms"
-    assert not _still(failed) and failed["shift"] == 0, f"{name}: {failed['counted']}"
+    if theme == "light":
+        # The hold is bounded: with filter-controls.js failed, the bar is never filled, and the
+        # tree is shown at the bound, not hidden for good, and nothing moves.
+        failed: dict[str, Any] = output["failOpen"]
+        name = failed["name"]
+        assert failed["settled"], f"{name}: the tree was never shown: {failed['trail']}"
+        assert failed["barPending"], f"{name}: the filter bar was filled: {failed['trail']}"
+        bound = _hold_bound_ms()
+        shown = failed["shownAfter"]
+        assert shown >= bound - BOUND_SLACK_MS, (
+            f"{name}: shown {shown} ms in, before {bound:.0f} ms"
+        )
+        assert not _still(failed) and failed["shift"] == 0, f"{name}: {failed['counted']}"

@@ -80,6 +80,11 @@ from weakref import WeakKeyDictionary
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github.catalog_wait import (
+    CatalogBusyError,
+    decide_again,
+    one_wait,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
     PullDataError,
@@ -95,7 +100,9 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     NewerCatalogError,
     UnknownCatalogError,
     failure_line,
+    read_repo_op,
     write_pull_statuses,
+    write_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
@@ -103,7 +110,6 @@ from metabrowser.builtin_plugins.github.pull_record import (
     Sha,
     Short,
     Timestamp,
-    ensure_pulls_directory,
 )
 from metabrowser.builtin_plugins.github.pull_status import ChecksSummary, PullStatus
 from metabrowser.builtin_plugins.github.pull_status_read import (
@@ -116,10 +122,8 @@ from metabrowser.builtin_plugins.github.pull_status_read import (
     unreadable_status,
 )
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S, MERGEABLE_SETTLE_S
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
-from metabrowser.cache.paths import source_pull_status_scan
-from metabrowser.home import PrivateStorageError, write_private_file_atomic
+from metabrowser.cache.locks import run_lock_section
+from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
 if TYPE_CHECKING:
@@ -166,6 +170,13 @@ MAX_SCAN_BASES: Final = MAX_SCAN_STATUSES
 MAX_SCAN_STAMP_BYTES: Final = 128 * 1024
 _MAX_CURSOR_CHARS: Final = 1024
 
+# ``rollupState: statusCheckRollup { state }`` (without ``contexts``) reads GitHub's
+# authoritative commit rollup state: selecting ``contexts`` makes GitHub's GraphQL
+# resolver recompute ``state`` over every historical check suite, turning a passing head
+# with a superseded cancelled workflow run into ``FAILURE`` (:func:`rollup_summary`).
+# Measured 2026-12-27 on pages of 25 open pull requests: still 1 point on every read,
+# +850 bytes (+34 bytes/row), and identical latency (jlevy/metabrowser 1.25 s vs 1.25 s;
+# cli/cli 3.10 s vs 3.07 s; NixOS/nixpkgs 5.12 s vs 5.00 s).
 _QUERY: Final = f"""query PullStatuses($owner:String!,$name:String!,$cursor:String) {{
   viewer {{ login }}
   rateLimit {{ cost }}
@@ -178,6 +189,7 @@ _QUERY: Final = f"""query PullStatuses($owner:String!,$name:String!,$cursor:Stri
         reviewDecision isInMergeQueue
         mergeQueueEntry {{ state position enqueuedAt estimatedTimeToMerge mergeQueue {{ url }} }}
         autoMergeRequest {{ mergeMethod enabledAt enabledBy {{ login }} }}
+        rollupState: statusCheckRollup {{ state }}
         statusCheckRollup {{
           state
           contexts(first:0) {{
@@ -246,28 +258,28 @@ class ScanStamp(BaseModel):
         return value
 
 
-def read_scan_stamp(home: Path, slug: str) -> ScanStamp | None:
-    """How the last scan ended, or ``None``. Blocking and bounded; a file that cannot be read
-    is none, and the next scan writes it again."""
+STATUSES_SCAN_OP_KEY: Final = "statuses_scan"
 
+
+def read_scan_stamp(home: Path, slug: str) -> ScanStamp | None:
+    """How the last scan ended, from ``repo_ops``, or ``None``. Blocking and bounded."""
+
+    row = read_repo_op(home, slug, STATUSES_SCAN_OP_KEY)
+    if row is None or len(row.body.encode("utf-8")) > MAX_SCAN_STAMP_BYTES:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_status_scan(slug), max_bytes=MAX_SCAN_STAMP_BYTES
-        )
-        return ScanStamp.model_validate_json(data)
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
+        return ScanStamp.model_validate_json(row.body)
+    except ValueError:
         return None
 
 
 def write_scan_stamp(home: Path, slug: str, stamp: ScanStamp) -> None:
-    """Keep *stamp* under the source's alias lock; call it through ``run_lock_section``."""
+    """Keep *stamp* in ``repo_ops`` via SQLite WAL ``BEGIN IMMEDIATE``."""
 
-    data = stamp.model_dump_json().encode("utf-8")
-    if len(data) > MAX_SCAN_STAMP_BYTES:
+    body = stamp.model_dump_json()
+    if len(body.encode("utf-8")) > MAX_SCAN_STAMP_BYTES:
         raise ValueError("a scan's stamp is larger than its file may be")
-    with source_alias_lock(home, slug):
-        ensure_pulls_directory(home, slug)
-        write_private_file_atomic(home, source_pull_status_scan(slug), data)
+    write_repo_op(home, slug, STATUSES_SCAN_OP_KEY, body)
 
 
 def _parse(stamp: str) -> datetime:
@@ -298,7 +310,7 @@ def _scanned(value: object, observed_at: str) -> PullStatus:
     pull = as_dict(value)
     if type(pull.get("number")) is not int:
         raise UnreadableItemError
-    state, counts = rollup_summary(pull["statusCheckRollup"])
+    state, counts = rollup_summary(pull["statusCheckRollup"], authoritative=pull["rollupState"])
     return operational_status(
         pull,
         head=head_of(pull),
@@ -492,8 +504,10 @@ def _stamp(
         walked_numbers = () if previous is None else previous.walked_numbers
         kept_bases = {} if previous is None else dict(previous.bases)
     settle = whole and bool(progress.settle)
+    from metabrowser.builtin_plugins.github.gh_lists import refresh_outcome_for_error
+
     return ScanStamp(
-        outcome="succeeded" if failure is None else failure.state,
+        outcome="succeeded" if failure is None else refresh_outcome_for_error(failure),
         message=None if failure is None else str(failure)[:MAX_REFRESH_MESSAGE_CHARS],
         reset_at=None if failure is None else failure.reset_at,
         at=ended,
@@ -590,9 +604,19 @@ async def _leave(
 ) -> None:
     if remember is not None:
         remember(stamp)
+    if stamp.outcome == "rate_limited":
+        await asyncio.to_thread(
+            gh_budget.write_persisted_rate_hold,
+            repository.home,
+            repository.slug,
+            resource="graphql",
+            reset_at=stamp.reset_at,
+            observed_at=stamp.at,
+            unknown_reset=stamp.reset_at is None,
+        )
     try:
         await run_lock_section(partial(write_scan_stamp, repository.home, repository.slug, stamp))
-    except (PrivateStorageError, OSError, ValueError) as exc:
+    except (PrivateStorageError, OSError, ValueError, sqlite3.Error) as exc:
         # Only the file is lost: the statuses the scan read are kept, and this process
         # spaces the next scan by the stamp it remembers.
         log.warning(
@@ -626,6 +650,7 @@ def scan_due(
     retry: bool = False,
     changed: bool = False,
     base_moved: bool = False,
+    persisted_hold_until: str | None = None,
 ) -> ScanTrigger | None:
     """Why a scan is due at *now* after the one *stamp* records, or ``None``; see the module.
 
@@ -635,15 +660,21 @@ def scan_due(
 
     if gh_budget.held_until(now) is not None or gh_budget.speculating():
         return None
+    if persisted_hold_until is not None and now < _parse(persisted_hold_until):
+        return None
     # The last scan's rate limit holds a reader's Refresh too, as the list's own stamp holds
     # its refresh: this process's hold is gone after a restart, and the stamp's is not.
     if stamp is not None and stamp.reset_at is not None and now < _parse(stamp.reset_at):
         return None
+    if gh_budget.connectivity_would_defer(retry=retry):
+        return None
     if retry:
         return "retry"
     if stamp is not None:
-        if stamp.outcome != "succeeded" and now - _parse(stamp.at) <= timedelta(
-            seconds=FRESHNESS_WINDOW_S
+        if (
+            stamp.outcome != "succeeded"
+            and not gh_budget.network_error_recovered(stamp.outcome, stamp.at)
+            and now - _parse(stamp.at) <= timedelta(seconds=FRESHNESS_WINDOW_S)
         ):
             return None
         if stamp.settle_at is not None and now >= _parse(stamp.settle_at) and _admits_change(now):
@@ -653,7 +684,9 @@ def scan_due(
     if (changed or base_moved) and _admits_change(now):
         return "changed" if changed else "base_moved"
     walked = None if stamp is None else stamp.walked_at
-    interval = timedelta(seconds=gh_budget.full_read_interval(FULL_REFRESH_S, now=now))
+    interval = timedelta(
+        seconds=gh_budget.full_read_interval(FULL_REFRESH_S, now=now, resource="graphql")
+    )
     if (walked is None or now - _parse(walked) > interval) and _admits_periodic(now):
         return "periodic"
     return None
@@ -823,20 +856,28 @@ def scanning(coordinator: RefreshCoordinator | None, source: str) -> bool:
 
 
 async def scan_ended_at(
-    repository: ListedRepository | None, coordinator: RefreshCoordinator | None
+    repository: ListedRepository | None,
+    coordinator: RefreshCoordinator | None,
+    *,
+    until: float | None = None,
 ) -> str | None:
     """When *repository*'s last scan ended, the ``at`` of the later of its stamp on disk and
     the one this process's last scan left (:meth:`StatusScan.latest`); ``None`` before any.
 
     The list's ask answers it (``status_scan_at``), so a page learns that a scan ended since
     it last asked whoever started it: the ask, another page's, or a look at the mirror after
-    an ask had answered (:func:`_look_job`). One small bounded file read, off the loop.
+    an ask had answered (:func:`_look_job`). One small bounded file read, off the loop,
+    which waits for a catalog in use until *until*, the answer's (:mod:`.catalog_wait`):
+    the stamp on disk is then not known, and the one this process left stands.
     """
 
     if repository is None or coordinator is None:
         return None
     scan = status_scan(coordinator, repository.source)
-    latest = scan.latest(await asyncio.to_thread(_scan_inputs, repository))
+    kept: ScanStamp | None = None
+    with contextlib.suppress(CatalogBusyError), one_wait(until):
+        kept = await asyncio.to_thread(_scan_inputs, repository)
+    latest = scan.latest(kept)
     return None if latest is None else latest.at
 
 
@@ -844,6 +885,16 @@ def _scan_inputs(repository: ListedRepository) -> ScanStamp | None:
     """The last scan's stamp. Blocking and bounded."""
 
     return read_scan_stamp(repository.home, repository.slug)
+
+
+def _scan_inputs_with_hold(repository: ListedRepository) -> tuple[ScanStamp | None, str | None]:
+    """Read the last scan's stamp and any active shared persisted rate-limit hold."""
+
+    stamp = _scan_inputs(repository)
+    persisted = gh_budget.read_persisted_rate_hold(
+        repository.home, repository.slug, now=pull_list.utc_now()
+    )
+    return stamp, None if persisted is None else persisted.reset_at
 
 
 async def ask_status_scan(
@@ -854,6 +905,7 @@ async def ask_status_scan(
     git_dir: Path | None,
     retry: bool = False,
     changed: bool = False,
+    until: float | None = None,
 ) -> ScanStart:
     """Start the scan when it is due (:func:`scan_due`), or join the one running.
 
@@ -864,6 +916,8 @@ async def ask_status_scan(
     (:meth:`StatusScan.latest`), and never waits on Git: when nothing else is due and a
     moved base would be, it starts a look at the mirror in *git_dir* as a job of its own
     and answers ``not_due``, and the look starts the scan once it finds a base moved.
+    A catalog in use until *until*, when the answer's wait ends (:mod:`.catalog_wait`),
+    does not say when the last scan ran, so none is started: the next ask decides.
     Never raises: whatever goes wrong here is logged and answered ``not_due``, so the
     list's answer stands.
     """
@@ -876,17 +930,30 @@ async def ask_status_scan(
     try:
         if coordinator.running(scan.key):
             return "joined"
-        stamp = scan.latest(await asyncio.to_thread(_scan_inputs, repository))
+        with one_wait(until):
+            kept_stamp, persisted_hold_until = await asyncio.to_thread(
+                _scan_inputs_with_hold, repository
+            )
+        stamp = scan.latest(kept_stamp)
         if coordinator.running(scan.key):
             return "joined"
         started = _start_due(
-            repository, coordinator, scan, stamp, reader=reader, git_dir=git_dir, retry=retry
+            repository,
+            coordinator,
+            scan,
+            stamp,
+            reader=reader,
+            git_dir=git_dir,
+            retry=retry,
+            persisted_hold_until=persisted_hold_until,
         )
         if started is not None:
             return started
-        if _look_due(scan, stamp, git_dir):
+        if _look_due(scan, stamp, git_dir, persisted_hold_until=persisted_hold_until):
             look = partial(_look_job, repository, coordinator, scan, reader, git_dir)
             coordinator.start(scan.look_key, look, network=False)
+        return "not_due"
+    except CatalogBusyError:
         return "not_due"
     except Exception:
         log.exception("starting the status scan of %s failed", repository.source)
@@ -902,6 +969,7 @@ def _start_due(
     reader: str,
     git_dir: Path | None,
     retry: bool,
+    persisted_hold_until: str | None = None,
 ) -> ScanStart | None:
     """Start the scan when it is due after *stamp*; ``None`` when it is not. On the loop."""
 
@@ -911,25 +979,62 @@ def _start_due(
         retry=retry,
         changed="changed" in scan.pending,
         base_moved="base_moved" in scan.pending,
+        persisted_hold_until=persisted_hold_until,
     )
     if trigger is None:
         return None
-    if trigger != "settle":
+    # Consume triggers present before the scan starts so fresh triggers arriving while
+    # ``run_scan()`` is in flight stay pending for a follow-up walk; ``_scan_job``
+    # restores ``consumed_pending`` whenever the walk defers, fails, or is cancelled (R25).
+    consumed_pending = frozenset(scan.pending) if trigger != "settle" else frozenset()
+    if consumed_pending:
         scan.pending.clear()
-    work = partial(_scan_job, repository, coordinator, scan, trigger, reader, stamp, git_dir)
+    work = partial(
+        _scan_job,
+        repository,
+        coordinator,
+        scan,
+        trigger,
+        reader,
+        stamp,
+        git_dir,
+        consumed_pending,
+    )
     # A reader's Refresh serves the lane that asked; anything else reads every open pull
     # request's status on the scan's own clock, for no one page (:mod:`.gh_lanes`).
     lane = gh_lanes.current_lane() if trigger == "retry" else "background"
-    with gh_budget.readers_own() if retry else contextlib.nullcontext(), gh_lanes.serving(lane):
-        return coordinator.start(scan.key, work, network=False)
+    try:
+        with gh_budget.readers_own() if retry else contextlib.nullcontext(), gh_lanes.serving(lane):
+            started = coordinator.start(scan.key, work, network=False)
+    except Exception:
+        if consumed_pending:
+            scan.pending.update(consumed_pending)
+        raise
+    if started != "started" and consumed_pending:
+        scan.pending.update(consumed_pending)
+    return started
 
 
-def _look_due(scan: StatusScan, stamp: ScanStamp | None, git_dir: Path | None) -> bool:
+def _look_due(
+    scan: StatusScan,
+    stamp: ScanStamp | None,
+    git_dir: Path | None,
+    *,
+    persisted_hold_until: str | None = None,
+) -> bool:
     """Whether only a moved base could start a scan now, so the mirror is worth a look."""
 
     if git_dir is None or stamp is None or not stamp.bases or "base_moved" in scan.pending:
         return False
-    return scan_due(stamp, now=pull_list.utc_now(), base_moved=True) == "base_moved"
+    return (
+        scan_due(
+            stamp,
+            now=pull_list.utc_now(),
+            base_moved=True,
+            persisted_hold_until=persisted_hold_until,
+        )
+        == "base_moved"
+    )
 
 
 async def _look_job(
@@ -941,13 +1046,26 @@ async def _look_job(
 ) -> None:
     """Look at the mirror's base branches, and start the scan if a fetch moved one."""
 
-    stamp = scan.latest(await asyncio.to_thread(_scan_inputs, repository))
+    inputs = await decide_again(partial(_scan_inputs_with_hold, repository))
+    if inputs is None:
+        return
+    kept_stamp, persisted_hold_until = inputs
+    stamp = scan.latest(kept_stamp)
     if not await scan.base_moved(stamp, git_dir):
         return
     scan.pending.add("base_moved")
     if coordinator.closed or coordinator.running(scan.key):
         return
-    _start_due(repository, coordinator, scan, stamp, reader=reader, git_dir=git_dir, retry=False)
+    _start_due(
+        repository,
+        coordinator,
+        scan,
+        stamp,
+        reader=reader,
+        git_dir=git_dir,
+        retry=False,
+        persisted_hold_until=persisted_hold_until,
+    )
 
 
 async def _scan_job(
@@ -958,17 +1076,26 @@ async def _scan_job(
     reader: str,
     previous: ScanStamp | None,
     git_dir: Path | None,
+    consumed_pending: frozenset[Literal["changed", "base_moved"]] = frozenset(),
 ) -> None:
-    tips = None if git_dir is None else partial(scan.mirror_tips, git_dir)
-    await run_scan(
-        repository,
-        trigger,
-        reader=reader,
-        previous=previous,
-        slot=coordinator.slot(),
-        tips=tips,
-        remember=scan.remember,
-    )
+    succeeded = False
+    try:
+        if gh_budget.connectivity_defer(retry=trigger == "retry"):
+            return
+        tips = None if git_dir is None else partial(scan.mirror_tips, git_dir)
+        result = await run_scan(
+            repository,
+            trigger,
+            reader=reader,
+            previous=previous,
+            slot=coordinator.slot(),
+            tips=tips,
+            remember=scan.remember,
+        )
+        succeeded = result.outcome == "succeeded"
+    finally:
+        if not succeeded and consumed_pending:
+            scan.pending.update(consumed_pending)
 
 
 __all__ = [

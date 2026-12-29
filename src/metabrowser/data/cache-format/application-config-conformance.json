@@ -130,6 +130,64 @@
     {"name": "config-inventory-limit-zero", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": 0}], "expect": "invalid"},
     {"name": "config-inventory-limit-boolean", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": true}], "expect": "invalid"},
     {"name": "config-inventory-limit-string", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": "10"}], "expect": "invalid"},
-    {"name": "config-inventory-limit-outside-wire-integer-domain", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": 9007199254740992}], "expect": "invalid"}
+    {"name": "config-inventory-limit-outside-wire-integer-domain", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": 9007199254740992}], "expect": "invalid"},
+    {
+      "name": "config-contributor-aliases-valid-global-and-repos",
+      "record": "config",
+      "changes": [
+        {
+          "path": ["contributor_aliases"],
+          "value": {
+            "global": {"Alice@Example.com": "octocat", "bot@example.com": "dependabot[bot]"},
+            "repos": {"Octo/Demo": {"alice@example.com": "maintainer"}}
+          }
+        }
+      ],
+      "expect": "valid"
+    },
+    {"name": "config-contributor-aliases-null", "record": "config", "changes": [{"path": ["contributor_aliases"], "value": null}], "expect": "valid"},
+    {"name": "config-contributor-aliases-empty", "record": "config", "changes": [{"path": ["contributor_aliases"], "value": {}}], "expect": "valid"},
+    {
+      "name": "config-contributor-aliases-unknown-key",
+      "record": "config",
+      "changes": [{"path": ["contributor_aliases"], "value": {"globals": {"a@b.c": "octocat"}}}],
+      "expect": "invalid"
+    },
+    {
+      "name": "config-contributor-aliases-invalid-email",
+      "record": "config",
+      "changes": [{"path": ["contributor_aliases"], "value": {"global": {"not-an-email": "octocat"}}}],
+      "expect": "invalid"
+    },
+    {
+      "name": "config-contributor-aliases-invalid-login",
+      "record": "config",
+      "changes": [{"path": ["contributor_aliases"], "value": {"global": {"alice@example.com": "@octocat"}}}],
+      "expect": "invalid"
+    },
+    {
+      "name": "config-contributor-aliases-invalid-repo-slug",
+      "record": "config",
+      "changes": [{"path": ["contributor_aliases"], "value": {"repos": {"not-a-slug": {"alice@example.com": "octocat"}}}}],
+      "expect": "invalid"
+    },
+    {
+      "name": "config-contributor-aliases-dotdot-repo",
+      "record": "config",
+      "changes": [{"path": ["contributor_aliases"], "value": {"repos": {"octo/..": {"alice@example.com": "octocat"}}}}],
+      "expect": "invalid"
+    },
+    {
+      "name": "config-contributor-aliases-duplicate-case-insensitive-email",
+      "record": "config",
+      "changes": [{"path": ["contributor_aliases"], "value": {"global": {"Alice@example.com": "octocat", "alice@example.com": "other"}}}],
+      "expect": "invalid"
+    },
+    {
+      "name": "config-contributor-aliases-duplicate-case-insensitive-repo",
+      "record": "config",
+      "changes": [{"path": ["contributor_aliases"], "value": {"repos": {"Octo/Demo": {"a@b.c": "octocat"}, "octo/demo": {"a@b.c": "other"}}}}],
+      "expect": "invalid"
+    }
   ]
 }

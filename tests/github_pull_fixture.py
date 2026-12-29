@@ -152,7 +152,7 @@ if args[:1] == ["api"]:
     if failure:
         sys.stderr.write(failure["stderr"])
         sys.exit(failure.get("exit", 1))
-    path, match, index, fields = None, None, 1, {{}}
+    path, match, index, fields, oids, logins = None, None, 1, {{}}, [], []
     while index < len(args):
         arg = args[index]
         if arg in ("-f", "-F"):
@@ -171,8 +171,22 @@ if args[:1] == ["api"]:
     if path == "graphql":
         if fields.get("query", "").startswith("query PullCore("):
             path = "graphql:core:" + fields.get("number", "missing")
+        elif fields.get("query", "").lstrip().startswith("query RepoPulseMeta("):
+            path = "graphql:repo-metadata"
+        elif fields.get("query", "").lstrip().startswith("query ContributorCommitProfiles("):
+            oids = [fields[f"o{{i}}"] for i in range(20) if f"o{{i}}" in fields]
+            exact = "graphql:contributor-commits:" + ",".join(oids)
+            path = exact if exact in scenario["api"] else "graphql:contributor-commits"
+        elif fields.get("query", "").lstrip().startswith("query ContributorUserProfiles("):
+            logins = [fields[f"l{{i}}"] for i in range(20) if f"l{{i}}" in fields]
+            exact = "graphql:contributor-users:" + ",".join(logins)
+            path = exact if exact in scenario["api"] else "graphql:contributor-users"
         elif fields.get("query", "").lstrip().startswith("query MetabrowserPullTimeline("):
             path = "graphql:timeline:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
+        elif fields.get("query", "").lstrip().startswith("query MetabrowserIssueTimeline("):
+            path = "graphql:issue-timeline:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
+        elif fields.get("query", "").lstrip().startswith("query IssueEnrichment("):
+            path = "graphql:issue-enrichment:" + fields.get("number", "missing")
         elif fields.get("query", "").startswith("query PullStatus("):
             path = "graphql:status:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
         elif fields.get("query", "").startswith("query PullStatuses("):
@@ -182,6 +196,18 @@ if args[:1] == ["api"]:
         elif fields.get("query", "").startswith("query VisiblePullCores("):
             slots = [f"n{{i}}" for i in range(8)]
             path = "graphql:visible-cores:" + ",".join(fields[key] for key in slots if key in fields)
+        elif fields.get("query", "").lstrip().startswith(("query IssuesCatalog(", "query IssuesCatalogActivity(")):
+            query = fields.get("query", "")
+            tail = query.split("page:issues", 1)[-1]
+            if "field:UPDATED_AT" in tail and ("states:OPEN" in tail or "states:CLOSED" in tail):
+                state = "closed" if "states:CLOSED" in tail else "open"
+            elif "field:UPDATED_AT" in tail and query.lstrip().startswith("query IssuesCatalogActivity("):
+                state = "activity"
+            elif "field:UPDATED_AT" in tail:
+                state = "updated"
+            else:
+                state = "closed" if "states:CLOSED" in tail else "open" if "states:OPEN" in tail else "all"
+            path = "graphql:issues-" + state + ":" + fields.get("cursor", "start")
         else:
             query = fields.get("query", "")
             tail = query.split("page:pullRequests", 1)[-1]
@@ -237,6 +263,22 @@ if args[:1] == ["api"]:
                 entry = {{"status": 200, "headers": headers, "body": body}}
         else:
             entry = pick(path, scenario["api"].get(path, missing))
+    if "stderr" in entry and "status" not in entry:
+        answered(path or "", None)
+        sys.stderr.write(entry["stderr"])
+        sys.exit(entry.get("exit", 1))
+    if isinstance(entry.get("body"), dict) and ("_commit_map" in entry["body"] or "_user_map" in entry["body"]):
+        raw_body = entry["body"]
+        data = json.loads(json.dumps(raw_body["data"]))
+        if "_commit_map" in raw_body and isinstance(data.get("repository"), dict):
+            commit_map = raw_body["_commit_map"]
+            for idx, oid in enumerate(oids):
+                data["repository"][f"c{{idx}}"] = commit_map.get(oid)
+        if "_user_map" in raw_body:
+            user_map = raw_body["_user_map"]
+            for idx, login in enumerate(logins):
+                data[f"u{{idx}}"] = user_map.get(login.casefold())
+        entry = {{**entry, "body": {{"data": data}}}}
     status = entry["status"]
     headers = dict(entry.get("headers", {{}}))
     body = entry["raw"].encode() if "raw" in entry else json.dumps(entry.get("body", None)).encode()
@@ -743,6 +785,17 @@ def logged_gh_calls(directory: Path) -> list[str]:
             if fields.get("query", "").startswith("query PullCore("):
                 calls.append(f"gh api graphql core number={fields.get('number', 'missing')}")
                 continue
+            if fields.get("query", "").lstrip().startswith("query RepoPulseMeta("):
+                calls.append("gh api graphql repo-metadata")
+                continue
+            if fields.get("query", "").lstrip().startswith("query ContributorCommitProfiles("):
+                oids = [fields[f"o{i}"] for i in range(20) if f"o{i}" in fields]
+                calls.append(f"gh api graphql contributor-commits oids={','.join(oids)}")
+                continue
+            if fields.get("query", "").lstrip().startswith("query ContributorUserProfiles("):
+                logins = [fields[f"l{i}"] for i in range(20) if f"l{i}" in fields]
+                calls.append(f"gh api graphql contributor-users logins={','.join(logins)}")
+                continue
             if fields.get("query", "").lstrip().startswith("query MetabrowserPullTimeline("):
                 calls.append(
                     f"gh api graphql timeline number={fields.get('number', 'missing')} "
@@ -1021,6 +1074,7 @@ def graph_status_data(
                 "isInMergeQueue": False,
                 "mergeQueueEntry": None,
                 "autoMergeRequest": shape.get("autoMergeRequest"),
+                "rollupState": {"state": rollup["state"]} if rollup is not None else None,
                 "statusCheckRollup": rollup,
             },
         },
@@ -1074,7 +1128,11 @@ def live_status_answers() -> list[LiveStatusAnswer]:
             "rateLimit": {"cost": 1},
             "repository": {
                 **entry["repository"],
-                "pull": {**entry["fields"], "statusCheckRollup": rollup},
+                "pull": {
+                    **entry["fields"],
+                    "rollupState": {"state": rollup["state"]},
+                    "statusCheckRollup": rollup,
+                },
             },
         }
         listed = tuple(
@@ -1136,6 +1194,7 @@ def scan_node(
         "isInMergeQueue": shape.get("isInMergeQueue", False),
         "mergeQueueEntry": shape.get("mergeQueueEntry"),
         "autoMergeRequest": shape.get("autoMergeRequest"),
+        "rollupState": {"state": rollup["state"]} if rollup is not None else None,
         "statusCheckRollup": rollup,
     }
 
@@ -1500,16 +1559,27 @@ def catalog_entries(
                         "updatedAt": item["updated_at"],
                         "closedAt": item.get("closed_at"),
                         "author": item.get("user"),
+                        "authorAssociation": item.get("author_association"),
+                        "reviewDecision": item.get("review_decision"),
+                        "totalCommentsCount": item.get("comments", 0),
                         "baseRefName": item["base"]["ref"],
                         "headRefName": item["head"]["ref"],
                         "headRefOid": item["head"]["sha"],
                         "headRepository": {"nameWithOwner": head["full_name"]} if head else None,
                         "labels": {
                             "nodes": [
-                                {"name": label["name"]} for label in item.get("labels", [])[:100]
+                                {
+                                    "name": label["name"],
+                                    "color": label.get("color"),
+                                    "description": label.get("description"),
+                                }
+                                for label in item.get("labels", [])[:100]
                             ],
                             "pageInfo": {"hasNextPage": len(item.get("labels", [])) > 100},
                         },
+                        "assignees": {"nodes": list(item.get("assignees", []))[:10]},
+                        "milestone": item.get("milestone"),
+                        "reactions": {"totalCount": item.get("reactions_count", 0)},
                     }
                 )
             key = f"graphql:{name}:{cursor}"
@@ -1580,24 +1650,387 @@ def scan_rollups() -> dict[int, dict[str, Any] | None]:
 _SCAN_ROLLUPS: dict[int, dict[str, Any] | None] = {}
 
 
+def blob_path(home: Path, slug: str, kind: str, entity_key: str) -> Path | None:
+    """Resolve the on-disk ``blobs/<h[:2]>/<h>.json`` path for a committed ``blob_meta`` row."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_relative_path
+
+    meta = catalog_blob_store(home, slug).read_meta(kind, entity_key)
+    if meta is None:
+        return None
+    return home / blob_relative_path(source_pulls_blobs(slug), meta.blob_sha256)
+
+
+def put_raw_blob(
+    home: Path,
+    slug: str,
+    kind: str,
+    entity_key: str,
+    data: bytes,
+    *,
+    revision: str = "test-raw-blob",
+    reader: str = "",
+    observed_at: str = "2026-10-01T12:00:00Z",
+) -> Path:
+    """Commit arbitrary raw bytes into ``ProviderBlobStore`` for test fixtures."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_relative_path
+
+    committed, meta = catalog_blob_store(home, slug).put(
+        kind,
+        entity_key,
+        data,
+        revision=revision,
+        reader=reader,
+        observed_at=observed_at,
+    )
+    assert committed and meta is not None
+    return home / blob_relative_path(source_pulls_blobs(slug), meta.blob_sha256)
+
+
+def delete_blob_entry(home: Path, slug: str, kind: str, entity_key: str) -> None:
+    """Remove a ``blob_meta`` row and unlink its unreferenced blob file."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_write_tx
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_is_referenced, blob_relative_path
+
+    def remove(db: Any) -> str | None:
+        row = db.execute(
+            "SELECT blob_sha256 FROM blob_meta WHERE kind=? AND entity_key=?",
+            (kind, entity_key),
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("DELETE FROM blob_meta WHERE kind=? AND entity_key=?", (kind, entity_key))
+        sha = str(row[0])
+        return None if blob_is_referenced(db, sha) else sha
+
+    removed_sha = catalog_write_tx(home, slug, remove)
+    if removed_sha is not None:
+        (home / blob_relative_path(source_pulls_blobs(slug), removed_sha)).unlink(missing_ok=True)
+
+
+def delete_pull_op(home: Path, slug: str, kind: str, number: int) -> None:
+    """Delete one ``pull_ops`` row for a test fixture."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_write_tx
+
+    catalog_write_tx(
+        home,
+        slug,
+        lambda db: db.execute("DELETE FROM pull_ops WHERE kind=? AND number=?", (kind, number)),
+    )
+
+
+def delete_repo_op(home: Path, slug: str, key: str) -> None:
+    """Delete one ``repo_ops`` row for a test fixture."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_write_tx
+
+    catalog_write_tx(
+        home,
+        slug,
+        lambda db: db.execute("DELETE FROM repo_ops WHERE key=?", (key,)),
+    )
+
+
+def _drop_v9_issues_objects(db: Any) -> None:
+    """Drop v9 issues tables/FTS5 and v9 ``pulls`` secondary indexes."""
+    db.execute("DROP TABLE IF EXISTS issues_fts")
+    db.execute("DROP TABLE IF EXISTS issues")
+    db.execute("DROP TABLE IF EXISTS issue_ops")
+    db.execute("DROP INDEX IF EXISTS pulls_created_number")
+    db.execute("DROP INDEX IF EXISTS pulls_state_created_number")
+    db.execute("DROP INDEX IF EXISTS pulls_comments_number")
+    db.execute("DROP INDEX IF EXISTS pulls_reactions_number")
+
+
+def _downgrade_pulls_to_v6(db: Any) -> None:
+    """Restore the v6–v8 10-column ``pulls`` table and ``pulls_fts`` from a v9 catalog."""
+    _drop_v9_issues_objects(db)
+    db.execute("DROP TABLE IF EXISTS pulls_fts")
+    db.execute("DROP INDEX IF EXISTS pulls_head_repo_number")
+    db.execute("DROP INDEX IF EXISTS pulls_author_number")
+    db.execute("DROP INDEX IF EXISTS pulls_updated_number")
+    db.execute("DROP INDEX IF EXISTS pulls_state_updated_number")
+    db.execute("ALTER TABLE pulls RENAME TO pulls_v9_old")
+    db.execute(
+        "CREATE TABLE pulls("
+        "number INTEGER PRIMARY KEY, "
+        "state TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL, "
+        "body TEXT NOT NULL, "
+        "title TEXT NOT NULL DEFAULT '', "
+        "author TEXT NOT NULL DEFAULT '', "
+        "head_repository TEXT NOT NULL DEFAULT '', "
+        "head_ref TEXT NOT NULL DEFAULT '', "
+        "draft INTEGER NOT NULL DEFAULT 0, "
+        "merged_at TEXT)"
+    )
+    db.execute(
+        "INSERT INTO pulls("
+        "number, state, updated_at, body, title, author, head_repository, head_ref, draft, merged_at"
+        ") SELECT "
+        "number, state, updated_at, body, title, author, head_repository, head_ref, draft, merged_at "
+        "FROM pulls_v9_old"
+    )
+    db.execute("DROP TABLE pulls_v9_old")
+    db.execute("CREATE INDEX pulls_updated_number ON pulls(updated_at DESC, number DESC)")
+    db.execute(
+        "CREATE INDEX pulls_state_updated_number ON pulls(state, updated_at DESC, number DESC)"
+    )
+    db.execute(
+        "CREATE INDEX pulls_head_repo_number ON pulls(head_repository COLLATE NOCASE, number DESC)"
+    )
+    db.execute("CREATE INDEX pulls_author_number ON pulls(author COLLATE NOCASE, number DESC)")
+    db.execute(
+        "CREATE VIRTUAL TABLE pulls_fts USING fts5("
+        "title, author, head_ref, "
+        "content='pulls', content_rowid='number', tokenize='unicode61')"
+    )
+    db.execute("INSERT INTO pulls_fts(pulls_fts) VALUES('rebuild')")
+
+
+def _downgrade_pulls_to_pre_v6(db: Any, *, keep_activity_indexes: bool) -> None:
+    """Restore the pre-v6 4-column ``pulls`` table without v6 indexes or ``pulls_fts``."""
+    _drop_v9_issues_objects(db)
+    db.execute("DROP TABLE IF EXISTS pulls_fts")
+    db.execute("DROP INDEX IF EXISTS pulls_head_repo_number")
+    db.execute("DROP INDEX IF EXISTS pulls_author_number")
+    db.execute("DROP INDEX IF EXISTS pulls_updated_number")
+    db.execute("DROP INDEX IF EXISTS pulls_state_updated_number")
+    db.execute("ALTER TABLE pulls RENAME TO pulls_v6_old")
+    db.execute(
+        "CREATE TABLE pulls(number INTEGER PRIMARY KEY, state TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL, body TEXT NOT NULL)"
+    )
+    db.execute(
+        "INSERT INTO pulls(number, state, updated_at, body) "
+        "SELECT number, state, updated_at, body FROM pulls_v6_old"
+    )
+    db.execute("DROP TABLE pulls_v6_old")
+    if keep_activity_indexes:
+        db.execute("CREATE INDEX pulls_updated_number ON pulls(updated_at DESC, number DESC)")
+        db.execute(
+            "CREATE INDEX pulls_state_updated_number ON pulls(state, updated_at DESC, number DESC)"
+        )
+
+
 def make_released_catalog(repository: ListedRepository, **updates: object) -> None:
-    """Restore the released schema-1 catalog: creation-ordered, v1 cursors, no status.
+    """Restore the released schema-1 rollback catalog: creation-ordered, v1 cursors, no status.
 
     *updates* replace checkpoint fields as that release wrote them.
     """
     import sqlite3
 
-    path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
-        db.execute("DROP TABLE pull_status")
-        db.execute("DROP INDEX pulls_updated_number")
-        db.execute("DROP INDEX pulls_state_updated_number")
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("DROP TABLE IF EXISTS commit_attributions")
+        db.execute("DROP TABLE IF EXISTS contributor_profiles")
+        db.execute("DROP TABLE IF EXISTS repo_metadata")
+        db.execute("DROP TABLE IF EXISTS pull_ops")
+        db.execute("DROP TABLE IF EXISTS repo_ops")
+        db.execute("DROP TABLE IF EXISTS blob_meta")
+        db.execute("DROP TABLE IF EXISTS pull_status")
+        _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=False)
         db.execute("CREATE INDEX pulls_state_number ON pulls(state, number DESC)")
         db.execute("PRAGMA user_version=1")
         (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
         checkpoint = json.loads(value) | {"schema_version": 1} | updates
         del checkpoint["backfill_cursor"]
         del checkpoint["prefix_heads"]
+        db.execute("UPDATE checkpoint SET value=?", (json.dumps(checkpoint),))
+
+
+def make_v3_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the released 0.17.0 schema-3 rollback-journal format."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
+            db.execute("DROP TABLE IF EXISTS pull_ops")
+            db.execute("DROP TABLE IF EXISTS repo_ops")
+            db.execute("DROP TABLE IF EXISTS blob_meta")
+            _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
+            db.execute("PRAGMA user_version=3")
+
+
+def make_v4_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-4 WAL format (before v5 operational/blob tables)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
+            db.execute("DROP TABLE IF EXISTS pull_ops")
+            db.execute("DROP TABLE IF EXISTS repo_ops")
+            db.execute("DROP TABLE IF EXISTS blob_meta")
+            _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
+            db.execute("PRAGMA user_version=4")
+
+
+def make_v5_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-5 WAL format (before v6 scalar columns and FTS5)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
+            _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
+            db.execute("PRAGMA user_version=5")
+
+
+def make_v6_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-6 WAL format (before v7 ``repo_metadata``)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
+            _downgrade_pulls_to_v6(db)
+            db.execute("PRAGMA user_version=6")
+
+
+def make_v7_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-7 WAL format (before v8 contributor tables)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
+            _downgrade_pulls_to_v6(db)
+            db.execute("PRAGMA user_version=7")
+
+
+def make_v8_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-8 WAL format (before v9 issues catalog)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            _downgrade_pulls_to_v6(db)
+            db.execute("PRAGMA user_version=8")
+
+
+# What a list row held under row projection 2, read from a store the last commit with that
+# projection (19312d51b) filled on 2026-12-26: each label as its name alone, and none of
+# the fields a later projection added.
+PROJECTION_2_ROW_KEYS: Final = frozenset(
+    {
+        "author",
+        "author_avatar_url",
+        "base_ref",
+        "closed_at",
+        "created_at",
+        "draft",
+        "head_oid",
+        "head_ref",
+        "head_repository",
+        "labels",
+        "merged_at",
+        "number",
+        "state",
+        "title",
+        "updated_at",
+    }
+)
+
+
+def make_projection_2_catalog(repository: ListedRepository) -> None:
+    """Leave the catalog as the last commit with row projection 2 kept one.
+
+    Schema 8 (:func:`make_v8_catalog`), rows of :data:`PROJECTION_2_ROW_KEYS`, and a
+    checkpoint that names projection 2. The build under test then upgrades it itself, as
+    it does a store it carries or finds in place, so a test reads what a reader has after
+    an upgrade and before the list is read again.
+    """
+    import sqlite3
+
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    make_v8_catalog(repository)
+    path = repository.home / source_pulls_catalog(repository.slug)
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        for number, body in db.execute("SELECT number, body FROM pulls").fetchall():
+            row = json.loads(body)
+            assert row.keys() >= PROJECTION_2_ROW_KEYS, "a row lacks a field projection 2 held"
+            kept = {key: row[key] for key in PROJECTION_2_ROW_KEYS}
+            kept["labels"] = [label["name"] for label in kept["labels"]]
+            db.execute("UPDATE pulls SET body=? WHERE number=?", (json.dumps(kept), number))
+        (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
+        checkpoint = json.loads(value) | {"projection_version": 2}
         db.execute("UPDATE checkpoint SET value=?", (json.dumps(checkpoint),))
 
 
@@ -1681,12 +2114,1309 @@ def label_entries() -> dict[str, Any]:
     return {path: ok(path, labels)}
 
 
+def repo_metadata_data(
+    origin: Origin | None = None,
+    *,
+    reader: str = READER,
+    repository_id: str = "R_demo",
+    stars: int = 42,
+    forks: int = 7,
+    watchers: int = 12,
+    open_issues: int = 5,
+    open_pull_requests: int = 2,
+    ci_state: str | None = "SUCCESS",
+    release_notes: str = "Bug fixes and polish.",
+    has_issues_enabled: bool = True,
+    issue_types: list[dict[str, Any]] | None = None,
+    milestones: list[dict[str, Any]] | None = None,
+    milestones_total: int | None = None,
+) -> dict[str, Any]:
+    """Synthetic ``RepoPulseMeta`` GraphQL ``data`` payload for ``octo/demo``."""
+    head_oid = origin["topic"] if origin is not None else "c691256511d05858850bc7684ae062fea0d41132"
+    resolved_issue_types = (
+        [
+            {"name": "Bug", "color": "RED", "description": "A reported defect"},
+            {"name": "Feature", "color": "BLUE", "description": "A new capability"},
+            {"name": "Task", "color": "YELLOW", "description": "A scoped work item"},
+        ]
+        if issue_types is None
+        else issue_types
+    )
+    resolved_milestones = (
+        [
+            {
+                "number": 1,
+                "title": "v1.3",
+                "state": "OPEN",
+                "dueOn": "2026-11-01T00:00:00Z",
+                "openIssues": {"totalCount": 3},
+                "closedIssues": {"totalCount": 7},
+            }
+        ]
+        if milestones is None
+        else milestones
+    )
+    resolved_milestones_total = (
+        len(resolved_milestones) if milestones_total is None else milestones_total
+    )
+    latest = {
+        "id": "RE_kwDOdemo0002",
+        "tagName": "v1.2.0",
+        "name": "Demo 1.2.0",
+        "isPrerelease": False,
+        "isDraft": False,
+        "publishedAt": "2026-09-16T15:00:00Z",
+        "url": f"{CANONICAL}/releases/tag/v1.2.0",
+        "author": {
+            "login": "maintainer",
+            "avatarUrl": "https://avatars.githubusercontent.com/u/9919?s=40",
+        },
+    }
+    older = {
+        "id": "RE_kwDOdemo0001",
+        "tagName": "v1.1.0",
+        "name": "Demo 1.1.0",
+        "isPrerelease": False,
+        "isDraft": False,
+        "publishedAt": "2026-08-20T10:30:00Z",
+        "url": f"{CANONICAL}/releases/tag/v1.1.0",
+        "description": "Initial public preview.",
+        "author": {
+            "login": "maintainer",
+            "avatarUrl": "https://avatars.githubusercontent.com/u/9919?s=40",
+        },
+    }
+    return {
+        "rateLimit": {"cost": 1},
+        "viewer": {"login": reader},
+        "repository": {
+            "id": repository_id,
+            "nameWithOwner": "octo/demo",
+            "description": "A small demonstration repository.",
+            "homepageUrl": "https://example.com/demo",
+            "url": CANONICAL,
+            "visibility": "PUBLIC",
+            "isPrivate": False,
+            "isArchived": False,
+            "isTemplate": False,
+            "isFork": False,
+            "hasIssuesEnabled": has_issues_enabled,
+            "parent": None,
+            "stargazerCount": stars,
+            "forkCount": forks,
+            "watchers": {"totalCount": watchers},
+            "licenseInfo": {"spdxId": "MIT", "key": "mit", "name": "MIT License"},
+            "repositoryTopics": {
+                "nodes": [
+                    {"topic": {"name": "git"}},
+                    {"topic": {"name": "python"}},
+                ]
+            },
+            "issueTypes": {"nodes": resolved_issue_types},
+            "milestones": {
+                "totalCount": resolved_milestones_total,
+                "nodes": resolved_milestones,
+            },
+            "openIssues": {"totalCount": open_issues},
+            "openPullRequests": {"totalCount": open_pull_requests},
+            "defaultBranchRef": {
+                "name": DEFAULT_BRANCH,
+                "target": {
+                    "oid": head_oid,
+                    "committedDate": "2026-09-16T18:00:00Z",
+                    "statusCheckRollup": {"state": ci_state} if ci_state is not None else None,
+                },
+            },
+            "latestRelease": latest,
+            "releases": {
+                "totalCount": 2,
+                "nodes": [
+                    {**latest, "description": release_notes},
+                    older,
+                ],
+            },
+        },
+    }
+
+
+def repo_metadata_entries(origin: Origin | None = None, *, reader: str = READER) -> dict[str, Any]:
+    """Fake-gh API entry for ``RepoPulseMeta``."""
+    key = "graphql:repo-metadata"
+    return {key: ok(key, {"data": repo_metadata_data(origin, reader=reader)})}
+
+
+# When the rate-limited repo-metadata golden's GraphQL budget comes back: pinned far ahead,
+# so the hold it leaves is still in force whenever the transcript runs.
+REPO_METADATA_RATE_RESET: Final = datetime(2100, 1, 1, tzinfo=UTC)
+
+
+def repo_metadata_rate_limited_entries() -> dict[str, Any]:
+    """Fake-gh API entry for a ``RepoPulseMeta`` GitHub refuses with its rate limit."""
+    reset = str(int(REPO_METADATA_RATE_RESET.timestamp()))
+    return {
+        "graphql:repo-metadata": {
+            "status": 403,
+            "headers": {"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": reset},
+            "body": {"message": "API rate limit exceeded"},
+        }
+    }
+
+
+def contributor_user_node(
+    login: str,
+    *,
+    user_id: str | None = None,
+    name: str | None = None,
+    avatar_url: str | None = None,
+    bio: str | None = None,
+    company: str | None = None,
+    location: str | None = None,
+    website_url: str | None = None,
+    url: str | None = None,
+    followers: int = 12,
+    public_repos: int = 8,
+    created_at: str = "2018-04-10T09:00:00Z",
+) -> dict[str, Any]:
+    """One synthetic GraphQL ``ContributorUserFields`` User node."""
+    return {
+        "__typename": "User",
+        "id": user_id or f"U_{login}",
+        "login": login,
+        "name": name if name is not None else login.title(),
+        "avatarUrl": avatar_url or "https://avatars.githubusercontent.com/u/9919?v=4",
+        "bio": bio,
+        "company": company,
+        "location": location,
+        "websiteUrl": website_url,
+        "url": url or f"https://github.com/{login}",
+        "followers": {"totalCount": followers},
+        "repositories": {"totalCount": public_repos},
+        "createdAt": created_at,
+    }
+
+
+def contributor_profiles_entries(
+    origin: Origin | None = None,
+    *,
+    reader: str = READER,
+    repository_id: str = "R_demo",
+    commits: Mapping[str, Mapping[str, Any] | None] | None = None,
+    users: Mapping[str, Mapping[str, Any] | None] | None = None,
+) -> dict[str, Any]:
+    """Fake-gh GraphQL entries for ``ContributorCommitProfiles`` and ``ContributorUserProfiles``."""
+    alice = contributor_user_node(
+        "octocat",
+        user_id="U_octocat",
+        name="The Octocat",
+        avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+        bio="Demo repository maintainer.",
+        company="@octo",
+        location="San Francisco",
+        website_url="https://example.com/octocat",
+        followers=42,
+        public_repos=18,
+        created_at="2015-01-01T00:00:00Z",
+    )
+    maintainer = contributor_user_node(
+        "maintainer",
+        user_id="U_maintainer",
+        name="Repo Maintainer",
+        avatar_url="https://avatars.githubusercontent.com/u/9919?v=4",
+        bio="Maintains octo/demo.",
+        company="@octo",
+        location="Seattle",
+        website_url="https://example.com/maintainer",
+        followers=25,
+        public_repos=11,
+        created_at="2017-06-15T12:00:00Z",
+    )
+    default_oid = (
+        origin["topic"] if origin is not None else "c691256511d05858850bc7684ae062fea0d41132"
+    )
+    base_oid = origin["base"] if origin is not None else "b111111111111111111111111111111111111111"
+    commit_map: dict[str, Any] = (
+        {str(k): v for k, v in commits.items()}
+        if commits is not None
+        else {
+            default_oid: {
+                "oid": default_oid,
+                "author": {
+                    "email": "alice@example.com",
+                    "name": "Alice",
+                    "user": alice,
+                },
+            },
+            base_oid: {
+                "oid": base_oid,
+                "author": {
+                    "email": "unlinked@example.com",
+                    "name": "Unlinked Author",
+                    "user": None,
+                },
+            },
+        }
+    )
+    user_map: dict[str, Any] = (
+        {str(k).casefold(): v for k, v in users.items()}
+        if users is not None
+        else {
+            "octocat": alice,
+            "maintainer": maintainer,
+            "deleted-ghost": None,
+            "dependabot[bot]": None,
+            "octo-org": {"__typename": "Organization"},
+        }
+    )
+    base_data = {
+        "rateLimit": {"cost": 1},
+        "viewer": {"login": reader},
+        "repository": {"id": repository_id, "nameWithOwner": "octo/demo"},
+    }
+    return {
+        "graphql:contributor-commits": ok(
+            "graphql:contributor-commits",
+            {"data": copy.deepcopy(base_data), "_commit_map": commit_map},
+        ),
+        "graphql:contributor-users": ok(
+            "graphql:contributor-users",
+            {"data": copy.deepcopy(base_data), "_user_map": user_map},
+        ),
+    }
+
+
+def _install_contributors_golden_fixture(directory: Path) -> None:
+    """Install fake-gh for ``cli-github-contributors.tryscript.md``."""
+    checkout = directory / "checkout"
+    commit_map: dict[str, Any] | None = None
+    if (checkout / ".git").exists():
+        rev = subprocess.run(
+            ["git", "-C", str(checkout), "rev-list", "--reverse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=git_env(directory),
+        )
+        oids = [line.strip() for line in rev.stdout.splitlines() if line.strip()]
+        alice = contributor_user_node(
+            "octocat",
+            user_id="U_octocat",
+            name="The Octocat",
+            avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+            bio="Demo repository maintainer.",
+            company="@octo",
+            location="San Francisco",
+            website_url="https://example.com/octocat",
+            followers=42,
+            public_repos=18,
+            created_at="2015-01-01T00:00:00Z",
+        )
+        commit_map = {}
+        if oids:
+            commit_map[oids[0]] = {
+                "oid": oids[0],
+                "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
+            }
+        if len(oids) > 1:
+            commit_map[oids[1]] = {
+                "oid": oids[1],
+                "author": {"email": "bob@example.com", "name": "Bob", "user": None},
+            }
+    golden_items = [
+        {
+            **head_item(42, "feat/contributors", "Add contributor profiles", state="open"),
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-15T10:00:00Z",
+            "updated_at": "2026-09-16T18:00:00Z",
+        },
+        {
+            **head_item(41, "fix/docs", "Polish docs guide", state="closed", merged=True),
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-10T09:00:00Z",
+            "updated_at": "2026-09-12T14:00:00Z",
+            "merged_at": "2026-09-12T14:00:00Z",
+            "closed_at": "2026-09-12T14:00:00Z",
+        },
+    ]
+    api = {
+        **contributor_profiles_entries(commits=commit_map),
+        **catalog_entries(golden_items),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
+
+
+ACTIVITY_PATH: Final = "repos/octo/demo/activity?per_page=100"
+EVENTS_PATH: Final = "repos/octo/demo/events?per_page=100"
+RELEASES_PAGE_1_PATH: Final = "repos/octo/demo/releases?per_page=100&page=1"
+
+
+def releases_page_path(page_number: int, *, per_page: int = 100) -> str:
+    return f"repos/octo/demo/releases?per_page={per_page}&page={page_number}"
+
+
+def releases_link(page_number: int, last_page: int, *, per_page: int = 100) -> dict[str, str]:
+    base = f"https://api.github.com/repos/octo/demo/releases?per_page={per_page}"
+    return {
+        "Link": f'<{base}&page={page_number + 1}>; rel="next", <{base}&page={last_page}>; rel="last"'
+    }
+
+
+def rest_release_item(
+    index: int,
+    *,
+    tag_name: str | None = None,
+    node_id: str | None = None,
+    name: str | None = None,
+    body: str | None = None,
+    prerelease: bool = False,
+    draft: bool = False,
+    published_at: str | None = None,
+    author_login: str = "maintainer",
+    avatar_url: str = "https://avatars.githubusercontent.com/u/9919?v=4",
+) -> dict[str, Any]:
+    """One synthetic GitHub REST ``GET repos/{o}/{r}/releases`` item."""
+    tag = tag_name or f"v1.{index}.0"
+    rel_node_id = node_id or f"RE_kwDOdemo{index:04d}"
+    ts = (
+        published_at
+        if published_at is not None
+        else (None if draft else f"2026-09-{(index % 28) + 1:02d}T12:00:00Z")
+    )
+    return {
+        "id": 50_000 + index,
+        "node_id": rel_node_id,
+        "tag_name": tag,
+        "name": name if name is not None else f"Demo {tag.removeprefix('v')}",
+        "draft": draft,
+        "prerelease": prerelease,
+        "created_at": ts or "2026-09-01T12:00:00Z",
+        "published_at": ts,
+        "html_url": f"{CANONICAL}/releases/tag/{tag}",
+        "body": body if body is not None else f"Release notes for {tag}.",
+        "author": {
+            "login": author_login,
+            "type": "User",
+            "avatar_url": avatar_url,
+        },
+    }
+
+
+def releases_entries(
+    items: list[dict[str, Any]] | None = None,
+    *,
+    per_page: int = 100,
+) -> dict[str, Any]:
+    """Fake-gh paginated REST entries for ``repos/octo/demo/releases``."""
+    default_items = [
+        rest_release_item(
+            2,
+            tag_name="v1.2.0",
+            node_id="RE_kwDOdemo0002",
+            name="Demo 1.2.0",
+            body="Bug fixes and polish.",
+            published_at="2026-09-16T15:00:00Z",
+        ),
+        rest_release_item(
+            1,
+            tag_name="v1.1.0",
+            node_id="RE_kwDOdemo0001",
+            name="Demo 1.1.0",
+            body="Initial release.",
+            published_at="2026-08-20T10:30:00Z",
+        ),
+    ]
+    rows = default_items if items is None else items
+    chunks = [rows[start : start + per_page] for start in range(0, len(rows), per_page)] or [[]]
+    last = len(chunks)
+    entries: dict[str, Any] = {}
+    for page_num, chunk in enumerate(chunks, start=1):
+        path = releases_page_path(page_num, per_page=per_page)
+        headers = releases_link(page_num, last, per_page=per_page) if page_num < last else None
+        entries[path] = ok(path, chunk, headers)
+    return entries
+
+
+def _install_releases_golden_fixture(directory: Path) -> None:
+    """Install fake-gh for ``cli-github-releases.tryscript.md`` (12 releases, spilled body on #12)."""
+    big_body = "## Detailed Changelog\n\n" + (
+        "- Hardened paginated release caching and offline notes rendering.\n" * 80
+    )
+    items: list[dict[str, Any]] = []
+    for num in range(12, 0, -1):
+        tag = f"v1.{num}.0" if num != 11 else "v1.11.0-rc.1"
+        day = 16 - (12 - num)
+        body = (
+            big_body
+            if num == 1
+            else (
+                "## Highlights\n\n- Added paginated **releases** cache."
+                if num == 12
+                else f"Release notes for {tag}."
+            )
+        )
+        items.append(
+            rest_release_item(
+                num,
+                tag_name=tag,
+                node_id=f"RE_kwDOrel{num:04d}",
+                name=f"Demo {tag.removeprefix('v')}",
+                body=body,
+                prerelease=(num == 11),
+                published_at=f"2026-09-{day:02d}T12:00:00Z",
+            )
+        )
+    # RepoPulseMeta returns only the top-10 preview with totalCount=12.
+    meta_data = repo_metadata_data()
+    top10_nodes = [
+        {
+            "id": item["node_id"],
+            "tagName": item["tag_name"],
+            "name": item["name"],
+            "isPrerelease": item["prerelease"],
+            "isDraft": item["draft"],
+            "publishedAt": item["published_at"],
+            "url": item["html_url"],
+            "description": item["body"],
+            "author": {
+                "login": item["author"]["login"],
+                "avatarUrl": item["author"]["avatar_url"],
+            },
+        }
+        for item in items[:10]
+    ]
+    meta_data["repository"]["latestRelease"] = {
+        key: value for key, value in top10_nodes[0].items() if key != "description"
+    }
+    meta_data["repository"]["releases"] = {"totalCount": 12, "nodes": top10_nodes}
+    api = {
+        "graphql:repo-metadata": ok("graphql:repo-metadata", {"data": meta_data}),
+        **releases_entries(items),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
+
+
+def activity_entries(
+    origin: Origin | None = None,
+    *,
+    activity_items: list[dict[str, Any]] | None = None,
+    event_items: list[dict[str, Any]] | None = None,
+    poll_interval: int = 60,
+) -> dict[str, Any]:
+    """Fake-gh REST entries for ``repos/octo/demo/activity`` and ``repos/octo/demo/events``."""
+    base_oid = origin["base"] if origin is not None else "b111111111111111111111111111111111111111"
+    topic_oid = (
+        origin["topic"] if origin is not None else "c691256511d05858850bc7684ae062fea0d41132"
+    )
+    fork_oid = (
+        origin["fork_head"] if origin is not None else "d222222222222222222222222222222222222222"
+    )
+    maintainer_actor = {
+        "login": "maintainer",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?v=4",
+    }
+    octocat_actor = {
+        "login": "octocat",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+    }
+    default_activity: list[dict[str, Any]] = [
+        {
+            "id": 9003,
+            "activity_type": "push",
+            "ref": f"refs/heads/{DEFAULT_BRANCH}",
+            "before": base_oid,
+            "after": topic_oid,
+            "timestamp": "2026-09-16T17:30:00Z",
+            "actor": maintainer_actor,
+        },
+        {
+            "id": 9002,
+            "activity_type": "pr_merge",
+            "ref": f"refs/heads/{DEFAULT_BRANCH}",
+            "before": base_oid,
+            "after": topic_oid,
+            "timestamp": "2026-09-15T12:00:00Z",
+            "actor": maintainer_actor,
+        },
+        {
+            "id": 9001,
+            "activity_type": "branch_creation",
+            "ref": "refs/heads/topic",
+            "before": "0" * 40,
+            "after": fork_oid,
+            "timestamp": "2026-09-14T09:00:00Z",
+            "actor": octocat_actor,
+        },
+    ]
+    default_events: list[dict[str, Any]] = [
+        {
+            "id": "ev-3004",
+            "type": "CreateEvent",
+            "created_at": "2026-09-16T15:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {"ref_type": "tag", "ref": "v1.2.0"},
+        },
+        {
+            "id": "ev-3003",
+            "type": "IssuesEvent",
+            "created_at": "2026-09-16T14:00:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "opened",
+                "issue": {
+                    "number": 101,
+                    "title": "Investigate cache latency",
+                    "html_url": f"{CANONICAL}/issues/101",
+                },
+            },
+        },
+        {
+            "id": "ev-3002",
+            "type": "IssuesEvent",
+            "created_at": "2026-09-15T16:30:00Z",
+            "actor": maintainer_actor,
+            "payload": {
+                "action": "closed",
+                "issue": {
+                    "number": 99,
+                    "title": "Fix header spacing",
+                    "html_url": f"{CANONICAL}/issues/99",
+                    "state_reason": "completed",
+                },
+            },
+        },
+        {
+            "id": "ev-3001",
+            "type": "IssueCommentEvent",
+            "created_at": "2026-09-16T16:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {
+                "action": "created",
+                "issue": {
+                    "number": 7,
+                    "title": "Add greeting message",
+                    "html_url": f"{CANONICAL}/pull/7",
+                    "pull_request": {"url": "https://api.github.com/repos/octo/demo/pulls/7"},
+                },
+                "comment": {
+                    "id": 5001,
+                    "html_url": f"{CANONICAL}/pull/7#issuecomment-5001",
+                },
+            },
+        },
+    ]
+    return {
+        ACTIVITY_PATH: ok(
+            ACTIVITY_PATH,
+            default_activity if activity_items is None else activity_items,
+        ),
+        EVENTS_PATH: ok(
+            EVENTS_PATH,
+            default_events if event_items is None else event_items,
+            {"X-Poll-Interval": str(poll_interval)},
+        ),
+    }
+
+
+def _install_activity_golden_fixture(directory: Path) -> None:
+    """Install fake-gh for ``cli-github-activity.tryscript.md``."""
+    checkout = directory / "checkout"
+    oids: list[str] = []
+    if (checkout / ".git").exists():
+        rev = subprocess.run(
+            ["git", "-C", str(checkout), "rev-list", "--reverse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=git_env(directory),
+        )
+        oids = [line.strip() for line in rev.stdout.splitlines() if line.strip()]
+    base_oid = oids[0] if oids else "1" * 40
+    merge_oid = oids[1] if len(oids) > 1 else base_oid
+    alice = contributor_user_node(
+        "octocat",
+        user_id="U_octocat",
+        name="The Octocat",
+        avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+        bio="Demo repository maintainer.",
+        company="@octo",
+        location="San Francisco",
+        website_url="https://example.com/octocat",
+        followers=42,
+        public_repos=18,
+        created_at="2015-01-01T00:00:00Z",
+    )
+    commit_map = {
+        base_oid: {
+            "oid": base_oid,
+            "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
+        },
+        merge_oid: {
+            "oid": merge_oid,
+            "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
+        },
+    }
+    golden_items = [
+        {
+            **head_item(42, "feat/activity", "Add activity dashboard", state="open"),
+            "base": {"ref": "main", "sha": "0" * 40, "repo": {"full_name": "octo/demo"}},
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-15T10:00:00Z",
+            "updated_at": "2026-09-16T18:00:00Z",
+        },
+        {
+            **head_item(41, "feat/search", "Add search index", state="closed", merged=True),
+            "base": {"ref": "main", "sha": "0" * 40, "repo": {"full_name": "octo/demo"}},
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-15T08:00:00Z",
+            "updated_at": "2026-09-16T12:00:00Z",
+            "merged_at": "2026-09-16T12:00:00Z",
+            "closed_at": "2026-09-16T12:00:00Z",
+        },
+    ]
+    octocat_actor = {
+        "login": "octocat",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+    }
+    maintainer_actor = {
+        "login": "maintainer",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?v=4",
+    }
+    act_items = [
+        {
+            "id": 8103,
+            "activity_type": "push",
+            "ref": "refs/heads/feat/activity",
+            "before": base_oid,
+            "after": merge_oid,
+            "timestamp": "2026-09-16T16:30:00Z",
+            "actor": maintainer_actor,
+        },
+        {
+            "id": 8102,
+            "activity_type": "pr_merge",
+            "ref": "refs/heads/main",
+            "before": base_oid,
+            "after": merge_oid,
+            "timestamp": "2026-09-16T12:00:00Z",
+            "actor": octocat_actor,
+        },
+        {
+            "id": 8101,
+            "activity_type": "branch_creation",
+            "ref": "refs/heads/feat/activity",
+            "before": "0" * 40,
+            "after": merge_oid,
+            "timestamp": "2026-09-15T10:00:00Z",
+            "actor": octocat_actor,
+        },
+    ]
+    ev_items = [
+        {
+            "id": "ev-9104",
+            "type": "PullRequestEvent",
+            "created_at": "2026-09-16T12:00:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "closed",
+                "number": 41,
+                "pull_request": {
+                    "number": 41,
+                    "title": "Add search index",
+                    "html_url": f"{CANONICAL}/pull/41",
+                    "merged": True,
+                    "merge_commit_sha": merge_oid,
+                },
+            },
+        },
+        {
+            "id": "ev-9103",
+            "type": "IssuesEvent",
+            "created_at": "2026-09-16T14:00:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "opened",
+                "issue": {
+                    "number": 101,
+                    "title": "Investigate cache latency",
+                    "html_url": f"{CANONICAL}/issues/101",
+                },
+            },
+        },
+        {
+            "id": "ev-9102",
+            "type": "IssueCommentEvent",
+            "created_at": "2026-09-16T17:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {
+                "action": "created",
+                "issue": {
+                    "number": 42,
+                    "title": "Add activity dashboard",
+                    "html_url": f"{CANONICAL}/pull/42",
+                    "pull_request": {"url": "https://api.github.com/repos/octo/demo/pulls/42"},
+                },
+                "comment": {
+                    "id": 7001,
+                    "html_url": f"{CANONICAL}/pull/42#issuecomment-7001",
+                },
+            },
+        },
+        {
+            "id": "ev-9101",
+            "type": "CreateEvent",
+            "created_at": "2026-09-16T15:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {"ref_type": "tag", "ref": "v1.2.0"},
+        },
+    ]
+    meta_data = repo_metadata_data(
+        release_notes="## Highlights\n\n- Added **activity** feed and *release notes*."
+    )
+    api = {
+        **contributor_profiles_entries(commits=commit_map),
+        **catalog_entries(golden_items),
+        "graphql:repo-metadata": ok("graphql:repo-metadata", {"data": meta_data}),
+        **activity_entries(activity_items=act_items, event_items=ev_items),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
+
+
+def issue_item(
+    number: int,
+    title: str,
+    *,
+    state: str = "open",
+    state_reason: str | None = None,
+    author: str | None = "contributor",
+    author_is_bot: bool = False,
+    author_association: str | None = "CONTRIBUTOR",
+    created_at: str | None = None,
+    updated_at: str | None = None,
+    closed_at: str | None = None,
+    labels: list[dict[str, Any]] | None = None,
+    assignees: list[dict[str, Any]] | None = None,
+    milestone: dict[str, Any] | None = None,
+    issue_type: dict[str, Any] | None = None,
+    sub_issues: dict[str, Any] | None = None,
+    comments_count: int = 0,
+    reactions_count: int = 0,
+    locked: bool = False,
+    pinned: bool = False,
+) -> dict[str, Any]:
+    """Build one synthetic normalized issue dict for fixture/catalog tests."""
+    minute = number % 60
+    hour = (number // 60) % 24
+    default_ts = f"2026-09-16T{hour:02d}:{minute:02d}:00Z"
+    created = created_at or default_ts
+    updated = updated_at or created
+    closed = closed_at if closed_at is not None else (updated if state == "closed" else None)
+    user: dict[str, Any] | None = None
+    if author is not None:
+        user = {
+            "__typename": "Bot" if author_is_bot else "User",
+            "login": author,
+            "avatar_url": (
+                "https://avatars.githubusercontent.com/in/15368?s=40"
+                if author_is_bot
+                else "https://avatars.githubusercontent.com/u/9919?s=40"
+            ),
+        }
+    return {
+        "number": number,
+        "title": title,
+        "state": state,
+        "state_reason": state_reason,
+        "user": user,
+        "author_association": author_association,
+        "created_at": created,
+        "updated_at": updated,
+        "closed_at": closed,
+        "labels": list(labels or ()),
+        "assignees": list(assignees or ()),
+        "milestone": milestone,
+        "issue_type": issue_type,
+        "sub_issues": sub_issues,
+        "comments_count": comments_count,
+        "reactions_count": reactions_count,
+        "locked": locked,
+        "pinned": pinned,
+    }
+
+
+def default_issue_items() -> list[dict[str, Any]]:
+    """Small representative synthetic issue set covering open/completed/not_planned, labels, types, and bots."""
+    milestone_v13 = {
+        "number": 1,
+        "title": "v1.3",
+        "state": "OPEN",
+        "dueOn": "2026-11-01T00:00:00Z",
+    }
+    return [
+        issue_item(
+            101,
+            "feat: add GitHub Issues browsing tab",
+            state="open",
+            author="maintainer",
+            author_association="OWNER",
+            created_at="2026-09-16T10:00:00Z",
+            updated_at="2026-09-16T18:00:00Z",
+            labels=[
+                {"name": "enhancement", "color": "2700af", "description": "New feature or request"},
+                {"name": "ui", "color": "0e8a16", "description": "User interface"},
+            ],
+            assignees=[
+                {
+                    "__typename": "User",
+                    "login": "maintainer",
+                    "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+                }
+            ],
+            milestone=milestone_v13,
+            issue_type={"name": "Feature", "color": "BLUE", "description": "A new capability"},
+            sub_issues={"total": 5, "completed": 2, "percentCompleted": 40},
+            comments_count=4,
+            reactions_count=9,
+        ),
+        issue_item(
+            102,
+            "fix: handle empty cache directory cleanly",
+            state="open",
+            author="github-actions",
+            author_is_bot=True,
+            author_association="NONE",
+            created_at="2026-09-15T14:00:00Z",
+            updated_at="2026-09-16T12:00:00Z",
+            labels=[{"name": "bug", "color": "d73a4a", "description": "Something isn't working"}],
+            issue_type={"name": "Bug", "color": "RED", "description": "A reported defect"},
+            comments_count=1,
+            reactions_count=2,
+        ),
+        issue_item(
+            99,
+            "docs: document local SQLite WAL layout",
+            state="closed",
+            state_reason="COMPLETED",
+            author="contributor",
+            author_association="CONTRIBUTOR",
+            created_at="2026-09-10T09:00:00Z",
+            updated_at="2026-09-12T16:00:00Z",
+            closed_at="2026-09-12T16:00:00Z",
+            milestone=milestone_v13,
+            issue_type={"name": "Task", "color": "YELLOW", "description": "A scoped work item"},
+            comments_count=3,
+            reactions_count=5,
+        ),
+        issue_item(
+            98,
+            "chore: drop deprecated legacy fallback",
+            state="closed",
+            state_reason="NOT_PLANNED",
+            author="contributor",
+            author_association="CONTRIBUTOR",
+            created_at="2026-09-08T08:00:00Z",
+            updated_at="2026-09-09T11:00:00Z",
+            closed_at="2026-09-09T11:00:00Z",
+            labels=[{"name": "invalid", "color": "e4e669", "description": None}],
+            comments_count=0,
+            reactions_count=0,
+        ),
+    ]
+
+
+def issue_catalog_entries(
+    items: list[dict[str, Any]],
+    *,
+    reader: str = READER,
+    repository_id: str = "R_demo",
+    has_issues_enabled: bool = True,
+) -> dict[str, Any]:
+    """Fixed GraphQL pages for IssuesCatalog creation backfill, activity prefixes, and deltas."""
+    effective_items = items if has_issues_enabled else []
+    totals = {
+        "all": len(effective_items),
+        "open": sum(item["state"] == "open" for item in effective_items),
+    }
+    totals["closed"] = totals["all"] - totals["open"]
+    latest = max((item["updated_at"] for item in effective_items), default=None)
+    entries: dict[str, Any] = {}
+    for name in ("all", "open", "closed", "activity", "updated"):
+        selected = [
+            item
+            for item in effective_items
+            if name not in {"open", "closed"} or item["state"] == name
+        ]
+        selected.sort(
+            key=lambda item: (
+                item["created_at" if name == "all" else "updated_at"],
+                item["number"],
+            ),
+            reverse=True,
+        )
+        cursor_name = "all" if name == "activity" else name
+        prefix_head = (
+            [{"number": selected[0]["number"], "updatedAt": selected[0]["updated_at"]}]
+            if selected
+            else []
+        )
+        for offset in range(0, max(1, len(selected)), 100):
+            cursor = f"{cursor_name}-{offset}" if offset else "start"
+            batch = selected[offset : offset + 100]
+            nodes = []
+            for item in batch:
+                nodes.append(
+                    {
+                        "number": item["number"],
+                        "title": item["title"],
+                        "state": item["state"].upper(),
+                        "stateReason": item.get("state_reason"),
+                        "locked": item.get("locked", False),
+                        "createdAt": item["created_at"],
+                        "updatedAt": item["updated_at"],
+                        "closedAt": item.get("closed_at"),
+                        "author": item.get("user"),
+                        "authorAssociation": item.get("author_association"),
+                        "labels": {
+                            "nodes": list(item.get("labels", []))[:100],
+                            "pageInfo": {"hasNextPage": len(item.get("labels", [])) > 100},
+                        },
+                        "assignees": {"nodes": list(item.get("assignees", []))[:10]},
+                        "milestone": item.get("milestone"),
+                        "issueType": item.get("issue_type"),
+                        "subIssuesSummary": item.get("sub_issues"),
+                        "comments": {"totalCount": item.get("comments_count", 0)},
+                        "reactions": {"totalCount": item.get("reactions_count", 0)},
+                    }
+                )
+            key = f"graphql:issues-{name}:{cursor}"
+            body = {
+                "data": {
+                    "rateLimit": {"cost": 2},
+                    "viewer": {"login": reader},
+                    "repository": {
+                        "id": repository_id,
+                        "hasIssuesEnabled": has_issues_enabled,
+                        **{label: {"totalCount": count} for label, count in totals.items()},
+                        "latest": {"nodes": [{"updatedAt": latest}] if latest else []},
+                        "prefixHead": {"nodes": prefix_head},
+                        "page": {
+                            "nodes": nodes,
+                            "pageInfo": {
+                                "hasNextPage": offset + 100 < len(selected),
+                                "endCursor": f"{cursor_name}-{offset + len(batch)}"
+                                if batch
+                                else None,
+                            },
+                        },
+                    },
+                }
+            }
+            entries[key] = ok(key, body)
+    return entries
+
+
+def seed_issue_catalog(
+    repository: ListedRepository,
+    items: list[dict[str, Any]],
+    *,
+    reader: str = READER,
+    fetched_at: str = "2026-10-01T12:00:00Z",
+    complete: bool = True,
+    repository_id: str = "R_demo",
+    has_issues_enabled: bool = True,
+    backfill_capped: bool = False,
+) -> Any:
+    """Seed actual bounded Issues catalog publications directly into SQLite WAL."""
+    from metabrowser.builtin_plugins.github.issue_catalog import (
+        ISSUE_CATALOG_PROJECTION,
+        IssueCatalogState,
+        publish_issue_page,
+        read_issue_catalog,
+    )
+    from metabrowser.builtin_plugins.github.issue_list_refresh import (
+        _row,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    totals = {"all": len(items), "open": sum(item["state"] == "open" for item in items)}
+    totals["closed"] = totals["all"] - totals["open"]
+    state = read_issue_catalog(repository.home, repository.slug)
+    ordered = sorted(items, key=lambda item: item["number"], reverse=True)
+    for offset in range(0, max(1, len(ordered)), 100):
+        proposed = IssueCatalogState(
+            projection_version=ISSUE_CATALOG_PROJECTION,
+            source=repository.source,
+            repository_id=repository_id,
+            reader=f"gh:{reader}",
+            has_issues_enabled=has_issues_enabled,
+            fetched_at=fetched_at,
+            count_at=fetched_at,
+            totals=totals,
+            covered={name: min(offset + 100, totals[name]) for name in totals},
+            done={name: complete and offset + 100 >= len(ordered) for name in totals},
+            backfill_capped=backfill_capped,
+            watermark=max((item["updated_at"] for item in items), default=None),
+        )
+        if (
+            state is not None
+            and state.reader == proposed.reader
+            and state.repository_id == repository_id
+        ):
+            proposed = proposed.model_copy(update={"epoch": state.epoch})
+        rows = tuple(_row(item)[0] for item in ordered[offset : offset + 100])
+        assert publish_issue_page(repository, state, proposed, rows)
+        state = read_issue_catalog(repository.home, repository.slug)
+    assert state is not None
+    return state
+
+
+def issue_record_entries(*, reader: str = READER, repository_id: str = "R_demo") -> dict[str, Any]:
+    """Synthetic REST and GraphQL responses for issue #101 (detail, comments, enrichment, timeline)."""
+    avatar = "https://avatars.githubusercontent.com/u/9919?v=4"
+    issue_path = "repos/octo/demo/issues/101"
+    comments_path = "repos/octo/demo/issues/101/comments?per_page=100&page=1"
+    enrich_key = "graphql:issue-enrichment:101"
+    timeline_key = "graphql:issue-timeline:101:start"
+    issue_body = {
+        "number": 101,
+        "title": "feat: add GitHub Issues browsing tab",
+        "body": "Add a read-only **Issues** tab alongside Pulls.\n\nTracks #99 and pull request #7.",
+        "state": "open",
+        "state_reason": None,
+        "labels": [
+            {"name": "enhancement", "color": "2700af", "description": "New feature or request"},
+            {"name": "ui", "color": "0e8a16", "description": "User interface"},
+        ],
+        "user": {"login": "maintainer", "avatar_url": avatar, "type": "User"},
+        "author_association": "OWNER",
+        "assignees": [{"login": "maintainer", "avatar_url": avatar, "type": "User"}],
+        "milestone": {
+            "number": 1,
+            "title": "v1.3",
+            "state": "open",
+            "due_on": "2026-11-01T00:00:00Z",
+            "open_issues": 2,
+            "closed_issues": 1,
+        },
+        "type": {"name": "Feature", "color": "blue", "description": "A new capability"},
+        "reactions": {
+            "+1": 6,
+            "-1": 0,
+            "laugh": 0,
+            "hooray": 2,
+            "confused": 0,
+            "heart": 1,
+            "rocket": 0,
+            "eyes": 0,
+        },
+        "comments": 1,
+        "locked": False,
+        "active_lock_reason": None,
+        "created_at": "2026-09-16T10:00:00Z",
+        "updated_at": "2026-09-16T18:00:00Z",
+        "closed_at": None,
+        "closed_by": None,
+        "sub_issues_summary": {"total": 2, "completed": 1},
+        "html_url": "https://github.com/octo/demo/issues/101",
+    }
+    comments_body = [
+        {
+            "id": 910001,
+            "user": {"login": "contributor", "avatar_url": avatar, "type": "User"},
+            "author_association": "CONTRIBUTOR",
+            "body": "Looks great! Ready to review in #7.",
+            "reactions": {"+1": 2, "heart": 1},
+            "html_url": "https://github.com/octo/demo/issues/101#issuecomment-910001",
+            "created_at": "2026-09-16T12:30:00Z",
+            "updated_at": "2026-09-16T12:45:00Z",
+        }
+    ]
+    enrichment_body = {
+        "data": {
+            "viewer": {"login": reader},
+            "rateLimit": {"cost": 1},
+            "repository": {
+                "id": repository_id,
+                "nameWithOwner": "octo/demo",
+                "issue": {
+                    "number": 101,
+                    "isPinned": False,
+                    "lastEditedAt": "2026-09-16T11:00:00Z",
+                    "issueType": {
+                        "name": "Feature",
+                        "color": "BLUE",
+                        "description": "A new capability",
+                    },
+                    "parent": None,
+                    "subIssuesSummary": {"total": 2, "completed": 1},
+                    "subIssues": {
+                        "nodes": [
+                            {
+                                "number": 99,
+                                "title": "docs: document local SQLite WAL layout",
+                                "state": "CLOSED",
+                                "stateReason": "COMPLETED",
+                                "url": "https://github.com/octo/demo/issues/99",
+                            },
+                            {
+                                "number": 102,
+                                "title": "fix: handle empty cache directory cleanly",
+                                "state": "OPEN",
+                                "stateReason": None,
+                                "url": "https://github.com/octo/demo/issues/102",
+                            },
+                        ]
+                    },
+                    "closedByPullRequestsReferences": {
+                        "nodes": [
+                            {
+                                "number": 7,
+                                "title": "Count to two",
+                                "state": "OPEN",
+                                "isDraft": False,
+                                "merged": False,
+                                "url": "https://github.com/octo/demo/pull/7",
+                                "repository": {"nameWithOwner": "octo/demo"},
+                            }
+                        ]
+                    },
+                    "participants": {
+                        "nodes": [
+                            {"__typename": "User", "login": "maintainer", "avatar_url": avatar},
+                            {"__typename": "User", "login": "contributor", "avatar_url": avatar},
+                        ]
+                    },
+                    "comments": {
+                        "nodes": [
+                            {
+                                "fullDatabaseId": "910001",
+                                "lastEditedAt": "2026-09-16T12:45:00Z",
+                                "isMinimized": False,
+                                "minimizedReason": None,
+                            }
+                        ]
+                    },
+                },
+            },
+        }
+    }
+    timeline_body = {
+        "data": {
+            "viewer": {"login": reader},
+            "rateLimit": {"cost": 1},
+            "repository": {
+                "id": repository_id,
+                "nameWithOwner": "octo/demo",
+                "issue": {
+                    "number": 101,
+                    "lastEditedAt": "2026-09-16T11:00:00Z",
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [
+                            {
+                                "__typename": "LabeledEvent",
+                                "id": "LE_101_1",
+                                "createdAt": "2026-09-16T10:05:00Z",
+                                "actor": {
+                                    "__typename": "User",
+                                    "login": "maintainer",
+                                    "avatar_url": avatar,
+                                },
+                                "label": {
+                                    "name": "enhancement",
+                                    "color": "2700af",
+                                    "description": "New feature or request",
+                                },
+                            },
+                            {
+                                "__typename": "IssueComment",
+                                "fullDatabaseId": "910001",
+                                "lastEditedAt": "2026-09-16T12:45:00Z",
+                                "isMinimized": False,
+                                "minimizedReason": None,
+                            },
+                            {
+                                "__typename": "CrossReferencedEvent",
+                                "id": "CRE_101_7",
+                                "createdAt": "2026-09-16T14:00:00Z",
+                                "willCloseTarget": True,
+                                "actor": {
+                                    "__typename": "User",
+                                    "login": "contributor",
+                                    "avatar_url": avatar,
+                                },
+                                "source": {
+                                    "__typename": "PullRequest",
+                                    "number": 7,
+                                    "title": "Count to two",
+                                    "state": "OPEN",
+                                    "isDraft": False,
+                                    "merged": False,
+                                    "url": "https://github.com/octo/demo/pull/7",
+                                    "repository": {"nameWithOwner": "octo/demo"},
+                                },
+                            },
+                        ],
+                    },
+                },
+            },
+        }
+    }
+    return {
+        issue_path: ok(issue_path, issue_body),
+        comments_path: ok(comments_path, comments_body),
+        enrich_key: ok(enrich_key, enrichment_body),
+        timeline_key: ok(timeline_key, timeline_body),
+    }
+
+
+def _install_issues_golden_fixture(directory: Path) -> None:
+    """Install fake-gh + checkout + plainroot for ``cli-github-issues.tryscript.md``."""
+    origin = build_origin(directory)
+    clone_checkout(origin, directory / "checkout")
+    plain = directory / "plainroot"
+    plain.mkdir(exist_ok=True)
+    (plain / "README.md").write_text("# Plain\n", encoding="utf-8")
+    (directory / "empty.json").write_text("{}\n", encoding="utf-8")
+    api = {
+        **issue_catalog_entries(default_issue_items()),
+        **issue_record_entries(),
+        **label_entries(),
+        **repo_metadata_entries(origin),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
+
+
 def scenario(origin: Origin) -> dict[str, Any]:
     """Signed in as :data:`READER`, answering every read of pull requests 7 to 10."""
 
     lists = list_entries(origin)
     items = [*lists[list_page("all")]["body"], *lists[list_page("all", 2)]["body"]]
-    answers = {**api_entries(origin), **lists, **catalog_entries(items), **label_entries()}
+    answers = {
+        **api_entries(origin),
+        **lists,
+        **catalog_entries(items),
+        **issue_catalog_entries(default_issue_items()),
+        **issue_record_entries(),
+        **label_entries(),
+        **repo_metadata_entries(origin),
+        **contributor_profiles_entries(origin),
+        **activity_entries(origin),
+        **releases_entries(),
+    }
     return {"auth": account(), "api": answers, "api_failure": None}
 
 
@@ -1748,7 +3478,7 @@ def build_home(
     from metabrowser.builtin_plugins.github import pull_list, pulls
     from metabrowser.cache import acquire
     from metabrowser.cache.urls import GitSource
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
     from metabrowser.git.process import detect_git_version
 
     kept = ("config/settings.yaml", "docs/large.md") if large else ("config/settings.yaml",)
@@ -1778,7 +3508,7 @@ def build_home(
     ):
         for number in (7, 8, 9, 10):
             try:
-                _run_cli([f"{CANONICAL}/pull/{number}", "--no-serve"])
+                _run_cli(["fetch", f"{CANONICAL}/pull/{number}"])
             except SystemExit as exc:
                 if exc.code not in (0, None):
                     raise
@@ -2163,10 +3893,9 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
 
     from uuid import UUID
 
-    from metabrowser.builtin_plugins.github import pull_files_refresh
-    from metabrowser.cache.paths import source_pull_files
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
-    from metabrowser.home import write_private_file_atomic
+    from metabrowser.builtin_plugins.github import gh_budget, pull_files_refresh
+    from metabrowser.cache.paths import source_pulls_directory
+    from metabrowser.cli.app import run_cli as _run_cli
 
     halted = CAPPED_PULL - 1
     limited = {
@@ -2190,7 +3919,11 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
         (CAPPED_PULL, with_files, True),
         (halted, others, False),
         (halted - 1, {**others, "auth": account(ANOTHER_READER)}, True),
-        (halted - 1, {**others, "api_failure": offline}, False),
+        (
+            halted - 1,
+            {**others, "api": {**others["api"], files_page(halted - 1, 1): offline}},
+            False,
+        ),
     ]
     request = directory / "files-request.json"
     refresh = "/api/plugin/github/pull-files-refresh"
@@ -2201,30 +3934,32 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
             with _patched(
                 pull_files_refresh, "uuid4", lambda generation=generation: UUID(int=generation)
             ):
-                _run_cli([CANONICAL, "--api", refresh, "--data", str(request)])
+                _run_cli(["api", refresh, "-C", CANONICAL, "--data", str(request)])
         except SystemExit as exc:
             if (exc.code in (0, None)) != succeeds:
                 raise
+        if number == halted:
+            # The halted run simulates a 403 rate limit far in the future; clear the
+            # repository-wide persisted rate-hold before seeding the next independent entry.
+            (
+                directory
+                / "home"
+                / source_pulls_directory(_source_slug())
+                / gh_budget.RATE_HOLD_FILENAME
+            ).unlink(missing_ok=True)
     os.environ.update(install_fake_gh(directory, answers))
     request.unlink()
     home, slug = directory / "home", _source_slug()
-    write_private_file_atomic(
-        home, source_pull_files(slug, 12), json.dumps({"schema_version": 0}).encode()
-    )
-    write_private_file_atomic(home, source_pull_files(slug, 13), b"{not json")
+    put_raw_blob(home, slug, "pull_files", "12", json.dumps({"schema_version": 0}).encode())
+    put_raw_blob(home, slug, "pull_files", "13", b"{not json")
 
 
 def write_damaged_records(home: Path) -> None:
     """Records the route cannot use: 12 from another schema, 13 not JSON at all."""
 
-    from metabrowser.cache.paths import source_pull_record
-    from metabrowser.home import write_private_file_atomic
-
     slug = _source_slug()
-    write_private_file_atomic(
-        home, source_pull_record(slug, 12), json.dumps({"schema_version": 0}).encode()
-    )
-    write_private_file_atomic(home, source_pull_record(slug, 13), b"{not json")
+    put_raw_blob(home, slug, "pull_record", "12", json.dumps({"schema_version": 0}).encode())
+    put_raw_blob(home, slug, "pull_record", "13", b"{not json")
 
 
 def serve_stand_in(
@@ -2243,7 +3978,7 @@ def serve_stand_in(
 
     from metabrowser.cache import acquire
     from metabrowser.cache.urls import GitSource
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
     from metabrowser.git.process import detect_git_version
 
     answers = json.loads((directory / "fake-gh-scenario.json").read_text(encoding="utf-8"))
@@ -2264,7 +3999,8 @@ def serve_stand_in(
         _patched(acquire, "require_acquisition_git", lambda: version),
     ):
         _run_cli(
-            [served, "--no-open", "--port", str(port)] + (["--exit-on-eof"] if exit_on_eof else [])
+            ["serve", served, "--no-open", "--port", str(port)]
+            + (["--exit-on-eof"] if exit_on_eof else [])
         )
 
 
@@ -2292,7 +4028,7 @@ def build_checkout_home(directory: Path) -> None:
 
     from metabrowser.builtin_plugins.github import pull_list, pulls
     from metabrowser.cache import acquire
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
 
     origin = build_origin(directory)
     for name, (remote, more) in CHECKOUTS.items():
@@ -2323,7 +4059,7 @@ def build_checkout_home(directory: Path) -> None:
         for route, body in asked:
             request.write_text(json.dumps(body) + "\n", encoding="utf-8")
             try:
-                _run_cli([str(directory / "checkout"), "--api", route, "--data", str(request)])
+                _run_cli(["api", route, "-C", str(directory / "checkout"), "--data", str(request)])
             except SystemExit as exc:
                 if exc.code not in (0, None):
                     raise
@@ -2337,7 +4073,7 @@ def run_files_refresh(args: list[str]) -> None:
     from uuid import UUID
 
     from metabrowser.builtin_plugins.github import pull_files_refresh
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
 
     with _patched(pull_files_refresh, "uuid4", lambda: UUID(int=15)):
         _run_cli(args)
@@ -2346,6 +4082,24 @@ def run_files_refresh(args: list[str]) -> None:
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--files-refresh":
         run_files_refresh(sys.argv[2:])
+    elif len(sys.argv) == 3 and sys.argv[2] == "--repo-metadata-fake-gh":
+        install_fake_gh(
+            Path(sys.argv[1]).resolve(),
+            {"auth": account(), "api": repo_metadata_entries(), "api_failure": None},
+        )
+    elif len(sys.argv) == 3 and sys.argv[2] == "--repo-metadata-rate-limited-gh":
+        install_fake_gh(
+            Path(sys.argv[1]).resolve() / "limited",
+            {"auth": account(), "api": repo_metadata_rate_limited_entries(), "api_failure": None},
+        )
+    elif len(sys.argv) == 3 and sys.argv[2] == "--contributors-fake-gh":
+        _install_contributors_golden_fixture(Path(sys.argv[1]).resolve())
+    elif len(sys.argv) == 3 and sys.argv[2] == "--activity-fake-gh":
+        _install_activity_golden_fixture(Path(sys.argv[1]).resolve())
+    elif len(sys.argv) == 3 and sys.argv[2] == "--releases-fake-gh":
+        _install_releases_golden_fixture(Path(sys.argv[1]).resolve())
+    elif len(sys.argv) == 3 and sys.argv[2] == "--issues-fake-gh":
+        _install_issues_golden_fixture(Path(sys.argv[1]).resolve())
     elif len(sys.argv) == 3 and sys.argv[2] == "--checkout":
         build_checkout_home(Path(sys.argv[1]).resolve())
     elif (

@@ -78,6 +78,7 @@ export function mountFileOverviewPanel(
   const controls = document.createElement("div");
   const totalsContainer = document.createElement("div");
   const breakdownContainer = document.createElement("div");
+  breakdownContainer.className = "file-overview-breakdown";
   const treemapContainer = document.createElement("div");
   container.append(controls, totalsContainer, breakdownContainer, treemapContainer);
   // This row is both halves of the rollup controls, which is the whole point
@@ -165,7 +166,7 @@ export function mountFileOverviewPanel(
  */
 export function createFileOverviewPanel(mb, palette, projectionPool, rollupControls) {
   return Object.freeze({
-    label: "File Overview",
+    label: "Files Summary",
     placement: /** @type {const} */ ("summary"),
     presentation: /** @type {const} */ ("surface"),
     required: false,

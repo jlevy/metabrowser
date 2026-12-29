@@ -73,7 +73,7 @@ import sys
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, cast
 
@@ -96,10 +96,12 @@ from metabrowser.mirror_refresh import (
     PROBED_REF_PREFIX,
     CheckoutOwnRef,
     FreshnessFields,
+    InvalidSelectionError,
     MirrorRef,
     MirrorSession,
     RefKind,
     SelectionError,
+    SelectionNotFoundError,
     SelectionRefMovedError,
     follow_served_ref,
     follows_moves,
@@ -107,12 +109,15 @@ from metabrowser.mirror_refresh import (
 from metabrowser.paths_safe import register_root_callback, tilde_path
 from metabrowser.repository_context import is_checkout_root
 from metabrowser.source import (
+    AttachedFilesystemSubject,
     SourceSession,
     SubjectNotOpenError,
     UnsupportedSourceCapabilityError,
     as_git_revision_subject,
     fail_subject_open,
+    get_served_source_session,
     get_source_session,
+    is_read_subject,
     replace_owned_subject,
     restore_filesystem_subject,
 )
@@ -122,6 +127,7 @@ if TYPE_CHECKING:
     from metabrowser.git.tree_source import GitRevisionSubject
     from metabrowser.git.wire import GitHead
     from metabrowser.source import RepositorySubject
+    from metabrowser.view_routes import TreeSource
 
 log = logging.getLogger(__name__)
 
@@ -403,7 +409,7 @@ class CheckoutRevisions:
 
         if subject is None:
             return False
-        if subject is self._served:
+        if subject is self._served or is_read_subject(subject):
             return True
         origin = self.origin
         if origin is None:
@@ -558,6 +564,92 @@ class CheckoutRevisions:
             )
             listed = _with_origin(listed, theirs, kind)
         return head["ref"], listed
+
+    @asynccontextmanager
+    async def open_tree_source(
+        self, source: TreeSource, *, revision: str | None = None
+    ) -> AsyncGenerator[RepositorySubject]:
+        """Read one explicit source without attaching it to the process session.
+
+        Each open resolves a named ref afresh. A revision keeps its object ID until the
+        reader exits. A pull uses the attached origin store or a locally fetched head.
+        """
+
+        from metabrowser.view_routes import is_valid_tree_source
+
+        if not is_valid_tree_source(source):
+            raise InvalidSelectionError("invalid tree source")
+        if source.kind == "worktree":
+            yield AttachedFilesystemSubject(self.root)
+            return
+
+        subject = await self._open_tree_revision(source, revision=revision)
+        try:
+            yield subject
+        finally:
+            # This request owns its tree readers. File-age work belongs to every view
+            # of the commit, including the served pin, and may still be in use.
+            await subject.tree_source.aclose()
+
+    async def _open_tree_revision(
+        self, source: TreeSource, *, revision: str | None
+    ) -> GitRevisionSubject:
+        from metabrowser.cache.pull_refs import pull_head_ref
+        from metabrowser.cache.resolve import CHECKOUT_REFS, resolve_exact_commit, resolve_pin
+
+        namespaces = CHECKOUT_REFS
+        oid = ref = None
+        if source.kind == "rev":
+            oid = source.selector
+        elif source.kind == "pull":
+            ref = pull_head_ref(int(source.selector))
+            namespaces = replace(CHECKOUT_REFS, pull_heads=True)
+        elif source.kind == "branch":
+            ref = CHECKOUT_REFS.branch + source.selector
+        elif source.kind == "remote":
+            assert CHECKOUT_REFS.remote is not None
+            ref = CHECKOUT_REFS.remote + source.selector
+        else:
+            assert source.kind == "tag"
+            ref = CHECKOUT_REFS.tag + source.selector
+
+        from_origin = source.kind == "pull" or (
+            ref is not None and ref.startswith(PROBED_REF_PREFIX)
+        )
+        if (from_origin or source.kind == "tag") and self.origin is None:
+            await self._open_origin()
+        origin = self.origin
+        if origin is not None and source.kind == "tag":
+            # A checkout's chooser merges both tag lists, with origin tags
+            # taking precedence when both repositories have the name.
+            from_origin, _ = await self._of_origin(origin, ref=ref, oid=revision, under=ref)
+        if origin is not None and from_origin:
+            try:
+                if revision is not None:
+                    return await origin.mirror.open_exact_revision(revision, ref=ref)
+                return await origin.mirror.open_selection(ref=ref, oid=None)
+            except SelectionNotFoundError:
+                if source.kind != "pull":
+                    raise
+
+        target, _head = await self._repository()
+        oid = revision or oid
+        if oid is None:
+            resolved = await resolve_pin(target, ref=ref, namespaces=namespaces)
+            return await _open_revision(target, resolved.commit_oid, resolved.ref)
+
+        try:
+            commit = await resolve_exact_commit(target, oid, where=namespaces.where)
+        except SelectionNotFoundError:
+            if source.kind not in ("rev", "tag"):
+                raise
+            if origin is None:
+                await self._open_origin()
+                origin = self.origin
+            if origin is None:
+                raise
+            return await origin.mirror.open_exact_revision(oid, ref=ref)
+        return await _open_revision(target, commit, ref)
 
     async def switch_pin(
         self, *, ref: str | None, oid: str | None, under: str | None = None
@@ -810,7 +902,7 @@ class CheckoutRevisions:
         """The revision of this checkout the session serves now, or ``None`` on the folder."""
 
         try:
-            subject = as_git_revision_subject(get_source_session().subject)
+            subject = as_git_revision_subject(get_served_source_session().subject)
         except SubjectNotOpenError:
             return None
         return subject if self.serves(subject) else None
@@ -993,7 +1085,7 @@ def checkout_revisions() -> CheckoutRevisions | None:
     global _held
     held = _held
     try:
-        subject = get_source_session().subject
+        subject = get_served_source_session().subject
     except SubjectNotOpenError:
         return None
     if as_git_revision_subject(subject) is not None:

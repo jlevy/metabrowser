@@ -154,8 +154,8 @@ def test_gitignore_fixture_git_calls_scrub_a_hook_exported_git_dir(
 
 _GIT_GLOBAL_OPTION = r"(?:\s+-[Cc]\s+\S+|\s+--(?:git-dir|work-tree|namespace)[=\s]\S+|\s+--[\w-]+)"
 _GIT_WRITE = re.compile(
-    rf"\bgit{_GIT_GLOBAL_OPTION}*\s+"
-    r"(?:init|add|commit|tag|mv|checkout|switch|branch|merge|rebase|reset|worktree|config|update-ref)\b"
+    rf"(?<![./\w-])git{_GIT_GLOBAL_OPTION}*\s+"
+    r"(?:init|add|commit|tag|mv|checkout|switch|branch|merge|rebase|reset|worktree|config|update-ref)(?![-\w])"
 )
 _UNSET = re.compile(r"\bunset((?:\s+GIT_[A-Z_]+)+)")
 
@@ -171,6 +171,7 @@ _UNSET = re.compile(r"\bunset((?:\s+GIT_[A-Z_]+)+)")
         ("git --git-dir repo/.git --no-pager tag v1", True),
         ("git -C repo log --oneline", False),
         ("cat repo/.git/config", False),
+        ("metab api /api/source/refresh -C file:///origin.git --data commit-fetch.json", False),
     ],
 )
 def test_the_golden_check_sees_a_write_behind_any_global_option(command: str, writes: bool) -> None:

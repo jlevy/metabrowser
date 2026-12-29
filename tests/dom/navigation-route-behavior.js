@@ -119,10 +119,17 @@ observe("Checks has its own PR address", [
   pullRoute.parsePull("/pull/7/checks/"),
   pullRoute.pullHistoryAction("/pull/7/checks", null, false),
 ]);
+observe("Commits has its own PR address", [
+  pullRoute.pullHref(7, "commits"),
+  pullRoute.parsePull("/pull/7/commits/"),
+  pullRoute.pullHref(7, "commits", "abcdef0"),
+  pullRoute.parsePull("/pull/7/commits/abcdef0"),
+  pullRoute.pullHistoryAction("/pull/7/commits", null, false),
+]);
 for (const pathname of [
   "/pull/0",
   "/pull/07",
-  "/pull/7/commits",
+  "/pull/7/unknown",
   "/pull/7/commits/x",
   "/pull/7/checks/src/app.py",
   "/pull/7/%63hecks",
@@ -139,7 +146,7 @@ for (const pathname of [
 }
 for (const [number, tab] of [
   [0, ""],
-  [7, "commits"],
+  [7, "unknown"],
 ]) {
   observe(
     `reject invalid pull-request href ${number}/${tab}`,
@@ -521,6 +528,28 @@ function makePullShell(pathname) {
   }
 
   {
+    // Navigating between `/pull/<n>/commits/<sha>` and `/pull/<n>/commits` always
+    // routes through `showCommit`, passing `""` so single-commit detail clears cleanly.
+    const commitCalls = [];
+    const shell = makePullShell("/pull/7/commits/abcdef0");
+    const mounted = shell.host.show({ number: 7, tab: "commits", file: "abcdef0" });
+    shell.mounts[0].resolve({
+      ...shell.page(7),
+      land: (route) => commitCalls.push(["land", route.tab, route.file || ""]),
+      showCommit: (sha) => commitCalls.push(["showCommit", sha]),
+    });
+    await mounted;
+    await shell.host.open({ number: 7, tab: "commits", file: "1234567" });
+    await shell.host.open({ number: 7, tab: "commits" });
+    invariant("commits tab routes both single commit and list through showCommit", commitCalls, [
+      ["land", "commits", "abcdef0"],
+      ["showCommit", "1234567"],
+      ["showCommit", ""],
+    ]);
+    shell.host.dispose();
+  }
+
+  {
     // The list's address holds the pane as a page does, and a row's open from it, or from a
     // page, tells what it leaves to write its place into its own history entry first.
     const shell = makePullShell("/pulls");
@@ -736,6 +765,72 @@ function makePullShell(pathname) {
     observe("a hash alone selects no file", controller.current());
     observe("a hash-only landing applies no target", applied);
     controller.dispose();
+  }
+
+  {
+    const href = "/tree/branch/team%2Freader/";
+    const oid = "ab".repeat(20);
+    sandbox.METABROWSER_SOURCE_KIND = "git_revision";
+    sandbox.METABROWSER_TREE_SOURCE = { href, oid };
+    sandbox.location = { href: `http://localhost:8457${href}` };
+    sandbox.URL = URL;
+    sandbox.Request = Request;
+    const transport = path.join(repoRoot, "src/metabrowser/static/source-qualified.js");
+    vm.runInContext(fs.readFileSync(transport, "utf8"), sandbox, { filename: transport });
+    const scoped = sandbox.MetabrowserSourceRoutes;
+    const weird = `${href}docs/book%C3%A9%FF.txt#L9`;
+    const target = route.parse(weird.split("#", 1)[0], "", "#L9");
+    observe("qualified address selects raw Git path bytes", target);
+    invariant(
+      "qualified address round-trip keeps selector and raw bytes",
+      route.href(target),
+      weird,
+    );
+    const containerPath = `${gitPath.wire("changes.patch")}/src/app.py`;
+    const entry = route.href({ path: containerPath, query: "plain=1", fragment: "L15" });
+    const parsedEntry = new URL(entry, sandbox.location.href);
+    observe("qualified container address distinguishes the virtual path", entry);
+    invariant(
+      "qualified container round-trip",
+      route.parse(parsedEntry.pathname, parsedEntry.search, parsedEntry.hash),
+      { path: containerPath, query: "plain=1", fragment: "L15" },
+    );
+    observe(
+      "qualified parsing rejects a foreign scope",
+      route.parse("/tree/branch/main/README.md"),
+    );
+    observe("qualified parsing rejects an escaped separator", route.parse(`${href}a%2Fb`));
+    observe("qualified parsing rejects encoded traversal", route.parse(`${href}%2E%2E/file`));
+    observe("source-qualified PR link", route.navigation.treeHref("pull", "17", "docs/a b", "L9"));
+    observe(
+      "source-qualified checkout remote link",
+      scoped.refHref("refs/remotes/origin/trunk", true, "docs/a"),
+    );
+    observe(
+      "source-qualified mirror branch link",
+      scoped.refHref("refs/remotes/origin/trunk", false, "docs/a"),
+    );
+    observe("source-qualified raw preserves fragment", route.navigation.rawHref("/raw?path=a#L2"));
+    observe(
+      "source-qualified live log preserves its path and cursor",
+      scoped.rawHref("/api/stream?path=live.log&cursor=42"),
+    );
+
+    const requests = [];
+    const send = scoped.scopedFetch(async (request, options) => {
+      requests.push([
+        request instanceof Request ? request.url : String(request),
+        options?.method ?? (request instanceof Request ? request.method : "GET"),
+      ]);
+    });
+    await send("/api/file?path=README.md");
+    await send("/api/file?tree_view=%2Ftree%2Fbranch%2Fother%2FREADME.md", { method: "HEAD" });
+    await send("/api/source/status");
+    await send("/api/plugin/github/pull?number=17");
+    await send("/api/source/pin", { method: "POST" });
+    await send(new Request("http://localhost:8457/api/kpress/render", { method: "POST" }));
+    await send("https://example.test/api/file?path=README.md");
+    observe("qualified document request ownership", requests);
   }
 
   if (failures.length) {

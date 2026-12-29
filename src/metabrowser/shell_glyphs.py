@@ -27,3 +27,12 @@ REFRESH_SVG: Final = (
     f'{LUCIDE_SVG_OPEN}<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>'
     '<path d="M21 3v5h-5"/></svg>'
 )
+
+# The navigation's Cloud Status mark (server.py, `nav_network`): sculpted 3-puff cumulus
+# silhouette derived from Lucide `cloud`.
+CLOUD_SVG: Final = (
+    f"{LUCIDE_SVG_OPEN}"
+    '<path class="nav-network-cloud-body"'
+    ' d="M5.6 18.5A3.6 3.6 0 1 1 6.43 11.4A4.8 4.8 0 1 1 15.75 11.49A3.9 3.9 0 1 1 18.1 18.5Z"/>'
+    '<path class="nav-network-cloud-slash" d="m3 3 18 18"/></svg>'
+)

@@ -132,6 +132,7 @@ class FutureLayoutFormatError(Exception):
         )
         self.found: str = found
         self.supported: str = supported
+        self.storage: Literal["cache", "configuration"] = storage
 
 
 class LayoutError(Exception):
@@ -350,7 +351,7 @@ def serialize_config(config: ApplicationConfig) -> bytes:
 
 
 def serialize_config_setting(
-    home: Path, config: ApplicationConfig, name: str, value: int | None
+    home: Path, config: ApplicationConfig, name: str, value: int | str | bool | None
 ) -> bytes:
     """Serialize one intentional setting edit, retaining the user's other YAML and comments.
 
@@ -477,8 +478,13 @@ def preflight_layout(home: Path, *, history: Sequence[str] = FORMAT_HISTORY) -> 
     read_config(configuration_directory(), shared="keep")
     if layout is None:
         retain_cache_for_read(home, layout=layout)
-        _refuse_unrecognized_entries(home)
-    elif layout.format not in history:
+        if _has_durable_entries(home):
+            # A concurrent opener may have written layout.yml and published a source
+            # between read_layout() above and scanning durable entries here.
+            layout = read_layout(home, history=history, shared="keep")
+            if layout is None:
+                _refuse_unrecognized_entries(home)
+    if layout is not None and layout.format not in history:
         raise LayoutError(
             f"layout.yml names format {layout.format}, which no Metabrowser release wrote",
             home / LAYOUT_RECORD,

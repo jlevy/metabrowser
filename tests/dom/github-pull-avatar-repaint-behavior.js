@@ -120,7 +120,6 @@ const PARTS = {
   title: "github-pull-title",
   "state icon": "github-pull-state-icon",
   badge: "github-pull-state",
-  "badge sizers": "github-pull-badge-sizer",
   identity: "github-pull-identity",
   action: "github-pull-action",
   branches: "merge-refs",
@@ -220,7 +219,7 @@ async function run() {
       if (node.classes?.has("github-pull-header")) {
         return "header";
       }
-      if (node.classes?.has("github-pull-body")) {
+      if (node.classes?.has("github-pull-body") || node.classes?.has("github-rail-slot")) {
         return "conversation";
       }
     }

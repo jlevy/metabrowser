@@ -1,5 +1,5 @@
 ## A is acquired, then the owner's write permission is removed from the home.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -10,7 +10,7 @@ revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 cloning <ORIGIN-A> into <HOME>
 cloned <ORIGIN-A> in 0.0 s
 ## A is reused. A new source B is refused, and nothing in the home changes.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -19,13 +19,13 @@ store: <STORE-A>
 revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 using the clone of <ORIGIN-A> cached in <HOME>, fetched less than a minute ago
-# metab <ORIGIN-B> --no-serve
+# metab fetch <ORIGIN-B>
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: An entry in the Metabrowser storage directory cannot be verified as private to the current user: permission was denied while creating it. Make sure the current user can write to the directory that holds it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own.
 ## With owner write restored, B is acquired.
-# metab <ORIGIN-B> --no-serve
+# metab fetch <ORIGIN-B>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-B>

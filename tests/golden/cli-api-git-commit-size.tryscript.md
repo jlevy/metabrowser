@@ -62,7 +62,7 @@ c16a4b38b7896429af7726c6ac42c069728e570e root
 ## Test: a one-line edit of a large file pushes a delta, not the file
 
 ```console
-$ metab gitroot --api /api/git/commit-size/$(git -C gitroot rev-parse topic~1)
+$ metab api /api/git/commit-size/$(git -C gitroot rev-parse topic~1) -C gitroot
 api: /api/git/commit-size/02d65e27706aa66549bb364b4996284d62752ee5
 status: 200
 {
@@ -83,7 +83,7 @@ status: 200
 ## Test: a root commit is measured against nothing
 
 ```console
-$ metab gitroot --api /api/git/commit-size/$(git -C gitroot rev-parse main~1~1)
+$ metab api /api/git/commit-size/$(git -C gitroot rev-parse main~1~1) -C gitroot
 api: /api/git/commit-size/[..]
 status: 200
 {
@@ -106,7 +106,7 @@ status: 200
 Measured against its first parent, as the commit’s own view shows it.
 
 ```console
-$ metab gitroot --api /api/git/commit-size/$(git -C gitroot rev-parse main)
+$ metab api /api/git/commit-size/$(git -C gitroot rev-parse main) -C gitroot
 api: /api/git/commit-size/22b5b3cf41936cb318a96262722330de511b03cc
 status: 200
 {
@@ -127,7 +127,7 @@ status: 200
 ## Test: a commit the repository does not have, and a revision that is not an ID
 
 ```console
-$ metab gitroot --api /api/git/commit-size/0000000000000000000000000000000000000000
+$ metab api /api/git/commit-size/0000000000000000000000000000000000000000 -C gitroot
 api: /api/git/commit-size/0000000000000000000000000000000000000000
 status: 404
 {
@@ -139,7 +139,7 @@ Error: /api/git/commit-size/0000000000000000000000000000000000000000 returned HT
 ```
 
 ```console
-$ metab gitroot --api /api/git/commit-size/main
+$ metab api /api/git/commit-size/main -C gitroot
 api: /api/git/commit-size/main
 status: 400
 {

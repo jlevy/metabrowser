@@ -26,10 +26,17 @@ from time import monotonic_ns
 from typing import Any, Final, Literal
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_catalog, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, as_a_write
 from metabrowser.builtin_plugins.github.checkout import claim_source
-from metabrowser.builtin_plugins.github.gh import GhCursorError, GhError, GhServerError, gh_graphql
+from metabrowser.builtin_plugins.github.gh import (
+    GhCursorError,
+    GhError,
+    GhServerError,
+    gh_graphql,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
     PullDataError,
@@ -39,6 +46,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     login_of,
     newer_cache,
     readable_items,
+    refresh_outcome_for_error,
     unknown_cache,
     utc_stamp,
 )
@@ -50,6 +58,7 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     CatalogUnusableError,
     NewerCatalogError,
     UnknownCatalogError,
+    bear_store,
     catalog_refusal,
     failure_line,
     publish_page,
@@ -58,19 +67,26 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     write_catalog_refresh_timing,
 )
 from metabrowser.builtin_plugins.github.pull_list import (
-    MAX_ROW_LABEL_BYTES,
     MAX_ROW_REF_BYTES,
     MAX_ROW_TITLE_BYTES,
     ListedRepository,
     PullListRow,
+    is_bot_user,
+    non_negative_count,
+    normalize_author_association,
+    normalize_review_decision,
+    parse_catalog_assignees,
+    parse_catalog_labels,
+    parse_catalog_milestone,
     rate_limit_holds,
     read_list_refresh,
     write_list_refresh,
 )
-from metabrowser.builtin_plugins.github.pull_record import MAX_LABELS, PullRefreshStamp, cut_escaped
+from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, cut_escaped
 from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
+from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
@@ -78,12 +94,11 @@ log = logging.getLogger(__name__)
 _MAX_RATE_HOLD_S = 15 * 60
 _COMMIT_ID: Final = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
-# Two public repositories, two 100-row pages each (2026-11-03): 46–49 KB instead
-# of REST's 1.9–2.2 MB, with every existing row field. GitHub reported cost=1/query.
-# A page remains 100 rows and at most 100 bounded label names on each row.
-# ``headRefOid`` lets a cached record or file list be checked against its row; on
-# cli/cli's 100 newest rows it took a page from 58,811 to 64,410 bytes (9.5%), at the
-# same cost of 1 (2026-11-11).
+# Measured 2026-12-24 on jlevy/metabrowser (100 rows, 85.3 KB, well under
+# GH_API_MAX_BYTES): adding author.__typename, authorAssociation, reviewDecision,
+# labels { name color description }, milestone, and totalCommentsCount stays cost=1;
+# adding assignees(first:10) and reactions { totalCount } brings a 100-row page to
+# cost=2 (0.02 pts/row, identical to 50-row 1-pt pages while halving round trips).
 _QUERY = """query Catalog($owner:String!,$name:String!,$cursor:String) {
   viewer { login }
   rateLimit { cost }
@@ -98,8 +113,13 @@ _QUERY = """query Catalog($owner:String!,$name:String!,$cursor:String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title state isDraft mergedAt createdAt updatedAt closedAt
-        author { login avatar_url:avatarUrl(size:40) } baseRefName headRefName headRefOid headRepository { nameWithOwner }
-        labels(first:100) { nodes { name } pageInfo { hasNextPage } }
+        authorAssociation reviewDecision totalCommentsCount
+        author { __typename login avatar_url:avatarUrl(size:40) }
+        baseRefName headRefName headRefOid headRepository { nameWithOwner }
+        labels(first:100) { nodes { name color description } pageInfo { hasNextPage } }
+        assignees(first:10) { nodes { __typename login avatar_url:avatarUrl(size:40) } }
+        milestone { number title state dueOn }
+        reactions { totalCount }
       }
     }
   }
@@ -136,36 +156,39 @@ def _row(value: object) -> tuple[PullListRow, bool]:
     sha = head.get("sha")
     # A head GitHub did not name as a commit ID is unknown, not a reason to drop the row.
     head_oid = sha if isinstance(sha, str) and _COMMIT_ID.fullmatch(sha) else None
-    labels = item.get("labels")
-    listed: list[object] = labels if isinstance(labels, list) else []  # pyright: ignore[reportUnknownVariableType]
-    names = [as_dict(label).get("name") for label in listed[:MAX_LABELS]]
-    cut_names = [cut_escaped(name, MAX_ROW_LABEL_BYTES) for name in names if isinstance(name, str)]
+    labels, labels_cut = parse_catalog_labels(item.get("labels"))
+    user = item.get("user")
+    comments_raw = item.get("comments_count")
+    if comments_raw is None:
+        comments_raw = item.get("comments")
+    reactions_raw = item.get("reactions_count")
+    if reactions_raw is None:
+        reactions_raw = item.get("reactions")
     row = PullListRow(
         number=item["number"],
         title=title,
         state=item["state"],
         draft=item.get("draft") is True,
         merged_at=item.get("merged_at"),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_is_bot=is_bot_user(user),
+        author_association=normalize_author_association(item.get("author_association")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
         closed_at=item.get("closed_at"),
         base_ref=base_ref,
         head_ref=head_ref,
         head_repository=head_repository,
-        labels=tuple(name for name, _cut in cut_names),
+        labels=labels,
         head_oid=head_oid,
+        comments_count=non_negative_count(comments_raw),
+        reactions_count=non_negative_count(reactions_raw),
+        assignees=parse_catalog_assignees(item.get("assignees")),
+        milestone=parse_catalog_milestone(item.get("milestone")),
+        review_decision=normalize_review_decision(item.get("review_decision")),
     )
-    cut = (
-        title_cut
-        or base_cut
-        or head_cut
-        or repository_cut
-        or len(listed) > MAX_LABELS
-        or len(cut_names) < len(names)
-        or any(name_cut for _name, name_cut in cut_names)
-    )
+    cut = title_cut or base_cut or head_cut or repository_cut or labels_cut
     return row, cut
 
 
@@ -212,6 +235,12 @@ def _graph_row(value: object) -> dict[str, Any]:
         "updated_at": raw["updatedAt"],
         "closed_at": raw["closedAt"],
         "user": raw.get("author"),
+        "author_association": raw.get("authorAssociation"),
+        "review_decision": raw.get("reviewDecision"),
+        "comments_count": raw.get("totalCommentsCount"),
+        "reactions_count": raw.get("reactions"),
+        "assignees": raw.get("assignees"),
+        "milestone": raw.get("milestone"),
         "base": {"ref": raw["baseRefName"]},
         "head": {
             "ref": raw["headRefName"],
@@ -257,7 +286,7 @@ async def _read_page(
             if exc.state == "not_found_or_private"
             else str(exc)
         )
-        raise PullDataError(exc.state, message, reset_at=exc.reset_at) from exc
+        raise PullDataError(refresh_outcome_for_error(exc), message, reset_at=exc.reset_at) from exc
     try:
         if as_dict(data["viewer"])["login"] != login:
             raise PullDataError("account_changed", "the active gh account changed during the read")
@@ -349,6 +378,8 @@ def backfill_admitted() -> bool:
     hours.
     """
 
+    if gh_budget.connectivity_would_defer(retry=False):
+        return False
     return gh_budget.admission(("graphql",), now=pull_list.utc_now(), speculative=True).admitted
 
 
@@ -366,14 +397,7 @@ def _next_scan(
         return "updated", False
     if prefix_wanted(state, name, target):
         return name, False
-    return ("all", True) if not state.done["all"] else (None, False)
-
-
-def _confirm_missing_checkpoint(repository: ListedRepository) -> CatalogState | None:
-    # A status writer can briefly make a best-effort read look cold. Wait for
-    # its alias lock before spending a GitHub request to start the catalog.
-    with source_alias_lock(repository.home, repository.slug):
-        return read_catalog(repository.home, repository.slug)
+    return ("all", True) if state.backfill_due else (None, False)
 
 
 _LIST: Final = "the pull-request list"
@@ -385,14 +409,20 @@ async def _publish(
     proposed: CatalogState,
     rows: tuple[PullListRow, ...],
 ) -> bool:
-    return await _write_catalog(
+    return await _at_catalog(
         repository, partial(publish_page, repository, previous, proposed, rows)
     )
 
 
-async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]) -> T:
+async def _at_catalog[T](repository: ListedRepository, step: Callable[[], T]) -> T:
+    """Run *step* at the catalog, a write or what the job goes on from, or say why it failed.
+
+    What it reads waits for a catalog in use as long as its writes do
+    (:func:`~.catalog_wait.as_a_write`). Read as one never fetched, a catalog that was
+    only in use would have GitHub asked for pages no publication then takes.
+    """
     try:
-        return await run_lock_section(write)
+        return await as_a_write(step)
     except NewerCatalogError as exc:
         raise newer_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
@@ -401,7 +431,13 @@ async def _write_catalog[T](repository: ListedRepository, write: Callable[[], T]
         raise unknown_cache(
             _LIST, str(exc), source=repository.source, checkout=repository.checkout
         ) from exc
-    except (PrivateStorageError, OSError, sqlite3.Error, CatalogUnusableError) as exc:
+    except (
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        CatalogUnusableError,
+        CatalogBusyError,
+    ) as exc:
         # The job's own catch records only the message, so the cause is logged here.
         log.warning(
             "the pull-request catalog of %s could not be written: %s",
@@ -420,7 +456,9 @@ async def _stop_at_kept_catalog(repository: ListedRepository) -> None:
     a writer leaves as it is.
     """
 
-    refusal = await asyncio.to_thread(catalog_refusal, repository.home, repository.slug)
+    refusal = await _at_catalog(
+        repository, partial(catalog_refusal, repository.home, repository.slug)
+    )
     if refusal is None:
         return
     kind, why = refusal
@@ -465,12 +503,36 @@ async def refresh_pull_list(
     reader: str | None = None
     last_refresh: PullRefreshStamp | None = None
     source_claimed = False
+    stopped_at_persisted_hold = False
     try:
         repository = await claim_source(repository)
         source_claimed = True
+        # Before GitHub is asked: a store that cannot be born now could keep no page.
+        await _at_catalog(repository, partial(bear_store, repository))
         await _stop_at_kept_catalog(repository)
-        await _write_catalog(repository, partial(upgrade_catalog, repository))
-        login = await active_account()
+        await _at_catalog(repository, partial(upgrade_catalog, repository))
+        if is_manual_offline():
+            raise PullDataError("network_error", "offline mode is active")
+        persisted_hold = await asyncio.to_thread(
+            gh_budget.read_persisted_rate_hold,
+            repository.home,
+            repository.slug,
+            now=pull_list.utc_now(),
+        )
+        if persisted_hold is not None:
+            stopped_at_persisted_hold = True
+            raise PullDataError(
+                "rate_limited",
+                "GitHub's API rate limit is exhausted",
+                reset_at=persisted_hold.reset_at,
+            )
+        initial_retry = retry or (take_retry() if take_retry else False)
+        if initial_retry:
+            login = await active_account()
+            retry = True
+        else:
+            with reuse_verified_account(now=pull_list.utc_now()):
+                login = await active_account()
         reader = f"gh:{login}"
         restarted: set[tuple[str, bool]] = set()
         activity_restarted: set[PullListName] = set()
@@ -481,9 +543,9 @@ async def refresh_pull_list(
         asked_lane = gh_lanes.current_lane()
         delta_asked = False
         while True:
-            previous = await asyncio.to_thread(read_catalog, repository.home, repository.slug)
-            if previous is None:
-                previous = await run_lock_section(partial(_confirm_missing_checkpoint, repository))
+            previous = await _at_catalog(
+                repository, partial(read_catalog, repository.home, repository.slug)
+            )
             state = (
                 previous
                 if previous is not None
@@ -491,19 +553,6 @@ async def refresh_pull_list(
                 and previous.source == repository.source
                 else None
             )
-            if state is not None and state.projection_version < CATALOG_PROJECTION:
-                # Enrich already cached rows once without discarding their offline view.
-                # Only the full backfill restarts. Filtered activity progress and the
-                # mutable-data watermark remain useful. A losing writer rereads.
-                upgraded = state.model_copy(
-                    update={
-                        "projection_version": CATALOG_PROJECTION,
-                        "backfill_cursor": None,
-                        "done": {**state.done, "all": False},
-                    }
-                )
-                await _publish(repository, previous, upgraded, ())
-                continue
             selected, wanted = demand() if demand else (name, target)
             force = take_retry() if take_retry else False
             asked = (retry or force) and state is not None
@@ -521,7 +570,7 @@ async def refresh_pull_list(
             cursor = None
             if state is not None:
                 if backfill:
-                    cursor = state.backfill_cursor
+                    cursor = state.backfill_from
                 elif scan == "updated":
                     cursor = state.delta_cursor
                 elif scan in activity_deferred:
@@ -530,15 +579,30 @@ async def refresh_pull_list(
                     cursor = state.cursors[scan]
             try:
                 async with slot if slot is not None else contextlib.nullcontext():
-                    last_refresh = await asyncio.to_thread(
-                        read_list_refresh, repository.home, repository.slug, "all"
+                    now_check = pull_list.utc_now()
+                    last_refresh = await _at_catalog(
+                        repository,
+                        partial(read_list_refresh, repository.home, repository.slug, "all"),
                     )
-                    if rate_limit_holds(last_refresh, now=pull_list.utc_now()):
+                    if rate_limit_holds(last_refresh, now=now_check):
                         assert last_refresh is not None
                         raise PullDataError(
                             "rate_limited",
                             "GitHub's API rate limit is exhausted",
                             reset_at=last_refresh.reset_at,
+                        )
+                    persisted_page_hold = await asyncio.to_thread(
+                        gh_budget.read_persisted_rate_hold,
+                        repository.home,
+                        repository.slug,
+                        now=now_check,
+                    )
+                    if persisted_page_hold is not None:
+                        stopped_at_persisted_hold = True
+                        raise PullDataError(
+                            "rate_limited",
+                            "GitHub's API rate limit is exhausted",
+                            reset_at=persisted_page_hold.reset_at,
                         )
                     if backfill and not backfill_admitted():
                         # Paused, not failed: the next ask resumes from the saved cursor.
@@ -577,7 +641,13 @@ async def refresh_pull_list(
                     )
                     retry = True
                 elif backfill:
-                    retry_state = state.model_copy(update={"backfill_cursor": None})
+                    # The backfill begins again. For a whole list that was being read
+                    # again, clearing the cursor alone would say that pass had ended, so
+                    # the checkpoint also claims no projection (``rows_projection``).
+                    retry_state = state.model_copy(
+                        update={"backfill_cursor": None}
+                        | ({"projection_version": 0} if state.done["all"] else {})
+                    )
                 else:
                     retry_state = state.model_copy(
                         update={
@@ -628,10 +698,19 @@ async def refresh_pull_list(
                 if reached:
                     changes.update(fetched_at=started_at, watermark=watermark or state.watermark)
             elif backfill:
-                changes.update(
-                    backfill_cursor=None if page.done else page.cursor,
-                    done=dict.fromkeys(PULL_LIST_NAMES, True) if page.done else state.done,
-                )
+                changes.update(backfill_cursor=None if page.done else page.cursor)
+                if page.done:
+                    changes.update(done=dict.fromkeys(PULL_LIST_NAMES, True))
+                if state.done["all"]:
+                    # A page of the pass that reads a whole list again, for rows an
+                    # earlier projection wrote. Its first page says the pass has begun,
+                    # in the same write as its rows, and its cursor stands until the
+                    # last: ``done`` stays, since no pull request is missing meanwhile
+                    # (:attr:`~.pull_catalog.CatalogState.rows_projection`). A backfill
+                    # that completes a list for the first time claims no more than that:
+                    # rows before the cursor it resumed after may be an earlier
+                    # projection's, and this pass then follows it.
+                    changes.update(projection_version=CATALOG_PROJECTION)
             elif cursor is not None and state.prefix_heads[scan] != page.prefix_head:
                 # The provider's activity window moved while the cursor was open.
                 # Keep its rows and restart coverage from the new head.
@@ -655,6 +734,11 @@ async def refresh_pull_list(
                     done=done,
                     prefix_heads={**state.prefix_heads, scan: page.prefix_head},
                 )
+                if done["all"]:
+                    # A reader's scan of every state reached the end, so the backfill has
+                    # no page left. Its cursor goes with it: on a whole list a cursor
+                    # says the list is being read again.
+                    changes.update(backfill_cursor=None)
             proposed = state.model_copy(update=changes)
             accepted = await _publish(repository, previous, proposed, page.rows)
             if accepted:
@@ -676,7 +760,7 @@ async def refresh_pull_list(
             await asyncio.sleep(0)
     except PullDataError as exc:
         now = pull_list.utc_now()
-        outcome = "github_unavailable" if isinstance(exc.__cause__, GhServerError) else exc.state
+        outcome = refresh_outcome_for_error(exc)
         message, reset_at = str(exc), exc.reset_at
         if exc.state == "rate_limited" and reset_at is None:
             message = "GitHub reached its API rate limit without reporting a reset time"
@@ -697,18 +781,29 @@ async def refresh_pull_list(
             span.set(status=exc.__cause__.status)
         if failed.reset_at is not None:
             span.set(reset_at=failed.reset_at)
-        await run_lock_section(
-            partial(
-                write_list_refresh,
+        if outcome == "rate_limited" and source_claimed and not stopped_at_persisted_hold:
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
                 repository.home,
                 repository.slug,
-                "all",
-                failed,
-                persist=source_claimed,
+                resource="graphql",
+                reset_at=failed.reset_at,
+                observed_at=failed.at,
+                unknown_reset=exc.reset_at is None,
             )
-        )
+        if not (is_manual_offline() and outcome == "network_error"):
+            await run_lock_section(
+                partial(
+                    write_list_refresh,
+                    repository.home,
+                    repository.slug,
+                    "all",
+                    failed,
+                    persist=source_claimed,
+                )
+            )
         if outcome != exc.state:
-            raise PullDataError(outcome, message) from exc
+            raise PullDataError(outcome, message, reset_at=reset_at) from exc
         raise
     finally:
         finish_counting(measurement)
@@ -729,6 +824,9 @@ async def refresh_pull_list(
 
     assert state is not None
     if state.epoch == published_epoch:
+        ended = not state.backfill_due
+        if ended and state.cached["all"] >= pull_catalog.POST_BACKFILL_VACUUM_MIN_ROWS:
+            await run_lock_section(partial(pull_catalog.vacuum_catalog_after_backfill, repository))
         timing = CatalogRefreshTiming(
             epoch=state.epoch, finished_at=finished_at, duration_ms=duration_ms, github=github
         )

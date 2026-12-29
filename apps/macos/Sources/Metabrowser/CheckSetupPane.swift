@@ -69,7 +69,7 @@ import SwiftUI
             guard !Task.isCancelled, generation == current else { return }
             answer = DoctorRun.answer(result)
             if case .unreadable(let reason, _) = answer {
-                AppLog.app.error("metab --doctor --json \(reason, privacy: .public)")
+                AppLog.app.error("metab doctor --json \(reason, privacy: .public)")
             }
             isRunning = false
             run = nil
@@ -106,7 +106,7 @@ struct CheckSetupView: View {
             } else {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Check Setup runs metab --doctor --json to inspect this app's runtime, tools, and configuration.")
+                        Text("Check Setup runs metab doctor --json to inspect this app's runtime, tools, and configuration.")
                             .fixedSize(horizontal: false, vertical: true)
                         invocation(command: command)
                         verdict
@@ -137,7 +137,7 @@ struct CheckSetupView: View {
                 }
                 if model.isRunning { ProgressView().controlSize(.small) }
                 Spacer()
-                Link("Setup Help", destination: ProjectLinks.setupHelp)
+                ExternalLink("Setup Help", destination: ProjectLinks.setupHelp, font: SettingsTypography.bodyNSFont)
             }
             if !model.hasRuntime {
                 Button("Open Setup", action: openSetup)
@@ -151,6 +151,7 @@ struct CheckSetupView: View {
             .font(SettingsTypography.small).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
+        .textSelection(.enabled)
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -196,7 +197,7 @@ struct CheckSetupView: View {
         if model.launchSpec != nil {
             if let command {
                 Text(command)
-                    .font(SettingsTypography.smallMonospaced).textSelection(.enabled)
+                    .font(SettingsTypography.smallMonospaced)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -215,7 +216,7 @@ struct CheckSetupView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button("Open Setup", action: openSetup)
         } else if model.isRunning {
-            Text("Running metab --doctor…").foregroundStyle(.secondary)
+            Text("Running metab doctor…").foregroundStyle(.secondary)
         } else {
             switch model.answer {
             case .none:
@@ -245,7 +246,7 @@ struct CheckSetupView: View {
     }
 
     static func attention(_ report: DoctorReport) -> String? {
-        let rows = report.rows.filter { $0.state != .ok }
+        let rows = report.attentionRows
         guard !rows.isEmpty else { return nil }
         return "Needs a look: " + rows.map { "\($0.title) (\($0.state.label))" }.joined(separator: ", ") + "."
     }
@@ -273,7 +274,7 @@ struct DoctorCheckRow: View {
                 }
                 .foregroundStyle(row.state.color)
             }
-            Text(row.summary).textSelection(.enabled)
+            Text(row.summary)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
                 if Self.isPath(detail) {
@@ -283,24 +284,25 @@ struct DoctorCheckRow: View {
                     }
                 } else {
                     Text("\(detail.name): \(detail.value)")
-                        .font(SettingsTypography.small).foregroundStyle(.secondary).textSelection(.enabled)
+                        .font(SettingsTypography.small).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let remedy = row.remedy {
-                Text(remedy.text).font(SettingsTypography.body).textSelection(.enabled)
+                Text(remedy.text).font(SettingsTypography.body)
                     .fixedSize(horizontal: false, vertical: true)
                 if let command = remedy.command {
                     HStack(alignment: .top) {
-                        Text(command).font(SettingsTypography.smallMonospaced).textSelection(.enabled)
+                        Text(command).font(SettingsTypography.smallMonospaced)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Copy Fix") { CheckSetupView.copy(command) }
                     }
                 }
-                if let url = remedy.url { Link("Open Help", destination: url).font(SettingsTypography.small) }
+                if let url = remedy.url { ExternalLink("Open Help", destination: url) }
             }
         }
+        .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
@@ -316,6 +318,7 @@ private extension DoctorReport.State {
     var color: Color {
         switch self {
         case .ok: .green
+        case .info: .secondary
         case .warning: .orange
         case .problem: .red
         case .other: .secondary
@@ -325,6 +328,7 @@ private extension DoctorReport.State {
     var image: Image {
         switch self {
         case .ok: Image(systemName: "checkmark.circle.fill")
+        case .info: Image(systemName: "info.circle")
         case .warning: Image(systemName: "exclamationmark.triangle.fill")
         case .problem: Image(systemName: "xmark.octagon.fill")
         case .other: Image(systemName: "questionmark.circle")

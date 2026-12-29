@@ -8,12 +8,18 @@ It claims only ``github.com`` (with or without ``www.``) and
 | URL | Selection |
 | --- | --- |
 | ``github.com/<o>/<r>`` (``.git``, trailing slash, ``www.``) | repository |
+| ``…/pulse`` | repository, Pulse tab |
+| ``…/activity`` | repository, Activity tab |
+| ``…/graphs/contributors`` | repository, Contributors tab |
+| ``…/pulls`` | repository, Pulls list |
+| ``…/issues`` | repository, Issues list |
+| ``…/issues/<n>[#issuecomment-<id>]`` | issue |
 | ``…/tree/<ref-and-path>`` | tree |
 | ``…/blob/<ref-and-path>[#L10][#L10-L20][#L10C5-L20C8]`` (``?plain=1`` kept) | blob |
 | ``…/commit/<oid>``, ``…/pull/<n>/commits/<oid>`` | commit |
 | ``…/commit/<oid>#diff-<hash>`` | commit, at one file |
-| ``…/pull/<n>[/commits]`` | pull request |
-| ``…/pull/<n>/files`` or ``/changes``, ``…/pull/<n>/checks`` | pull request, on that tab |
+| ``…/pull/<n>[#issuecomment-<id>][#pullrequestreview-<id>][#discussion_r<id>]`` | pull request |
+| ``…/pull/<n>/commits``, ``…/pull/<n>/files`` or ``/changes``, ``…/pull/<n>/checks`` | pull request, on that tab |
 | ``…/pull/<n>/files#diff-<hash>[R12][-R15]``, or ``/changes#…`` | pull request, at one file |
 | ``raw.githubusercontent.com/<o>/<r>/<ref-and-path>`` | blob |
 | ``git@github.com:<o>/<r>.git``, ``ssh://git@github.com/<o>/<r>.git`` (``www.``) | repository |
@@ -118,6 +124,11 @@ _LINE_ANCHOR = re.compile(
 _FILE_ANCHOR = re.compile(
     r"^diff-([0-9A-Fa-f]{64})((?:[LR][1-9][0-9]{0,8})(?:-[LR][1-9][0-9]{0,8})?)?$"
 )
+_ISSUE_COMMENT_ANCHOR = re.compile(r"^issuecomment-[1-9][0-9]{0,19}$")
+_PULL_COMMENT_ANCHOR = re.compile(
+    r"^(?:(?:issuecomment|pullrequestreview)-[1-9][0-9]{0,19}|discussion_r[1-9][0-9]{0,19})$"
+)
+_ISSUE_SUBPAGES: Final[frozenset[str]] = frozenset({"new", "assigned", "created_by", "mentioned"})
 _HEX: Final = frozenset(string.hexdigits)
 
 # Top-level github.com pages whose first path segment would otherwise read as an owner.
@@ -187,13 +198,11 @@ _NAMED_PAGES: Final[frozenset[str]] = frozenset(
         "find",
         "forks",
         "graphs",
-        "issues",
         "labels",
         "milestones",
         "network",
         "packages",
         "projects",
-        "pulls",
         "pulse",
         "raw",
         "releases",
@@ -215,18 +224,27 @@ def repository_url(owner: str, repository: str) -> str:
 
 
 def pulls_url(clone_url: str) -> str | None:
-    """The github.com list of *clone_url*'s pull requests, or ``None`` when it is not GitHub's.
-
-    No :class:`~metabrowser.cache.urls.RepositorySelection` names the list, so this is
-    not :meth:`GithubUrlReducer.web_url`: ``metab`` opens a repository, a file, a
-    commit, or one pull request, and :meth:`GithubUrlReducer.reduce` refuses a ``pulls``
-    page by name. A selection kind for it would make ``metab …/pulls`` open the list,
-    which is a feature of its own.
-    """
+    """The github.com list of *clone_url*'s pull requests, or ``None`` when it is not GitHub's."""
 
     if parse_repository_url(clone_url) is None:
         return None
     return f"{clone_url}/pulls"
+
+
+def issues_url(clone_url: str) -> str | None:
+    """The github.com list of *clone_url*'s issues, or ``None`` when it is not GitHub's."""
+
+    if parse_repository_url(clone_url) is None:
+        return None
+    return f"{clone_url}/issues"
+
+
+def issue_url(clone_url: str, number: int) -> str | None:
+    """The github.com page of *clone_url*'s issue *number*, or ``None`` when not GitHub's."""
+
+    if parse_repository_url(clone_url) is None or number < 1:
+        return None
+    return f"{clone_url}/issues/{number}"
 
 
 def stack_url(clone_url: str, number: int) -> str | None:
@@ -241,6 +259,30 @@ def stack_url(clone_url: str, number: int) -> str | None:
     if parse_repository_url(clone_url) is None:
         return None
     return f"{clone_url}/stack/{number}"
+
+
+def contributors_url(clone_url: str) -> str | None:
+    """The github.com contributors graph of *clone_url*, or ``None`` when it is not GitHub's."""
+
+    if parse_repository_url(clone_url) is None:
+        return None
+    return f"{clone_url}/graphs/contributors"
+
+
+def pulse_url(clone_url: str) -> str | None:
+    """The github.com pulse page of *clone_url*, or ``None`` when it is not GitHub's."""
+
+    if parse_repository_url(clone_url) is None:
+        return None
+    return f"{clone_url}/pulse"
+
+
+def activity_url(clone_url: str) -> str | None:
+    """The github.com activity page of *clone_url*, or ``None`` when it is not GitHub's."""
+
+    if parse_repository_url(clone_url) is None:
+        return None
+    return f"{clone_url}/activity"
 
 
 def file_anchor(path: bytes) -> FileAnchor:
@@ -432,11 +474,11 @@ def _owner_and_repository(parts: list[str], *, host: str = CANONICAL_HOST) -> tu
     owner, repository = parts[0], parts[1]
     if owner.lower() in RESERVED_OWNERS:
         raise _reserved(owner, host)
-    if not OWNER.match(owner):
+    if not OWNER.fullmatch(owner):
         raise _Refuse("invalid_owner", "the owner is not a GitHub account name")
     if repository.lower().endswith(".git"):
         repository = repository[:-4]
-    if repository in {"", ".", ".."} or not REPOSITORY.match(repository):
+    if repository in {"", ".", ".."} or not REPOSITORY.fullmatch(repository):
         raise _Refuse("invalid_repository", "the repository name is not a GitHub repository name")
     return owner, repository
 
@@ -507,11 +549,27 @@ def _repository_selection(
     if not rest:
         return RepositorySelection()
     page, args = rest[0], rest[1:]
+    if page == "pulse":
+        if args:
+            raise _unsupported(None, repo_url)
+        return RepositorySelection(kind="folder", view="pulse")
+    if page == "activity":
+        if args:
+            raise _unsupported(None, repo_url)
+        return RepositorySelection(kind="folder", view="activity")
+    if page == "graphs" and args == ["contributors"]:
+        return RepositorySelection(kind="folder", view="contributors")
+    if page == "pulls":
+        if args:
+            raise _unsupported(None, repo_url)
+        return RepositorySelection(kind="folder", view="pulls")
+    if page == "issues":
+        return _issues_selection(args, fragment, repo_url)
     if page == "tree":
         if not args:
             raise _Refuse("unsupported_github_url", f"a tree URL names a ref; open {repo_url}")
         return RepositorySelection(
-            kind="tree", ref_and_path=tuple(_decode_segment(part) for part in args)
+            kind="folder", ref_and_path=tuple(_decode_segment(part) for part in args)
         )
     if page == "blob":
         if len(args) < 2:
@@ -519,7 +577,7 @@ def _repository_selection(
                 "unsupported_github_url", f"a blob URL names a ref and a file; open {repo_url}"
             )
         return RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=tuple(_decode_segment(part) for part in args),
             lines=_lines(fragment),
             plain=_plain(query),
@@ -536,7 +594,7 @@ def _repository_selection(
 
 
 def _commit_id(text: str, repo_url: str) -> str:
-    if not _COMMIT_ID.match(text):
+    if not _COMMIT_ID.fullmatch(text):
         raise _Refuse(
             "invalid_commit_id",
             "a commit URL names a commit ID of 7 to 64 hexadecimal digits; "
@@ -554,8 +612,37 @@ def _file_anchor(fragment: str) -> FileAnchor | None:
     return FileAnchor(digest=match.group(1).lower(), line=match.group(2) or "")
 
 
+def _issue_comment_anchor(fragment: str) -> str:
+    """GitHub's comment anchor on an issue page, or empty for any other fragment."""
+
+    return fragment if _ISSUE_COMMENT_ANCHOR.fullmatch(fragment) is not None else ""
+
+
+def _pull_comment_anchor(fragment: str) -> str:
+    """GitHub's comment or review anchor on a PR Conversation page, or empty otherwise."""
+
+    return fragment if _PULL_COMMENT_ANCHOR.fullmatch(fragment) is not None else ""
+
+
+def _issues_selection(args: list[str], fragment: str, repo_url: str) -> RepositorySelection:
+    if not args:
+        return RepositorySelection(kind="folder", view="issues")
+    if len(args) > 1 or args[0] in _ISSUE_SUBPAGES:
+        raise _unsupported(None, repo_url)
+    if not _PULL_REQUEST.fullmatch(args[0]):
+        raise _Refuse(
+            "invalid_issue",
+            f"an issue URL names a positive number; open the repository at {repo_url}",
+        )
+    return RepositorySelection(
+        kind="issue",
+        issue=int(args[0]),
+        comment_anchor=_issue_comment_anchor(fragment),
+    )
+
+
 def _pull_selection(args: list[str], fragment: str, repo_url: str) -> RepositorySelection:
-    if not args or not _PULL_REQUEST.match(args[0]):
+    if not args or not _PULL_REQUEST.fullmatch(args[0]):
         raise _Refuse(
             "invalid_pull_request",
             f"a pull request URL names a positive number; open the repository at {repo_url}",
@@ -564,16 +651,21 @@ def _pull_selection(args: list[str], fragment: str, repo_url: str) -> Repository
     tail = args[1:]
     if tail in (["files"], ["changes"]):
         return RepositorySelection(
-            kind="pull_request",
+            kind="pull-request",
             pull_request=number,
             pull_tab="files",
             pull_file=_file_anchor(fragment),
         )
     if tail == ["checks"]:
-        return RepositorySelection(kind="pull_request", pull_request=number, pull_tab="checks")
-    # The page has no tab for GitHub's Commits, so that URL opens the page itself.
-    if tail in ([], ["commits"]):
-        return RepositorySelection(kind="pull_request", pull_request=number)
+        return RepositorySelection(kind="pull-request", pull_request=number, pull_tab="checks")
+    if tail == ["commits"]:
+        return RepositorySelection(kind="pull-request", pull_request=number, pull_tab="commits")
+    if tail == []:
+        return RepositorySelection(
+            kind="pull-request",
+            pull_request=number,
+            comment_anchor=_pull_comment_anchor(fragment),
+        )
     if len(tail) == 2 and tail[0] == "commits":
         return RepositorySelection(
             kind="commit", commit=_commit_id(tail[1], repo_url), pull_request=number
@@ -613,7 +705,7 @@ def _reduce_claimed(value: str, claimed: _Claimed) -> ReducerOutcome:
                 "unsupported_github_url",
                 "a raw URL names an owner, a repository, a ref, and a file",
             )
-        if OWNER.match(owner):
+        if OWNER.fullmatch(owner):
             raise _Refuse(
                 "unsupported_github_url",
                 f"github.com/{owner} is an account page, not a repository",
@@ -636,7 +728,7 @@ def _reduce_claimed(value: str, claimed: _Claimed) -> ReducerOutcome:
                 "unsupported_github_url", f"a raw URL names a ref and a file; open {repo_url}"
             )
         selection = RepositorySelection(
-            kind="blob", ref_and_path=tuple(_decode_segment(part) for part in rest)
+            kind="file", ref_and_path=tuple(_decode_segment(part) for part in rest)
         )
         return ReducerOutcome(clone_url=repo_url, selection=selection)
     selection = _repository_selection(rest, claimed.query, claimed.fragment, repo_url)
@@ -667,11 +759,21 @@ class GithubUrlReducer:
         if parse_repository_url(clone_url) is None:
             return None
         match selection.kind:
-            case "repository":
-                return clone_url
-            case "tree":
+            case "folder":
+                if selection.is_root:
+                    if selection.view == "pulse":
+                        return f"{clone_url}/pulse"
+                    if selection.view == "activity":
+                        return f"{clone_url}/activity"
+                    if selection.view == "contributors":
+                        return f"{clone_url}/graphs/contributors"
+                    if selection.view == "pulls":
+                        return f"{clone_url}/pulls"
+                    if selection.view == "issues":
+                        return f"{clone_url}/issues"
+                    return clone_url
                 return f"{clone_url}/tree/{_encoded_path(selection.ref_and_path)}"
-            case "blob":
+            case "file":
                 url = f"{clone_url}/blob/{_encoded_path(selection.ref_and_path)}"
                 if selection.plain:
                     url += "?plain=1"
@@ -682,11 +784,20 @@ class GithubUrlReducer:
                 if selection.pull_request is not None:
                     return f"{clone_url}/pull/{selection.pull_request}/commits/{selection.commit}"
                 return f"{clone_url}/commit/{selection.commit}" + _anchored(selection.pull_file)
-            case "pull_request":
+            case "pull-request":
                 # Guided Review's source on GitHub is the description on Conversation.
-                tab = f"/{selection.pull_tab}" if selection.pull_tab in ("files", "checks") else ""
+                tab = (
+                    f"/{selection.pull_tab}"
+                    if selection.pull_tab in ("files", "checks", "commits")
+                    else ""
+                )
                 url = f"{clone_url}/pull/{selection.pull_request}{tab}"
+                if not tab and selection.comment_anchor:
+                    return f"{url}#{selection.comment_anchor}"
                 return url + _anchored(selection.pull_file)
+            case "issue":
+                url = f"{clone_url}/issues/{selection.issue}"
+                return f"{url}#{selection.comment_anchor}" if selection.comment_anchor else url
 
 
 class GithubCounterpartHost:
@@ -713,8 +824,23 @@ class GithubCounterpartHost:
     def pulls_url(self, clone_url: str) -> str | None:
         return pulls_url(clone_url)
 
+    def issues_url(self, clone_url: str) -> str | None:
+        return issues_url(clone_url)
+
+    def issue_url(self, clone_url: str, number: int) -> str | None:
+        return issue_url(clone_url, number)
+
     def stack_url(self, clone_url: str, number: int) -> str | None:
         return stack_url(clone_url, number)
+
+    def contributors_url(self, clone_url: str) -> str | None:
+        return contributors_url(clone_url)
+
+    def pulse_url(self, clone_url: str) -> str | None:
+        return pulse_url(clone_url)
+
+    def activity_url(self, clone_url: str) -> str | None:
+        return activity_url(clone_url)
 
     def file_anchor(self, path: bytes) -> FileAnchor:
         return file_anchor(path)
@@ -737,7 +863,7 @@ def parse_repository_url(url: str) -> tuple[str, str] | None:
     if not url.startswith(prefix):
         return None
     parts = url[len(prefix) :].split("/")
-    if len(parts) != 2 or not OWNER.match(parts[0]) or not REPOSITORY.match(parts[1]):
+    if len(parts) != 2 or not OWNER.fullmatch(parts[0]) or not REPOSITORY.fullmatch(parts[1]):
         return None
     if parts[1] in {".", ".."}:
         return None
@@ -751,8 +877,13 @@ __all__ = [
     "RESERVED_OWNERS",
     "GithubCounterpartHost",
     "GithubUrlReducer",
+    "activity_url",
+    "contributors_url",
     "file_anchor",
+    "issue_url",
+    "issues_url",
     "parse_repository_url",
     "pulls_url",
+    "pulse_url",
     "repository_url",
 ]

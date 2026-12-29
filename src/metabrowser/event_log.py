@@ -47,10 +47,13 @@ pauses the log, which tries a fresh segment after :data:`RETRY_FIRST_S`, doublin
 :data:`RETRY_MAX_S`. A segment deleted while open is replaced within a watch interval.
 
 **Privacy.** The log is the user's own, owner-only (``0700`` directory, ``0600`` files,
-through :mod:`metabrowser.home`), and holds request paths and the folders they name.
-It never holds a token: command lines keep only the subcommand and its operands, the
-values of ``gh`` fields and headers are dropped, and every text from a process is passed
-through :func:`redact`.
+through :mod:`metabrowser.home`), and holds request paths, command arguments, and the
+folders they name. It never holds a token or credential: sensitive ``gh`` headers and
+fields (``Authorization``, ``Cookie``, ``X-Api-Key``, ``token``, ``password``, ``secret``)
+are redacted, and every command argument and process text is passed through
+:func:`redact_secrets` / :func:`redact`. Non-secret arguments (such as repository names,
+pull request numbers, conditional ETags, and GraphQL queries) are recorded in full so
+users can see the exact commands that ran.
 """
 
 from __future__ import annotations
@@ -81,9 +84,24 @@ log = logging.getLogger(__name__)
 # rather than guess; a change to a field's meaning, or a field removed, raises it.
 SCHEMA_VERSION: Final = 1
 
-Kind = Literal["request", "job", "subprocess", "browser", "lifecycle", "loop", "probe"]
+Kind = Literal[
+    "request",
+    "job",
+    "subprocess",
+    "browser",
+    "lifecycle",
+    "loop",
+    "probe",
+    "connectivity",
+]
 EventType = Literal["start", "end", "open", "mark"]
 Outcome = Literal["ok", "failed", "timeout", "cancelled", "abandoned", "never_completed"]
+ProcessRole = Literal["served", "one_shot"]
+Policy = Literal["enabled", "disabled", "suppressed", "startup_failed"]
+PolicySource = Literal["default", "environment", "served_directory", "startup"]
+WriterState = Literal["recording", "paused", "unavailable", "not_started"]
+TrafficCategory = Literal["api", "git_sync", "local", "link"]
+TRAFFIC_CATEGORIES: Final[tuple[str, ...]] = ("api", "git_sync", "local", "link")
 KINDS: Final[tuple[str, ...]] = (
     "request",
     "job",
@@ -92,6 +110,7 @@ KINDS: Final[tuple[str, ...]] = (
     "lifecycle",
     "loop",
     "probe",
+    "connectivity",
 )
 EVENT_TYPES: Final[tuple[str, ...]] = ("start", "end", "open", "mark")
 OUTCOMES: Final[tuple[str, ...]] = (
@@ -102,6 +121,10 @@ OUTCOMES: Final[tuple[str, ...]] = (
     "abandoned",
     "never_completed",
 )
+# Terminal outcomes that represent a failure of the work itself (as opposed to ``cancelled``
+# when a caller left or ``abandoned`` when the server stopped). Shared by ``ActivityMeter``,
+# ``event_log_route.FailureTally``, and ``event_log_views``.
+FAILURE_OUTCOMES: Final[tuple[str, ...]] = ("failed", "timeout", "never_completed")
 
 # A span still open this long after it began writes an ``open`` record: the slow-request
 # warning's threshold (``SLOW_OPERATION_LOG_SECONDS``), so "slow" means one thing in the
@@ -122,8 +145,12 @@ MAX_FILE_BYTES: Final[int] = 2 * 1024 * 1024
 # segments, about 460 pull request visits at the size above.
 MAX_TOTAL_BYTES: Final[int] = 32 * 1024 * 1024
 # The longest line written. A record past it keeps its core fields and drops ``attrs``,
-# saying how long they were.
-MAX_LINE_BYTES: Final[int] = 8 * 1024
+# saying how long they were. Measured 2026-12-27: the largest ``gh api graphql`` command
+# Metabrowser runs (``pull_cores._batch_query(25)`` with its complete 732-line query
+# document and 25 ``-F`` PR variables, 63 args) encodes to 33,732 bytes; 64 KiB leaves
+# ~2x headroom so real ``gh`` and ``git`` invocations record every argument untruncated
+# while still bounding pathological lines to 1/32 of ``MAX_FILE_BYTES``.
+MAX_LINE_BYTES: Final[int] = 64 * 1024
 # The longest text kept from a process's stderr or an error message: enough for gh's or
 # Git's last error lines.
 MAX_TEXT_CHARS: Final[int] = 600
@@ -132,8 +159,6 @@ MAX_TEXT_CHARS: Final[int] = 600
 # measured worst (one refresh every few seconds) is well under the kept count.
 RECENT_WINDOW_S: Final[float] = 3600.0
 RECENT_FAILURES_KEPT: Final[int] = 2048
-# The most words of a ``git`` or ``gh`` command line a record keeps.
-MAX_LOGGED_ARGS: Final = 24
 # A record's name past this many characters is cut when the record is too long to keep
 # whole (:data:`MAX_LINE_BYTES`), so the line that says so fits.
 _FALLBACK_NAME_CHARS: Final = 200
@@ -164,17 +189,33 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # GitHub's token prefixes (ghp_, gho_, ghu_, ghs_, ghr_) and fine-grained tokens.
 _TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b")
-# To the last ``@`` before the host, as ``cache.lender.redact_userinfo`` reads a userinfo:
-# in ``https://me@example.com:token@host/`` the token is the userinfo's.
-_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s]+@", re.IGNORECASE)
-# A header's whole value; a scheme's credential; a named secret's value after : or =.
-_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization)(\s*[:=]\s*)[^\r\n,;]*")
-_SCHEME_CREDENTIAL = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}")
-# The name may be compound (``access_token``, ``client_secret``, ``GITHUB_TOKEN``,
-# ``x-api-key``): any word around the secret's own.
-_SECRET_FIELD = re.compile(
-    r"(?i)(?<![\w-])([\w-]*(?:token|password|passwd|secret|api[_-]?key)[\w-]*)(\s*[:=]\s*)[^\s,;]+"
+# Strictly linear O(N): bounded RFC 3986 scheme length with negative lookbehind on
+# scheme characters prevents repeated backtracking across hyphenated or dotted text.
+# Still matches greedily to the last ``@`` before the host, as
+# ``cache.lender.redact_userinfo`` reads a userinfo.
+_URL_CREDENTIALS = re.compile(
+    r"(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]{0,31}://)[^/\s]+@",
+    re.IGNORECASE,
 )
+# Match to end of line so multi-cookie ``Cookie``/``Set-Cookie`` headers (``a=1; b=2``)
+# and comma-separated ``Authorization`` schemes (``Digest ...``, ``AWS4-HMAC-SHA256 ...``)
+# are redacted in full.
+_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n]*")
+_SCHEME_CREDENTIAL = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}")
+# Strictly linear O(N) secret-field redaction: scan each ``name[:=]value`` token once
+# with a single maximal identifier match (no overlapping quantifiers) and redact when the
+# identifier contains a secret keyword (including compound names such as ``access_token``,
+# ``client_secret``, ``GITHUB_TOKEN``, ``X-CSRFToken``, ``x-api-key``, ``session_id``).
+_KEY_VALUE_TOKEN = re.compile(r"(?<![\w-])([\w-]+)(\s*[:=]\s*)([^\s,;]+)")
+_SECRET_KEY_NAME = re.compile(
+    r"(?i)(?:token|password|passwd|secret|api[_-]?key|credential|private[_-]?key|session)"
+)
+
+
+def _redact_secret_field_match(match: re.Match[str]) -> str:
+    if _SECRET_KEY_NAME.search(match.group(1)):
+        return f"{match.group(1)}{match.group(2)}[redacted]"
+    return match.group(0)
 
 
 def client_id(raw: str | bytes | None) -> str | None:
@@ -186,21 +227,36 @@ def client_id(raw: str | bytes | None) -> str | None:
     return text if _CLIENT_ID.fullmatch(text) else None
 
 
-def redact(text: str, *, limit: int = MAX_TEXT_CHARS) -> str:
-    """*text* without tokens, URL credentials, escape codes, or control characters.
+def redact_secrets(text: str) -> str:
+    """*text* without tokens, URL credentials, auth headers, escape codes, or control chars.
 
-    Keeps the end of a long text, where a process writes the error that explains it.
+    Never truncates *text* or inserts ellipses, so command arguments and queries stay
+    complete while secrets are always stripped. Runs in strictly linear O(N) time.
     """
 
     cleaned = _ANSI.sub("", text)
     cleaned = _CONTROL.sub(" ", cleaned)
     cleaned = _TOKEN.sub("[token]", cleaned)
-    cleaned = _URL_CREDENTIALS.sub(r"\1[credentials]@", cleaned)
-    cleaned = _AUTH_HEADER.sub(r"\1\2[redacted]", cleaned)
+    if "://" in cleaned and "@" in cleaned:
+        cleaned = _URL_CREDENTIALS.sub(r"\1[credentials]@", cleaned)
+    has_kv = ":" in cleaned or "=" in cleaned
+    if has_kv:
+        cleaned = _AUTH_HEADER.sub(r"\1\2[redacted]", cleaned)
     cleaned = _SCHEME_CREDENTIAL.sub(r"\1 [redacted]", cleaned)
-    cleaned = _SECRET_FIELD.sub(r"\1\2[redacted]", cleaned)
-    cleaned = cleaned.strip()
-    if len(cleaned) > limit:
+    if has_kv:
+        cleaned = _KEY_VALUE_TOKEN.sub(_redact_secret_field_match, cleaned)
+    return cleaned
+
+
+def redact(text: str, *, limit: int | None = MAX_TEXT_CHARS) -> str:
+    """*text* without tokens, URL credentials, escape codes, or control characters.
+
+    When *limit* is given, keeps the end of a long text, where a process writes the error
+    that explains it.
+    """
+
+    cleaned = redact_secrets(text).strip()
+    if limit is not None and len(cleaned) > limit:
         cleaned = "…" + cleaned[-(limit - 1) :]
     return cleaned
 
@@ -218,11 +274,487 @@ def stderr_tail(data: bytes) -> str:
     return redact(data[-4 * MAX_TEXT_CHARS :].decode("utf-8", errors="replace"))
 
 
+# Rolling window & rate settings for the in-memory activity meter served by ``GET /api/health``:
+# 24 five-second buckets (120 s / 2 m total window, matching the 24-bar popover meter 1:1)
+# and a 10 s rolling transfer-speed window (2 buckets), zero disk I/O, always active even
+# when the JSONL log is off. Keeping bucket, speed, and total intervals as explicit
+# constants lets future UI settings tune them cleanly.
+ACTIVITY_BUCKET_S: Final[int] = 5
+ACTIVITY_RATE_WINDOW_S: Final[int] = 10
+ACTIVITY_WINDOW_S: Final[int] = 120
+ACTIVITY_IN_FLIGHT_NAMES_LIMIT: Final[int] = 8
+# Git subprocess names that always perform upstream network I/O rather than local repository reads.
+_UPSTREAM_GIT_NAMES: Final[frozenset[str]] = frozenset(
+    {"git fetch", "git ls-remote", "git clone", "git pull", "git push"}
+)
+# Subcommands of ``git remote`` that contact the remote server (as opposed to local
+# metadata reads/writes such as ``get-url``, ``set-url``, ``add``, ``remove``, or ``-v``).
+_UPSTREAM_GIT_REMOTE_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"prune", "update", "show"})
+# Background job names / method suffixes that drive remote Git wire transport (``git fetch`` /
+# mirror store sync) so they classify as ``"git_sync"`` even while queued or failed before
+# spawning a child ``git`` subprocess.
+_GIT_SYNC_JOB_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "git.fetch_into_store",
+        "checkout_store.CheckoutStore._acquire_job",
+        "mirror_refresh.StoreSession._refresh_job",
+        "mirror_refresh.MirrorSession._refresh_job",
+        "mirror_refresh.StoreSession._follow",
+        "mirror_refresh.MirrorSession._follow",
+    }
+)
+_GIT_SYNC_JOB_SUFFIXES: Final[tuple[str, ...]] = (
+    "._refresh_job",
+    "._acquire_job",
+    "._follow",
+)
+# Request path prefixes excluded from request-span logging and ActivityMeter counting so
+# polling health or inspecting live logs never creates self-observation feedback loops.
+_QUIET_HEALTH_PREFIXES: Final[tuple[str, ...]] = (
+    "/api/health",
+    "/api/event-log/view",
+)
+
+
+def _nonneg_int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _is_upstream_git_remote(attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``git remote`` subprocess contacts the remote server.
+
+    ``git remote prune``, ``git remote update``, and ``git remote show`` (without ``-n``)
+    hit the remote; ``git remote -v``, ``get-url``, ``set-url``, ``add``, ``remove``,
+    ``rename``, and bare ``git remote`` only read or edit local config. When ``args`` is
+    absent (e.g. a synthetic span), treat it as upstream.
+    """
+
+    args = attrs.get("args")
+    if not isinstance(args, list):
+        return True
+    rest = [a for a in args[1:] if isinstance(a, str)]
+    sub = next((a for a in rest if not a.startswith("-")), None)
+    if sub not in _UPSTREAM_GIT_REMOTE_SUBCOMMANDS:
+        return False
+    return not (sub == "show" and ("-n" in rest or "--no-query" in rest))
+
+
+def classify_traffic(
+    kind: str,
+    name: str,
+    attrs: Mapping[str, Any] | None = None,
+) -> TrafficCategory:
+    """Classify an event-log span or record into a provider-agnostic traffic category.
+
+    Single source of truth shared by :class:`ActivityMeter`,
+    :mod:`metabrowser.event_log_views`, and ``/api/event-log/view/*``:
+
+    - Honors explicit ``attrs["traffic"]`` first so future forge/service plugins
+      (GitLab, Bitbucket, HTTP API clients) plug straight in without string matching.
+    - ``probe`` and ``connectivity`` records -> ``"link"``.
+    - Explicit ``attrs["service"]`` -> ``"api"``.
+    - Upstream ``git`` wire transport (``git fetch``, ``git clone``, ``git ls-remote``,
+      ``git pull``, ``git push``, remote-querying ``git remote prune/update/show``, or
+      ``git.fetch_into_store``) -> ``"git_sync"``.
+    - Remote forge/service API calls (``gh ...``, ``glab ...``, or non-git subprocesses
+      carrying ``network=True`` or ``host``) -> ``"api"``.
+    - Everything else (loopback ``/api/*`` HTTP requests, local ``git`` CLI reads, local
+      background jobs, ``browser``, ``loop``, ``lifecycle``) -> ``"local"``.
+    """
+
+    meta = attrs if attrs is not None else {}
+    explicit = meta.get("traffic")
+    if explicit == "api":
+        return "api"
+    if explicit == "git_sync":
+        return "git_sync"
+    if explicit == "local":
+        return "local"
+    if explicit == "link":
+        return "link"
+    if kind in ("probe", "connectivity"):
+        return "link"
+    service = meta.get("service")
+    if isinstance(service, str) and service:
+        return "api"
+    if kind == "subprocess":
+        if name in _UPSTREAM_GIT_NAMES or (name == "git remote" and _is_upstream_git_remote(meta)):
+            return "git_sync"
+        if name == "git" or name.startswith("git "):
+            return "git_sync" if meta.get("network") is True else "local"
+        if (
+            name == "gh"
+            or name.startswith("gh ")
+            or name == "glab"
+            or name.startswith("glab ")
+            or meta.get("network") is True
+            or (isinstance(meta.get("host"), str) and bool(meta["host"]))
+        ):
+            return "api"
+        return "local"
+    if kind == "job":
+        if (
+            name in _GIT_SYNC_JOB_NAMES
+            or name.endswith(_GIT_SYNC_JOB_SUFFIXES)
+            or (name.startswith("git.") and "network" in meta)
+        ):
+            return "git_sync"
+        if meta.get("network") is True:
+            return "api"
+        if "network" in meta and not name.endswith(".observe"):
+            return "api"
+        host = meta.get("host")
+        if isinstance(host, str) and host:
+            return "api"
+    return "local"
+
+
+def classify_provider(
+    kind: str,
+    name: str,
+    attrs: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Identify the optional service/tool provider for a span (e.g. ``"github"``, ``"git"``)."""
+
+    del kind
+    meta = attrs if attrs is not None else {}
+    for key in ("provider", "service"):
+        explicit = meta.get(key)
+        if isinstance(explicit, str) and explicit:
+            return explicit
+    if name == "gh" or name.startswith("gh "):
+        return "github"
+    if name == "glab" or name.startswith("glab "):
+        return "gitlab"
+    if name == "git" or name.startswith("git ") or name == "git.fetch_into_store":
+        return "git"
+    host = meta.get("host")
+    if isinstance(host, str) and host:
+        lowered = host.lower()
+        if lowered == "github.com" or lowered.endswith(".github.com"):
+            return "github"
+        if lowered == "gitlab.com" or lowered.endswith(".gitlab.com"):
+            return "gitlab"
+    return None
+
+
+def is_network_subprocess(name: str, attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``subprocess`` span performs upstream network I/O rather than local CLI work.
+
+    Delegates to :func:`classify_traffic` so :class:`ActivityMeter` and
+    :mod:`metabrowser.event_log_views` agree on every subprocess.
+    """
+
+    return classify_traffic("subprocess", name, attrs) in ("api", "git_sync")
+
+
+def is_network_job(name: str, attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``job`` span belongs to an origin/remote refresh workflow.
+
+    Delegates to :func:`classify_traffic` so :mod:`metabrowser.event_log_views` agrees
+    with ``traffic=`` filtering and ``filter=network`` on every remote refresh job.
+    """
+
+    return classify_traffic("job", name, attrs) in ("api", "git_sync")
+
+
+def _has_explicit_traffic_or_service(attrs: Mapping[str, Any]) -> bool:
+    explicit = attrs.get("traffic")
+    if explicit in TRAFFIC_CATEGORIES:
+        return True
+    service = attrs.get("service")
+    return isinstance(service, str) and bool(service)
+
+
+def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> TrafficCategory | None:
+    """Classify a span for :class:`ActivityMeter` through :func:`classify_traffic`.
+
+    Honors explicit ``attrs["traffic"]`` and ``attrs["service"]`` on every span kind so
+    non-subprocess API plugins (e.g. HTTP clients) plug directly into MenuMeters, while
+    keeping untagged parent ``job`` wrappers (``RefreshCoordinator`` and
+    ``git.fetch_into_store``) and local ``subprocess`` reads returning ``None`` so leaf
+    subprocesses are never double-counted and local ``git`` reads stay out of remote bars.
+    """
+
+    traffic = classify_traffic(kind, name, attrs)
+    if _has_explicit_traffic_or_service(attrs):
+        return traffic
+    if kind == "request":
+        return traffic
+    if kind == "probe":
+        return traffic
+    if kind == "subprocess":
+        return traffic if traffic in ("api", "git_sync") else None
+    return None
+
+
+def _span_bytes(category: TrafficCategory, attrs: Mapping[str, Any]) -> tuple[int, int]:
+    """Extract ``(bytes_in, bytes_out)`` from a span's recorded attributes."""
+
+    if category == "local":
+        bytes_in = _nonneg_int(attrs.get("req_bytes")) or _nonneg_int(attrs.get("request_bytes"))
+        bytes_out = _nonneg_int(attrs.get("bytes")) or _nonneg_int(attrs.get("response_body_bytes"))
+        return bytes_in, bytes_out
+    if "response_body_bytes" in attrs:
+        bytes_in = _nonneg_int(attrs.get("response_body_bytes"))
+    elif "stdout_bytes" in attrs:
+        bytes_in = _nonneg_int(attrs.get("stdout_bytes"))
+    else:
+        bytes_in = _nonneg_int(attrs.get("bytes"))
+    bytes_out = (
+        _nonneg_int(attrs.get("request_bytes"))
+        or _nonneg_int(attrs.get("req_bytes"))
+        or _nonneg_int(attrs.get("stdin_bytes"))
+    )
+    return bytes_in, bytes_out
+
+
+class ActivityMeter:
+    """In-memory rolling bucket counter (:data:`ACTIVITY_WINDOW_S` / :data:`ACTIVITY_BUCKET_S`)
+    for remote API, Git Sync, Error, and Local server activity.
+
+    Uses a Tier 5 leaf :class:`threading.Lock` (never held across ``await`` or I/O),
+    performs zero disk writes, and stays active even when ``METABROWSER_EVENT_LOG=0``.
+    Each bucket holds ``[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]``.
+    """
+
+    def __init__(
+        self,
+        *,
+        window_s: int = ACTIVITY_WINDOW_S,
+        bucket_s: int = ACTIVITY_BUCKET_S,
+        rate_window_s: int = ACTIVITY_RATE_WINDOW_S,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if bucket_s <= 0 or window_s <= 0 or window_s % bucket_s != 0:
+            raise ValueError("window_s must be a positive multiple of bucket_s")
+        if rate_window_s <= 0 or rate_window_s > window_s:
+            raise ValueError("rate_window_s must be positive and <= window_s")
+        self._lock = threading.Lock()
+        self._bucket_s = bucket_s
+        self._rate_window_s = rate_window_s
+        self._window_s = window_s
+        self._count = window_s // bucket_s
+        self._clock = clock
+        self._buckets: list[list[int]] = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+        self._head_slot: int | None = None
+        self._next_token = 1
+        self._in_flight: dict[int, tuple[TrafficCategory, str]] = {}
+
+    def _advance_locked(self, slot: int) -> None:
+        if self._head_slot is None:
+            self._head_slot = slot
+            return
+        delta = slot - self._head_slot
+        if delta <= 0:
+            return
+        if delta >= self._count:
+            self._buckets = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+        else:
+            del self._buckets[:delta]
+            self._buckets.extend([0, 0, 0, 0, 0, 0] for _ in range(delta))
+        self._head_slot = slot
+
+    def _record_locked(
+        self,
+        category: TrafficCategory,
+        *,
+        outcome: str,
+        bytes_in: int,
+        bytes_out: int,
+    ) -> None:
+        slot = int(self._clock() // self._bucket_s)
+        self._advance_locked(slot)
+        bucket = self._buckets[-1]
+        is_failure = outcome in FAILURE_OUTCOMES
+        if category == "api":
+            if outcome == "ok":
+                bucket[0] += 1
+            elif is_failure:
+                bucket[2] += 1
+        elif category == "git_sync":
+            if outcome == "ok":
+                bucket[1] += 1
+            elif is_failure:
+                bucket[2] += 1
+        elif category == "link":
+            # Healthy connectivity probes do not invent a 4th steady-traffic bar color;
+            # failed or timed-out probes surface in Red Errors. Cancelled/abandoned
+            # probes are not failures.
+            if is_failure:
+                bucket[2] += 1
+        else:
+            if is_failure:
+                bucket[2] += 1
+            else:
+                bucket[3] += 1
+        if bytes_in > 0:
+            bucket[4] += bytes_in
+        if bytes_out > 0:
+            bucket[5] += bytes_out
+
+    def enter(self, category: TrafficCategory, name: str) -> int:
+        """Mark one *category* operation named *name* as in flight; returns its token."""
+
+        with self._lock:
+            token = self._next_token
+            self._next_token += 1
+            self._in_flight[token] = (category, name)
+            return token
+
+    def leave(
+        self,
+        token: int,
+        *,
+        outcome: str = "ok",
+        bytes_in: int = 0,
+        bytes_out: int = 0,
+    ) -> None:
+        """Complete an in-flight operation and increment the current :data:`ACTIVITY_BUCKET_S` bucket."""
+
+        with self._lock:
+            entry = self._in_flight.pop(token, None)
+            if entry is None:
+                return
+            self._record_locked(
+                entry[0],
+                outcome=outcome,
+                bytes_in=max(0, bytes_in),
+                bytes_out=max(0, bytes_out),
+            )
+
+    def record(
+        self,
+        category: TrafficCategory,
+        *,
+        outcome: str = "ok",
+        bytes_in: int = 0,
+        bytes_out: int = 0,
+    ) -> None:
+        """Record a completed operation that was not entered as in flight."""
+
+        with self._lock:
+            self._record_locked(
+                category,
+                outcome=outcome,
+                bytes_in=max(0, bytes_in),
+                bytes_out=max(0, bytes_out),
+            )
+
+    def snapshot_with_clock(self) -> tuple[dict[str, Any], int, int]:
+        """Return ``(snapshot, head_slot, slot_offset_ms)`` under one lock acquisition."""
+
+        with self._lock:
+            now = self._clock()
+            slot = int(now // self._bucket_s)
+            offset_ms = round((now - slot * self._bucket_s) * 1000)
+            offset_ms = max(0, min(self._bucket_s * 1000 - 1, offset_ms))
+            self._advance_locked(slot)
+            buckets = [list(bucket) for bucket in self._buckets]
+            api_names = [name for cat, name in self._in_flight.values() if cat == "api"]
+            git_sync_names = [name for cat, name in self._in_flight.values() if cat == "git_sync"]
+            local_names = [name for cat, name in self._in_flight.values() if cat == "local"]
+            names = [*api_names, *git_sync_names, *local_names][:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]
+            snap = {
+                "bucket_s": self._bucket_s,
+                "rate_window_s": self._rate_window_s,
+                "window_s": self._window_s,
+                "in_flight": {
+                    "api": len(api_names),
+                    "git_sync": len(git_sync_names),
+                    "local": len(local_names),
+                    "names": names,
+                },
+                "buckets": buckets,
+            }
+            return snap, slot, offset_ms
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return the JSON-serializable activity ring snapshot, oldest bucket first."""
+
+        return self.snapshot_with_clock()[0]
+
+    def reset(self, *, clock: Callable[[], float] | None = None) -> None:
+        """Reset all buckets and in-flight state (for tests)."""
+
+        with self._lock:
+            if clock is not None:
+                self._clock = clock
+            self._buckets = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._head_slot = None
+            self._in_flight.clear()
+
+
+_activity_meter: ActivityMeter = ActivityMeter()
+
+
+def activity_snapshot() -> dict[str, Any]:
+    """Current rolling activity snapshot from the process-wide :class:`ActivityMeter`."""
+
+    return _activity_meter.snapshot()
+
+
+def activity_snapshot_with_clock() -> tuple[dict[str, Any], int, int]:
+    """Current rolling activity snapshot plus ``(head_slot, slot_offset_ms)``."""
+
+    return _activity_meter.snapshot_with_clock()
+
+
+def enter_activity(category: TrafficCategory, name: str) -> int:
+    """Register an in-flight activity directly on the process-wide :class:`ActivityMeter`."""
+
+    return _activity_meter.enter(category, name)
+
+
+def leave_activity(
+    token: int,
+    *,
+    outcome: str = "ok",
+    bytes_in: int = 0,
+    bytes_out: int = 0,
+) -> None:
+    """Complete a direct :func:`enter_activity` token on the process-wide meter."""
+
+    _activity_meter.leave(token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+
+
+def reset_activity_meter(*, clock: Callable[[], float] | None = None) -> ActivityMeter:
+    """Reset the process-wide :class:`ActivityMeter` (optionally replacing its clock for tests)."""
+
+    _activity_meter.reset(clock=clock)
+    return _activity_meter
+
+
+def _start_meter_span(target: Span) -> None:
+    category = _span_category(target.kind, target.name, target.attrs)
+    if category is not None:
+        target._meter_category = category
+        target._meter_token = _activity_meter.enter(category, target.name)
+
+
+def _finish_meter_span(target: Span, outcome: Outcome) -> None:
+    token = target._meter_token
+    category = target._meter_category or _span_category(target.kind, target.name, target.attrs)
+    target._meter_token = None
+    target._meter_category = None
+    if category is None:
+        if token is not None:
+            _activity_meter.leave(token, outcome=outcome)
+        return
+    bytes_in, bytes_out = _span_bytes(category, target.attrs)
+    if token is not None:
+        _activity_meter.leave(token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+    else:
+        _activity_meter.record(category, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+
+
 class Span:
     """One unit of work being timed. Ended once; a second end changes nothing."""
 
     __slots__ = (
         "_ended",
+        "_meter_category",
+        "_meter_token",
         "_next_open_ms",
         "_stopped",
         "attrs",
@@ -259,6 +791,8 @@ class Span:
         self._next_open_ms = OPEN_AFTER_MS
         self._stopped: float | None = None
         self._ended = False
+        self._meter_category: TrafficCategory | None = None
+        self._meter_token: int | None = None
 
     @property
     def ended(self) -> bool:
@@ -304,8 +838,10 @@ class Span:
             self.attrs.update(attrs)
         if outcome == "ok" and "failure" in self.attrs:
             outcome = "failed"
-        if sink is not None:
+        if sink is not None and self.id:
             sink.finish(self, outcome)
+        else:
+            _finish_meter_span(self, outcome)
 
 
 class _NullSpan(Span):
@@ -411,7 +947,27 @@ def span(
     """
 
     if _sink is None:
-        yield NULL_SPAN
+        meter_span = Span(
+            0,
+            None,
+            kind,
+            name,
+            dict(attrs) if attrs else {},
+            client=None,
+            min_ms=min_ms,
+        )
+        _start_meter_span(meter_span)
+        token = _CURRENT.set(meter_span)
+        try:
+            yield meter_span
+        except BaseException as exc:
+            outcome, extra = _outcome_of(exc)
+            meter_span.end(outcome, **extra)
+            raise
+        else:
+            meter_span.end("ok")
+        finally:
+            _CURRENT.reset(token)
         return
     started = begin(kind, name, attrs=attrs, announce=announce, min_ms=min_ms)
     token = _CURRENT.set(started)
@@ -656,6 +1212,7 @@ class EventLog:
         self._closed = False
         self._retry_s = RETRY_FIRST_S
         self._retry_at = 0.0
+        self._last_error: str | None = None
         self._roll()
 
     # ── writing ─────────────────────────────────────────────────
@@ -757,23 +1314,45 @@ class EventLog:
         except OSError as exc:
             # A full disk or a removed directory pauses the log, never the server.
             log.warning("event log paused: could not write %s: %s", self.path, exc)
-            self._failed()
+            self._failed(describe_error(exc))
             return
         if written != len(data):
             log.warning("event log paused: %s took %d of %d bytes", self.path, written, len(data))
-            self._failed()
+            self._failed(f"short write: {written} of {len(data)} bytes")
             return
         self._size += len(data)
         self._retry_s = RETRY_FIRST_S
+        self._retry_at = 0.0
+        self._last_error = None
 
-    def _failed(self) -> None:
+    def _failed(self, error: str | None = None) -> None:
         """Close the segment and try a fresh one after the backoff; the caller holds the
         write lock. Until then :attr:`path` is ``None``, so the route names no file."""
 
         self._close_file()
         self.path = None
+        if error is not None:
+            self._last_error = redact(error)
         self._retry_at = time.monotonic() + self._retry_s
         self._retry_s = min(self._retry_s * 2, RETRY_MAX_S)
+
+    def health_state(self) -> tuple[WriterState, str | None, str | None, float | None]:
+        """``(writer, segment, last_error, retry_in_s)`` under the write lock.
+
+        Reads only in-memory state; never probes the disk or opens a segment.
+        """
+
+        with self._write_lock:
+            if self._closed:
+                return "not_started", None, None, None
+            if self._fd is not None and self.path is not None:
+                return "recording", self.path.name, self._last_error, None
+            retry_in_s = (
+                round(max(0.0, self._retry_at - time.monotonic()), 1)
+                if self._retry_at > 0.0
+                else None
+            )
+            return "paused", None, self._last_error, retry_in_s
 
     def _retry_due(self) -> bool:
         return not self._closed and time.monotonic() >= self._retry_at
@@ -854,9 +1433,11 @@ class EventLog:
             log.warning("event log paused: could not create %s: %s", name, exc)
             self._fd = None
             self.path = None
+            self._last_error = describe_error(exc)
             return
         self.path = self.directory / name
         self._size = 0
+        self._last_error = None
         prune(self.directory, self._max_total_bytes, keep=self.path)
 
     def _close_file(self) -> None:
@@ -868,6 +1449,7 @@ class EventLog:
     # ── spans ───────────────────────────────────────────────────
 
     def started(self, span: Span, *, announce: bool) -> None:
+        _start_meter_span(span)
         with self._open_lock:
             self._open[span.id] = span
         if announce:
@@ -883,6 +1465,7 @@ class EventLog:
             )
 
     def finish(self, span: Span, outcome: Outcome) -> None:
+        _finish_meter_span(span, outcome)
         cause = span.attrs.get("cause")
         if outcome != "ok" and isinstance(cause, str):
             host, address = span.attrs.get("host"), span.attrs.get("address")
@@ -1044,9 +1627,48 @@ def log_directory(environ: Mapping[str, str] | None = None) -> tuple[Path, Path]
     return home, home / EVENTS_DIRECTORY
 
 
-# Why this process writes no log, for the page's Details and the log that is not written: ``None``
-# while a log is open or no reason has been given. A served process sets it when it opens none.
-_off_reason: str | None = None
+@dataclass(frozen=True, slots=True)
+class HealthSnapshot:
+    """Immutable snapshot of this process's event-log policy and live writer health.
+
+    Separates process role, effective policy and its source, live writer state, the
+    currently open segment (never saved files), and any known interruption held by the
+    writer. Reads only in-memory state under ``_write_lock``; never probes disk.
+    """
+
+    role: ProcessRole
+    policy: Policy
+    policy_source: PolicySource
+    writer: WriterState
+    segment: str | None = None
+    reason: str | None = None
+    last_error: str | None = None
+    retry_in_s: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "role": self.role,
+            "policy": self.policy,
+            "policy_source": self.policy_source,
+            "writer": self.writer,
+            "segment": self.segment,
+            "reason": self.reason,
+            "last_error": self.last_error,
+            "retry_in_s": self.retry_in_s,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class _ProcessState:
+    role: ProcessRole = "one_shot"
+    policy: Policy = "enabled"
+    policy_source: PolicySource = "default"
+    off_reason: str | None = None
+    startup_error: str | None = None
+
+
+# Atomic immutable snapshot of process role, policy, source, and startup failure.
+_state = _ProcessState()
 # The folder served and the events directory, both resolved, when the folder holds the
 # directory without being inside it: what a request's target is judged against by
 # :func:`quiet_request`.
@@ -1056,11 +1678,66 @@ _quiet: tuple[Path, Path] | None = None
 def off_reason() -> str | None:
     """Why this server writes no event log, in words a page can say, or ``None``."""
 
-    return _off_reason
+    return _state.off_reason
+
+
+def health() -> HealthSnapshot:
+    """This process's event-log policy and live writer health, without probing disk."""
+
+    state = _state
+    sink = _sink
+    if sink is not None:
+        writer, segment, last_error, retry_in_s = sink.health_state()
+        return HealthSnapshot(
+            role="served",
+            policy="enabled",
+            policy_source="default",
+            writer=writer,
+            segment=segment,
+            reason=None,
+            last_error=last_error,
+            retry_in_s=retry_in_s,
+        )
+    if state.role == "served":
+        return HealthSnapshot(
+            role="served",
+            policy=state.policy,
+            policy_source=state.policy_source,
+            writer="unavailable" if state.policy == "startup_failed" else "not_started",
+            segment=None,
+            reason=state.off_reason,
+            last_error=state.startup_error,
+            retry_in_s=None,
+        )
+    if not enabled_by_environment():
+        return HealthSnapshot(
+            role="one_shot",
+            policy="disabled",
+            policy_source="environment",
+            writer="not_started",
+            segment=None,
+            reason=f"{ENABLE_ENV} turns it off",
+            last_error=None,
+            retry_in_s=None,
+        )
+    return HealthSnapshot(
+        role="one_shot",
+        policy="enabled",
+        policy_source="default",
+        writer="not_started",
+        segment=None,
+        reason=None,
+        last_error=None,
+        retry_in_s=None,
+    )
 
 
 def quiet_request(path: str, query: str) -> bool:
-    """Whether a request is for something inside the events directory, so it is not recorded.
+    """Whether a request should be excluded from request-span logging and ActivityMeter.
+
+    Health polling (``/api/health``) and live log inspection (``/api/event-log/view/*``)
+    are always excluded so polling the activity chart or opening the network popover never
+    creates self-observation feedback loops.
 
     A server whose folder holds the events directory (``metab ~``, the folder above the
     state directory) shows the log as it shows any file. Recording each request for a
@@ -1070,6 +1747,8 @@ def quiet_request(path: str, query: str) -> bool:
     is recorded as usual. Only a server in that position pays for the lookup.
     """
 
+    if any(path == prefix or path.startswith(f"{prefix}/") for prefix in _QUIET_HEALTH_PREFIXES):
+        return True
     quiet = _quiet
     if quiet is None:
         return False
@@ -1107,25 +1786,36 @@ def open_log(
     requests for what is inside the directory (:func:`quiet_request`).
     """
 
-    global _sink, _off_reason, _quiet
+    global _sink, _quiet, _state
     from metabrowser import home as home_module
 
     if _sink is not None:
         return _sink
     _quiet = None
     if not enabled_by_environment(environ):
-        _off_reason = f"{ENABLE_ENV} turns it off"
+        _state = _ProcessState(
+            role="served",
+            policy="disabled",
+            policy_source="environment",
+            off_reason=f"{ENABLE_ENV} turns it off",
+        )
         return None
     try:
         state, directory = log_directory(environ)
         if served_directory is not None:
             root, events = served_directory.resolve(), directory.resolve()
             if root == events or root.is_relative_to(events):
-                _off_reason = (
+                reason = (
                     "the folder this server shows is the event log's own, and recording "
                     "its requests would change the files on screen"
                 )
-                log.warning("serving without an event log: %s", _off_reason)
+                _state = _ProcessState(
+                    role="served",
+                    policy="suppressed",
+                    policy_source="served_directory",
+                    off_reason=reason,
+                )
+                log.warning("serving without an event log: %s", reason)
                 return None
             if events.is_relative_to(root):
                 _quiet = (root, events)
@@ -1134,15 +1824,27 @@ def open_log(
         sink = EventLog(directory, state, **options)
     except (OSError, ValueError, home_module.PrivateStorageError) as exc:
         _quiet = None
-        _off_reason = f"it could not be opened: {exc}"
+        _state = _ProcessState(
+            role="served",
+            policy="startup_failed",
+            policy_source="startup",
+            off_reason="it could not be opened",
+            startup_error=describe_error(exc),
+        )
         log.warning("serving without an event log: %s", exc)
         return None
     if sink.path is None:
         _quiet = None
-        _off_reason = "it could not be opened"
+        _state = _ProcessState(
+            role="served",
+            policy="startup_failed",
+            policy_source="startup",
+            off_reason="it could not be opened",
+            startup_error=sink._last_error,
+        )
         return None
     _sink = sink
-    _off_reason = None
+    _state = _ProcessState(role="served", policy="enabled", policy_source="default")
     mark("lifecycle", "server.start", served=served, version=version)
     sink.watch()
     return sink
@@ -1159,14 +1861,14 @@ def watch_loop(loop: asyncio.AbstractEventLoop) -> None:
 def close_log() -> None:
     """Close this process's log, if it has one."""
 
-    global _sink, _quiet, _off_reason
+    global _sink, _quiet, _state
     _quiet = None
-    _off_reason = None
+    _state = _ProcessState()
     sink = _sink
+    _sink = None
     if sink is None:
         return
     sink.close()
-    _sink = None
 
 
 def close_from_signal_handler() -> None:
@@ -1297,6 +1999,53 @@ def prune(directory: Path, max_total_bytes: int, *, keep: Path | None = None) ->
     return removed
 
 
+@dataclass(frozen=True, slots=True)
+class ParsedLines:
+    """Records parsed from a segment alongside counts of foreign-version lines."""
+
+    records: list[dict[str, Any]]
+    skipped_other_version: int
+    foreign_versions: dict[str, int]
+
+
+def parse_lines_with_stats(data: bytes) -> ParsedLines:
+    """Parse records in *data*, counting lines whose ``v`` differs from :data:`SCHEMA_VERSION`.
+
+    Malformed or torn lines are skipped silently, as a killed process leaves one. A valid
+    JSON object with a ``v`` field other than :data:`SCHEMA_VERSION` is counted in
+    ``skipped_other_version`` and tallied by version string in ``foreign_versions``.
+    """
+
+    records: list[dict[str, Any]] = []
+    skipped = 0
+    foreign: dict[str, int] = {}
+    for raw in data.splitlines():
+        if not raw.strip():
+            continue
+        try:
+            decoded = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(decoded, dict):
+            continue
+        version = decoded.get("v")
+        if isinstance(version, int) and not isinstance(version, bool) and version == SCHEMA_VERSION:
+            records.append(decoded)
+        elif "v" in decoded:
+            skipped += 1
+            key = (
+                str(version)[:32]
+                if isinstance(version, (int, float, str, bool)) or version is None
+                else type(version).__name__
+            )
+            foreign[key] = foreign.get(key, 0) + 1
+    return ParsedLines(
+        records=records,
+        skipped_other_version=skipped,
+        foreign_versions=dict(sorted(foreign.items())),
+    )
+
+
 def parse_lines(data: bytes) -> Iterable[dict[str, Any]]:
     """The records in *data*, skipping a torn last line and lines of another version.
 
@@ -1305,26 +2054,22 @@ def parse_lines(data: bytes) -> Iterable[dict[str, Any]]:
     the recursion limit (a ``RecursionError``), which a file the log did not write can hold.
     """
 
-    for raw in data.splitlines():
-        if not raw.strip():
-            continue
-        try:
-            decoded = json.loads(raw)
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(decoded, dict) and decoded.get("v") == SCHEMA_VERSION:
-            yield decoded
+    return parse_lines_with_stats(data).records
 
 
 __all__ = [
+    "ACTIVITY_BUCKET_S",
+    "ACTIVITY_IN_FLIGHT_NAMES_LIMIT",
+    "ACTIVITY_RATE_WINDOW_S",
+    "ACTIVITY_WINDOW_S",
     "CLIENT_HEADER",
     "ENABLE_ENV",
     "EVENTS_DIRECTORY",
     "EVENT_TYPES",
+    "FAILURE_OUTCOMES",
     "KINDS",
     "MAX_FILE_BYTES",
     "MAX_LINE_BYTES",
-    "MAX_LOGGED_ARGS",
     "MAX_TEXT_CHARS",
     "RECENT_FAILURES_KEPT",
     "RECENT_WINDOW_S",
@@ -1335,13 +2080,26 @@ __all__ = [
     "RETRY_FIRST_S",
     "RETRY_MAX_S",
     "SCHEMA_VERSION",
+    "TRAFFIC_CATEGORIES",
     "WATCH_INTERVAL_S",
+    "ActivityMeter",
     "EventLog",
+    "HealthSnapshot",
     "LogFile",
     "OpenSpan",
+    "ParsedLines",
+    "Policy",
+    "PolicySource",
+    "ProcessRole",
     "RecentFailure",
     "Span",
+    "TrafficCategory",
+    "WriterState",
+    "activity_snapshot",
+    "activity_snapshot_with_clock",
     "begin",
+    "classify_provider",
+    "classify_traffic",
     "client_id",
     "close_log",
     "current",
@@ -1349,6 +2107,11 @@ __all__ = [
     "describe_error",
     "enabled",
     "enabled_by_environment",
+    "enter_activity",
+    "health",
+    "is_network_job",
+    "is_network_subprocess",
+    "leave_activity",
     "off_reason",
     "quiet_request",
     "installed",
@@ -1360,12 +2123,15 @@ __all__ = [
     "recent_failed_addresses",
     "recent_failures",
     "report",
+    "reset_activity_meter",
     "open_log",
     "open_spans",
     "parse_file_name",
     "parse_lines",
+    "parse_lines_with_stats",
     "prune",
     "redact",
+    "redact_secrets",
     "span",
     "stderr_tail",
     "watch_loop",

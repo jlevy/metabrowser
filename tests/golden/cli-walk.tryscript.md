@@ -25,7 +25,7 @@ are deterministic.
 ## Test: walk text output
 
 ```console
-$ metab walkroot --walk
+$ metab walk walkroot
 walk: walkroot
 status: done
 counts: files=3 dirs=2 symlinks=0
@@ -43,7 +43,7 @@ entries:
 ## Test: walk text summary detail
 
 ```console
-$ metab walkroot --walk --detail summary
+$ metab walk walkroot --detail summary
 walk: walkroot
 status: done
 counts: files=3 dirs=2 symlinks=0
@@ -54,7 +54,7 @@ totals: total_files=3 total_size=72
 ## Test: walk JSON envelope
 
 ```console
-$ metab walkroot --walk --format json
+$ metab walk walkroot --format json
 {
   "root": "[CWD]/walkroot",
   "tree": [
@@ -104,7 +104,7 @@ $ metab walkroot --walk --format json
 ## Test: walk YAML envelope
 
 ```console
-$ metab walkroot --walk --format yaml
+$ metab walk walkroot --format yaml
 root: [CWD]/walkroot
 tree:
 - name: logs
@@ -142,7 +142,7 @@ tally_cache_max_files: 1000000
 ## Test: walk JSON streaming (one record per line)
 
 ```console
-$ metab walkroot --walk --format json --stream
+$ metab walk walkroot --format json --stream
 {"path":"","parent":"","name":"walkroot","type":"dir","ext":"","kind":"dir","size":0,"mtime_ns":0,"mtime_hash":"","active":false,"views":[],"labels":[],"total_files":null,"total_size":null,"unignored_files":null,"unignored_size":null,"newest_mtime_ns":null,"gitignored":false,"write_token":null}
 {"path":"logs","parent":"","name":"logs","type":"dir","ext":"","kind":"dir","size":0,"mtime_ns":0,"mtime_hash":"","active":false,"views":[],"labels":[],"total_files":null,"total_size":null,"unignored_files":null,"unignored_size":null,"newest_mtime_ns":null,"gitignored":false,"write_token":null}
 {"path":"README.md","parent":"","name":"README.md","type":"file","ext":".md","kind":"file","size":17,"mtime_ns":1700000000000000000,"mtime_hash":"","active":false,"views":[],"labels":[],"total_files":null,"total_size":null,"unignored_files":null,"unignored_size":null,"newest_mtime_ns":null,"gitignored":false,"write_token":null}
@@ -156,7 +156,7 @@ $ metab walkroot --walk --format json --stream
 ## Test: walk JSON subtree via --path
 
 ```console
-$ metab walkroot --walk --format json --path logs
+$ metab walk walkroot --format json --path logs
 {
   "root": "[CWD]/walkroot",
   "tree": [

@@ -65,7 +65,9 @@ from functools import partial
 from typing import TYPE_CHECKING, Final, Literal
 from weakref import WeakKeyDictionary
 
+from metabrowser import network_cause
 from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
     PageTooLargeError,
@@ -82,7 +84,9 @@ from metabrowser.builtin_plugins.github.served_pull import (
     may_probe,
     track_probe,
 )
+from metabrowser.connectivity import current_connectivity, is_manual_offline
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshCoordinator
+from metabrowser.network_cause import NetworkCause
 
 if TYPE_CHECKING:
     from metabrowser.builtin_plugins.github.pull_list import ListedRepository
@@ -185,6 +189,59 @@ def _catalog_holds(repository: ListedRepository, first: FirstRow) -> bool:
     return row is not None and row.updated_at == first[1]
 
 
+def _issue_catalog_holds(
+    repository: ListedRepository, first: FirstRow
+) -> Literal["holds", "stale", "absent"]:
+    """Whether the Issues catalog of *repository* holds *first*, is behind it, or is absent."""
+    from metabrowser.builtin_plugins.github.issue_catalog import issue_catalog_member
+
+    state, row = issue_catalog_member(repository.home, repository.slug, first[0] if first else 1)
+    if state is None or state.source != repository.source:
+        return "absent"
+    if first is None:
+        return "holds" if state.totals["all"] == 0 else "stale"
+    return "holds" if (row is not None and row.updated_at == first[1]) else "stale"
+
+
+def _issue_catalog_fresh_through(repository: ListedRepository, stamp: str) -> bool:
+    """Whether the Issues catalog was synced at or past *stamp* (when a PR is newest)."""
+    from metabrowser.builtin_plugins.github.issue_catalog import read_issue_catalog
+
+    state = read_issue_catalog(repository.home, repository.slug)
+    if state is None or state.source != repository.source:
+        return False
+    # Prefer GitHub-to-GitHub server timestamps when available; only fall back to local
+    # ``fetched_at`` (with a lag/clock-skew margin) on repositories with zero issues.
+    if state.watermark is not None:
+        return state.watermark >= stamp
+    if state.totals["all"] == 0:
+        return pull_list.parse_stamp(state.fetched_at) - timedelta(
+            seconds=PULLS_LAG_S
+        ) >= pull_list.parse_stamp(stamp)
+    return False
+
+
+def _probe_failure_cause(exc: Exception) -> NetworkCause | None:
+    """Extract a :data:`NetworkCause` from a failed GitHub list probe exception."""
+
+    for candidate in (exc, exc.__cause__):
+        raw = getattr(candidate, "cause", None)
+        if isinstance(raw, str) and raw in network_cause.CAUSES:
+            return raw
+    if isinstance(exc, PullDataError):
+        mapping: dict[str, NetworkCause] = {
+            "rate_limited": "rate_limited",
+            "server_error": "server_error",
+            "not_logged_in": "not_signed_in",
+            "not_found_or_private": "not_found",
+        }
+        if exc.state in mapping:
+            return mapping[exc.state]
+        if exc.state == "network_error":
+            return network_cause.classify(str(exc)) or "connect_failed"
+    return network_cause.classify(str(exc))
+
+
 @dataclass(eq=False)
 class ListProbe:
     """One repository's list probe: its ETag, what it last found, and when it may run."""
@@ -195,6 +252,11 @@ class ListProbe:
     checked_at: str | None = None
     # A row the catalog lacks that no scan has been started for: a scan is due at once.
     saw: tuple[FirstRow] | None = field(default=None, repr=False)
+    # Parallel observation state for the Issues catalog, updated by the same conditional
+    # ``/issues?per_page=1`` probe with zero extra HTTP requests.
+    issue_checked_at: str | None = None
+    issue_saw: tuple[FirstRow] | None = field(default=None, repr=False)
+    _issue_scanned_for: tuple[FirstRow] | None = field(default=None, repr=False)
     # The ETag of each page's last answer, by path.
     _etags: dict[str, str] = field(default_factory=dict[str, str], repr=False)
     # The row the issues page's last ``200`` gave, and whether it is a pull request; and
@@ -209,8 +271,14 @@ class ListProbe:
     _scanned_for: tuple[FirstRow] | None = field(default=None, repr=False)
     _attempt: datetime | None = field(default=None, repr=False)
     _failed: datetime | None = field(default=None, repr=False)
+    _failed_is_network: bool = field(default=False, repr=False)
     _task: asyncio.Future[None] | None = field(default=None, repr=False)
     _attended: float | None = field(default=None, repr=False)
+    # R9 probe telemetry surfaced in ``GET /api/health`` so outages flip status in seconds.
+    last_probe_outcome: Literal["ok", "failed"] | None = field(default=None, repr=False)
+    last_probe_cause: NetworkCause | None = field(default=None, repr=False)
+    last_probe_at: str | None = field(default=None, repr=False)
+    last_probe_epoch: int = field(default=0, repr=False)
 
     def attend(self, at: float) -> bool:
         """Whether a visible pull request page's ask at monotonic *at* may ask for the list.
@@ -235,6 +303,44 @@ class ListProbe:
             self.checked_at
         ) <= timedelta(seconds=FRESHNESS_WINDOW_S)
 
+    def issue_vouches(self, now: datetime) -> bool:
+        """Whether the shared probe vouched for the Issues catalog within a freshness window."""
+
+        return self.issue_checked_at is not None and now - pull_list.parse_stamp(
+            self.issue_checked_at
+        ) <= timedelta(seconds=FRESHNESS_WINDOW_S)
+
+    def _failed_holds(self, now: datetime) -> bool:
+        if self._failed is None:
+            return False
+        if self._failed_is_network and gh_budget.network_error_recovered(
+            "network_error", utc_stamp(self._failed)
+        ):
+            return False
+        coord = current_connectivity()
+        if coord is not None:
+            coord.check_wake()
+            if (coord.recovered_at is not None and self._failed < coord.recovered_at) or (
+                self.last_probe_outcome == "failed" and self.last_probe_epoch < coord.recovery_epoch
+            ):
+                return False
+        return now - self._failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
+
+    def issue_due(self, now: datetime) -> bool:
+        """Whether the shared probe may start for an Issues ask at *now*."""
+
+        if gh_budget.connectivity_would_defer():
+            return False
+        gap = max(self.gap_s(), FULL_REFRESH_S) if gh_budget.over_ceiling(now) else self.gap_s()
+        return not (
+            self.probing
+            or self.issue_saw is not None
+            or gh_budget.connectivity_would_defer(retry=False)
+            or gh_budget.held_until(now) is not None
+            or self._failed_holds(now)
+            or (self._attempt is not None and now - self._attempt < timedelta(seconds=gap))
+        )
+
     def gap_s(self) -> float:
         """The least gap to the next probe: the floor, doubled for each paid idle probe
         past :data:`PAID_PROBES_BEFORE_SLOWING`, up to :data:`MAX_PAID_PROBE_S`."""
@@ -253,16 +359,16 @@ class ListProbe:
         ceiling (:func:`.gh_budget.over_ceiling`).
         """
 
+        if gh_budget.connectivity_would_defer():
+            return False
         # Over the process's own ceiling, probes slow to the full-read interval.
         gap = max(self.gap_s(), FULL_REFRESH_S) if gh_budget.over_ceiling(now) else self.gap_s()
         return not (
             self.probing
             or self.saw is not None
+            or gh_budget.connectivity_would_defer(retry=False)
             or gh_budget.held_until(now) is not None
-            or (
-                self._failed is not None
-                and now - self._failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
-            )
+            or self._failed_holds(now)
             or (self._attempt is not None and now - self._attempt < timedelta(seconds=gap))
         )
 
@@ -314,20 +420,58 @@ class ListProbe:
                 raise
 
     async def _run(self, repository: ListedRepository) -> None:
+        if is_manual_offline():
+            return
         now = pull_list.utc_now()
+        if gh_budget.connectivity_defer(retry=False):
+            return
+        if (
+            await asyncio.to_thread(
+                gh_budget.read_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                now=now,
+            )
+            is not None
+        ):
+            return
         self._attempt = now
         try:
             outcome = await self._ask(repository, now)
         except Exception as exc:
+            # Explicit manual offline mode is not a transport failure: never poison probe
+            # failure latches or host health when Work offline short-circuits a probe.
+            if is_manual_offline():
+                log.debug("skipped list probe failure for %s in offline mode", repository.source)
+                return
             # Nothing waits on a probe but the catalog's freshness: any failure leaves the
             # scan to its window cadence for a window, as a failed record probe does.
             self._failed = now
+            self._failed_is_network = (
+                isinstance(exc, PullDataError) and exc.state == "network_error"
+            )
+            cause = _probe_failure_cause(exc)
+            coord = current_connectivity()
+            self.last_probe_outcome = "failed"
+            self.last_probe_cause = cause
+            self.last_probe_at = utc_stamp(now)
+            self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
+            if coord is not None and cause is not None:
+                coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if isinstance(exc, PullDataError):
                 log.debug("probing the pull requests of %s failed: %s", repository.source, exc)
             else:
                 log.exception("probing the pull requests of %s failed", repository.source)
             return
         self._failed = None
+        self._failed_is_network = False
+        coord = current_connectivity()
+        self.last_probe_outcome = "ok"
+        self.last_probe_cause = None
+        self.last_probe_at = utc_stamp(now)
+        self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
+        if coord is not None:
+            coord.record_success(network_cause.GITHUB_API_HOST)
         if outcome == "unchanged":
             # When the probe asked, not when it ended: GitHub may change while it runs.
             # Less the lists' lag while the pulls page may still hide a change.
@@ -369,7 +513,7 @@ class ListProbe:
             self._etags.pop(path, None)
         return found
 
-    async def _ask(self, repository: ListedRepository, now: datetime) -> ListProbeOutcome:
+    async def _ask(self, repository: ListedRepository, now: datetime) -> ListProbeOutcome | None:
         answered = await self._get(probe_path(repository))
         paid = answered is not None
         if answered is not None:
@@ -378,6 +522,8 @@ class ListProbe:
             self._pulls_settled = False
         assert self._newest is not None
         row, is_pull = self._newest
+        issue_newest_row = row
+        issue_is_pull = is_pull
         if row is not None and not is_pull:
             # An issue is newest, and a pull request may have changed just before it: the
             # pulls page says. Its answer may run ``PULLS_LAG_S`` behind such a change, so
@@ -393,8 +539,49 @@ class ListProbe:
                     self._newest_pull = (newest_pull[0],)
             assert self._newest_pull is not None
             row = self._newest_pull[0]
+
+        def check_catalog() -> tuple[Literal["holds", "stale", "absent"] | None, bool, bool]:
+            if issue_newest_row is None or not issue_is_pull:
+                return (
+                    _issue_catalog_holds(repository, issue_newest_row),
+                    False,
+                    _catalog_holds(repository, row),
+                )
+            return (
+                None,
+                _issue_catalog_fresh_through(repository, issue_newest_row[1]),
+                _catalog_holds(repository, row),
+            )
+
+        checked = await decide_again(check_catalog)
+        if checked is None:
+            # The catalog stayed in use past a write's wait: leave ``saw`` and the
+            # freshness vouches untouched so the next probe checks again.
+            return None
+        issue_status, issue_fresh, pull_holds = checked
+        # Update Issues catalog observation from the same /issues?per_page=1 response.
+        issue_changed = False
+        if issue_status is not None:
+            issue_held = (issue_newest_row,)
+            if issue_status == "holds":
+                self._issue_scanned_for = None
+                if self.issue_checked_at is None or now > pull_list.parse_stamp(
+                    self.issue_checked_at
+                ):
+                    self.issue_checked_at = utc_stamp(now)
+            elif issue_status == "stale" and self._issue_scanned_for != issue_held:
+                self.issue_saw = issue_held
+                issue_changed = True
+        elif issue_fresh:
+            self._issue_scanned_for = None
+            if self.issue_checked_at is None or now > pull_list.parse_stamp(self.issue_checked_at):
+                self.issue_checked_at = utc_stamp(now)
+        else:
+            # A newer PR may mask an issue updated just before it; clear any earlier vouch
+            # so scan_is_due falls back to FRESHNESS_WINDOW_S instead of FULL_REFRESH_S.
+            self.issue_checked_at = None
         held = (row,)
-        if await asyncio.to_thread(_catalog_holds, repository, row):
+        if pull_holds:
             self._scanned_for = None
             outcome: ListProbeOutcome = "unchanged"
         elif self._scanned_for == held:
@@ -402,7 +589,9 @@ class ListProbe:
         else:
             self.saw = held
             outcome = "changed"
-        self._paid_idle = self._paid_idle + 1 if paid and outcome != "changed" else 0
+        self._paid_idle = (
+            self._paid_idle + 1 if paid and outcome != "changed" and not issue_changed else 0
+        )
         return outcome
 
     def scan_started(self) -> None:
@@ -410,6 +599,12 @@ class ListProbe:
 
         if self.saw is not None:
             self._scanned_for, self.saw = self.saw, None
+
+    def issue_scan_started(self) -> None:
+        """An Issues delta scan starts now: the issue change a probe saw has had its scan."""
+
+        if self.issue_saw is not None:
+            self._issue_scanned_for, self.issue_saw = self.issue_saw, None
 
 
 _PROBES: WeakKeyDictionary[RefreshCoordinator, dict[str, ListProbe]] = WeakKeyDictionary()
@@ -437,6 +632,14 @@ def checked_at(coordinator: RefreshCoordinator | None, source: str) -> str | Non
     return probe.checked_at if probe is not None else None
 
 
+def active_probes(coordinator: RefreshCoordinator | None) -> tuple[ListProbe, ...]:
+    """All in-memory list probes under *coordinator*, without creating any."""
+
+    if coordinator is None:
+        return ()
+    return tuple(_PROBES.get(coordinator, {}).values())
+
+
 __all__ = [
     "LIST_PROBE_FLOOR_S",
     "LIST_PROBE_S",
@@ -445,6 +648,7 @@ __all__ = [
     "PULLS_LAG_S",
     "ListProbe",
     "ListProbeOutcome",
+    "active_probes",
     "checked_at",
     "list_probe",
     "probe_path",

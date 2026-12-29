@@ -281,9 +281,24 @@ def _reason_location(path: object, *, root: str) -> str:
 
     if not isinstance(path, list | tuple) or not path:
         return root
-    parts = cast(Sequence[object], path)
-    named = ".".join(str(part)[:_MAX_CONFIG_NAME_LENGTH] for part in parts[:_MAX_PATH_PARTS])
-    return f"{root}." + named + ("..." if len(parts) > _MAX_PATH_PARTS else "")
+    raw_parts = cast(Sequence[object], path)
+    parts = list(raw_parts[:_MAX_PATH_PARTS])
+    # Never echo user-supplied keys (emails, repository slugs, or unknown keys) under
+    # contributor_aliases in error locations.
+    if len(parts) >= 2 and parts[0] == "contributor_aliases":
+        if parts[1] == "global":
+            if len(parts) >= 3:
+                parts[2] = "<email>"
+        elif parts[1] == "repos":
+            if len(parts) >= 3:
+                parts[2] = "<repo>"
+            if len(parts) >= 4:
+                parts[3] = "<email>"
+        else:
+            for idx in range(1, len(parts)):
+                parts[idx] = "<key>"
+    named = ".".join(str(part)[:_MAX_CONFIG_NAME_LENGTH] for part in parts)
+    return f"{root}." + named + ("..." if len(raw_parts) > _MAX_PATH_PARTS else "")
 
 
 def record_reasons(error: ValidationError) -> list[str]:
@@ -318,6 +333,8 @@ def config_reasons(result: ValidationResult) -> list[str]:
         rule = error.get("code") or error.get("validator") or "invalid"
         offending = error.get("property")
         where = _reason_location(error.get("path"), root="config")
+        if where.startswith("config.contributor_aliases"):
+            offending = None
         named = f" ({str(offending)[:_MAX_CONFIG_NAME_LENGTH]})" if offending is not None else ""
         reasons.append(f"{where}: {rule}{named}")
     for error in result.semantic.errors:

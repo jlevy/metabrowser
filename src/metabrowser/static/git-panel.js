@@ -38,6 +38,11 @@
   // rows is enough that the page usually lands before the user reaches
   // the end.
   const PAGE_AHEAD_PX = 240;
+  // Consecutive `history_stale` answers automatically retried in place before
+  // surfacing a retryable page failure, so a repo mutating faster than a walk
+  // can complete never loops unboundedly ("Automatic Live Updates" in
+  // docs/design-system.md).
+  const MAX_STALE_AUTO_REFRESHES = 2;
 
   /**
    * The panel's whole mutable state. Kept in one object so a reload can
@@ -55,7 +60,7 @@
    * @property {number | null} failedPage Logical page whose request failed.
    * @property {string | null} retryCursor Cursor retained for an in-place retry.
    * @property {boolean} retryInitial Whether the failed request starts a session.
-   * @property {boolean} stale The server answered that this walk's refs moved.
+   * @property {boolean} retryStaleRefresh Whether Retry should start a fresh in-place walk.
    * @property {boolean} endReached Git reported the real end of this session.
    * @property {string | null} headRevision
    * @property {string | null} headRef
@@ -66,6 +71,7 @@
    * @property {MetabrowserGitHistoryWindowRange | null} mountedRange
    * @property {string} scopeFingerprint
    * @property {Map<number, string>} cursorByPage Replay cursor for every visited page.
+   * @property {Set<string>} loadedRefNames Distinct ref names observed on loaded history pages.
    * @property {{commitCount: number, firstCommitAt: number | null} | null} summary
    */
 
@@ -89,7 +95,7 @@
       failedPage: null,
       retryCursor: null,
       retryInitial: false,
-      stale: false,
+      retryStaleRefresh: false,
       endReached: false,
       headRevision: null,
       headRef: null,
@@ -104,6 +110,7 @@
       // single request. Growth is one entry per LOG_LIMIT rows walked —
       // about 1 MiB at the validated 1,454,667-row corpus — not per row.
       cursorByPage: new Map(),
+      loadedRefNames: new Set(),
       // The header tally, loaded off the render path like the file
       // tree's summary row; null renders the pending shimmer.
       summary: null,
@@ -116,6 +123,10 @@
   let commitDiffHandle = null;
   /** @type {Map<string, string>} */
   let refColors = new Map();
+  /** @type {string[]} Known ref names from `/api/git/refs` for corpus-aware nav chip compaction. */
+  let repoRefNames = [];
+  /** @type {{repoRefs: string[], signature: string, labels: Map<string, string>} | null} */
+  let compactNavRefCache = null;
   /** @type {Map<string, MetabrowserGitCommitDetail>} */
   const detailCache = new Map();
   /** @type {Map<string, Promise<MetabrowserGitCommitDetail | null>>} */
@@ -153,7 +164,7 @@
   // so its refs can be brought up to date in place without touching the diff under it.
   // Released when that view is relinquished or disposed. `token` names the mount without
   // holding its DOM, which is all a confirmation still on its way keeps.
-  /** @typedef {{token: number, revision: string, refs: string, generation: number, identity: Element}} MountedSummary */
+  /** @typedef {{token: number, revision: string, commit: MetabrowserGitCommit, refs: string, generation: number, identity: Element, byline: HTMLElement | null}} MountedSummary */
   /**
    * What the repository gate answered: a repository, an answer that the root is not
    * one, or no answer at all.
@@ -163,6 +174,44 @@
   /** @type {MountedSummary | null} */
   let mountedSummary = null;
   let summaryMounts = 0;
+
+  /**
+   * Strictly offline cached GitHub contributor attribution lookup populated lazily via the
+   * shared `sdk().objects.projection({ name: "github-contributors" })` handle when available,
+   * or read-only `GET /api/plugin/github/contributors` with cached `ETag` / `If-None-Match`
+   * revalidation otherwise. Never permanently latches `loaded = true` on a cold empty or failed
+   * read, so commit rows and the mounted commit detail byline pick up canonical GitHub
+   * identities automatically once hydrated without spamming redundant fetches.
+   *
+   * @typedef {{
+   *   loaded: boolean,
+   *   etag: string | null,
+   *   inFlight: Promise<void> | null,
+   *   sig: string,
+   *   byGitId: Map<string, string>,
+   *   byOid: Map<string, string>,
+   *   profiles: Map<string, {login: string, name: string | null, avatarUrl: string | null}>,
+   * }} ContributorIdentityStore
+   */
+  /** @returns {ContributorIdentityStore} */
+  function emptyContributorIdentities() {
+    return {
+      loaded: false,
+      etag: null,
+      inFlight: null,
+      sig: "",
+      byGitId: new Map(),
+      byOid: new Map(),
+      profiles: new Map(),
+    };
+  }
+  /** @type {ContributorIdentityStore} */
+  let contributorIdentities = emptyContributorIdentities();
+  let contributorIdentitiesGeneration = 0;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let contributorProjectionHandle = null;
+  /** @type {() => void} */
+  let unsubContributorProjection = () => {};
   // Commits the server answered `commit_not_found` for: the repository does not have
   // them, which is not a failed request. Bounded like the detail cache.
   /** @type {Set<string>} */
@@ -244,6 +293,9 @@
   /** @type {Map<number, number>} */
   const headReads = new Map();
   let recoveringSession = false;
+  let staleAutoRefreshes = 0;
+  /** @type {{shown: boolean, ordinal: number, offsetPx: number, through: number} | null} */
+  let staleRecoveryPlace = null;
   /** @type {{start: number, end: number} | null} */
   let wantedRange = null;
   /** @type {Promise<void> | null} */
@@ -317,6 +369,443 @@
    */
   function measureAsync(label, work, meta) {
     return perf()?.measureAsync?.(label, work, meta) ?? work();
+  }
+
+  const GITHUB_AVATAR_URL_RE =
+    /^https:\/\/avatars\.githubusercontent\.com\/(?:u|in)\/[0-9]{1,20}\?s=(?:40|80)$/;
+
+  /** @param {unknown} raw @returns {string | null} */
+  function safeHttpsAvatarUrl(raw) {
+    if (typeof raw !== "string") {
+      return null;
+    }
+    const trimmed = raw.trim();
+    return GITHUB_AVATAR_URL_RE.test(trimmed) ? trimmed : null;
+  }
+
+  /** @returns {boolean} */
+  function isGithubRepository() {
+    const ctx = typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : null;
+    return Boolean(
+      ctx &&
+        typeof ctx === "object" &&
+        (!ctx.host || ctx.host === "github.com") &&
+        typeof ctx.owner === "string" &&
+        ctx.owner.length > 0 &&
+        typeof ctx.name === "string" &&
+        ctx.name.length > 0,
+    );
+  }
+
+  function resetContributorIdentities() {
+    contributorIdentitiesGeneration += 1;
+    unsubContributorProjection();
+    unsubContributorProjection = () => {};
+    contributorProjectionHandle?.release();
+    contributorProjectionHandle = null;
+    contributorIdentities = emptyContributorIdentities();
+  }
+
+  /**
+   * Ingest a cached `GET /api/plugin/github/contributors` payload into `contributorIdentities`.
+   * Returns `true` when the normalized identity maps changed from the previous signature.
+   *
+   * @param {unknown} payload
+   * @returns {boolean}
+   */
+  function ingestContributorIdentities(payload) {
+    if (!payload || typeof payload !== "object") {
+      return false;
+    }
+    const env = /** @type {Record<string, unknown>} */ (payload);
+    /** @type {Map<string, string>} */
+    const byGitId = new Map();
+    /** @type {Map<string, string>} */
+    const byOid = new Map();
+    /** @type {Map<string, {login: string, name: string | null, avatarUrl: string | null}>} */
+    const profiles = new Map();
+
+    if (env.attributions_by_git_id && typeof env.attributions_by_git_id === "object") {
+      for (const [gitId, login] of Object.entries(
+        /** @type {Record<string, unknown>} */ (env.attributions_by_git_id),
+      )) {
+        const cleanId = gitId.trim();
+        if (cleanId && typeof login === "string" && login.trim()) {
+          byGitId.set(cleanId, login.trim());
+        }
+      }
+    }
+    if (env.attributions_by_oid && typeof env.attributions_by_oid === "object") {
+      for (const [oid, login] of Object.entries(
+        /** @type {Record<string, unknown>} */ (env.attributions_by_oid),
+      )) {
+        const cleanOid = oid.trim().toLowerCase();
+        if (cleanOid && typeof login === "string" && login.trim()) {
+          byOid.set(cleanOid, login.trim());
+        }
+      }
+    }
+    if (env.profiles && typeof env.profiles === "object") {
+      for (const [key, raw] of Object.entries(
+        /** @type {Record<string, unknown>} */ (env.profiles),
+      )) {
+        if (!raw || typeof raw !== "object") {
+          continue;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (raw);
+        const login =
+          typeof rec.login === "string" && rec.login.trim() ? rec.login.trim() : key.trim();
+        if (!login) {
+          continue;
+        }
+        profiles.set(login.toLowerCase(), {
+          login,
+          name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : null,
+          avatarUrl: safeHttpsAvatarUrl(rec.avatar_url),
+        });
+      }
+    }
+
+    const nextSig = JSON.stringify([
+      [...byGitId.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      [...byOid.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      [...profiles.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+    ]);
+    if (nextSig === contributorIdentities.sig) {
+      return false;
+    }
+    contributorIdentities.byGitId = byGitId;
+    contributorIdentities.byOid = byOid;
+    contributorIdentities.profiles = profiles;
+    contributorIdentities.sig = nextSig;
+    return true;
+  }
+
+  /**
+   * Whether a `GET /api/plugin/github/contributors` payload carries hydrated attribution or
+   * profile data rather than a cold empty, absent, or in-progress response.
+   *
+   * @param {unknown} payload
+   * @returns {boolean}
+   */
+  function isHydratedContributorPayload(payload) {
+    if (!payload || typeof payload !== "object") {
+      return false;
+    }
+    const env = /** @type {Record<string, unknown>} */ (payload);
+    if (env.state === "absent" || env.refreshing === true) {
+      return false;
+    }
+    const hasGitIds =
+      Boolean(env.attributions_by_git_id) &&
+      typeof env.attributions_by_git_id === "object" &&
+      Object.keys(/** @type {Record<string, unknown>} */ (env.attributions_by_git_id)).length > 0;
+    const hasOids =
+      Boolean(env.attributions_by_oid) &&
+      typeof env.attributions_by_oid === "object" &&
+      Object.keys(/** @type {Record<string, unknown>} */ (env.attributions_by_oid)).length > 0;
+    const hasProfiles =
+      Boolean(env.profiles) &&
+      typeof env.profiles === "object" &&
+      Object.keys(/** @type {Record<string, unknown>} */ (env.profiles)).length > 0;
+    return hasGitIds || hasOids || hasProfiles;
+  }
+
+  /**
+   * Patch mounted `.git-graph-row` author identities in place when contributor identities
+   * arrive or change, avoiding a full virtual-window teardown and avatar repaint flicker.
+   */
+  function patchVisibleCommitRowAuthors() {
+    const panel = panelElement();
+    if (!panel || !state.mountedRange) {
+      return;
+    }
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.actorIdentity !== "function") {
+      return;
+    }
+    const byOrdinal = new Map(
+      rowsForRange(state.mountedRange.start, state.mountedRange.end).map((item) => [
+        item.ordinal,
+        item.row.commit,
+      ]),
+    );
+    for (const rawRowEl of panel.querySelectorAll(".git-graph-row")) {
+      const rowEl = /** @type {HTMLElement} */ (rawRowEl);
+      const ordinal = Number(rowEl.dataset?.ordinal ?? "");
+      const commit = Number.isInteger(ordinal) ? (byOrdinal.get(ordinal) ?? null) : null;
+      if (!commit || (rowEl.dataset?.revision && rowEl.dataset.revision !== commit.id)) {
+        continue;
+      }
+      const resolved = resolveCommitAuthor(commit);
+      const nextKey = `${resolved.name}\0${resolved.avatarUrl ?? ""}`;
+      if (rowEl.dataset?.mbAuthorKey === nextKey) {
+        continue;
+      }
+      const existing = rowEl.querySelector(".git-graph-meta > .actor-identity");
+      if (!existing || typeof existing.replaceWith !== "function") {
+        continue;
+      }
+      const existingImgSrc =
+        existing.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? "";
+      const nextAvatarKey = resolved.avatarUrl ?? "";
+      if (nextAvatarKey && existingImgSrc === nextAvatarKey) {
+        const labelText = resolved.name.trim();
+        if (labelText) {
+          existing.setAttribute("role", "img");
+          existing.setAttribute("aria-label", labelText);
+          existing.removeAttribute("aria-hidden");
+        } else {
+          existing.removeAttribute("role");
+          existing.removeAttribute("aria-label");
+          existing.setAttribute("aria-hidden", "true");
+        }
+      } else {
+        const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
+          avatar: resolved.avatarUrl,
+          loading: "eager",
+          iconOnly: true,
+        });
+        existing.replaceWith(nextIdentity);
+      }
+      if (rowEl.dataset) {
+        rowEl.dataset.mbAuthorKey = nextKey;
+      }
+    }
+  }
+
+  /**
+   * Apply a GitHub contributor envelope and patch mounted Commits surfaces in place when changed.
+   *
+   * @param {unknown} payload
+   */
+  function applyContributorIdentitiesPayload(payload) {
+    const changed = ingestContributorIdentities(payload);
+    if (changed) {
+      if (mountedSummary?.byline && mountedSummary.byline.isConnected !== false) {
+        applyCommitByline(mountedSummary.byline, mountedSummary.commit);
+      }
+      if (state.rowCount > 0 && !paintHeld) {
+        patchVisibleCommitRowAuthors();
+      }
+    }
+  }
+
+  /**
+   * Read cached GitHub contributor attributions and profiles strictly offline: subscribes to
+   * the shared `"github-contributors"` projection when the SDK object store is available, or
+   * uses conditional `GET /api/plugin/github/contributors` (`ETag` / `If-None-Match`) without
+   * latching empty cold answers. Repaints visible Commits rows and patches the mounted commit
+   * detail byline in place when mappings change, without touching the mounted diff.
+   *
+   * @param {boolean} [force]
+   * @returns {Promise<void>}
+   */
+  function loadContributorIdentities(force = false) {
+    if (!isGithubRepository()) {
+      return Promise.resolve();
+    }
+    const objectsApi = sdk()?.objects;
+    if (typeof objectsApi?.projection === "function") {
+      if (!contributorProjectionHandle) {
+        try {
+          const handle = objectsApi.projection({ name: "github-contributors" });
+          const generation = contributorIdentitiesGeneration;
+          contributorProjectionHandle = handle;
+          unsubContributorProjection = handle.subscribe(() => {
+            if (generation !== contributorIdentitiesGeneration) {
+              return;
+            }
+            applyContributorIdentitiesPayload(handle.get());
+          });
+        } catch {
+          contributorProjectionHandle = null;
+          unsubContributorProjection = () => {};
+        }
+      }
+      if (contributorProjectionHandle) {
+        applyContributorIdentitiesPayload(contributorProjectionHandle.get());
+        return Promise.resolve();
+      }
+    }
+    if (!force && contributorIdentities.loaded) {
+      return Promise.resolve();
+    }
+    if (contributorIdentities.inFlight) {
+      return contributorIdentities.inFlight;
+    }
+    const generation = contributorIdentitiesGeneration;
+    /** @type {Record<string, string>} */
+    const headers = { Accept: "application/json" };
+    if (contributorIdentities.etag) {
+      headers["If-None-Match"] = contributorIdentities.etag;
+    }
+    /** @type {Promise<void> | null} */
+    let request = null;
+    request = (async () => {
+      try {
+        const response = await apiFetch("/api/plugin/github/contributors", undefined, {
+          method: "GET",
+          headers,
+          cache: "no-store",
+        });
+        if (generation !== contributorIdentitiesGeneration) {
+          return;
+        }
+        if (response.status === 304) {
+          return;
+        }
+        if (!response.ok) {
+          return;
+        }
+        const nextEtag = response.headers?.get?.("etag");
+        if (typeof nextEtag === "string" && nextEtag.trim()) {
+          contributorIdentities.etag = nextEtag.trim();
+        }
+        const payload = await response.json();
+        if (generation !== contributorIdentitiesGeneration) {
+          return;
+        }
+        applyContributorIdentitiesPayload(payload);
+        contributorIdentities.loaded = isHydratedContributorPayload(payload);
+      } catch {
+        // Strictly offline best-effort enrichment: stay on local Git author names on any error.
+      } finally {
+        if (generation === contributorIdentitiesGeneration) {
+          if (contributorIdentities.inFlight === request) {
+            contributorIdentities.inFlight = null;
+          }
+        }
+      }
+    })();
+    contributorIdentities.inFlight = request;
+    return request;
+  }
+
+  /**
+   * Resolve a commit's canonical display identity from `commit.author.contributor_id`
+   * (`git:<12-hex>`) and `commit.id` against the offline cached GitHub attribution lookup,
+   * falling back cleanly to `commit.author.name` when absent or non-GitHub.
+   *
+   * @param {MetabrowserGitCommit | null | undefined} commit
+   * @returns {{name: string, login: string | null, avatarUrl: string | null}}
+   */
+  function resolveCommitAuthor(commit) {
+    const fallbackName = commit?.author?.name || "";
+    const contributorId =
+      typeof commit?.author?.contributor_id === "string" ? commit.author.contributor_id.trim() : "";
+    const oid = typeof commit?.id === "string" ? commit.id.trim().toLowerCase() : "";
+    const attributedLogin =
+      (contributorId ? contributorIdentities.byGitId.get(contributorId) : undefined) ??
+      (oid ? contributorIdentities.byOid.get(oid) : undefined) ??
+      null;
+    const profile = attributedLogin
+      ? (contributorIdentities.profiles.get(attributedLogin.toLowerCase()) ?? null)
+      : null;
+    const canonicalLogin = profile?.login ?? attributedLogin;
+    const canonicalName = profile?.name || fallbackName || canonicalLogin || "";
+    return {
+      name: canonicalName,
+      login: canonicalLogin,
+      avatarUrl: profile?.avatarUrl ?? null,
+    };
+  }
+
+  /**
+   * Upgrade or patch a mounted `.git-commit-byline` in place with a resolved GitHub avatar
+   * and muted `@login` handle via `window.metabrowser.actorIdentity`, preserving the exact
+   * avatar `<img>` DOM node whenever `avatarUrl` is unchanged.
+   *
+   * @param {Element | null} bylineEl
+   * @param {MetabrowserGitCommit} commit
+   */
+  function applyCommitByline(bylineEl, commit) {
+    if (!bylineEl) {
+      return;
+    }
+    const resolved = resolveCommitAuthor(commit);
+    if (!resolved.avatarUrl && !resolved.login) {
+      const nameNode = bylineEl.querySelector(".git-commit-author");
+      if (nameNode && nameNode.textContent !== resolved.name) {
+        nameNode.textContent = resolved.name;
+      }
+      bylineEl.querySelector(".git-commit-author-login")?.remove();
+      return;
+    }
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.actorIdentity !== "function") {
+      const nameNode = bylineEl.querySelector(".git-commit-author");
+      if (nameNode && nameNode.textContent !== resolved.name) {
+        nameNode.textContent = resolved.name;
+      }
+      return;
+    }
+    const avatarKey = resolved.avatarUrl ?? "";
+    const existingIdentity = bylineEl.querySelector(".actor-identity");
+    const existingImgSrc =
+      existingIdentity?.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? "";
+    const existingAvatarKey =
+      existingIdentity?.getAttribute("data-mb-avatar-url") ?? existingImgSrc;
+    if (existingIdentity && existingAvatarKey === avatarKey) {
+      existingIdentity.setAttribute("data-mb-avatar-url", avatarKey);
+      const existingImg = existingIdentity.querySelector("img.actor-avatar-image");
+      if (existingImg && existingImg.getAttribute("data-mb-fallback-bound") !== "1") {
+        existingImg.setAttribute("data-mb-fallback-bound", "1");
+        const swapToGlyph = () => {
+          const fallback = pluginSdk.actorIdentity(resolved.name, {
+            avatar: null,
+            nameClass: "git-commit-author",
+          });
+          fallback.setAttribute("data-mb-avatar-url", avatarKey);
+          existingIdentity.replaceWith(fallback);
+        };
+        if (
+          "complete" in existingImg &&
+          existingImg.complete &&
+          "naturalWidth" in existingImg &&
+          existingImg.naturalWidth === 0
+        ) {
+          swapToGlyph();
+        } else {
+          existingImg.addEventListener("error", swapToGlyph, { once: true });
+        }
+      }
+      const nameNode = existingIdentity.querySelector(".git-commit-author");
+      if (nameNode && nameNode.textContent !== resolved.name) {
+        nameNode.textContent = resolved.name;
+      }
+    } else {
+      const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
+        avatar: resolved.avatarUrl,
+        nameClass: "git-commit-author",
+        loading: "eager",
+      });
+      nextIdentity.setAttribute("data-mb-avatar-url", avatarKey);
+      if (existingIdentity) {
+        existingIdentity.replaceWith(nextIdentity);
+      } else {
+        bylineEl.prepend(nextIdentity);
+      }
+    }
+    const existingLogin = bylineEl.querySelector(".git-commit-author-login");
+    const showLogin = Boolean(
+      resolved.login && resolved.login.toLowerCase() !== resolved.name.toLowerCase(),
+    );
+    if (showLogin && resolved.login) {
+      const handleText = `@${resolved.login}`;
+      if (existingLogin) {
+        if (existingLogin.textContent !== handleText) {
+          existingLogin.textContent = handleText;
+        }
+      } else {
+        const loginSpan = document.createElement("span");
+        loginSpan.className = "git-commit-author-login";
+        loginSpan.textContent = handleText;
+        bylineEl.append(loginSpan);
+      }
+    } else if (existingLogin) {
+      existingLogin.remove();
+    }
   }
 
   /**
@@ -496,12 +985,15 @@
     html += `<div class="git-commit-header${compact ? "" : " page-header"}">`;
     // A conventional-commit prefix is regular and the rest bold (docs/design-system.md,
     // "Titles").
-    html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
     if (!compact && window.METABROWSER_REPOSITORY_CONTEXT) {
-      // The header's corner, as a view header's (view-header.js): on a page whose repository
-      // is on github.com it holds the View on GitHub button, which renderCommitDetail asks
-      // for, and the subject leaves it room from first paint.
-      html += '<span class="view-header-end" data-counterpart></span>';
+      // Inline right after the subject so View on GitHub sits directly beside the commit title.
+      html +=
+        `<div class="git-commit-title-row">` +
+        `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>` +
+        '<span class="view-header-end" data-counterpart></span>' +
+        "</div>";
+    } else {
+      html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
     }
     // The revision and its refs, `.git-commit-identity`: the commit's own identity, not its
     // author's, which is the shell's `.actor-identity` below.
@@ -524,10 +1016,11 @@
     }
     revisionGroup += "</span>";
     if (commit.refs?.length) {
-      revisionGroup += `<span class="git-commit-refs">${renderRefBadges(commit.refs, compact ? false : "inline")}</span>`;
+      revisionGroup += `<span class="git-commit-refs">${renderRefBadges(commit.refs, compact ? false : "inline", compact ? "compact" : "standard")}</span>`;
     }
     revisionGroup += "</span>";
-    const author = commit.author?.name || "";
+    const resolvedAuthor = resolveCommitAuthor(commit);
+    const author = resolvedAuthor.name;
     const age = ageHtml(commit.committed_at, {
       style: "relative",
       className: "git-commit-age",
@@ -535,14 +1028,23 @@
     });
     if (compact) {
       html += `<div class="git-commit-meta">${revisionGroup}`;
-      html += `<span class="actor-name git-commit-author">${escapeHtml(author)}</span>${age}</div>`;
+      html +=
+        `${window.metabrowser.actorIdentityHtml(author, {
+          nameClass: "git-commit-author",
+          avatar: resolvedAuthor.avatarUrl,
+          loading: "eager",
+        })}` + `${age}</div>`;
     } else {
-      // The author as a pull request's header draws its author: the shell's identity, an
-      // avatar's box, then the bold name. A commit's author has no avatar here, so the box
-      // holds the person glyph, and the line is laid out as it would be with one.
+      // The author as a pull request's header draws its author: the shell's identity,
+      // rendering cached contributor avatars directly on first paint and patched in place
+      // by `applyCommitByline` when contributor identities arrive later.
       html +=
         '<div class="git-commit-byline page-header-line">' +
-        `${window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author" })}</div>`;
+        `${window.metabrowser.actorIdentityHtml(author, {
+          nameClass: "git-commit-author",
+          avatar: resolvedAuthor.avatarUrl,
+          loading: "eager",
+        })}</div>`;
       html += `<div class="git-commit-revision-line page-header-line">${revisionGroup}</div>`;
       html += `<div class="git-commit-ages page-header-line">Committed ${age}</div>`;
     }
@@ -727,6 +1229,8 @@
     const signal = historyAbortController.signal;
     /** @type {Map<string, string>} */
     let nextColors;
+    /** @type {string[]} */
+    let nextRepoRefNames = [];
     try {
       const response = await apiFetch("/api/git/refs", undefined, { signal });
       if (signal.aborted || requestGeneration !== historyGeneration || state !== requestState) {
@@ -743,6 +1247,9 @@
         const refs = payload.refs || [];
         const headRef = refs.find((ref) => ref.is_head);
         nextColors = graphModule().buildRefColors(headRef ? headRef.id : null);
+        nextRepoRefNames = refs
+          .map((ref) => ref.name)
+          .filter((name) => typeof name === "string" && name.length > 0);
       }
     } catch {
       if (signal.aborted || requestGeneration !== historyGeneration || state !== requestState) {
@@ -750,7 +1257,19 @@
       }
       nextColors = graphModule().buildRefColors(null);
     }
-    if (applyRefColors(nextColors) && state.rowCount > 0 && !paintHeld && viewHelpersReady) {
+    const prevCompactLabels = compactNavRefCache?.labels ?? null;
+    repoRefNames = nextRepoRefNames;
+    compactNavRefCache = null;
+    let changed = applyRefColors(nextColors);
+    if (!changed && prevCompactLabels !== null) {
+      const nextCompactLabels = compactNavRefLabels();
+      if (nextCompactLabels === null || !refColorsEqual(prevCompactLabels, nextCompactLabels)) {
+        refColorsVersion += 1;
+        rowDataVersion += 1;
+        changed = true;
+      }
+    }
+    if (changed && state.rowCount > 0 && !paintHeld && viewHelpersReady) {
       renderVirtualRows(true);
     }
   }
@@ -831,6 +1350,18 @@
       previousCursor: wirePage.previous_cursor ?? null,
     });
     state.scopeFingerprint = fingerprint;
+    let addedRefName = false;
+    for (const commit of commits) {
+      for (const ref of commit.refs || []) {
+        if (ref.name && !state.loadedRefNames.has(ref.name)) {
+          state.loadedRefNames.add(ref.name);
+          addedRefName = true;
+        }
+      }
+    }
+    if (addedRefName) {
+      compactNavRefCache = null;
+    }
     adoptRowRefs(commits);
     if (!refreshing && !recoveringSession) {
       void revalidateMountedSummary();
@@ -860,6 +1391,7 @@
     state.loadingPage = expectedPage;
     state.failed = false;
     state.failedPage = null;
+    state.retryStaleRefresh = false;
     const canPaint = () => !options.background || (viewHelpersReady && panelInFront());
     if (canPaint()) {
       renderPanel();
@@ -867,6 +1399,7 @@
     const requestGeneration = historyGeneration;
     const requestState = state;
     let recoverSession = false;
+    let staleRefresh = false;
     let loaded = false;
     try {
       /** @type {Record<string, string>} */
@@ -891,11 +1424,15 @@
         }
         recoverSession = failure === "recover";
         if (failure === "stale") {
-          state.stale = true;
-          rowDataVersion += 1;
           // The refs moved, and a replace ref or a graft among them changes a commit's
           // first parent, so a kept comparison may no longer be the answer.
           clearComparisonCache();
+          if (!refreshing && staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES) {
+            staleRefresh = true;
+            staleAutoRefreshes += 1;
+          } else {
+            state.retryStaleRefresh = true;
+          }
         }
         throw new Error(`HTTP ${response.status}`);
       }
@@ -927,13 +1464,18 @@
       }
       state.retryCursor = null;
       state.retryInitial = false;
+      state.retryStaleRefresh = false;
+      if (!refreshing && (!options.initial || state.endReached)) {
+        staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
+      }
       loaded = true;
     } catch {
       if (
         requestGeneration === historyGeneration &&
         state === requestState &&
         !recoverSession &&
-        !state.stale
+        !staleRefresh
       ) {
         state.failed = true;
         state.failedPage = expectedPage;
@@ -945,7 +1487,7 @@
       if (requestGeneration === historyGeneration && state === requestState) {
         state.loading = false;
         state.loadingPage = null;
-        if (canPaint()) {
+        if (!recoverSession && !staleRefresh && canPaint()) {
           renderPanel();
           selectNewestWhenReady();
         }
@@ -953,6 +1495,13 @@
     }
     if (recoverSession && requestGeneration === historyGeneration && state === requestState) {
       await recoverHistorySession();
+    } else if (staleRefresh && requestGeneration === historyGeneration && state === requestState) {
+      await refreshHistory({
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        _stale: true,
+      });
     }
     return loaded;
   }
@@ -1046,7 +1595,7 @@
           return;
         }
         renderVirtualRows(true);
-        if (state.failed || state.stale) {
+        if (state.failed) {
           wantedRange = null;
         }
       }
@@ -1162,7 +1711,7 @@
       if (refs?.length) {
         const group = document.createElement("span");
         group.className = "git-commit-refs";
-        group.innerHTML = renderRefBadges(refs, "inline");
+        group.innerHTML = renderRefBadges(refs, "inline", "standard");
         mounted.identity.append(group);
       }
       mounted.refs = key;
@@ -1390,10 +1939,10 @@
    * @returns {MetabrowserGitCommitSummary}
    */
   function summaryOf(detail) {
-    const { subject, author, committed_at: committedAt } = detail.commit;
+    const { subject, committed_at: committedAt } = detail.commit;
     return {
       subject,
-      author: author?.name || null,
+      author: resolveCommitAuthor(detail.commit).name || null,
       committedAt: Number.isFinite(committedAt) && committedAt > 0 ? committedAt : null,
       missing: false,
     };
@@ -1614,6 +2163,9 @@
         // github.com links they are. A page with no repository identity asks for no
         // resolver, which it would answer with none.
         pluginSdk.repository ? pluginSdk.loadRepositoryLinks() : null,
+        body.html !== "" && typeof pluginSdk.loadKpressAssets !== "function"
+          ? pluginSdk.ensureAsset("sdk-views")
+          : null,
       ]);
       if (body.html !== "") {
         bodyStyles ??= pluginSdk.loadKpressAssets(body.assets);
@@ -2247,9 +2799,7 @@
     placeholder.className = "git-history-page-placeholder";
     placeholder.style.height = `${count * graphModule().SWIMLANE_HEIGHT}px`;
     placeholder.setAttribute("role", "status");
-    if (state.stale) {
-      placeholder.appendChild(staleHistoryNotice());
-    } else if (state.failed && state.failedPage !== null) {
+    if (state.failed && state.failedPage !== null) {
       placeholder.appendChild(failedPageNotice());
     } else {
       // A pending page shows the shape of the rows it is holding space
@@ -2475,6 +3025,18 @@
       state.focusedOrdinal = activeOrdinal;
     }
 
+    // Preserve scrollTop across DOM updates: WebKit can clamp the outer scroller to 0
+    // when replacing or removing children momentarily shrinks the only child of #tab-git.
+    const preservedScrollTop = scroller.scrollTop;
+    const prevMinHeight = list.style.minHeight;
+    const holdHeight = Math.max(
+      list.scrollHeight || 0,
+      range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx,
+    );
+    if (holdHeight > 0) {
+      list.style.minHeight = `${holdHeight}px`;
+    }
+
     /** @type {HTMLElement} */
     let top;
     /** @type {HTMLElement} */
@@ -2653,6 +3215,10 @@
       host.replaceChildren(...desiredNodes);
     }
 
+    list.style.minHeight = prevMinHeight;
+    if (scroller.scrollTop !== preservedScrollTop) {
+      scroller.scrollTop = preservedScrollTop;
+    }
     list.dataset.historyEnd = state.endReached ? "true" : "false";
     list.dataset.historyRows = String(state.rowCount);
     list.setAttribute("aria-busy", state.loading ? "true" : "false");
@@ -2679,8 +3245,7 @@
     if (
       presentRevisionByOrdinal.size < range.end - range.start &&
       !state.loading &&
-      !state.failed &&
-      !state.stale
+      !state.failed
     ) {
       scheduleRangeLoad(range);
     }
@@ -2986,30 +3551,6 @@
   }
 
   /**
-   * The typed stale state: the refs this walk was fingerprinted by moved, so the
-   * rows above are history as it was when the list loaded. Refresh starts a new
-   * walk over the refs as they are now.
-   *
-   * @returns {HTMLElement}
-   */
-  function staleHistoryNotice() {
-    const notice = document.createElement("div");
-    notice.className = "git-graph-more git-graph-more-failed git-history-stale";
-    notice.setAttribute("role", "status");
-    const text = document.createElement("span");
-    text.textContent = "History changed since this list loaded.";
-    const refresh = document.createElement("button");
-    refresh.type = "button";
-    refresh.className = "btn git-history-refresh";
-    refresh.textContent = "Refresh";
-    refresh.addEventListener("click", () => {
-      void refreshHistory();
-    });
-    notice.append(text, refresh);
-    return notice;
-  }
-
-  /**
    * A page of history that did not load, where its rows go or at the list's end: what
    * failed, and Retry, which asks for that page again (`retryFailedPage`).
    *
@@ -3031,9 +3572,21 @@
     return notice;
   }
 
-  /** Retry the exact failed append or replay request. */
+  /** Retry the exact failed append or replay request (or restart a stale walk). */
   async function retryFailedPage() {
     if (!state.failed || state.failedPage === null) {
+      return;
+    }
+    if (state.retryStaleRefresh) {
+      const savedPlace = staleRecoveryPlace;
+      staleRecoveryPlace = null;
+      staleAutoRefreshes = 0;
+      await refreshHistory({
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        ...(savedPlace !== null ? { _place: savedPlace } : {}),
+      });
       return;
     }
     await loadPage(state.retryCursor, state.failedPage, { initial: state.retryInitial });
@@ -3061,8 +3614,6 @@
       trailing.style.setProperty("--git-skeleton-row-height", `${graphModule().SWIMLANE_HEIGHT}px`);
       trailing.style.height = `${graphModule().SWIMLANE_HEIGHT * 2}px`;
       trailing.setAttribute("aria-label", "Loading more history");
-    } else if (state.stale) {
-      trailing = staleHistoryNotice();
     } else if (state.failed && state.failedPage === state.nextPageNumber) {
       trailing = failedPageNotice();
     }
@@ -3105,12 +3656,51 @@
     // subject does, and long before the age does: a row that cannot fit
     // everything should drop chip text, then ellipsize the subject, and
     // never push the age off the row.
-    const refs = renderRefBadges(commit.refs || []);
-    body.innerHTML =
-      (refs ? `<span class="git-graph-refs">${refs}</span>` : "") +
-      `<span class="git-graph-subject">${subjectHtml(commit.subject)}</span>` +
-      `<span class="git-graph-meta"><span class="actor-name">${escapeHtml(commit.author?.name || "")}</span>` +
-      `${ageHtml(commit.committed_at, { className: "git-graph-age" })}</span>`;
+    const rowRefs = commit.refs || [];
+    const refs =
+      rowRefs.length > 0
+        ? renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))
+        : "";
+    if (refs) {
+      const refsEl = document.createElement("span");
+      refsEl.className = "git-graph-refs";
+      refsEl.innerHTML = refs;
+      body.appendChild(refsEl);
+    }
+    const subjectEl = document.createElement("span");
+    subjectEl.className = "git-graph-subject";
+    subjectEl.innerHTML = subjectHtml(commit.subject);
+    body.appendChild(subjectEl);
+
+    const metaEl = document.createElement("span");
+    metaEl.className = "git-graph-meta";
+    const resolvedAuthor = resolveCommitAuthor(commit);
+    element.dataset.mbAuthorKey = `${resolvedAuthor.name}\0${resolvedAuthor.avatarUrl ?? ""}`;
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.actorIdentity === "function") {
+      metaEl.appendChild(
+        pluginSdk.actorIdentity(resolvedAuthor.name, {
+          avatar: resolvedAuthor.avatarUrl,
+          loading: "eager",
+          iconOnly: true,
+        }),
+      );
+    } else {
+      const fallbackIdentity = document.createElement("span");
+      fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
+        avatar: resolvedAuthor.avatarUrl,
+        loading: "eager",
+        iconOnly: true,
+      });
+      metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
+    }
+    const ageSpan = window.MetabrowserFormatters?.ageLabel?.(document, commit.committed_at, {
+      className: "git-graph-age",
+    });
+    if (ageSpan) {
+      metaEl.appendChild(ageSpan);
+    }
+    body.appendChild(metaEl);
     element.appendChild(body);
 
     element.addEventListener("click", () => selectCommit(commit.id, { rowElement: element }));
@@ -3135,22 +3725,86 @@
   }
 
   /**
+   * Compute (and memoize per distinct ref-corpus signature) the compacted visible labels
+   * used ONLY by Commits navigation rows (`.git-graph-row`). Every other surface
+   * (commit summary header, hover card, pull request header, Files revision selector)
+   * keeps full-length ref labels.
+   *
+   * @param {MetabrowserGitRef[]} [rowRefs]
+   * @returns {Map<string, string> | null}
+   */
+  function compactNavRefLabels(rowRefs = []) {
+    const compactor = sdk()?.compactRefLabels;
+    if (typeof compactor !== "function") {
+      return null;
+    }
+    if (
+      compactNavRefCache !== null &&
+      compactNavRefCache.repoRefs === repoRefNames &&
+      rowRefs.every((ref) => !ref.name || compactNavRefCache?.labels.has(ref.name))
+    ) {
+      return compactNavRefCache.labels;
+    }
+    if (state.loadedRefNames.size === 0 && state.rowCount > 0) {
+      for (const pageNumber of state.pageCache.keys()) {
+        const page = state.pageCache.peek(pageNumber);
+        if (!page) {
+          continue;
+        }
+        for (const commit of page.commits) {
+          for (const ref of commit.refs || []) {
+            if (ref.name) {
+              state.loadedRefNames.add(ref.name);
+            }
+          }
+        }
+      }
+    }
+    /** @type {Set<string>} */
+    const targets = new Set(state.loadedRefNames);
+    for (const ref of rowRefs) {
+      if (ref.name) {
+        targets.add(ref.name);
+      }
+    }
+    if (targets.size === 0) {
+      return null;
+    }
+    const sortedTargets = [...targets].sort();
+    const signature = sortedTargets.join("\0");
+    if (
+      compactNavRefCache !== null &&
+      compactNavRefCache.repoRefs === repoRefNames &&
+      compactNavRefCache.signature === signature
+    ) {
+      return compactNavRefCache.labels;
+    }
+    const labels = compactor(sortedTargets, { allLabels: repoRefNames });
+    compactNavRefCache = { repoRefs: repoRefNames, signature, labels };
+    return labels;
+  }
+
+  /**
    * @param {MetabrowserGitRef[]} refs
    * @param {"inline"|"sibling"|false} [menu]
+   * @param {"compact"|"standard"} [size]
+   * @param {ReadonlyMap<string, string> | null} [displayLabels]
    * @returns {string}
    */
-  function renderRefBadges(refs, menu = "sibling") {
+  function renderRefBadges(refs, menu = "sibling", size = "compact", displayLabels = null) {
     return refs
-      .map((ref) =>
-        window.metabrowser.refChipHtml(ref.name, {
+      .map((ref) => {
+        const displayLabel = displayLabels?.get(ref.name);
+        return window.metabrowser.refChipHtml(ref.name, {
           label: ref.name,
+          ...(displayLabel !== undefined && displayLabel !== ref.name ? { displayLabel } : {}),
           kind: ref.kind,
-          trunk: ref.is_trunk,
           head: ref.is_head,
           ref: ref.id,
           menu,
-        }),
-      )
+          size,
+        });
+      })
       .join("");
   }
 
@@ -3686,6 +4340,7 @@
 
     const stage = document.createElement("div");
     stage.className = "git-commit-stage";
+    stage.dataset.revision = lastSelection?.revision || commit.id;
     measure(
       "gitRevision:commitMarkup",
       () => {
@@ -3693,6 +4348,9 @@
       },
       { revision: commit.id },
     );
+    const stageByline = stage.querySelector(".git-commit-byline");
+    applyCommitByline(stageByline, commit);
+    void loadContributorIdentities();
     // Before the stage is shown: a kept render is in place at once, and one on its way
     // lands in the stage or the page, whichever holds the body when it comes.
     void placeCommitBody(stage, detail);
@@ -3732,17 +4390,24 @@
       unlinkCommitBodies(stage);
       mountCommitCounterpart(stage, commit.id);
       const identity = stage.querySelector(".git-commit-identity");
+      const mountedByline = stage.querySelector(".git-commit-byline");
       // A detail the cache did not hand out is the caller's, which vouches for it.
       const generation = refsReadIn.get(detail) ?? historyGeneration;
       mountedSummary = identity
         ? {
             token: ++summaryMounts,
             revision: commit.id,
+            commit,
             refs: refsKey(commit.refs),
             generation,
             identity,
+            byline: mountedByline instanceof HTMLElement ? mountedByline : null,
           }
         : null;
+      // Re-apply resolved identity in case offline contributor lookup settled while diff mounted.
+      if (mountedSummary?.byline) {
+        applyCommitByline(mountedSummary.byline, commit);
+      }
       // Staged in an older session, as when the history was rebuilt while the diff's
       // assets loaded: confirm its refs now.
       void revalidateMountedSummary();
@@ -3761,15 +4426,15 @@
    * @param {string} revision
    */
   function mountCommitCounterpart(root, revision) {
-    const corner = root.querySelector(".git-commit-header > .view-header-end[data-counterpart]");
+    const slot = root.querySelector(".git-commit-header .view-header-end[data-counterpart]");
     const routes = window.MetabrowserNavigationRoute;
-    if (!corner || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
+    if (!slot || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
       return;
     }
     const pathname = window.location?.pathname ?? "";
     const page =
       routes.parseCommit(pathname)?.revision === revision ? pathname : routes.commitHref(revision);
-    void window.metabrowser.mountCounterpart(corner, page);
+    void window.metabrowser.mountCounterpart(slot, page);
   }
 
   /** @param {HTMLElement} root */
@@ -3919,7 +4584,7 @@
       return;
     }
     renderVirtualRows();
-    if (state.loading || state.failed || state.stale || !state.cursor) {
+    if (state.loading || state.failed || !state.cursor) {
       return;
     }
     const remaining = content.scrollHeight - content.scrollTop - content.clientHeight;
@@ -4156,7 +4821,7 @@
    * instead of firing a duplicate request on the first Commits load; explicit Refresh and
    * Retry calls omit it so they always ask `/api/git/repo` again.
    *
-   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, reuseInitialRepo?: boolean}} [options]
+   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, reuseInitialRepo?: boolean, _stale?: boolean, _place?: {shown: boolean, ordinal: number, offsetPx: number, through: number} | null}} [options]
    * @returns {Promise<void>}
    */
   async function refreshHistory(options = {}) {
@@ -4172,7 +4837,16 @@
     refreshing = true;
     const reusedRepo = options.reuseInitialRepo === true ? initialRepoInfo : null;
     initialRepoInfo = null;
-    const place = options.inPlace === true && state.rowCount > 0 ? placeOnScreen() : null;
+    if (!options._stale) {
+      staleAutoRefreshes = 0;
+      staleRecoveryPlace = null;
+    }
+    const place =
+      options._place !== undefined
+        ? options._place
+        : options.inPlace === true && state.rowCount > 0
+          ? placeOnScreen()
+          : null;
     resetHistoryRequests();
     const walk = historyGeneration;
     // A selection's busy state is obsolete once its walk is replaced. A waiting newest
@@ -4196,6 +4870,7 @@
     }
     disposeHistoryState(state);
     state = emptyState();
+    compactNavRefCache = null;
     state.selectedId = options.selectedId ?? null;
     // The detail cache is keyed by object id, but a commit's *payload*
     // is not immutable: its refs move as branches and tags do. Keeping
@@ -4216,6 +4891,7 @@
       clearComparisonCache();
     }
     paintHeld = place !== null;
+    let retryStale = false;
     try {
       /** @type {RepoRead} */
       let read;
@@ -4241,10 +4917,14 @@
       applyRefColors(graphModule().buildRefColors(state.headRef));
 
       state.loading = false;
-      // Run refs, first log page, and summary in parallel instead of serially.
+      // Run refs, first log page, summary, and offline contributor lookup in parallel
+      // instead of serially. The tally walks the whole graph server-side and must never
+      // hold up the first page of history.
       void loadRefColors();
       void loadHistorySummary();
+      void loadContributorIdentities(options.inPlace === true && !options._stale);
       await loadNextPage(true);
+      let replayed = false;
       while (
         place !== null &&
         walk === historyGeneration &&
@@ -4256,15 +4936,48 @@
         if (!(await loadNextPage(false))) {
           break;
         }
+        replayed = true;
+      }
+      if (
+        walk === historyGeneration &&
+        !state.failed &&
+        (state.endReached ||
+          !state.cursor ||
+          (replayed && place !== null && state.rowCount >= place.through))
+      ) {
+        staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
+      }
+      retryStale =
+        walk === historyGeneration &&
+        state.failed &&
+        state.retryStaleRefresh &&
+        staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES;
+      if (!retryStale && walk === historyGeneration && state.failed && state.retryStaleRefresh) {
+        staleRecoveryPlace = place;
       }
     } finally {
-      if (place !== null) {
+      if (place !== null && !retryStale) {
         paintHeld = false;
         returnToPlace(place, walk === historyGeneration);
       }
       refreshing = false;
-      // The first page landed while the refresh still held the panel.
-      selectNewestWhenReady();
+      if (!retryStale) {
+        // The first page landed while the refresh still held the panel.
+        selectNewestWhenReady();
+      }
+    }
+    if (retryStale) {
+      staleAutoRefreshes += 1;
+      await refreshHistory({
+        ...options,
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        _stale: true,
+        _place: place,
+      });
+      return;
     }
     // Recovery confirms the summary after its replay; a full refresh does it here, for a
     // summary whose commit the first page does not hold.
@@ -4277,11 +4990,7 @@
   }
 
   /**
-   * The navigation's Refresh (static/refresh-plan.js): read the history again from the
-   * routes that follow the revision the server serves (`session_git_location` in
-   * git/routes.py), as the stale notice's Refresh does, keeping the selected row. Settles
-   * once the first page is drawn. A panel that has not read its history has nothing to
-   * refresh: its first show reads it then.
+   * Navigation Refresh (static/refresh-plan.js): re-read history keeping selection.
    *
    * @returns {Promise<void>}
    */
@@ -4289,6 +4998,8 @@
     if (!started || (state.rowCount === 0 && !state.endReached && !state.failed)) {
       return;
     }
+    staleAutoRefreshes = 0;
+    staleRecoveryPlace = null;
     await refreshHistory({ inPlace: true, selectedId: state.selectedId });
   }
 
@@ -4372,6 +5083,7 @@
     optimisticLanding = null;
     // A summary whose refs a read could not confirm tries again each time the panel shows.
     void revalidateMountedSummary();
+    void loadContributorIdentities(Boolean(contributorIdentities.etag));
 
     if (state.failed) {
       if (state.failedPage !== null) {
@@ -4469,6 +5181,9 @@
     waitingReveal = null;
     refColors = new Map();
     refColorsVersion += 1;
+    repoRefNames = [];
+    compactNavRefCache = null;
+    resetContributorIdentities();
     started = false;
     viewHelpersReady = false;
     viewHelpersFailed = false;
@@ -4940,11 +5655,15 @@
       renderFileRow,
       renderPanel,
       renderVirtualRows,
+      compactNavRefLabels,
       renderRefBadges,
       historyOrigin,
       invalidateHistoryOrigin,
       rowsForRange,
       loadNextPage,
+      loadContributorIdentities,
+      resolveCommitAuthor,
+      resetContributorIdentities,
       retryFailedPage,
       selectCommit,
       fetchCommitDetail,
@@ -4963,6 +5682,10 @@
           releaseRowCopies();
           rowDataVersion += 1;
         }
+        staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
+        repoRefNames = [];
+        compactNavRefCache = null;
         state = next;
       },
       stateForTests: () => {

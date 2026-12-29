@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import heapq
 import logging
 import mimetypes
@@ -150,7 +151,12 @@ from metabrowser.git.tree_source import (
     split_git_container_wire,
 )
 from metabrowser.gz_io import ArtifactPath
-from metabrowser.http_caching import build_scoped_etag, matches_if_none_match
+from metabrowser.http_caching import (
+    build_scoped_etag,
+    etag_headers,
+    matches_if_none_match,
+    store_tag,
+)
 from metabrowser.inventory_engine.contract import ascii_casefold
 from metabrowser.inventory_rollup import RollupOptions, build_rollup, group_rollup_children
 from metabrowser.invisible_chars import display_segment
@@ -167,6 +173,7 @@ from metabrowser.source import (
     MAX_CONTAINER_INNER_DEPTH,
     SourceSession,
     UnsupportedSourceCapabilityError,
+    is_read_subject,
 )
 from metabrowser.tree import _tree_depth_from_query
 from metabrowser.tree_filter import TreeFilter
@@ -1133,17 +1140,6 @@ def _json(payload: dict[str, Any], *, status_code: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status_code, headers={"cache-control": "no-store"})
 
 
-def _pin_etag_headers(etag: str) -> dict[str, str]:
-    """Revalidation headers for an immutable Git object at a pin-relative URL.
-
-    Pin-relative URLs omit the commit OID, so responses must revalidate with
-    ``Cache-Control: private, no-cache`` rather than ``immutable``: ``SourcePinGuard``
-    runs before any conditional check, and a pin switch changes the resolved OID
-    and ETag.
-    """
-    return {"ETag": etag, "Cache-Control": "private, no-cache"}
-
-
 def _entry_age_stamp(
     ages: RevisionAges | None, requested: GitPath, *, is_folder: bool, is_gitlink: bool
 ) -> str:
@@ -1152,6 +1148,64 @@ def _entry_age_stamp(
     name = b"/".join(requested.segments)
     stamp = ages.newest_under(name) if is_folder else ages.time_of(name)
     return "" if stamp is None else str(stamp)
+
+
+def _normalized_query(request: Request) -> str:
+    """Canonical query string folded into pinned Git revision ETags."""
+
+    return "&".join(f"{key}={value}" for key, value in sorted(request.query_params.multi_items()))
+
+
+def _git_etag(
+    route: str,
+    subject: GitRevisionSubject,
+    oid: str,
+    request: Request,
+    *extra: str,
+) -> str:
+    """Build a trust-profile-safe scoped ETag for a pinned Git revision route."""
+
+    parts = (
+        route,
+        store_tag(subject.command_target.git_dir),
+        subject.commit_oid,
+        oid,
+        _normalized_query(request),
+        "pinned:inert",
+        *extra,
+    )
+    return build_scoped_etag("\0".join(parts))
+
+
+def _git_etag_headers(etag: str) -> dict[str, str]:
+    """Revalidating private cache headers for pinned Git revision responses.
+
+    Pin-relative URLs omit the commit OID, so responses must revalidate with
+    ``Cache-Control: private, no-cache`` rather than ``immutable``: ``SourcePinGuard``
+    runs before any conditional check, and a pin switch changes the resolved OID
+    and ETag.
+    """
+
+    return {**etag_headers(etag), "Cache-Control": "private, no-cache"}
+
+
+def _git_json_etag_response(
+    request: Request,
+    subject: GitRevisionSubject,
+    route: str,
+    oid: str,
+    payload: dict[str, Any],
+    *extra: str,
+) -> Response:
+    """Return a conditional JSON response with a scoped ETag and ``304`` support."""
+
+    body = bytes(JSONResponse(payload).body)
+    digest = hashlib.sha256(body).hexdigest()[:32]
+    etag = _git_etag(route, subject, oid, request, digest, *extra)
+    headers = _git_etag_headers(etag)
+    if matches_if_none_match(request, etag, wildcard=False):
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
 
 
 def git_content_failure_response(exc: GitError) -> JSONResponse:
@@ -1318,10 +1372,16 @@ async def git_revision_rollup(
     except GitObjectUnavailableError as exc:
         return _json(_object_unavailable_payload(exc), status_code=404)
     wire = path.to_wire()
-    etag = build_scoped_etag(
-        f"git-rollup\0{located.oid}\0{wire}\0{subject.tree_source.max_files}\0{options!r}"
+    etag = _git_etag(
+        "git-rollup",
+        subject,
+        located.oid,
+        request,
+        wire,
+        str(subject.tree_source.max_files),
+        repr(options),
     )
-    headers = _pin_etag_headers(etag)
+    headers = _git_etag_headers(etag)
     if (index is None or index.tally().total_size is not None) and matches_if_none_match(
         request, etag, wildcard=False
     ):
@@ -1558,17 +1618,26 @@ async def _git_ages_status(subject: GitRevisionSubject) -> AgesStatus:
     (`/api/index/progress`) until the state is no longer `dating`.
     """
 
-    source = subject.tree_source
+    cached = subject.tree_source.cached_root_index
+    target, tree_oid, max_files = (
+        subject.command_target,
+        subject.tree_oid,
+        subject.tree_source.max_files,
+    )
 
     async def names() -> tuple[bytes, ...] | None:
-        index = await source.blob_index()
-        if index is None:
-            return None
-        return await source.derived(
-            ("ages-names", subject.tree_oid), lambda: tuple(rel for rel, _oid in index.blobs)
-        )
+        if cached is not None:
+            return tuple(path for path, _oid in cached.blobs)
+        reader = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=max_files)
+        try:
+            index = await reader.blob_index()
+            return None if index is None else tuple(path for path, _oid in index.blobs)
+        finally:
+            await reader.aclose()
 
-    return file_ages_service().request(subject.command_target, subject.commit_oid, names)
+    return file_ages_service().request(
+        target, subject.commit_oid, names, keep_on_switch=is_read_subject(subject)
+    )
 
 
 @_typed_git_failures
@@ -1787,11 +1856,15 @@ async def git_revision_tree(
     request: Request,
     subject: GitRevisionSubject,
     tree_filter: TreeFilter,
-) -> JSONResponse:
+) -> Response:
     """List one Git tree. ``entries`` are Git facts; ``tree`` is the SPA nav."""
 
     payload, status = await _git_revision_tree_payload(request, subject, tree_filter)
-    return _json(payload, status_code=status)
+    if status != 200:
+        return _json(payload, status_code=status)
+    return _git_json_etag_response(
+        request, subject, "git-tree", str(payload.get("oid") or subject.tree_oid), payload
+    )
 
 
 @_typed_git_failures
@@ -1800,7 +1873,7 @@ async def git_revision_tree_groups(
     subject: GitRevisionSubject,
     tree_filter: TreeFilter,
     group_by: GroupBy,
-) -> JSONResponse:
+) -> Response:
     """`group_by` on a Git revision: each group's tree, as `git_revision_tree` lists it.
 
     An age split cuts every band at one instant, so the bands partition the file times, and
@@ -1849,7 +1922,8 @@ async def git_revision_tree_groups(
         # The Modified within counts, as the ungrouped tree carries them, so a page that
         # draws the groups when the answer lands has them with the rows.
         grouped["recency_tallies"] = await _git_recency_tallies(status.ages, as_of)
-    return _json(grouped)
+    oid = str(envelope.get("oid") or subject.tree_oid) if envelope is not None else subject.tree_oid
+    return _git_json_etag_response(request, subject, "git-tree-groups", oid, grouped)
 
 
 def _undated_label(ages: object) -> str:
@@ -2188,20 +2262,7 @@ async def _windowed_blob_file_response(
         return JSONResponse(_with_requested_path(payload, entry, requested, ages), headers=headers)
     offset, limit = _git_text_window(request, entry, ext)
     limit = min(limit, source.max_blob_bytes - offset)
-    if ext == ".jsonl":
-        return await _windowed_jsonl_response(
-            request,
-            source,
-            entry,
-            size,
-            payload,
-            requested,
-            wire,
-            ages,
-            etag=etag,
-            headers=headers,
-        )
-    if limit > 0 and matches_if_none_match(request, etag, wildcard=False):
+    if ext != ".jsonl" and limit > 0 and matches_if_none_match(request, etag, wildcard=False):
         return Response(status_code=304, headers=headers)
     head, _size = await source.read_blob_window(
         entry.oid,
@@ -2217,6 +2278,19 @@ async def _windowed_blob_file_response(
         kind = plugin_magic_kind(head[:SNIFF_PREFIX_BYTES])
         payload.update({"type": "binary", "kind": kind, "views": _views_for_kind(kind)})
         return JSONResponse(_with_requested_path(payload, entry, requested, ages), headers=headers)
+    if ext == ".jsonl":
+        return await _windowed_jsonl_response(
+            request,
+            source,
+            entry,
+            size,
+            payload,
+            requested,
+            wire,
+            ages,
+            etag=etag,
+            headers=headers,
+        )
     if limit <= 0:
         return _json(
             {
@@ -2366,8 +2440,8 @@ async def _git_revision_file(
             return _json(_NOT_FOUND, status_code=404)
         if kind is None:
             return _json(_NOT_FOUND, status_code=404)
-        etag = build_scoped_etag(f"git-file-container\0{entry.oid}\0{wire}\0{inner}\0{kind}")
-        headers = _pin_etag_headers(etag)
+        etag = _git_etag("git-file", subject, entry.oid, request, "container", wire, inner, kind)
+        headers = _git_etag_headers(etag)
         if matches_if_none_match(request, etag, wildcard=False):
             return Response(status_code=304, headers=headers)
         return JSONResponse(
@@ -2387,11 +2461,17 @@ async def _git_revision_file(
             return _json(_NOT_FOUND, status_code=404)
         if entry.is_tree:
             age_stamp = _entry_age_stamp(ages, path, is_folder=True, is_gitlink=False)
-            etag = build_scoped_etag(
-                f"git-file-tree\0{entry.oid}\0{path.to_wire()}\0{age_stamp}\0"
-                f"{subject.tree_source.max_files}"
+            etag = _git_etag(
+                "git-file",
+                subject,
+                entry.oid,
+                request,
+                "tree",
+                path.to_wire(),
+                age_stamp,
+                str(subject.tree_source.max_files),
             )
-            headers = _pin_etag_headers(etag)
+            headers = _git_etag_headers(etag)
             if matches_if_none_match(request, etag, wildcard=False):
                 return Response(status_code=304, headers=headers)
             children = await subject.tree_source.list_tree(entry.path)
@@ -2408,8 +2488,8 @@ async def _git_revision_file(
                 headers=headers,
             )
         if entry.is_gitlink:
-            etag = build_scoped_etag(f"git-file-gitlink\0{entry.oid}\0{path.to_wire()}")
-            headers = _pin_etag_headers(etag)
+            etag = _git_etag("git-file", subject, entry.oid, request, "gitlink", path.to_wire())
+            headers = _git_etag_headers(etag)
             if matches_if_none_match(request, etag, wildcard=False):
                 return Response(status_code=304, headers=headers)
             return JSONResponse(
@@ -2422,10 +2502,17 @@ async def _git_revision_file(
         size = entry.size if entry.size is not None else (await source.object_info(entry.oid)).size
         age_stamp = _entry_age_stamp(ages, path, is_folder=False, is_gitlink=False)
         if metadata:
-            etag = build_scoped_etag(
-                f"git-file-meta\0{entry.oid}\0{entry.path.to_wire()}\0{path.to_wire()}\0{age_stamp}"
+            etag = _git_etag(
+                "git-file",
+                subject,
+                entry.oid,
+                request,
+                "meta",
+                entry.path.to_wire(),
+                path.to_wire(),
+                age_stamp,
             )
-            headers = _pin_etag_headers(etag)
+            headers = _git_etag_headers(etag)
             if matches_if_none_match(request, etag, wildcard=False):
                 return Response(status_code=304, headers=headers)
             facts: dict[str, int | str] = {"size": size}
@@ -2445,11 +2532,20 @@ async def _git_revision_file(
             )
         ext = blob_logical_ext(entry.path)
         offset, limit = _git_text_window(request, entry, ext)
-        etag = build_scoped_etag(
-            f"git-file-blob\0{entry.oid}\0{entry.path.to_wire()}\0{path.to_wire()}\0"
-            f"{age_stamp}\0{offset}\0{limit}\0{source.max_blob_bytes}"
+        etag = _git_etag(
+            "git-file",
+            subject,
+            entry.oid,
+            request,
+            "blob",
+            entry.path.to_wire(),
+            path.to_wire(),
+            age_stamp,
+            str(offset),
+            str(limit),
+            str(source.max_blob_bytes),
         )
-        headers = _pin_etag_headers(etag)
+        headers = _git_etag_headers(etag)
         if size > source.max_blob_bytes:
             return await _windowed_blob_file_response(
                 request,
@@ -2503,27 +2599,27 @@ async def git_revision_kpress_render(
         if not entry.is_blob or entry.is_symlink or entry.is_gitlink:
             return _json(_NOT_FOUND, status_code=404)
         ext = blob_logical_ext(entry.path)
+        is_get = getattr(request, "method", "GET") == "GET" and source_override is None
         response_headers: dict[str, str] = {"cache-control": "no-cache"}
-        if source_override is None:
+        if is_get:
             size = (
                 entry.size
                 if entry.size is not None
                 else (await subject.tree_source.object_info(entry.oid)).size
             )
-            etag = build_scoped_etag(
-                "\0".join(
-                    (
-                        "git-kpress",
-                        entry.oid,
-                        entry.path.to_wire(),
-                        view,
-                        profile or "",
-                        include_toc,
-                        kpress_adapter.kpress_asset_url_prefix(),
-                    )
-                )
+            etag = _git_etag(
+                "git-kpress",
+                subject,
+                entry.oid,
+                request,
+                entry.path.to_wire(),
+                view,
+                profile or "",
+                include_toc,
+                str(max_bytes),
+                kpress_adapter.kpress_asset_url_prefix(),
             )
-            response_headers = _pin_etag_headers(etag)
+            response_headers = _git_etag_headers(etag)
             if size <= max_bytes and matches_if_none_match(request, etag, wildcard=False):
                 return Response(status_code=304, headers=response_headers)
         body = (
@@ -2668,6 +2764,10 @@ async def git_revision_raw(request: Request, subject: GitRevisionSubject) -> Res
     reaches `unsupported_for_subject` rather than a 404 that would misreport a
     present file as missing. Markdown images need no path form: the link enhancer
     resolves them to GitPath wires in the pinned tree and requests the query form.
+
+    Never emits ``immutable_headers`` on unversioned ``/raw?path=<wire>`` because
+    the same URL can re-serve different content when the pin moves. Uses a scoped
+    revalidating ETag (``private, no-cache``) with ``wildcard=False``.
     """
 
     if "path" in getattr(request, "path_params", {}):
@@ -2690,8 +2790,8 @@ async def git_revision_raw(request: Request, subject: GitRevisionSubject) -> Res
             if entry.size is not None
             else (await subject.tree_source.object_info(entry.oid)).size
         )
-        etag = build_scoped_etag(f"git-raw\0{entry.oid}\0{entry.path.to_wire()}")
-        headers = _pin_etag_headers(etag)
+        etag = _git_etag("git-raw", subject, entry.oid, request, entry.path.to_wire())
+        headers = _git_etag_headers(etag)
         if size <= subject.tree_source.max_blob_bytes and matches_if_none_match(
             request, etag, wildcard=False
         ):

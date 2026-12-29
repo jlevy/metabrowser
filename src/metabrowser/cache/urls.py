@@ -74,7 +74,7 @@ class LineSelection:
         return f"{first}-L{self.end}" + (f"C{self.end_column}" if self.end_column else "")
 
 
-type SelectionKind = Literal["repository", "tree", "blob", "commit", "pull_request"]
+type SelectionKind = Literal["folder", "file", "commit", "pull-request", "issue"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,18 +100,31 @@ class RepositorySelection:
     it. ``commit`` is a validated lowercase hexadecimal object ID, possibly abbreviated.
     ``pull_tab`` is the tab of the pull request's page the URL names, with an empty value
     for Conversation, and ``pull_file`` the changed file a Changes tab URL anchors, which
-    the provider resolves once the pull request is open. The generic grammar never
-    invents a selection.
+    the provider resolves once the pull request is open. ``issue`` is a validated positive
+    issue number when ``kind == "issue"``. ``comment_anchor`` is a validated comment
+    fragment (such as ``"issuecomment-123"``) on an issue or pull-request Conversation
+    URL. ``view`` names a root repository view (such as ``"pulse"``, ``"activity"``,
+    ``"contributors"``, ``"issues"``, or ``"pulls"``) when a provider web URL selects one
+    of the repository's top-level pages. The generic grammar never invents a selection.
     """
 
-    kind: SelectionKind = "repository"
+    kind: SelectionKind = "folder"
     ref_and_path: tuple[bytes, ...] = ()
     commit: str | None = None
     pull_request: int | None = None
     pull_tab: str = ""
     pull_file: FileAnchor | None = None
+    issue: int | None = None
+    comment_anchor: str = ""
     lines: LineSelection | None = None
     plain: bool = False
+    view: str = ""
+
+    @property
+    def is_root(self) -> bool:
+        """True when this selection names the repository root rather than a named tree."""
+
+        return self.kind == "folder" and not self.ref_and_path
 
 
 @dataclass(frozen=True, slots=True)

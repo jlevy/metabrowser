@@ -41,17 +41,26 @@ function listEnvelope(state, route) {
     limit: 100,
     next_after: null,
     rows: Array.from({ length: 20 }, (_, index) => ({
+      type: "pull-request",
+      id: String(120 - index),
+      href: `/pull/${120 - index}`,
       number: 120 - index,
       title: `PR ${120 - index}`,
       state: "open",
-      draft: false,
-      merged_at: null,
-      author: "octo",
+      actor: {
+        name: "octo",
+        login: "octo",
+        avatar_url: null,
+        is_bot: false,
+        contributor_id: "gh:octo",
+      },
+      created_at: "2026-09-17T11:00:00Z",
       updated_at: "2026-09-17T11:00:00Z",
-      base_ref: "topic",
-      head_ref: `work-${120 - index}`,
-      head_repository: "octo/demo",
-      head_oid: "0".repeat(40),
+      closed_at: null,
+      merged_at: null,
+      base: { ref: "topic", sha: null, repository: null },
+      head: { ref: `work-${120 - index}`, sha: "0".repeat(40), repository: "octo/demo" },
+      labels: [],
     })),
   };
 }
@@ -111,7 +120,6 @@ function panelRig(panel, { current = null } = {}) {
       now: () => state.now,
       isVisible: () => state.visible,
       isOnline: () => state.online,
-      formatTime: (at) => at,
       formatCount: (count) => count.toLocaleString("en-US"),
       render(painted) {
         model = painted;
@@ -420,23 +428,8 @@ function pageRig(page, envelope) {
     "the newest row, drawn with its stack further down, gives way to the next",
   );
   ahead.controller.dispose();
-  // A switch made before the list held a pull request landed on the list as a landing:
-  // the first paint with a pull request lands on the top one, replacing the list's address,
-  // once. A list shown without a landing opens nothing.
-  const landing = panelRig(panel);
-  landing.state.landing = true;
-  await landing.controller.start({ shown: true });
-  await settle();
-  facts.landedOnTop = landing.openRoutes.map(({ number, tab, replace }) => ({
-    number,
-    tab,
-    replace,
-  }));
-  assert.deepEqual(facts.landedOnTop, [{ number: 120, tab: "", replace: true }]);
-  await landing.controller.refresh?.();
-  await settle();
-  assert.equal(landing.opened.length, 1, "the landing replaces the list's address once");
-  landing.controller.dispose();
+  // Opening the Pulls tab shows the `/pulls` overview rather than auto-opening the top PR,
+  // while `topPull()` still identifies the first drawn row for hidden idle comparison warming.
   const unlanded = panelRig(panel);
   await unlanded.controller.start({ shown: true });
   await settle();

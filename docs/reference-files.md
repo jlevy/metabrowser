@@ -30,12 +30,12 @@ and a folder’s file count, “4.7 MB · 138 files · 8m ago”.
 In a narrow pane a long name is cut short, with the whole name in its tooltip, and the
 values that do not fit leave the line from its end, each whole.
 When the folder is a checkout of a repository on github.com, or a mirror of one, the
-header’s upper right holds two marks: Metabrowser’s, the view you are in, and GitHub’s,
-which opens the same file or folder on github.com.
-In a browser, **View on GitHub** opens a new tab.
+name is followed by **View on GitHub**, the GitHub mark and a chevron: the mark opens
+the same file or folder on github.com, and the chevron’s menu shows the address with
+Copy Link and Open in Browser.
+In a browser, the mark opens a new tab.
 In the app, it opens a [GitHub popover](guide-macos-app.md#view-on-github).
-Command-click the button to open it in your default browser instead.
-In a narrow pane only the GitHub mark is shown.
+Command-click the mark to open it in your default browser instead.
 It opens the page at the branch you are on when your last fetch saw that branch on
 `origin`; otherwise it opens your commit, and its tooltip says that origin had no such
 branch at your last fetch, so that commit may not be on github.com either.
@@ -75,10 +75,10 @@ A [SoftSchema collection](#softschema-collections) on disk also offers **Table**
 your installed CLI shows different tabs, check
 [Release Status](guide-installation.md#release-status).
 
-**Overview** has a **File Overview** section and, when the folder has one, its
+**Overview** has a **Files Summary** section and, when the folder has one, its
 **README** rendered as a document, with the table of contents it has opened as a file;
 an entry scrolls the Overview to its heading.
-File Overview counts what the folder holds:
+Files Summary counts what the folder holds:
 
 - **Files, Ignored, and Total:** the folder’s files, the files Git ignores, and both
   together, each drawn as a bar split by file-type family.
@@ -145,7 +145,7 @@ A Git revision has no modification times, so a file’s age is the time of the l
 that changed it, as a hosting site’s file list shows, and a folder’s the newest of its
 files’. They come from `git last-modified`, which needs Git 2.53 or newer, and are read
 in the background after the page opens, so a file shows its age a moment after it shows
-its name; with an older Git a revision shows no ages, and `metab --doctor` says what to
+its name; with an older Git a revision shows no ages, and `metab doctor` says what to
 upgrade. With file ages, Modified within and By age work on a revision as on a folder: a
 file is in a window or a band by its last commit, and a file whose last commit is not
 known (a shallow clone, or a read that has not finished) is in a last group, Undated,
@@ -159,7 +159,20 @@ A folder in a group or a window is dated by the newest of the files that put it 
 and a submodule has no age, so it is in no group.
 
 The same filters are available from the command line:
-`metab ROOT --walk --type .md --age 7d`.
+`metab walk ROOT --type .md --age 7d`.
+
+## Browsing a Git Source
+
+In a repository, choose a working tree, branch, tag, or revision from the source
+selector. The address names that source and the file or folder you opened.
+A branch address follows the branch as it moves.
+A revision address keeps pointing to that commit.
+The working-tree address shows the files on disk, including local edits.
+
+Browse code on a pull request opens the pull request’s head as an ordinary link.
+Copying a code address or returning to it with Back or Forward opens the same source in
+a browser or the Mac app.
+Another window keeps its own source.
 
 ## Reading Files
 
@@ -167,7 +180,7 @@ Each file opens in the view its kind declares; a kind with several views shows t
 tabs, each with a key.
 `V` and `S` are the rendered view and the source on most kinds; an agent log gives its
 Session, Log, Charts, and Raw JSON views keys of their own.
-`metab ROOT --show PATH` prints the kind and views a file gets.
+`metab show PATH -C ROOT` prints the kind and views a file gets.
 
 | File | Views |
 | --- | --- |
@@ -357,9 +370,9 @@ The server watches the served folder and streams changes to the page.
   newly arrived row is highlighted briefly.
 - **Overview and Treemap** recount when the folder’s contents change.
 - **An open table** (a CSV or TSV file, and any other table) refreshes when its file
-  changes, whether or not the file is ignored or deep in the folder: changed rows flash
-  once, new rows above where you are reading are offered rather than pushed in, and your
-  scroll position, focused row, open menus, and unsent filter text stay.
+  changes, whether or not the file is ignored or deep in the folder: new and changed
+  rows flash once, rows arriving above where you are reading are inserted automatically
+  while your scroll position, focused row, open menus, and unsent filter text stay.
   The **Live** button above the table pauses it, and counts the changes it holds back.
 - **A container’s entries**, such as a patch file’s changed paths, are read again when
   the file changes.
@@ -425,7 +438,7 @@ number or words from the title
 To browse a folder on another machine, run `metab` there and view it here:
 
 ```shell
-metab --remote example-host --path /srv/shared-files
+metab remote example-host /srv/shared-files
 ```
 
 `metab` connects with SSH, starts `metab` on the host bound to the host’s loopback

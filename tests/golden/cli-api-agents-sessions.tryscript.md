@@ -23,7 +23,7 @@ directory so the first run fills it.
 ## Test: one session with its children
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111' -C root
 api: /api/plugin/agents/session?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111
 status: 200
 {
@@ -125,7 +125,7 @@ status: 200
 ## Test: a child session names its parent
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&agent=claude&id=agent-aaa'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&agent=claude&id=agent-aaa' -C root
 api: /api/plugin/agents/session?sync=1&now=1800000000&agent=claude&id=agent-aaa
 status: 200
 {
@@ -250,7 +250,7 @@ status: 200
 ## Test: a session found by its source file
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&path=.claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&path=.claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl' -C root
 api: /api/plugin/agents/session?sync=1&now=1800000000&path=.claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl
 status: 200
 {
@@ -314,7 +314,7 @@ status: 200
 ## Test: a Codex thread with a spawned child
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001' -C root
 api: /api/plugin/agents/session?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001
 status: 200
 {
@@ -413,7 +413,7 @@ status: 200
 ## Test: records filtered by kind
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&kind=tool-call'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&kind=tool-call' -C root
 api: /api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&kind=tool-call
 status: 200
 {
@@ -481,7 +481,7 @@ status: 200
 ## Test: records filtered by tool
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&tool=Bash'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&tool=Bash' -C root
 api: /api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&tool=Bash
 status: 200
 {
@@ -536,7 +536,7 @@ status: 200
 ## Test: records in pages, with a cursor
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001&limit=3'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/records?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001&limit=3' -C root
 api: /api/plugin/agents/records?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001&limit=3
 status: 200
 {
@@ -602,7 +602,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001&limit=3&cursor=3'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/records?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001&limit=3&cursor=3' -C root
 api: /api/plugin/agents/records?sync=1&now=1800000000&agent=codex&id=00000000-0000-4000-8000-000000000001&limit=3&cursor=3
 status: 200
 {
@@ -670,7 +670,7 @@ status: 200
 ## Test: records of one locator
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&locator=5.0'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&locator=5.0' -C root
 api: /api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&locator=5.0
 status: 200
 {
@@ -712,7 +712,7 @@ status: 200
 ## Test: live sessions
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/live?sync=1&now=1800000000'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/live?sync=1&now=1800000000' -C root
 api: /api/plugin/agents/live?sync=1&now=1800000000
 status: 200
 {

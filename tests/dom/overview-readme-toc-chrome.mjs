@@ -126,6 +126,7 @@ async function serve(flags) {
   const server = spawn(
     metab,
     [
+      "serve",
       root,
       "--no-open",
       "--port",
@@ -237,9 +238,13 @@ const EDGES = `(() => {
   return {
     paneRem: Math.round((pane.clientWidth / rem) * 100) / 100,
     card: right(view.querySelector(".folder-overview-panel-document .kpress-long-text")),
-    rules: [...view.querySelectorAll(".folder-overview-panel-heading")].map(right),
+    rules: [
+      ...view.querySelectorAll(".folder-overview-panel:not([hidden]) > .folder-overview-panel-heading"),
+    ].map(right),
     surfaces: [
-      ...view.querySelectorAll(".folder-overview-panel-surface > .folder-overview-panel-body"),
+      ...view.querySelectorAll(
+        ".folder-overview-panel-surface:not([hidden]) > .folder-overview-panel-body",
+      ),
     ].map(right),
     legend: (() => {
       const legend = view.querySelector(".file-overview-body .file-type-summary-legend");
@@ -256,7 +261,8 @@ const EDGES = `(() => {
       entryText.selectNodeContents(entry);
       const leftOf = (selector) => first.querySelector(selector).getBoundingClientRect().left;
       return {
-        rail: getComputedStyle(legend.parentElement).position === "absolute",
+        rail:
+          track.left >= body.right && getComputedStyle(legend.parentElement).position !== "absolute",
         left: box.left,
         width: box.width,
         trackLeft: track.left,

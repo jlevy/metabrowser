@@ -235,6 +235,10 @@ public nonisolated struct WebPaneState: Equatable, Sendable {
     /// its web view is let go.
     public private(set) var openedFor: URL?
 
+    /// The URL of the most recent failed navigation, so Reload retries the page that
+    /// failed (even when a different earlier page is still committed in `webView.url`).
+    public private(set) var failedURL: URL?
+
     public init() {}
 
     /// What opening the pane does to its web view.
@@ -251,11 +255,22 @@ public nonisolated struct WebPaneState: Equatable, Sendable {
     public mutating func open(_ page: WebSite.Page, hasPage: Bool) -> Opening {
         let replaces = site.map { $0 != page.site } ?? false
         site = page.site
+        failedURL = nil
         guard replaces || page.url != openedFor || !hasPage else {
             return Opening(replacesWebView: false, load: nil)
         }
         openedFor = page.url
         return Opening(replacesWebView: replaces, load: page.url)
+    }
+
+    /// Records the failing URL when a navigation displays an error overlay.
+    public mutating func noteFailure(_ url: URL?) {
+        failedURL = url
+    }
+
+    /// Clears any recorded failed navigation once a page commits, finishes, or hides the overlay.
+    public mutating func clearFailure() {
+        failedURL = nil
     }
 
     /// After Metabrowser > Clear Website Data…: whether the pane reloads, as it does when
@@ -266,16 +281,18 @@ public nonisolated struct WebPaneState: Equatable, Sendable {
         return clearing.includes(site)
     }
 
-    /// For Reload Page, and after Clear Website Data…: the page to load in place of a reload,
-    /// which does nothing in a web view without a committed page (`PageReload`), or nil to
-    /// reload the page shown.
-    public func pageToLoad(hasPage: Bool) -> URL? { hasPage ? nil : openedFor }
+    /// For Reload Page, and after Clear Website Data…: the page to load in place of a reload
+    /// (the failed URL when retrying a failed navigation, or `openedFor` when no page has
+    /// committed yet, since WebKit's reload does nothing without a committed page), or nil
+    /// to reload the committed page shown.
+    public func pageToLoad(hasPage: Bool) -> URL? { failedURL ?? (hasPage ? nil : openedFor) }
 
     /// The pane's web view was let go: `keptAfterClosing` passed after its popover closed,
     /// its folder page gave up its web view to save memory, or the page closes.
     public mutating func discard() {
         site = nil
         openedFor = nil
+        failedURL = nil
     }
 
     /// Evaluated in the app's content world before a closed pane's web view is let go:
@@ -363,7 +380,7 @@ public nonisolated enum WebPopoverLayout {
     /// viewport's (`innerWidth`) is the scale, page zoom included; `flipped` is the web
     /// view's `isFlipped`. The result is clipped to the web view, as a popover must point
     /// into its view; if none of the link is inside, the popover points at the web view's
-    /// top right corner, where the pages put their View on GitHub button.
+    /// top right corner, clear of the page's title.
     public static func anchor(_ link: CGRect, viewportWidth: CGFloat, in bounds: CGRect, flipped: Bool) -> CGRect {
         let scale = viewportWidth > 0 ? bounds.width / viewportWidth : 1
         let top = link.minY * scale

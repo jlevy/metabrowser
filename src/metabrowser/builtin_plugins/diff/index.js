@@ -151,28 +151,77 @@ function markdownLayer(comparison) {
           asked[name] = value;
         }
       }
-      const fetch = () =>
-        mb.fetchPluginData(plugin, hook, ahead ? { ...asked, prefetch: "1" } : asked);
+      const paramsWithAhead = ahead ? { ...asked, prefetch: "1" } : asked;
+      const deadline =
+        mb.errors?.withRequestDeadline ?? window.MetabrowserRequestErrors?.withRequestDeadline;
+      const canDeadline =
+        typeof deadline === "function" &&
+        typeof AbortSignal === "function" &&
+        typeof AbortSignal.timeout === "function" &&
+        typeof AbortSignal.any === "function";
+      const runFetch = (/** @type {AbortSignal | undefined} */ requestSignal) =>
+        mb.fetchPluginData(
+          plugin,
+          hook,
+          paramsWithAhead,
+          requestSignal ? { signal: requestSignal } : undefined,
+        );
+      // Bounded deadline so a hung rendered-diff fetch releases `documentRendered`'s
+      // shared pending slot instead of wedging future asks forever.
+      const fetch = (/** @type {AbortSignal | undefined} */ owner) =>
+        canDeadline ? deadline(runFetch, { owner, timeoutMs: 15_000 }) : runFetch(owner);
       // The keep is the Markdown layer's, an on-demand module a folder's diff never loads.
       const views = await module;
       if (views === null) {
-        return fetch();
+        return fetch(signal);
       }
-      return views.documentRendered.read(views.renderedKey(plugin, hook, asked), fetch, signal);
+      return views.documentRendered.read(
+        views.renderedKey(plugin, hook, asked),
+        () => fetch(undefined),
+        signal,
+      );
     },
   };
 }
 
 /**
+ * The rendered-diff `view` a tab opens a Markdown file in, matched to the reader's saved
+ * preference (`diff.show` for Changes / `"concise"`, `github.docs.show` for Docs /
+ * `"prefer-full"`), so prefetch hits the exact key `documentRendered` is read under.
+ *
+ * @param {"concise" | "prefer-full" | "full"} opens
+ * @returns {"concise" | "prefer-full" | "full"}
+ */
+export function resolvePrefetchView(opens) {
+  if (opens === "full") {
+    return "full";
+  }
+  const isDocs = opens === "prefer-full";
+  const prefKey = isDocs ? "github.docs.show" : "diff.show";
+  const fallback = isDocs ? "full" : "diff";
+  const saved = mb?.prefs?.get?.(prefKey, fallback);
+  const shown =
+    saved === "full" || saved === "diff"
+      ? saved
+      : saved === "excerpt" || (saved === "current" && fallback !== "full")
+        ? "current"
+        : fallback;
+  if (shown === "full") {
+    return isDocs ? "prefer-full" : "full";
+  }
+  return "concise";
+}
+
+/**
  * Ask for the first screen's projections while the reader is still on another tab, one at
- * a time, in the *view* the tab opens them in, so the tab finds them kept
- * (rendered-keep.js): Concise for Changes, `prefer-full` for Docs. *signal* is the page's,
- * so a page leaving stops the rest.
+ * a time, in the *view* the tab opens them in (matched to the reader's saved show
+ * preference), so the tab finds them kept (rendered-keep.js). *signal* is the page's, so
+ * a page leaving stops the rest; a single unreadable file continues to the remaining files.
  *
  * @param {NonNullable<ReturnType<typeof markdownLayer>>} markdown
  * @param {unknown} payload
  * @param {AbortSignal} [signal]
- * @param {"concise" | "prefer-full"} [view]
+ * @param {"concise" | "prefer-full" | "full"} [view]
  */
 async function prefetchMarkdown(markdown, payload, signal, view = "concise") {
   const views = await markdown.module;
@@ -196,6 +245,7 @@ async function prefetchMarkdown(markdown, payload, signal, view = "concise") {
   if (trees) {
     mb.plugins.load("structured").catch(() => {});
   }
+  const resolvedView = resolvePrefetchView(view);
   for (const fileId of first) {
     if (signal?.aborted) {
       return;
@@ -206,12 +256,125 @@ async function prefetchMarkdown(markdown, payload, signal, view = "concise") {
         (file) => /** @type {{id?: unknown} | null} */ (file)?.id === fileId,
       );
       const markdownFile = views.renderedFormat(change) === "markdown";
-      await markdown.load(fileId, signal, markdownFile ? { ahead: true, view } : { ahead: true });
+      await markdown.load(
+        fileId,
+        signal,
+        markdownFile ? { ahead: true, view: resolvedView } : { ahead: true },
+      );
     } catch {
-      return;
+      if (signal?.aborted) {
+        return;
+      }
+      // One unreadable file must not abort prefetching the remaining first-screen files.
     }
   }
 }
+
+// Bounded LRU + in-flight joining keep for `view=types` File type counts so `typeCounts`
+// (Docs tab check) and `mountTypeFiltered` (Changes filter toolbar) share one read per
+// comparison and tab revisits answer instantly even offline.
+const KEPT_TYPE_COUNTS_MAX = 256;
+
+/**
+ * @param {number} [maxEntries]
+ */
+function createTypeCountsKeep(maxEntries = KEPT_TYPE_COUNTS_MAX) {
+  /** @type {Map<string, unknown>} */
+  const kept = new Map();
+  /** @type {Map<string, Promise<unknown>>} */
+  const pending = new Map();
+  let generation = 0;
+
+  /**
+   * @param {Promise<unknown>} promise
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<unknown>}
+   */
+  function waitFor(promise, signal) {
+    if (signal === undefined) {
+      return promise;
+    }
+    if (signal.aborted) {
+      return Promise.reject(
+        new DOMException("The type counts are no longer wanted.", "AbortError"),
+      );
+    }
+    return new Promise((resolve, reject) => {
+      const leave = () =>
+        reject(new DOMException("The type counts are no longer wanted.", "AbortError"));
+      signal.addEventListener("abort", leave, { once: true });
+      promise.then(
+        (payload) => {
+          signal.removeEventListener("abort", leave);
+          resolve(payload);
+        },
+        (error) => {
+          signal.removeEventListener("abort", leave);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  return Object.freeze({
+    /**
+     * @param {string} key
+     * @param {() => Promise<unknown>} load
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<unknown>}
+     */
+    read(key, load, signal) {
+      if (kept.has(key)) {
+        const value = kept.get(key);
+        kept.delete(key);
+        kept.set(key, value);
+        return Promise.resolve(value);
+      }
+      let promise = pending.get(key);
+      if (promise === undefined) {
+        const asked = generation;
+        const fresh = load().then(
+          (payload) => {
+            if (pending.get(key) === fresh) {
+              pending.delete(key);
+            }
+            if (asked === generation && payload !== null && typeof payload === "object") {
+              kept.delete(key);
+              kept.set(key, payload);
+              while (kept.size > maxEntries) {
+                const oldest = kept.keys().next();
+                if (oldest.done) {
+                  break;
+                }
+                kept.delete(oldest.value);
+              }
+            }
+            return payload;
+          },
+          (error) => {
+            if (pending.get(key) === fresh) {
+              pending.delete(key);
+            }
+            throw error;
+          },
+        );
+        fresh.catch(() => {});
+        pending.set(key, fresh);
+        promise = fresh;
+      }
+      return waitFor(promise, signal);
+    },
+    clear() {
+      generation += 1;
+      kept.clear();
+      pending.clear();
+    },
+    snapshot: () => ({ kept: [...kept.keys()], pending: [...pending.keys()] }),
+  });
+}
+
+/** Document-wide keep for `view=types` answers shared across Docs checks and Changes toolbars. */
+export const documentTypeCounts = createTypeCountsKeep();
 
 /**
  * @param {string} key
@@ -219,11 +382,33 @@ async function prefetchMarkdown(markdown, payload, signal, view = "concise") {
  * @param {string} [file]
  * @param {Record<string, string>} [narrowing] `types=` or `view=types` (diff-type-filter.js),
  *   or `group=`, a fixed File type group (`ctx.group`).
+ * @returns {Promise<any>}
  */
 function fetchComparison(key, options, file, narrowing = {}) {
   const target = key.startsWith("/")
     ? pluginComparisonRoute(key)
     : { plugin: "diff", hook: "comparison", params: comparisonParams(key) };
+  if (file === undefined && narrowing.view === "types") {
+    const deadline =
+      mb.errors?.withRequestDeadline ?? window.MetabrowserRequestErrors?.withRequestDeadline;
+    const canDeadline =
+      typeof deadline === "function" &&
+      typeof AbortSignal === "function" &&
+      typeof AbortSignal.timeout === "function" &&
+      typeof AbortSignal.any === "function";
+    const runFetch = (/** @type {AbortSignal | undefined} */ requestSignal) =>
+      mb.fetchPluginData(
+        target.plugin,
+        target.hook,
+        { ...target.params, ...narrowing },
+        requestSignal ? { signal: requestSignal } : undefined,
+      );
+    return documentTypeCounts.read(
+      key,
+      () => (canDeadline ? deadline(runFetch, { timeoutMs: 15_000 }) : runFetch(undefined)),
+      options?.signal,
+    );
+  }
   return mb.fetchPluginData(
     target.plugin,
     target.hook,
@@ -358,16 +543,33 @@ function checkoutHref(path, prefix) {
 }
 
 /**
- * The page a diff's controls open files on, or null when it has none: a pinned revision,
- * which a commit's diff and a pull request's Changes both use; or, for a pull request
- * beside a checkout, the checkout when its HEAD is the diff's head. A served folder's
- * commit diffs, a patch file, and a pull request whose diff is not at its head have none.
+ * The source a diff's controls open, or null when the page offers none. Qualified pages
+ * can link directly to a fixed commit or a pull request's head. Legacy pages use their
+ * pin, or a checkout for a pull request when its HEAD is the diff's head.
  *
  * @param {Comparison | undefined} comparison
+ * @param {string | undefined} revision
  * @returns {Omit<import("./diff-view-file.js").ViewFileHost, "pinSwitch"> | null}
  */
-function viewFileHost(comparison) {
+function viewFileHost(comparison, revision) {
   const branch = comparison?.branch;
+  const commit = comparison?.right ?? revision;
+  if (window.METABROWSER_SOURCE_ROUTES === true && commit !== undefined) {
+    const pullRef = branch?.ref ?? null;
+    return {
+      kind: "qualified",
+      pin: commit,
+      branch: pullRef,
+      href(path, commit, ref) {
+        const pull = ref === null ? null : /^refs\/pull\/([1-9]\d*)\/head$/.exec(ref);
+        return pull === null
+          ? (mb.navigation.treeHref?.("rev", commit, path) ?? null)
+          : (mb.navigation.treeHref?.("pull", pull[1], path) ?? null);
+      },
+      navigate: (href) => window.location.assign(href),
+      onPinChanged: () => () => {},
+    };
+  }
   if (branch === null) {
     return null;
   }
@@ -424,10 +626,11 @@ function viewFileHost(comparison) {
  * to report: render says the diff did not load, and logs which request failed.
  *
  * @param {Comparison | undefined} comparison
+ * @param {string | undefined} revision
  * @returns {Promise<import("./diff-view-file.js").ViewFileOpenerFactory | null>}
  */
-async function viewFileOpener(comparison) {
-  const host = viewFileHost(comparison);
+async function viewFileOpener(comparison, revision) {
+  const host = viewFileHost(comparison, revision);
   if (host === null) {
     return null;
   }
@@ -699,7 +902,7 @@ const diffView = {
     // Asked for now, so its request overlaps the diff's own instead of following it. Its
     // failure waits for the mount below, and may never reach it: a diff that fails first
     // answers for itself, and the rejection still needs a handler.
-    const opener = viewFileOpener(ctx.comparison);
+    const opener = viewFileOpener(ctx.comparison, ctx.revision);
     void opener.catch(() => {});
     const markdown = markdownLayer(ctx.comparison);
     // The tree the Diff summary is drawn on, whose display rule the file bars show paths by.
@@ -919,9 +1122,10 @@ const diffView = {
   preloadChanges: (target) => {
     const isComparison = target !== undefined && "left" in target;
     const comparison = isComparison ? target : undefined;
-    const key = isComparison ? comparisonKey(target) : (target?.revision ?? "");
+    const revision = isComparison ? undefined : target?.revision;
+    const key = isComparison ? comparisonKey(target) : (revision ?? "");
     void changedFilesTree();
-    void viewFileOpener(comparison).catch(() => {});
+    void viewFileOpener(comparison, revision).catch(() => {});
     if (key) {
       void typeFilterModule(key, undefined)?.catch(() => {});
     }

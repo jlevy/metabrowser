@@ -216,6 +216,8 @@ function recoverySession(filtered = false) {
     observeFileAges() {},
     _rootTreeRequestsInFlight: 0,
     _inlineTreeBaseline: null,
+    _noteEsActivity() {},
+    notifySseState() {},
     reconcileMountedTree: () => calls.push("authoritative root reconciled"),
   };
   context.window = context;
@@ -225,6 +227,7 @@ function recoverySession(filtered = false) {
   for (const name of [
     "fileStoreApplySnapshotInner",
     "fileStoreApplySnapshot",
+    "scopedEventSource",
     "_createInventoryEventSource",
     "loadTree",
     "loadSubtree",

@@ -17,20 +17,34 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 from pydantic import BaseModel, ValidationError
 
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError
 from metabrowser.builtin_plugins.github.gh import (
     GhError,
     GhOutputTooLargeError,
     GhResponse,
+    GhServerError,
     gh_account,
     gh_api,
 )
+from metabrowser.builtin_plugins.github.provider_seed import CarryWaitsError
 from metabrowser.builtin_plugins.github.pull_record import (
     API_PAGE_SIZE,
     MAX_REFRESH_MESSAGE_CHARS,
+    REFRESH_FAILURE_OUTCOMES,
+    REFRESH_OUTCOMES,
+    PullDataState,
+    RefreshFailureOutcome,
+    RefreshOutcome,
+)
+from metabrowser.cache.local_sqlite import (
+    DirLockTimeoutError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
 )
 
 log = logging.getLogger(__name__)
@@ -42,32 +56,6 @@ _PAGE_SIZES: Final[tuple[int, ...]] = (API_PAGE_SIZE, 50, 25, 5, 1)
 # after an oversized page. Past it the list is marked incomplete.
 EXTRA_PAGE_REQUESTS: Final = 10
 _LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}$")
-
-type PullDataState = Literal[
-    "object_corrupt",
-    "commits_unavailable",
-    "comparison_too_large",
-    "gh_missing",
-    "gh_stack_missing",
-    "gh_too_old",
-    "not_logged_in",
-    "rate_limited",
-    "not_found_or_private",
-    "network_error",
-    "github_unavailable",
-    "gh_failed",
-    "account_changed",
-    "head_mismatch",
-    "fetch_failed",
-    "refreshing_elsewhere",
-    "lender_missing",
-    "git_failed",
-    "record_too_large",
-    "cache_unwritable",
-    "newer_cache",
-    "unknown_cache",
-    "not_github",
-]
 
 
 class PullDataError(Exception):
@@ -83,6 +71,14 @@ class PullDataError(Exception):
         self.reset_at = reset_at
 
 
+def refresh_outcome_for_error(exc: GhError | PullDataError) -> PullDataState:
+    """Canonical refresh outcome for a GitHub or pull failure, unifying ``GhServerError``."""
+
+    if isinstance(exc, GhServerError) or isinstance(exc.__cause__, GhServerError):
+        return "github_unavailable"
+    return exc.state
+
+
 # The route that discards everything this plugin caches for one repository.
 CACHE_CLEAR_ROUTE: Final = "/api/plugin/github/cache-clear"
 
@@ -96,7 +92,7 @@ def cache_clear_command(source: str, *, checkout: bool) -> str:
     """
 
     served = "." if checkout else source
-    return f"echo '{{}}' | metab {served} --api {CACHE_CLEAR_ROUTE} --data -"
+    return f"echo '{{}}' | metab api {CACHE_CLEAR_ROUTE} -C {served} --data -"
 
 
 def _name(source: str) -> str:
@@ -108,14 +104,30 @@ def _run_clear(source: str, *, checkout: bool) -> str:
     return f"run `{cache_clear_command(source, checkout=checkout)}`{where}"
 
 
+# What the pool raises for a use of the saved data that a read, a write, a close, or a
+# maintenance lock waited out: another process's or this one's own. The use ends by
+# itself.
+_IN_USE: Final = (
+    DirLockTimeoutError,
+    PoolCloseTimeoutError,
+    ReadRaceError,
+    WriteTurnError,
+)
+
+
 def cache_failure_reason(exc: BaseException) -> str:
     """Why the cache refused, in words that name no path.
 
     A home refusal's own sentence already names no path and says what to do, as SQLite's
     and a cache record's do. An ``OSError`` gives only the system's ``strerror``: its other
     text can carry a file name, which below the home can be a private repository's slug.
+    One that gave up on data in use (:data:`_IN_USE`) says it in the pool's own terms, as
+    which connection was open or why a read's last try failed, which tell a reader
+    nothing, so it is said in a sentence of its own.
     """
 
+    if isinstance(exc, _IN_USE):
+        return "the saved data stayed in use"
     if isinstance(exc, OSError):
         return exc.strerror or "the file system refused it"
     return str(exc).rstrip(".") or type(exc).__name__
@@ -143,18 +155,34 @@ def _with_instructions(head: str, diagnostic: str, tail: str) -> str:
     return head + told + tail
 
 
+# What a write, or a read it goes on from, raises that waited its time for a use of the
+# cache which ends by itself: one of what an earlier version saved, or one of this
+# build's own catalog, by this process or by another that kept writing it.
+_WAITED: Final = (CarryWaitsError, CatalogBusyError, *_IN_USE)
+
+
 def cache_unwritable(
     what: str, exc: BaseException, *, source: str, checkout: bool
 ) -> PullDataError:
-    """``cache_unwritable`` for *what*, saying why and the command that clears the cache."""
+    """``cache_unwritable`` for *what*, saying why and the command that clears the cache.
 
+    A write that waited for a use of the cache (:data:`_WAITED`) names no command: the
+    wait ends by itself, and clearing would throw away what is saved for nothing. A
+    cache cleared meanwhile is never carried into either, so a list the write was
+    waiting to carry would be fetched from GitHub instead.
+    """
+
+    if isinstance(exc, _WAITED):
+        tail = ". Retry in a moment"
+    else:
+        tail = (
+            f". To clear the GitHub cache of {_name(source)}, "
+            f"{_run_clear(source, checkout=checkout)}, then retry"
+        )
     return PullDataError(
         "cache_unwritable",
         _with_instructions(
-            f"{what} could not be written to the cache: ",
-            cache_failure_reason(exc),
-            f". To clear the GitHub cache of {_name(source)}, "
-            f"{_run_clear(source, checkout=checkout)}, then retry",
+            f"{what} could not be written to the cache: ", cache_failure_reason(exc), tail
         ),
     )
 
@@ -269,7 +297,9 @@ async def active_account() -> str:
     try:
         return await gh_account()
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
 
 
 async def get_response(path: str, *, etag: str | None, now: datetime) -> GhResponse:
@@ -278,7 +308,9 @@ async def get_response(path: str, *, etag: str | None, now: datetime) -> GhRespo
     except GhOutputTooLargeError as exc:
         raise PageTooLargeError from exc
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
 
 
 def response_json(response: GhResponse) -> object:
@@ -395,10 +427,14 @@ __all__ = [
     "CACHE_CLEAR_ROUTE",
     "EXTRA_PAGE_REQUESTS",
     "READ_FAILURES",
+    "REFRESH_FAILURE_OUTCOMES",
+    "REFRESH_OUTCOMES",
     "ListRead",
     "PageTooLargeError",
     "PullDataError",
     "PullDataState",
+    "RefreshFailureOutcome",
+    "RefreshOutcome",
     "UnreadableItemError",
     "active_account",
     "as_dict",
@@ -411,6 +447,7 @@ __all__ = [
     "newer_cache",
     "read_list",
     "readable_items",
+    "refresh_outcome_for_error",
     "response_json",
     "unconditional_304",
     "unknown_cache",

@@ -1,0 +1,263 @@
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 40 cached PRs
+--- stderr ---
+cloning https://github.com/octo/demo into <HOME>
+cloned https://github.com/octo/demo in 0.0 s
+--- body ---
+{}
+--- gh ---
+gh auth status
+gh api repos/octo/demo --jq .size
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=all cursor=start
+## The clock moves on 3600 s, to 2026-09-17T13:00:00Z.
+## Another thread of the process has a read of the catalog open, and is not done within the time a read waits for its turn. The list is not that of a repository never fetched: its answer is no list, and says to ask again.
+# metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=2
+status: 200
+{
+  "type": "plugin_error",
+  "plugin": "github",
+  "route": "pulls",
+  "error": "Could not load this view's data.",
+  "detail": "The data saved for this repository is in use and could not be read. Try again in a moment.",
+  "warning": "Metabrowser returned a degraded plugin warning instead of a server 500. Check the server log for the traceback."
+}
+--- stderr ---
+--- gh ---
+## A refresh its reader asks for starts no job and asks GitHub nothing.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls-refresh
+status: 200
+{
+  "type": "plugin_error",
+  "plugin": "github",
+  "route": "pulls-refresh",
+  "error": "Could not load this view's data.",
+  "detail": "The data saved for this repository is in use and could not be read. Try again in a moment.",
+  "warning": "Metabrowser returned a degraded plugin warning instead of a server 500. Check the server log for the traceback."
+}
+--- stderr ---
+--- body ---
+{"retry": true}
+--- gh ---
+## Nor does the ask a page sends by itself.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls-refresh
+status: 200
+{
+  "type": "plugin_error",
+  "plugin": "github",
+  "route": "pulls-refresh",
+  "error": "Could not load this view's data.",
+  "detail": "The data saved for this repository is in use and could not be read. Try again in a moment.",
+  "warning": "Metabrowser returned a degraded plugin warning instead of a server 500. Check the server log for the traceback."
+}
+--- stderr ---
+--- body ---
+{}
+--- gh ---
+## The list of issues is kept in the same catalog, and answers the same.
+# metab api '/api/plugin/github/issues?limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/issues?limit=2
+status: 200
+{
+  "type": "plugin_error",
+  "plugin": "github",
+  "route": "issues",
+  "error": "Could not load this view's data.",
+  "detail": "The data saved for this repository is in use and could not be read. Try again in a moment.",
+  "warning": "Metabrowser returned a degraded plugin warning instead of a server 500. Check the server log for the traceback."
+}
+--- stderr ---
+--- gh ---
+# metab api /api/plugin/github/issues-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+api: /api/plugin/github/issues-refresh
+status: 200
+{
+  "type": "plugin_error",
+  "plugin": "github",
+  "route": "issues-refresh",
+  "error": "Could not load this view's data.",
+  "detail": "The data saved for this repository is in use and could not be read. Try again in a moment.",
+  "warning": "Metabrowser returned a degraded plugin warning instead of a server 500. Check the server log for the traceback."
+}
+--- stderr ---
+--- body ---
+{}
+--- gh ---
+## Nor is what is saved cleared: a clear waits for the read as well, and at the end of its time says that nothing went.
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
+exit: 1
+--- stdout ---
+api: /api/plugin/github/cache-clear
+status: 409
+{
+  "error": "The data saved for this repository is in use, so none of it was cleared. Try again in a moment.",
+  "code": "cache_busy"
+}
+--- stderr ---
+Error: /api/plugin/github/cache-clear returned HTTP 409
+--- body ---
+{}
+--- gh ---
+## The same where something else holds the store's lock all that time.
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
+exit: 1
+--- stdout ---
+api: /api/plugin/github/cache-clear
+status: 409
+{
+  "error": "The data saved for this repository is in use, so none of it was cleared. Try again in a moment.",
+  "code": "cache_busy"
+}
+--- stderr ---
+Error: /api/plugin/github/cache-clear returned HTTP 409
+--- body ---
+{}
+--- gh ---
+## The other thread is done, and so is the lock's holder. The rows are those fetched, and the last refresh is the one that fetched them.
+# metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=2
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:octo-reader",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  },
+  "total": 40,
+  "repository_total": 40,
+  "filter_totals": {
+    "all": 40,
+    "open": 40,
+    "closed": 0
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 40,
+  "generation": "<CATALOG_EPOCH_1>:0",
+  "fetched": 40,
+  "complete": true,
+  "truncated": false,
+  "limit": 2,
+  "next_after": 39,
+  "matched": 40,
+  "rows": [
+    {
+      "type": "pull-request",
+      "id": "40",
+      "href": "/pull/40",
+      "title": "Work item 40",
+      "updated_at": "2026-09-17T08:40:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 40,
+      "state": "open",
+      "created_at": "2026-09-17T08:40:00Z",
+      "closed_at": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-40",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
+    },
+    {
+      "type": "pull-request",
+      "id": "39",
+      "href": "/pull/39",
+      "title": "Work item 39",
+      "updated_at": "2026-09-17T08:39:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 39,
+      "state": "open",
+      "created_at": "2026-09-17T08:39:00Z",
+      "closed_at": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-39",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
+    }
+  ],
+  "facets": {
+    "authors": [
+      "contributor"
+    ],
+    "labels": [],
+    "assignees": [],
+    "milestones": []
+  },
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 3,
+    "response_body_bytes": 49164
+  }
+}
+--- stderr ---
+--- gh ---

@@ -65,9 +65,9 @@ still appear once in the combined comparison.
 ## Open a Repository or a Pull Request
 
 ```shell
-metab https://github.com/owner/repo           # a repository
-metab https://github.com/owner/repo/pull/123  # one pull request
-metab ~/src/repo                              # a checkout, a linked worktree, or a folder in one
+metab serve https://github.com/owner/repo           # a repository
+metab serve https://github.com/owner/repo/pull/123  # one pull request
+metab serve ~/src/repo                              # a checkout, a linked worktree, or a folder in one
 ```
 
 - **A repository or pull-request URL** clones the repository into your cache once and
@@ -106,8 +106,12 @@ objects instead of copying them; see
 
 Choose **Pulls** beside Files and Commits, or press `P`. The list starts on **Open**;
 **Closed** includes merged pull requests, and **All** shows both.
-The first time, the main pane opens the top pull request in the list, as Commits opens
-the newest commit; after that, Pulls returns to the pull request you last had open.
+The first time (and after Home `0`), the main pane opens the `/pulls` overview page,
+matching how **Issues** (`I`) opens `/issues` and **Files** (`F`) opens `/view/`.
+Switching away to another tab and back restores the pull request, stack, or filtered
+list you last had open; clicking the already-active **Pulls** tab (or using the `↑` /
+`U` eyebrow breadcrumb on any pull request or stack page) returns directly to `/pulls`,
+and clicking it again on a filtered list resets to the default open list.
 Each filter shows its total when the catalog knows it.
 When you open a pull request the list does not show, by a link, Quick Search, Back, or a
 stack key, the list moves to **All**, or to the pull request’s own filter when it is too
@@ -153,8 +157,8 @@ Move between pull requests with `J` and `K` or the arrow keys; each pull request
 row. Enter opens the focused pull request, and Space shows or hides its files.
 Right shows them, or moves into them once shown, and Left hides them.
 The file list says **Listing changed files…** until GitHub answers.
-Once the files show, a later page or an updated list does not move the rows you are
-reading: it is offered as **Show N more files** or **Show the updated list of N files**.
+Once the files show, later pages and updated file lists apply automatically in place
+while keeping your scroll position steady.
 
 To start over, click the folder’s name at the top of the navigation pane, or press `0`.
 That is Home: the folder as a fresh load shows it, with every tab at its first, so
@@ -233,15 +237,16 @@ Where the Pulls tab learned of a merge, a close, or a draft before the page’s 
 did, the page shows the new state, and no verdict until it reads one for that state.
 The author’s GitHub avatar is beside the name, and a neutral person icon holds its place
 where GitHub gave none, as on a commit’s page; a Pulls row shows none.
-**View on GitHub**, in the page’s upper right as on a file’s, a folder’s, and a commit’s
-page, opens the tab’s own page on github.com, and its menu copies that link or opens it
-in the browser. Its last row is the **Diff summary**, on every tab, collapsed: the files
-and lines changed, such as “35 files changed · 2 A, 3 D, 30 M · +1,234 −3,423”, which
-opens into the tree of changed files with rolled-up line counts, and a file there opens
-**Changes** at that file.
-While the comparison it counts is on its way, as when Conversation prepares it in the
-background, the row holds a gray pulsing block after a moment; that block is the only
-sign of the background work.
+**View on GitHub**, beside the number as it is beside a file’s, a folder’s, and a
+commit’s title, opens the tab’s own page on github.com, and its menu copies that link or
+opens it in the browser.
+Its last row is the **Diff summary**, on every tab, collapsed: the files and lines
+changed, such as “35 files changed · 2 A, 3 D, 30 M · +1,234 −3,423”, which opens into
+the tree of changed files with rolled-up line counts, and a file there opens **Changes**
+at that file.
+While the comparison it counts is on its way, as when Conversation prepares
+it in the background, the row holds a gray pulsing block after a moment; that block is
+the only sign of the background work.
 A cached page shows at once and refreshes in the background; the
 [design system](design-system.md#the-pull-request-page) describes how it draws.
 
@@ -587,23 +592,44 @@ Free space on the volume, point
 lower the reserve:
 
 ```shell
-METABROWSER_CACHE_RESERVE_MB=200 metab https://github.com/owner/repo/pull/123
+METABROWSER_CACHE_RESERVE_MB=200 metab serve https://github.com/owner/repo/pull/123
 ```
 
 A first clone must also finish within the acquisition deadline,
 `GIT_ACQUISITION_TIMEOUT_S` in `src/metabrowser/git/process.py`: one that does not is
 stopped, its message names the deadline, and nothing is kept, so running it again does
-the same. To pay for a long clone ahead of time, run the same URL with `--no-serve`.
+the same. To pay for a long clone ahead of time, run `metab fetch` on the same URL.
 
 To discard everything cached of a repository’s pull requests, the list, records, changed
 files, and refresh outcomes, while keeping its clone, run:
 
 ```shell
-echo '{}' | metab https://github.com/owner/repo --api /api/plugin/github/cache-clear --data -
+echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/owner/repo --data -
 ```
 
-In a checkout, run it as `metab .` instead, since the address would clone the
+In a checkout, omit `-C` (it defaults to `.`) instead, since the address would clone the
 repository. The cache-related failures below name this command.
+
+The command waits for a read or a refresh still using that data, and for another
+Metabrowser that holds the store’s lock.
+Where that does not end in time it clears nothing and answers `cache_busy`; run it
+again.
+
+The command clears what the running version of Metabrowser saved.
+Versions that save this data in different shapes keep it apart, each in a store of its
+own inside the cache, so installing another version neither changes nor clears what this
+one saved.
+A version new to a repository begins with a copy of what the version before it
+saved, so the pull requests are shown at once, offline too, at the age they were
+fetched.
+Where the cache cannot be written, it shows that version’s list of pull requests
+from where it is kept.
+A pull request’s own page and its changed files read as not cached there until the copy
+can be made, where that version went on showing the pages it had saved.
+What was cleared is not copied again: after this command a repository’s pull requests
+come from GitHub, in this version and in one installed later.
+Clearing in one version does not clear what another has already copied, so each
+installed version is cleared with its own command.
 
 ## When Something Does Not Open
 
@@ -614,7 +640,7 @@ Any other pull request that cannot be read does not stop it: `metab` serves the 
 branch, exits 0 in the one-shot modes, and says why on its `pull_request` line.
 The page says why too, and offers **Fetch** to try again once the cause is fixed, or
 **Retry** where it already shows the pull request.
-`metab --doctor` shows what `gh` reports: its path and version, the account, and the
+`metab doctor` shows what `gh` reports: its path and version, the account, and the
 account’s scopes.
 
 | Name | What it means | What to do |
@@ -629,8 +655,8 @@ account’s scopes.
 | `lender_missing` | The checkout this clone borrows from has moved, gone, or can no longer lend | Run the command again with `--checkout <new path>` |
 | `account_changed`, `head_mismatch` | The `gh` account changed, or the pull request kept moving, during the read | **Retry** |
 | `fetch_failed`, `git_failed` | Git failed | **Retry**; for a clone, `--log-level debug` shows Git’s own message |
-| `cache_unwritable` | The cache refused the write | Fix what the message names, or clear the repository’s cache |
-| `newer_cache`, `unknown_cache` | A newer Metabrowser wrote the repository’s list, or its version cannot be read | Upgrade, or clear the repository’s cache |
+| `cache_unwritable` | The cache refused the write, or the saved data stayed in use while the write waited | A message that ends “Retry in a moment” means the saved data was in use: **Retry**, and do not clear the cache, which would throw away what is saved. Otherwise fix what the message names, or clear the repository’s cache |
+| `newer_cache`, `unknown_cache` | The cache’s layout is a newer Metabrowser’s, or what this version saved for the repository cannot be verified | Upgrade for a newer layout; otherwise clear the repository’s cache |
 
 A pull request’s conversation can stand while its **Changes** cannot.
 The record names why in `unavailable.comparison`:
@@ -646,8 +672,8 @@ The record names why in `unavailable.comparison`:
 
 The page says each of these in one short sentence of its own.
 Every reason also comes with a message that says more, in the route’s JSON that
-`metab --api` prints, and a rarer one, such as a failed TLS security check or a proxy
-that requires authentication, is named in its message.
+`metab api` prints, and a rarer one, such as a failed TLS security check or a proxy that
+requires authentication, is named in its message.
 [GitHub pull requests](project/architecture/arch-plugin-github.md) describes how records
 are prepared and how the cache refuses, and
 [mirror acquisition and refresh](project/architecture/arch-mirror-acquisition-and-refresh.md)
@@ -655,19 +681,19 @@ the cases of borrowing from a checkout.
 
 ## From a Terminal or an Agent
 
-To open the review for someone in their default browser, present its URL. Use
+To open the review for someone in their default browser, open its URL. Use
 `--open-in app` for the installed macOS app.
-To inspect the same record without opening a window, use `--show` or `--api`.
+To inspect the same record without opening a window, use `metab show` or `metab api`.
 
 ```shell
 URL=https://github.com/owner/repo/pull/123
-metab --present "$URL" --open-in browser                 # ask the default browser to open the review
-metab "$URL" --no-serve                                  # clone or reuse, and refresh the record
-metab "$URL" --show /pull/123                            # kind, views, and counts
-metab "$URL" --api '/api/plugin/github/pull?number=123'  # the whole record, with comparison_route
+metab open "$URL" --open-in browser                      # ask the default browser to open the review
+metab fetch "$URL"                                       # clone or reuse, and refresh the record
+metab show /pull/123 -C "$URL"                           # kind, views, and counts
+metab api '/api/plugin/github/pull?number=123' -C "$URL" # the whole record, with comparison_route
 ```
 
-Issue the record’s `comparison_route` with `--api` to get the diff as data.
+Issue the record’s `comparison_route` with `metab api` to get the diff as data.
 [The command-line guide](reference-cli.md#pull-requests) is the reference, with worked
 examples, and [working with agents](guide-working-with-agents.md) shows an agent handing
 you the page.

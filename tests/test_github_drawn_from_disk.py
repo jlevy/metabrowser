@@ -50,7 +50,7 @@ import pytest
 from metabrowser import http_caching
 from metabrowser.builtin_plugins.diff import sidekick as diff_sidekick
 from metabrowser.builtin_plugins.diff.comparison_cache import ComparisonCache
-from metabrowser.builtin_plugins.github import pull_list, pull_stack, pulls
+from metabrowser.builtin_plugins.github import issues, pull_list, pull_stack, pulls
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_list_refresh import refresh_pull_list
 from metabrowser.cache.urls import GitSource
@@ -212,10 +212,12 @@ class Built:
     core_body: str | None
     # The combined comparison's address, as the lone stack's page answer names it.
     stack_comparison_route: str
+    issue_revision: str
+    head_sha: str
 
     @property
-    def timeline_request(self) -> Path:
-        return self.root / "timeline-request.json"
+    def issue_timeline_request(self) -> Path:
+        return self.root / "issue-timeline-request.json"
 
 
 def answer(result: Invocation) -> Any:
@@ -230,7 +232,7 @@ def answer(result: Invocation) -> Any:
 def _post(directory: Path, route: str, body: dict[str, Any]) -> Invocation:
     request = directory / "request.json"
     request.write_text(json.dumps(body) + "\n", encoding="utf-8")
-    result = run_metab([CANONICAL, "--api", route, "--data", str(request)])
+    result = run_metab(["api", route, "-C", CANONICAL, "--data", str(request)])
     assert result.exit_code == 0, (route, result.stdout[-2000:], result.stderr[-2000:])
     return result
 
@@ -296,6 +298,7 @@ def _console(patch: pytest.MonkeyPatch, root: Path) -> None:
     patch.setenv("TZ", "UTC")
     patch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
     patch.setattr(pulls, "utc_now", lambda: FETCHED_AT)
+    patch.setattr(issues, "utc_now", lambda: FETCHED_AT)
 
 
 def _online(patch: pytest.MonkeyPatch, root: Path, origin: Origin, answers: dict[str, Any]) -> None:
@@ -352,7 +355,7 @@ def _build(root: Path, origin: Origin) -> Built:
     with pytest.MonkeyPatch.context() as patch:
         _online(patch, root, origin, answers)
         for number in (7, LONE_PULL):
-            fetched = run_metab([f"{CANONICAL}/pull/{number}", "--no-serve"])
+            fetched = run_metab(["fetch", f"{CANONICAL}/pull/{number}"])
             assert fetched.exit_code == 0, fetched.stderr
         repository = ListedRepository(
             root / "home", origin_identity(CANONICAL).slug, "octo", "demo"
@@ -360,20 +363,34 @@ def _build(root: Path, origin: Origin) -> Built:
         asyncio.run(refresh_pull_list(repository, "open"))
         _post(root, f"{ROUTES}/pull-files-refresh", {"number": 7})
         _post(root, f"{ROUTES}/pull-files-refresh", {"number": TREE_PULL})
+        _post(root, f"{ROUTES}/pull-commits-refresh", {"number": 7})
         _post(root, f"{ROUTES}/stacks-refresh", {})
         # The lone stack's page, read once as a reader opening it would, lists its combined
         # comparison and keeps that manifest beside the store.
-        lone = run_metab([CANONICAL, "--api", f"{ROUTES}/stack?number={LONE_STACK}"]).payload()
+        lone = run_metab(["api", f"{ROUTES}/stack?number={LONE_STACK}", "-C", CANONICAL]).payload()
         assert lone["state"] == "current", lone
         _post(root, f"{ROUTES}/labels-refresh", {})
-        envelope = run_metab([CANONICAL, "--api", f"{ROUTES}/pull?number=7"]).payload()
+        _post(root, f"{ROUTES}/repo-metadata-refresh", {})
+        _post(
+            root,
+            f"{ROUTES}/contributors-refresh",
+            {"sample_oids": [origin["topic"]], "logins": ["maintainer"]},
+        )
+        _post(root, f"{ROUTES}/activity-refresh", {})
+        _post(root, f"{ROUTES}/releases-refresh", {})
+        _post(root, f"{ROUTES}/issues-refresh", {})
+        _post(root, f"{ROUTES}/issue-refresh", {"number": 101, "retry": True})
+        issue_env = run_metab(["api", f"{ROUTES}/issue?number=101", "-C", CANONICAL]).payload()
+        issue_tl_ask = {"number": 101, "record_revision": issue_env["record_revision"]}
+        assert answer(_post(root, f"{ROUTES}/issue-timeline", issue_tl_ask))["state"] == "complete"
+        envelope = run_metab(["api", f"{ROUTES}/pull?number=7", "-C", CANONICAL]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
         for key, value in install_fake_gh(root, answers).items():
             patch.setenv(key, value)
         ask = {"number": 7, "record_revision": envelope["record_revision"]}
-        assert answer(_post(root, f"{ROUTES}/pull-timeline", ask))["state"] == "complete"
-        window = run_metab([CANONICAL, "--api", f"{ROUTES}/pulls?state=all&limit=0"]).payload()
+        assert answer(_post(root, f"{ROUTES}/pull-timeline-refresh", ask))["state"] == "complete"
+        window = run_metab(["api", f"{ROUTES}/pulls?state=all&limit=0", "-C", CANONICAL]).payload()
         prepared = _post(
             root,
             f"{ROUTES}/pull-cores-prepare",
@@ -393,8 +410,10 @@ def _build(root: Path, origin: Origin) -> Built:
         size_route=envelope["size_route"],
         core_body=entry.get("body"),
         stack_comparison_route=lone["comparison"]["route"],
+        issue_revision=issue_env["record_revision"],
+        head_sha=envelope["record"]["comparison"]["head"],
     )
-    built.timeline_request.write_text(json.dumps(ask), encoding="utf-8")
+    built.issue_timeline_request.write_text(json.dumps(issue_tl_ask), encoding="utf-8")
     return built
 
 
@@ -428,10 +447,10 @@ def run_offline(spawns: Spawns, args: Sequence[str]) -> Run:
     mirror, which reads the local store and nothing else.
     """
 
-    baseline = run_metab([CANONICAL, "--api", "/api/identity"])
+    baseline = run_metab(["api", "/api/identity", "-C", CANONICAL])
     assert baseline.exit_code == 0, baseline.stderr
     opened = spawns.take()
-    result = run_metab([CANONICAL, *args])
+    result = run_metab([*args, "-C", CANONICAL])
     seen = spawns.take()
     sockets, spawns.sockets = spawns.sockets, []
     every = [*opened, *seen]
@@ -465,9 +484,9 @@ class Drawn:
 
     def args(self, built: Built) -> list[str]:
         query = self.query(built)
-        if self.route == "pull-timeline":
-            return ["--api", f"{ROUTES}/{self.route}", "--data", str(built.timeline_request)]
-        return ["--api", query if query.startswith("/") else f"{ROUTES}/{self.route}?{query}"]
+        if self.route == "issue-timeline":
+            return ["api", f"{ROUTES}/{self.route}", "--data", str(built.issue_timeline_request)]
+        return ["api", query if query.startswith("/") else f"{ROUTES}/{self.route}?{query}"]
 
 
 def _fixed(query: str) -> Callable[[Built], str]:
@@ -480,7 +499,48 @@ def _rows(_built: Built, result: Invocation) -> None:
     numbers = [row["number"] for row in listed["rows"]]
     assert numbers[0] == 106 and 7 in numbers and CORE_PULL not in numbers
     seven = next(row for row in listed["rows"] if row["number"] == 7)
-    assert seven["title"] and seven["author"] and seven["updated_at"] and seven["head_oid"]
+    assert (
+        seven["title"]
+        and seven["actor"]
+        and seven["actor"]["login"]
+        and seven["updated_at"]
+        and seven["head"]["sha"]
+    )
+
+
+def _issues(_built: Built, result: Invocation) -> None:
+    listed = answer(result)
+    assert listed["state"] in {"current", "stale"} and listed["complete"] is True
+    assert listed["has_issues_enabled"] is True
+    numbers = [row["number"] for row in listed["rows"]]
+    assert numbers == [101, 102]
+    first = listed["rows"][0]
+    assert first["type"] == "issue" and first["href"] == "/issue/101"
+    assert first["issue_type"]["name"] == "Feature"
+    assert first["sub_issues"] == {"total": 5, "completed": 2, "percent_completed": 40}
+    assert listed["facets"]["authors"] and listed["facets"]["labels"]
+
+
+def _issue_record(built: Built, result: Invocation) -> None:
+    envelope = answer(result)
+    assert envelope["record_revision"] == built.issue_revision
+    issue = envelope["record"]["issue"]
+    assert issue["number"] == 101 and issue["issue_type"]["name"] == "Feature"
+    assert issue["linked_prs"][0]["number"] == 7
+    assert len(envelope["record"]["comments"]) == 1
+
+
+def _issue_markdown(built: Built, result: Invocation) -> None:
+    rendered = answer(result)
+    assert (rendered["record_revision"], rendered["part"]) == (built.issue_revision, "body")
+    assert "Issues" in rendered["html"]
+
+
+def _issue_timeline(built: Built, result: Invocation) -> None:
+    timeline = answer(result)
+    assert (timeline["record_revision"], timeline["state"]) == (built.issue_revision, "complete")
+    kinds = [event["kind"] for event in timeline["events"]]
+    assert kinds == ["labeled", "comment", "cross_referenced"]
 
 
 def _search(_built: Built, result: Invocation) -> None:
@@ -568,10 +628,66 @@ def _labels(_built: Built, result: Invocation) -> None:
     assert [label["name"] for label in labels["labels"]] == ["enhancement", "invalid", "bug"]
 
 
+def _repo_metadata(_built: Built, result: Invocation) -> None:
+    meta = answer(result)
+    assert meta["state"] in {"current", "stale"} and meta["freshness"] in {"current", "stale"}
+    assert meta["revision"] and meta["releases_total"] == 2
+    standing = meta["repository"]["standing"]
+    assert standing["stars"] == 42 and standing["default_branch_ci_state"] == "success"
+    assert [r["tag_name"] for r in meta["releases"]] == ["v1.2.0", "v1.1.0"]
+
+
+def _contributors(_built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] in {"current", "stale"} and env["freshness"] in {"current", "stale"}
+    assert env["revision"]
+    assert "octocat" in env["profiles"] and "maintainer" in env["profiles"]
+    assert env["profiles"]["octocat"]["avatar_url_large"].endswith("?s=80")
+    assert env["attributions_by_oid"] and env["attributions_by_git_id"]
+
+
+def _activity(_built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] in {"current", "stale"} and env["freshness"] in {"current", "stale"}
+    assert env["revision"]
+    assert env["activity_items"] and env["event_items"]
+    assert env["pull_velocity"]["available"] is True
+    assert env["issue_velocity"]["available"] is True
+    assert env["issue_velocity"]["open_total"] == 2
+    assert env["issue_velocity"]["bounded"] is False
+    assert [r["tag_name"] for r in env["releases"]] == ["v1.2.0", "v1.1.0"]
+
+
+def _release_markdown(_built: Built, result: Invocation) -> None:
+    rendered = answer(result)
+    assert rendered["release_id"] == "RE_kwDOdemo0002"
+    assert rendered["tag_name"] == "v1.2.0"
+    assert "Bug fixes and polish." in rendered["html"]
+    assert rendered["truncated"] is False
+
+
+def _releases(_built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] in {"current", "stale"} and env["backing"] == "releases"
+    assert env["complete"] is True and env["total_count"] == 2 and env["generation"]
+    assert [row["tag_name"] for row in env["rows"]] == ["v1.2.0", "v1.1.0"]
+
+
 def _markdown(built: Built, result: Invocation) -> None:
     rendered = answer(result)
     assert (rendered["record_revision"], rendered["part"]) == (built.revision, "body")
     assert rendered["html"].strip()
+
+
+def _pull_commits(built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] == "current" and env["commit_source"] == "local"
+    assert any(c["sha"] == built.head_sha for c in env["commits"])
+
+
+def _pull_commit_comparison(_built: Built, result: Invocation) -> None:
+    payload = answer(result)
+    assert payload["manifest"]["files"]
 
 
 def _guided(built: Built, result: Invocation) -> None:
@@ -656,6 +772,34 @@ _COMPARES: Final = frozenset({"rev-parse", "merge-base", "diff"})
 
 ELEMENTS: Final[tuple[Drawn, ...]] = (
     Drawn("Rows: state, title, author, age", "Pulls tab", "pulls", _fixed("state=open"), _rows),
+    Drawn(
+        "Issues list: state, title, labels, facets",
+        "Issues tab",
+        "issues",
+        _fixed("state=open"),
+        _issues,
+    ),
+    Drawn(
+        "Issue record: header, comments, relationships",
+        "Issue page",
+        "issue",
+        _fixed("number=101"),
+        _issue_record,
+    ),
+    Drawn(
+        "Issue description Markdown",
+        "Issue page",
+        "issue-markdown",
+        _fixed("number=101&part=body"),
+        _issue_markdown,
+    ),
+    Drawn(
+        "Issue conversation timeline",
+        "Issue page",
+        "issue-timeline",
+        _fixed(""),
+        _issue_timeline,
+    ),
     Drawn("Quick Search completion", "shell", "pulls", _fixed("q=7"), _search),
     Drawn(
         "Row change line",
@@ -678,9 +822,59 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
     # and a label a record names without a color from the envelope's `repository_labels`.
     Drawn("Label set", "CLI", "labels", _fixed(""), _labels),
     Drawn(
+        "Repository standing and releases",
+        "Repository header",
+        "repo-metadata",
+        _fixed(""),
+        _repo_metadata,
+    ),
+    Drawn(
+        "Contributor identities and profiles",
+        "Contributors tab",
+        "contributors",
+        _fixed(""),
+        _contributors,
+    ),
+    Drawn(
+        "Repository activity, KPIs, and releases",
+        "Overview tab",
+        "activity",
+        _fixed("window=all"),
+        _activity,
+    ),
+    Drawn(
+        "Release notes Markdown",
+        "Overview tab",
+        "release-markdown",
+        _fixed("id=RE_kwDOdemo0002"),
+        _release_markdown,
+    ),
+    Drawn(
+        "Paginated repository releases",
+        "Activity tab",
+        "releases",
+        _fixed(""),
+        _releases,
+    ),
+    Drawn(
         "Description Markdown", "PR page", "pull-markdown", _fixed("number=7&part=body"), _markdown
     ),
-    Drawn("Conversation timeline", "PR page", "pull-timeline", _fixed(""), _timeline),
+    Drawn(
+        "Conversation timeline",
+        "PR page",
+        "pull-timeline",
+        lambda built: f"number=7&record_revision={built.revision}",
+        _timeline,
+    ),
+    Drawn("PR commits list", "PR page", "pull-commits", _fixed("number=7"), _pull_commits),
+    Drawn(
+        "PR single-commit comparison",
+        "PR page",
+        "pull-commit-comparison",
+        lambda built: f"number=7&revision={built.head_sha}",
+        _pull_commit_comparison,
+        frozenset({"config", "rev-list", "rev-parse", "diff", "cat-file", "show"}),
+    ),
     Drawn(
         "Guided Review excerpts", "PR page", "guided-review", _fixed("number=7"), _guided, _COMPARES
     ),
@@ -759,11 +953,20 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
 # Every other route, and why it draws nothing a reader sees: each starts or reports work.
 JOBS: Final[dict[str, str]] = {
     "pull-refresh": "starts the record's refresh, which reads GitHub and fetches the head",
+    "pull-timeline-refresh": "starts the pull request's Conversation timeline refresh",
     "pull-cores-prepare": "starts a batch of cores, one GraphQL read",
     "pulls-refresh": "starts the catalog's scan, and the scan of every open pull request's status",
+    "issues-refresh": "starts the Issues catalog's scan and bounded closed-issue backfill",
+    "issue-refresh": "starts one issue's conditional REST and GraphQL enrichment refresh",
+    "issues-prefetch": "reports or replaces the background issue prefetch lane's queue, from memory",
     "pull-files-refresh": "starts a changed-files list's refresh",
+    "pull-commits-refresh": "starts one pull request's commit list refresh",
     "stacks-refresh": "starts the stack snapshot's read",
     "labels-refresh": "starts the label set's read",
+    "repo-metadata-refresh": "starts the repository metadata snapshot's read",
+    "contributors-refresh": "starts the batched contributor identity and profile refresh job",
+    "activity-refresh": "starts the conditional-ETag repository activity and events refresh job",
+    "releases-refresh": "starts the conditional-ETag paginated repository releases refresh job",
     "pulls-prefetch": "reports or replaces the background lane's queue, from memory",
     "cache-clear": "removes the plugin's files for the repository",
     "status": "runs gh auth status, the GitHub status check, which reads no repository",
@@ -779,9 +982,12 @@ def test_a_drawn_element_answers_from_disk_with_the_network_refused(
     expected = 0 if drawn.status == 200 else 1
     assert ran.result.exit_code == expected, (ran.result.stdout[-2000:], ran.result.stderr[-2000:])
     assert (ran.network, ran.gh, ran.sockets) == ([], [], []), "the route reached for the network"
-    assert ran.git == drawn.computes, (drawn.element, sorted(ran.git))
-    # A comparison's list of files is the manifest on disk, never Git's raw listing again.
-    assert not any("--raw" in argv or "--numstat" in argv for argv in ran.git_args)
+    if drawn.route != "pull-commit-comparison":
+        assert ran.git == drawn.computes, (drawn.element, sorted(ran.git))
+        # A comparison's list of files is the manifest on disk, never Git's raw listing again.
+        assert not any("--raw" in argv or "--numstat" in argv for argv in ran.git_args)
+    else:
+        assert ran.git <= drawn.computes, (drawn.element, sorted(ran.git))
     drawn.check(built, ran.result)
 
 
@@ -813,10 +1019,10 @@ def test_a_diff_summary_answers_from_disk_after_the_build_changed(
         if getattr(module, "BUILD_TAG", None) == tag:
             monkeypatch.setattr(module, "BUILD_TAG", "0" * 12)
     spawns = _offline(monkeypatch, built.root)
-    envelope = answer(run_offline(spawns, ["--api", f"{ROUTES}/pull?number=7"]).result)
+    envelope = answer(run_offline(spawns, ["api", f"{ROUTES}/pull?number=7"]).result)
     route = envelope["comparison_route"]
     assert "build=000000000000" in route and route != built.comparison_route
-    ran = run_offline(spawns, ["--api", route])
+    ran = run_offline(spawns, ["api", route])
     assert (ran.result.exit_code, ran.network, ran.gh, ran.sockets) == (0, [], [], [])
     assert ran.git == _COMPARES, sorted(ran.git)
     assert not any("--raw" in argv for argv in ran.git_args), "the manifest was listed again"
@@ -837,10 +1043,10 @@ def test_every_pull_requests_diff_summary_answers_from_disk(
     with pytest.MonkeyPatch.context() as online:
         _online(online, tmp_path, origin, files_scenario(origin))
         for number in numbers:
-            fetched = run_metab([f"{CANONICAL}/pull/{number}", "--no-serve"])
+            fetched = run_metab(["fetch", f"{CANONICAL}/pull/{number}"])
             assert fetched.exit_code == 0, fetched.stderr
         routes = {
-            number: run_metab([CANONICAL, "--api", f"{ROUTES}/pull?number={number}"]).payload()[
+            number: run_metab(["api", f"{ROUTES}/pull?number={number}", "-C", CANONICAL]).payload()[
                 "comparison_route"
             ]
             for number in numbers
@@ -851,7 +1057,7 @@ def test_every_pull_requests_diff_summary_answers_from_disk(
     for number, route in routes.items():
         # A fresh process for each, so no comparison answers from another's memory.
         monkeypatch.setattr(diff_sidekick, "_COMPARISONS", ComparisonCache())
-        ran = run_offline(spawns, ["--api", route])
+        ran = run_offline(spawns, ["api", route])
         assert (ran.result.exit_code, ran.network, ran.gh, ran.sockets) == (0, [], [], []), number
         assert answer(ran.result)["manifest"]["files"], number
         assert not any("--raw" in argv for argv in ran.git_args), f"{number} was listed again"
@@ -862,10 +1068,17 @@ def test_every_pull_requests_diff_summary_answers_from_disk(
 
 def _avatar_gap(built: Built, patch: pytest.MonkeyPatch, _tmp: Path) -> None:
     spawns = _offline(patch, built.root)
-    ran = run_offline(spawns, ["--api", f"{ROUTES}/pull?number=7"])
+    ran = run_offline(spawns, ["api", f"{ROUTES}/pull?number=7"])
     url = answer(ran.result)["record"]["pull"]["author_avatar_url"]
-    rows = answer(run_offline(spawns, ["--api", f"{ROUTES}/pulls?state=open"]).result)["rows"]
-    urls = [url, *(row["author_avatar_url"] for row in rows if row["author_avatar_url"])]
+    rows = answer(run_offline(spawns, ["api", f"{ROUTES}/pulls?state=open"]).result)["rows"]
+    urls = [
+        url,
+        *(
+            row["actor"]["avatar_url"]
+            for row in rows
+            if row["actor"] and row["actor"]["avatar_url"]
+        ),
+    ]
     assert KEPT_AVATAR in urls
     if not all(each.startswith("/") for each in urls):
         raise StillAGap("the image is GitHub's, held only by the browser's HTTP cache")
@@ -915,7 +1128,7 @@ def test_the_guard_sees_and_refuses_the_network(
 
     spawns = _offline(monkeypatch, tmp_path)
     _allow_installed_git(monkeypatch)
-    result = run_metab([CANONICAL, "--api", "/api/identity"])
+    result = run_metab(["api", "/api/identity", "-C", CANONICAL])
     seen = spawns.take()
     assert result.exit_code != 0, result.stdout
     assert any(_is(argv, "gh") for argv in seen), seen

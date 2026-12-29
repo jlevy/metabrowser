@@ -49,9 +49,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import os
 import re
-import stat
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
@@ -61,7 +59,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal, TypedDict
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list, pull_list_route
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_PULL_FILES,
@@ -70,6 +69,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
     ListedRepository,
     LocalComparison,
     PullFileList,
+    pull_files_stamp,
     rate_limit_holds,
     read_files_refresh,
     read_pull_files,
@@ -79,7 +79,6 @@ from metabrowser.builtin_plugins.github.pull_list import (
 from metabrowser.builtin_plugins.github.pull_list_route import (
     LastRefresh,
     cached_list_row,
-    served_repository,
 )
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRecord,
@@ -88,7 +87,8 @@ from metabrowser.builtin_plugins.github.pull_record import (
 )
 from metabrowser.builtin_plugins.github.pull_route import cached_pull_record, pull_host
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_pull_files
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.invisible_chars import display_segment
 from metabrowser.mirror_refresh import (
@@ -230,7 +230,7 @@ def _job_key(repository: ListedRepository, number: int) -> str:
 def files_view(app: Any, number: int) -> FilesView:
     """The server's repository and whether the list of *number* is refreshing. Reads nothing."""
 
-    repository = served_repository(app)
+    repository = pull_list_route.served_repository(app)
     coordinator = refresh_coordinator(app)
     host = pull_host(app)
     refreshing = (
@@ -273,30 +273,29 @@ def _wire_rows(listed: PullFileList) -> list[FileRowWire]:
 
 @dataclass(frozen=True, slots=True)
 class _Parsed:
-    stamp: tuple[int, int, int]
+    stamp: BlobStamp
     listed: PullFileList
     rows: list[FileRowWire]
 
 
-# File lists parsed for this route, by home, slug, and number, each with the inode,
-# modification time, and size it was read at, as the list route keeps its lists. A list is
-# replaced atomically, page by page while it fills, so each page is parsed once.
+# File lists parsed for this route, by home, slug, and number, each keyed on
+# ``blob_meta``'s ``(revision, blob_sha256, byte_size)`` stamp. A list advances its
+# revision page by page while it fills, so each page is parsed once.
 _PARSED: dict[tuple[str, str, int], _Parsed] = {}
 _PARSED_LOCK: Final = threading.Lock()
 _MAX_PARSED: Final = 16
 
 
-def list_file_stamp(home: Path, slug: str, number: int) -> tuple[int, int, int] | None:
-    """The cached list file's inode, modification time in nanoseconds, and size, which an
-    atomic replacement changes, or ``None`` with no regular file. One stat."""
+def _clear_parsed_for_source(home: str, slug: str) -> None:
+    with _PARSED_LOCK:
+        for key in [k for k in _PARSED if k[0] == home and k[1] == slug]:
+            _PARSED.pop(key, None)
 
-    try:
-        status = os.lstat(home / source_pull_files(slug, number))
-    except OSError:
-        return None
-    if not stat.S_ISREG(status.st_mode):
-        return None
-    return status.st_ino, status.st_mtime_ns, status.st_size
+
+def list_file_stamp(home: Path, slug: str, number: int) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of *number*'s cached file list."""
+
+    return pull_files_stamp(home, slug, number)
 
 
 def _cached_files(
@@ -560,8 +559,8 @@ def files_envelope(
     }
 
 
-def files_file_stamp(view: FilesView) -> tuple[int, int, int] | None:
-    """The list file's inode, modification time in nanoseconds, and size."""
+def files_file_stamp(view: FilesView) -> BlobStamp | None:
+    """The cached file list's ``(revision, blob_sha256, byte_size)`` stamp."""
 
     repository = view.repository
     if repository is None:
@@ -569,7 +568,7 @@ def files_file_stamp(view: FilesView) -> tuple[int, int, int] | None:
     return list_file_stamp(repository.home, repository.slug, view.number)
 
 
-def envelope_etag(envelope: PullFilesEnvelope, stamp: tuple[int, int, int] | None) -> str:
+def envelope_etag(envelope: PullFilesEnvelope, stamp: BlobStamp | None) -> str:
     """An entity tag for *envelope* that never serializes its rows; see the list route's."""
 
     fields: dict[str, Any] = {name: value for name, value in envelope.items() if name != "rows"}
@@ -679,7 +678,11 @@ def files_refresh_wanted(
         local = prepared
     now = pull_list.utc_now()
     stamp = read_files_refresh(home, slug, view.number)
-    if local is None and rate_limit_holds(stamp, now=now):
+    if local is None and (
+        rate_limit_holds(stamp, now=now)
+        or gh_budget.read_persisted_rate_hold(home, slug, now=now) is not None
+        or gh_budget.connectivity_would_defer(retry=ask.retry)
+    ):
         return False, local
     if ask.retry:
         return True, local
@@ -707,6 +710,8 @@ def files_refresh_wanted(
             seconds=FRESHNESS_WINDOW_S
         )
         return due, local
+    if stamp is not None and gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return True, local
     if isinstance(listed, PullFileList) and listed.complete and stamp is not None:
         # A whole list from GitHub, read again because it aged or its pull request changed
         # with its head where it was: automatic work, admitted as background work is, and
@@ -776,7 +781,17 @@ def start_files_refresh(
 
         admits = joined_or_asked
     slot: _Slot = _no_slot if background else coordinator.slot
-    work = partial(_run_files_refresh, repository, ask.number, local, slot, admits)
+
+    async def work() -> None:
+        listed_from = local
+        if listed_from is None:
+            # GitHub is to be asked: decided again first, with where to list from.
+            decided = await decide_again(partial(files_refresh_wanted, view, ask))
+            if decided is None or not decided[0]:
+                return
+            listed_from = decided[1]
+        await _run_files_refresh(repository, ask.number, listed_from, slot, admits, retry=ask.retry)
+
     return coordinator.start(key, work, network=False)
 
 
@@ -797,6 +812,8 @@ async def _run_files_refresh(
     local: LocalComparison | None,
     slot: _Slot,
     fallback: Callable[[], Awaitable[bool]] | None = None,
+    *,
+    retry: bool = False,
 ) -> None:
     # Here, not at the top: answering from the cache starts no gh, and loads none of it.
     from metabrowser.builtin_plugins.github.pull_files_refresh import (
@@ -812,6 +829,7 @@ async def _run_files_refresh(
             slot=slot,
             known_head=partial(known_head, repository.home, repository.slug, number),
             fallback=fallback,
+            retry=retry,
         )
     except PullDataError:
         # Its stamp says how it ended, and the route reports that.

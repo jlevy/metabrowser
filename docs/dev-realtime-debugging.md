@@ -51,8 +51,10 @@ tree reader, is not a span of its own; the request that reads it is.
 It covers what the stderr log cannot: a pull request’s refresh or a comparison’s listing
 runs after the request that asked for it has returned, and a `gh` that times out there
 writes nothing to stderr.
-The design and its schema are in
-[the plan](project/specs/active/plan-2026-11-19-structured-event-log.md).
+The design lives in
+[the plan](project/specs/active/plan-2026-11-19-structured-event-log.md), and the
+published JSONL record schema lives in
+`src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`.
 
 The log lives in `events/` under the state directory: `METABROWSER_STATE_DIR`, else
 `$XDG_STATE_HOME/metabrowser`, else `~/.local/state/metabrowser`, whether the server
@@ -65,14 +67,19 @@ ID; a segment rolls at `MAX_FILE_BYTES` and the directory is kept within
 A write that fails pauses the log, which tries a fresh segment after a backoff
 (`RETRY_FIRST_S` doubling to `RETRY_MAX_S`), and logging never fails the work it
 records. `METABROWSER_EVENT_LOG=0` turns it off.
-A one-shot command, such as `--api`, writes none.
+A one-shot command, such as `metab api`, writes none.
+`/api/event-log` and `/api/event-log/failures` include a `health` snapshot
+(`event_log.HealthSnapshot`) reporting process role, effective policy and source, live
+writer state, current segment, `reason`, `last_error`, and `retry_in_s`. Top-level
+`skipped_other_version` and `foreign_versions` fields sit alongside `health` and count
+lines written under another schema version.
 
 Read it with `/api/event-log`, from a running server or from a terminal:
 
 ```shell
-metab . --api '/api/event-log?outcome=timeout,failed'
-metab . --api '/api/event-log?kind=job&sort=duration&limit=10'
-metab . --api '/api/event-log?span=8'
+metab api '/api/event-log?outcome=timeout,failed'
+metab api '/api/event-log?kind=job&sort=duration&limit=10'
+metab api '/api/event-log?span=8'
 ```
 
 The answer names the directory and its segments, and reads the one this server writes,
@@ -103,8 +110,13 @@ Read the job’s outcome and its child spans to diagnose the failure.
 
 At shutdown each span still open ends `abandoned`, and a turn of the event loop that
 took longer than `OPEN_AFTER_MS` is a `loop` record, so a blocked loop is on record too.
-The log holds request paths and folder names but never a token: command lines drop field
-and header values, and process text is redacted.
+The log holds request paths, non-secret CLI arguments, and folder names, but never a
+token or credential: sensitive `gh` headers and fields (`Authorization`, `Cookie`,
+`X-Api-Key`, `token`, `password`, `secret`) are redacted, and every command argument and
+process text passes through `event_log.redact_secrets` / `event_log.redact`. Non-secret
+parameters (repository names, pull request numbers, conditional ETags, `--jq`
+expressions, and full GraphQL queries) are preserved untruncated up to `MAX_LINE_BYTES`
+in `event_log.py` so users can inspect the exact commands that ran.
 
 ### Browsing the Log
 
@@ -137,10 +149,10 @@ Each view is a route that `metab` reads, so what the page shows is what a termin
 shows:
 
 ```shell
-metab DIR --api '/api/plugin/event-log/timeline?path=events-20261119T210201Z-p4242-000.jsonl&kind=job'
-metab DIR --api '/api/plugin/event-log/slowest?path=events-20261119T210201Z-p4242-000.jsonl&limit=10'
-metab DIR --api '/api/plugin/event-log/kinds?path=events-20261119T210201Z-p4242-000.jsonl'
-metab DIR --api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl'
+metab api '/api/plugin/event-log/timeline?path=events-20261119T210201Z-p4242-000.jsonl&kind=job' -C DIR
+metab api '/api/plugin/event-log/slowest?path=events-20261119T210201Z-p4242-000.jsonl&limit=10' -C DIR
+metab api '/api/plugin/event-log/kinds?path=events-20261119T210201Z-p4242-000.jsonl' -C DIR
+metab api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl' -C DIR
 ```
 
 A timeline answers a page of the roots, or the children of `parent=<key>`, with `offset`
@@ -162,20 +174,51 @@ as far as it can be and answers a 422 naming the file where it cannot.
 When a later segment of the same process follows, the Errors view says that work with no
 end here may have ended there (`log.continues`).
 
-To open the log, run `metab --event-log`, which serves the directory it is in at its
-newest segment. The same flag names the directory for `--api`, `--show`, and the other
-modes that take a folder, and the macOS app’s Help menu has Open Event Log, which opens
-the log’s own directory in a window of its own, and not in Open Recent.
-A pull request page’s Details names the menu item for a server the app started, and the
-command for any other.
+The same four views are also served live for the running server’s active segment
+combined with in-memory open spans, with optional `filter=network` or multi-category
+`traffic=` scoping (`filter_network` and `filter_traffic` in `event_log_views.py`,
+sharing `classify_traffic`, `is_network_subprocess`, and `is_network_job` from
+`event_log.py` so provider-agnostic `api`, `git_sync`, `local`, and `link` categories
+match MenuMeters bars and local `git` CLI reads, healthy local background jobs, and
+local browser UI freezes stay out of remote-scoped views).
+In remote-scoped views (`filter=network` and remote-only `traffic=` queries), delegating
+Python `job` wrappers (such as `pull_cores._prepare` or
+`mirror_refresh.StoreSession._refresh_job`) are unwrapped so the actual `gh …` and
+upstream `git …` invocations appear directly at the top level with route-owned `cli`,
+`summary`, `params`, and `caller` fields (`event_log_semantics.py`), while the browser
+derives the full copyable command and GraphQL query block lazily on expand from
+single-source `attrs.args` (keeping wire payloads at 1×); queued or independently
+failing jobs remain visible, and expanding any promoted row reveals its full untruncated
+command, structured parameters, and internal caller provenance:
 
-A server whose folder holds the events directory, such as `metab ~`, writes its log as
-usual, except that a request for something inside the directory is not recorded: each
-would otherwise land in the segment on screen, which changes it, and the page would ask
-again. A server whose folder is the events directory itself, or inside it, such as the
-command above, writes no log at all, for the same reason, and says so: as a warning when
-it starts, in its Details, and in `metab --doctor`. `metab --doctor` also says when
-`METABROWSER_EVENT_LOG` turns the log off.
+```shell
+metab api '/api/event-log/view/errors?filter=network'
+metab api '/api/event-log/view/timeline?filter=network&limit=40'
+metab api '/api/event-log/view/timeline?traffic=api,git_sync&limit=40'
+metab api '/api/event-log/view/kinds?filter=network'
+metab api '/api/event-log/view/slowest?filter=network&limit=10'
+```
+
+The header’s **Cloud Status** popover (`#network-status-panel`,
+`static/health-status.js`) embeds these live views directly by lazily mounting
+`mountLiveMinibrowser` (`builtin_plugins/event_log/index.js`). To open the whole log
+directory from a terminal, run `metab logs serve`, which serves the directory it is in
+at its newest segment, or `metab logs open` to present it in the macOS app or a browser.
+`metab logs list` and `metab logs path` inspect the directory without starting a server;
+passing `--event-log` to `metab api`, `metab show`, `metab walk`, or `metab check`
+inspects the same directory, and the macOS app’s Help menu has Open Event Log, which
+opens the log’s own directory in a window of its own, and not in Open Recent.
+The Cloud Status popover’s footer shows the log directory path with a copy button
+(revealing writer status only when recording is paused, failed, or disabled) and an
+**Open full logs** button.
+
+A server whose folder holds the events directory, such as `metab serve ~`, writes its
+log as usual, except that a request for something inside the directory is not recorded:
+each would otherwise land in the segment on screen, which changes it, and the page would
+ask again. A server whose folder is the events directory itself, or inside it, such as
+the command above, writes no log at all, for the same reason, and says so: as a warning
+when it starts, in the Cloud Status popover’s writer status, and in `metab doctor`.
+`metab doctor` also says when `METABROWSER_EVENT_LOG` turns the log off.
 
 ### What the Page Reports
 
@@ -208,31 +251,38 @@ Reports are gathered for `FLUSH_MS` and sent in bodies of at most `MAX_REPORTS`,
 `keepalive`, so the last leave with the page; a page sends at most
 `PAGE_REPORTS_PER_MINUTE`, and the server takes at most `RATE_REPORTS` in
 `RATE_WINDOW_S` from all pages, marking what it refused.
-A server that writes no log gets no header and no report, and its Details say the log is
-off rather than show what an earlier server wrote.
+A server that writes no log gets no header and no report, and the Cloud Status popover’s
+footer says recording is off rather than showing what an earlier server wrote.
 The event log’s routes are exempt from a pinned revision’s guard, so a page left on a
 revision the server no longer serves still reports and reads the log.
 The reporter is an on-demand bundle the shell loads after the first usable tree;
 requests answered before it loaded are read from Resource Timing.
 
-A wait still running at its threshold says so on the page.
-On a pull request’s page the Diff summary’s placeholder becomes “The summary of changes
-has not arrived after N s.”, and a failed refresh’s line ends the same way, each with
-**Details**: a button that opens, under the header, what the event log holds for it.
-The Details list what the server is still running, this page’s first; the failures in
-the window by cause, with the message, the addresses that failed, and the latest calls;
-the last probe of GitHub; and this page’s own slow, failed, or unfinished records, with
-links to both answers as JSON, and the command that opens the whole log
-([Browsing the Log](#browsing-the-log), the settings’ `open_command`). A failure’s
-window is the hour before its refresh ended, to a minute after.
+Live waits past `WAIT_LATE_MS`, slow fetches past `SLOW_MS`, and network errors surface
+automatically in the header’s **Cloud Status** popover (`#network-status-panel`) rather
+than injecting inline late-wait lines or **Details** buttons into content views.
+Clicking `#nav-network-btn` lists **Timeline**, **Errors**, **By kind**, **Latency**,
+and **GitHub API** in order, opens on **Timeline** when online and defaults to the
+**Errors** tab whenever health is degraded, offline, or disconnected, and embeds
+`mountLiveMinibrowser` (`builtin_plugins/event_log/index.js`) over
+`GET /api/event-log/view/{timeline,errors,kinds,slowest}` (with color-coded `[API]`,
+`[Git Sync]`, and `[Local]` multi-select category chips whose defaults map to
+`filter=network`, all three active to `filter=all`, and any other non-empty subset to
+`traffic=<csv>` via `classify_traffic`, `filter_network`, and `filter_traffic` in
+`event_log.py` / `event_log_views.py`, in newest-first Timeline order), displaying live
+in-memory open spans, grouped failure causes, connectivity transitions, latest probes,
+and this page’s failed/pending `browser` reports conforming to
+`src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`. The popover’s
+footer displays the log directory path with a copy button and opens a full-viewport log
+overlay via **Open full logs**.
 
 To read what one page saw from a terminal, take its ID from a request’s
-`x-metabrowser-client` header in the browser’s developer tools, or from the Details’
-JSON link:
+`x-metabrowser-client` header in the browser’s developer tools or from a `browser` row
+in the Cloud Status popover:
 
 ```shell
-metab . --api '/api/event-log?client=k3v9q2zx'
-metab . --api '/api/event-log?kind=browser&outcome=never_completed'
+metab api '/api/event-log?client=k3v9q2zx'
+metab api '/api/event-log?kind=browser&outcome=never_completed'
 ```
 
 ## GitHub Failures
@@ -242,11 +292,12 @@ A failed `gh` or `git` call to GitHub carries a `cause` in the vocabulary
 resolve (`dns_failed`), a connection refused or timed out (`connect_refused`,
 `connect_timeout`), a TLS or proxy failure, an answer that stalled or never came
 (`stalled`, `no_answer`), or GitHub’s own refusal (`auth_refused`, `forbidden`,
-`not_found`, `rate_limited`, `server_error`). The refresh message on a page leads with
-it, as in “GitHub could not be reached because the connection to api.github.com at
-20.172.24.160 timed out”.
-GitHub’s own error text, and `gh`’s and Git’s, are never shown; the event log keeps
-them, redacted.
+`not_found`, `rate_limited`, `server_error`). The route’s `last_refresh.message`, the
+event log, and the **Cloud Status** popover’s event log lead with it, as in “GitHub
+could not be reached because the connection to api.github.com at 20.172.24.160 timed
+out”; inline page status shows fixed reader copy instead
+([Reader Messages](design-system-messages.md)). GitHub’s own error text, and `gh`’s and
+Git’s, are never shown; the event log keeps them, redacted.
 
 A `gh` that gives up with no answer says nothing about why, so Metabrowser then probes
 the network itself (`network_cause.probe`): it resolves `api.github.com` and connects to
@@ -277,9 +328,9 @@ off.
 To see what has been failing, and how often:
 
 ```shell
-metab . --api '/api/event-log/failures'
-metab . --api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess'
-metab . --api '/api/event-log?cause=connect_timeout&event=end'
+metab api '/api/event-log/failures'
+metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess'
+metab api '/api/event-log?cause=connect_timeout&event=end'
 ```
 
 The summary groups the failures since `since` (an hour ago by default) by cause, with
@@ -296,8 +347,8 @@ the network reaches only some of the time.
 To see what browsing asked of GitHub, and what it cost:
 
 ```shell
-metab . --api '/api/plugin/github/gh-requests'
-metab . --api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:00Z&until=2026-11-26T10:05:00Z&pid=4242'
+metab api '/api/plugin/github/gh-requests'
+metab api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:00Z&until=2026-11-26T10:05:00Z&pid=4242'
 ```
 
 The report adds up the `gh` calls that ended since `since` (an hour ago by default), for
@@ -320,7 +371,7 @@ what each call records.
 ## Debug Endpoints
 
 ```shell
-METABROWSER_DEBUG=1 uv --config-file uv.toml run --frozen metab ./path/to/directory --no-open
+METABROWSER_DEBUG=1 uv --config-file uv.toml run --frozen metab serve ./path/to/directory --no-open
 ```
 
 With `METABROWSER_DEBUG` set, `/_debug/tasks` lists the running asyncio tasks and
@@ -389,9 +440,9 @@ keeping the evidence of how it went stale.
 
 ## Navigation Check
 
-`metab PATH --check-api` runs the navigation scenario in process, with no browser or
-port: it requests the initial tree, applies and clears the Live filter, waits for the
-index, and requests the final tree.
+`metab check PATH` runs the navigation scenario in process, with no browser or port: it
+requests the initial tree, applies and clears the Live filter, waits for the index, and
+requests the final tree.
 Its normalized transcript has the status codes, an explicit index outcome, and the final
 counts, and it exits nonzero when a route or envelope contract fails, so it reproduces
 navigation failures on a large local tree and pins them in a golden on a checked-in
@@ -401,7 +452,7 @@ inventory operation that a filesystem timing test cannot reproduce.
 
 ## Plugin Problems
 
-`metab --plugins --json` and `metab --doctor` show what discovery loaded and whether
+`metab plugins list --json` and `metab doctor` show what discovery loaded and whether
 each manifest, handler, and asset is sound.
 Then check that `/api/file` chose the expected kind, the manifest declares the view,
 `index.js` registered the same `(kind, view)` pair, and data-hook requests use the

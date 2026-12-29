@@ -9,10 +9,10 @@
 # the flag's name. Anything else fails, so no server starts from it.
 # SetupCheckStandInTests runs it through the app's check.
 for argument in "$@"; do
-  if [ "$argument" = --exit-on-eof ]; then
+  if [ "$argument" = --color ] || [ "$argument" = --exit-on-eof ]; then
     printf '%s\n' "Usage: metab [OPTIONS] [ROOT]" "Try 'metab --help' for help." \
       "╭─ Error ──────────────────────────────────────────────────────────────────────╮" \
-      "│ No such option: --exit-on-eof                                                │" \
+      "│ No such option: $argument                                                │" \
       "╰──────────────────────────────────────────────────────────────────────────────╯" >&2
     exit 2
   fi

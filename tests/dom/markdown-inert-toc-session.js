@@ -90,6 +90,7 @@ class Element extends Listeners {
     this.childNodes = [];
     this.parentElement = null;
     this.scrollTop = 0;
+    this.innerHTML = "";
     const element = this;
     this.classList = {
       add: (...names) => element.setClasses([...element.classes(), ...names]),

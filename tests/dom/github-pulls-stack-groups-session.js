@@ -617,7 +617,6 @@ async function mountStory() {
         cancel: (handle) => timers.delete(handle),
         now: () => Date.parse("2026-09-17T12:00:30Z"),
         isVisible: () => true,
-        formatTime: (iso) => iso,
         formatCount: (count) => count.toLocaleString("en-US"),
         render(next) {
           model = next;

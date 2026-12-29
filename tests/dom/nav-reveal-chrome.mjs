@@ -377,10 +377,10 @@ try {
   await frames();
 
   // 5. Quick Search to a pull request in a stack the reader closed, from the Pulls tab
-  // scrolled away from it. The switch lands on the top pull request (main-tabs.js,
+  // scrolled away from it. The first switch lands on the `/pulls` overview (main-tabs.js,
   // `openMainTab`), whose address Back and Forward step through below.
   await evaluate(`document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]').click()`);
-  await waitFor(`location.pathname.startsWith("/pull/")`, "Pulls lands on a pull request");
+  await waitFor(`location.pathname === "/pulls"`, "Pulls lands on /pulls overview");
   const landed = await evaluate("location.pathname");
   await waitFor(
     `document.querySelector('#tab-pulls .github-pulls-stack-row[data-stack="286"]') !== null`,
@@ -422,6 +422,27 @@ try {
   await waitFor(`location.pathname === "/pull/7"`, "Forward to the pull request");
   phase("forward");
   await revealed("Forward", pullRow(7), "pulls");
+
+  // Leave a PR subtab in place and verify Back restores the exact address,
+  // including the tab, before Forward returns to the selected file.
+  const checksTab = `document.querySelector('.tab-btn[href="/pull/7/checks"]')`;
+  await waitFor(`${checksTab} !== null`, "the pull request Checks tab");
+  await evaluate(`${checksTab}.click()`);
+  await waitFor(`location.pathname === "/pull/7/checks"`, "Checks opens");
+  await quickSearch("f605", "f605");
+  await waitFor(`location.pathname === "/view/long/f605.txt"`, "a file opens from Checks");
+  await evaluate("history.back()");
+  await waitFor(`location.pathname === "/pull/7/checks"`, "Back restores the exact PR tab");
+  await revealed("Back to Checks", pullRow(7), "pulls");
+  const pullTitle = `document.querySelector('.github-pull-title-text')?.textContent.trim()`;
+  await waitFor(
+    `${pullTitle} && document.title === ${pullTitle}`,
+    "Back restores the PR title in the browser tab",
+  );
+  await evaluate("history.forward()");
+  await waitFor(`location.pathname === "/view/long/f605.txt"`, "Forward returns to the file");
+  await revealed("Forward from Checks", fileRow("long/f605.txt"), "files");
+  await waitFor(`document.title === "f605.txt"`, "Forward restores the file title");
 
   // 8. The address of a pull request: a page that loads at #7.
   await load(`${base}/pull/7`);
@@ -680,24 +701,35 @@ try {
     `!document.querySelector('#tab-pulls .github-pulls-item[data-number="106"] .github-pull-files')?.getAnimations().some((animation) => animation.playState === "running")`,
     "#106's changed files have opened",
   );
-  // The file tree draws the rows near the view, so the list is scrolled down to the file.
-  await waitFor(
-    `(async () => {
-      const scroller = document.getElementById("tree-content");
-      for (let turn = 0; turn < 40 && document.querySelector(${JSON.stringify(clicked)}) === null; turn += 1) {
-        scroller.scrollTop += 300;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // A virtualized row can be mounted below the viewport. Scroll within the list
+  // until the row is visible, then capture its position and click in the same turn.
+  const clickedFrom = await evaluate(`(async () => {
+    const scroller = document.getElementById("tree-content");
+    const deadline = performance.now() + ${STEP_MS};
+    while (performance.now() < deadline) {
+      const row = document.querySelector(${JSON.stringify(clicked)});
+      const before = ${PANE(clicked)};
+      if (row && before.row?.inView && scroller.scrollTop > 0) {
+        row.click();
+        return before;
       }
-      return document.querySelector(${JSON.stringify(clicked)}) !== null;
-    })()`,
-    "#106's mod_040.py is drawn",
-  );
-  await evaluate(
-    `document.querySelector(${JSON.stringify(clicked)}).scrollIntoView({ block: "center" })`,
-  );
-  await frames();
-  const beforeClick = await scrollTop();
-  await evaluate(`document.querySelector(${JSON.stringify(clicked)}).click()`);
+      if (!row) {
+        scroller.scrollBy({ top: 300, behavior: "instant" });
+      } else if (!before.row?.travelling) {
+        const view = scroller.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        scroller.scrollBy({ top: (box.top + box.bottom - view.top - view.bottom) / 2, behavior: "instant" });
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    return null;
+  })()`);
+  if (clickedFrom === null) {
+    throw new Error(
+      `#106's mod_040.py never came into view: ${JSON.stringify(await evaluate(PANE(clicked)))}`,
+    );
+  }
+  const beforeClick = clickedFrom.row.at[4];
   await waitFor(
     `location.pathname === "/pull/106/files/src/app/plugins/github/mod_040.py"`,
     "the clicked file's address",
@@ -897,8 +929,8 @@ try {
     "/pulls",
     "pulls",
     null,
-    // The list is the Pulls tab's; the pane, which shows no pull request, says to choose one.
-    paneShows("pull-request", ".preview-empty", "Select a pull request."),
+    // `/pulls` mounts the wide-row pull requests page inside the shared SDK view header.
+    paneShows("pull-request", ".github-pulls-page .view-header-title", "Pull requests"),
   );
   await shot("route-links");
 

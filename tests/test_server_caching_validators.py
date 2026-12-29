@@ -72,7 +72,7 @@ def test_kpress_render_parent_cache_etag_304_and_raw_versions_invalidation(
         first = client.get("/api/kpress/render", params={"path": "doc.md", "view": "rendered"})
         assert first.status_code == 200
         assert renders == 1
-        assert first.headers["cache-control"] == "private, no-cache"
+        assert first.headers["cache-control"] == "no-cache"
         etag = first.headers["etag"]
         assert etag
         v1 = first.json()["raw_versions"]["pic.png"]
@@ -93,7 +93,7 @@ def test_kpress_render_parent_cache_etag_304_and_raw_versions_invalidation(
         assert not_modified.status_code == 304
         assert not_modified.content == b""
         assert not_modified.headers["etag"] == etag
-        assert not_modified.headers["cache-control"] == "private, no-cache"
+        assert not_modified.headers["cache-control"] == "no-cache"
         assert renders == 1
 
         # Replacing an embedded image updates raw_versions AND moves the ETag,

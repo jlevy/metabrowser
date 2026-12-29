@@ -32,13 +32,23 @@ counted.
 ## Test: the failures in the window, by cause, most frequent first
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=2026-11-19T21:00:00Z'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z' -C root
 api: /api/event-log/failures?since=2026-11-19T21:00:00Z
 status: 200
 {
   "schema_version": 1,
   "directory": "[CWD]/state/events",
   "state": "present",
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "since": "2026-11-19T21:00:00Z",
   "until": null,
   "kinds": [],
@@ -46,6 +56,8 @@ status: 200
     "events-20261119T213500Z-p5151-000.jsonl"
   ],
   "scanned": 11,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "failures": 7,
   "causes": [
     {
@@ -218,13 +230,23 @@ status: 200
 ## Test: only processes, one record per failed gh or git call
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess' -C root
 api: /api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess
 status: 200
 {
   "schema_version": 1,
   "directory": "[CWD]/state/events",
   "state": "present",
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "since": "2026-11-19T21:00:00Z",
   "until": null,
   "kinds": [
@@ -234,6 +256,8 @@ status: 200
     "events-20261119T213500Z-p5151-000.jsonl"
   ],
   "scanned": 11,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "failures": 3,
   "causes": [
     {
@@ -347,13 +371,23 @@ status: 200
 ## Test: a window that closes before the later failures
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=2026-11-19T21:00:00Z&until=2026-11-19T21:41:00Z&kind=job'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z&until=2026-11-19T21:41:00Z&kind=job' -C root
 api: /api/event-log/failures?since=2026-11-19T21:00:00Z&until=2026-11-19T21:41:00Z&kind=job
 status: 200
 {
   "schema_version": 1,
   "directory": "[CWD]/state/events",
   "state": "present",
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "since": "2026-11-19T21:00:00Z",
   "until": "2026-11-19T21:41:00Z",
   "kinds": [
@@ -363,6 +397,8 @@ status: 200
     "events-20261119T213500Z-p5151-000.jsonl"
   ],
   "scanned": 11,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "failures": 1,
   "causes": [
     {
@@ -432,7 +468,7 @@ status: 200
 ## Test: the records of one cause, newest first
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?cause=connect_timeout&event=end'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?cause=connect_timeout&event=end' -C root
 api: /api/event-log?cause=connect_timeout&event=end
 status: 200
 {
@@ -440,10 +476,20 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
-    "max_line_bytes": 8192,
+    "max_line_bytes": 65536,
     "open_after_ms": 2000.0
   },
   "files": [
@@ -474,6 +520,8 @@ status: 200
   "file": "events-20261119T213500Z-p5151-000.jsonl",
   "scanned": 11,
   "matched": 4,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "events": [
     {
       "v": 1,
@@ -587,7 +635,7 @@ status: 200
 ## Test: a moment the route cannot read is refused
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=yesterday'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=yesterday' -C root
 api: /api/event-log/failures?since=yesterday
 status: 400
 {

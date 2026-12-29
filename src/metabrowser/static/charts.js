@@ -331,6 +331,7 @@
             position: "top",
             labels: {
               boxWidth: 10,
+              boxHeight: 10,
               font: chartFont("--micro-font-size"),
               color: cssVar("--muted"),
             },

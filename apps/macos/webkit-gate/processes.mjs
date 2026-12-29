@@ -212,6 +212,7 @@ export async function startMetab(
   const child = spawn(
     binary,
     [
+      "serve",
       root,
       "--port",
       String(port),

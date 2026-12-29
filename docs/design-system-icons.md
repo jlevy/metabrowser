@@ -10,9 +10,12 @@ place reads the same everywhere.
 [Icons and Icon Buttons](design-system.md#icons-and-icon-buttons) in the design system
 sets the rules every icon follows, such as
 [One Glyph Size](design-system.md#one-glyph-size); this catalog is the inventory those
-rules apply to. `tests/test_icon_catalog.py` holds the tables to the code in both
-directions ([The Check](#the-check)), so an icon drawn in code and missing here, or
-listed here and drawn nowhere, fails the build.
+rules apply to. The inventory tables are generated from the SoftSchema-validated catalog
+at `src/metabrowser/data/icons/icon-catalog.yaml`
+(`src/metabrowser/data/icons/icon-catalog-v1.schema.yaml`) by
+`devtools/render_icon_catalog.py`. `tests/test_icon_catalog.py` holds the tables and
+YAML catalog to the code in both directions ([The Check](#the-check)), so an icon drawn
+in code and missing here, or listed here and drawn nowhere, fails the build.
 
 ## Where Icons Come From
 
@@ -132,11 +135,15 @@ independently of the glyph ink.
 file identity. Category-heading icons, such as Documentation, keep their heading’s
 neutral ink.
 
+<!-- BEGIN GENERATED ICON TABLE: file-formats -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `fileText`, Lucide `file-text` | Registry | The PDF family’s own shape, the drawing `doc` is | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `grid`, Lucide `layout-grid` | Registry | Tables: the Delimited text, Parquet, Arrow, ORC, and SQLite families | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `activity`, Lucide `activity` | Registry | The Log files family | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
+
+<!-- END GENERATED ICON TABLE: file-formats -->
 
 ## File Type Categories
 
@@ -144,11 +151,15 @@ Each category is a type registry group, and its `icon` is the shape every family
 takes unless the family declares its own.
 The same shape stands for the category wherever the app names one.
 
+<!-- BEGIN GENERATED ICON TABLE: file-type-categories -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `alignLeft`, Lucide `align-left` | Registry | Lines of text: the Code category | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `doc`, Lucide `file-text` | Registry | A page of text: the Documentation category, and so Markdown | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `list`, Lucide `list` | Registry | Records: the Data category | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
+
+<!-- END GENERATED ICON TABLE: file-type-categories -->
 
 The Archives category takes `copy` and the Media category `monitor`, glyphs that mean
 something else in the chrome ([Known Departures](#known-departures)); the Other category
@@ -156,10 +167,14 @@ takes `file`.
 
 ## Filesystem Objects
 
+<!-- BEGIN GENERATED ICON TABLE: filesystem-objects -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `file`, Lucide `file` | Registry | A file no type family claims, the Other category, and what `fileTypeIcon` returns with no registry | `static/icons.js` | `--muted` | `--icon-glyph` |
 | `fileSymlink`, Lucide `file-symlink` | Registry | A symbolic link in the Files tree | `static/icons.js` | `--muted` | `--icon-glyph` |
+
+<!-- END GENERATED ICON TABLE: filesystem-objects -->
 
 A folder is one of two things, and each has its own marks: a **root**, what a window or
 a page is opened on, whose marks are [Source Kinds](#source-kinds), and an **ordinary
@@ -197,6 +212,8 @@ The cloud overlay identifies Metabrowser’s cached copy of a remote repository.
 Its folder outline follows the local Git checkout’s. The cloud fits in the opening in
 the outline, using artwork adapted from Lucide’s folder and cloud glyphs.
 
+<!-- BEGIN GENERATED ICON TABLE: source-kinds -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `folderDot`, Lucide `folder-dot` | Shell | A local folder, the `folder` kind: a plain folder, with no Git features | `static/source-kind-glyphs.json` | `--muted` | `--icon-glyph` |
@@ -205,6 +222,8 @@ the outline, using artwork adapted from Lucide’s folder and cloud glyphs.
 | `folderDot`, Lucide `folder-dot` | App glyph | A local folder, in the app’s title chooser and path menu, Switch Folder panel, Open Recent, and Dock menu | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
 | `folderGit2`, Lucide `folder-git-2` | App glyph | A local Git checkout, in the same menus | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
 | `folderCloud` | App glyph | A cloud mirror, in the same menus | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
+
+<!-- END GENERATED ICON TABLE: source-kinds -->
 
 **One drawing in two places.** The server draws a kind’s icon into the page: it knows
 the kind when it writes the first paint and writes that one glyph, from
@@ -263,15 +282,21 @@ Closed and open are the family’s two states, and each is its own Lucide drawin
 An ordinary folder never takes a root’s icon and a root never takes the ordinary one:
 `folder` is no kind’s glyph, and no source-kind glyph is a folder’s.
 
+<!-- BEGIN GENERATED ICON TABLE: ordinary-folder -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `folder`, Lucide `folder` | Registry | An ordinary folder, closed: a folder other than the root, beside its name in its view header | `static/icons.js` | `--muted` | `1em` of the page’s title |
 | `folder`, Lucide `folder` | App glyph | An ordinary folder, a row above the root in the app’s title path menu | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
 
+<!-- END GENERATED ICON TABLE: ordinary-folder -->
+
 In the browser a folder’s row leads with its chevron and a Treemap folder’s label ends
 in `/`, so neither draws a folder icon.
 
 ## Git and GitHub Objects
+
+<!-- BEGIN GENERATED ICON TABLE: git-and-github-objects -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -279,6 +304,12 @@ in `/`, so neither draws a folder icon.
 | `gitPullRequestDraft`, Lucide `git-pull-request-draft` | Plugin | A draft pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-draft` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitMerge`, Lucide `git-merge` | Plugin | A merged pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestClosed`, Lucide `git-pull-request-closed` | Plugin | A closed pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-closed` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `circleDot`, Lucide `circle-dot` | Plugin | An open issue | `builtin_plugins/github/issue-state.js` | `--github-issue-open` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `circleCheck`, Lucide `circle-check` | Plugin | An issue closed as completed | `builtin_plugins/github/issue-state.js` | `--github-issue-completed` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `circleSlash`, Lucide `circle-slash` | Plugin | An issue closed as not planned | `builtin_plugins/github/issue-state.js` | `--github-issue-not-planned` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `messageSquare`, Lucide `message-square` | Plugin | Comment count cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `milestone`, Lucide `milestone` | Plugin | Milestone cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `listTodo`, Lucide `list-todo` | Plugin | Sub-issue progress cue on an issue list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
 | `checkCheck`, Lucide `check-check` | Plugin | GitHub reports no pending merge requirements. A draft still has to leave draft mode. | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `gitMergeConflict`, Lucide `git-merge-conflict` | Plugin | A pull request has merge conflicts with its base | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `merge`, Lucide `merge` | Plugin | A pull request merges with its base with no conflicts: its Merge status row | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
@@ -288,7 +319,7 @@ in `/`, so neither draws a folder icon.
 | `circleSlash`, Lucide `circle-slash` | Plugin | A check was skipped, or ended neutral | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `circleStop`, Lucide `circle-stop` | Plugin | A check was cancelled | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `circleDashed`, Lucide `circle-dashed` | Plugin | GitHub has not said yet whether a pull request can merge | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
-| `fileQuestionMark`, Lucide `file-question-mark` | Plugin | No merge status has been observed for the current commit and base | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
+| `circleQuestionMark`, Lucide `circle-question-mark` | Plugin | No merge status has been observed for the current commit and base | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `fileDiff`, Lucide `file-diff` | Plugin | A reviewer requested changes to a pull request | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `fileCheck`, Lucide `file-check` | Plugin | A pull request’s changes are approved: its Merge status row | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `eye`, Lucide `eye` | Plugin | A pull request waits for a review it requires | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
@@ -300,11 +331,23 @@ in `/`, so neither draws a folder icon.
 | `arrowRight`, Lucide `arrow-right` | Plugin | Guided Review’s next step, in the step list’s head and after the way on below a step | `builtin_plugins/github/guided-review.js` | The button’s | `--icon-glyph` |
 | `pull`, Lucide `git-pull-request` | View bundle | A link to a pull request whose state the page does not know, and the link card of one whose data gives none, which asks `decorateExternalLink` for it | `static/plugin-sdk-views.js` | The link’s; the tooltip’s muted ink in a link card (`.link-card-mark`) | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `issue`, Lucide `circle-dot` | View bundle | A link to a GitHub issue | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
-| `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
+| `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | `--text` on View on GitHub; the link’s elsewhere | `--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `arrowRight`, Lucide `arrow-right` | View bundle | Navigate within Metabrowser from a menu, including View This Branch, View This Tag, and View PR Head in Metabrowser | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in `.menu-item-icon` |
 | `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Browser and GitHub menu actions and external-link tooltips | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
-| `layers`, Lucide `layers` | Registry | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/icons.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
+| `layers`, Lucide `layers` | View bundle | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/plugin-sdk-views.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
 | `PERSON_GLYPH`, Lucide `circle-user-round` | View bundle | A person with no avatar, in an actor identity’s box | `static/plugin-sdk-views.js` | `--muted` | `--actor-avatar-size`, the avatar it stands in for |
+| `star`, Lucide `star` | View bundle | Repository star count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitFork`, Lucide `git-fork` | View bundle | Repository fork count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `eye`, Lucide `eye` | View bundle | Repository watcher count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `scale`, Lucide `scale` | View bundle | Repository license indicator in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `tag`, Lucide `tag` | View bundle | Repository release or tag mark in the root view header standing line and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitCommitHorizontal`, Lucide `git-commit-horizontal` | View bundle | Commit activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitBranch`, Lucide `git-branch` | View bundle | Branch activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `circleCheck`, Lucide `circle-check` | View bundle | Passing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-success-text` | `--icon-glyph` |
+| `circleX`, Lucide `circle-x` | View bundle | Failing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
+| `clock`, Lucide `clock` | View bundle | Pending default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-warning-text` | `--icon-glyph` |
+
+<!-- END GENERATED ICON TABLE: git-and-github-objects -->
 
 A pull request’s state glyph is one module’s, `pullStateIcon` in `pull-state.js`, so a
 Pulls row and its page cannot disagree
@@ -329,6 +372,8 @@ tree and is the letter in a count such as “10 A, 5 D, 4 M”
 ([File Change Status](design-system.md#file-change-status)). The letter and the status’s
 accessible name carry the meaning without the color.
 
+<!-- BEGIN GENERATED ICON TABLE: status-change-letters -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `A` | Letter | Added | `static/changed-files-tree.js`, `builtin_plugins/diff/diff-model.js` | `--git-status-added` | `--ui-small-font-size`, in a tree row’s `--tree-icon-slot` |
@@ -339,18 +384,26 @@ accessible name carry the meaning without the color.
 | `R` | Letter | Renamed | `static/changed-files-tree.js`, `builtin_plugins/diff/diff-model.js` | `--git-status-renamed` | `--ui-small-font-size`, in a tree row’s `--tree-icon-slot` |
 | `U` | Letter | Unmerged | `static/changed-files-tree.js`, `builtin_plugins/diff/diff-model.js` | `--git-status-deleted` | `--ui-small-font-size`, in a tree row’s `--tree-icon-slot` |
 
+<!-- END GENERATED ICON TABLE: status-change-letters -->
+
 An ignored entry has no mark: its whole row, icon included, is dimmed to
 `--dimmed-content-opacity` and keeps its family’s hue.
 
 When the macOS app’s server cannot serve a folder, the app’s failure screen leads its
 heading with Apple’s warning triangle.
 
+<!-- BEGIN GENERATED ICON TABLE: status-failure-screen -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `exclamationmark.triangle.fill` | SF Symbol | The server could not serve the folder: the heading of the app’s failure screen | `apps/macos/Sources/Metabrowser/StatusView.swift` | Its own colors, as a multicolor symbol | The heading’s `.title3` font |
 
+<!-- END GENERATED ICON TABLE: status-failure-screen -->
+
 Settings > Check Setup uses native status symbols for its overall result and the
 individual checks. The result and each row also name the state in words.
+
+<!-- BEGIN GENERATED ICON TABLE: status-check-setup -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -360,8 +413,12 @@ individual checks. The result and each row also name the state in words.
 | `questionmark.circle` | SF Symbol | A check’s state is unfamiliar to this app | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.secondary` | The check row’s font |
 | `info.circle` | SF Symbol | No usable CLI is selected to run Doctor | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s label ink | The label’s font |
 
+<!-- END GENERATED ICON TABLE: status-check-setup -->
+
 Each Settings tab shows a symbol above its title in the window’s toolbar.
 The title carries the meaning; the symbol only marks the tab.
+
+<!-- BEGIN GENERATED ICON TABLE: status-settings-tabs -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -369,31 +426,62 @@ The title carries the meaning; the symbol only marks the tab.
 | `puzzlepiece.extension` | SF Symbol | Settings > Plugins | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `stethoscope` | SF Symbol | Settings > Check Setup: the setup report | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 
+<!-- END GENERATED ICON TABLE: status-settings-tabs -->
+
 ## UI Chrome and Actions
+
+<!-- BEGIN GENERATED ICON TABLE: ui-chrome-and-actions -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `toggle`, Lucide `chevron-right` | Registry | Show or hide what a row holds: tree folders and containers, the tally tree, diff file bars, the Diff summary, Pulls rows, agent log events, the filter drawer, and menu triggers. In menus it points down and stays fixed while open. Never a fold expander’s, which draws the pair below | `static/icons.js` | Muted gray at rest, stronger neutral ink on interaction | Centered in its target. A ref chip’s action cue overlays its trailing edge. The Files revision row uses one standalone chevron for the chooser |
 | `info`, custom circled i | Registry | Open folder details from the navigation heading | `static/icons.js` | `--muted` at rest, `--text` on interaction | `--icon-glyph` in the shared icon-button target |
 | `chevron.down` | SF Symbol | A window’s title opens its folder chooser | `apps/macos/Sources/Metabrowser/TitleAccessory.swift` | Secondary label color at rest, primary on hover or open, tertiary in an inactive window | Seven tenths of the title font’s point size, centered vertically |
+| `chevron.backward` | SF Symbol | Go back in the current project. Hold to open Back History | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
+| `chevron.forward` | SF Symbol | Go forward in the current project. Hold to open Forward History | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | AppKit’s button ink | 22-point button |
+| `chevron.backward` | SF Symbol | Trackpad swipe Back edge badge | `apps/macos/Sources/ShellViews/WebContainerView.swift` | Appearance- and accent-aware contrast ink from `SwipeIndicatorPalette` (dark ink on smoke-tinted glass in light mode and light ink in dark mode while tracking; filled system accent or high-contrast charcoal/frosted fallback once armed) | Semibold symbol centered inside `SwipeIndicatorLayout.diameter`’s translucent rounded-square badge |
+| `chevron.forward` | SF Symbol | Trackpad swipe Forward edge badge | `apps/macos/Sources/ShellViews/WebContainerView.swift` | Appearance- and accent-aware contrast ink from `SwipeIndicatorPalette` (dark ink on smoke-tinted glass in light mode and light ink in dark mode while tracking; filled system accent or high-contrast charcoal/frosted fallback once armed) | Semibold symbol centered inside `SwipeIndicatorLayout.diameter`’s translucent rounded-square badge |
+| `link` | SF Symbol | Copy the current internal address | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | Secondary label color at rest, label color on hover or press, tertiary when disabled | 22-point frameless button with rounded hover pill and pointing-hand cursor |
+| `checkmark` | SF Symbol | Confirm the internal address was copied | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | Secondary label color at rest, label color on hover or press | 22-point frameless button with rounded hover pill |
+| `arrow.up.right` | SF Symbol | Open the current internal address in the default browser, trailing the URL inside the unified URL button | `apps/macos/Sources/Metabrowser/NavigationTitleBar.swift` | Secondary label color at rest, label color on hover or press, tertiary when disabled | Trailing glyph inside the unified 22-point frameless URL button with rounded hover pill and pointing-hand cursor |
+| `arrow.up.right` | SF Symbol | Open an external link in the default browser, trailing the link text in native Settings and status views | `apps/macos/Sources/Metabrowser/ExternalLink.swift` | AppKit’s system link color (`NSColor.linkColor`) | 85% of the link label’s font point size, medium weight, trailing inside `ExternalLinkButton` |
+| `arrow.triangle.branch` | SF Symbol | An open pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `pencil.circle` | SF Symbol | A draft pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `xmark.circle` | SF Symbol | A closed pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `arrow.triangle.merge` | SF Symbol | A merged pull request in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `smallcircle.filled.circle` | SF Symbol | An open issue or Issues overview in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `checkmark.circle` | SF Symbol | A completed closed issue in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `circle.slash` | SF Symbol | A closed not-planned issue in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `square.3.layers.3d` | SF Symbol | A stack in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `circle.circle` | SF Symbol | A commit in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `list.bullet` | SF Symbol | A list in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `waveform.path` | SF Symbol | An event log in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `text.alignleft` | SF Symbol | A text file in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `document.on.document` | SF Symbol | An archive in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `doc.text` | SF Symbol | A document in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `square.grid.2x2` | SF Symbol | A table in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `display` | SF Symbol | A preview in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
+| `document` | SF Symbol | A file or a page without a more specific icon in page history | `apps/macos/Sources/Metabrowser/BrowserWindowController.swift` | AppKit’s menu ink | The menu’s symbol size |
 | `checkmark` | SF Symbol | The folder this window shows, in the Switch Folder panel’s list | `apps/macos/Sources/Metabrowser/SwitchFolderWindow.swift` | Secondary label color, or the selection’s ink on the selected row | The row’s default symbol size |
 | `checkmark` | SF Symbol | The folder this window shows, in the title’s folder chooser: AppKit’s own check mark for a menu item’s state, redrawn into a taller image so that it stands on the name’s line of a two-line row, beside the row’s mark | `apps/macos/Sources/ShellViews/TitleLineMenuItem.swift` | The menu’s ink and highlight, as a template image | The menu font’s 13 points, bold, small: AppKit’s own check, drawn at its size |
 | `.section-disclosure-trigger::after`, Lucide `chevron-right` | CSS mask | Show or hide a section, after its heading, and a rendered document’s `summary` | `static/styles.css` | `--section-disclosure-chevron-color` | `--section-disclosure-chevron-size`, in `em` of the heading |
 | `.fold-expander::before`, Lucide `chevrons-up-down` | CSS mask | Expand: a closed fold expander opens the content it withholds, in place. KPress’s table-of-contents expand-all glyph | `static/styles.css` | `--muted`, the expander’s ink, at rest; `--text` under the pointer or the focus ring | `--toggle-chevron-size`, leading the expander’s label where a chevron would |
 | `.fold-expander[aria-expanded="true"]::before`, Lucide `chevrons-down-up` | CSS mask | Contract: an open fold expander, a button’s `aria-expanded` or a native summary’s `details[open]`, folds its content back. KPress’s table-of-contents collapse-all glyph | `static/styles.css` | As `chevrons-up-down` | As `chevrons-up-down` |
 | `.mb-image-fallback::before`, Lucide `image` | CSS mask | An image a rendered document’s page does not load, drawn before its alt text | `static/styles.css` | The link’s own ink (`currentcolor`) | `1.1em` of the chip’s text |
+| `.chip-group[data-select]:not([data-check="off"]) > .chip::before`, Lucide `check` | CSS mask | Selected-state check mark inside `.chip-group[data-select]` and `.chip-toggle` selection chips, in a budgeted leading slot (`opacity: 0` when unselected, `1` when selected; disabled by `showCheck: false` / `data-check="off"`) | `static/styles.css` | `--link` via `currentcolor` (`CanvasText` in forced colors) | `--chip-check-size` |
 | `copy`, Lucide `copy` | Registry | Copy an identifier or a block’s content to the clipboard; also the Archives category’s shape | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
-| `print`, Lucide `printer` | Registry | Print the document | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
+| `PRINT_GLYPH`, Lucide `printer` | Plugin | Print the document | `builtin_plugins/markdown/print-indicator.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
 | `gear`, Lucide `settings` | Registry | Open the Metabrowser menu | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
-| `REFRESH_SVG`, Lucide `rotate-cw` | Shell | Refresh: the navigation’s one Refresh, at the top of the navigation pane just before the Metabrowser menu’s gear on every page, which refreshes what the page shows, the parts on screen first; the server writes it into the page with its button | `shell_glyphs.py` | `--muted` at rest, `--text` on hover; dimmed while it waits | `--icon-glyph` |
-| `monitor`, Lucide `monitor` | Registry | The system theme, in the menu’s theme chooser; also the Media category’s shape | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`: a segment’s glyph is its whole label (`.menu-seg svg`) |
-| `sun`, Lucide `sun` | Registry | The light theme | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
-| `moon`, Lucide `moon` | Registry | The dark theme | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
-| `serif`, bespoke | Registry | The serif reading font: an “A” in the generic serif family | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
-| `sans`, bespoke | Registry | The sans reading font: an “A” in the generic sans-serif family | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
-| `↑` | Text | The parent folder, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js` | `--muted` | `--ui-small-font-size` |
+| `REFRESH_SVG`, Lucide `rotate-cw` | Shell | Refresh: the navigation’s one Refresh, right-aligned at the top of the navigation pane immediately left of the Cloud Status button on every page (while the Metabrowser menu’s gear sits beside Info on the left), which refreshes what the page shows, the parts on screen first; the server writes it into the page with its button | `shell_glyphs.py` | `--muted` at rest, `--text` on hover; dimmed while it waits | `--icon-glyph` |
+| `CLOUD_SVG`, Lucide `cloud` | Shell | Network and logs: sculpted 3-puff cumulus status-colored cloud mark in the navigation’s Cloud Status button (right of the MenuMeters bars, right-aligned beside Refresh at the top of the navigation pane) and in its status popover badge; the server writes it into the page with its button, and CSS toggles fill, dash, and diagonal slash across online, degraded, offline, manual offline, and disconnected states | `shell_glyphs.py` | `--status-success-text` filled online; `--status-warning-text` filled degraded; `--status-error-text` hollow offline, slashed in manual offline, and dashed when disconnected | `--icon-glyph` |
+| `monitor`, Lucide `monitor` | Registry | The system theme, in the menu’s theme chooser; also the Media category’s shape | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
+| `sun`, Lucide `sun` | Registry | The light theme | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
+| `moon`, Lucide `moon` | Registry | The dark theme | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
+| `serif`, KPress `serif` | Registry | The serif reading font: a vector “A” matching KPress’s `serif` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
+| `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
+| `↑` | Text | The parent folder or overview page, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js`, `builtin_plugins/github/github-ui.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
-| `→` | Text | From one to the other: a rename, a mode or type change, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
+| `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `builtin_plugins/github/pull-page.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |
 | `→` | Text | An agent log’s tool call, going out, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
 | `←` | Text | An agent log’s tool result, coming back, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
@@ -403,18 +491,33 @@ The title carries the meaning; the symbol only marks the tab.
 | `⏎` | Text | A line with no newline at its end, in a diff | `builtin_plugins/diff/diff-view.js` | `--muted` | The text’s |
 | `‹` | Text | Opens the hex code the binary view shows for a byte that is not printable ASCII, such as `‹FF›` | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |
 | `›` | Text | Closes a byte’s hex code in the binary view | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |
-| `☰` | Text | The table of contents toggle in an untrusted document’s render | `builtin_plugins/markdown/inert-toc.js` | KPress’s muted document ink | The text’s |
 | `↑` | Text | A table column sorted ascending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
 | `↓` | Text | A table column sorted descending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
+| `↓` | Text | Received (downloaded) live transfer speed, rolling window total, and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-down-text`, `--muted` when zero | `--label-font-size` |
+| `↑` | Text | Sent (uploaded or served) live transfer speed, rolling window total, and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-up-text`, `--muted` when zero | `--label-font-size` |
 | `▾` | Text | A table column’s menu, to sort, filter, or hide it, after its header’s label | `builtin_plugins/table/table-view.js` | The header’s, `--text` on hover | The header’s |
-| `×` | Text | Removes a table’s filter, at the end of its chip | `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | The chip’s |
-| `←` | Text | Return to the parent table or table catalog | `builtin_plugins/table/table-view.js` | The link’s | The link’s |
+| `REMOVE_GLYPH`, Lucide `x` | Plugin | Removes a table’s filter, at the end of its chip | `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
+| `ACTIVITY_REMOVE_GLYPH`, Lucide `x` | Plugin | Removes an Activity tab’s active contributor filter, at the end of its chip | `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
+| `LIST_CLEAR_GLYPH`, Lucide `x` | Plugin | Clears a GitHub issues or pull requests list’s search query, at the end of its input | `builtin_plugins/github/github-list-chrome.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
+| `←` | Text | Return to the parent table, table catalog, or pull request commit list | `builtin_plugins/github/pull-commits-view.js`, `builtin_plugins/table/table-view.js` | The link’s | The link’s |
+| `👍` | Text | GitHub `+1` thumbs-up reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `👎` | Text | GitHub `-1` thumbs-down reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `😄` | Text | GitHub `laugh` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `🎉` | Text | GitHub `hooray` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `😕` | Text | GitHub `confused` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `❤` | Text | GitHub `heart` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `🚀` | Text | GitHub `rocket` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `👀` | Text | GitHub `eyes` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+
+<!-- END GENERATED ICON TABLE: ui-chrome-and-actions -->
 
 ### Keyboard Hints
 
 A key is a `.kbd` key cap, and the shared shortcut formatter writes its label, so a
 caller never types an arrow or a modifier itself
 ([Keyboard Keys](design-system.md#keyboard-keys)).
+
+<!-- BEGIN GENERATED ICON TABLE: keyboard-hints -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -424,7 +527,11 @@ caller never types an arrow or a modifier itself
 | `←` | Text | The Left arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `→` | Text | The Right arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 
+<!-- END GENERATED ICON TABLE: keyboard-hints -->
+
 ## The App’s Own Marks
+
+<!-- BEGIN GENERATED ICON TABLE: app-marks -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -432,6 +539,8 @@ caller never types an arrow or a modifier itself
 | `metabrowser-icon-dev` | App mark | A development build’s icon, with a gold rim | `apps/macos/AppIcon/metabrowser-icon-dev.json` | Its own fills | The `.icns` sizes `scripts/build-icon.sh` writes |
 | `AppIconMark` | App mark | The mark alone, in the app’s title bar | `apps/macos/Sources/ShellCore/App/AppIconMarkGeometry.swift` | `AppIconMark.titleBarFills`, for the title bar’s appearance | The title bar’s height |
 | `metabrowser-icon.png` | App mark | The README’s icon, the release icon at one size | `images/metabrowser-icon.png` | Its own fills | Its pixels |
+
+<!-- END GENERATED ICON TABLE: app-marks -->
 
 [Metabrowser App Icon](../apps/macos/AppIcon/README.md) has the design and how to
 regenerate every one of these from the masters.
@@ -445,15 +554,8 @@ Each of these breaks a rule above, and is listed so that nobody copies it.
   theme.
 - **One drawing, two names.** The PDF family declares `fileText`, which is the drawing
   `doc` is, the Documentation category’s shape that PDF would take anyway.
-- **A character stands in for a drawn glyph.** An untrusted document’s table of contents
-  toggle types `☰` where a trusted render draws KPress’s Lucide `list`.
 - **The Metabrowser menu’s GitHub link ends in `→`**, where a link to GitHub elsewhere
   carries the GitHub mark.
-- **Two glyphs one plugin draws are in the registry.** Only the GitHub plugin draws
-  `layers`, and only the Markdown plugin’s print button draws `print`, yet both are
-  registry glyphs that every folder’s startup pays for.
-  `print` stayed when the print button moved from the shell’s header into a rendered
-  document.
 - **The app’s failure screen draws its warning triangle in color.**
   `exclamationmark.triangle.fill` renders in Apple’s multicolor yellow, where every
   other symbol takes its menu’s template ink and every other glyph `currentColor`.
@@ -462,8 +564,13 @@ Each of these breaks a rule above, and is listed so that nobody copies it.
 
 ## The Check
 
+`devtools/render_icon_catalog.py --check` validates
+`src/metabrowser/data/icons/icon-catalog.yaml` against
+`src/metabrowser/data/icons/icon-catalog-v1.schema.yaml` and verifies that the marked
+tables above have no drift from the YAML source; `make lint-check` runs it.
 `tests/test_icon_catalog.py` reads the tables above, the rows under the header “Icon,
-Source, Meaning, Defined in, Ink, Size”, and holds them to the code:
+Source, Meaning, Defined in, Ink, Size”, and holds them and the YAML catalog to the
+code:
 
 - the registry’s glyphs are the Registry rows, every one has a caller, and every name a
   caller or the type registry asks for is one of them;
@@ -484,6 +591,9 @@ Source, Meaning, Defined in, Ink, Size”, and holds them to the code:
   its definition’s comment names;
 - a registry row names each category and family that takes its shape, and the type
   registry’s schema permits exactly the shapes its categories and families take;
+- every drawn, shell, and masked SVG records its `view_box` and `ink_bounds` matching
+  computed geometry, and centers its ink vertically inside its `viewBox` within `0.15`
+  viewBox units so icons never need per-site CSS vertical translates;
 - every token a row’s ink or size names is declared by a shipped stylesheet.
 
 <!-- This document follows common-doc-guidelines.md.

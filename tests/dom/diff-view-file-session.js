@@ -346,7 +346,11 @@ globalThis.window = {
       assert(pluginData.has(request), `no recorded answer for ${request}`);
       return structuredClone(pluginData.get(request));
     },
-    navigation: { href: route.href },
+    navigation: {
+      href: route.href,
+      treeHref: (kind, selector, address) =>
+        `/tree/${kind}/${encodeURIComponent(selector)}/${gitPath.urlPath(gitPath.wire(address))}`,
+    },
     // What a page beside a checkout knows of it: a folder, and the repository's HEAD, which
     // the shell writes from the checkout (`METABROWSER_REPOSITORY_CONTEXT`). A step sets
     // both; a pin's page is a Git revision and names no checkout.
@@ -666,6 +670,24 @@ async function main() {
 
   await open(recorded.page, { revision: ids.first, raw: Promise.resolve(recorded.root.body) });
   step("a root commit's diff opens at its own commit", { bars: bars(container) });
+
+  window.METABROWSER_SOURCE_ROUTES = true;
+  for (const [kind, page] of [
+    ["working tree", recorded.folder_page],
+    ["legacy pin", recorded.page_at_parent],
+  ]) {
+    await open(page, commitDiff);
+    const fixed = control(container, readme, "View file");
+    const follows = fixed.getAttribute("href");
+    assert(!fixed.click(), "the browser should follow the fixed URL directly");
+    assert(
+      follows === `/tree/rev/${ids.second}/README.md`,
+      "a standalone commit diff should open the file at that fixed revision",
+    );
+    assert(requests.length === 0, "a fixed link must not mutate the shared pin");
+    step(`a standalone commit diff opens a fixed revision from the ${kind}`, { follows });
+  }
+  delete window.METABROWSER_SOURCE_ROUTES;
 
   // A pull request's Changes. The pull request's page names its head ref when the diff
   // shows the pull request's head, and the routes its comparison and rendered Markdown are

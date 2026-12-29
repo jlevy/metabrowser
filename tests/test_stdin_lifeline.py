@@ -19,14 +19,15 @@ import threading
 import time
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.common import exit_after_notices, write_notice_now_or_never
 from metabrowser.cli.http_readiness import wait_for_http_ok_then
-from metabrowser.cli.main import _app
 from metabrowser.cli.stdin_lifeline import (
     STDIN_CLOSED_NOTICE,
     require_open_stdin,
@@ -35,10 +36,12 @@ from metabrowser.cli.stdin_lifeline import (
 )
 from metabrowser.errors import CLIError
 from tests.child_io import read_line
+from tests.full_of_open_files import run_full_of_open_files
 from tests.held_port import listener_on
 from tests.test_cli_main import _plain_output
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 # A child that works stops within a second of its stdin closing; this bounds only a
 # child that does not, so the test fails instead of hanging the suite.
@@ -101,6 +104,36 @@ def test_a_nonblocking_stdin_that_is_empty_for_now_has_not_ended() -> None:
     os.close(read_end)
 
 
+_WATCHES_A_STDIN_THAT_IS_EMPTY_FOR_NOW = r"""
+import os, threading
+from metabrowser.cli.stdin_lifeline import watch_for_eof
+
+read_end, write_end = os.pipe()
+os.set_blocking(read_end, False)
+ended = threading.Event()
+watcher = watch_for_eof(ended.set, fd=read_end)
+assert not ended.wait(0.3), "a stdin that is empty for now was taken for one that ended"
+assert watcher.is_alive(), "the watcher stopped watching"
+os.write(write_end, b"x")
+os.close(write_end)
+assert ended.wait(15), "the end went unseen"
+print("ended")
+"""
+
+
+def test_the_wait_for_an_empty_stdin_takes_a_descriptor_of_any_number() -> None:
+    """The watcher waits as well in a process with more files open than ``select`` takes.
+
+    Stdin itself has the lowest number there is, but the wait is for whatever descriptor
+    it is given. Through ``select`` it raised ``ValueError`` on the watcher's thread for
+    a number past ``FD_SETSIZE``, which ended the watch without stopping anything.
+    """
+
+    done = run_full_of_open_files(_WATCHES_A_STDIN_THAT_IS_EMPTY_FOR_NOW)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "ended"
+
+
 def test_a_stdin_that_is_not_open_is_refused_before_serving() -> None:
     read_end, write_end = os.pipe()
     os.close(read_end)
@@ -119,10 +152,10 @@ def test_serving_watches_stdin_only_when_asked(flag: bool, tmp_path: Path) -> No
                 "metabrowser.cli.serve.listen_on_available_local_port",
                 return_value=listener_on(8411),
             ),
-            patch("metabrowser.cli.main.stop_when_stdin_closes") as watch,
+            patch("metabrowser.cli.stdin_lifeline.stop_when_stdin_closes") as watch,
         ):
-            args = [str(tmp_path), "--no-open"] + (["--exit-on-eof"] if flag else [])
-            result = runner.invoke(_app, args)
+            args = ["serve", str(tmp_path), "--no-open"] + (["--exit-on-eof"] if flag else [])
+            result = runner.invoke(_cli, args)
     finally:
         signal.signal(signal.SIGINT, previous)
     assert result.exit_code == 0, result.output
@@ -142,9 +175,9 @@ def test_the_watch_refuses_a_closed_stdin_before_it_starts() -> None:
 
 
 def test_the_flag_is_a_serve_option() -> None:
-    result = runner.invoke(_app, [".", "--walk", "--exit-on-eof"])
+    result = runner.invoke(_cli, ["walk", ".", "--exit-on-eof"])
     assert result.exit_code == 2
-    assert "--exit-on-eof not valid with --walk" in _plain_output(result)
+    assert "No such option: --exit-on-eof" in _plain_output(result)
 
 
 @contextlib.contextmanager
@@ -176,7 +209,15 @@ def test_a_server_whose_stdin_closes_stops_and_frees_its_port(tmp_path: Path) ->
     # the test always reads where it went, rather than assuming the port asked for.
     with _port_in_use() as taken:
         process = subprocess.Popen(
-            [str(console_script), str(root), "--no-open", "--port", str(taken), "--exit-on-eof"],
+            [
+                str(console_script),
+                "serve",
+                str(root),
+                "--no-open",
+                "--port",
+                str(taken),
+                "--exit-on-eof",
+            ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -286,7 +327,7 @@ def test_a_stop_is_not_held_up_by_a_full_stderr(stop: str, status: int, tmp_path
     stderr_read, stderr_write = _full_pipe()
     try:
         process = subprocess.Popen(
-            [str(console_script), str(root), "--no-open", "--exit-on-eof"],
+            [str(console_script), "serve", str(root), "--no-open", "--exit-on-eof"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=stderr_write,
@@ -422,7 +463,7 @@ async def held_acquisition(*args, **kwargs):
 
 holder = held_acquisition if target.endswith("_prove_servable") else held
 with mock.patch(target, holder):
-    sys.argv = ["metab", root, "--no-open", "--exit-on-eof"]
+    sys.argv = ["metab", "serve", root, "--no-open", "--exit-on-eof"]
     sys.exit(main())
 """
 
@@ -448,8 +489,8 @@ def _group_gone_within(pgid: int, seconds: float = 5.0) -> bool:
 @pytest.mark.parametrize(
     "held_step",
     [
-        # The first step that reads the disk: whether ROOT names an existing path.
-        "metabrowser.cli.main._classified_root",
+        # The first step that reads the disk: whether TARGET names an existing path.
+        "metabrowser.cli.commands.serve_cmd.classify_target",
         # After the server and its plugins are imported, before the banner.
         "metabrowser.kpress_adapter.prepare_browser_assets",
         # The last step before the banner.

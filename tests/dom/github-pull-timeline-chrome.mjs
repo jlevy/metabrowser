@@ -161,7 +161,12 @@ const MEASURE = `async (arrangement, width, theme) => {
     const url = new URL(String(route), "http://localhost");
     if (url.pathname === "/api/plugin/github/pull-timeline") {
       timelineAsked += 1;
-      return json({ record_revision: envelope.record_revision, state: "complete", events });
+      return json({
+        record_revision: envelope.record_revision,
+        state: "complete",
+        events,
+        refreshing: false,
+      });
     }
     if (url.pathname === "/api/plugin/github/pull") {
       return json(envelope);
@@ -353,8 +358,9 @@ const MEASURE = `async (arrangement, width, theme) => {
     };
     if (kind === "commit") {
       const subject = node.querySelector(".github-pull-commit-subject");
+      const actor = node.querySelector(".github-pull-commit-actor > .actor-identity > .actor-avatar");
       const when = [...node.children].find((child) => /^committed /.test(child.textContent || ""));
-      item.text = firstLine(subject);
+      item.text = actor ? box(actor) : firstLine(subject);
       item.glyphs = glyphs(node);
       item.type = {
         row: type(node),
@@ -383,7 +389,12 @@ const MEASURE = `async (arrangement, width, theme) => {
       item.chips = head
         ? [...head.querySelectorAll(".github-pull-badge")].map((chip) => ({
             text: chip.textContent,
-            last: chip === head.lastElementChild && chip.previousElementSibling?.classList.contains("github-pull-age"),
+            last:
+              chip === head.lastElementChild &&
+              Boolean(
+                chip.previousElementSibling?.classList.contains("github-pull-age") ||
+                  chip.previousElementSibling?.querySelector?.(".github-pull-age"),
+              ),
             boxed: getComputedStyle(chip).borderTopStyle !== "none",
           }))
         : [];
@@ -663,12 +674,12 @@ function hold(measured, image) {
       Math.abs(between - rhythm) < 0.5,
       `${round(between)} against ${rhythm} px`,
     );
-    const space = top(next) - end(item);
-    spaces.push([pair, round(space)]);
+    const space = round(top(next) - end(item));
+    spaces.push([pair, space]);
     check(
       `${where}: ${pair}, "${item.label}" to "${next.label}", show the rhythm between them`,
       space >= rhythm - 1 && space <= rhythm + 1,
-      `${round(space)} against ${rhythm} px`,
+      `${space} against ${rhythm} px`,
     );
   }
   // Anything else keeps the page's gap above it, and its own margin: the rhythm is the
@@ -690,7 +701,7 @@ function hold(measured, image) {
   const shown = spaces.map(([, space]) => space);
   check(
     `${where}: every pair shows the same space, to the face's pixel`,
-    shown.length > 0 && Math.max(...shown) - Math.min(...shown) <= 1,
+    shown.length > 0 && round(Math.max(...shown) - Math.min(...shown)) <= 1,
     JSON.stringify(spaces),
   );
   // Under Review comments the rhythm is between its cards only: its heading sits over the

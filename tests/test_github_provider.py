@@ -85,7 +85,7 @@ PULL = GitSource(
     transport="https",
     form="url",
     normalized="https://github.com/octo/demo",
-    selection=RepositorySelection(kind="pull_request", pull_request=7),
+    selection=RepositorySelection(kind="pull-request", pull_request=7),
 )
 
 

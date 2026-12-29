@@ -45,9 +45,10 @@ from devtools.shard_weights import FILES, GOLDENS, ROOT, SOURCE, TABLES, TESTS, 
 # by test, a file's from the parallel tier alone: a file of the Chrome tier that also
 # holds a parallel test is dealt by its parallel tests' time.
 CHROME_JOB: Final = "chrome ("
-SERIAL_JOB: Final = "goldens and serial ("
+GOLDENS_JOB: Final = "goldens ("
+SERIAL_JOB: Final = "serial ("
 UNIT_JOB: Final = "unit ("
-JOBS: Final = (CHROME_JOB, SERIAL_JOB, UNIT_JOB)
+JOBS: Final = (CHROME_JOB, GOLDENS_JOB, SERIAL_JOB, UNIT_JOB)
 
 WORKFLOW: Final = "ci.yml"
 BRANCH: Final = "main"
@@ -102,9 +103,9 @@ class Samples:
         read: dict[str, dict[str, float]] = {}
         if job.startswith((CHROME_JOB, SERIAL_JOB)):
             read[TESTS] = durations_of(log)
-        if job.startswith((SERIAL_JOB, UNIT_JOB)):
+        if job.startswith((GOLDENS_JOB, UNIT_JOB)):
             run = suite_report.parse_log(log)
-            if job.startswith(SERIAL_JOB):
+            if job.startswith(GOLDENS_JOB):
                 read[GOLDENS] = run.goldens
             elif run.listed:
                 # Without a --file-durations section the times are gaps between
@@ -192,7 +193,7 @@ def read_run(run: int, samples: Samples, ask: Callable[..., str] = gh) -> Json:
     if head.get("event") != "push":
         raise RefreshError(
             f"run {run} is of a {head.get('event')}, not a push: a pull request's run may "
-            "leave out the slow Chrome tests and all but one interpreter (devtools/ci_plan.sh)"
+            "skip Chrome or run only one interpreter (devtools/ci_gate.py)"
         )
     jobs_path = f"{path}/jobs?per_page={JOBS_PER_PAGE}"
     answer = _json(ask("api", jobs_path), jobs_path)
