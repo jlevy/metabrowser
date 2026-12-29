@@ -133,15 +133,14 @@ const MARK = `async (probes, waitMs, pollMs) => {
   const chromeBodyEx = xHeight(chromeBodyRef);
   chromeBodyRef.remove();
   const fontSansExHeight = Number.parseFloat(rootStyle.getPropertyValue("--font-sans-ex-height"));
-  const monoBlockAdjust = Number.parseFloat(
-    rootStyle.getPropertyValue("--mono-block-font-size-adjust"),
-  );
   // Vendored Clean sans (Source Sans 3) matches --app-sans-clean-ex-height on every OS;
   // --app-sans-system-ex-height is calibrated to macOS SF Pro (0.526), while Linux system-ui
   // (DejaVu Sans) has a taller x-height (~0.571). Check exact font-size-adjust invariance
   // on every OS, and also hold live chromeBodyEx parity whenever the active sans matches its
   // declared --font-sans-ex-height token (Clean everywhere + macOS System).
-  const expectedChromeBlockEx = 12 * monoBlockAdjust;
+  // Compute 12 * (fontSansExHeight * monoBlockScale * (14 / 12)) directly since CSS custom
+  // properties return the un-evaluated calc(...) string to getPropertyValue().
+  const expectedChromeBlockEx = fontSansExHeight * monoBlockScale * 14;
   const sansMatchesToken = Math.abs(chromeBodyEx / 14 - fontSansExHeight) <= 0.02;
   const codeStyle = (scope, selector, role = "inline") => {
     const code = scope.querySelector(selector);
