@@ -583,10 +583,12 @@
 .table-live-pill {
   display: inline-block;
   align-content: center;
+  min-block-size: 0;
   block-size: var(--chip-height);
   padding: 0 10px;
   border-radius: var(--radius-pill);
   line-height: calc(var(--chip-height) - 2 * var(--btn-border-width));
+  white-space: nowrap;
   text-box: var(--text-box-trim);
 }
 .table-live-pill[hidden]:not([data-slot]) {

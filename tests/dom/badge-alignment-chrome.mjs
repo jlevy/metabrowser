@@ -113,6 +113,16 @@ const HTML = `<!doctype html>
     <button type="button" class="section-disclosure-trigger" id="ctrl-sec-disc">Details</button>
     <button type="button" class="fold-expander" id="ctrl-fold" style="width: 240px;"><span>Show 12 lines</span></button>
     <kbd class="kbd" id="ctrl-kbd">Enter</kbd>
+    <button type="button" class="btn event-log-show" id="ctrl-ev-show">Show in timeline</button>
+    <button type="button" class="btn event-log-more" id="ctrl-ev-more"><span class="event-log-more-label">Show more (12 left)</span></button>
+  </div>
+  <div id="wrapped-buttons" style="width: 280px;">
+    <button type="button" class="btn" id="ctrl-btn-wrap" style="max-width: 180px;">Retry loading this pull request comparison</button>
+    <button type="button" class="btn" id="ctrl-btn-wrap-tall" style="max-width: 120px;">Retry loading this very long pull request comparison banner</button>
+    <div class="github-pull-guide-pager" id="guide-pager-wrap">
+      <button type="button" class="btn github-pull-guide-pager-previous" id="guide-prev-wrap">${CHEVRON}<span class="github-pull-guide-arrow-label">Step 1: Key decision: self-centered SVG viewBoxes and catalog alignment gate</span></button>
+      <button type="button" class="btn github-pull-guide-pager-next" id="guide-next-wrap"><span class="github-pull-guide-arrow-label">Step 3: Changes: plugin alignment and issue-page.js header row fix</span>${CHEVRON}</button>
+    </div>
   </div>
   <div class="menu git-ref-menu" id="ref-menu-sample" style="position: static;">
     <div class="menu-link-url git-ref-menu-header"><div class="git-ref-menu-kind">Local branch</div><div class="git-ref-menu-name">codex/treemap-first-paint-geometry</div></div>
@@ -354,6 +364,8 @@ const PROBE = `(() => {
       kbd: boxMetrics("ctrl-kbd"),
       tableRef: boxMetrics("ctrl-table-ref"),
       livePill: boxMetrics("live-pill"),
+      evShow: boxMetrics("ctrl-ev-show"),
+      evMore: boxMetrics("ctrl-ev-more", ".event-log-more-label"),
       cpOpen: boxMetrics("cp-open", false),
       cpMore: boxMetrics("cp-more", false),
       vtBadge: boxMetrics("vt-badge"),
@@ -528,6 +540,30 @@ const PROBE = `(() => {
           }),
         );
       })(),
+      wrappedButtons: ["ctrl-btn-wrap", "ctrl-btn-wrap-tall", "guide-prev-wrap", "guide-next-wrap"].map((id) => {
+        const el = document.getElementById(id);
+        const br = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, br.height / 2, br.width / 2);
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const cr = range.getBoundingClientRect();
+        const arcInset = (y) => (y >= r ? 0 : r - Math.sqrt(Math.max(0, r * r - (r - y) * (r - y))));
+        const topInset = arcInset(Math.max(0, cr.top - br.top));
+        const botInset = arcInset(Math.max(0, br.bottom - cr.bottom));
+        const rd = (v) => +v.toFixed(2);
+        return {
+          id,
+          outerH: rd(br.height),
+          contentH: rd(cr.height),
+          topOverflow: rd(br.top - cr.top),
+          botOverflow: rd(cr.bottom - br.bottom),
+          leftOverflow: rd(br.left - cr.left),
+          rightOverflow: rd(cr.right - br.right),
+          cornerClipLeft: rd(Math.max(topInset, botInset) - (cr.left - br.left)),
+          cornerClipRight: rd(Math.max(topInset, botInset) - (br.right - cr.right)),
+        };
+      }),
     },
     relAge: (() => {
       const outer = getComputedStyle(document.getElementById("rel-age"));
@@ -770,6 +806,8 @@ try {
         ["fold", m.controls.fold],
         ["tableRef", m.controls.tableRef],
         ["livePill", m.controls.livePill],
+        ["evShow", m.controls.evShow],
+        ["evMore", m.controls.evMore],
       ]) {
         assert(
           Math.abs(c.capMidErr) <= 0.35,
@@ -795,6 +833,31 @@ try {
         assert(
           Math.abs(c.capMidErr) <= 0.35,
           `${label} ${name}: capMidErr ${c.capMidErr}px exceeds 0.35px`,
+        );
+      }
+      assert.equal(
+        m.controls.evShow.outerH,
+        26,
+        `${label} .btn.event-log-show height must stay 26px`,
+      );
+      assert.equal(
+        m.controls.evMore.outerH,
+        26,
+        `${label} .btn.event-log-more height must stay 26px`,
+      );
+      for (const wb of m.tiers.wrappedButtons) {
+        assert(
+          wb.outerH > 26,
+          `${label} ${wb.id}: expected multi-line wrap height > 26px, got ${wb.outerH}px`,
+        );
+        assert(
+          wb.topOverflow <= 0 &&
+            wb.botOverflow <= 0 &&
+            wb.leftOverflow <= 0 &&
+            wb.rightOverflow <= 0 &&
+            wb.cornerClipLeft <= 0 &&
+            wb.cornerClipRight <= 0,
+          `${label} ${wb.id}: wrapped text overflows button border or corner arc (${JSON.stringify(wb)})`,
         );
       }
       assert.equal(m.controls.tabBtn.outerH, 30, `${label} .tab-btn height must stay 30px`);

@@ -652,8 +652,16 @@
   --radius-document: 0;
   --radius-pill: 999px;
   /* Labelled action buttons (`.btn`) take `--radius-button`, decoupled from square static
-     chrome (`--radius-chrome`), so changing one token retunes every button consistently. */
-  --radius-button: var(--radius-pill);
+     chrome (`--radius-chrome`), so changing one token retunes every button consistently.
+     Capped at half the single-line `.btn` height so single-line buttons stay full pills
+     while 3+ line wrapped `.btn` controls never clip text across semicircular corners. */
+  --radius-button: min(
+    var(--radius-pill),
+    calc(
+      (1.5 * var(--ui-small-font-size) + 2 * var(--btn-padding-y) + 2 * var(--btn-border-width)) /
+      2
+    )
+  );
   /* Data-series, chart, and legend color swatches are square across the app
      (docs/design-system.md, "Color Swatches"): one corner-radius token and one default
      square dimension shared across host and plugin legends, distinct from `--radius-circle`,
@@ -2212,11 +2220,15 @@ body {
 }
 /* ── Text buttons — shared labelled action primitive ─────────────
    A compact action with a persistent surface and border. Use-site
-   classes position the control; they do not restyle it. */
+   classes position the control; they do not restyle it. Uses
+   `min-block-size` (never fixed `block-size`) plus vertical padding so
+   single-line buttons keep exact 26 px centered geometry while wrapped
+   labels always stay enclosed inside the button border by construction
+   (mb-buex). */
 .btn {
   display: inline-block;
   box-sizing: border-box;
-  block-size: calc(
+  min-block-size: calc(
     1.5 *
     var(--ui-small-font-size) +
     2 *
@@ -2228,10 +2240,12 @@ body {
   background: var(--bg);
   color: var(--text);
   border-radius: var(--radius-button);
-  padding: 0 10px;
+  /* 5px vertical padding clears ascenders and descenders under `text-box-trim` when a
+     button wraps while staying within the 26 px `min-block-size` on a single line. */
+  padding: 5px 10px;
   font: inherit;
   font-size: var(--ui-small-font-size);
-  line-height: calc(1.5 * var(--ui-small-font-size) + 2 * var(--btn-padding-y));
+  line-height: 1.35;
   align-content: center;
   text-box: var(--text-box-trim);
   cursor: pointer;
@@ -2250,8 +2264,10 @@ body {
    .folder-up`, below). */
 .parent-nav-btn {
   display: inline-block;
+  min-block-size: 0;
   height: var(--icon-btn-size);
   block-size: var(--icon-btn-size);
+  padding-block: 0;
   line-height: calc(var(--icon-btn-size) - 2 * var(--btn-border-width));
   border-color: var(--viz-border-strong);
   background: var(--viz-surface);
@@ -7589,6 +7605,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .structured-node-grid .structured-page-controls .btn {
   flex-shrink: 0;
+  min-block-size: 0;
   block-size: 1lh;
   padding-block: 0;
   font-size: var(--body-font-size);

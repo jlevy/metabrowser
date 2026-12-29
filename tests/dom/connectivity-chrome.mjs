@@ -1058,6 +1058,7 @@ try {
       hasCheckBtn: checkBtn !== null,
       firstTabId,
       fullBtnRadius: parseFloat(getComputedStyle(fullBtn).borderTopLeftRadius) || 0,
+      fullBtnHeight: fullBtn.getBoundingClientRect().height,
       wideSpansFullRow: Math.abs(wmRect.width - mRect.width) <= 1,
       wideHasDivider: wideMeter.querySelector(".nav-network-meter-divider") !== null,
       liveSlotUnboxed:
@@ -1108,7 +1109,7 @@ try {
       popoverHeaderVisuals.offlineBesideBadge &&
       !popoverHeaderVisuals.hasCheckBtn &&
       popoverHeaderVisuals.firstTabId === "timeline" &&
-      popoverHeaderVisuals.fullBtnRadius >= 99 &&
+      popoverHeaderVisuals.fullBtnRadius >= popoverHeaderVisuals.fullBtnHeight / 2 - 0.5 &&
       popoverHeaderVisuals.wideSpansFullRow &&
       !popoverHeaderVisuals.wideHasDivider &&
       popoverHeaderVisuals.liveSlotUnboxed &&
