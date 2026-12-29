@@ -123,6 +123,23 @@ async function renderOverviewTab(panel) {
     `      <span class="pg-optical-sample"><span class="pg-optical-tag">Serif</span><span class="pg-optical-serif">AAss Hamburge</span></span>` +
     `      <span class="pg-optical-sample"><span class="pg-optical-tag">Mono</span><span class="pg-optical-mono">AAss 0123</span></span>` +
     `    </div>` +
+    `    <div class="pg-numeral-strip" aria-label="Sans numeral stem, zero style, and tabular alignment comparison">` +
+    `      <div class="pg-numeral-main">` +
+    `        <div class="pg-numeral-stem"><span class="pg-optical-tag">0–9</span>HOno 0123456789</div>` +
+    `        <div class="pg-numeral-prose">Released v2.4.0 on 2026-12-29: 1,234.56 MB, 98.7%, 04:05:09, #1284</div>` +
+    `        <div class="pg-numeral-weights">` +
+    `          <span class="pg-num-light">L: 0123456789</span>` +
+    `          <span class="pg-num-med">M: 1,234.56 MB</span>` +
+    `          <span class="pg-num-bold">B: 1,234.56 MB</span>` +
+    `          <em>It: v2.4.0 (#1284)</em>` +
+    `        </div>` +
+    `      </div>` +
+    `      <div class="pg-numeral-tnum" aria-label="Tabular column bold-shift check">` +
+    `        <div>1,234.56 MB</div>` +
+    `        <div class="pg-num-med">8,901.20 MB</div>` +
+    `        <div class="pg-num-bold">10,135.76 MB</div>` +
+    `      </div>` +
+    `    </div>` +
     `    <div class="chrome-prose metabrowser-kpress-host"><article class="kpress pg-inline-prose"><div class="kpress-prose">` +
     `      <p>Commit <code class="git-commit-sha">c2fd743</code> updates <code>filter-controls.js</code> and <code>--scrollbar-width</code> so inline code aligns optically with enclosing prose (compare <code>1ex</code> ratios in the bar above).</p>` +
     `      <div class="pg-wrap-stress-head">` +
@@ -235,12 +252,13 @@ async function renderDocsTab(panel) {
     `<div class="pg-card">` +
     `  <article class="kpress pg-specimen-prose"><div class="kpress-prose">` +
     `    <h1>Heading 1 — Typography Specimen</h1>` +
-    `    <h2>Heading 2 — Inline <code>code_scale</code> &amp; Variable Weight</h2>` +
-    `    <h3>Heading 3 — Document Reading Rhythm</h3>` +
-    `    <h4>Heading 4 — Dense Technical Notes</h4>` +
-    `    <h5>Heading 5 — Bold Prose Subheading</h5>` +
+    `    <h2>A2 · High — <code>mountRefMenu()</code> &amp; Variable Weight</h2>` +
+    `    <h3>Heading 3 — <code>parseTokens()</code> Reading Rhythm</h3>` +
+    `    <h4>Heading 4 — Dense Technical Notes (<code>--weight-medium</code>)</h4>` +
+    `    <h5>Heading 5 — Bold Prose Subheading with <code>mono_bold</code></h5>` +
     `    <h6>Heading 6 — Italic Fine-Print Heading</h6>` +
-    `    <p>The quick brown fox inspects <code>--app-mono</code>, <strong>bold emphasis</strong>, and <em>italic prose</em> inside KPress’s real stylesheet. Numbers <code>0123456789</code>, punctuation <code>{} [] () =&gt; !=</code>, and identifiers like <code>kpress_static_url("css/style-tokens.css")</code> test optical balance immediately.</p>` +
+    `    <p><strong>Comparing Python <code>flock</code>-free locks too?</strong> Adjacent regular prose with <code>flock</code>, <strong>bold emphasis</strong>, <em>italic prose</em>, and inline numerals (v2.4.0 · 1,234.56 MB · 98.7% · 04:05:09 · #1284) inside KPress’s real stylesheet.</p>` +
+    `    <p>The quick brown fox inspects <code>--app-mono</code>, numbers <code>0123456789</code>, punctuation <code>{} [] () =&gt; !=</code>, and identifiers like <code>kpress_static_url("css/style-tokens.css")</code> to test optical balance immediately.</p>` +
     `    <div class="pg-wrap-stress-head">` +
     `      <span class="pg-wrap-stress-label">Wrapped inline code in Document Prose (toggles Serif / Sans)</span>` +
     `      <span class="file-header-badge file-header-badge-compact" id="pg-wrap-gap-doc">gap —</span>` +
@@ -264,6 +282,7 @@ async function renderDocsTab(panel) {
         `/api/kpress/render?path=${encodeURIComponent(docPath)}&view=document`,
       );
       host.innerHTML = data.html || `<p class="pg-muted-note">Empty render.</p>`;
+      void mb.kpressInitMath?.(host);
       tuner?.measureMetrics();
     } catch (err) {
       host.innerHTML = `<div class="notice notice-error">${esc(err.message)}</div>`;

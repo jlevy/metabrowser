@@ -148,6 +148,10 @@ PLATFORM_MONO_STACK = (
 
 _FONTSOURCE_CDN = "https://cdn.jsdelivr.net/fontsource/fonts"
 _NOTO_SANS_CSS = "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;1,300..800&display=swap"
+_ARIMO_CSS = (
+    "https://fonts.googleapis.com/css2?family=Arimo:ital,wght@0,400..700;1,400..700&display=swap"
+)
+_RADIO_CANADA_CSS = "https://fonts.googleapis.com/css2?family=Radio+Canada:ital,wght@0,300..700;1,300..700&display=swap"
 
 
 def _numeral_override(
@@ -355,11 +359,12 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300..800;"
             "1,300..700&display=swap"
         ),
-        "overrides": _numeral_override("Noto Sans", _NOTO_SANS_CSS, "U+0030-0039", "101.3%"),
+        "overrides": _numeral_override("Arimo", _ARIMO_CSS, "U+0030-0039", "105.1%"),
         "variable_weight": True,
         "note": (
-            "Neutral USWDS variable neo-grotesque (300–800); curated Noto Sans numeral "
-            "override shrinks its 0.700em tabular digits from 3.80em to 3.20em with an unslashed 0."
+            "Neutral USWDS variable neo-grotesque (300–800); curated Arimo numeral "
+            "override tightens its 0.700em tabular digits with matched neo-grotesque stems "
+            "and an unslashed 0."
         ),
     },
     {
@@ -434,11 +439,12 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,200..800;"
             "1,200..800&display=swap"
         ),
-        "overrides": _numeral_override("Noto Sans", _NOTO_SANS_CSS, "U+0030-0039", "93.6%"),
+        "overrides": _numeral_override("Radio Canada", _RADIO_CANADA_CSS, "U+0030-0039", "96.8%"),
         "variable_weight": True,
         "note": (
-            "Braille Institute variable humanist sans (200–800); curated Noto Sans "
-            "numeral override replaces its reverse-slashed 0 to harmonize with Google Sans Code."
+            "Braille Institute variable humanist sans (200–800); curated Radio Canada "
+            "numeral override replaces its reverse-slashed 0 with wide hyperlegible ovals "
+            "and matched 12° true italic."
         ),
     },
     {
@@ -589,6 +595,34 @@ SANS_OPTIONS: list[FontOption] = [
         "google_css": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300..700&display=swap",
         "variable_weight": True,
         "note": "Colophon Foundry technical-editorial wildcard with crisp quirks (300–700).",
+    },
+    {
+        "id": "arimo",
+        "label": "Arimo (VF)",
+        "stack": f'"Arimo", {SYSTEM_SANS_STACK}',
+        "fallback": SYSTEM_SANS_STACK,
+        "source": "google",
+        "probe": "Arimo",
+        "google_css": _ARIMO_CSS,
+        "variable_weight": True,
+        "note": (
+            "Steve Matteson's classic neo-grotesque variable sans (400–700, true 12° italic); "
+            "clean default tabular digits with zero bold shift (used as Public's 0–9 donor)."
+        ),
+    },
+    {
+        "id": "radio-canada",
+        "label": "Radio Canada (VF)",
+        "stack": f'"Radio Canada", {SYSTEM_SANS_STACK}',
+        "fallback": SYSTEM_SANS_STACK,
+        "source": "google",
+        "probe": "Radio Canada",
+        "google_css": _RADIO_CANADA_CSS,
+        "variable_weight": True,
+        "note": (
+            "High-legibility humanist UI variable sans by Coppers & Brasses for CBC "
+            "(300–700, true 12° italic); wide unslashed tabular numerals (Hyperlegible's 0–9 donor)."
+        ),
     },
     {
         "id": "bricolage-grotesque",
@@ -1600,7 +1634,7 @@ WEIGHT_CONTROLS: list[WeightControlSpec] = [
         "role": "mono",
         "label": "Mono Bold (Syntax · Bold code)",
         "css_var": "--mb-mono-bold-weight",
-        "default": 700,
+        "default": 600,
         "min": 400,
         "max": 900,
         "step": 10,

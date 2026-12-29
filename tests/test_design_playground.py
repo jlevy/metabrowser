@@ -112,11 +112,11 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
     serif_ids = {item["id"] for item in catalog["serif"]}
     mono_ids = {item["id"] for item in catalog["mono"]}
 
-    assert len(catalog["sans"]) == 27
+    assert len(catalog["sans"]) == 29
     assert len(catalog["serif"]) == 30
     assert len(catalog["mono"]) == 24
     all_ids = sans_ids | serif_ids | mono_ids
-    assert len(all_ids) == 81
+    assert len(all_ids) == 83
 
     # Profiles match catalog options 1:1 with matching role assignments.
     profiles = catalog["profiles"]
@@ -184,6 +184,8 @@ def test_playground_catalog_invariants_and_schema_compatibility() -> None:
         "charis-sil",
     ):
         assert new_serif in serif_by_id
+    for donor_sans in ("arimo", "radio-canada"):
+        assert donor_sans in sans_by_id
     for fixed_sans in (
         "public-sans",
         "schibsted-grotesk",
@@ -346,9 +348,9 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                 if builtin_id == "hyperlegible":
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
-                    assert ov.family == "Noto Sans"
+                    assert ov.family == "Radio Canada"
                     assert ov.unicode_range == "U+0030-0039"
-                    assert ov.size_adjust == "93.6%"
+                    assert ov.size_adjust == "96.8%"
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
                 elif builtin_id == "noto":
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
@@ -365,9 +367,9 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert round_tripped.weights.mono_regular == 400
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
-                    assert ov.family == "Noto Sans"
+                    assert ov.family == "Arimo"
                     assert ov.unicode_range == "U+0030-0039"
-                    assert ov.size_adjust == "101.3%"
+                    assert ov.size_adjust == "105.1%"
                     assert round_tripped.roles.mono.feature_settings is None
                 elif builtin_id == "hanken":
                     assert round_tripped.roles.serif.family == "Charis SIL"

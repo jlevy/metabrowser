@@ -1164,7 +1164,10 @@
 
   async function ensureFontLoaded(role, option) {
     const ovs = activeRoleOverrides(role, option);
-    const ovSuffix = ovs.length > 0 ? " · num fix" : "";
+    const ovSuffix =
+      ovs.length > 0
+        ? ` · ${ovs.map((o) => `0–9: ${o.family}${o.size_adjust ? ` ${o.size_adjust}` : ""}`).join("; ")}`
+        : "";
     const statusEl = statusEls[role];
     if (statusEl) {
       statusEl.title =
@@ -3318,6 +3321,8 @@
     refreshFontsets,
     mountSingleMenu,
     loadOptionFont,
+    roleStackWithOverrides,
+    ensureRoleOverridesLoaded,
     describeFontWeights,
     syncDrawerInputs,
     setFont,

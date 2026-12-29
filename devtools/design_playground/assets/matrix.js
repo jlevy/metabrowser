@@ -1,6 +1,6 @@
 // Font Matrix & Design-Space Similarity Explorer.
 // Surfaces Chrome-measured metrics (opsz 16, weight 400) + typographic design dimensions
-// across all 81 playground fonts with filtering, multi-column sorting, a 2D SVG similarity
+// across all playground fonts with filtering, multi-column sorting, a 2D SVG similarity
 // map, and nearest-neighbor comparison.
 // Dogfoods Metabrowser's filterControls, .data-table, .file-header-badge, and --viz-* tokens.
 
@@ -1027,11 +1027,14 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       })
       .join("");
 
-    const tnumFlag = refRow.tnumWidePunct
-      ? `<span class="file-header-badge file-header-badge-compact" data-tone="warning">wide tnum , .</span>`
-      : !refRow.tnumUniform
-        ? `<span class="file-header-badge file-header-badge-compact" data-tone="warning">uneven tnum</span>`
-        : `<span class="file-header-badge file-header-badge-compact" data-tone="info">clean tnum</span>`;
+    const tnumFlag =
+      refRow.option.overrides?.length > 0
+        ? `<span class="file-header-badge file-header-badge-compact" data-tone="info" title="${esc(refRow.option.overrides.map((o) => `${o.family} (${o.unicode_range}${o.size_adjust ? ` @ ${o.size_adjust}` : ""})`).join("; "))}">0–9: ${esc(refRow.option.overrides.map((o) => `${o.family}${o.size_adjust ? ` ${o.size_adjust}` : ""}`).join(", "))}</span>`
+        : refRow.tnumWidePunct
+          ? `<span class="file-header-badge file-header-badge-compact" data-tone="warning">wide tnum , .</span>`
+          : !refRow.tnumUniform
+            ? `<span class="file-header-badge file-header-badge-compact" data-tone="warning">uneven tnum</span>`
+            : `<span class="file-header-badge file-header-badge-compact" data-tone="info">clean tnum</span>`;
 
     inspectorHost.innerHTML =
       `<div class="pg-card-head">` +
@@ -1061,7 +1064,17 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
       `<p class="pg-muted-note" style="margin:10px 0 0">${esc(refRow.note)}</p>`;
   };
 
+  const effectiveStack = (row) => {
+    if (row.option.overrides?.length > 0 && typeof tuner.roleStackWithOverrides === "function") {
+      void tuner.ensureRoleOverridesLoaded?.(row.role, row.option);
+      return tuner.roleStackWithOverrides(row.role, row.option);
+    }
+    return row.stack;
+  };
+
   const renderPairedSpecimen = (refRow, row) => {
+    const cStack = effectiveStack(row);
+    const rStack = refRow ? effectiveStack(refRow) : "";
     const cStretch = row.option.stretch || "100%";
     const cFvs = row.option.variation || "normal";
     const cFeats =
@@ -1071,8 +1084,8 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
     if (!refRow || row.role === refRow.role) {
       const style =
         row.role === "mono"
-          ? `font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}`
-          : `font-family:${esc(row.stack)}`;
+          ? `font-family:${esc(cStack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}`
+          : `font-family:${esc(cStack)}`;
       return (
         `<div class="pg-mx-specimen" style="${style}">Hamburgefonstiv · <em>italic (${fmtSlant(row)})</em> · 21,353 · Il1| O0</div>`
       );
@@ -1084,25 +1097,27 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
         ? "var(--font-mono-features, normal)"
         : refRow.option.feature_settings || "normal";
     if (refRow.role === "serif" && row.role === "mono") {
-      return `<div class="pg-mx-specimen"><span style="font-family:${esc(refRow.stack)}">agceos prose </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code></div>`;
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(rStack)}">agceos prose </span><code style="font-family:${esc(cStack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code></div>`;
     }
     if (refRow.role === "mono" && row.role === "serif") {
-      return `<div class="pg-mx-specimen"><span style="font-family:${esc(row.stack)}">agceos <em>italic H2</em> </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code></div>`;
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(cStack)}">agceos <em>italic H2</em> </span><code style="font-family:${esc(rStack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code></div>`;
     }
     if (refRow.role === "sans" && row.role === "mono") {
-      return `<div class="pg-mx-specimen"><span style="font-family:${esc(refRow.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(row.stack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code></div>`;
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(rStack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(cStack)};font-stretch:${esc(cStretch)};font-variation-settings:${esc(cFvs)};font-feature-settings:${esc(cFeats)}">agceos 0O1lI {}</code></div>`;
     }
     if (refRow.role === "mono" && row.role === "sans") {
-      return `<div class="pg-mx-specimen"><span style="font-family:${esc(row.stack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(refRow.stack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code></div>`;
+      return `<div class="pg-mx-specimen"><span style="font-family:${esc(cStack)};font-weight:var(--weight-medium)">UI Heading </span><code style="font-family:${esc(rStack)};font-stretch:${esc(rStretch)};font-variation-settings:${esc(rFvs)};font-feature-settings:${esc(rFeats)}">agceos 0O1lI {}</code></div>`;
     }
     const sansR = refRow.role === "sans" ? refRow : row;
     const serifR = refRow.role === "serif" ? refRow : row;
+    const sansStack = effectiveStack(sansR);
+    const serifStack = effectiveStack(serifR);
     return (
-      `<div class="pg-mx-specimen"><span style="font-family:${esc(sansR.stack)};font-weight:var(--weight-medium)">H3 Sans · </span><span style="font-family:${esc(serifR.stack)}">The quick agceos prose</span></div>` +
+      `<div class="pg-mx-specimen"><span style="font-family:${esc(sansStack)};font-weight:var(--weight-medium)">H3 Sans · </span><span style="font-family:${esc(serifStack)}">The quick agceos prose</span></div>` +
       `<div class="pg-harmony-item-slant">` +
-      `  <em style="font-family:${esc(serifR.stack)}">H2 Serif (${fmtSlant(serifR)})</em>` +
+      `  <em style="font-family:${esc(serifStack)}">H2 Serif (${fmtSlant(serifR)})</em>` +
       `  <span class="pg-muted-note">·</span>` +
-      `  <em style="font-family:${esc(sansR.stack)}">H4 Sans (${fmtSlant(sansR)})</em>` +
+      `  <em style="font-family:${esc(sansStack)}">H4 Sans (${fmtSlant(sansR)})</em>` +
       `</div>`
     );
   };
@@ -1251,7 +1266,13 @@ export function renderFontMatrixTab(panel, { config, mb, tuner }) {
           const flags = [];
           if (r.hasOpsz) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="info">opsz</span>`);
           if (r.option.overrides?.length > 0) {
-            flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="info">num fix ✓</span>`);
+            const ovNames = r.option.overrides.map((o) => o.family).join(", ");
+            const ovTip = r.option.overrides
+              .map((o) => `${o.family} (${o.unicode_range}${o.size_adjust ? ` @ ${o.size_adjust}` : ""})`)
+              .join("; ");
+            flags.push(
+              `<span class="file-header-badge file-header-badge-compact" data-tone="info" title="${esc(ovTip)}">0–9: ${esc(ovNames)} ✓</span>`,
+            );
           } else if (r.tnumWidePunct) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="warning">wide , .</span>`);
           else if (!r.tnumUniform) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="warning">uneven</span>`);
           else if (r.zeroBoldShift) flags.push(`<span class="file-header-badge file-header-badge-compact" data-tone="info">tnum ✓</span>`);

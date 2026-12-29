@@ -8,7 +8,7 @@
   --mb-prose-heading-weight: 400;
   --mb-prose-bold-weight: 650;
   --mb-mono-body-weight: 400;
-  --mb-mono-bold-weight: 700;
+  --mb-mono-bold-weight: 600;
   --pg-h1-family: var(--kpress-font-prose);
   --pg-h1-size: 1.68;
   --pg-h1-style: normal;
@@ -190,6 +190,16 @@
   font-weight: var(--mb-prose-bold-weight);
 }
 
+/* Sans reading mode binds document prose regular/bold to UI Sans weights so bold sans
+   and bold inline code share one weight scale instead of inheriting serif prose_bold. */
+html[data-prose-font="sans"] .kpress .kpress-prose {
+  --_kpress-font-weight-prose: var(--weight-normal);
+}
+
+html[data-prose-font="sans"] .kpress .kpress-prose :is(strong, b) {
+  font-weight: var(--weight-bold);
+}
+
 /* KPress tables and footnote refs read in UI Sans, not Document Prose. */
 .kpress .kpress-table :is(strong, b),
 .kpress .kpress-footnote-ref a,
@@ -279,9 +289,19 @@
   font-feature-settings: var(--font-mono-features, normal);
 }
 
-/* Inline code inside styled headings (italic, small-caps, uppercase) always stays
-   upright and literal-case so identifiers like code_scale never get uppercased. */
-.kpress :is(h1, h2, h3, h4, h5, h6) code {
+/* Inline code inside headings tracks the enclosing heading's weight while staying
+   upright and literal-case so identifiers like mountRefMenu() stay balanced. */
+.kpress :is(h1, h2, h3, h4, h6, dt) code:not(pre *) {
+  font-weight: inherit;
+  font-style: normal;
+  text-transform: none;
+  font-variant-caps: normal;
+  font-feature-settings: var(--font-mono-features, normal);
+  letter-spacing: normal;
+}
+
+.kpress h5 code:not(pre *) {
+  font-weight: var(--mb-mono-bold-weight);
   font-style: normal;
   text-transform: none;
   font-variant-caps: normal;
@@ -1779,6 +1799,72 @@ html[data-pg-guides="on"] .pg-topbar :is(
 .pg-optical-mono {
   font-family: var(--font-mono);
   font-weight: var(--mb-mono-body-weight);
+}
+
+.pg-numeral-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  font-family: var(--font-sans);
+}
+
+.pg-numeral-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pg-numeral-stem {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 18px;
+  font-weight: var(--weight-normal);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: 1.3;
+}
+
+.pg-numeral-prose {
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-normal);
+  line-height: 1.4;
+}
+
+.pg-numeral-weights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-num-light {
+  font-weight: var(--mb-sans-light-weight);
+}
+
+.pg-num-med {
+  font-weight: var(--weight-medium);
+}
+
+.pg-num-bold {
+  font-weight: var(--weight-bold);
+}
+
+.pg-numeral-tnum {
+  text-align: right;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: 1.45;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
 }
 
 .pg-wrap-stress-head {
