@@ -101,6 +101,24 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Monospace font face and scale consistency](specs/active/plan-2026-12-28-monospace-font-scale-consistency.md):
+  draft plan (`mb-2t4w`) from a live Chrome monospace audit fixing oversized commit and
+  chrome monospace surfaces (`.github-commit-body-pre`, trusted KPress 4-space indented
+  `<pre>`, KPress tooltips, chrome inline `<code>`, and Event Log values), unifying
+  inline and block optical x-height scaling via `font-size-adjust` across any monospace
+  face, and keeping the `Clean` monospace face decision (`mb-yw7h` Q5) decoupled for
+  evaluation in the Design System Playground
+- [Optical vertical alignment and View on GitHub button polish](specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md):
+  draft plan under `mb-fs7w` establishing one Chrome-measured optical centerline
+  contract (`icon ink == text x-height == container midpoint`) across headers, buttons,
+  chips, tabs, badges, menus, and outside-button inline icons, raising
+  `.counterpart-open` to full primary ink (`--text`), centering nine off-center SVG
+  `viewBox` origins, and fixing `issue-page.js` header placement
+- [Pulls and Issues overview page navigation and parity](specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md):
+  draft plan (`mb-g06n`) for symmetric `/pulls` and `/issues` overview landing,
+  active-tab return from detail pages, shared `.view-header-eyebrow` breadcrumbs and `U`
+  parent navigation, sidebar and overview filter synchronization, Issues sidebar reveal
+  parity, and macOS history label alignment
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
   active plan under epic `mb-x0ay` (implementation `mb-9oao`; spec `mb-3wyd` and loading
   audit `mb-bpx2` closed) giving each GitHub provider format its own directory named by
