@@ -9355,19 +9355,27 @@ function pullPageHostDeps(routes) {
     // a key, or a row.
     pushHref: (href) => {
       var before = window.location.pathname;
+      if (typeof issuePageHost !== "undefined") {
+        issuePageHost?.page()?.flush?.();
+      }
       mainTabIntent += 1;
       window.history.pushState(null, "", href);
       mainTabs?.remember();
       revealPullAddress(before, "open");
+      window.MetabrowserIssuesNav?.routeChanged();
     },
     // A key's skim through the Pulls tab's rows, or through a pull request's changed files,
     // replaces, as openTreeRow does.
     replaceHref: (href) => {
       var before = window.location.pathname;
+      if (typeof issuePageHost !== "undefined") {
+        issuePageHost?.page()?.flush?.();
+      }
       mainTabIntent += 1;
       window.history.replaceState(null, "", href);
       mainTabs?.remember();
       revealPullAddress(before, "nav");
+      window.MetabrowserIssuesNav?.routeChanged();
     },
   };
 }
@@ -9397,16 +9405,24 @@ function issuePageHostDeps(routes) {
     mountList: (claim) => mountView(claim, "issue-list", {}),
     pathname: () => window.location.pathname,
     pushHref: (href) => {
+      if (typeof pullPageHost !== "undefined") {
+        pullPageHost?.page()?.flush?.();
+      }
       mainTabIntent += 1;
       window.history.pushState(null, "", href);
       mainTabs?.remember();
       void mainTabs?.reveal("open");
+      window.MetabrowserPullsNav?.routeChanged();
     },
     replaceHref: (href) => {
+      if (typeof pullPageHost !== "undefined") {
+        pullPageHost?.page()?.flush?.();
+      }
       mainTabIntent += 1;
       window.history.replaceState(null, "", href);
       mainTabs?.remember();
       void mainTabs?.reveal("nav");
+      window.MetabrowserPullsNav?.routeChanged();
     },
   };
 }

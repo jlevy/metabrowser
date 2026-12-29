@@ -385,6 +385,46 @@ async function main() {
   assert.equal(nav.isDisabled(), true);
   assert.equal(activeTab, "files");
 
+  // Regression (B5): issue-route open() must join an in-flight mount for the same issue
+  // without pushing a duplicate history entry, and flush outgoing page before pushHref.
+  {
+    let claimCounter = 0;
+    let pathname = "/issues";
+    const events = [];
+    let releaseMount = null;
+    const host = routes.createIssuePageHost({
+      claim: () => ++claimCounter,
+      isCurrent: (c) => c === claimCounter,
+      pathname: () => pathname,
+      pushHref: (href) => {
+        events.push(`push:${href}`);
+        pathname = href;
+      },
+      replaceHref: (href) => {
+        events.push(`replace:${href}`);
+        pathname = href;
+      },
+      mount: async (_claim, route) => {
+        events.push(`mount:${route.number}`);
+        await new Promise((resolve) => {
+          releaseMount = resolve;
+        });
+        return {
+          flush: () => events.push(`flush:${route.number}`),
+          dispose: () => {},
+        };
+      },
+      mountList: async () => ({ dispose: () => {} }),
+    });
+    const first = host.open({ number: 42 });
+    const second = host.open({ number: 42 });
+    releaseMount();
+    const [r1, r2] = await Promise.all([first, second]);
+    assert.equal(r1.status, "opened");
+    assert.equal(r2.status, "opened");
+    assert.deepEqual(events, ["push:/issue/42", "mount:42"]);
+  }
+
   // 5. issue-state.js canonical 3-way state derivation and listed state cache.
   const issueState = await import(
     pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/github/issue-state.js")).href

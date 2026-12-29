@@ -129,7 +129,7 @@
    * }} deps
    */
   function createIssuePageHost(deps) {
-    /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean} | null} */
+    /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean, opening?: Promise<{status: "opened" | "cancelled"}>} | null} */
     let active = null;
 
     function shown() {
@@ -188,7 +188,7 @@
         active = null;
         prev.handle?.dispose?.();
       }
-      /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean}} */
+      /** @type {{claim: number, number: number | "list", handle: Handle | null, ready: boolean, opening?: Promise<{status: "opened" | "cancelled"}>}} */
       const mine = { claim, number, handle: null, ready: false };
       active = mine;
       notifyPage();
@@ -230,18 +230,13 @@
      */
     async function open(route) {
       const href = issueHref(route.number);
-      const current = shown();
-      if (current !== null && current.number === route.number) {
-        if (deps.pathname() !== href) {
-          (route.replace ? deps.replaceHref : deps.pushHref)(href);
+      if (deps.pathname() !== href) {
+        shown()?.handle?.flush?.();
+        if (route.replace) {
+          deps.replaceHref(href);
+        } else {
+          deps.pushHref(href);
         }
-        current.handle?.activate?.();
-        return { status: "opened" };
-      }
-      if (route.replace) {
-        deps.replaceHref(href);
-      } else {
-        deps.pushHref(href);
       }
       return show({ number: route.number });
     }
@@ -256,7 +251,14 @@
         current.handle?.activate?.();
         return { status: "opened" };
       }
-      return take(route.number, (claim) => deps.mount(claim, route, open));
+      if (active !== null && active.number === route.number && deps.isCurrent(active.claim)) {
+        return active.opening ?? { status: "cancelled" };
+      }
+      const opening = take(route.number, (claim) => deps.mount(claim, route, open));
+      if (active?.number === route.number) {
+        active.opening = opening;
+      }
+      return opening;
     }
 
     /** @returns {Promise<{status: "opened" | "cancelled"}>} */

@@ -502,6 +502,9 @@ export function createIssuesCollectionSource(getController, options = {}) {
         return "pending";
       }
       const m = ctrl.model();
+      if (!m.hasIssuesEnabled) {
+        return "absent";
+      }
       if (
         m.rows.length === 0 &&
         (m.state === "pending" || m.refreshing || (m.switching && m.operation === null))
@@ -671,6 +674,11 @@ export function mountIssuesPage(container, _ctx, mb) {
         formatInteger: (value) =>
           typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
         onFilterChanged: () => syncIssuesLocation(pageQuery),
+        onIssuesDisabled: () => {
+          issuesDisabled = true;
+          syncChrome();
+          listHandle?.sync();
+        },
       },
       { query },
     );
@@ -833,10 +841,12 @@ export function mountIssuesPage(container, _ctx, mb) {
     { signal },
   );
 
-  function syncChrome() {
+  /** @param {{cancelSearch?: boolean}} [opts] */
+  function syncChrome(opts = {}) {
     if (stopped || disposed) {
       return;
     }
+    const cancelSearch = opts.cancelSearch === true;
     const ctrl = currentController();
     if (!ctrl) {
       if (issuesDisabled) {
@@ -858,7 +868,7 @@ export function mountIssuesPage(container, _ctx, mb) {
           }
         }
         filterTabs?.sync(pageQuery.state, null);
-        toolbar.sync(pageQuery);
+        toolbar.sync(pageQuery, undefined, { cancelSearch });
       }
       return;
     }
@@ -880,7 +890,7 @@ export function mountIssuesPage(container, _ctx, mb) {
     operationalStatus?.update(model.operation);
     advisoryEl.textContent = model.advisory ?? "";
     advisoryEl.hidden = model.advisory === null;
-    toolbar.sync(pageQuery, effectiveFacets);
+    toolbar.sync(pageQuery, effectiveFacets, { cancelSearch });
     root.dataset.density = pageQuery.density;
 
     const repo = repositoryName(model.source ?? baseModel?.source ?? null);
@@ -936,7 +946,7 @@ export function mountIssuesPage(container, _ctx, mb) {
 
   /**
    * @param {import("./github-list-chrome.js").ListQueryState} nextQuery
-   * @param {{fromAddress?: boolean}} [opts]
+   * @param {{fromAddress?: boolean, cancelSearch?: boolean}} [opts]
    */
   function applyIssuesQuery(nextQuery, opts = {}) {
     if (stopped || disposed) {
@@ -956,6 +966,9 @@ export function mountIssuesPage(container, _ctx, mb) {
     listHandle?.setDensity?.(pageQuery.density === "compact" ? "compact" : "default");
     if (!opts.fromAddress) {
       syncIssuesLocation(pageQuery);
+    }
+    if (opts.fromAddress === true || opts.cancelSearch === true) {
+      toolbar.sync(pageQuery, undefined, { cancelSearch: true });
     }
 
     if (activeSession !== null) {
@@ -1230,7 +1243,8 @@ export function mountIssuesPage(container, _ctx, mb) {
             ariaLabel: "Issues",
             emptyText: "No issues match this filter.",
             renderEmpty(emptyContainer) {
-              if (issuesDisabled) {
+              const model = currentController()?.model();
+              if (issuesDisabled || model?.hasIssuesEnabled === false) {
                 const empty = describeListEmptyState("issue", {
                   state: pageQuery.state,
                   hasIssuesEnabled: false,
@@ -1241,7 +1255,6 @@ export function mountIssuesPage(container, _ctx, mb) {
                 });
                 return;
               }
-              const model = currentController()?.model();
               if (
                 !model ||
                 model.state === "pending" ||
@@ -1256,11 +1269,14 @@ export function mountIssuesPage(container, _ctx, mb) {
                 canClearFilters: model.empty.canClearFilters,
                 onClearFilters() {
                   const defaults = defaultListQuery("issue");
-                  applyIssuesQuery({
-                    ...defaults,
-                    state: pageQuery.state,
-                    density: pageQuery.density,
-                  });
+                  applyIssuesQuery(
+                    {
+                      ...defaults,
+                      state: pageQuery.state,
+                      density: pageQuery.density,
+                    },
+                    { cancelSearch: true },
+                  );
                 },
               });
             },
@@ -1369,6 +1385,8 @@ export function mountIssuesPage(container, _ctx, mb) {
         const nextQuery = parseListQueryFromSearch("issue", window.location.search ?? "");
         if (JSON.stringify(nextQuery) !== JSON.stringify(pageQuery)) {
           applyIssuesQuery(nextQuery, { fromAddress: true });
+        } else {
+          toolbar.sync(pageQuery, undefined, { cancelSearch: true });
         }
       }
       listHandle?.sync();

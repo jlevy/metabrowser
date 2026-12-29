@@ -4563,11 +4563,22 @@ export function createPullsController(deps, options = {}) {
      * Home (static/main-tabs.js, `goHome`): the rows as a fresh load of `/view/` draws them,
      * from the rows held and with no read. Every stack opens, and the Tab stop goes to the
      * first row as no reader chose it. The address Home opens names no pull request, which
-     * `setCurrent` hears next and which keeps that row.
+     * `setCurrent` hears next and which keeps that row. When `resetFilter` is true (passed by
+     * `pulls-nav.js` `goHome`), also return `filter` to `"open"` with no read so the next
+     * switch back to Pulls lands on `/pulls`.
+     *
+     * @param {{resetFilter?: boolean}} [options]
      */
-    home() {
+    home(options = {}) {
       if (disposed) {
         return;
+      }
+      if (options.resetFilter === true && filter !== "open") {
+        seek(null);
+        cancelReads();
+        filter = "open";
+        prioritizeFilter = active();
+        painted = null;
       }
       closedStacks.clear();
       anchorChosen = false;
@@ -7897,13 +7908,14 @@ export function mountPullsPanel(container, ctx, mb) {
      * already read stay held, as the rows do, so a row opened again opens at once, with
      * the folders in it as the reader left them.
      */
-    home() {
+    /** @param {{resetFilter?: boolean}} [options] */
+    home(options = {}) {
       for (const key of Object.keys(expansion.snapshot())) {
         const number = Number(key);
         expansion.collapse(number);
         setExpanded(number, false);
       }
-      controller.home();
+      controller.home(options);
     },
     dispose() {
       if (activePullsPanel === sharedSession) {

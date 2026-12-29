@@ -454,6 +454,8 @@ export function createIssuesController(deps, initial = {}) {
     }
     if (body.has_issues_enabled === false) {
       hasIssuesEnabled = false;
+      listState = "absent";
+      reason = typeof body.reason === "string" ? body.reason : "issues_disabled";
       rows = [];
       rowsSnapshot = Object.freeze([]);
       objectsByNumber.clear();
@@ -1035,6 +1037,7 @@ export function createIssuesController(deps, initial = {}) {
       reason,
       source,
       hasIssuesEnabled,
+      querySettled: heldQuery === serverQuery(),
       refreshing: working,
       switching: switchingEmpty,
       loadingMore: activeRead?.more === true,
@@ -1453,6 +1456,10 @@ export function mountIssuesPanel(container, ctx, mb) {
       syncSelectionMarks();
       return false;
     }
+    if (!controller.model().querySettled) {
+      syncSelectionMarks();
+      return false;
+    }
     const idx = paintedOrder.indexOf(currentIssueNumber);
     if (idx < 0) {
       syncSelectionMarks();
@@ -1546,6 +1553,9 @@ export function mountIssuesPanel(container, ctx, mb) {
   /** @param {ReturnType<ReturnType<typeof createIssuesController>["model"]>} model */
   function continuePendingReveal(model) {
     if (pendingReveal === null || pendingReveal.number !== currentIssueNumber) {
+      return;
+    }
+    if (!model.querySettled) {
       return;
     }
     if (revealCurrentIfPresent({ scroll: true })) {

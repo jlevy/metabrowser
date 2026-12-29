@@ -178,7 +178,7 @@ type MetabrowserIssuesPanelHandle = Readonly<{
   setShown(shown: boolean): void;
   setCurrent(number: number | null, options?: { preserveScroll?: boolean; again?: boolean }): void;
   setFilter?(state: string): void;
-  home?(): void;
+  home?(options?: { resetFilter?: boolean }): void;
   move?(delta: -1 | 1): boolean;
   edge?(end: "first" | "last"): boolean;
   activateRow?(): boolean;
@@ -231,7 +231,7 @@ type MetabrowserPullsPanelHandle = Readonly<{
    * Home (static/main-tabs.js, `goHome`): the list as a fresh load of `/view/` draws it,
    * from the rows it holds and with no read. A view without it keeps what it shows.
    */
-  home?(): void;
+  home?(options?: { resetFilter?: boolean }): void;
   dispose(): void;
 }>;
 

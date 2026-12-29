@@ -1374,8 +1374,8 @@ export function mountPullsPage(container, _ctx, mb) {
     { signal },
   );
 
-  /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. */
-  function syncChrome() {
+  /** Sync header counts, filter tabs, toolbar facets, and footer Load more button. @param {{cancelSearch?: boolean}} [opts] */
+  function syncChrome(opts = {}) {
     if (stopped || disposed) {
       return;
     }
@@ -1393,7 +1393,9 @@ export function mountPullsPage(container, _ctx, mb) {
     }
     // The list's own answers are the newest; the window's stand in until it has one.
     const answer = filtered?.shown.answer ?? null;
-    toolbar?.sync(pageQuery, ctrl.facets?.() ?? answer?.facets ?? {});
+    toolbar?.sync(pageQuery, ctrl.facets?.() ?? answer?.facets ?? {}, {
+      cancelSearch: opts.cancelSearch === true,
+    });
     root.dataset.density = pageQuery.density;
 
     operationalStatus?.update(filtered === null ? model.operation : filtered.said.operation);
@@ -1468,7 +1470,7 @@ export function mountPullsPage(container, _ctx, mb) {
     }
   }
 
-  /** @param {import("./github-list-chrome.js").ListQueryState} nextQuery @param {{fromAddress?: boolean}} [opts] */
+  /** @param {import("./github-list-chrome.js").ListQueryState} nextQuery @param {{fromAddress?: boolean, cancelSearch?: boolean}} [opts] */
   function applyPullsQuery(nextQuery, opts = {}) {
     if (stopped || disposed) {
       return;
@@ -1487,7 +1489,7 @@ export function mountPullsPage(container, _ctx, mb) {
       }
       currentController()?.setFilter(pageQuery.state, { fromAddress: true });
     }
-    syncChrome();
+    syncChrome({ cancelSearch: opts.fromAddress === true || opts.cancelSearch === true });
     listHandle?.sync();
   }
 
@@ -1681,11 +1683,14 @@ export function mountPullsPage(container, _ctx, mb) {
                 canClearFilters: clear,
                 onClearFilters() {
                   const defaults = defaultListQuery("pull");
-                  applyPullsQuery({
-                    ...defaults,
-                    state: pageQuery.state,
-                    density: pageQuery.density,
-                  });
+                  applyPullsQuery(
+                    {
+                      ...defaults,
+                      state: pageQuery.state,
+                      density: pageQuery.density,
+                    },
+                    { cancelSearch: true },
+                  );
                 },
               });
             },
@@ -1798,6 +1803,8 @@ export function mountPullsPage(container, _ctx, mb) {
         const nextQuery = parseListQueryFromSearch("pull", window.location.search ?? "");
         if (JSON.stringify(nextQuery) !== JSON.stringify(pageQuery)) {
           applyPullsQuery(nextQuery, { fromAddress: true });
+        } else {
+          toolbar?.sync(pageQuery, undefined, { cancelSearch: true });
         }
       }
       listHandle?.sync();

@@ -386,7 +386,7 @@
     function home() {
       filter = "open";
       if (!disposed) {
-        handle?.home?.();
+        handle?.home?.({ resetFilter: true });
       }
     }
 

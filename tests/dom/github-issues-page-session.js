@@ -1109,6 +1109,36 @@ async function main() {
         } finally {
           directClosed.dispose();
         }
+
+        // Regression (B6): has_issues_enabled=false transitions controller out of "pending" to "absent".
+        let disabledCalled = 0;
+        const disabledCtrl = panelMod.createIssuesController({
+          request: async () => ({
+            status: 200,
+            etag: null,
+            body: {
+              state: "current",
+              reason: "issues_disabled",
+              source: "https://github.com/octo/demo",
+              has_issues_enabled: false,
+              refreshing: false,
+              rows: [],
+            },
+          }),
+          schedule: () => 1,
+          cancel: () => {},
+          now: () => Date.now(),
+          isVisible: () => true,
+          onIssuesDisabled: () => {
+            disabledCalled += 1;
+          },
+        });
+        disabledCtrl.start({ shown: true });
+        await settle();
+        assert.equal(disabledCtrl.model().hasIssuesEnabled, false);
+        assert.equal(disabledCtrl.model().state, "absent");
+        assert.equal(disabledCalled, 1);
+        disabledCtrl.dispose();
       }
 
       steps.push({
