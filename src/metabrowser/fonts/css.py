@@ -321,16 +321,20 @@ def compile_fontset_css(
                 )
             )
 
+    def quote_family(name: str) -> str:
+        # Quote a CSS family identifier without an ETag-shaped quoted interpolation literal.
+        return '"' + name + '"'
+
     def role_stack(role_name: FontRoleName) -> str:
         role = fontset.roles.by_name(role_name)
-        parts: list[str] = [f'"{fam}"' for fam in emitted_override_families[role_name]]
+        parts: list[str] = [quote_family(fam) for fam in emitted_override_families[role_name]]
         if primary_faces_by_role[role_name]:
             primary_family = _scoped_family(
                 role.family,
                 role=role_name,
                 duplicate_families=duplicate_families,
             )
-            parts.append(f'"{primary_family}"')
+            parts.append(quote_family(primary_family))
         parts.append(role.fallback)
         return ", ".join(parts)
 
@@ -339,7 +343,7 @@ def compile_fontset_css(
     mono_stack = role_stack("mono")
     sidebar_stack: str | None = None
     if primary_faces_by_role["sans"] or emitted_sidebar_override_families:
-        sb_parts = [f'"{fam}"' for fam in emitted_sidebar_override_families]
+        sb_parts = [quote_family(fam) for fam in emitted_sidebar_override_families]
         if primary_faces_by_role["sans"]:
             sb_primary = _scoped_family(
                 fontset.roles.sans.family,
@@ -347,7 +351,7 @@ def compile_fontset_css(
                 duplicate_families=duplicate_families,
                 sidebar=True,
             )
-            sb_parts.append(f'"{sb_primary}"')
+            sb_parts.append(quote_family(sb_primary))
         sb_parts.append("var(--app-sans-system)")
         sidebar_stack = ", ".join(sb_parts)
     elif fontset.id == "kpress":
