@@ -74,6 +74,22 @@ const HTML = `<!doctype html>
   </section>
   <div class="metabrowser-diff-host card">
     <div class="diff-file-bar" id="diff-bar"><span class="diff-file-lead"><span class="diff-file-toggle"><span class="diff-file-kind">M</span><span class="diff-file-path">src/my_app_gpy.js</span></span><span class="diff-file-facts"><span class="diff-stat-add">+1</span><span class="diff-stat-del">-2</span></span></span><button class="diff-file-view">View file</button></div>
+    <div class="diff-hunk diff-hunk-unified" id="diff-gutter-4">
+      <div class="diff-line diff-line-add"><span class="diff-line-number" id="dnum-3">615</span><span class="diff-line-number" id="dnum-3-col2">615</span><span class="diff-line-marker">+</span><span class="diff-line-text">three digits</span></div>
+      <div class="diff-line diff-line-del"><span class="diff-line-number" id="dnum-4">9909</span><span class="diff-line-number" id="dnum-4-col2">9909</span><span class="diff-line-marker">-</span><span class="diff-line-text">four digits</span></div>
+    </div>
+    <div class="diff-hunk diff-hunk-unified" id="diff-gutter-5" style="--diff-line-number-digits: 5;">
+      <div class="diff-line diff-line-del"><span class="diff-line-number" id="dnum-5">10480</span><span class="diff-line-number" id="dnum-5-col2">10578</span><span class="diff-line-marker">-</span><span class="diff-line-text">five digits</span></div>
+    </div>
+    <div class="diff-hunk diff-hunk-split" id="diff-gutter-split" style="--diff-line-number-digits: 5;">
+      <div class="diff-split-row">
+        <div class="diff-split-side diff-split-old diff-line-del"><span class="diff-line-number" id="dnum-split-4-old">9909</span><span class="diff-line-marker">-</span><span class="diff-line-text">split old</span></div>
+        <div class="diff-split-side diff-split-new diff-line-add"><span class="diff-line-number" id="dnum-split-5-new">10480</span><span class="diff-line-marker">+</span><span class="diff-line-text">split new</span></div>
+      </div>
+    </div>
+    <div class="diff-hunk diff-hunk-current" id="diff-gutter-current" style="--diff-line-number-digits: 5;">
+      <div class="diff-line diff-line-add"><span class="diff-line-number" id="dnum-cur-5">10578</span><span class="diff-line-marker">+</span><span class="diff-line-text">current five digits</span></div>
+    </div>
   </div>
 
   <div class="event-log-row-head" style="width: 800px"><span class="event-log-chevron"></span><span class="file-header-badge event-log-kind" id="ev-kind">span</span></div>
@@ -540,6 +556,31 @@ const PROBE = `(() => {
           }),
         );
       })(),
+      diffGutters: [
+        ["dnum-3", 3],
+        ["dnum-4", 3],
+        ["dnum-5", 3],
+        ["dnum-3-col2", 0],
+        ["dnum-4-col2", 0],
+        ["dnum-5-col2", 0],
+        ["dnum-split-4-old", 3],
+        ["dnum-split-5-new", 3],
+        ["dnum-cur-5", 3],
+      ].map(([id, wantBorderLeft]) => {
+        const cell = document.getElementById(id);
+        const br = cell.getBoundingClientRect();
+        const borderLeft = parseFloat(getComputedStyle(cell).borderLeftWidth);
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const tr = range.getBoundingClientRect();
+        return {
+          id,
+          wantBorderLeft,
+          borderLeft,
+          leftClearance: +(tr.left - (br.left + borderLeft)).toFixed(2),
+          rightClearance: +(br.right - tr.right).toFixed(2),
+        };
+      }),
       wrappedButtons: ["ctrl-btn-wrap", "ctrl-btn-wrap-tall", "guide-prev-wrap", "guide-next-wrap"].map((id) => {
         const el = document.getElementById(id);
         const br = el.getBoundingClientRect();
@@ -845,6 +886,21 @@ try {
         26,
         `${label} .btn.event-log-more height must stay 26px`,
       );
+      for (const dg of m.tiers.diffGutters) {
+        assert.equal(
+          dg.borderLeft,
+          dg.wantBorderLeft,
+          `${label} ${dg.id}: add/del gutter bar width`,
+        );
+        assert(
+          dg.leftClearance >= 7.0,
+          `${label} ${dg.id}: line number left clearance ${dg.leftClearance}px < 7.0px`,
+        );
+        assert(
+          dg.rightClearance >= 7.0,
+          `${label} ${dg.id}: line number right clearance ${dg.rightClearance}px < 7.0px`,
+        );
+      }
       for (const wb of m.tiers.wrappedButtons) {
         assert(
           wb.outerH > 26,
