@@ -84,6 +84,8 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   if (!shown) return null;
   const { pane, tab, view } = shown;
   const standing = pane.querySelector(":scope > .view-header .view-header-standing");
+  const headerHeading = pane.querySelector(":scope > .view-header .view-header-heading");
+  const headerDesc = pane.querySelector(":scope > .view-header .view-header-description");
   const tabBar = pane.querySelector(":scope > .tab-bar");
   const visiblePanels = [...view.querySelectorAll(":scope > .folder-overview-stack > .folder-overview-panel")].filter((p) => !p.hidden);
   const panelInfo = visiblePanels.map((p) => {
@@ -115,6 +117,9 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const legendRail = view.querySelector(".file-overview-body .file-type-summary-share");
   const readmeToc = view.querySelector(".folder-overview-panel-document .kpress-toc");
   const standingRect = standing?.getBoundingClientRect() ?? null;
+  const headerHeadingRect = headerHeading?.getBoundingClientRect() ?? null;
+  const headerDescRect =
+    headerDesc && !headerDesc.hidden ? headerDesc.getBoundingClientRect() : null;
   const tabBarRect = tabBar?.getBoundingClientRect() ?? null;
   const readmeRect = readmeProse?.getBoundingClientRect() ?? null;
   const cardRect = readmeCard?.getBoundingClientRect() ?? null;
@@ -137,6 +142,12 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     hasRelease: Boolean(standing?.querySelector(".view-header-standing-release")),
     hasCi: Boolean(standing?.querySelector("[data-standing-ci]")),
     standingHeight: standingRect ? standingRect.height : null,
+    headerStandingGapPx:
+      standingRect && headerHeadingRect ? standingRect.top - headerHeadingRect.bottom : null,
+    headerDescriptionGapPx:
+      headerDescRect && standingRect ? headerDescRect.top - standingRect.bottom : null,
+    headerDescriptionHeight: headerDescRect ? headerDescRect.height : null,
+    hasOverviewDuplicateDescription: Boolean(view.querySelector(".repo-pulse-description, .repo-pulse-about")),
     tabBarTop: tabBarRect ? tabBarRect.top : null,
     readmeTop: readmeRect ? readmeRect.top : null,
     cardLeft: cardRect ? cardRect.left : null,
@@ -306,7 +317,8 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     topicChips: view.querySelectorAll(".repo-pulse-rail .repo-pulse-topic").length,
     topicMoreText:
       view.querySelector(".repo-pulse-rail .repo-pulse-topic-more")?.textContent?.trim() ?? null,
-    descriptionText: view.querySelector(".repo-pulse-description")?.textContent?.trim() ?? null,
+    descriptionText:
+      headerDesc && !headerDesc.hidden ? (headerDesc.textContent?.trim() ?? null) : null,
     colors: {
       bg: getComputedStyle(document.body).backgroundColor,
       text: getComputedStyle(document.body).color,
@@ -356,7 +368,10 @@ function reach(name, expression) {
           contributors: document.querySelectorAll(".repo-pulse-contributor-row").length,
           hasLegend: Boolean(document.querySelector(".file-overview-body .file-type-summary-legend-item")),
           hasToc: Boolean(document.querySelector(".folder-overview-panel-document .kpress-toc")),
-          hasDesc: Boolean(document.querySelector(".repo-pulse-description")),
+          hasDesc: Boolean(
+            document.querySelector(".preview-pane > .view-header .view-header-description:not([hidden])")
+              ?.textContent?.trim(),
+          ),
           hasTopic: Boolean(document.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic")),
           panels: [...document.querySelectorAll(".folder-overview-panel")].map((p) => ({
             hidden: p.hidden,
@@ -522,7 +537,8 @@ try {
       if (!shown) return false;
       const standing = shown.pane.querySelector(":scope > .view-header .view-header-standing");
       const ready = standing?.getAttribute("data-standing-mode") === "ready";
-      const hasDesc = Boolean(shown.view.querySelector(".repo-pulse-description"));
+      const desc = shown.pane.querySelector(":scope > .view-header .view-header-description");
+      const hasDesc = Boolean(desc && !desc.hidden && desc.textContent?.trim());
       const hasRail = Boolean(shown.view.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic"));
       return Boolean(ready && hasDesc && hasRail);
     })()`,
@@ -563,6 +579,19 @@ try {
   assert.equal(afterLight.hasRelease, false);
   assert.equal(afterLight.hasCi, false);
   assert.equal(afterLight.starsTip, "12,400 stars");
+  assert.equal(
+    afterLight.hasOverviewDuplicateDescription,
+    false,
+    "Overview Repo Summary must not duplicate the repository description",
+  );
+  assert.ok(
+    afterLight.descriptionText && afterLight.descriptionText.length > 0,
+    `expected root view-header description, got: ${afterLight.descriptionText}`,
+  );
+  assert.ok(
+    Math.abs(afterLight.headerDescriptionGapPx - afterLight.headerStandingGapPx) <= 1.0,
+    `header description gap (${afterLight.headerDescriptionGapPx}) must match standing gap (${afterLight.headerStandingGapPx})`,
+  );
 
   // Panel ordering (amended RP-1), sibling sections, heading actions, default expansion, and alignment.
   assert.deepEqual(
@@ -1003,7 +1032,8 @@ try {
           const t1 = panels[1].querySelector(".folder-overview-panel-toggle")?.getAttribute("aria-expanded");
           const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
           const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
-          const hasDesc = Boolean(shown.view.querySelector(".repo-pulse-description"));
+          const desc = shown.pane.querySelector(":scope > .view-header .view-header-description");
+          const hasDesc = Boolean(desc && !desc.hidden && desc.textContent?.trim());
           return t0 === "true" && t1 === "false" && b0 > 50 && b1 < 1 && hasDesc;
         })()`,
         budgets.interact * 1000,
@@ -1043,7 +1073,12 @@ try {
         `(() => {
           const active = document.querySelector(".preview-pane > .tab-bar > .tab-btn.active");
           const standing = document.querySelector(".preview-pane > .view-header .view-header-standing");
-          return active?.dataset.tab === "treemap" && standing?.textContent?.includes("12.4k");
+          const desc = document.querySelector(".preview-pane > .view-header .view-header-description");
+          return (
+            active?.dataset.tab === "treemap" &&
+            standing?.textContent?.includes("12.4k") &&
+            Boolean(desc && !desc.hidden && desc.textContent?.trim())
+          );
         })()`,
         budgets.interact * 1000,
       ),

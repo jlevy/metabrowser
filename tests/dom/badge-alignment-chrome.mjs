@@ -1286,16 +1286,34 @@ try {
         const panel = document.getElementById("seg-menu-panel");
         const itemOn = document.getElementById("seg-menu-item-on");
         const itemOff = document.getElementById("seg-menu-item-off");
+        const iconItem = document.getElementById("ctrl-menu-item");
         const panelW0 = panel.getBoundingClientRect().width;
-        const itemOnW0 = itemOn.getBoundingClientRect().width;
-        const itemOffW0 = itemOff.getBoundingClientRect().width;
+        const panelH0 = panel.getBoundingClientRect().height;
+        const itemOnR0 = itemOn.getBoundingClientRect();
+        const itemOffR0 = itemOff.getBoundingClientRect();
+        const iconItemH = iconItem.getBoundingClientRect().height;
+        // Selected (✓) and unselected iconless dropdown items must share the exact same
+        // height as each other and as iconed menu items (mb-tuut).
+        record("menuItemOnVsOff.h", itemOnR0.height, itemOffR0.height);
+        record("menuItemOnVsIcon.h", itemOnR0.height, iconItemH);
+        const onCheck = itemOn.querySelector(".chip-menu-check");
+        const offCheck = itemOff.querySelector(".chip-menu-check");
         itemOn.setAttribute("aria-checked", "false");
         itemOff.setAttribute("aria-checked", "true");
+        if (onCheck) onCheck.textContent = "";
+        if (offCheck) offCheck.textContent = "✓";
+        const itemOnR1 = itemOn.getBoundingClientRect();
+        const itemOffR1 = itemOff.getBoundingClientRect();
         record("menuPanel.w", panelW0, panel.getBoundingClientRect().width);
-        record("menuItemOn.w", itemOnW0, itemOn.getBoundingClientRect().width);
-        record("menuItemOff.w", itemOffW0, itemOff.getBoundingClientRect().width);
+        record("menuPanel.h", panelH0, panel.getBoundingClientRect().height);
+        record("menuItemOn.w", itemOnR0.width, itemOnR1.width);
+        record("menuItemOn.h", itemOnR0.height, itemOnR1.height);
+        record("menuItemOff.w", itemOffR0.width, itemOffR1.width);
+        record("menuItemOff.h", itemOffR0.height, itemOffR1.height);
         itemOn.setAttribute("aria-checked", "true");
         itemOff.setAttribute("aria-checked", "false");
+        if (onCheck) onCheck.textContent = "✓";
+        if (offCheck) offCheck.textContent = "";
 
         const segOn = document.getElementById("seg-menu-seg-on");
         const segOff = document.getElementById("seg-menu-seg-off");

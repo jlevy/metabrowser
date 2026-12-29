@@ -147,6 +147,9 @@
       const standing = parts.hasStanding
         ? `<div class="view-header-standing page-header-line" data-repo-standing>${parts.standingHtml ?? ""}</div>`
         : "";
+      const description = parts.hasStanding
+        ? `<p class="view-header-description" data-repo-description${parts.descriptionHidden === false ? "" : " hidden"}${parts.descriptionTip ? ` data-tip-text="${esc(parts.descriptionTip)}"` : ""}>${esc(parts.descriptionText ?? "")}</p>`
+        : "";
       const iconId = parts.iconId ? ` data-page-icon="${esc(parts.iconId)}"` : "";
       return (
         `<div class="file-header view-header${parts.className ? ` ${parts.className}` : ""}" data-path="${esc(parts.path)}" data-kbd-badge-anchor>` +
@@ -160,6 +163,7 @@
         "</div>" +
         "</div>" +
         standing +
+        description +
         "</div>"
       );
     }
@@ -196,6 +200,10 @@
       const dir = data.dir && typeof data.dir === "object" ? data.dir : null;
       const hasStanding = path === "" && isGithubRepoRoot(window.METABROWSER_REPOSITORY_CONTEXT);
       let standingHtml = "";
+      let descriptionText = "";
+      let descriptionHidden = true;
+      /** @type {string | null} */
+      let descriptionTip = null;
       if (hasStanding) {
         const cachedRepo = window.metabrowser?.objects?.get({ type: "repository", id: "root" });
         if (cachedRepo) {
@@ -207,6 +215,13 @@
             ageLabelHtml: window.metabrowser?.ageLabelHtml,
             countPartsHtml: window.MetabrowserFormatters?.countPartsHtml,
           });
+          if (desc.mode === "ready" && desc.description) {
+            descriptionText = desc.description;
+            descriptionHidden = false;
+            descriptionTip = desc.description.length > 80 ? desc.description : null;
+          } else if (desc.mode === "pending") {
+            descriptionHidden = false;
+          }
         }
       }
       return viewHeaderHtml({
@@ -218,6 +233,9 @@
         line: `<span class="folder-header-summary">${dir ? folderHeaderSummaryHtml(dir) : ""}</span>`,
         hasStanding,
         standingHtml,
+        descriptionText,
+        descriptionHidden,
+        descriptionTip,
       });
     }
 
@@ -560,6 +578,7 @@
         forkParent: null,
         counters: Object.freeze([]),
         license: null,
+        description: null,
       });
     }
 
@@ -573,6 +592,7 @@
           forkParent: null,
           counters: Object.freeze([]),
           license: null,
+          description: null,
         });
       }
       // Only work in flight earns the skeleton: a hold, a failure, a signed-out reader, and
@@ -584,6 +604,7 @@
         forkParent: null,
         counters: Object.freeze([]),
         license: null,
+        description: null,
       });
     }
 
@@ -674,6 +695,11 @@
       }
     }
 
+    const description =
+      typeof standing.description === "string" && standing.description.trim()
+        ? standing.description.trim()
+        : null;
+
     return Object.freeze({
       visible: true,
       mode: "ready",
@@ -681,6 +707,7 @@
       forkParent,
       counters: Object.freeze(counters),
       license,
+      description,
     });
   }
 

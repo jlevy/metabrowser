@@ -1807,10 +1807,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   noticeSlot.className = "repo-pulse-notice-slot";
   noticeSlot.hidden = true;
 
-  const aboutEl = doc.createElement("div");
-  aboutEl.className = "repo-pulse-about";
-  aboutEl.hidden = true;
-
   const historyEl = doc.createElement("div");
   historyEl.className = "repo-pulse-history";
 
@@ -1870,7 +1866,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   branchesCol.append(branchesColHead, branchesList);
 
   digestEl.append(contributorsCol, branchesCol);
-  mainEl.append(noticeSlot, aboutEl, historyEl, digestEl);
+  mainEl.append(noticeSlot, historyEl, digestEl);
   container.replaceChildren(mainEl, railEl);
 
   const pulseHandle = mb.objects.projection({
@@ -1972,7 +1968,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     "notice repo-pulse-notice",
     mb.savedGitHubData,
   );
-  let lastAboutSig = "";
   let lastRailSig = "";
   let lastHistorySig = "";
   let lastContributorsSig = "";
@@ -2017,31 +2012,8 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
   /**
    * @param {RepoPulseDescription["about"]} about
-   * @param {boolean} metadataPending
    */
-  function paintAboutAndRail(about, metadataPending) {
-    const reserveAbout = metadataPending && !about.description;
-    const aboutSig = JSON.stringify([about.description, reserveAbout]);
-    if (aboutSig !== lastAboutSig) {
-      lastAboutSig = aboutSig;
-      if (about.description) {
-        const p = doc.createElement("p");
-        p.className = "repo-pulse-description";
-        p.textContent = about.description;
-        if (about.description.length > 80) {
-          p.setAttribute("data-tip-text", about.description);
-        }
-        aboutEl.replaceChildren(p);
-        aboutEl.hidden = false;
-      } else if (reserveAbout) {
-        aboutEl.replaceChildren();
-        aboutEl.hidden = false;
-      } else {
-        aboutEl.replaceChildren();
-        aboutEl.hidden = true;
-      }
-    }
-
+  function paintRail(about) {
     const railSig = JSON.stringify({
       homepage: about.homepage,
       topics: about.topics,
@@ -2910,8 +2882,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
         slot.hidden = true;
       }
       paintMetadataNotice({ show: false, severity: null, message: null, actionLabel: null }, null);
-      aboutEl.replaceChildren();
-      aboutEl.hidden = true;
       railEl.replaceChildren();
       railEl.hidden = true;
       historyEl.replaceChildren();
@@ -2920,7 +2890,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       branchesCol.hidden = true;
       contributorCache.clear();
       digestEl.hidden = true;
-      lastAboutSig = "";
       lastRailSig = "";
       lastHistorySig = "";
       lastContributorsSig = "";
@@ -2956,7 +2925,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     });
 
     paintNotice(desc.metadataStatus);
-    paintAboutAndRail(desc.about, desc.metadataStatus.pending);
+    paintRail(desc.about);
     paintHistoryAndCadence(desc);
 
     const showDigest =

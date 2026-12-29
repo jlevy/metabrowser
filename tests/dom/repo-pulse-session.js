@@ -3001,9 +3001,16 @@ async function main() {
         metadataPollIntervalMs: 5,
       });
       const ivDoc = createMiniDocument("git");
+      const headerEl = ivDoc.createElement("div");
+      headerEl.className = "view-header";
       const standingEl = ivDoc.createElement("div");
       standingEl.className = "view-header-standing page-header-line";
       standingEl.setAttribute("data-repo-standing", "");
+      const descEl = ivDoc.createElement("p");
+      descEl.className = "view-header-description";
+      descEl.setAttribute("data-repo-description", "");
+      descEl.hidden = true;
+      headerEl.append(standingEl, descEl);
       const standingHandle = storeApi.mountRepoStanding(standingEl, {
         store: ivStore,
         repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,

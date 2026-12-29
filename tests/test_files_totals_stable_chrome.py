@@ -250,9 +250,18 @@ def test_nothing_in_the_files_panel_moves_from_document_start_to_settled(
         tip = result["tip"]
         if ignored:
             assert tip is not None and tip["shows"] is tip["cut"], f"{name}: {tip}"
-            assert tip["text"] == "+ 10,000 ignored (1001.4 MB)", f"{name}: {tip}"
+            assert tip["text"] == "10,000 ignored 1001.4 MB", f"{name}: {tip}"
             if result["width"] == 180:
-                assert tip["cut"], f"{name}: not cut short at 180 px: {tip}"
+                probe = result["cutTipProbe"]
+                assert probe is not None and probe["cut"] and probe["shows"], (
+                    f"{name}: overflowed ignored line failed cut-tooltip contract at 180 px: {probe}"
+                )
+            if result["width"] > 180:
+                align = result["bytesAlign"]
+                assert (
+                    align is not None
+                    and abs(align["trackedRight"] - align["ignoredRight"]) <= TOLERANCE_PX
+                ), f"{name}: tracked/ignored right edges misaligned: {align}"
         else:
             assert tip is None, f"{name}: {tip}"
         # So does the tracked line's, its whole phrase too.

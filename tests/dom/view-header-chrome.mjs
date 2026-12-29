@@ -339,6 +339,10 @@ const READ = `(() => {
     standing: box(q('.view-header-standing')),
     standingGap: q('.view-header-standing') ? parseFloat(style(q('.view-header-standing')).marginTop) : 0,
     standingRowHeight: q('.view-header-standing') ? parseFloat(style(q('.view-header-standing')).minHeight) : 0,
+    description: box(q('.view-header-description:not([hidden])')),
+    descriptionGap: q('.view-header-description:not([hidden])')
+      ? parseFloat(style(q('.view-header-description:not([hidden])')).marginTop)
+      : 0,
     icon: box(q('.view-header-icon')),
     iconGlyph: box(q('.view-header-icon svg')),
     iconInkMid: svgInkMid(q('.view-header-icon svg')),

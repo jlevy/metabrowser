@@ -2875,6 +2875,7 @@ details[open] > summary.fold-expander::before {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-height: calc(var(--icon-box) + 12px);
   padding: 6px var(--menu-row-inset);
   background: transparent;
   border: none;
@@ -3258,29 +3259,38 @@ html.theme-anim .menu {
 /* The ignored half is muted to the same degree the gitignored rows
    below it are, so the header reads at a glance as "this much is
    yours, that much is build output". */
-.tree-summary-ignored,
-.tree-summary-plus {
-  color: var(--muted);
-}
+/* Each Files totals line puts the file count on the left and its byte total flush right
+   on the same baseline; on narrow panes the byte total truncates cleanly so the full
+   phrase tooltip appears only when cut short. */
 .tree-summary-ignored {
-  display: inline-flex;
+  display: flex;
   flex-basis: 100%;
+  width: 100%;
   min-width: 0;
   align-items: baseline;
+  justify-content: space-between;
+  gap: var(--nav-metadata-gap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tree-summary-line {
+  display: flex;
+  flex-basis: 100%;
+  width: 100%;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
   gap: var(--nav-metadata-gap);
   white-space: nowrap;
 }
-/* The tracked count's line keeps the same rule: one line, its size cut short at its end. */
-.tree-summary-line {
-  display: inline-flex;
-  flex-basis: 100%;
-  min-width: 0;
-  align-items: baseline;
-  gap: var(--nav-metadata-gap);
-  white-space: nowrap;
+.tree-summary-line > :first-child,
+.tree-summary-ignored > :first-child {
+  flex: none;
 }
 .tree-summary-line > :last-child,
 .tree-summary-ignored > .tree-summary-bytes {
+  margin-inline-start: auto;
+  text-align: end;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5093,13 +5103,15 @@ a.tab-btn {
 .chip-menu-item {
   gap: 6px;
 }
-/* Fixed-width check column so the labels line up whether or not a row
-   is selected — a list that shifts sideways as you tick things is
-   hard to scan. */
+/* Fixed-width, fixed-height check column so selected (`✓`) and unselected iconless rows
+   stay identical in height and never shift labels horizontally (`mb-tuut`). */
 .chip-menu-check {
   display: inline-flex;
+  align-items: center;
   justify-content: center;
   width: 12px;
+  height: var(--icon-box);
+  line-height: 1;
   flex-shrink: 0;
   color: var(--link);
 }
@@ -5118,6 +5130,8 @@ a.tab-btn {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   font-size: var(--ui-small-font-size);
+  line-height: 1;
+  text-box: var(--text-box-trim);
 }
 /* Age menu rows inherit the same foreground as tree and header ages.
    There are no menu-only color corrections. */
@@ -5712,6 +5726,7 @@ a.tab-btn {
    The block's rules are on .view-header, the structure a kind's header takes;
    .file-header names a file's or a folder's for the keymap and the key badges. */
 .view-header {
+  --view-header-standing-gap: 6px;
   display: flex;
   flex-direction: column;
   padding-block-end: var(--view-header-padding-bottom);
@@ -5912,7 +5927,6 @@ a.tab-btn {
    bar or README. Never uses baseline alignment on `.view-header*` so row-baseline invariants
    hold cleanly. */
 .view-header-standing {
-  --view-header-standing-gap: 6px;
   --page-header-row-height: max(
     calc(1lh + 2 * var(--btn-padding-y) + 2 * var(--btn-border-width)),
     calc(1.5 * var(--body-font-size)),
@@ -5986,6 +6000,27 @@ a.tab-btn {
 .view-header-standing-pending > .recent-loading {
   height: var(--ui-row-height);
   margin: 0;
+}
+/* Repository description directly below `.view-header-standing`, sharing the exact same
+   vertical gap (`--view-header-standing-gap`) and horizontal reading inset (`mb-jwe0`).
+   Reserves one line height while standing is pending so async arrival causes 0 px CLS,
+   and hides cleanly when a repository has no description. */
+.view-header-description {
+  margin: var(--view-header-standing-gap) 0 0;
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+  min-width: 0;
+  min-height: var(--ui-row-height);
+  color: var(--text);
+  font-size: var(--body-font-size);
+  line-height: var(--ui-row-height);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.view-header-description[hidden] {
+  display: none;
 }
 /* A page's external counterpart, its View on GitHub button (plugin-sdk-views.js,
    `counterpartButton`; docs/design-system.md, "View on GitHub"): a split button, a joined

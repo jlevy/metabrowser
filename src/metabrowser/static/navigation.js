@@ -866,19 +866,19 @@
       .map((part) => (typeof part === "string" ? part : "number" in part ? part.number : ""))
       .join("");
     const tracked =
-      `<span class="tree-summary-line" data-tip-text="${words} (${format.formatSize(summary.size)})">` +
+      `<span class="tree-summary-line" data-tip-text="${words} ${format.formatSize(summary.size)}">` +
       `<span class="tree-summary-tracked">${countSummaryHtml(parts)}</span> ` +
       `<span class="tree-summary-bytes">${sizeHtml(summary.size, format)}</span></span>`;
     let ignored = "";
     const ignoredFiles = summary.ignored_files ?? 0;
     if (ignoredFiles > 0) {
-      // One item for the count and its word. The spaces between items are not drawn in a
-      // flex box, but make each line's text its tooltip's phrase (digits and words).
+      // One item for the count and its word, and one right-aligned item for its byte total.
+      // The space between items is not drawn in a flex box, but makes each line's text match
+      // its tooltip phrase so tooltips show only when the line is cut short.
       const number = ignoredFiles.toLocaleString();
-      const phrase = `+ ${number} ignored (${format.formatSize(summary.ignored_size ?? 0)})`;
+      const phrase = `${number} ignored ${format.formatSize(summary.ignored_size ?? 0)}`;
       ignored =
         `<span class="tree-summary-ignored" data-tip-text="${phrase}">` +
-        '<span class="tree-summary-plus">+</span> ' +
         `<span>${countSummaryHtml([{ number }, " ignored"])}</span> ` +
         `<span class="tree-summary-bytes">${sizeHtml(summary.ignored_size ?? 0, format)}</span>` +
         "</span>";
@@ -923,14 +923,14 @@
   }
 
   /**
-   * A size in the Files totals' words, "(394.6 MB)": the figure with its unit bold, as one
-   * number, and the parentheses in the line's weight.
+   * A size in the Files totals' right-aligned column, "394.6 MB": the figure with its unit
+   * bold, as one number.
    *
    * @param {number} bytes
    * @param {{formatSize(bytes: number): string}} format
    */
   function sizeHtml(bytes, format) {
-    return countSummaryHtml(["(", { number: format.formatSize(bytes) }, ")"]);
+    return countSummaryHtml([{ number: format.formatSize(bytes) }]);
   }
 
   /**
