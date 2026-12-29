@@ -5,7 +5,11 @@ title: "Guided PR UI review: fix guide pager buttons overflowing text by constru
 kind: bug
 status: in_progress
 priority: 1
-version: 3
+version: 4
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1290
+    at: 2026-12-29T16:29:21.593Z
 delegate: antigravity-969a4d86@spud10.local
 labels: []
 dependencies: []
@@ -13,7 +17,7 @@ parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
 created_at: 2026-12-29T14:36:09.399Z
-updated_at: 2026-12-29T14:40:57.799Z
+updated_at: 2026-12-29T16:29:21.594Z
 started_at: 2026-12-29T14:40:04.900Z
 ---
 User reported that in guided PRs: (1) prev/next step arrow buttons at the bottom of a guided PR do not enclose their text when a step name is long, and (2) multiple places in guided PRs have inaccurate or inconsistent padding/box organization. Systematically audit all guided-review CSS/DOM (.github-pull-guide-*) and ALL button primitives (.btn, .chip, etc.) across core + plugins so no button can ever fail to enclose its text (by construction + invariant test in Chrome and WKWebView).

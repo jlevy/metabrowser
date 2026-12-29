@@ -5,7 +5,7 @@ title: Configurable .fontset.yml fontsets, uniform local font cache (Clean + Not
 kind: feature
 status: in_progress
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-12-28-font-themes-and-cache.md
 refs:
   - kind: pr
@@ -20,6 +20,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1287
     at: 2026-12-29T06:12:58.842Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1294
+    at: 2026-12-29T16:38:28.996Z
 delegate: antigravity-dd271e75@spud10.local
 labels: []
 dependencies: []
@@ -34,7 +37,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-29T02:23:09.036Z
-updated_at: 2026-12-29T06:12:58.842Z
+updated_at: 2026-12-29T16:38:28.997Z
 started_at: 2026-12-29T03:41:58.351Z
 ---
 Finalized plan spec at artifact plan-2026-12-28-font-themes-and-cache.md: composable FontsetSpec + SoftSchema .fontset.yml (and .fontset.json) ready for future Theme composition (colors/chrome), uniform local cache for both Clean and Noto (System as sole zero-network fallback), zero SHA-256 ceremony in authored .fontset.yml files with automatic internal content-addressed blobs under application_cache()/fonts/blobs/<sha256>.woff2, Google Fonts CSS2 + direct CDN .woff2 pull, 4-verb metab font CLI (list, pull, validate, remove), /api/fonts/* routes, and Playground Copy/Import/Save .fontset.yml round-trip.
