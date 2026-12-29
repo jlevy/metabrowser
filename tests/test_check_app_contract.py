@@ -741,7 +741,7 @@ def test_a_metab_is_asked_about_every_command_the_app_runs(tmp_path: Path) -> No
     current = _stand_in(
         tmp_path,
         'for word in "$@"; do if [ "$word" = --help ]; then'
-        ' case "$1" in recent|logs|plugins|config|cache) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
+        ' case "$1" in recent|logs|plugins|config|cache|font) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
         ' *) echo "Usage: metab $1 [OPTIONS]" ;; esac; exit 0; fi; done; echo "metab 0.13.0"',
     )
     assert check_app_contract.accepts(contract, current) == []
@@ -751,7 +751,7 @@ def test_a_metab_is_asked_about_every_command_the_app_runs(tmp_path: Path) -> No
         ' if [ "$word" = --color ] || [ "$word" = recent ]; then'
         ' echo "No such option: $word" >&2; exit 2; fi;'
         ' if [ "$word" = --help ]; then'
-        ' case "$1" in recent|logs|plugins|config|cache) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
+        ' case "$1" in recent|logs|plugins|config|cache|font) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
         ' *) echo "Usage: metab $1 [OPTIONS]" ;; esac; exit 0; fi;'
         ' done; echo "metab 0.12.0"',
     )
