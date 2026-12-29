@@ -17,10 +17,15 @@ and a **lossless round-trip workflow in the Design System Playground**.
 To keep Metabrowser consistent end to end, **every webfont fontset — including `KPress`
 (formerly `Clean`, Metabrowser’s default), `Hyperlegible` (`Atkinson Hyperlegible Next`
 with a `Noto Sans` `U+0030-0039` numeral override + `Gelasio` + `Google Sans Code`
-`ss01`), `Noto` (`Noto Sans` + `Noto Serif` + `Google Sans Code` with `ss01`
-single-story `g`), and any future curated or custom `.fontset.yml` — uses the exact same
-download-once local cache pipeline.** Only `System` (`system.fontset.yml`) is
-platform-native and zero-network.
+`ss01` single-story `g`), `Noto` (`Noto Sans` + `Noto Serif` + `Google Sans Code` with
+`ss01` single-story `g`), `Public` (`Public Sans` with a `Noto Sans` `U+0030-0039`
+numeral override + `Noto Serif` + `Google Sans Code` default two-story `g`), `Hanken`
+(`Hanken Grotesk` + `Charis SIL` + `Google Sans Code` default two-story `g`), and any
+future curated or custom `.fontset.yml` — uses the exact same download-once local cache
+pipeline.** Only `System` (`system.fontset.yml`) is platform-native and zero-network.
+In every curated fontset using `Google Sans Code`, monospace `g` story count matches the
+paired sans face (`ss01` single-story `g` for 1-story `g` sans, native two-story `g` for
+2-story `g` sans).
 
 The typography payload (`FontsetSpec`) is isolated as an independent, composable schema
 block so future broader **Themes** (`*.theme.yml`, e.g., combining a fontset with color
@@ -31,9 +36,9 @@ inline embedding without breaking the fontset contract.
 
 - **One uniform pipeline for all webfont fontsets (including `KPress`):** Remove
   special-case bundled-font wiring in `src/metabrowser/server.py` and
-  `src/metabrowser/static/styles.css`. `KPress`, `Hyperlegible`, `Noto`, and any
-  user-pulled `<name>.fontset.yml` share one schema, one local cache store, one CSS
-  compiler, and one Settings `Fontset` chooser.
+  `src/metabrowser/static/styles.css`. `KPress`, `Hyperlegible`, `Noto`, `Public`,
+  `Hanken`, and any user-pulled `<name>.fontset.yml` share one schema, one local cache
+  store, one CSS compiler, and one Settings `Fontset` chooser.
 - **Human-friendly YAML primary format, JSON equally valid:** Author and edit fontsets
   as clean `.fontset.yml` files backed by one SoftSchema + Pydantic contract compiled to
   Draft 2020-12 JSON Schema (`metabrowser.fonts:Fontset/v1`), so `.fontset.json`
@@ -61,8 +66,8 @@ inline embedding without breaking the fontset contract.
   (`kpress.fontset.yml`, labeled `KPress`) as the default active fontset with
   Metabrowser’s exact current faces, sizes, weights, and KPress defaults so nothing
   changes visually by default, while exposing **KPress**, **Hyperlegible**, **Noto**,
-  and **System** (in that order) under a clearly labeled **Fontset** chooser in the
-  Settings menu.
+  **Public**, **Hanken**, and **System** (in that order) under a clearly labeled
+  **Fontset** chooser in the Settings menu.
 - **Live-editable cache files with automatic reload and re-cache:** Materialize editable
   `.fontset.yml` files in `application_cache() / "fonts/installed/<id>.fontset.yml"`.
   Editing weights, sizes, headings, or OpenType features in a cached file takes effect
@@ -140,15 +145,15 @@ There are only **two** delivery modes:
   `New York` / `Georgia`, `ui-monospace` / `SF Mono` / `Menlo`). Always available
   zero-network and serves as the fallback before any webfont fontset is pulled.
 - **`cached`** (`kpress.fontset.yml`, `hyperlegible.fontset.yml`, `noto.fontset.yml`,
-  and any custom `<name>.fontset.yml`): Declares font sources (Google Fonts CSS2 URLs
-  and/or direct CDN `.woff2` URLs).
+  `public.fontset.yml`, `hanken.fontset.yml`, and any custom `<name>.fontset.yml`):
+  Declares font sources (Google Fonts CSS2 URLs and/or direct CDN `.woff2` URLs).
   Pulling downloads the `.woff2` files once into
   `application_cache() / "fonts/blobs/<sha256>.woff2"` and makes the fontset immediately
   available in the Settings `Fontset` chooser — completely offline thereafter.
 
 Because `KPress` (`kpress.fontset.yml`) goes through the exact same `cached` path as
-`Hyperlegible` and `Noto`, Metabrowser maintains **one** font-loading pipeline rather
-than a bundled-vs-downloaded split.
+`Hyperlegible`, `Noto`, `Public`, and `Hanken`, Metabrowser maintains **one**
+font-loading pipeline rather than a bundled-vs-downloaded split.
 Each cached fontset emits `@font-face` family names preserving the real typeface name
 with a clean provenance suffix (e.g., `"Source Sans 3 (mb cache)"`,
 `"Google Sans Code (mb cache)"`, `"Atkinson Hyperlegible Next (mb cache)"`, and
@@ -280,17 +285,20 @@ features:
   mono_ligatures: false
 ```
 
-### Four Curated Built-In Font Themes (Unchanged Default, Ordered Menu)
+### Six Curated Built-In Font Themes (Unchanged Default, Ordered Menu)
 
-All four curated fontsets live in `src/metabrowser/data/fontsets/builtin/`, appear in
-the `Fontset` chooser in the order below (`KPress`, `Hyperlegible`, `Noto`, `System`),
-and are validated by the exact same `metabrowser.fonts:Fontset/v1` contract:
+All six curated fontsets live in `src/metabrowser/data/fontsets/builtin/`, appear in the
+`Fontset` chooser in the order below (`KPress`, `Hyperlegible`, `Noto`, `Public`,
+`Hanken`, `System`), and are validated by the exact same `metabrowser.fonts:Fontset/v1`
+contract:
 
 | ID | Label | Default? | Delivery | Typefaces & Role Tuning |
 | --- | --- | --- | --- | --- |
 | `kpress` | `KPress` | **Yes (unchanged default)** | `cached` | `Source Sans 3` (VF) + `PT Serif` + platform monospace; preserves Metabrowser’s exact KPress default weights (`410 / 400 / 500 / 700`, `400 / 400 / 650`, `400 / 700`), sizes, and heading rules so default behavior is unchanged. |
 | `hyperlegible` | `Hyperlegible` | Menu option | `cached` | `Atkinson Hyperlegible Next` (VF, with `Noto Sans` `U+0030-0039` `size-adjust: 93.6%` numeral override replacing its reverse-slashed `0` while keeping uniform `tnum` digits and narrow punctuation) + `Gelasio` (VF) + `Google Sans Code` (VF + true italic, `ss01` single-story `g`); tuned weights and alternating roman/italic `H1`–`H6` ladder. |
 | `noto` | `Noto` | Menu option | `cached` | `Noto Sans` (VF) + `Noto Serif` (VF) + `Google Sans Code` (VF + true italic, `feature_settings: '"ss01" 1'` single-story `g`); tuned weights (`370 / 400 / 520 / 670`, `400 / 410 / 660`, `400 / 650`) and smooth alternating roman/italic `H1`–`H6` ladder (`caps: normal`). |
+| `public` | `Public` | Menu option | `cached` | `Public Sans` (VF, with `Noto Sans` `U+0030-0039` `size-adjust: 101.3%` numeral override tightening its oversized `0.700em` tabular digits from `3.80em` to `3.20em` with an unslashed `0` and `0.000` bold shift) + `Noto Serif` (VF, calm Transitional serif matching `Public Sans`’s ink density and open rhythm) + `Google Sans Code` (VF + true italic, native two-story `g` matching `Public Sans`); tuned weights and alternating roman/italic `H1`–`H6` ladder. |
+| `hanken` | `Hanken` | Menu option | `cached` | `Hanken Grotesk` (VF, native clean `3.04em` tabular digits with `0.000` bold shift) + `Charis SIL` (400 / 700, Transitional Charter geometry matching `Hanken Grotesk`’s `0.464` set width and `0.707` x/cap ratio) + `Google Sans Code` (VF + true italic, native two-story `g` matching `Hanken Grotesk`); tuned weights and alternating roman/italic `H1`–`H6` ladder. |
 | `system` | `System` | Fallback | `system` | Platform stacks (`-apple-system`, `ui-serif` / `New York` / `Georgia`, `ui-monospace` / `SF Mono` / `Menlo`); zero network, preserves exact System behavior. |
 
 Because JSON is a subset of YAML 1.2, any `.fontset.json` with the same keys parses and
@@ -405,7 +413,7 @@ example, tuning `weights.sans_medium` or `weights.prose_headings` in
 | Command | Behavior |
 | --- | --- |
 | `metab font list [--json]` | List curated built-in and cached custom fontsets with status (`system`, `cached`, `stale`, `not cached`, `invalid`), `[edited]` indicator when overridden in `fonts/installed/`, editable cache path, disk size, and active face summary. |
-| `metab font pull <id-or-path> [--all] [--force] [--reset]` | Download `.woff2` faces into `application_cache() / "fonts/blobs/"`, materialize `fonts/installed/<id>.fontset.yml` (preserving existing edits unless `--reset` is passed), and write `fonts/manifests/<id>.yml`. Accepts a curated ID (`kpress`, `hyperlegible`, `noto`), `--all` for all curated fontsets, or a local `.fontset.yml` / `.fontset.json` path. |
+| `metab font pull <id-or-path> [--all] [--force] [--reset]` | Download `.woff2` faces into `application_cache() / "fonts/blobs/"`, materialize `fonts/installed/<id>.fontset.yml` (preserving existing edits unless `--reset` is passed), and write `fonts/manifests/<id>.yml`. Accepts a curated ID (`kpress`, `hyperlegible`, `noto`, `public`, `hanken`), `--all` for all curated fontsets, or a local `.fontset.yml` / `.fontset.json` path. |
 | `metab font validate <path>` | Validate a `.fontset.yml` or `.fontset.json` file against `metabrowser.fonts:Fontset/v1` and print field-level diagnostics. |
 | `metab font remove <id>` | Remove a fontset’s manifest (and installed custom definition) and sweep unreferenced `.woff2` blobs. |
 
@@ -414,10 +422,10 @@ reclaims cached font blobs safely.
 
 ### Setup, Installation, and First-Run Provisioning
 
-Making `KPress`, `Hyperlegible`, and `Noto` downloaded fontsets requires every install
-and setup flow to populate `application_cache() / "fonts"` smoothly without blocking
-offline use or issuing surprise network requests when `--offline` /
-`METABROWSER_OFFLINE=1` is set:
+Making `KPress`, `Hyperlegible`, `Noto`, `Public`, and `Hanken` downloaded fontsets
+requires every install and setup flow to populate `application_cache() / "fonts"`
+smoothly without blocking offline use or issuing surprise network requests when
+`--offline` / `METABROWSER_OFFLINE=1` is set:
 
 1. **Standalone CLI install (`docs/guide-installation.md`, `docs/reference-cli.md`):**
    - Document `metab font pull --all` right after `uv tool install` in the installation
@@ -548,7 +556,7 @@ Every hardcoded font surface in the repository migrates cleanly to the fontset s
   single-flight locks, atomic staging, `pull()`, `remove()` + unreferenced-blob sweep,
   `status()`.
 - `src/metabrowser/fonts/registry.py` — Merges curated built-ins
-  (`src/metabrowser/data/fontsets/builtin/{kpress,hyperlegible,noto,system}.fontset.yml`)
+  (`src/metabrowser/data/fontsets/builtin/{kpress,hyperlegible,noto,public,hanken,system}.fontset.yml`)
   with cached custom fontsets.
 - `src/metabrowser/fonts/css.py` — Deterministic `@font-face` + Metabrowser/KPress token
   CSS compiler.
@@ -577,10 +585,11 @@ transcripts:
 
 1. **Load any existing fontset from the Fontset menu:** The `Fontset` menu is driven by
    `fontset_registry()`, listing every curated built-in (`KPress`, `Hyperlegible`,
-   `Noto`, `System`) and every user-pulled custom fontset, followed by quick exploration
-   pairings. Selecting a preset loads **every** field into the Playground — faces, sizes,
-   all 9 weights, H1–H6 headings (face, size ratio, weight, italic, caps, tracking),
-   optical scales, numerals, and ligatures — and records it as the active base fontset.
+   `Noto`, `Public`, `Hanken`, `System`) and every user-pulled custom fontset, followed
+   by quick exploration pairings.
+   Selecting a preset loads **every** field into the Playground — faces, sizes, all 9
+   weights, H1–H6 headings (face, size ratio, weight, italic, caps, tracking), optical
+   scales, numerals, and ligatures — and records it as the active base fontset.
 2. **Edit live with dirty-state tracking (`modified` badge and Revert):** Adjusting any
    typeface, weight slider, size/scale slider, H1–H6 heading layer, or feature toggle
    updates all live tabs immediately, displays a `modified` badge beside the Preset
@@ -608,9 +617,9 @@ transcripts:
   provision the local blob cache via `metab font pull --all`, `make fonts-pull`, macOS
   background `FontWarmup`, or selecting an uncached fontset in Settings.
 - **D2 — Menu visibility of uncached curated fontsets:** *Resolved:* Show curated
-  built-ins (`KPress`, `Hyperlegible`, `Noto`, `System`) in the Settings `Fontset`
-  dropdown immediately (triggering on-demand pull on first click if not yet cached),
-  while custom `.fontset.yml` files appear in the menu once pulled via
+  built-ins (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) in the
+  Settings `Fontset` dropdown immediately (triggering on-demand pull on first click if
+  not yet cached), while custom `.fontset.yml` files appear in the menu once pulled via
   `metab font pull <file>` or Playground `Save to App…`.
 - **D3 — Default subset filter for `google_css`:** *Tentative:* Default to `[latin]`,
   overridable per role via `subsets: [latin, latin-ext, ...]`.
@@ -628,7 +637,7 @@ transcripts:
 - [x] Compile and commit `src/metabrowser/data/fontsets/schemas/fontset-v1.schema.yaml`
   plus schema drift and conformance corpus tests.
 - [x] Author curated built-in fontsets
-  `src/metabrowser/data/fontsets/builtin/{kpress,hyperlegible,noto,system}.fontset.yml`
+  `src/metabrowser/data/fontsets/builtin/{kpress,hyperlegible,noto,public,hanken,system}.fontset.yml`
   (with measured `opsz 16` metrics, role glyph/numeral `overrides`, and tuned sizes,
   weights, and headings).
 - [x] Register `FONTS = "fonts"` in `src/metabrowser/cache/paths.py`,
@@ -667,8 +676,8 @@ transcripts:
   `tests/test_short_commit.py`, `tests/test_browser_recent_ui.py`, and Chrome tests
   (`tests/test_fonts_chrome.py`, `tests/test_prose_faces_chrome.py`,
   `tests/test_files_totals_stable_chrome.py`, `tests/test_pdf_preview_chrome.py`,
-  `tests/test_markdown_diagrams_chrome.py`) across `kpress`, `hyperlegible`, `noto`, and
-  `system` (confirming `kpress` remains the unchanged default).
+  `tests/test_markdown_diagrams_chrome.py`) across `kpress`, `hyperlegible`, `noto`,
+  `public`, `hanken`, and `system` (confirming `kpress` remains the unchanged default).
 
 ### Phase 3: Design System Playground `.fontset.yml` Round-Trip and Docs
 
@@ -680,7 +689,8 @@ transcripts:
   (`DELETE /playground/api/fontsets/{id}`) to `devtools/design_playground/`.
 - [x] Update `docs/design-system.md` and `docs/reference-cli.md` to document
   `.fontset.yml`, `FontsetSpec` composition, `(mb cache)` `@font-face` naming,
-  `metab font`, and the curated `KPress`, `Hyperlegible`, `Noto`, `System` fontsets.
+  `metab font`, and the curated `KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`,
+  `System` fontsets.
 
 ## Testing Strategy
 
@@ -706,11 +716,12 @@ transcripts:
   cached vs uncached curated fontsets, plain local browsing never initializes or mutates
   `application_cache()` (`tests/test_cache_layout.py`), and the macOS app-contract
   golden covers `metab font pull --all`.
-- **Real Chrome verification:** Render `kpress`, `hyperlegible`, `noto`, and `system` in
-  headless Chrome (trusted and `--untrusted` CSP profiles) confirming zero external
-  network requests, zero CSP violations, sidebar anti-FOUT zero-CLS font loading,
-  optical `1ex` monospace invariance, KPress two-weight TOC rendering, and zero
-  startup-script budget regressions (`devtools.check_startup_scripts`).
+- **Real Chrome verification:** Render `kpress`, `hyperlegible`, `noto`, `public`,
+  `hanken`, and `system` in headless Chrome (trusted and `--untrusted` CSP profiles)
+  confirming zero external network requests, zero CSP violations, sidebar anti-FOUT
+  zero-CLS font loading, optical `1ex` monospace invariance, KPress two-weight TOC
+  rendering, and zero startup-script budget regressions
+  (`devtools.check_startup_scripts`).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
