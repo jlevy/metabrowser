@@ -506,9 +506,9 @@ icon_catalog:
     upstream:
       family: lucide
       id: message-square
-    view_box: 0 0.5 24 24
+    view_box: -3 -2.5 30 30
     render_mode: stroke
-    stroke_width: 2.0
+    stroke_width: 2.5
     ink_bounds:
       x: 2.0
       y: 3.0

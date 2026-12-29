@@ -76,6 +76,7 @@ import { displayState, PULL_STATES } from "./pull-state.js";
  *   verbose?: boolean,
  *   breakdown?: CommentBreakdown | null,
  *   ariaHidden?: boolean,
+ *   tooltip?: boolean,
  * }} CommentTallyOptions
  */
 
@@ -90,8 +91,11 @@ export const DENSITY_COMMENT_POLICY = Object.freeze({
 
 /** @type {Readonly<{messageSquare: string}>} */
 const GLYPHS = Object.freeze({
+  // Lucide `message-square` scaled optically inside a 30x30 viewBox (20% smaller box than
+  // edge-to-edge 24x24, with stroke-width 2.5 preserving the exact 1.17px visual stroke at
+  // `--icon-glyph` 14px so it does not loom over adjacent numerals).
   messageSquare: // Lucide `message-square`
-    '<svg viewBox="0 0.5 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    '<svg viewBox="-3 -2.5 30 30" fill="none" stroke="currentColor" stroke-width="2.5" ' +
     'stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>' +
     "</svg>",
@@ -100,6 +104,7 @@ const GLYPHS = Object.freeze({
 export const MESSAGE_SQUARE_GLYPH = GLYPHS.messageSquare;
 
 const SAFE_ISSUE_HREF_RE = /^\/issue\/[1-9][0-9]{0,9}(?:$|[?#])/;
+const SAFE_PULL_HREF_RE = /^\/pull\/[1-9][0-9]{0,9}(?:$|\/|[?#])/;
 const ISSUE_TYPE_COLOR_RE = /^[a-z][a-z0-9_-]{0,31}$/i;
 
 /** @type {WeakMap<object, Element | null>} */
@@ -136,6 +141,17 @@ function nonNegativeInt(value) {
     return null;
   }
   return Math.trunc(value);
+}
+
+/**
+ * Normalize an untrusted comment count field from catalog or API payloads to a non-negative
+ * integer (defaulting to `0`).
+ *
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function normalizeCommentCount(value) {
+  return nonNegativeInt(value) ?? 0;
 }
 
 /** @param {number} count @param {MetabrowserPublicSdk | null | undefined} mb */
@@ -182,30 +198,44 @@ export function pullCommentBreakdown(record) {
 }
 
 /**
- * Total discussion comments for a Pull Request, matching GitHub GraphQL `totalCommentsCount`
- * across catalog rows and loaded `PullRecord` objects:
+ * Total discussion comments for a Pull Request from a loaded `PullRecord` or catalog fallback:
  *   `issue_comments.length + review_comments.length + nonEmptyReviewBodies`
  *
- * Empty-body wrapper `Review` records (such as bare approvals or inline-comment wrappers)
- * are never counted. Falls back to catalog *listed* `comments_count` during core preview.
+ * Loaded PR records include non-empty formal review summary bodies even when GitHub's
+ * catalog `totalCommentsCount` omits them; empty-body wrapper `Review` records (such as bare
+ * approvals or inline-comment wrappers) are never counted. Falls back to catalog *listed*
+ * `comments_count` during core preview, and takes `Math.max(breakdown.total, listed)` when
+ * any comment list on the record was truncated at the server bound.
  *
  * @param {Record<string, any> | null | undefined} record
  * @param {number | {commentsCount?: number | null, comments_count?: number | null} | null} [listed]
  * @returns {number}
  */
 export function pullCommentsCount(record, listed = null) {
+  const listedVal =
+    typeof listed === "number"
+      ? nonNegativeInt(listed)
+      : listed !== null && typeof listed === "object"
+        ? nonNegativeInt(listed.commentsCount ?? listed.comments_count)
+        : null;
   const breakdown = pullCommentBreakdown(record);
   if (breakdown !== null) {
+    const truncated =
+      record !== null &&
+      record !== undefined &&
+      typeof record === "object" &&
+      record.truncated &&
+      typeof record.truncated === "object" &&
+      (record.truncated.issue_comments === true ||
+        record.truncated.review_comments === true ||
+        record.truncated.reviews === true);
+    if (truncated && listedVal !== null) {
+      return Math.max(breakdown.total, listedVal);
+    }
     return breakdown.total;
   }
-  if (typeof listed === "number") {
-    return nonNegativeInt(listed) ?? 0;
-  }
-  if (listed !== null && typeof listed === "object") {
-    const listedVal = nonNegativeInt(listed.commentsCount ?? listed.comments_count);
-    if (listedVal !== null) {
-      return listedVal;
-    }
+  if (listedVal !== null) {
+    return listedVal;
   }
   if (record !== null && record !== undefined && typeof record === "object") {
     const direct = nonNegativeInt(record.comments_count ?? record.pull?.comments_count);
@@ -276,7 +306,7 @@ export function describeGitHubEntity(kind, raw, ctx = {}) {
         ? raw.issue
         : raw;
 
-  const number = typeof source.number === "number" ? source.number : 0;
+  const number = nonNegativeInt(source.number) ?? 0;
   const rawActor = source.actor && typeof source.actor === "object" ? source.actor : null;
   const login = nonEmptyString(rawActor?.login) ?? nonEmptyString(source.author);
   const authorName = nonEmptyString(rawActor?.name) ?? login ?? "ghost";
@@ -366,10 +396,15 @@ export function describeGitHubEntity(kind, raw, ctx = {}) {
           ? nonEmptyString(source.closed_at)
           : null;
     const closedVerb = pullState === "merged" ? "merged" : pullState === "closed" ? "closed" : null;
+    const rawPullHref = source.href;
+    const pullHref =
+      typeof rawPullHref === "string" && SAFE_PULL_HREF_RE.test(rawPullHref)
+        ? rawPullHref
+        : `/pull/${number}`;
     return {
       kind: "pull",
       number,
-      href: typeof source.href === "string" ? source.href : `/pull/${number}`,
+      href: pullHref,
       title: typeof source.title === "string" ? source.title : "",
       displayState: pullState,
       stateLabel: PULL_STATES[pullState].label,
@@ -420,13 +455,13 @@ export function describeGitHubEntity(kind, raw, ctx = {}) {
 
   const rawSub =
     source.sub_issues && typeof source.sub_issues === "object" ? source.sub_issues : null;
+  const subTotal = rawSub ? nonNegativeInt(rawSub.total) : null;
   const subIssues =
-    rawSub && typeof rawSub.total === "number" && rawSub.total > 0
+    subTotal !== null && subTotal > 0
       ? {
-          total: rawSub.total,
-          completed: typeof rawSub.completed === "number" ? rawSub.completed : 0,
-          percent_completed:
-            typeof rawSub.percent_completed === "number" ? rawSub.percent_completed : 0,
+          total: subTotal,
+          completed: nonNegativeInt(rawSub?.completed) ?? 0,
+          percent_completed: nonNegativeInt(rawSub?.percent_completed) ?? 0,
         }
       : null;
 
@@ -501,7 +536,7 @@ function removeAttr(element, name) {
  */
 export function renderCommentTally(host, count, options = {}) {
   const density = options.density ?? "overview";
-  const policy = DENSITY_COMMENT_POLICY[density];
+  const policy = DENSITY_COMMENT_POLICY[density] ?? DENSITY_COMMENT_POLICY.overview;
   const showZero = options.showZero ?? policy.showZero;
   const verbose = options.verbose ?? policy.verbose;
   const safeCount = nonNegativeInt(count);
@@ -521,7 +556,7 @@ export function renderCommentTally(host, count, options = {}) {
   const visibleText = verbose ? `${formatted} ${word}` : formatted;
   const detailedLabel =
     options.breakdown != null
-      ? formatCommentBreakdown(options.breakdown, mb)
+      ? formatCommentBreakdown({ ...options.breakdown, total: safeCount }, mb)
       : formatCommentBreakdown(safeCount, mb);
 
   host.hidden = false;
@@ -535,7 +570,7 @@ export function renderCommentTally(host, count, options = {}) {
     removeAttr(host, "aria-hidden");
     host.setAttribute("aria-label", detailedLabel);
   }
-  if (!verbose || detailedLabel !== visibleText) {
+  if (options.tooltip !== false && (!verbose || detailedLabel !== visibleText)) {
     host.setAttribute("data-tip-text", detailedLabel);
   } else {
     removeAttr(host, "data-tip-text");

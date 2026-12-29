@@ -5760,6 +5760,7 @@ export function mountPullPage(container, ctx, mb) {
   let sticky = null;
   let stickyKey = "";
   let pendingConversationScroll = false;
+  let inSetTab = false;
   /** @type {number | null} */
   let knownFilesCount = null;
   /** @type {PullModel | null} */
@@ -7621,9 +7622,7 @@ export function mountPullPage(container, ctx, mb) {
     if (model.pull === null && model.status === "unavailable") {
       tabColumn.remove();
     } else {
-      const convCount = model.corePreview
-        ? null
-        : model.timeline.length + model.reviewComments.length;
+      const convCount = model.corePreview ? null : model.commentsCount;
       const checksCount = model.checks ? model.checks.items.length : null;
       const tabCounts = /** @type {Record<string, number | null>} */ ({
         "": convCount && convCount > 0 ? convCount : null,
@@ -10360,7 +10359,7 @@ export function mountPullPage(container, ctx, mb) {
       body.classList.add("github-pull-body-holding");
     }
     markdownRevision = model.textRevision;
-    if (pendingConversationScroll) {
+    if (pendingConversationScroll && !inSetTab && model.tab === "" && model.pull !== null) {
       pendingConversationScroll = false;
       scrollToConversation();
     }
@@ -11404,16 +11403,31 @@ export function mountPullPage(container, ctx, mb) {
         wantedCommit = "";
       }
       const changed = controller.snapshot().tab !== shownTabFor(next, shown?.pull?.text ?? null);
-      controller.setTab(next);
+      if (shownTabFor(next, shown?.pull?.text ?? null) !== "") {
+        pendingConversationScroll = false;
+      }
+      inSetTab = true;
+      try {
+        controller.setTab(next);
+      } finally {
+        inSetTab = false;
+      }
       if (clearedCommit) {
         bodyKey = "";
         commitsMount.view?.showCommit("");
       }
-      if (changed || clearedCommit) {
+      const consumeConversationScroll =
+        pendingConversationScroll && shown?.tab === "" && shown?.pull !== null;
+      if (consumeConversationScroll) {
+        pendingConversationScroll = false;
+      }
+      if ((changed || clearedCommit) && !consumeConversationScroll) {
         place?.keeper.land();
       }
       rememberLanded();
-      if (shown?.tab === "" && window.location.hash) {
+      if (consumeConversationScroll) {
+        scrollToConversation();
+      } else if (shown?.tab === "" && window.location.hash) {
         scrollToCommentFragment(body, mb, listening.signal);
       }
     },

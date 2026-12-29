@@ -14,7 +14,7 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
-import { renderCommentTally } from "./entity-presentation.js";
+import { normalizeCommentCount, renderCommentTally } from "./entity-presentation.js";
 import {
   defaultListQuery,
   describeListEmptyState,
@@ -1352,7 +1352,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       row.number,
       row.title ?? "",
       displayIssueState(row),
-      row.actor?.name ?? row.actor?.login ?? "",
+      row.actor?.name || row.actor?.login || "ghost",
       row.actor?.avatar_url ?? "",
       row.comments_count ?? 0,
       row.state === "closed" && row.closed_at ? row.closed_at : (row.created_at ?? ""),
@@ -1496,12 +1496,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       rec.authorKey = authorKey;
     }
 
-    const commentsCount =
-      typeof row.comments_count === "number" &&
-      Number.isFinite(row.comments_count) &&
-      row.comments_count > 0
-        ? Math.trunc(row.comments_count)
-        : 0;
+    const commentsCount = normalizeCommentCount(row.comments_count);
     if (commentsCount !== rec.commentsCount) {
       const shown = renderCommentTally(rec.commentsEl, commentsCount, {
         doc,

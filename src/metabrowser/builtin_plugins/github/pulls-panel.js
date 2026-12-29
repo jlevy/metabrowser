@@ -57,7 +57,11 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
-import { formatCommentBreakdown, renderCommentTally } from "./entity-presentation.js";
+import {
+  formatCommentBreakdown,
+  normalizeCommentCount,
+  renderCommentTally,
+} from "./entity-presentation.js";
 import { renderListNavTotalLine } from "./github-list-chrome.js";
 import {
   browserRequests,
@@ -418,12 +422,7 @@ export function describeRow(row) {
     row.head && typeof row.head === "object" && typeof row.head.sha === "string"
       ? row.head.sha
       : null;
-  const commentsCount =
-    typeof row.comments_count === "number" &&
-    Number.isFinite(row.comments_count) &&
-    row.comments_count > 0
-      ? Math.trunc(row.comments_count)
-      : 0;
+  const commentsCount = normalizeCommentCount(row.comments_count);
   return {
     number: row.number,
     href: typeof row.href === "string" ? row.href : `/pull/${row.number}`,
@@ -5865,6 +5864,7 @@ export function mountPullsPanel(container, ctx, mb) {
       mb,
       density: "nav",
       ariaHidden: true,
+      tooltip: false,
     });
     if (shown) {
       if (entry.comments.parentNode !== entry.run.copy) {

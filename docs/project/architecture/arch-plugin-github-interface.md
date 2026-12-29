@@ -1092,15 +1092,17 @@ Requests present one coherent vocabulary at every density
 
 - **Faithful discussion comment counts (`pullCommentsCount`).** Issues report
   `comments_count` (or `record.comments.length`). Pull Requests report total discussion
-  comments matching GitHub GraphQL `totalCommentsCount`:
+  comments from loaded `PullRecord` objects as
   `issue_comments.length + review_comments.length + nonEmptyReviewBodies` (falling back
-  to the catalog’s `comments_count` during core preview).
-  Empty-body wrapper `Review` records are never counted as raw `len(reviews)`; reviews
-  surface strictly as semantic verdict indicators (`Approved`, `Changes requested`,
-  `Review required` on `/pulls`; header readiness and per-reviewer verdicts in
-  `metadata-rail.js` on `/pull/<n>`). When multiple GitHub discussion object types
-  contribute to a loaded pull request’s total, `formatCommentBreakdown` names them in
-  `aria-label` and `data-tip-text` (for example,
+  to the catalog’s `comments_count` during core preview, and taking the larger of the
+  loaded sum and catalog count when a record’s comment lists were truncated at the
+  server bound). Loaded PR records include non-empty formal review summary bodies even
+  when GitHub’s catalog `totalCommentsCount` omits them; empty-body wrapper `Review`
+  records are never counted as raw `len(reviews)`; reviews surface strictly as semantic
+  verdict indicators (`Approved`, `Changes requested`, `Review required` on `/pulls`;
+  header readiness and per-reviewer verdicts in `metadata-rail.js` on `/pull/<n>`). When
+  multiple GitHub discussion object types contribute to a loaded pull request’s total,
+  `formatCommentBreakdown` names them in `aria-label` and `data-tip-text` (for example,
   `5 comments (2 conversation, 2 inline review, 1 review summary)`).
 - **Per-density zero and label policy (`DENSITY_COMMENT_POLICY`).**
   - **Compact nav (`nav`), overview wide rows (`overview`), sticky scroll bars

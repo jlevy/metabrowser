@@ -163,10 +163,30 @@ const { pathToFileURL } = require("node:url");
       headLabel: pullDesc.headLabel,
       baseLabel: pullDesc.baseLabel,
     },
+    unsafePullHref: mod.describeGitHubEntity("pull", { number: 7, href: "javascript:alert(1)" }).href,
+    externalPullHref: mod.describeGitHubEntity("pull", { number: 7, href: "https://evil.example/pull/7" }).href,
+    nanPull: {
+      number: mod.describeGitHubEntity("pull", { number: Number.NaN }).number,
+      href: mod.describeGitHubEntity("pull", { number: Number.NaN }).href,
+    },
+    negIssue: {
+      number: mod.describeGitHubEntity("issue", { number: -5 }).number,
+      href: mod.describeGitHubEntity("issue", { number: -5 }).href,
+    },
+    truncatedPullCount: mod.pullCommentsCount(
+      { issue_comments: [{}], review_comments: [], reviews: [], truncated: { issue_comments: true } },
+      1250,
+    ),
   }));
 })();
 """
     )
+
+    assert out["unsafePullHref"] == "/pull/7"
+    assert out["externalPullHref"] == "/pull/7"
+    assert out["nanPull"] == {"number": 0, "href": "/pull/0"}
+    assert out["negIssue"] == {"number": 0, "href": "/issue/0"}
+    assert out["truncatedPullCount"] == 1250
 
     assert out["breakdown"] == {
         "total": 5,
@@ -601,6 +621,7 @@ const settle = async () => {
   const pullRowATally = pullRowA.querySelector(".github-comment-count");
   const pullRowATallyAfterBy = pullRowATally.previousElementSibling === pullRowABy;
   const pullRowATallyHasSvg = pullRowATally.querySelector("svg")?.getAttribute("data-glyph") === "message-square";
+  const pullRowATallyTip = pullRowATally.getAttribute("data-tip-text");
   const pullRowATallyTextBefore = textOf(pullRowATally);
   const pullRowBTally = pullRowB.querySelector(".github-comment-count");
   const rowSaidOf = (r) => textOf(r.childNodes.find((n) => n.className === "sr-only"));
@@ -649,6 +670,7 @@ const settle = async () => {
     pulls: {
       tallyImmediatelyAfterBy: pullRowATallyAfterBy,
       tallyHasSvg: pullRowATallyHasSvg,
+      tallyTip: pullRowATallyTip,
       tallyText: pullRowATallyTextBefore,
       tallyHiddenWhenZero: pullRowBTally === null || pullRowBTally.hidden === true,
       saidBefore: pullRowASaidBefore,
@@ -680,6 +702,7 @@ const settle = async () => {
     assert out["pulls"] == {
         "tallyImmediatelyAfterBy": True,
         "tallyHasSvg": True,
+        "tallyTip": None,
         "tallyText": "6",
         "tallyHiddenWhenZero": True,
         "saidBefore": "ada · #201 · 6 comments · 2h",
@@ -1096,7 +1119,14 @@ const settle = async () => {
       }
       return { status: 200, headers: { get: () => null }, json: async () => ({ state: "absent", stacks: [] }) };
     };
+    const pane = doc.createElement("div");
+    pane.id = "preview-pane";
+    pane.scrollTop = 240;
+    pane.scrollHeight = 1200;
+    pane.clientHeight = 600;
     const host = doc.createElement("div");
+    host.closest = (sel) => (sel === "#preview-pane" ? pane : null);
+    pane.append(host);
     const openedRoutes = [];
     let handle = null;
     handle = pullPageMod.mountPullPage(
@@ -1119,16 +1149,21 @@ const settle = async () => {
     const linkTexts = linksSpan.childNodes.filter((n) => n instanceof FakeElement).map(textOf);
     const stickySub = host.querySelector(".github-sticky-subtitle");
     const stickyTally = stickySub.querySelector(".github-comment-count");
+    const convTab = host.querySelectorAll("a").find((b) => b.getAttribute("href") === "/pull/77");
+    const convTabCount = convTab?.getAttribute("data-count") ?? null;
 
     let clickedPrevented = false;
     let scrolledAfterClick = 0;
+    let paneScrollTopAfterClick = pane.scrollTop;
     if (initialTab !== "") {
+      pane.scrollTop = 240;
       clickedPrevented = headerTally.dispatchClick();
       await settle();
       const firstComment =
         host.querySelector('[id^="issuecomment-"]') ??
         host.querySelector(".github-pull-body").childNodes[0];
       scrolledAfterClick = firstComment?.scrollCalls?.length ?? 0;
+      paneScrollTopAfterClick = pane.scrollTop;
     }
     handle.dispose();
     return {
@@ -1137,12 +1172,14 @@ const settle = async () => {
       headerTip: headerTally.getAttribute("data-tip-text"),
       headerAriaLabel: headerTally.getAttribute("aria-label"),
       linkOrder: linkTexts,
+      convTabCount,
       stickyHidden: stickySub.hidden,
       stickyText: stickyTally ? textOf(stickyTally) : null,
       stickySvg: stickyTally?.querySelector("svg")?.getAttribute("data-glyph") === "message-square",
       openedRoutes,
       clickedPrevented,
       scrolledAfterClick,
+      paneScrollTopAfterClick,
     };
   };
 
@@ -1174,6 +1211,17 @@ const settle = async () => {
     coreOnly: true,
   });
 
+  // Direct `#conversation` fragment scrolls to the first comment on load/hashchange.
+  const convMod = await import(pathToFileURL(path.join(githubDir, "conversation-view.js")).href);
+  const fragRoot = doc.createElement("div");
+  const fragComment = doc.createElement("div");
+  fragComment.setAttribute("id", "issuecomment-99");
+  fragRoot.append(fragComment);
+  window.location.hash = "#conversation";
+  const conversationHashMatched = convMod.scrollToCommentFragment(fragRoot, mb);
+  const conversationHashScrolled = fragComment.scrollCalls.length;
+  window.location.hash = "";
+
   console.log(JSON.stringify({
     issueOverviewVisible,
     issueOverviewZeroHidden,
@@ -1185,6 +1233,8 @@ const settle = async () => {
     pull0,
     pull5FromChanges,
     pullCorePreview,
+    conversationHashMatched,
+    conversationHashScrolled,
   }));
 })();
 """
@@ -1223,6 +1273,7 @@ const settle = async () => {
 
     # PR with 0 discussion comments and 1 empty APPROVED review -> still 0 comments (never raw len(reviews))!
     assert out["pull0"]["headerText"] == "0 comments"
+    assert out["pull0"]["convTabCount"] is None
     assert out["pull0"]["headerSvg"] is True
     assert out["pull0"]["stickyHidden"] is True
     assert out["pull0"]["stickyText"] is None
@@ -1231,6 +1282,7 @@ const settle = async () => {
 
     # PR with 2 issue comments, 2 inline review comments, 1 empty review, 1 summary review -> 5 comments + breakdown!
     assert out["pull5FromChanges"]["headerText"] == "5 comments"
+    assert out["pull5FromChanges"]["convTabCount"] == "5"
     assert out["pull5FromChanges"]["headerSvg"] is True
     assert (
         out["pull5FromChanges"]["headerTip"]
@@ -1247,6 +1299,9 @@ const settle = async () => {
     assert out["pull5FromChanges"]["clickedPrevented"] is True
     assert out["pull5FromChanges"]["openedRoutes"] == [{"number": 77, "tab": ""}]
     assert out["pull5FromChanges"]["scrolledAfterClick"] == 1
+    assert out["pull5FromChanges"]["paneScrollTopAfterClick"] == 240
+    assert out["conversationHashMatched"] is True
+    assert out["conversationHashScrolled"] == 1
 
     # Core preview falls back to catalog `comments_count` (7) from `mb.objects`.
     assert out["pullCorePreview"]["headerText"] == "7 comments"
