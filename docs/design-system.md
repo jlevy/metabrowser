@@ -1867,8 +1867,8 @@ what `.field` owns.
 
 | Use | Height token | Components |
 | --- | --- | --- |
-| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
-| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in pull-request and stack headers, `/pulls` wide rows, and commit headers |
+| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, `/pulls` overview wide rows, Repo Overview, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
+| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in detail page headers (pull-request, stack, and commit headers) |
 | Standard status and pull-request badges | `--badge-height` | `.file-header-badge`, pull-request state, readiness, review, check, requirement, stack tally, and the pull-request stack trigger |
 | Toolbar and filter controls | `--chip-height` | Navigation filters (`.chip`), segmented chips, `View on GitHub` (`.counterpart-group`), removable table filters (`.table-chip`), and `.table-live-pill` |
 
