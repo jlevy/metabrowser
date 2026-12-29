@@ -386,11 +386,16 @@ values unchanged as the reference default):
      scaled ink-density error against the sans `400` anchor (for example, `Noto Serif`
      steps down slightly to match `Noto Sans`, while `Gelasio` starts at `400` and lands
      within ~2% of its paired sans ink density after `size_adjust`).
-   - **Variable Mono (`mono_regular`):** Solve `wght` so inline monospace’s scaled
-     vertical stem matches the sans `400` stem (`1.00×`). Because standalone code blocks
-     (`--mono-block-font-size`) render at `mono.size_adjust` without inline reduction,
-     this naturally gives `12px` source and diff blocks a gentle ~6–8% small-size
-     optical lift while keeping inline code weight-matched to surrounding prose.
+   - **Variable Mono (`mono_regular`):** Match monospace vertical stem thickness to the
+     sans `400` anchor in **`em`-relative** proportion ($\text{stem}_{\text{mono}}(w)
+     \approx \text{stem}_{\text{sans}}(400)$) rather than dividing by
+     `inline_code_scale`. Dividing by `~0.92` forces a scaled-down inline glyph inside a
+     shaded pill to carry the same absolute pixel stroke width as full-size prose,
+     raising its stroke-to-counter ratio and ink density (~10% darker on fixed-pitch
+     faces with wide bowls and terminal serifs like `Google Sans Code`) so inline code
+     reads heavier than surrounding sans text.
+     Matching `em`-relative stem proportion keeps inline code airy and optically
+     balanced with prose while also leaving standalone code blocks evenly weighted.
    - **Static-weight roles** (such as `Charis SIL` `400/700` or `IBM Plex Serif` /
      `IBM Plex Mono` `400/500/600/700`): keep `400` as regular and rely on `size_adjust`
      for height alignment; note that the Settings role summary surfaces non-400 regular
