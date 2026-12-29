@@ -147,7 +147,6 @@ PLATFORM_MONO_STACK = (
 )
 
 _FONTSOURCE_CDN = "https://cdn.jsdelivr.net/fontsource/fonts"
-_MONA_SANS_CSS = "https://fonts.googleapis.com/css2?family=Mona+Sans:ital,wght@0,200..900;1,200..900&display=swap"
 _NOTO_SANS_CSS = "https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,200..900;1,300..800&display=swap"
 
 
@@ -323,15 +322,15 @@ SANS_OPTIONS: list[FontOption] = [
             "1,400..800&display=swap"
         ),
         "overrides": _numeral_override(
-            "Mona Sans",
-            _MONA_SANS_CSS,
+            "Noto Sans",
+            _NOTO_SANS_CSS,
             "U+0030-0039, U+002C, U+002E, U+003A, U+003B",
-            "96.4%",
+            "98.5%",
         ),
         "variable_weight": True,
         "note": (
-            "Sharp Nordic editorial/UI grotesque (400–900); curated Mona Sans numeral/punct "
-            "override fixes its full-cell 0.635em tabular , . : ; glyphs."
+            "Sharp Nordic editorial/UI grotesque (400–900); curated Noto Sans numeral/punct "
+            "override fixes its full-cell 0.635em tabular , . : ; glyphs without a slashed 0."
         ),
     },
     {
@@ -356,13 +355,11 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300..800;"
             "1,300..700&display=swap"
         ),
-        "overrides": _numeral_override(
-            "Mona Sans", _MONA_SANS_CSS, "U+0030-0039, U+002C, U+002E", "99.2%"
-        ),
+        "overrides": _numeral_override("Noto Sans", _NOTO_SANS_CSS, "U+0030-0039", "101.3%"),
         "variable_weight": True,
         "note": (
-            "Neutral USWDS variable neo-grotesque (300–800); curated Mona Sans numeral "
-            "override shrinks its 0.700em tabular digits from 3.80em to 3.22em."
+            "Neutral USWDS variable neo-grotesque (300–800); curated Noto Sans numeral "
+            "override shrinks its 0.700em tabular digits from 3.80em to 3.20em with an unslashed 0."
         ),
     },
     {
@@ -376,11 +373,11 @@ SANS_OPTIONS: list[FontOption] = [
             "https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,"
             "200..900;1,9..40,200..800&display=swap"
         ),
-        "overrides": _numeral_override("Mona Sans", _MONA_SANS_CSS, "U+0030-0039", "96.0%"),
+        "overrides": _numeral_override("Noto Sans", _NOTO_SANS_CSS, "U+0030-0039", "98.0%"),
         "variable_weight": True,
         "note": (
             "Colophon Foundry geometric-humanist VF (opsz 9–40, wght 200–900); "
-            "curated Mona Sans numeral override supplies uniform tabular digits."
+            "curated Noto Sans numeral override supplies uniform unslashed tabular digits."
         ),
     },
     {

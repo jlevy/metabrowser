@@ -340,9 +340,9 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert round_tripped.roles.serif.family == "Charis SIL"
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]
-                    assert ov.family == "Mona Sans"
-                    assert ov.unicode_range == "U+0030-0039, U+002C, U+002E"
-                    assert ov.size_adjust == "99.2%"
+                    assert ov.family == "Noto Sans"
+                    assert ov.unicode_range == "U+0030-0039"
+                    assert ov.size_adjust == "101.3%"
                     assert round_tripped.roles.mono.feature_settings is None
                 elif builtin_id == "hanken":
                     assert round_tripped.roles.mono.feature_settings is None
