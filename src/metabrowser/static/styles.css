@@ -3002,9 +3002,42 @@ details[open] > summary.fold-expander::before {
   cursor: pointer;
 }
 .menu-row > .menu-select {
-  width: auto;
-  max-width: 148px;
+  /* Every dropdown chooser in the settings menu (Fontset, Default diff layout) shares
+     one fixed width so their controls align and match size regardless of option text. */
+  width: 120px;
+  flex: 0 0 120px;
   min-width: 0;
+}
+
+/* Quiet three-line summary beneath the Fontset chooser showing the active fontset's
+   Sans, Serif, and Mono families plus any role customizations (overrides, features,
+   stretch, edited weights). `width: 0; min-width: 100%` keeps it flush to the menu's
+   control rows so switching to a longer description never widens the open menu. */
+.menu-fontset-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 1px;
+  width: 0;
+  min-width: 100%;
+  padding: 2px var(--menu-row-inset) 3px;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--micro-font-size);
+  font-weight: var(--weight-normal);
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.menu-fontset-detail {
+  display: contents;
+}
+.menu-fontset-role {
+  white-space: nowrap;
+}
+.menu-fontset-value {
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 /* A labelled numeric row. The label is the click target (it wraps the input),

@@ -75,17 +75,23 @@ def test_fontsets_css_live_reload_and_etag_304(
     assert listing.status_code == 200
     body = listing.json()
     assert body["default"] == "kpress"
-    assert [item["id"] for item in body["fontsets"]][:6] == [
+    assert [item["id"] for item in body["fontsets"]][:7] == [
         "kpress",
         "hyperlegible",
         "noto",
         "public",
         "hanken",
+        "plex",
         "system",
     ]
     noto_meta = next(item for item in body["fontsets"] if item["id"] == "noto")
     assert noto_meta["status"] == "cached"
     assert noto_meta["etag"]
+    assert noto_meta["roleSummary"] == {
+        "sans": "Noto Sans",
+        "serif": "Noto Serif",
+        "mono": "Google Sans Code (ss01)",
+    }
 
     css_resp = client.get("/api/fonts/fontsets/noto.css")
     assert css_resp.status_code == 200

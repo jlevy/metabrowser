@@ -1780,6 +1780,9 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".chip-badge"): "a chip's count badge, a filled mark inside the chip",
+    ("styles.css", ".menu-fontset-details"): (
+        "a menu's three-line fontset role caption beneath the Fontset chooser"
+    ),
     ("github/styles.css", ".github-pull-stack-dot"): "the dot between a stack's badges",
 }
 # The role tokens that are the small size, each a role of its own.

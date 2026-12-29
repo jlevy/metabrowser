@@ -115,6 +115,7 @@ def shell_font_bootstrap(
             "delivery": eff.delivery if eff is not None else "cached",
             "etag": entry.etag,
             "cssUrl": entry.css_url,
+            "roleSummary": entry.role_summary,
         }
 
     return ShellFontBootstrap(

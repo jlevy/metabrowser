@@ -5,6 +5,7 @@ type MetabrowserFontsetMeta = {
   delivery: string;
   etag: string;
   cssUrl: string;
+  roleSummary?: Readonly<{ sans: string; serif: string; mono: string }> | null;
 };
 
 type MetabrowserRenderContext = {

@@ -23,6 +23,7 @@
    *   delivery: string;
    *   etag: string;
    *   cssUrl: string;
+   *   roleSummary?: { sans: string; serif: string; mono: string } | null;
    * }} FontsetMeta
    */
   const INTERFACE_FONT_KEY = "metabrowser.interfaceFont";
@@ -61,6 +62,21 @@
   }
 
   /** @param {string} font */
+  function updateFontsetDetails(font) {
+    const container = document.getElementById("app-font-details");
+    const summary = fontsets[font]?.roleSummary;
+    if (!container || !summary) {
+      return;
+    }
+    for (const role of /** @type {const} */ (["sans", "serif", "mono"])) {
+      const valueEl = container.querySelector(`[data-font-role="${role}"]`);
+      if (valueEl) {
+        valueEl.textContent = summary[role] || "";
+      }
+    }
+  }
+
+  /** @param {string} font */
   function updateStylesheet(font) {
     const link = /** @type {HTMLLinkElement | null} */ (document.getElementById("app-fontset-css"));
     if (!link) {
@@ -94,6 +110,7 @@
           fontsets[data.fontset.id] = data.fontset;
           if (document.documentElement.getAttribute("data-app-font") === data.fontset.id) {
             updateStylesheet(data.fontset.id);
+            updateFontsetDetails(data.fontset.id);
           }
         }
       } catch {
@@ -126,6 +143,7 @@
       sel.value = font;
     }
     updateStylesheet(font);
+    updateFontsetDetails(font);
     const meta = fontsets[font];
     if (meta?.delivery !== "cached") {
       return;

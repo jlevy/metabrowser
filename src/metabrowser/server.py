@@ -2503,6 +2503,19 @@ async def index(
         f"{html_escape(entry.label)}</option>"
         for entry in font_bootstrap.entries
     )
+    active_role_summary = font_bootstrap.active.role_summary or {
+        "sans": "",
+        "serif": "",
+        "mono": "",
+    }
+    app_font_details_html = "".join(
+        f'<div class="menu-fontset-detail">'
+        f'<span class="menu-fontset-role">{label}</span>'
+        f'<span class="menu-fontset-value" data-font-role="{role_key}">'
+        f"{html_escape(active_role_summary.get(role_key, ''))}</span>"
+        f"</div>"
+        for role_key, label in (("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono"))
+    )
     fontset_switch_url = _static_asset_url("fontset-switch.js")
     # Every third-party browser library is vendored into the wheel from
     # lockfile-verified npm packages (see devtools/vendor_assets.py and
@@ -3045,9 +3058,10 @@ async def index(
     <label class="menu-row" for="app-font-select">Fontset
       <select class="field menu-select" id="app-font-select" aria-label="Fontset">{app_font_options}</select>
     </label>
+    <div class="menu-fontset-details" id="app-font-details" aria-live="polite">{app_font_details_html}</div>
     <div class="menu-separator"></div>
     <label class="menu-row" for="default-diff-layout">Default diff layout
-      <select class="field" id="default-diff-layout" disabled
+      <select class="field menu-select" id="default-diff-layout" disabled
               data-tip-text="Layout for source diffs in new comparisons">
         <option value="split">Split</option>
         <option value="unified">Unified</option>

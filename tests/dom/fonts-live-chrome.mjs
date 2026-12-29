@@ -47,42 +47,73 @@ async function main() {
       }
     });
 
-    // 1. Default load -> KPress active, dropdown has KPress/Hyperlegible/Noto/Public/Hanken/System, zero external requests.
+    // 1. Default load -> KPress active, dropdown has all 7 curated fontsets, 3-line summary,
+    //    matching chooser sizes in the gear menu, and zero external requests.
     await browser.send("Page.navigate", { url: `${base}/view/doc.md` });
     await browser.waitFor("document.readyState === 'complete'", WAIT_MS);
     await browser.waitFor("typeof window.applyInterfaceFont === 'function'", WAIT_MS);
 
     const initial = await browser.evaluate(`(() => {
       const root = document.documentElement;
+      const settingsBtn = document.getElementById("settings-btn");
+      settingsBtn?.click();
       const sel = document.getElementById("app-font-select");
+      const diffSel = document.getElementById("default-diff-layout");
       const rowLabel = sel?.closest("label")?.firstChild?.textContent?.trim() ?? "";
       const link = document.getElementById("app-fontset-css");
       const style = getComputedStyle(root);
+      const readDetails = () => ({
+        sans: document.querySelector('#app-font-details [data-font-role="sans"]')?.textContent?.trim() ?? "",
+        serif: document.querySelector('#app-font-details [data-font-role="serif"]')?.textContent?.trim() ?? "",
+        mono: document.querySelector('#app-font-details [data-font-role="mono"]')?.textContent?.trim() ?? "",
+      });
+      const fontRect = sel?.getBoundingClientRect();
+      const diffRect = diffSel?.getBoundingClientRect();
       return {
         appFont: root.getAttribute("data-app-font"),
         rowLabel,
         options: Array.from(sel?.options ?? []).map((o) => [o.value, o.textContent]),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
+        details: readDetails(),
+        fontSelectWidth: fontRect ? Math.round(fontRect.width) : 0,
+        diffSelectWidth: diffRect ? Math.round(diffRect.width) : 0,
+        fontSelectHeight: fontRect ? Math.round(fontRect.height) : 0,
+        diffSelectHeight: diffRect ? Math.round(diffRect.height) : 0,
       };
     })()`);
 
     assert.equal(initial.appFont, "kpress", "default fontset remains kpress");
     assert.equal(initial.rowLabel, "Fontset", "Settings chooser is labeled Fontset");
     assert.deepEqual(
-      initial.options.slice(0, 6),
+      initial.options.slice(0, 7),
       [
         ["kpress", "KPress"],
         ["hyperlegible", "Hyperlegible"],
         ["noto", "Noto"],
         ["public", "Public"],
         ["hanken", "Hanken"],
+        ["plex", "Plex"],
         ["system", "System"],
       ],
-      "dropdown exposes KPress, Hyperlegible, Noto, Public, Hanken, and System in order",
+      "dropdown exposes KPress, Hyperlegible, Noto, Public, Hanken, Plex, and System in order",
     );
     assert(initial.cssHref.startsWith("/api/fonts/fontsets/kpress.css?v="), initial.cssHref);
     assert.equal(initial.weightMedium, "500");
+    assert.deepEqual(initial.details, {
+      sans: "Source Sans 3",
+      serif: "PT Serif",
+      mono: "SF Mono (system)",
+    });
+    assert(initial.fontSelectWidth > 0, "gear menu choosers are visible");
+    assert(
+      Math.abs(initial.fontSelectWidth - initial.diffSelectWidth) <= 1,
+      `Fontset chooser (${initial.fontSelectWidth}px) must match Default diff layout (${initial.diffSelectWidth}px)`,
+    );
+    assert(
+      Math.abs(initial.fontSelectHeight - initial.diffSelectHeight) <= 1,
+      `Fontset chooser height (${initial.fontSelectHeight}px) must match Default diff layout (${initial.diffSelectHeight}px)`,
+    );
 
     // 2. Switch to Noto via Settings dropdown (#app-font-select) -> updates DOM, cookie, CSS, ss01!
     await browser.evaluate(`(() => {
@@ -105,6 +136,11 @@ async function main() {
         weightMedium: style.getPropertyValue("--weight-medium").trim(),
         monoFeatures: style.getPropertyValue("--font-mono-features").trim(),
         cookie: document.cookie,
+        details: {
+          sans: document.querySelector('#app-font-details [data-font-role="sans"]')?.textContent?.trim() ?? "",
+          serif: document.querySelector('#app-font-details [data-font-role="serif"]')?.textContent?.trim() ?? "",
+          mono: document.querySelector('#app-font-details [data-font-role="mono"]')?.textContent?.trim() ?? "",
+        },
       };
     })()`);
 
@@ -113,6 +149,11 @@ async function main() {
     assert.equal(notoState.weightMedium, "520");
     assert(notoState.monoFeatures.includes('"ss01" 1'), notoState.monoFeatures);
     assert(notoState.cookie.includes("metabrowser.interfaceFont=noto"), notoState.cookie);
+    assert.deepEqual(notoState.details, {
+      sans: "Noto Sans",
+      serif: "Noto Serif",
+      mono: "Google Sans Code (ss01)",
+    });
 
     // 3. Edit weights in cached fonts/installed/noto.fontset.yml and reload -> new weight immediately active!
     const beforeYaml = fs.readFileSync(notoYamlPath, "utf8");
@@ -134,13 +175,15 @@ async function main() {
         appFont: document.documentElement.getAttribute("data-app-font"),
         cssHref: link?.getAttribute("href") ?? "",
         weightMedium: getComputedStyle(document.documentElement).getPropertyValue("--weight-medium").trim(),
+        sansDetail: document.querySelector('#app-font-details [data-font-role="sans"]')?.textContent?.trim() ?? "",
       };
     })()`);
     assert.equal(reloaded.appFont, "noto");
     assert.notEqual(reloaded.cssHref, notoState.cssHref, "ETag query changed after YAML edit");
     assert.equal(reloaded.weightMedium, "610");
+    assert.equal(reloaded.sansDetail, "Noto Sans (custom weights)");
 
-    // 4. Switch to System -> zero webfonts, system stack applied.
+    // 4. Switch to System -> zero webfonts, system stack applied, details updated.
     await browser.evaluate(`(() => {
       const sel = document.getElementById("app-font-select");
       sel.value = "system";
@@ -150,6 +193,16 @@ async function main() {
       `document.documentElement.getAttribute("data-app-font") === "system" && getComputedStyle(document.documentElement).getPropertyValue("--weight-medium").trim() === "500"`,
       WAIT_MS,
     );
+    const systemDetails = await browser.evaluate(`({
+      sans: document.querySelector('#app-font-details [data-font-role="sans"]')?.textContent?.trim() ?? "",
+      serif: document.querySelector('#app-font-details [data-font-role="serif"]')?.textContent?.trim() ?? "",
+      mono: document.querySelector('#app-font-details [data-font-role="mono"]')?.textContent?.trim() ?? "",
+    })`);
+    assert.deepEqual(systemDetails, {
+      sans: "System sans",
+      serif: "System serif",
+      mono: "System mono",
+    });
 
     // 5. Strict zero-external-network guarantee across all switches and reloads.
     assert.deepEqual(

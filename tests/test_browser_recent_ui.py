@@ -130,6 +130,7 @@ def test_settings_menu_ends_with_the_cli_formatted_version() -> None:
         ("noto", False, "noto"),
         ("public", False, "public"),
         ("hanken", False, "hanken"),
+        ("plex", False, "plex"),
         ("system", False, "system"),
         ("unknown", True, "kpress"),
     ],
@@ -159,11 +160,14 @@ def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(
         assert all("/fonts/source-sans-3-latin-wght-normal.woff2" in url for url in fonts)
     assert f'id="app-fontset-css" href="/api/fonts/fontsets/{expected_css_id}.css?v=' in html
     assert '<label class="menu-row" for="app-font-select">Fontset' in html
+    assert '<div class="menu-fontset-details" id="app-font-details"' in html
+    assert '<select class="field menu-select" id="default-diff-layout"' in html
     assert '<option value="kpress"' in html
     assert '<option value="hyperlegible"' in html
     assert '<option value="noto"' in html
     assert '<option value="public"' in html
     assert '<option value="hanken"' in html
+    assert '<option value="plex"' in html
     assert '<option value="system"' in html
 
 

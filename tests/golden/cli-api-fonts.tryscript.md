@@ -30,7 +30,7 @@ $ METABROWSER_CACHE_DIR=$PWD/cache metab api /api/fonts/fontsets -C served > fon
 ```
 
 ```console
-$ python3 -c 'import json; lines=open("fontsets.out").read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"default": data["default"], "ids": [f["id"] for f in data["fontsets"]], "statuses": {f["id"]: f["status"] for f in data["fontsets"]}}, indent=2))'
+$ python3 -c 'import json; lines=open("fontsets.out").read().splitlines(); print("\n".join(lines[:2])); data=json.loads("\n".join(lines[2:])); print(json.dumps({"default": data["default"], "ids": [f["id"] for f in data["fontsets"]], "statuses": {f["id"]: f["status"] for f in data["fontsets"]}, "roleSummary": {f["id"]: f["roleSummary"] for f in data["fontsets"] if f["id"] in ("hyperlegible", "public", "plex")}}, indent=2))'
 api: /api/fonts/fontsets
 status: 200
 {
@@ -41,6 +41,7 @@ status: 200
     "noto",
     "public",
     "hanken",
+    "plex",
     "system"
   ],
   "statuses": {
@@ -49,7 +50,25 @@ status: 200
     "noto": "not_cached",
     "public": "not_cached",
     "hanken": "not_cached",
+    "plex": "not_cached",
     "system": "system"
+  },
+  "roleSummary": {
+    "hyperlegible": {
+      "sans": "Atkinson Hyperlegible Next (0\u20139: Noto Sans 93.6%)",
+      "serif": "Gelasio",
+      "mono": "Google Sans Code (ss01)"
+    },
+    "public": {
+      "sans": "Public Sans (0\u20139: Noto Sans 101.3%)",
+      "serif": "Gelasio",
+      "mono": "Google Sans Code"
+    },
+    "plex": {
+      "sans": "IBM Plex Sans",
+      "serif": "IBM Plex Serif",
+      "mono": "IBM Plex Mono"
+    }
   }
 }
 ? 0
