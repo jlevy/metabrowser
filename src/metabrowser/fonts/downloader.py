@@ -148,8 +148,8 @@ def _default_fetch_bytes(
             if attempt < retries:
                 time.sleep(RETRY_BACKOFF_S * (attempt + 1))
                 continue
-            raise FontDownloadError(f"failed to download {url!r}: {error}") from error
-    raise FontDownloadError(f"failed to download {url!r}: {last_error}")
+            raise FontDownloadError(f"failed to download {url!r}") from error
+    raise FontDownloadError(f"failed to download {url!r}") from last_error
 
 
 def parse_google_fonts_css(
